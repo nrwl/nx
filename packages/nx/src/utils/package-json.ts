@@ -252,9 +252,16 @@ export function getMetadataFromPackageJson(
       packageMain: main,
       isInPackageManagerWorkspaces,
     },
-    ...nx?.metadata,
   };
-  return metadata satisfies ProjectMetadata;
+  const { mergeMetadata } =
+    require('../project-graph/utils/project-configuration/target-merging') as typeof import('../project-graph/utils/project-configuration/target-merging');
+  return mergeMetadata<ProjectMetadata>(
+    undefined,
+    undefined,
+    'metadata',
+    nx?.metadata ?? {},
+    metadata
+  );
 }
 
 export function getTagsFromPackageJson(packageJson: PackageJson): string[] {
