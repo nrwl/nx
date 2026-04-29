@@ -252,6 +252,7 @@ export function getMetadataFromPackageJson(
       packageMain: main,
       isInPackageManagerWorkspaces,
     },
+    ...nx?.metadata,
   };
   return metadata satisfies ProjectMetadata;
 }
