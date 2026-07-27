@@ -3225,6 +3225,9 @@ importers:
       typescript:
         specifier: ^5.9.0 || ^6.0.0
         version: 6.0.3
+      unbash:
+        specifier: ^4.0.3
+        version: 4.0.4
       undici:
         specifier: ^7.30.1
         version: 7.30.1
@@ -24035,6 +24038,10 @@ packages:
 
   ultrahtml@1.7.0:
     resolution: {integrity: sha512-2xRd0VHoAQE4M+vF/DvFFB7pUV0ZxTW1TLi7lHQWnF/Sb5TPeEUV/l+hxcNnGO00ZXGnR0voCMmYRKQf+rvJ2g==}
+
+  unbash@4.0.4:
+    resolution: {integrity: sha512-60m9IVGbavD6jholbxt0jVBXZkEB/HsMZq7Tyaghseve2/Sf0zQRAIfWsD34sde+DKP2tBxJS2wP88ZM0D1FhA==}
+    engines: {node: '>=14'}
 
   unbox-primitive@1.1.0:
     resolution: {integrity: sha512-nWJ91DjeOkej/TA8pXQ3myruKpKEYgqvpw9lz4OPHj/NWFNluYrjbz9j01CJ8yKQd2g4jFoOkINCTW2I5LEEyw==}
@@ -53991,6 +53998,8 @@ snapshots:
   ulid@3.0.1: {}
 
   ultrahtml@1.7.0: {}
+
+  unbash@4.0.4: {}
 
   unbox-primitive@1.1.0:
     dependencies:

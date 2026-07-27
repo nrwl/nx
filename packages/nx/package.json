@@ -79,6 +79,7 @@
     "tsconfig-paths": "catalog:typescript",
     "undici": "^7.30.1",
     "tslib": "catalog:typescript",
+    "unbash": "^4.0.3",
     "which": "catalog:",
     "yaml": "catalog:",
     "yargs": "catalog:",
