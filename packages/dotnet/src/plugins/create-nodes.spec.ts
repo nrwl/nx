@@ -724,4 +724,113 @@ describe('@nx/dotnet - createNodes', () => {
       expect(matches(path)).toBe(false);
     });
   });
+
+  describe('atomized test targets', () => {
+    /** A project as the analyzer returns it once test splitting is on. */
+    const atomizedNode = (): ProjectConfiguration => ({
+      root: 'apps/it',
+      name: 'it',
+      targets: {
+        build: { command: 'dotnet build' },
+        test: { command: 'dotnet test' },
+        'test-ci': {
+          executor: 'nx:noop',
+          metadata: { nonAtomizedTarget: 'test' },
+        },
+        'test-ci--Acme.LoginTests': { command: 'dotnet test' },
+        'test-ci--Acme.CheckoutTests': { command: 'dotnet test' },
+      },
+      metadata: {
+        targetGroups: {
+          'TEST (CI)': [
+            'test-ci',
+            'test-ci--Acme.LoginTests',
+            'test-ci--Acme.CheckoutTests',
+          ],
+        },
+      },
+    });
+
+    it('should not merge ci options onto the test target', () => {
+      // These configure how the analyzer generates targets; they are not target
+      // configuration and would be junk properties on the emitted target.
+      const result = mergeUserTargetConfigurations(atomizedNode(), {
+        test: {
+          ciTargetName: 'test-ci',
+          ciGroupName: 'TEST (CI)',
+          ciSplitBy: 'method',
+        },
+      });
+
+      expect(result.targets['test']).toEqual({ command: 'dotnet test' });
+      expect(result.targets['test']).not.toHaveProperty('ciTargetName');
+      expect(result.targets['test']).not.toHaveProperty('ciGroupName');
+      expect(result.targets['test']).not.toHaveProperty('ciSplitBy');
+    });
+
+    it('should still merge real target configuration alongside ci options', () => {
+      const result = mergeUserTargetConfigurations(atomizedNode(), {
+        test: { ciTargetName: 'test-ci', inputs: ['default'] },
+      });
+
+      expect(result.targets['test'].inputs).toEqual(['default']);
+      expect(result.targets['test']).not.toHaveProperty('ciTargetName');
+    });
+
+    it('should leave atomized targets alone when the test target is enabled', () => {
+      const result = mergeUserTargetConfigurations(atomizedNode(), {
+        test: { ciTargetName: 'test-ci' },
+      });
+
+      expect(Object.keys(result.targets).sort()).toEqual([
+        'build',
+        'test',
+        'test-ci',
+        'test-ci--Acme.CheckoutTests',
+        'test-ci--Acme.LoginTests',
+      ]);
+    });
+
+    it('should remove atomized targets when the test target is disabled', () => {
+      // Otherwise the parent and its leaves survive pointing at a target that
+      // no longer exists.
+      const result = mergeUserTargetConfigurations(atomizedNode(), {
+        test: false,
+      });
+
+      expect(Object.keys(result.targets)).toEqual(['build']);
+    });
+
+    it('should drop the now-empty target group when the test target is disabled', () => {
+      const result = mergeUserTargetConfigurations(atomizedNode(), {
+        test: false,
+      });
+
+      expect(result.metadata?.targetGroups).toEqual({});
+    });
+
+    it('should not disturb unrelated target groups when disabling', () => {
+      const node = atomizedNode();
+      node.targets['lint'] = { command: 'dotnet format' };
+      node.metadata!.targetGroups!['LINT'] = ['lint'];
+
+      const result = mergeUserTargetConfigurations(node, { test: false });
+
+      expect(result.metadata?.targetGroups).toEqual({ LINT: ['lint'] });
+      expect(result.targets).toHaveProperty('lint');
+    });
+
+    it('should leave a project without atomized targets untouched', () => {
+      const node: ProjectConfiguration = {
+        root: 'libs/core',
+        name: 'core',
+        targets: { build: { command: 'dotnet build' }, test: {} },
+      };
+
+      const result = mergeUserTargetConfigurations(node, { test: false });
+
+      expect(Object.keys(result.targets)).toEqual(['build']);
+      expect(result.metadata).toBeUndefined();
+    });
+  });
 });
