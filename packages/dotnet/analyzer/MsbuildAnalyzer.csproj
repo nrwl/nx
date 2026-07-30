@@ -30,14 +30,12 @@
     <!-- The SDK ships NuGet.Frameworks next to MSBuild; MSBuildLocator loads it from there. -->
     <PackageReference Include="NuGet.Frameworks" Version="6.8.0" ExcludeAssets="runtime" />
     <!--
-      Used to enumerate test classes/methods when a project opts into test
-      atomization. Syntax-only: no compilation, no semantic model, no assembly
-      resolution. Unlike the Microsoft.Build packages this cannot be excluded at
-      runtime, since MSBuildLocator does not supply it. The assemblies load
-      lazily on first use, so workspaces that never atomize pay only the on-disk
-      size, not startup time.
+      Used to enumerate test classes and methods when a project opts into test
+      splitting. Parsing only: no compilation and no semantic model.
+      ExcludeAssets="runtime" for the same reason as the MSBuild packages above,
+      with RoslynResolver loading the SDK's copy at startup.
     -->
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.11.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.11.0" ExcludeAssets="runtime" />
   </ItemGroup>
 
   <ItemGroup>
