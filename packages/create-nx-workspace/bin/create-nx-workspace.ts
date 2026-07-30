@@ -1260,23 +1260,8 @@ async function determineReactOptions(
             label: 'SASS(.scss)       [ https://sass-lang.com   ]',
           },
           {
-            value: 'less',
-            label: 'LESS              [ https://lesscss.org     ]',
-          },
-          {
-            value: 'styled-components',
-            label:
-              'styled-components [ https://styled-components.com            ]',
-          },
-          {
-            value: '@emotion/styled',
-            label:
-              'emotion           [ https://emotion.sh                       ]',
-          },
-          {
-            value: 'styled-jsx',
-            label:
-              'styled-jsx        [ https://www.npmjs.com/package/styled-jsx ]',
+            value: 'none',
+            label: 'None',
           },
         ],
         initial: 'css',
@@ -1507,6 +1492,10 @@ async function determineAngularOptions(
           {
             value: 'scss',
             label: 'SASS(.scss)       [ https://sass-lang.com   ]',
+          },
+          {
+            value: 'sass',
+            label: 'SASS(.sass)       [ https://sass-lang.com   ]',
           },
           {
             value: 'less',

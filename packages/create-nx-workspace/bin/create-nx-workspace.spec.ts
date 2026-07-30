@@ -722,3 +722,72 @@ describe('node bundler prompt', () => {
     expect(bundlerQuestions()).toHaveLength(0);
   });
 });
+
+describe('stylesheet format prompts', () => {
+  const styleChoices = () => {
+    const question = (clack.autocomplete as Mock).mock.calls
+      .map(([q]) => q)
+      .find((q) => q?.message === 'Default stylesheet format');
+    return question.options.map((o: { value: string }) => o.value);
+  };
+
+  beforeEach(() => {
+    (clack.autocomplete as Mock).mockReset();
+    (clack.autocomplete as Mock).mockImplementation(
+      async ({ options }) => options[0].value
+    );
+  });
+
+  it.each([
+    [
+      'react',
+      Preset.ReactStandalone,
+      { bundler: 'vite', useReactRouter: false },
+    ],
+    ['react', Preset.NextJsStandalone, { nextAppDir: true, nextSrcDir: true }],
+  ])(
+    'should offer %s/%s only the formats its generator supports',
+    async (stack, preset, extra) => {
+      await determinePresetOptions({
+        _: [],
+        $0: '',
+        interactive: true,
+        workspaces: true,
+        name: 'myorg',
+        linter: 'eslint',
+        stack,
+        preset,
+        appName: 'app',
+        unitTestRunner: 'jest',
+        e2eTestRunner: 'playwright',
+        ...extra,
+      } as any);
+
+      expect(styleChoices()).toEqual(['css', 'scss', 'none']);
+    }
+  );
+
+  it('should offer Angular only the formats its generator supports', async () => {
+    await determinePresetOptions({
+      _: [],
+      $0: '',
+      interactive: true,
+      workspaces: true,
+      name: 'myorg',
+      linter: 'eslint',
+      stack: 'angular',
+      preset: Preset.AngularStandalone,
+      appName: 'app',
+      bundler: 'esbuild',
+      routing: true,
+      standaloneApi: true,
+      unitTestRunner: 'jest',
+      e2eTestRunner: 'playwright',
+      ssr: false,
+      zoneless: false,
+      prefix: 'app',
+    } as any);
+
+    expect(styleChoices()).toEqual(['css', 'scss', 'sass', 'less']);
+  });
+});
