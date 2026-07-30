@@ -83,6 +83,22 @@ export interface AnalysisSuccessResult {
   // restore output. Restore output is gitignored, so the workspace context cannot hash
   // it, yet restoring changes what evaluation reports.
   restoreMarkers?: RestoreMarker[];
+  /**
+   * Project roots whose targets were derived from C# sources rather than from
+   * project files alone — i.e. projects that produced atomized test targets.
+   *
+   * Absent (not empty) when nothing atomized, both so that output from an older
+   * analyzer still parses and so the common case is trivially detectable.
+   */
+  atomizedRoots?: string[];
+  /**
+   * Workspace-relative paths of sources that fed discovery but sit outside their
+   * project's directory — linked or shared files.
+   *
+   * `atomizedRoots` is hashed as a per-root glob, which by construction cannot
+   * reach these, so they are hashed alongside it.
+   */
+  atomizedExternalSources?: string[];
 }
 export interface RestoreMarker {
   path: string;
@@ -106,17 +122,38 @@ export interface DotNetAnalyzerOptions {
   restoreTargetName?: string;
   publishTargetName?: string;
   packTargetName?: string;
+  /**
+   * Name of the atomized parent target. Undefined disables test splitting
+   * entirely, which is the default.
+   */
+  testCiTargetName?: string;
+  /** Pre-derived group name; the analyzer does not compute one. */
+  testCiGroupName?: string;
+  testCiSplitBy?: 'class' | 'method';
+}
+
+/**
+ * A cached analysis plus the hash of the C# sources it was derived from.
+ *
+ * `sourceHash` is null whenever nothing atomized, which is both the common case
+ * and the cheap one: no glob hashing is performed on write or on read.
+ */
+interface CachedAnalysis {
+  result: AnalysisSuccessResult;
+  sourceHash: string | null;
 }
 
 interface AnalyzerCache {
   hash: string;
   inputsHash: string;
   result: AnalysisResult;
+  sourceHash: string | null;
 }
 
 interface PersistedAnalysis {
   result: AnalysisSuccessResult;
   inputsHash: string;
+  sourceHash: string | null;
 }
 
 let cache: AnalyzerCache | null = null;
@@ -177,14 +214,85 @@ async function calculateEvaluationInputsHash(
 const restoredWhenEvaluated = (marker: RestoreMarker) => marker.restored;
 const restoredNow = (marker: RestoreMarker) => existsSync(marker.path);
 
+/**
+ * Joins a project root and a glob pattern, the way `{projectRoot}` inputs are
+ * expanded for ordinary task hashing.
+ */
+function rootGlob(root: string, pattern: string): string {
+  const combined = `${root}/${pattern}`;
+  // Same problem Nx's own {projectRoot} substitution hits in task-hasher.ts:
+  // a workspace-root project's root is ".", and "./**" matches nothing.
+  return combined.startsWith('./') ? combined.slice(2) : combined;
+}
+
+/**
+ * Hash the C# sources of every project that produced atomized targets.
+ *
+ * Atomized targets are derived from the test classes and methods declared in a
+ * project's sources, but `calculateProjectFilesHash` only covers project files.
+ * Without this, adding or removing a test would leave the cached analysis in
+ * place and the new test would silently never get a target.
+ *
+ * Returns null when nothing atomized, which skips the work entirely — the point
+ * being that a workspace which never opts in pays nothing for this.
+ *
+ * All roots go into a single glob group on purpose. The underlying native
+ * implementation walks the whole file list once per group, so grouping per
+ * project root would make this O(roots x files) instead of O(files).
+ */
+async function computeSourceHash(
+  result: AnalysisSuccessResult
+): Promise<string | null> {
+  if (!result.atomizedRoots?.length) {
+    return null;
+  }
+
+  return await hashWithWorkspaceContext(workspaceRoot, [
+    ...result.atomizedRoots.map((root) => rootGlob(root, '**/*.cs')),
+    // Discovery reads MSBuild's Compile items, which can point outside the
+    // project. A linked test file would otherwise change the discovered units
+    // without changing this hash.
+    ...(result.atomizedExternalSources ?? []),
+  ]);
+}
+
+/**
+ * Whether a cached analysis still reflects what is on disk.
+ *
+ * A null `sourceHash` means the analysis did not depend on C# sources, so the
+ * project-files hash the entry is keyed by is already sufficient.
+ */
+async function isSourceHashCurrent(
+  sourceHash: string | null,
+  result: AnalysisSuccessResult
+): Promise<boolean> {
+  if (sourceHash === null) {
+    return true;
+  }
+
+  return sourceHash === (await computeSourceHash(result));
+}
+
+/**
+ * Whether a cached analysis still reflects what is on disk: both the files the
+ * evaluation read and, for projects that split, the sources those targets came
+ * from.
+ */
 async function isStillValid(
-  entry: { result: AnalysisSuccessResult; inputsHash: string } | undefined
+  entry:
+    | {
+        result: AnalysisResult;
+        inputsHash: string;
+        sourceHash: string | null;
+      }
+    | undefined
 ): Promise<boolean> {
   return (
     entry?.result !== undefined &&
     isAnalysisSuccessResult(entry.result) &&
     entry.inputsHash ===
-      (await calculateEvaluationInputsHash(entry.result, restoredNow))
+      (await calculateEvaluationInputsHash(entry.result, restoredNow)) &&
+    (await isSourceHashCurrent(entry.sourceHash, entry.result))
   );
 }
 
@@ -379,7 +487,7 @@ export async function analyzeProjects(
     // to allow retrying analysis in case of transient errors or errors fixed
     // that may not be reflected in the hash (like setting an env var).
     isAnalysisSuccessResult(cache.result) &&
-    (await isStillValid({ result: cache.result, inputsHash: cache.inputsHash }))
+    (await isStillValid(cache))
   ) {
     return cache.result;
   }
@@ -393,6 +501,7 @@ export async function analyzeProjects(
     cache = {
       hash: filesHash,
       inputsHash: persisted.inputsHash,
+      sourceHash: persisted.sourceHash,
       result: persisted.result,
     };
     return persisted.result;
@@ -405,15 +514,17 @@ export async function analyzeProjects(
       result,
       restoredWhenEvaluated
     );
+    const sourceHash = await computeSourceHash(result);
 
     // Update local cache
     cache = {
       hash: filesHash,
       inputsHash,
+      sourceHash,
       result,
     };
     // Update persistent cache
-    analyzerCache.set(filesHash, { result, inputsHash });
+    analyzerCache.set(filesHash, { result, inputsHash, sourceHash });
     analyzerCache.writeToDisk();
 
     return result;
@@ -433,6 +544,7 @@ export async function analyzeProjects(
       cache = {
         hash: filesHash,
         inputsHash: '',
+        sourceHash: null,
         result: errorResult,
       };
     }
