@@ -41,6 +41,7 @@ const mocks = {
   killChildOnHostExit: vi.fn(),
   killProcessTreeGraceful: vi.fn(() => Promise.resolve()),
   pluginCacheGet: vi.fn((_key: string): unknown => undefined),
+  hashArray: vi.fn(),
 };
 
 vi.mock('@nx/devkit/internal', async () => ({
@@ -50,6 +51,7 @@ vi.mock('@nx/devkit/internal', async () => ({
     mocks.hashWithWorkspaceContext(...args),
   hashObject: (value: unknown) => JSON.stringify(value),
   hashFile: (...args: unknown[]) => mocks.hashFile(...args),
+  hashArray: (content: string[]) => mocks.hashArray(content),
   workspaceDataDirectory: '/tmp/workspace-data',
   PluginCache: vi.fn(function (cachePath: string) {
     const store = (pluginCache.stores[cachePath] ??= {});
@@ -73,6 +75,7 @@ vi.mock('@nx/devkit/internal', async () => ({
 vi.mock('@nx/devkit', async () => ({
   ...(await vi.importActual<any>('@nx/devkit')),
   workspaceRoot: '/ws',
+  hashArray: (content: string[]) => mocks.hashArray(content),
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), verbose: vi.fn() },
 }));
 
@@ -103,6 +106,8 @@ describe('analyzeProjects', () => {
     mocks.hashWithWorkspaceContext.mockImplementation(async (_root, globs) =>
       globs.join('|')
     );
+    mocks.hashFile.mockImplementation((filePath) => `hash:${filePath}`);
+    mocks.hashArray.mockImplementation((content) => content.join('|'));
   });
 
   it('should stream the options then the file list over stdin and parse stdout', async () => {
@@ -503,6 +508,12 @@ describe('analyzer-client caching', () => {
   const hashedGlobs = () =>
     mocks.hashWithWorkspaceContext.mock.calls.map(([, g]) => g);
 
+  /** Source paths passed to hashFile, in call order. */
+  const hashedFiles = () =>
+    mocks.hashFile.mock.calls
+      .map(([path]) => path)
+      .filter((path) => !path.endsWith('MsbuildAnalyzer.dll'));
+
   /** How many times the analyzer was actually spawned. */
   const spawnCount = () => mocks.safeSpawn.mock.calls.length;
 
@@ -516,6 +527,9 @@ describe('analyzer-client caching', () => {
     mocks.hashWithWorkspaceContext.mockImplementation(async (_root, globs) =>
       globs.join('|')
     );
+    // Same, for the exact-path hashes external sources go through instead.
+    mocks.hashFile.mockImplementation((filePath) => `hash:${filePath}`);
+    mocks.hashArray.mockImplementation((content) => content.join('|'));
     ({ analyzeProjects, clearCache } = await import('./analyzer-client'));
   });
 
@@ -593,10 +607,25 @@ describe('analyzer-client caching', () => {
 
       await analyzeProjects(PROJECT_FILES);
 
-      expect(hashedGlobs()[1]).toEqual([
-        'apps/it/**/*.cs',
-        'libs/shared-tests/Linked.cs',
-      ]);
+      expect(hashedGlobs()[1]).toEqual(['apps/it/**/*.cs']);
+      expect(hashedFiles()).toEqual(['/ws/libs/shared-tests/Linked.cs']);
+    });
+
+    it('hashes an external source by its exact path, not as a glob pattern', async () => {
+      // atomizedExternalSources are literal paths a <Compile Include="..."> named,
+      // not patterns. Folded into the glob group above, a path containing a
+      // metacharacter would silently change what the group matches — a leading
+      // "!" makes it an exclusion, "*"/"["/"{" widen it into a pattern. Hashing
+      // it by exact path instead means the native glob matcher never sees it.
+      analyzerReturns({
+        ...ATOMIZED_ANALYSIS,
+        atomizedExternalSources: ['libs/!weird[name]/Linked.cs'],
+      });
+
+      await analyzeProjects(PROJECT_FILES);
+
+      expect(hashedFiles()).toEqual(['/ws/libs/!weird[name]/Linked.cs']);
+      expect(hashedGlobs()[1]).toEqual(['apps/it/**/*.cs']);
     });
 
     it('re-runs when a linked source outside the project root changes', async () => {
@@ -608,10 +637,10 @@ describe('analyzer-client caching', () => {
       expect(spawnCount()).toBe(1);
 
       clearCache();
-      mocks.hashWithWorkspaceContext.mockImplementation(async (_root, globs) =>
-        globs.some((g) => g.includes('shared-tests'))
+      mocks.hashFile.mockImplementation((filePath) =>
+        filePath.includes('shared-tests')
           ? 'linked-source-changed'
-          : globs.join('|')
+          : `hash:${filePath}`
       );
 
       await analyzeProjects(PROJECT_FILES);
