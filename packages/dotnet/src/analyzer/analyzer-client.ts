@@ -5,13 +5,13 @@ import {
   parseJson,
   workspaceRoot,
   ProjectConfiguration,
+  hashArray,
 } from '@nx/devkit';
 import {
   hashWithWorkspaceContext,
   workspaceDataDirectory,
   hashObject,
   hashFile,
-  hashArray,
   isCI,
   killChildOnHostExit,
   killProcessTreeGraceful,
