@@ -593,5 +593,10 @@
     "name": "nx-orval",
     "url": "https://github.com/artnikbrothers/nx-orval",
     "description": "Nx plugin for Orval: inferred, cached orval targets, affected-aware API clients, and generators to add Orval in one command"
+  },
+  {
+    "name": "@loomweaver/devkit",
+    "description": "Nx generators for LoomWeaver, an open-source plugin platform for Angular workbenches: weavers, distributions, frame plugins and integration seams.",
+    "url": "https://github.com/yesbert/loomweaver/tree/main/platform/libs/tooling/devkit"
   }
 ]
