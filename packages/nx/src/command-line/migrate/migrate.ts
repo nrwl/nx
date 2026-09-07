@@ -2345,6 +2345,7 @@ async function getPackageMigrationsUsingInstallImpl(
       .join(' ');
     try {
       await execAsync(addCommand, {
+        windowsHide: true,
         cwd: dir,
         env: {
           ...process.env,
