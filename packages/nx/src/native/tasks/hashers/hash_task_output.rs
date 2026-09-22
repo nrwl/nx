@@ -20,12 +20,14 @@ pub struct TaskOutputHashResult {
 /// The files under a dependency's declared `outputs` that `glob` selects,
 /// read from disk the way an `includeIgnored` fileset is, see
 /// `output_entries`. The outputs' expansion is shared by every task that
-/// reads them in one hashing call; `glob` then filters per task.
+/// reads them in one hashing call; `glob` then filters per task. A walk
+/// does not enter `skipped`, see `Source::skipping`.
 pub fn expand_task_outputs(
     workspace_root: &Path,
     glob: &str,
     outputs: &[String],
     cache: &FilesExpansionCache,
+    skipped: &[String],
 ) -> Result<FilesExpansion> {
     let key = format!("outputs:[{}]", outputs.join("\n"));
     let expansion = expand_cached(&key, cache, || {
@@ -35,7 +37,7 @@ pub fn expand_task_outputs(
             &positives,
             &negations,
             &ProjectScope::default(),
-            &Source::declared_outputs(workspace_root),
+            &Source::declared_outputs(workspace_root).skipping(skipped),
         )
     })?;
     let selected = build_glob_set(&[glob])?;
@@ -56,7 +58,8 @@ pub fn hash_task_output(
     cache: &FilesExpansionCache,
     index: &IgnoredIndex,
 ) -> Result<TaskOutputHashResult> {
-    let expansion = expand_task_outputs(workspace_root, glob, outputs, cache)?;
+    let expansion =
+        expand_task_outputs(workspace_root, glob, outputs, cache, &index.skipped_dirs())?;
     // Written by a task that has run, so never taken on trust.
     let hash = hash_files(
         workspace_root,
@@ -76,9 +79,15 @@ pub fn resolve_task_output_files(
     workspace_root: &Path,
     glob: &str,
     outputs: &[String],
+    skipped: &[String],
 ) -> Result<Vec<String>> {
-    let expansion =
-        expand_task_outputs(workspace_root, glob, outputs, &FilesExpansionCache::new())?;
+    let expansion = expand_task_outputs(
+        workspace_root,
+        glob,
+        outputs,
+        &FilesExpansionCache::new(),
+        skipped,
+    )?;
     Ok(expansion.files)
 }
 
@@ -214,7 +223,7 @@ mod tests {
     }
 
     fn files(temp: &TempDir, glob: &str, outputs: &[&str]) -> Vec<String> {
-        resolve_task_output_files(temp.path(), glob, &strings(outputs)).unwrap()
+        resolve_task_output_files(temp.path(), glob, &strings(outputs), &[]).unwrap()
     }
 
     fn hash(temp: &TempDir, glob: &str, outputs: &[&str], cache: &FilesExpansionCache) -> String {
@@ -384,12 +393,13 @@ mod tests {
         ] {
             let entry = |rest: &str| spelling.join(rest).to_string_lossy().to_string();
             assert_eq!(
-                resolve_task_output_files(root, "**/*.js", &[entry("dist/libs/lib")]).unwrap(),
+                resolve_task_output_files(root, "**/*.js", &[entry("dist/libs/lib")], &[]).unwrap(),
                 vec!["dist/libs/lib/index.js"]
             );
             // A glob's tail does not exist; it resolves through its prefix.
             assert_eq!(
-                resolve_task_output_files(root, "**/*.js", &[entry("dist/libs/**/*.js")]).unwrap(),
+                resolve_task_output_files(root, "**/*.js", &[entry("dist/libs/**/*.js")], &[])
+                    .unwrap(),
                 vec!["dist/libs/lib/index.js"]
             );
         }

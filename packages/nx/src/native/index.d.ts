@@ -106,7 +106,7 @@ export declare class FileLock {
 }
 
 export declare class HashPlanInspector {
-  constructor(allWorkspaceFiles: ExternalObject<Array<FileData>>, projectFileMap: ExternalObject<Record<string, Array<FileData>>>, workspaceRoot: string)
+  constructor(allWorkspaceFiles: ExternalObject<Array<FileData>>, projectFileMap: ExternalObject<Record<string, Array<FileData>>>, workspaceRoot: string, skippedDirectories?: Array<string> | undefined | null)
   /** @deprecated Use `inspectInputs()` instead for structured output. */
   inspect(hashPlans: ExternalObject<Record<string, Array<HashInstruction>>>): Record<string, string[]>
   /**
@@ -766,9 +766,11 @@ export declare const enum EventType {
 /**
  * The files an `includeIgnored` fileset group matches on disk, sorted.
  * Given the workspace's project roots, an entry skips projects nested below
- * the one it reads from, as hashing does.
+ * the one it reads from, as hashing does. `skippedDirectories` are the
+ * configured Nx cache and workspace-data locations, which this reads from
+ * disk and so must skip itself.
  */
-export declare function expandFilesInput(workspaceRoot: string, globs: Array<string>, projectRoots?: Array<string> | undefined | null): Array<string>
+export declare function expandFilesInput(workspaceRoot: string, globs: Array<string>, projectRoots?: Array<string> | undefined | null, skippedDirectories?: Array<string> | undefined | null): Array<string>
 
 export declare function expandOutputs(directory: string, entries: Array<string>): Array<string>
 
@@ -950,6 +952,12 @@ export interface HashedTask {
 
 export interface HasherOptions {
   selectivelyHashTsConfig: boolean
+  /**
+   * Workspace-relative directories a disk-backed walk never enters: the
+   * Nx cache and workspace-data locations when they sit inside the
+   * workspace. The walker only knows their default spots under `.nx`.
+   */
+  skippedDirectories?: Array<string>
 }
 
 export declare function hashFile(file: string): string | null

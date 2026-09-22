@@ -17,6 +17,8 @@ pub struct HashPlanInspector {
     all_workspace_files: Arc<Vec<FileData>>,
     project_file_map: Arc<HashMap<String, Vec<FileData>>>,
     workspace_root: String,
+    /// The configured cache directories no disk walk here enters.
+    skipped_directories: Vec<String>,
     // The workspace files indexed by path, so workspace filesets and
     // disk-backed groups resolve the same way here as in the hasher. Built on
     // first use.
@@ -33,11 +35,15 @@ impl HashPlanInspector {
         #[napi(ts_arg_type = "ExternalObject<Record<string, Array<FileData>>>")]
         project_file_map: &External<Arc<HashMap<String, Vec<FileData>>>>,
         workspace_root: String,
+        skipped_directories: Option<Vec<String>>,
     ) -> Self {
         Self {
             all_workspace_files: Arc::clone(all_workspace_files),
             project_file_map: Arc::clone(project_file_map),
             workspace_root,
+            skipped_directories: crate::native::walker::skippable_dirs(
+                &skipped_directories.unwrap_or_default(),
+            ),
             tracked: WorkspaceFileIndex::new(Arc::clone(all_workspace_files)),
         }
     }
@@ -180,7 +186,8 @@ impl HashPlanInspector {
                     &Source::fileset_reading_disk(
                         &|path| self.tracked.tracks(path),
                         workspace_root,
-                    ),
+                    )
+                    .skipping(&self.skipped_directories),
                 )?
                 .files;
                 Ok(HashInputsBuilder {
@@ -193,6 +200,7 @@ impl HashPlanInspector {
                     std::path::Path::new(&self.workspace_root),
                     glob,
                     dep_outputs,
+                    &self.skipped_directories,
                 )
                 .map(|files| files.into_iter().collect())
                 .unwrap_or_else(|_| dep_outputs.iter().cloned().collect());

@@ -50,6 +50,9 @@ pub(crate) struct Source<'a> {
     /// The workspace a path the source does not track is stat'ed in. `None`
     /// when the source is the whole answer and the disk is never read.
     disk: Option<&'a Path>,
+    /// Directories a walk does not enter on top of the hardcoded ones: the
+    /// configured Nx cache and workspace-data locations, see `skipping`.
+    skipped: &'a [String],
 }
 
 impl<'a> Source<'a> {
@@ -64,6 +67,7 @@ impl<'a> Source<'a> {
             tracked_file: Box::new(tracked_file),
             list_directory: Box::new(list_directory),
             disk: Some(workspace_root),
+            skipped: &[],
         }
     }
 
@@ -76,7 +80,14 @@ impl<'a> Source<'a> {
             tracked_file: Box::new(tracked_file),
             list_directory: disk_files(workspace_root),
             disk: Some(workspace_root),
+            skipped: &[],
         }
+    }
+
+    /// Never walks into `skipped`, workspace-relative as `skippable_dirs`
+    /// gives them. A glob rooted inside one still reads it.
+    pub(crate) fn skipping(self, skipped: &'a [String]) -> Self {
+        Self { skipped, ..self }
     }
 
     /// The same, for a caller with no workspace context either.
@@ -106,6 +117,7 @@ impl<'a> Source<'a> {
                 )
             }),
             disk: None,
+            skipped: &[],
         }
     }
 }
@@ -166,6 +178,7 @@ pub(crate) fn expand_entries(
         tracked_file,
         list_directory,
         disk,
+        skipped,
     } = source;
 
     // One question asked at every place a path joins `found`, so no entry
@@ -210,6 +223,7 @@ pub(crate) fn expand_entries(
                 .filter(|dir| root.is_empty() || dir.starts_with(&format!("{root}/")))
                 .map(str::to_string),
         );
+        skip.extend(skipped.iter().cloned());
         if let Some(under) = list_directory(root, &accept, &skip) {
             // Filtered again: a source is asked to apply `accept` so it can
             // skip work, not trusted to have done it.

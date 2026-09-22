@@ -53,6 +53,37 @@ pub(crate) mod tests {
         expand_globs(globs, &[], &Source::fileset_from_disk(workspace_root))
     }
 
+    /// A configured cache directory is skipped by a walk that passes over it,
+    /// and still read by a glob pointed straight at it — the same as a
+    /// hardcoded ignore.
+    #[test]
+    fn a_configured_cache_directory_is_skipped_unless_a_glob_names_it() {
+        let temp = TempDir::new().unwrap();
+        temp.child("tmp/keep.txt").write_str("k").unwrap();
+        temp.child("tmp/nx-cache/d/out.js").write_str("o").unwrap();
+        temp.child("tmp/nx-data/project-graph.json")
+            .write_str("{}")
+            .unwrap();
+        let skipped = ["tmp/nx-cache".to_string(), "tmp/nx-data".to_string()];
+        let expand = |globs: &[&str], skipped: &[String]| {
+            expand_globs(
+                globs,
+                &[],
+                &Source::fileset_from_disk(temp.path()).skipping(skipped),
+            )
+            .unwrap()
+            .files
+        };
+
+        assert_eq!(expand(&["tmp/**"], &skipped), vec!["tmp/keep.txt"]);
+        assert_eq!(
+            expand(&["tmp/nx-cache/**"], &skipped),
+            vec!["tmp/nx-cache/d/out.js"]
+        );
+        // Nothing configured: the cache is just another directory again.
+        assert_eq!(expand(&["tmp/**"], &[]).len(), 3);
+    }
+
     /// `expand_files` with a workspace context to lean on.
     fn expand_files_with(
         workspace_root: &Path,

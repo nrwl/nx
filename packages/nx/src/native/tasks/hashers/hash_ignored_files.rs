@@ -121,12 +121,16 @@ pub(crate) fn collect_ignored_file_paths(
 #[napi]
 /// The files an `includeIgnored` fileset group matches on disk, sorted.
 /// Given the workspace's project roots, an entry skips projects nested below
-/// the one it reads from, as hashing does.
+/// the one it reads from, as hashing does. `skippedDirectories` are the
+/// configured Nx cache and workspace-data locations, which this reads from
+/// disk and so must skip itself.
 pub fn expand_files_input(
     workspace_root: PathBuf,
     globs: Vec<String>,
     project_roots: Option<Vec<String>>,
+    skipped_directories: Option<Vec<String>>,
 ) -> Result<Vec<String>> {
+    let skipped = crate::native::walker::skippable_dirs(&skipped_directories.unwrap_or_default());
     let roots = match project_roots {
         Some(all) => {
             let all: BTreeSet<String> = all
@@ -138,7 +142,11 @@ pub fn expand_files_input(
         }
         None => Vec::new(),
     };
-    collect_ignored_file_paths(&globs, &roots, &Source::fileset_from_disk(&workspace_root))
+    collect_ignored_file_paths(
+        &globs,
+        &roots,
+        &Source::fileset_from_disk(&workspace_root).skipping(&skipped),
+    )
 }
 
 #[cfg(test)]

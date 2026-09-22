@@ -27,6 +27,9 @@ vi.mock('../../native', async (importOriginal) => ({
     globs.filter((g) => !g.startsWith('!'))
   ),
 }));
+vi.mock('../../hasher/disk-walk-skipped-directories', () => ({
+  diskWalkSkippedDirectories: vi.fn(() => ['tmp/nx-cache']),
+}));
 vi.mock('../../native/transform-objects', () => ({
   transformProjectGraphForRust: vi.fn((g) => g),
   transformProjectGraphForLocators: vi.fn((g) => g),
@@ -230,7 +233,8 @@ describe('getExpandedTaskInputs', () => {
     expect(expandFilesInput as unknown as Mock).toHaveBeenCalledWith(
       expect.any(String),
       ['libs/myproj/generated/a.json', '!libs/myproj/generated/b.json'],
-      ['libs/myproj']
+      ['libs/myproj'],
+      ['tmp/nx-cache']
     );
     expect(result).toEqual({
       general: ['libs/myproj/generated/a.json'],
@@ -255,7 +259,8 @@ describe('getExpandedTaskInputs', () => {
         'libs/myproj/gen/{a,b}/*.ts',
         '!libs/myproj/gen/b/x.ts',
       ],
-      ['libs/myproj']
+      ['libs/myproj'],
+      ['tmp/nx-cache']
     );
   });
 
@@ -288,7 +293,8 @@ describe('getExpandedTaskInputs', () => {
     expect(expandFilesInput as unknown as Mock).toHaveBeenCalledWith(
       expect.any(String),
       ['libs/myproj/{a.json', 'libs/myproj/b.json'],
-      ['libs/myproj']
+      ['libs/myproj'],
+      ['tmp/nx-cache']
     );
   });
 

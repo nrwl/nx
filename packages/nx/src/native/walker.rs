@@ -388,6 +388,23 @@ where
 // Both want the same thing: every file under a directory, workspace-relative.
 // ---------------------------------------------------------------------------
 
+/// Whether a configured skipped directory is a plain workspace-relative
+/// path. An empty entry, `.`, `..` or an absolute path would name the root
+/// or leave it, so it is not a skip.
+pub(crate) fn is_skippable_dir(dir: &str) -> bool {
+    let mut components = Path::new(dir).components().peekable();
+    components.peek().is_some() && components.all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
+/// The configured skipped directories a walk can take, see `is_skippable_dir`.
+pub(crate) fn skippable_dirs(dirs: &[String]) -> Vec<String> {
+    dirs.iter()
+        .map(|dir| dir.trim_matches('/'))
+        .filter(|dir| is_skippable_dir(dir))
+        .map(str::to_string)
+        .collect()
+}
+
 /// The transient files the watch never reports. The hardcoded directories
 /// come from `create_walker`, which vetoes them for every walk.
 fn transient_skips() -> Result<Arc<NxGlobSet>> {
@@ -549,12 +566,13 @@ pub(crate) fn read_directory(
 
 /// Every file under `dir`, for the index adopting it as a listing. A
 /// directory that does not exist yet is empty rather than missing, so
-/// tracking one before its task writes it is not an error.
-pub(crate) fn seed_walk(workspace_root: &Path, dir: &str) -> Option<Vec<String>> {
+/// tracking one before its task writes it is not an error. Directories in
+/// `skip` are not entered.
+pub(crate) fn seed_walk(workspace_root: &Path, dir: &str, skip: &[String]) -> Option<Vec<String>> {
     if std::fs::symlink_metadata(workspace_root.join(dir)).is_err() {
         return Some(Vec::new());
     }
-    read_directory(workspace_root, dir, &|_| true, &[])
+    read_directory(workspace_root, dir, &|_| true, skip)
 }
 
 #[cfg(test)]
@@ -915,7 +933,7 @@ nested/child-two/
             temp.child(file).write_str("").unwrap();
         }
 
-        let mut files = seed_walk(temp.path(), "").unwrap();
+        let mut files = seed_walk(temp.path(), "", &[]).unwrap();
         files.sort();
         assert_eq!(files, vec!["_tmp_notes.txt", "keep.ts"]);
     }
