@@ -1,4 +1,4 @@
-import { Argv, CommandModule, showHelp } from 'yargs';
+import type { Argv, CommandModule } from 'yargs';
 import { handleErrors } from '../../utils/handle-errors';
 import { handleImport } from '../../utils/handle-import';
 import { linkToNxDevAndExamples } from '../yargs-utils/documentation';
@@ -9,7 +9,10 @@ import {
   withTuiOptions,
 } from '../yargs-utils/shared-options';
 
+let runArgv: Argv;
+
 function withRunOneCommandOptions(yargs: Argv) {
+  runArgv = yargs;
   return withTuiOptions(withRunOneOptions(withBatch(yargs)));
 }
 
@@ -27,7 +30,7 @@ export const yargsRunCommand: CommandModule = {
   handler: async (args) => {
     // `run` forwards --help to the executor, and without a target there is none.
     if (args.help && !args['project:target:configuration'] && !args.target) {
-      showHelp();
+      runArgv.showHelp();
       process.exit(0);
     }
     const exitCode = await handleErrors(
@@ -56,7 +59,7 @@ export const yargsNxInfixCommand: CommandModule = {
       async () => {
         // Yargs parses <target> as 'undefined' if running just 'nx'
         if (!args.target || args.target === 'undefined') {
-          showHelp();
+          runArgv.showHelp();
           process.exit(1);
         }
         return (await handleImport('./run-one.js', __dirname)).runOne(

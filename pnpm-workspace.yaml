@@ -108,7 +108,7 @@ catalog:
   webpack-dev-server: '5.2.4'
   which: '^3.0.1'
   yaml: '^2.8.3'
-  yargs: '^17.6.2'
+  yargs: '^18.0.0'
   yargs-parser: '^22.0.0'
 catalogs:
   angular:

@@ -6,14 +6,19 @@ import {
 } from '../../yargs-utils/documentation';
 import { withVerbose } from '../../yargs-utils/shared-options';
 
+let connectArgv: Argv;
+let viewLogsArgv: Argv;
+
 export const yargsConnectCommand: CommandModule = {
   command: 'connect',
   aliases: ['connect-to-nx-cloud'],
   describe: `Connect workspace to Nx Cloud.`,
-  builder: (yargs) =>
-    linkToNxDevAndExamples(withConnectOptions(yargs), 'connect'),
+  builder: (yargs) => {
+    connectArgv = yargs;
+    return linkToNxDevAndExamples(withConnectOptions(yargs), 'connect');
+  },
   handler: async (args: any) => {
-    exitWithHelpIfRequested();
+    exitWithHelpIfRequested(connectArgv);
     const checkRemote = process.env.NX_SKIP_CHECK_REMOTE !== 'true';
     await (
       await handleImport('./connect-to-nx-cloud.js', __dirname)
@@ -34,8 +39,9 @@ export const yargsViewLogsCommand: CommandModule = {
   command: 'view-logs',
   describe:
     'Enables you to view and interact with the logs via the advanced analytic UI from Nx Cloud to help you debug your issue. To do this, Nx needs to connect your workspace to Nx Cloud and upload the most recent run details. Only the metrics are uploaded, not the artefacts.',
+  builder: (yargs) => (viewLogsArgv = yargs),
   handler: async () => {
-    exitWithHelpIfRequested();
+    exitWithHelpIfRequested(viewLogsArgv);
     process.exit(
       await (await handleImport('./view-logs.js', __dirname)).viewLogs()
     );

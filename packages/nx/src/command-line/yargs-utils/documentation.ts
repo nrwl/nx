@@ -1,11 +1,8 @@
 import * as pc from 'picocolors';
-import yargs = require('yargs');
+import type { Argv } from 'yargs';
 import { examples } from '../examples';
 
-export function linkToNxDevAndExamples<T>(
-  yargs: yargs.Argv<T>,
-  command: string
-) {
+export function linkToNxDevAndExamples<T>(yargs: Argv<T>, command: string) {
   (examples[command] || []).forEach((t) => {
     yargs = yargs.example(`$0 ${t.command}`, t.description);
   });
@@ -30,7 +27,7 @@ export function isHelpRequested(args: string[]) {
  * Yargs' built-in help is disabled, and bin/nx.ts parses Nx Cloud commands
  * directly, skipping initLocal's --help handling.
  */
-export function exitWithHelpIfRequested() {
+export function exitWithHelpIfRequested(yargs: Argv) {
   if (isHelpRequested(process.argv)) {
     yargs.showHelp();
     process.exit(0);
