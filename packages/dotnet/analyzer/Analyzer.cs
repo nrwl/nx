@@ -230,7 +230,7 @@ public static class Analyzer
                         .SelectMany(instance => instance.ImportPaths)
                         .Any(path => ProjectUtilities.IsUnderDirectory(path, extensionsDirectory));
 
-                    var targets = TargetBuilder.BuildTargets(
+                    var buildResult = TargetBuilder.BuildTargets(
                         projectName,
                         Path.GetFileName(projectPath),
                         isTest,
@@ -254,10 +254,11 @@ public static class Analyzer
                                 .DefaultIfEmpty(primaryNode.ProjectInstance)
                                 .Select(CollectProperties),
                             isTest),
-                        Targets = targets,
+                        Targets = buildResult.Targets,
                         Metadata = new Models.ProjectMetadata
                         {
-                            Technologies = ProjectUtilities.GetTechnologies(projectPath)
+                            Technologies = ProjectUtilities.GetTechnologies(projectPath),
+                            TargetGroups = buildResult.TargetGroups
                         }
                     };
 
