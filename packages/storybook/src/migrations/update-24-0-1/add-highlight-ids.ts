@@ -6,7 +6,7 @@ import {
   type StringChange,
   type Tree,
 } from '@nx/devkit';
-import { ensureTypescript } from '@nx/js/internal';
+import { ensureClassicTypescript } from '@nx/js/internal';
 import type {
   CallExpression,
   Identifier,
@@ -35,7 +35,7 @@ type ImportBindings = {
 
 let tsModule: typeof import('typescript') | undefined;
 
-function getTypescript(): typeof import('typescript') {
+function getTypescript(): TypescriptAst {
   tsModule ??= ensureTypescript();
   return tsModule;
 }
@@ -90,7 +90,7 @@ export default async function addHighlightIds(tree: Tree) {
 // `useChannel`, which Storybook types as `(eventName: string, ...args: any)`.
 // Any other payload can have a type that rejects the new property.
 function addIds(filePath: string, content: string): string {
-  const ts = getTypescript();
+  const ts = getTypescript('The "add-highlight-ids" migration');
   const sourceFile = ts.createSourceFile(
     filePath,
     content,
@@ -232,7 +232,7 @@ function createImportBindingCheck(
 
 function createChecker(sourceFile: SourceFile): TypeChecker {
   const fileName = sourceFile.fileName;
-  return getTypescript()
+  return ts
     .createProgram(
       [fileName],
       { noLib: true, noResolve: true, allowJs: true, types: [] },

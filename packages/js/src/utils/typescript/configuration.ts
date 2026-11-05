@@ -1,10 +1,18 @@
 import type { Tree } from '@nx/devkit';
+import { parseTsConfigContent } from '@nx/devkit/internal';
 import { dirname } from 'path';
 import type { CompilerOptions } from 'typescript';
-import { ensureTypescript } from './ensure-typescript';
-import { createTreeParseConfigHost } from './ts-config';
+import { createTreeParseConfigHost, readTsConfig } from './ts-config';
 
-let ts: typeof import('typescript');
+const enumOptions = new Set<string>([
+  'importsNotUsedAsValues',
+  'jsx',
+  'module',
+  'moduleDetection',
+  'moduleResolution',
+  'newLine',
+  'target',
+]);
 
 /**
  * Cleans up the provided compiler options to only include the options that are
@@ -15,51 +23,23 @@ export function getNeededCompilerOptionOverrides(
   compilerOptions: Record<keyof CompilerOptions, any>,
   tsConfigPath: string
 ): Record<keyof CompilerOptions, any> {
-  if (!ts) {
-    ts = ensureTypescript();
-  }
-
   const host = createTreeParseConfigHost(tree);
-
-  const parsed = ts.parseJsonConfigFileContent(
-    ts.readConfigFile(tsConfigPath, host.readFile).config,
-    host,
-    dirname(tsConfigPath)
+  const parsed = readTsConfig(tsConfigPath, host);
+  // TypeScript accepts several spellings of an enum value and numbers some
+  // enums differently between versions, so it parses the given values too.
+  const given = parseTsConfigContent(
+    { compilerOptions, files: [] },
+    dirname(tsConfigPath),
+    host
   );
-
-  const optionEnums: Record<string, Record<string, unknown>> = {
-    importsNotUsedAsValues: ts.ImportsNotUsedAsValues,
-    jsx: ts.JsxEmit,
-    module: ts.ModuleKind,
-    moduleDetection: ts.ModuleDetectionKind,
-    moduleResolution: ts.ModuleResolutionKind,
-    newLine: ts.NewLineKind,
-    target: ts.ScriptTarget,
-  };
-  // ModuleKind: { CommonJS: 'commonjs', ... } => ModuleKind: { commonjs: 'CommonJS', ... }
-  const reversedOptionEnumValues: Record<string, Record<string, string>> = {
-    jsx: reverseEnum(ts.server.protocol.JsxEmit),
-    module: reverseEnum(ts.server.protocol.ModuleKind),
-    moduleResolution: reverseEnum(ts.server.protocol.ModuleResolutionKind),
-    newLine: reverseEnum(ts.server.protocol.NewLineKind),
-    target: reverseEnum(ts.server.protocol.ScriptTarget),
-  };
-  const matchesValue = (key: string, enumObj: Record<string, unknown>) => {
-    const reversed = reversedOptionEnumValues[key];
-    return (
-      parsed.options[key] === enumObj[compilerOptions[key]] ||
-      (reversed !== undefined &&
-        parsed.options[key] === enumObj[reversed[compilerOptions[key]]])
-    );
-  };
 
   const result: Record<string, unknown> = {};
   for (const key of Object.keys(compilerOptions)) {
-    const enumObj = optionEnums[key];
-    if (enumObj) {
-      if (parsed.options[key] === undefined) {
-        result[key] = compilerOptions[key];
-      } else if (!matchesValue(key, enumObj)) {
+    if (enumOptions.has(key)) {
+      if (
+        parsed.options[key] === undefined ||
+        parsed.options[key] !== given.options[key]
+      ) {
         result[key] = compilerOptions[key];
       }
     } else if (parsed.options[key] !== compilerOptions[key]) {
@@ -68,11 +48,4 @@ export function getNeededCompilerOptionOverrides(
   }
 
   return result;
-}
-
-function reverseEnum(enumObj: Record<string, string>): Record<string, string> {
-  return Object.keys(enumObj).reduce<Record<string, string>>((acc, key) => {
-    acc[enumObj[key]] = key;
-    return acc;
-  }, {});
 }

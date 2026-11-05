@@ -9,8 +9,9 @@ import type {
   SourceFile,
 } from 'typescript';
 import { ensureTypescript } from '@nx/js/internal';
+import type { TypescriptAst } from '@nx/devkit/internal';
 
-let tsModule: typeof import('typescript');
+let tsModule: TypescriptAst;
 
 export type ngModuleDecoratorProperty =
   | 'imports'
@@ -61,7 +62,7 @@ export function insertNgModuleProperty(
   }
 
   const { getDecorators } = getTsEsLintTypeUtils();
-  const ngModuleDecorator = getDecorators(ngModuleClassDeclaration)?.find(
+  const ngModuleDecorator = getDecorators(ngModuleClassDeclaration).find(
     (decorator) =>
       tsModule.isCallExpression(decorator.expression) &&
       tsModule.isIdentifier(decorator.expression.expression) &&
@@ -226,7 +227,7 @@ function findPropertyAssignment(
   ) as PropertyAssignment;
 }
 
-let tsUtils: typeof import('@typescript-eslint/type-utils') | undefined;
-function getTsEsLintTypeUtils(): typeof import('@typescript-eslint/type-utils') {
+let tsUtils;
+function getTsEsLintTypeUtils() {
   return tsUtils ?? require('@typescript-eslint/type-utils');
 }

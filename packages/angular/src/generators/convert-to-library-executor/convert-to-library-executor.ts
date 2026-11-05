@@ -23,7 +23,7 @@ import {
 } from '@nx/devkit/internal';
 import {
   createTreeParseConfigHost,
-  ensureTypescript,
+  ensureClassicTypescript,
   extendsResolutionFailed,
   isEntryPointDirectoryExport,
   isLibraryBuilderEntryFile,
@@ -976,7 +976,8 @@ function resolveCompilationMode(
   return undefined;
 }
 
-// Matches `getExtendedConfigPath` in @angular/compiler-cli.
+// Matches `getExtendedConfigPath` in @angular/compiler-cli, which supports
+// only TypeScript 6, so this keeps TypeScript 6's resolver.
 function resolveExtendedConfig(
   host: TreeParseConfigHost,
   tsConfigPath: string,
@@ -992,7 +993,9 @@ function resolveExtendedConfig(
         return candidatePath;
       }
     } else {
-      const ts = ensureTypescript();
+      const ts = ensureClassicTypescript(
+        'The Angular "convert-to-library-executor" generator'
+      );
       const { resolvedModule } = ts.nodeModuleNameResolver(
         candidate,
         tsConfigPath,
@@ -1015,7 +1018,9 @@ function extendsTsConfigFails(
   tsConfigPath: string,
   extendsValue: string
 ): boolean {
-  const { errors } = ensureTypescript().parseJsonConfigFileContent(
+  const { errors } = ensureClassicTypescript(
+    'The Angular "convert-to-library-executor" generator'
+  ).parseJsonConfigFileContent(
     { extends: extendsValue, files: [] },
     host,
     nativeDirname(tsConfigPath)
