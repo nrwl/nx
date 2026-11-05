@@ -13,11 +13,7 @@ const TYPESCRIPT_FOUND_N_ERRORS_WATCHING_FOR_FILE_CHANGES = 6194;
 const ERROR_COUNT_REGEX = /Found (\d+) errors/;
 
 function getErrorCountFromMessage(messageText: string) {
-  const match = ERROR_COUNT_REGEX.exec(messageText);
-  if (!match) {
-    throw new Error(`Unexpected TypeScript watch status: ${messageText}`);
-  }
-  return Number.parseInt(match[1]);
+  return Number.parseInt(ERROR_COUNT_REGEX.exec(messageText)[1]);
 }
 
 export interface TypescriptCompilationResult {
@@ -42,33 +38,37 @@ export function compileTypeScriptFiles(
 
   return {
     iterator: createAsyncIterable<TypescriptCompilationResult>(
-      async ({ next, done }) => {
-        if (normalizedOptions.watch) {
-          const host = compileTypeScriptWatcher(
-            tscOptions,
-            async (d: Diagnostic) => {
-              if (
-                d.code === TYPESCRIPT_FOUND_N_ERRORS_WATCHING_FOR_FILE_CHANGES
-              ) {
-                await postCompilationCallback();
-                next(
-                  getResult(
-                    getErrorCountFromMessage(d.messageText as string) === 0
-                  )
-                );
+      async ({ next, done, error }) => {
+        try {
+          if (normalizedOptions.watch) {
+            const host = compileTypeScriptWatcher(
+              tscOptions,
+              async (d: Diagnostic) => {
+                if (
+                  d.code === TYPESCRIPT_FOUND_N_ERRORS_WATCHING_FOR_FILE_CHANGES
+                ) {
+                  await postCompilationCallback();
+                  next(
+                    getResult(
+                      getErrorCountFromMessage(d.messageText as string) === 0
+                    )
+                  );
+                }
               }
-            }
-          );
+            );
 
-          tearDown = () => {
-            host.close();
+            tearDown = () => {
+              host.close();
+              done();
+            };
+          } else {
+            const { success } = compileTypeScript(tscOptions);
+            await postCompilationCallback();
+            next(getResult(success));
             done();
-          };
-        } else {
-          const { success } = compileTypeScript(tscOptions);
-          await postCompilationCallback();
-          next(getResult(success));
-          done();
+          }
+        } catch (e) {
+          error(e);
         }
       }
     ),
