@@ -541,9 +541,6 @@ catalogs:
       specifier: ^2.4.0
       version: 2.6.0
   typescript:
-    '@phenomnomnominal/tsquery':
-      specifier: ~6.2.0
-      version: 6.2.0
     '@types/node':
       specifier: ^24.11.0
       version: 24.12.2
@@ -2162,9 +2159,6 @@ importers:
       '@nx/webpack':
         specifier: workspace:*
         version: link:../webpack
-      '@phenomnomnominal/tsquery':
-        specifier: catalog:typescript
-        version: 6.2.0(typescript@6.0.3)
       '@schematics/angular':
         specifier: catalog:angular-supported-versions
         version: 22.3.0(chokidar@6.0.0)
@@ -2433,9 +2427,6 @@ importers:
       '@nx/js':
         specifier: workspace:*
         version: link:../js
-      '@phenomnomnominal/tsquery':
-        specifier: catalog:typescript
-        version: 6.2.0(typescript@6.0.3)
       cypress:
         specifier: '>= 13 < 17'
         version: 16.4.0
@@ -2611,9 +2602,6 @@ importers:
       '@nx/js':
         specifier: workspace:*
         version: link:../js
-      '@phenomnomnominal/tsquery':
-        specifier: catalog:typescript
-        version: 6.2.0(typescript@6.0.3)
       '@typescript-eslint/parser':
         specifier: ^8.0.0
         version: 8.73.0(eslint@10.15.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)(typescript@7.1.0-beta)
@@ -2762,9 +2750,6 @@ importers:
       '@nx/js':
         specifier: workspace:*
         version: link:../js
-      '@phenomnomnominal/tsquery':
-        specifier: catalog:typescript
-        version: 6.2.0(typescript@6.0.3)
       identity-obj-proxy:
         specifier: catalog:jest
         version: 3.0.0
@@ -3021,9 +3006,6 @@ importers:
       '@nx/web':
         specifier: workspace:*
         version: link:../web
-      '@phenomnomnominal/tsquery':
-        specifier: catalog:typescript
-        version: 6.2.0(typescript@6.0.3)
       copy-webpack-plugin:
         specifier: ^14.0.0
         version: 14.0.0(webpack@5.112.2)
@@ -3436,9 +3418,6 @@ importers:
       '@nx/web':
         specifier: workspace:*
         version: link:../web
-      '@phenomnomnominal/tsquery':
-        specifier: catalog:typescript
-        version: 6.2.0(typescript@6.0.3)
       babel-plugin-react-compiler:
         specifier: ^1.0.0
         version: 1.0.0
@@ -3607,9 +3586,6 @@ importers:
       '@nx/js':
         specifier: workspace:*
         version: link:../js
-      '@phenomnomnominal/tsquery':
-        specifier: catalog:typescript
-        version: 6.2.0(typescript@6.0.3)
       '@rollup/plugin-babel':
         specifier: ^6.0.4
         version: 6.0.4(@babel/core@7.29.7(supports-color@10.2.2))(@types/babel__core@7.20.5)(rollup@4.62.4)(supports-color@10.2.2)
@@ -3668,9 +3644,6 @@ importers:
       '@nx/js':
         specifier: workspace:*
         version: link:../js
-      '@phenomnomnominal/tsquery':
-        specifier: catalog:typescript
-        version: 6.2.0(typescript@6.0.3)
       '@rsbuild/core':
         specifier: ^1.0.0 || ^2.0.0
         version: 2.0.15(@module-federation/runtime-tools@2.3.3(node-fetch@3.3.2))(core-js@3.36.1)
@@ -3699,9 +3672,6 @@ importers:
       '@nx/web':
         specifier: workspace:*
         version: link:../web
-      '@phenomnomnominal/tsquery':
-        specifier: catalog:typescript
-        version: 6.2.0(typescript@6.0.3)
       '@rspack/core':
         specifier: ^1.0.0 || ^2.0.0
         version: 2.0.8(@module-federation/runtime-tools@2.3.3(node-fetch@3.3.2))(@swc/helpers@0.5.23)
@@ -3799,9 +3769,6 @@ importers:
       '@nx/web':
         specifier: workspace:*
         version: link:../web
-      '@phenomnomnominal/tsquery':
-        specifier: catalog:typescript
-        version: 6.2.0(typescript@6.0.3)
       semver:
         specifier: 'catalog:'
         version: 7.8.6
@@ -3830,9 +3797,6 @@ importers:
       '@nx/vitest':
         specifier: workspace:*
         version: link:../vitest
-      '@phenomnomnominal/tsquery':
-        specifier: catalog:typescript
-        version: 6.2.0(typescript@6.0.3)
       ajv:
         specifier: 'catalog:'
         version: 8.20.0
@@ -3870,9 +3834,6 @@ importers:
       '@nx/js':
         specifier: workspace:*
         version: link:../js
-      '@phenomnomnominal/tsquery':
-        specifier: catalog:typescript
-        version: 6.2.0(typescript@6.0.3)
       semver:
         specifier: 'catalog:'
         version: 7.8.6
@@ -4005,9 +3966,6 @@ importers:
       '@nx/js':
         specifier: workspace:*
         version: link:../js
-      '@phenomnomnominal/tsquery':
-        specifier: catalog:typescript
-        version: 6.2.0(typescript@6.0.3)
       ajv:
         specifier: 'catalog:'
         version: 8.20.0

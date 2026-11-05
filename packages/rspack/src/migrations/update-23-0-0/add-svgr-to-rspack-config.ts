@@ -1,4 +1,4 @@
-import { forEachExecutorOptions } from '@nx/devkit/internal';
+import { forEachExecutorOptions, tsquery } from '@nx/devkit/internal';
 import {
   type Tree,
   formatFiles,
@@ -6,7 +6,6 @@ import {
   ChangeType,
   type StringChange,
 } from '@nx/devkit';
-import { ast, query } from '@phenomnomnominal/tsquery';
 import * as ts from 'typescript';
 
 const withSvgrFunctionForWithReact = `
@@ -118,11 +117,11 @@ export default async function addSvgrToRspackConfig(tree: Tree) {
       const content = tree.read(rspackConfigPath, 'utf-8');
       if (content === null) return;
 
-      const sourceFile = ast(content);
+      const sourceFile = tsquery.ast(content);
 
       // Check if this is a withReact setup
       if (content.includes('withReact')) {
-        const withReactCalls = query(
+        const withReactCalls = tsquery.query(
           sourceFile,
           'CallExpression[expression.name=withReact]'
         );
@@ -172,7 +171,7 @@ export default async function addSvgrToRspackConfig(tree: Tree) {
       }
       // Otherwise check if this is NxReactRspackPlugin setup
       else if (content.includes('NxReactRspackPlugin')) {
-        const pluginCalls = query(
+        const pluginCalls = tsquery.query(
           sourceFile,
           'NewExpression[expression.name=NxReactRspackPlugin]'
         );
@@ -237,15 +236,15 @@ export default async function addSvgrToRspackConfig(tree: Tree) {
   for (const [rspackConfigPath, config] of projects.entries()) {
     let content = tree.read(rspackConfigPath, 'utf-8');
     if (content === null) continue;
-    const sourceFile = ast(content);
+    const sourceFile = tsquery.ast(content);
     const changes: StringChange[] = [];
 
     // Build the svgr options for this specific config
     let svgrOptionsStr = '';
 
     if (config.svgrOptions) {
-      const importStatements = query(sourceFile, 'ImportDeclaration');
-      const requireStatements = query(
+      const importStatements = tsquery.query(sourceFile, 'ImportDeclaration');
+      const requireStatements = tsquery.query(
         sourceFile,
         'VariableStatement:has(CallExpression[expression.name=require])'
       );
@@ -288,7 +287,7 @@ export default async function addSvgrToRspackConfig(tree: Tree) {
 
     // Remove svgr option based on the style (withReact OR NxReactRspackPlugin)
     if (config.isWithReact) {
-      const withReactCalls = query(
+      const withReactCalls = tsquery.query(
         sourceFile,
         'CallExpression[expression.name=withReact]'
       );
@@ -344,7 +343,7 @@ export default async function addSvgrToRspackConfig(tree: Tree) {
               }
 
               if (config.svgrOptions) {
-                const composePluginsCalls = query(
+                const composePluginsCalls = tsquery.query(
                   sourceFile,
                   'CallExpression[expression.name=composePlugins]'
                 );
@@ -381,7 +380,7 @@ export default async function addSvgrToRspackConfig(tree: Tree) {
       }
     } else {
       // Remove svgr option from first NxReactRspackPlugin call
-      const pluginCalls = query(
+      const pluginCalls = tsquery.query(
         sourceFile,
         'NewExpression[expression.name=NxReactRspackPlugin]'
       );
@@ -442,7 +441,7 @@ export default async function addSvgrToRspackConfig(tree: Tree) {
 
       // For NxReactRspackPlugin style, wrap the entire module.exports or export default with withSvgr
       if (config.svgrOptions) {
-        const allAssignments = query(sourceFile, 'BinaryExpression');
+        const allAssignments = tsquery.query(sourceFile, 'BinaryExpression');
 
         const moduleExportsAssignment = allAssignments.find((node) => {
           const binaryExpr = node as ts.BinaryExpression;
@@ -456,7 +455,10 @@ export default async function addSvgrToRspackConfig(tree: Tree) {
           );
         }) as ts.BinaryExpression | undefined;
 
-        const exportDefaultStatements = query(sourceFile, 'ExportAssignment');
+        const exportDefaultStatements = tsquery.query(
+          sourceFile,
+          'ExportAssignment'
+        );
         const exportDefaultStatement = exportDefaultStatements[0] as
           | ts.ExportAssignment
           | undefined;

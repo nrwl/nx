@@ -101,7 +101,7 @@ export async function addDefaultE2EConfig(
   if (!cyConfigContents) {
     throw new Error('The passed in cypress config file is empty!');
   }
-  const { tsquery } = await import('@phenomnomnominal/tsquery');
+  const { tsquery } = await import('@nx/devkit/internal');
   const ts = ensureTypescript();
 
   const isCommonJS =
@@ -193,7 +193,7 @@ export async function addDefaultCTConfig(
   if (!cyConfigContents) {
     throw new Error('The passed in cypress config file is empty!');
   }
-  const { tsquery } = await import('@phenomnomnominal/tsquery');
+  const { tsquery } = await import('@nx/devkit/internal');
   const ts = ensureTypescript();
 
   const isCommonJS =
@@ -295,7 +295,7 @@ export async function addMountDefinition(cmpCommandFileContents: string) {
   if (!cmpCommandFileContents) {
     throw new Error('The passed in cypress component file is empty!');
   }
-  const { tsquery } = await import('@phenomnomnominal/tsquery');
+  const { tsquery } = await import('@nx/devkit/internal');
   const ts = ensureTypescript();
   const hasMountCommand =
     tsquery.query<MethodSignature | PropertySignature>(
@@ -316,6 +316,10 @@ export async function addMountDefinition(cmpCommandFileContents: string) {
       if (!ts.isInterfaceDeclaration(node)) {
         return null;
       }
+      const members = [
+        ...node.members.map((m) => m.getText()),
+        'mount: typeof mount;',
+      ];
       return `interface ${node.name.getText()}${
         node.typeParameters
           ? `<${node.typeParameters.map((p) => p.getText()).join(', ')}>`
@@ -348,8 +352,8 @@ export function resolveCypressConfigObject(
 ): ObjectLiteralExpression | null {
   const ts = ensureTypescript();
 
-  const { tsquery } = <typeof import('@phenomnomnominal/tsquery')>(
-    require('@phenomnomnominal/tsquery')
+  const { tsquery } = <typeof import('@nx/devkit/internal')>(
+    require('@nx/devkit/internal')
   );
   const sourceFile = tsquery.ast(cypressConfigContents);
 

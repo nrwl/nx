@@ -26,7 +26,7 @@ export function addRoute(
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
-  const { ast, query } = require('@phenomnomnominal/tsquery');
+  const { ast, query } = require('@nx/devkit/internal').tsquery;
 
   if (!lazy) {
     if (!routesConst || !importPath) {
@@ -103,7 +103,7 @@ export function addProviderToRoute(
   let routesFileContents = readRoutesFile(tree, routesFile);
 
   ensureTypescript();
-  const { ast, query } = require('@phenomnomnominal/tsquery');
+  const { ast, query } = require('@nx/devkit/internal').tsquery;
 
   const sourceFile = ast(routesFileContents);
 
