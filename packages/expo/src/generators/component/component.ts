@@ -1,4 +1,5 @@
-import * as ts from 'typescript';
+import type * as ts from 'typescript';
+import { ensureTypescript, type TypescriptAst } from '@nx/devkit/internal';
 import { Schema } from './schema';
 import {
   applyChangesToString,
@@ -13,6 +14,8 @@ import { addImport } from './lib/add-import';
 import { dirname, join, parse, relative } from 'path';
 import { getProjectType } from '@nx/js/internal';
 import { assertSupportedExpoVersion } from '../../utils/versions';
+
+let tsModule: TypescriptAst;
 
 export async function expoComponentGenerator(host: Tree, schema: Schema) {
   assertSupportedExpoVersion(host);
@@ -49,6 +52,7 @@ function createComponentFiles(host: Tree, options: NormalizedSchema) {
 }
 
 function addExportsToBarrel(host: Tree, options: NormalizedSchema) {
+  tsModule ??= ensureTypescript();
   const proj = readProjectConfiguration(host, options.projectName);
   const isApp =
     getProjectType(host, proj.root, proj.projectType) === 'application';
@@ -65,10 +69,10 @@ function addExportsToBarrel(host: Tree, options: NormalizedSchema) {
     if (indexSource === null) {
       return;
     }
-    const indexSourceFile = ts.createSourceFile(
+    const indexSourceFile = tsModule.createSourceFile(
       indexFilePath,
       indexSource,
-      ts.ScriptTarget.Latest,
+      tsModule.ScriptTarget.Latest,
       true
     );
     const relativePathFromIndex = getRelativeImportToFile(

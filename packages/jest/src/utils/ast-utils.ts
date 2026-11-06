@@ -1,5 +1,9 @@
 import { tsquery } from '@nx/devkit/internal';
-import { Node, ObjectLiteralExpression, PropertyAssignment } from 'typescript';
+import type {
+  Node,
+  ObjectLiteralExpression,
+  PropertyAssignment,
+} from 'typescript';
 
 /**
  * match testing file based on their name file
