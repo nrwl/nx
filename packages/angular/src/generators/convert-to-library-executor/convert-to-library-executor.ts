@@ -19,11 +19,11 @@ import {
 } from '@nx/devkit';
 import {
   addBuildTargetDefaults,
+  ensureClassicTypescript,
   mergeTargetConfigurations,
 } from '@nx/devkit/internal';
 import {
   createTreeParseConfigHost,
-  ensureClassicTypescript,
   extendsResolutionFailed,
   isEntryPointDirectoryExport,
   isLibraryBuilderEntryFile,
