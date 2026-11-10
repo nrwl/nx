@@ -613,5 +613,10 @@
     "name": "@paymos/nx",
     "description": "Nx plugin for Paymos crypto payment integrations: workspace init and webhook-handler generators plus offline constant-time X-Webhook-Signature verification and /v1/time check executors.",
     "url": "https://paymos.io/docs/server-sdks"
+  },
+  {
+    "name": "@code-lovers/nx-astro",
+    "description": "Nx plugin for Astro 7: inferred and cached tasks, project graph edges from .astro imports, and generators for apps and integrations.",
+    "url": "https://github.com/code-lovers/nx-astro/tree/main/packages/nx-astro"
   }
 ]
