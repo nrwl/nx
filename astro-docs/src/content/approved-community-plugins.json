@@ -593,5 +593,10 @@
     "name": "nx-orval",
     "url": "https://github.com/artnikbrothers/nx-orval",
     "description": "Nx plugin for Orval: inferred, cached orval targets, affected-aware API clients, and generators to add Orval in one command"
+  },
+  {
+    "name": "@code-lovers/nx-astro",
+    "description": "Nx plugin for Astro 7: inferred and cached tasks, project graph edges from .astro imports, and generators for apps and integrations.",
+    "url": "https://github.com/code-lovers/nx-astro/tree/main/packages/nx-astro"
   }
 ]
