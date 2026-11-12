@@ -61,6 +61,16 @@ import {
   Phase,
   PluginLifecycleManager,
 } from './plugin-lifecycle-manager';
+import {
+  EvaluationCache,
+  readCallTrace,
+  type TraceMarkers,
+} from './evaluation-cache';
+import {
+  isReadTracingEnabled,
+  removeReadLog,
+  traceWorkerCommand,
+} from './read-tracing';
 
 const PLUGIN_TIMEOUT_HINT_TEXT =
   'As a last resort, you can set NX_PLUGIN_NO_TIMEOUTS=true to bypass this timeout.';
@@ -136,6 +146,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
 
   private lifecycle: PluginLifecycleManager | undefined;
   private workerHooks = new Set<Hook>();
+  private readTrace: TraceMarkers | null = null;
+  private evaluationCache: EvaluationCache | null = null;
   private exitHandler:
     | ((code: number | null, signal: NodeJS.Signals | null) => void)
     | null = null;
@@ -198,14 +210,16 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   }
 
   private async spawnAndConnect(): Promise<LoadResultPayload> {
-    const { worker, socket } = await startPluginWorker(
+    const { worker, socket, readTrace } = await startPluginWorker(
       this.name,
       this.root,
       this.pluginPath,
       this.shouldRegisterTSTranspiler
     );
+    this.dropReadTrace();
     this.worker = worker;
     this.socket = socket;
+    this.readTrace = readTrace;
 
     this.registerProcessMetrics();
 
@@ -253,6 +267,13 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     }
     if (this.worker?.stderr) {
       this.worker.stderr.unpipe(process.stderr);
+    }
+  }
+
+  private dropReadTrace(): void {
+    if (this.readTrace) {
+      removeReadLog(this.readTrace.logPath);
+      this.readTrace = null;
     }
   }
 
@@ -405,11 +426,20 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     const wrap = <TArgs extends unknown[], TReturn>(
       hook: Hook,
       hookFn: (...args: TArgs) => Promise<TReturn>,
-      withdrawn: () => TReturn
+      withdrawn: () => TReturn,
+      // Answers without the worker, so a stopped worker is not restarted.
+      cached?: (...args: TArgs) => Promise<TReturn | null> | undefined
     ) =>
       lifecycle.wrapHook(
         hook,
         async (...args: TArgs) => {
+          // Awaited only when there is a lookup, so a call without one reaches
+          // ensureAlive in the same tick, as a concurrent setWorkerEnv expects.
+          const lookup = cached?.(...args);
+          const hit = lookup && (await lookup);
+          if (hit) {
+            return hit;
+          }
           await this.ensureAlive();
           try {
             if (!this.workerHooks.has(hook)) {
@@ -427,21 +457,54 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       );
 
     if (loadResult.createNodesPattern) {
+      if (isReadTracingEnabled()) {
+        this.evaluationCache = new EvaluationCache(
+          this.name,
+          this.index,
+          this.plugin
+        );
+      }
       (this as { createNodes: IsolatedPlugin['createNodes'] }).createNodes = [
         loadResult.createNodesPattern,
         wrap(
           'createNodes',
           async (configFiles, ctx) => {
+            const readTrace = this.readTrace;
+            const traceId = readTrace
+              ? this.generateTxId('createNodesTrace')
+              : undefined;
+            // Sub-millisecond, because file times are compared against it in
+            // nanoseconds: a config saved just before the call must not look
+            // like it was written during it.
+            const startedMs = performance.timeOrigin + performance.now();
             const result = await this.sendRequest('createNodes', {
               configFiles,
               context: ctx,
+              traceId,
             });
             if (result.success === false) {
               throw result.error;
             }
+            if (readTrace && this.evaluationCache) {
+              await this.storeEvaluation(
+                configFiles,
+                ctx,
+                result.result,
+                readTrace,
+                traceId,
+                startedMs
+              );
+            }
             return result.result;
           },
-          () => []
+          () => [],
+          (configFiles, ctx) =>
+            this.evaluationCache?.lookup(configFiles, ctx).catch((e) => {
+              logger.verbose(
+                `[isolated-plugin] could not read cached createNodes results for "${this.name}": ${e}`
+              );
+              return null;
+            })
         ),
       ];
     }
@@ -521,6 +584,36 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     // Shut down immediately if no graph phase hooks
     if (lifecycle.shouldShutdownImmediately()) {
       this.shutdown();
+    }
+  }
+
+  private async storeEvaluation(
+    configFiles: string[],
+    ctx: CreateNodesContext,
+    results: Awaited<ReturnType<IsolatedPlugin['createNodes'][1]>>,
+    readTrace: TraceMarkers,
+    traceId: string,
+    startedMs: number
+  ): Promise<void> {
+    try {
+      const reads = readCallTrace(readTrace, traceId);
+      if (!reads) {
+        logger.verbose(
+          `[isolated-plugin] not caching createNodes results for "${this.name}": the read trace is incomplete`
+        );
+        return;
+      }
+      await this.evaluationCache.store(
+        configFiles,
+        ctx,
+        results,
+        reads,
+        startedMs
+      );
+    } catch (e) {
+      logger.verbose(
+        `[isolated-plugin] could not cache createNodes results for "${this.name}": ${e}`
+      );
     }
   }
 
@@ -651,6 +744,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     this.worker = null;
     this.socket = null;
     this.exitHandler = null;
+    this.dropReadTrace();
   }
 
   private registerProcessMetrics(): void {
@@ -727,12 +821,13 @@ async function startPluginWorker(
   // `performance.now()` stamp it replaced varied with process uptime. That
   // keeps the socket path inside the 95-character budget `assertValidSocketPath`
   // enforces.
-  const ipcPath = getPluginOsSocketPath(getPluginWorkerSocketId());
+  const socketId = getPluginWorkerSocketId();
+  const ipcPath = getPluginOsSocketPath(socketId);
 
   performance.mark(`spawn-plugin-worker:${name}`);
-  const worker = spawn(
-    process.execPath,
-    [
+  const command = {
+    command: process.execPath,
+    args: [
       // Spawn the worker with the same resolve conditions Nx uses for plugin
       // entries so the plugin's transitive workspace imports resolve to source.
       ...getPluginResolveConditionNodeArgs(),
@@ -763,15 +858,22 @@ async function startPluginWorker(
       pluginPath,
       shouldRegisterTSTranspiler ? '1' : '0',
     ],
-    {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env,
-      cwd: root,
-      detached: true,
-      shell: false,
-      windowsHide: true,
-    }
-  );
+    env,
+  };
+  const traced = traceWorkerCommand(command, socketId);
+  const { command: file, args, env: workerEnv } = traced ?? command;
+  const readTrace: TraceMarkers | null = traced
+    ? { logPath: traced.logPath, workerScript: workerPath }
+    : null;
+
+  const worker = spawn(file, args, {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: workerEnv,
+    cwd: root,
+    detached: true,
+    shell: false,
+    windowsHide: true,
+  });
 
   performance.measure(
     `spawn-plugin-worker:${name}`,
@@ -798,7 +900,7 @@ async function startPluginWorker(
 
   try {
     const socket = await connectToWorker(worker, ipcPath, name);
-    return { worker, socket };
+    return { worker, socket, readTrace };
   } finally {
     performance.mark(`start-plugin-worker-end:${name}`);
     performance.measure(
