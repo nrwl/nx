@@ -58,6 +58,7 @@ out
 .bashrc
 
 *.node
+packages/nx/src/native/*.dylib
 
 # Fix for issue when working on the repo in a dev container
 .pnpm-store
