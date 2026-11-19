@@ -725,7 +725,7 @@ export function isNgStandaloneApp(tree: Tree, projectName: string) {
   }
 
   ensureTypescript();
-  const { ast, query } = require('@nx/devkit/internal').tsquery;
+  const { ast, query } = require('@nx/devkit/internal');
 
   const mainFileContents = tree.read(mainFile, 'utf-8');
 
@@ -748,7 +748,7 @@ export function addProviderToBootstrapApplication(
   providerToAdd: string
 ) {
   ensureTypescript();
-  const { ast, query } = require('@nx/devkit/internal').tsquery;
+  const { ast, query } = require('@nx/devkit/internal');
   const PROVIDERS_ARRAY_SELECTOR =
     'CallExpression:has(Identifier[name=bootstrapApplication]) ObjectLiteralExpression > PropertyAssignment:has(Identifier[name=providers]) > ArrayLiteralExpression';
 
@@ -790,7 +790,7 @@ export function addProviderToAppConfig(
   providerToAdd: string
 ) {
   ensureTypescript();
-  const { ast, query } = require('@nx/devkit/internal').tsquery;
+  const { ast, query } = require('@nx/devkit/internal');
   const PROVIDERS_ARRAY_SELECTOR =
     'VariableDeclaration:has(TypeReference > Identifier[name=ApplicationConfig]) > ObjectLiteralExpression  PropertyAssignment:has(Identifier[name=providers]) > ArrayLiteralExpression';
 

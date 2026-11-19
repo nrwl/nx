@@ -2,7 +2,8 @@ import {
   AggregatedLog,
   migrateProjectExecutorsToPlugin,
   NoTargetsToMigrateError,
-  tsquery,
+  ast,
+  query,
 } from '@nx/devkit/internal';
 import {
   addDependenciesToPackageJson,
@@ -135,7 +136,7 @@ function skipProjectFilterFactory(tree: Tree) {
 
     const composePluginsSelector =
       'CallExpression:has(Identifier[name=composePlugins])';
-    const composePlugins = tsquery.query<ts.CallExpression>(
+    const composePlugins = query<ts.CallExpression>(
       sourceFile,
       composePluginsSelector
     )[0];
@@ -146,7 +147,7 @@ function skipProjectFilterFactory(tree: Tree) {
 
     const nxAppWebpackPluginSelector =
       'PropertyAssignment:has(Identifier[name=plugins]) NewExpression:has(Identifier[name=NxAppWebpackPlugin])';
-    const nxAppWebpackPlugin = tsquery.query<ts.NewExpression>(
+    const nxAppWebpackPlugin = query<ts.NewExpression>(
       sourceFile,
       nxAppWebpackPluginSelector
     )[0];

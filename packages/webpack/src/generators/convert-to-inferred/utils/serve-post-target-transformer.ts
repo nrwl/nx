@@ -3,7 +3,8 @@ import {
   printNode,
   processTargetOutputs,
   toProjectRelativePath,
-  tsquery,
+  ast,
+  query,
   type TypescriptAst,
 } from '@nx/devkit/internal';
 import {
@@ -266,7 +267,7 @@ function updateWebpackConfig(
     if (text === null) {
       throw new Error(`Cannot read ${webpackConfigPath}`);
     }
-    return { text, sourceFile: tsquery.ast(text) };
+    return { text, sourceFile: ast(text) };
   };
   let { text: webpackConfigText, sourceFile } = readSources();
 
@@ -306,7 +307,7 @@ function setOptionsInWebpackConfig(
 
   const configValuesSelector =
     'VariableDeclaration:has(Identifier[name=configValues]) ObjectLiteralExpression';
-  const configValuesObject = tsquery.query<ObjectLiteralExpression>(
+  const configValuesObject = query<ObjectLiteralExpression>(
     sourceFile,
     configValuesSelector
   )[0];
@@ -355,10 +356,10 @@ function setOptionsInWebpackConfig(
 
   tree.write(webpackConfigPath, text);
 
-  sourceFile = tsquery.ast(text);
+  sourceFile = ast(text);
   const buildOptionsSelector =
     'VariableStatement:has(VariableDeclaration:has(Identifier[name=buildOptions]))';
-  const buildOptionsStatement = tsquery.query<VariableStatement>(
+  const buildOptionsStatement = query<VariableStatement>(
     sourceFile,
     buildOptionsSelector
   )[0];
@@ -381,7 +382,7 @@ function setDevServerOptionsInWebpackConfig(
 ) {
   const webpackConfigDevServerSelector =
     'ObjectLiteralExpression > PropertyAssignment:has(Identifier[name=devServer])';
-  const webpackConfigDevServer = tsquery.query<PropertyAssignment>(
+  const webpackConfigDevServer = query<PropertyAssignment>(
     sourceFile,
     webpackConfigDevServerSelector
   )[0];
@@ -407,7 +408,7 @@ function setDevServerOptionsInWebpackConfig(
 
   const webpackConfigSelector =
     'ObjectLiteralExpression:has(PropertyAssignment:has(Identifier[name=plugins]))';
-  const webpackConfig = tsquery.query<ObjectLiteralExpression>(
+  const webpackConfig = query<ObjectLiteralExpression>(
     sourceFile,
     webpackConfigSelector
   )[0];
