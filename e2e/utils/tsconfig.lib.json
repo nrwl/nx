@@ -6,8 +6,6 @@
     "types": ["node", "jest"],
     "composite": true,
     "skipLibCheck": true,
-    "noImplicitAny": false,
-    "strict": false,
     "rootDir": "."
   },
   "exclude": [
