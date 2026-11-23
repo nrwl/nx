@@ -31,8 +31,8 @@ export function addTransformerToConfig(
       `${TS_QUERY_JEST_CONFIG_PREFIX} > ObjectLiteralExpression`,
       (node: Node) => {
         return `{
-${(node as ObjectLiteralExpression).properties.map((p) => p.getText()).join(',\n')},
-transform: { ${transformer} }
+  ${(node as ObjectLiteralExpression).properties.map((p) => p.getText()).join(',\n  ')},
+  transform: { ${transformer} }
 }`;
       }
     );
