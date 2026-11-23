@@ -96,6 +96,9 @@ const builders: Record<
     ],
   }),
   opencode: (ctx, { opencodeMajor }) => {
+    if (opencodeMajor === undefined) {
+      throw new Error('Unhandled OpenCode major version: undefined');
+    }
     switch (opencodeMajor) {
       case 1:
         return {

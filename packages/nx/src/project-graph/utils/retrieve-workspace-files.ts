@@ -9,7 +9,10 @@ import {
   ConfigurationResult,
   createProjectConfigurationsWithPlugins,
 } from './project-configuration-utils';
-import type { LoadedNxPlugin } from '../plugins/loaded-nx-plugin';
+import type {
+  LoadedNxPlugin,
+  LoadedNxPluginWith,
+} from '../plugins/loaded-nx-plugin';
 import type { PluginGlobs } from '../../native';
 import {
   getNxWorkspaceFilesFromContext,
@@ -71,12 +74,10 @@ export async function retrieveProjectConfigurations(
   workspaceRoot: string,
   nxJson: NxJsonConfiguration
 ): Promise<ConfigurationResult> {
-  const specifiedWithCreateNodes = separatedPlugins.specifiedPlugins.filter(
-    (p) => !!p.createNodes
-  );
-  const defaultWithCreateNodes = separatedPlugins.defaultPlugins.filter(
-    (p) => !!p.createNodes
-  );
+  const specifiedWithCreateNodes =
+    separatedPlugins.specifiedPlugins.filter(hasCreateNodes);
+  const defaultWithCreateNodes =
+    separatedPlugins.defaultPlugins.filter(hasCreateNodes);
 
   const [specifiedPluginFiles, defaultPluginFiles] = await Promise.all([
     globPluginFiles(workspaceRoot, specifiedWithCreateNodes),
@@ -129,7 +130,7 @@ export async function retrieveProjectConfigurationsWithAngularProjects(
 
 export async function retrieveProjectConfigurationPaths(
   root: string,
-  plugins: Array<LoadedNxPlugin>
+  plugins: Array<PluginWithCreateNodes>
 ): Promise<string[]> {
   const pluginConfigFiles = await globPluginFiles(root, plugins);
   return pluginConfigFiles.flat();
@@ -146,12 +147,13 @@ export async function retrieveProjectConfigurationsWithoutPluginInference(
 ): Promise<Record<string, ProjectConfiguration>> {
   const nxJson = readNxJson(root);
   const defaultPlugins = await getOnlyDefaultPlugins(); // only load default plugins
-  const pluginsWithCreateNodes = defaultPlugins.filter((p) => !!p.createNodes);
+  const pluginsWithCreateNodes = defaultPlugins.filter(hasCreateNodes);
   const cacheKey =
     root + ',' + JSON.stringify(pluginsWithCreateNodes.map(toPluginGlobs));
 
-  if (projectsWithoutPluginCache.has(cacheKey)) {
-    return projectsWithoutPluginCache.get(cacheKey);
+  const cached = projectsWithoutPluginCache.get(cacheKey);
+  if (cached) {
+    return cached;
   }
 
   const projectFiles = await globPluginFiles(root, pluginsWithCreateNodes);
@@ -184,7 +186,7 @@ export function clearProjectsWithoutPluginInferenceCache(): void {
 
 async function globPluginFiles(
   root: string,
-  plugins: Array<LoadedNxPlugin>
+  plugins: Array<PluginWithCreateNodes>
 ): Promise<string[][]> {
   return (
     (await globPluginFilesWithWorkspaceContext(
@@ -194,7 +196,7 @@ async function globPluginFiles(
   );
 }
 
-function toPluginGlobs(plugin: LoadedNxPlugin): PluginGlobs {
+function toPluginGlobs(plugin: PluginWithCreateNodes): PluginGlobs {
   return {
     pattern: plugin.createNodes[0],
     include: plugin.include,
@@ -202,4 +204,12 @@ function toPluginGlobs(plugin: LoadedNxPlugin): PluginGlobs {
     name: plugin.name,
     index: plugin.index,
   };
+}
+
+type PluginWithCreateNodes = LoadedNxPluginWith<'createNodes'>;
+
+function hasCreateNodes(
+  plugin: LoadedNxPlugin
+): plugin is PluginWithCreateNodes {
+  return !!plugin.createNodes;
 }

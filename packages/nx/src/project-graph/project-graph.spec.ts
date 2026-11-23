@@ -29,10 +29,6 @@ vi.mock('../utils/workspace-context', () => {
 import * as workspaceContext from '../utils/workspace-context';
 import { workspaceRoot } from '../utils/workspace-root';
 
-declare global {
-  var NX_GRAPH_CREATION: boolean;
-}
-
 type TestPlugin = Pick<LoadedNxPlugin, 'name' | 'capabilities'> & {
   createNodes: NonNullable<LoadedNxPlugin['createNodes']>;
 };

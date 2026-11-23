@@ -123,8 +123,8 @@ export function notifyFileWatcherSockets(
         const hasFilters =
           includeMatchers.length > 0 || excludeMatchers.length > 0;
 
-        const changedProjects = [];
-        const changedFiles = [];
+        const changedProjects: string[] = [];
+        const changedFiles: ChangedFile[] = [];
         let consideredFileCount = 0;
         if (config.watchProjects === 'all') {
           const selected = selectChangedProjectsAndFiles(
@@ -136,18 +136,19 @@ export function notifyFileWatcherSockets(
           changedFiles.push(...selected.changedFiles);
           consideredFileCount += selected.consideredFileCount;
         } else {
+          const projectGraph = currentProjectGraph;
+          if (!projectGraph) {
+            throw new Error('The project graph has not been computed');
+          }
           const watchedProjects = new Set<string>(
-            findMatchingProjects(
-              config.watchProjects,
-              currentProjectGraph.nodes
-            )
+            findMatchingProjects(config.watchProjects, projectGraph.nodes)
           );
 
           if (config.includeDependencies) {
             for (const project of watchedProjects) {
               for (const dep of findAllProjectNodeDependencies(
                 project,
-                currentProjectGraph
+                projectGraph
               )) {
                 watchedProjects.add(dep);
               }
