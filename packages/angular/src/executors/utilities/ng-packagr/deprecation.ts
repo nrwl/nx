@@ -5,7 +5,7 @@ import { supportsLibraryBuilder } from '../../../generators/utils/version-utils'
 
 export function warnOnDeprecatedNgPackagrExecutor(
   executor: string,
-  projectName: string,
+  projectName: string | undefined,
   workspaceRoot: string
 ): void {
   const installedAngularVersion = getInstalledPackageVersion('@angular/core', [
@@ -19,7 +19,7 @@ export function warnOnDeprecatedNgPackagrExecutor(
     return;
   }
 
-  const command = getConvertCommand(projectName);
+  const command = projectName ? getConvertCommand(projectName) : null;
   const run = command
     ? `Run \`${command}\``
     : 'Run the "@nx/angular:convert-to-library-executor" generator';

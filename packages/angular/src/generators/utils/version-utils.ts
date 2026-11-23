@@ -54,7 +54,14 @@ export function getInstalledAngularVersionInfo(tree: Tree) {
 export function getInstalledPackageVersionInfo(tree: Tree, pkgName: string) {
   const version = getDependencyVersionFromPackageJson(tree, pkgName);
 
-  return version ? { major: major(coerce(version)), version } : null;
+  if (!version) {
+    return null;
+  }
+  const coercedVersion = coerce(version);
+  if (!coercedVersion) {
+    throw new TypeError(`Invalid Version: ${version}`);
+  }
+  return { major: major(coercedVersion), version };
 }
 
 /**
@@ -223,7 +230,12 @@ export function versions(
     );
   }
 
-  return backwardCompatibleVersions[majorAngularVersion] ?? latestVersions;
+  const supportedVersion = supportedVersions.find(
+    (v) => v === majorAngularVersion
+  );
+  return supportedVersion === undefined
+    ? latestVersions
+    : backwardCompatibleVersions[supportedVersion];
 }
 
 // Helper types

@@ -81,7 +81,7 @@ describe('upgrade-to-angular-22-2 migration', () => {
       const result = await migration(tree);
 
       expect(readAngularCore()).toBe('~22.1.0');
-      expect(result.nextSteps).toEqual([
+      expect(result?.nextSteps).toEqual([
         'Kept Angular 22.1. Cypress component testing (libs/ui/cypress/support/component.ts) needs Cypress 16.4.0 or higher to run with the webpack-dev-server 6 that Angular 22.2 installs (https://github.com/cypress-io/cypress/issues/34259), and the workspace has Cypress 16.3.0. Update Cypress to 16.4.0 or higher, then update the Angular packages to 22.2.',
       ]);
     }
@@ -109,7 +109,7 @@ describe('upgrade-to-angular-22-2 migration', () => {
     const result = await migration(tree);
 
     expect(readAngularCore()).toBe('~22.1.0');
-    expect(result.nextSteps).toEqual([
+    expect(result?.nextSteps).toEqual([
       "Kept Angular 22.1. Cypress component testing (libs/ui/cypress/support/component.ts) needs Cypress 16.4.0 or higher to run with the webpack-dev-server 6 that Angular 22.2 installs (https://github.com/cypress-io/cypress/issues/34259), and the root package.json doesn't declare Cypress. Move the Angular packages to 22.2 by hand once these component tests run on Cypress 16.4.0 or higher.",
     ]);
   });
@@ -133,7 +133,7 @@ describe('upgrade-to-angular-22-2 migration', () => {
     const result = await migration(tree);
 
     expect(readAngularCore()).toBe('~22.1.0');
-    expect(result.nextSteps).toEqual([
+    expect(result?.nextSteps).toEqual([
       'Kept Angular 22.1. Cypress component testing (libs/ui/cypress/support/component.ts) needs Cypress 16.4.0 or higher to run with the webpack-dev-server 6 that Angular 22.2 installs (https://github.com/cypress-io/cypress/issues/34259), and the workspace has Cypress 15.21.2. Module Federation builds (apps/host/webpack.config.ts) fail with the webpack 5.111 that Angular 22.2 installs (https://github.com/module-federation/core/issues/5077). Update Cypress to 16.4.0 or higher. A later Nx migration updates Angular once the Module Federation issue is fixed. To update before then, move the Angular packages to 22.2 by hand and work around it.',
     ]);
   });
@@ -169,7 +169,7 @@ describe('upgrade-to-angular-22-2 migration', () => {
       const result = await migration(tree);
 
       expect(readAngularCore()).toBe('~22.1.0');
-      expect(result.nextSteps[0]).toContain(
+      expect(result?.nextSteps[0]).toContain(
         'Module Federation builds (tools/webpack/with-mf.ts) fail'
       );
     }
@@ -197,7 +197,7 @@ describe('upgrade-to-angular-22-2 migration', () => {
     const result = await migration(tree);
 
     expect(readAngularCore()).toBe('~22.1.0');
-    expect(result.nextSteps[0]).toContain(
+    expect(result?.nextSteps[0]).toContain(
       'Module Federation builds (apps/legacy/webpack.config.js) fail'
     );
   });
@@ -223,7 +223,7 @@ describe('upgrade-to-angular-22-2 migration', () => {
     const result = await migration(tree);
 
     expect(readAngularCore()).toBe('~22.1.0');
-    expect(result.nextSteps[0]).toContain(
+    expect(result?.nextSteps[0]).toContain(
       'Module Federation builds (apps/remote/webpack.prod.config.ts) fail'
     );
   });
@@ -296,7 +296,7 @@ describe('upgrade-to-angular-22-2 migration', () => {
     const result = await migration(tree);
 
     expect(readAngularCore()).toBe('~22.1.0');
-    expect(result.nextSteps[0]).toContain(
+    expect(result?.nextSteps[0]).toContain(
       'libs/webpack-utils/src/index.ts import it, and the migration could not tell whether an Angular webpack build does: apps/host/webpack.config.ts loads "@myorg/webpack-utils", which is not an installed package'
     );
   });

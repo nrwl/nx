@@ -22,7 +22,7 @@ import { statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import * as posix from 'node:path/posix';
 import type { AngularProjectConfiguration } from '../../utils/types';
-import { readNgPackagrConfigFiles } from './ng-packagr-config';
+import { getProjectName, readNgPackagrConfigFiles } from './ng-packagr-config';
 
 // The library builder executor that replaces each ng-packagr executor.
 export const libraryBuilderReplacements = new Map([
@@ -49,12 +49,12 @@ export function usesLibraryBuilder(tree: Tree, projectName: string): boolean {
   const project = readProjectConfiguration(tree, projectName);
   const executors = resolveExecutors(tree, project, project.targets);
   // An ng-packagr build target wins over library builder targets.
-  if (ngPackagrExecutors.has(executors.build)) {
+  if (ngPackagrExecutors.has(executors.build ?? '')) {
     return false;
   }
 
   return Object.values(executors).some((executor) =>
-    libraryBuilderExecutors.has(executor)
+    libraryBuilderExecutors.has(executor ?? '')
   );
 }
 
@@ -72,7 +72,7 @@ export async function findNgPackagrTarget(
   )) {
     const executors = resolveExecutors(tree, project, targets);
     const target = Object.keys(executors).find((name) =>
-      ngPackagrExecutors.has(executors[name])
+      ngPackagrExecutors.has(executors[name] ?? '')
     );
     if (target) {
       return { target, file };
@@ -137,13 +137,13 @@ export async function findWorkspaceNgPackagrTargets(
     ])
   );
   const ngPackagrTargets: NgPackagrTargetDeclaration[] = [];
-  for (const { file, root, name, targets } of await readTargetDeclarations(
+  for (const { file, root, name, targets = {} } of await readTargetDeclarations(
     tree
   )) {
     const project = projectsByRoot.get(posix.join(root, '.')) ?? { name, root };
     const executors = resolveExecutors(tree, project, targets);
     for (const [target, executor] of Object.entries(executors)) {
-      if (ngPackagrExecutors.has(executor)) {
+      if (executor && ngPackagrExecutors.has(executor)) {
         ngPackagrTargets.push({
           target,
           executor,
@@ -161,7 +161,7 @@ export async function findWorkspaceNgPackagrTargets(
 
 export function usesNgPackagr(project: ProjectConfiguration): boolean {
   return Object.values(project.targets ?? {}).some((target) =>
-    ngPackagrExecutors.has(target.executor)
+    ngPackagrExecutors.has(target.executor ?? '')
   );
 }
 
@@ -286,6 +286,7 @@ function resolveExecutors(
   targets: Record<string, TargetConfiguration> | undefined
 ): Record<string, string | undefined> {
   const targetDefaults = readNxJson(tree)?.targetDefaults;
+  const projectName = getProjectName(project);
   return Object.fromEntries(
     Object.entries(targets ?? {}).map(([name, target]) => [
       name,
@@ -296,8 +297,8 @@ function resolveExecutors(
               name,
               undefined,
               targetDefaults,
-              project.name,
-              { name: project.name, type: 'lib', data: project }
+              projectName,
+              { name: projectName, type: 'lib', data: project }
             )?.executor),
     ])
   );

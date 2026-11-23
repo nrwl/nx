@@ -1182,7 +1182,7 @@ export class LibModule {}
         });
 
         for (const file of entryFiles) {
-          expect(tree.read(file, 'utf-8').trim()).toBe(
+          expect(tree.read(file, 'utf-8')?.trim()).toBe(
             file === entryFile ? `export * from '${importPath}';` : ''
           );
         }

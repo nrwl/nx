@@ -88,7 +88,7 @@ export async function normalizeOptions(
     }Component`,
     moduleTypeSeparator,
     useLibraryBuilder:
-      (options.buildable || options.publishable) &&
+      !!(options.buildable || options.publishable) &&
       supportsLibraryBuilder(host, {
         skipPackageJson: options.skipPackageJson,
       }),
