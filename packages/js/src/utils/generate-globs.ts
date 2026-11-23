@@ -20,7 +20,7 @@ import {
 } from './package-json/export-entry-points';
 
 function configureIgnore() {
-  let ig: ReturnType<typeof ignore>;
+  let ig: ReturnType<typeof ignore> | undefined;
   const pathToGitIgnore = join(workspaceRoot, '.gitignore');
   if (existsSync(pathToGitIgnore)) {
     ig = ignore();
@@ -48,31 +48,32 @@ export function createGlobPatternsForDependencies(
   const projectRootMappings = createProjectRootMappings(projectGraph.nodes);
 
   // find the project
-  let projectName;
+  let projectName: string;
   try {
-    projectName = findProjectForPath(
+    const foundProjectName = findProjectForPath(
       filenameRelativeToWorkspaceRoot,
       projectRootMappings
     );
 
-    if (!projectName) {
+    if (!foundProjectName) {
       throw new Error(
         `createGlobPatternsForDependencies: Could not find any project containing the file "${filenameRelativeToWorkspaceRoot}" among it's project files`
       );
     }
+    projectName = foundProjectName;
   } catch (e) {
     throw new Error(
-      `createGlobPatternsForDependencies: Error when trying to determine main project.\n${e?.message}`
+      `createGlobPatternsForDependencies: Error when trying to determine main project.\n${e instanceof Error ? e.message : undefined}`
     );
   }
 
   // generate the glob
   try {
-    const dirsToUse = [];
+    const dirsToUse: string[] = [];
     // Angular secondary entry points live in a directory with an
     // ng-package.json or, with the library builder, in the directory of a
     // package.json export subpath.
-    const recursiveScanDirs = (dirPath, exportDirs: Set<string>) => {
+    const recursiveScanDirs = (dirPath: string, exportDirs: Set<string>) => {
       const children = readdirSync(resolve(workspaceRoot, dirPath));
       for (const child of children) {
         const childPath = join(dirPath, child);
@@ -124,7 +125,7 @@ export function createGlobPatternsForDependencies(
     ];
   } catch (e) {
     throw new Error(
-      `createGlobPatternsForDependencies: Error when generating globs.\n${e?.message}`
+      `createGlobPatternsForDependencies: Error when generating globs.\n${e instanceof Error ? e.message : undefined}`
     );
   }
 }
