@@ -9,8 +9,6 @@ import {
   type VersionOutputReading,
 } from './types';
 
-// --- Claude Code ---------------------------------------------------------
-
 function claudeCodeWellKnownPaths(): string[] {
   if (process.platform === 'win32') {
     const home = process.env.USERPROFILE;
@@ -67,8 +65,6 @@ export const claudeCodeDefinition: AgentDefinition = {
   wellKnownPaths: claudeCodeWellKnownPaths,
 };
 
-// --- OpenAI Codex --------------------------------------------------------
-
 function codexWellKnownPaths(): string[] {
   return [];
 }
@@ -106,8 +102,6 @@ const codexDefinition: AgentDefinition = {
   binaryNames: ['codex'],
   wellKnownPaths: codexWellKnownPaths,
 };
-
-// --- OpenCode ------------------------------------------------------------
 
 function opencodeWellKnownPaths(): string[] {
   if (process.platform === 'win32') {
@@ -166,8 +160,6 @@ function readOpencodeVersionOutput(stdout: string): VersionOutputReading {
     : { kind: 'unrecognized' };
 }
 
-// --- GitHub Copilot CLI --------------------------------------------------
-
 // The install script's default for a non-root user. On Windows the script
 // installs through WinGet instead.
 function copilotCliWellKnownPaths(): string[] {
@@ -201,8 +193,6 @@ const copilotCliDefinition: AgentDefinition = {
       : { kind: 'unrecognized' },
 };
 
-// --- Antigravity CLI -----------------------------------------------------
-
 // The install scripts' default locations.
 function antigravityWellKnownPaths(): string[] {
   if (process.platform === 'win32') {
@@ -218,8 +208,6 @@ const antigravityDefinition: AgentDefinition = {
   binaryNames: ['agy'],
   wellKnownPaths: antigravityWellKnownPaths,
 };
-
-// --- Registry ------------------------------------------------------------
 
 export const AGENT_DEFINITIONS: readonly AgentDefinition[] = [
   claudeCodeDefinition,
