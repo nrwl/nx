@@ -58,10 +58,10 @@ struct Manifest {
     artifacts: HashMap<String, Artifact>,
     #[serde(default, deserialize_with = "unique_map")]
     dictionary_pages: HashMap<String, Page>,
-    /// Hash each task's project folder state beside its configuration.
+    /// Hash the folder state of each task's project beside its configuration.
     /// Absent means off. Older Nx versions ignore the field.
     #[serde(default)]
-    hash_project_folder_state: bool,
+    hash_folder_state: bool,
 }
 
 #[derive(Deserialize)]
@@ -432,7 +432,7 @@ fn read_objects(file: &ManifestFile, dir: &Path) -> Result<CompactSet> {
         .collect::<Result<_>>()?;
 
     let mut set = CompactSet::default();
-    set.hash_project_folder_state = manifest.hash_project_folder_state;
+    set.hash_folder_state = manifest.hash_folder_state;
     let mut pages = Vec::with_capacity(parsed.len());
     let mut escaped = HashMap::new();
     for entries in parsed {
