@@ -1,6 +1,19 @@
 import { workspaceRoot } from '@nx/devkit';
 import { Terminal } from '@xterm/headless';
-import { appendFileSync, mkdirSync, writeFileSync } from 'fs';
+import {
+  execSync,
+  ExecSyncOptions,
+  ExecSyncOptionsWithStringEncoding,
+} from 'child_process';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'fs';
+import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 
 export const e2eRecordingsDir = join(workspaceRoot, 'tmp', 'e2e-recordings');
@@ -26,6 +39,64 @@ export function recordCommand(command: string) {
   };
 }
 
+let teeFileCount = 0;
+
+/**
+ * `execSync`, recorded into the running test's recording with the output at
+ * the times it was printed, by running the command through `cast-tee.cjs`.
+ */
+export function execSyncRecorded(
+  command: string,
+  options: ExecSyncOptionsWithStringEncoding,
+  label?: string
+): string;
+export function execSyncRecorded(
+  command: string,
+  options: ExecSyncOptions,
+  label?: string
+): string | Buffer;
+export function execSyncRecorded(
+  command: string,
+  options: ExecSyncOptions,
+  label = command
+): string | Buffer {
+  const recorder = getE2ERecorder();
+  if (!recorder) return execSync(command, options);
+
+  const teeFile = join(
+    tmpdir(),
+    `nx-e2e-tee-${process.pid}-${teeFileCount++}.jsonl`
+  );
+  const entry = recorder.startCommand(label);
+  let exitCode: number | string = 0;
+  try {
+    return execSync(
+      `"${process.execPath}" "${join(__dirname, 'cast-tee.cjs')}"`,
+      {
+        ...options,
+        env: {
+          ...(options.env ?? process.env),
+          NX_E2E_TEE_COMMAND: command,
+          NX_E2E_TEE_FILE: teeFile,
+        },
+      }
+    );
+  } catch (e) {
+    exitCode = e.code === 'ETIMEDOUT' ? 'timeout' : (e.signal ?? e.status ?? 1);
+    throw e;
+  } finally {
+    if (existsSync(teeFile)) {
+      for (const line of readFileSync(teeFile, 'utf-8').split('\n')) {
+        if (!line) continue;
+        const [epochMs, data] = JSON.parse(line);
+        recorder.output(data, { piped: true, epochMs });
+      }
+      rmSync(teeFile, { force: true });
+    }
+    recorder.endCommand(entry, exitCode);
+  }
+}
+
 interface RecordedCommand {
   command: string;
   startEvent: number;
@@ -38,6 +109,8 @@ interface RecordedCommand {
 export class CastRecorder {
   readonly commands: RecordedCommand[] = [];
   private readonly start = process.hrtime.bigint();
+  private readonly startEpochMs = Date.now();
+  private lastTime = 0;
   private readonly outputs: string[] = [];
 
   constructor(
@@ -58,12 +131,22 @@ export class CastRecorder {
     writeFileSync(filePath, JSON.stringify(header) + '\n');
   }
 
-  /** PTY output is written as is; piped output needs `\r\n` line endings. */
-  output(data: string, { piped = false } = {}) {
+  /**
+   * PTY output is written as is; piped output needs `\r\n` line endings.
+   * `epochMs` places output printed earlier at the time it was printed.
+   */
+  output(
+    data: string,
+    { piped = false, epochMs }: { piped?: boolean; epochMs?: number } = {}
+  ) {
     if (!data) return;
     const chunk = piped ? data.replace(/\r?\n/g, '\r\n') : data;
     this.outputs.push(chunk);
-    this.write('o', chunk);
+    this.write(
+      'o',
+      chunk,
+      epochMs === undefined ? undefined : (epochMs - this.startEpochMs) / 1000
+    );
   }
 
   marker(label: string) {
@@ -133,10 +216,11 @@ export class CastRecorder {
   }
 
   // Appends per event so a test that crashes or times out still leaves a usable file.
-  private write(code: 'o' | 'm', data: string) {
+  private write(code: 'o' | 'm', data: string, time = this.elapsed()) {
+    this.lastTime = Math.max(this.lastTime, time);
     appendFileSync(
       this.filePath,
-      JSON.stringify([Number(this.elapsed().toFixed(6)), code, data]) + '\n'
+      JSON.stringify([Number(this.lastTime.toFixed(6)), code, data]) + '\n'
     );
   }
 }

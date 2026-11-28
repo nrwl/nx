@@ -39,6 +39,7 @@ import {
   RunCmdOpts,
   runCommand,
 } from './command-utils';
+import { execSyncRecorded } from './cast-recorder';
 import { logError, logInfo } from './log-utils';
 
 let projName: string;
@@ -360,7 +361,7 @@ export function newProject({
       // pnpm creates sym links to the pnpm store,
       // we need to run the install again after copying the temp folder
       try {
-        execSync(getPackageManagerCommand().install, {
+        execSyncRecorded(getPackageManagerCommand().install, {
           cwd: projectDirectory,
           stdio: 'pipe',
           env: { CI: 'true', ...process.env },
@@ -588,16 +589,19 @@ export function runCreateWorkspace(
   }
 
   try {
-    const create = execSync(`${command}${isVerbose() ? ' --verbose' : ''}`, {
-      cwd,
-      stdio: 'pipe',
-      env: {
-        CI: 'true',
-        NX_VERBOSE_LOGGING: isCI ? 'true' : 'false',
-        ...getStrippedEnvironmentVariables(),
-      },
-      encoding: 'utf-8',
-    });
+    const create = execSyncRecorded(
+      `${command}${isVerbose() ? ' --verbose' : ''}`,
+      {
+        cwd,
+        stdio: 'pipe',
+        env: {
+          CI: 'true',
+          NX_VERBOSE_LOGGING: isCI ? 'true' : 'false',
+          ...getStrippedEnvironmentVariables(),
+        },
+        encoding: 'utf-8',
+      }
+    );
 
     if (isVerbose()) {
       output.log({
@@ -643,12 +647,15 @@ export function runCreatePlugin(
   }
 
   try {
-    const create = execSync(`${command}${isVerbose() ? ' --verbose' : ''}`, {
-      cwd: e2eCwd,
-      stdio: 'pipe',
-      env: process.env,
-      encoding: 'utf-8',
-    });
+    const create = execSyncRecorded(
+      `${command}${isVerbose() ? ' --verbose' : ''}`,
+      {
+        cwd: e2eCwd,
+        stdio: 'pipe',
+        env: process.env,
+        encoding: 'utf-8',
+      }
+    );
 
     if (isVerbose()) {
       output.log({
@@ -683,7 +690,7 @@ export function packageInstall(
   } ${pkgsWithVersions}`;
 
   try {
-    const install = execSync(command, {
+    const install = execSyncRecorded(command, {
       cwd,
       stdio: isVerbose() ? 'inherit' : 'pipe',
       env: process.env,
@@ -743,7 +750,7 @@ export function runNgNew(
   // Installed once below, after the ranges are pinned. Installing here would
   // resolve the latest minor, which npm then refuses to downgrade to the pin.
   const command = `${pmc.runUninstalledPackage} @angular/cli@${angularCliVersion} new ${projName} --package-manager=${packageManager} --skip-install`;
-  execSync(command, {
+  execSyncRecorded(command, {
     cwd: e2eCwd,
     stdio: isVerbose() ? 'inherit' : 'pipe',
     env: process.env,
@@ -766,7 +773,7 @@ export function runNgNew(
     return json;
   });
 
-  execSync(pmc.install, {
+  execSyncRecorded(pmc.install, {
     cwd: join(e2eCwd, projName),
     stdio: isVerbose() ? 'inherit' : 'pipe',
     env: process.env,

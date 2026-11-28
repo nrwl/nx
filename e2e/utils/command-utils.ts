@@ -9,7 +9,7 @@ import { existsSync } from 'fs-extra';
 import * as isCI from 'is-ci';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
-import { recordCommand } from './cast-recorder';
+import { execSyncRecorded, recordCommand } from './cast-recorder';
 import { packageInstall, tmpProjPath } from './create-project-utils';
 import {
   ensureCypressInstallation,
@@ -76,9 +76,8 @@ export function runCommand(
     env: optionsEnv,
     ...childProcessOptions
   } = options ?? {};
-  const recording = recordCommand(command);
   try {
-    const r = execSync(command, {
+    const r = execSyncRecorded(command, {
       cwd: tmpProjPath(),
       stdio: 'pipe',
       env: {
@@ -92,9 +91,6 @@ export function runCommand(
       ...childProcessOptions,
     });
 
-    recording?.output(r as string);
-    recording?.end(0);
-
     if (isVerboseE2ERun()) {
       output.log({
         title: `Command: ${command}`,
@@ -105,8 +101,6 @@ export function runCommand(
 
     return stripVTControlCharacters(r as string);
   } catch (e) {
-    recording?.output(`${e.stdout ?? ''}${e.stderr ?? ''}`);
-    recording?.end(e.status ?? e.signal ?? 1);
     // Intentional: some commands (e.g. `npm ls`) exit non-zero but still produce useful output.
     logError(`Original command: ${command}`, `${e.stdout}\n\n${e.stderr}`);
     if (!failOnError && (e.stdout || e.stderr)) {
@@ -461,7 +455,7 @@ export function runNgAdd(
     const pmc = getPackageManagerCommand();
     packageInstall(packageName, undefined, version);
     const fullCommand = pmc.run(`ng g ${packageName}:ng-add`, command ?? '');
-    const result = execSync(fullCommand, {
+    const result = execSyncRecorded(fullCommand, {
       cwd: tmpProjPath(),
       stdio: 'pipe',
       env: { ...(opts.env || getStrippedEnvironmentVariables()) },
@@ -531,35 +525,35 @@ export function runCLI(
   }
 ): string {
   const timeoutMs = opts.timeout ?? 5 * 60 * 1000;
-  let recording: ReturnType<typeof recordCommand>;
   try {
     const pm = getPackageManagerCommand();
     const commandToRun = `${pm.runNxSilent} ${command} ${
       (opts.verbose ?? isVerboseE2ERun()) ? ' --verbose' : ''
     }${opts.redirectStderr ? ' 2>&1' : ''}`;
     logInfo(`Run Command: ${command}`);
-    recording = recordCommand(`nx ${command}`);
     const startTime = performance.now();
-    const result = execSync(commandToRun, {
-      cwd: opts.cwd || tmpProjPath(),
-      env: {
-        CI: 'true',
-        // Daemon is normally off under CI; force it on so e2e exercises the same
-        // daemon-driven graph + watcher path real users hit. Override via opts.daemon = false.
-        NX_DAEMON: opts.daemon === false ? 'false' : 'true',
-        // Use new versioning by default in e2e tests
-        NX_INTERNAL_USE_LEGACY_VERSIONING: 'false',
-        ...getStrippedEnvironmentVariables(opts.cwd),
-        ...opts.env,
+    const result = execSyncRecorded(
+      commandToRun,
+      {
+        cwd: opts.cwd || tmpProjPath(),
+        env: {
+          CI: 'true',
+          // Daemon is normally off under CI; force it on so e2e exercises the same
+          // daemon-driven graph + watcher path real users hit. Override via opts.daemon = false.
+          NX_DAEMON: opts.daemon === false ? 'false' : 'true',
+          // Use new versioning by default in e2e tests
+          NX_INTERNAL_USE_LEGACY_VERSIONING: 'false',
+          ...getStrippedEnvironmentVariables(opts.cwd),
+          ...opts.env,
+        },
+        encoding: 'utf-8',
+        stdio: 'pipe',
+        maxBuffer: 50 * 1024 * 1024,
+        timeout: timeoutMs,
       },
-      encoding: 'utf-8',
-      stdio: 'pipe',
-      maxBuffer: 50 * 1024 * 1024,
-      timeout: timeoutMs,
-    });
+      `nx ${command}`
+    );
     logInfo(`Run Command: ${command} (${secondsSince(startTime)}s)`);
-    recording?.output(result);
-    recording?.end(0);
 
     if (opts.verbose ?? isVerboseE2ERun()) {
       output.log({
@@ -574,8 +568,6 @@ export function runCLI(
     runCLI.lastExitCode = 0;
     return r;
   } catch (e) {
-    recording?.output(`${e.stdout ?? ''}${e.stderr ?? ''}`);
-    recording?.end(e.killed || e.signal ? 'timeout' : (e.status ?? 1));
     if (e.killed || e.signal) {
       const timeoutSec = Math.round(timeoutMs / 1000);
       const processOutput = stripVTControlCharacters(
