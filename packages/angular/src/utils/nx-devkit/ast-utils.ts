@@ -15,7 +15,7 @@ import {
 import { ensureTypescript, getProjectSourceRoot } from '@nx/js/internal';
 import { dirname, join } from 'path';
 import type * as ts from 'typescript';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst, Node, SourceFile } from '@nx/devkit/internal';
 
 let tsModule: TypescriptAst;
 
@@ -83,7 +83,7 @@ function _angularImportsFromNode(node: ts.ImportDeclaration): {
  */
 export function isStandalone(
   tree: Tree,
-  sourceFile: ts.SourceFile,
+  sourceFile: SourceFile,
   decoratorName: DecoratorName
 ): boolean {
   const decoratorMetadata = getDecoratorMetadata(
@@ -107,10 +107,10 @@ export function isStandalone(
 }
 
 export function getDecoratorMetadata(
-  source: ts.SourceFile,
+  source: SourceFile,
   identifier: string,
   module: string
-): ts.Node[] {
+): Node[] {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -339,10 +339,10 @@ function _addSymbolToNgModuleMetadata(
 
 export function removeFromNgModule(
   host: Tree,
-  source: ts.SourceFile,
+  source: SourceFile,
   modulePath: string,
   property: string
-): ts.SourceFile | undefined {
+): SourceFile | undefined {
   const nodes = getDecoratorMetadata(source, 'NgModule', '@angular/core');
   let node: any = nodes[0];
 
@@ -378,10 +378,10 @@ export function removeFromNgModule(
  */
 export function addImportToComponent(
   host: Tree,
-  source: ts.SourceFile,
+  source: SourceFile,
   componentPath: string,
   symbolName: string
-): ts.SourceFile {
+): SourceFile {
   return _addSymbolToDecoratorMetadata(
     host,
     source,
@@ -401,10 +401,10 @@ export function addImportToComponent(
  */
 export function addImportToDirective(
   host: Tree,
-  source: ts.SourceFile,
+  source: SourceFile,
   directivePath: string,
   symbolName: string
-): ts.SourceFile {
+): SourceFile {
   return _addSymbolToDecoratorMetadata(
     host,
     source,
@@ -424,10 +424,10 @@ export function addImportToDirective(
  */
 export function addImportToPipe(
   host: Tree,
-  source: ts.SourceFile,
+  source: SourceFile,
   pipePath: string,
   symbolName: string
-): ts.SourceFile {
+): SourceFile {
   return _addSymbolToDecoratorMetadata(
     host,
     source,
@@ -447,10 +447,10 @@ export function addImportToPipe(
  */
 export function addImportToModule(
   host: Tree,
-  source: ts.SourceFile,
+  source: SourceFile,
   modulePath: string,
   symbolName: string
-): ts.SourceFile {
+): SourceFile {
   return _addSymbolToNgModuleMetadata(
     host,
     source,
@@ -462,10 +462,10 @@ export function addImportToModule(
 
 export function addImportToTestBed(
   host: Tree,
-  source: ts.SourceFile,
+  source: SourceFile,
   specPath: string,
   symbolName: string
-): ts.SourceFile {
+): SourceFile {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -507,10 +507,10 @@ export function addImportToTestBed(
 
 export function addDeclarationsToTestBed(
   host: Tree,
-  source: ts.SourceFile,
+  source: SourceFile,
   specPath: string,
   symbolName: string[]
-): ts.SourceFile {
+): SourceFile {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -552,11 +552,11 @@ export function addDeclarationsToTestBed(
 
 export function replaceIntoToTestBed(
   host: Tree,
-  source: ts.SourceFile,
+  source: SourceFile,
   specPath: string,
   newSymbol: string,
   previousSymbol: string
-): ts.SourceFile {
+): SourceFile {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -598,7 +598,7 @@ export function replaceIntoToTestBed(
 }
 
 export function getBootstrapComponent(
-  source: ts.SourceFile,
+  source: SourceFile,
   moduleClassName: string
 ): string {
   const bootstrap = getMatchingProperty(
@@ -639,9 +639,9 @@ function getMatchingProperty(
 export function addRouteToNgModule(
   host: Tree,
   ngModulePath: string,
-  source: ts.SourceFile,
+  source: SourceFile,
   route: string
-): ts.SourceFile {
+): SourceFile {
   const routes = getListOfRoutes(source);
   if (!routes) return source;
 
@@ -834,10 +834,10 @@ export function addProviderToAppConfig(
  */
 export function addProviderToModule(
   host: Tree,
-  source: ts.SourceFile,
+  source: SourceFile,
   modulePath: string,
   symbolName: string
-): ts.SourceFile {
+): SourceFile {
   return _addSymbolToNgModuleMetadata(
     host,
     source,
@@ -856,10 +856,10 @@ export function addProviderToModule(
  */
 export function addProviderToComponent(
   host: Tree,
-  source: ts.SourceFile,
+  source: SourceFile,
   componentPath: string,
   symbolName: string
-): ts.SourceFile {
+): SourceFile {
   return _addSymbolToDecoratorMetadata(
     host,
     source,
@@ -879,10 +879,10 @@ export function addProviderToComponent(
  */
 export function addViewProviderToComponent(
   host: Tree,
-  source: ts.SourceFile,
+  source: SourceFile,
   componentPath: string,
   symbolName: string
-): ts.SourceFile {
+): SourceFile {
   return _addSymbolToDecoratorMetadata(
     host,
     source,
@@ -895,10 +895,10 @@ export function addViewProviderToComponent(
 
 export function addDeclarationToModule(
   host: Tree,
-  source: ts.SourceFile,
+  source: SourceFile,
   modulePath: string,
   symbolName: string
-): ts.SourceFile {
+): SourceFile {
   return _addSymbolToNgModuleMetadata(
     host,
     source,
@@ -910,10 +910,10 @@ export function addDeclarationToModule(
 
 export function addEntryComponents(
   host: Tree,
-  source: ts.SourceFile,
+  source: SourceFile,
   modulePath: string,
   symbolName: string
-): ts.SourceFile {
+): SourceFile {
   return _addSymbolToNgModuleMetadata(
     host,
     source,
@@ -931,7 +931,7 @@ export function readBootstrapInfo(
   modulePath: string;
   mainPath: string;
   moduleClassName: string;
-  moduleSource: ts.SourceFile;
+  moduleSource: SourceFile;
   bootstrapComponentClassName: string;
   bootstrapComponentFileName: string;
 } {
@@ -1025,7 +1025,7 @@ export function getDecoratorPropertyValueNode(
   identifier: string,
   property: string,
   module: string
-) {
+): Node {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -1077,7 +1077,7 @@ function getMatchingObjectLiteralElement(
   );
 }
 
-export function getTsSourceFile(host: Tree, path: string): ts.SourceFile {
+export function getTsSourceFile(host: Tree, path: string): SourceFile {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }

@@ -2,12 +2,23 @@ import type * as ts from 'typescript';
 import { findNodes } from '@nx/js';
 import { ChangeType, logger, StringChange, StringInsertion } from '@nx/devkit';
 import { ensureTypescript } from '@nx/js/internal';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type {
+  TypescriptAst,
+  BindingElement,
+  CallExpression,
+  ClassDeclaration,
+  FunctionDeclaration,
+  Identifier,
+  Node,
+  PropertySignature,
+  SourceFile,
+  VariableDeclaration,
+} from '@nx/devkit/internal';
 
 let tsModule: TypescriptAst;
 
 export function addImport(
-  source: ts.SourceFile,
+  source: SourceFile,
   statement: string
 ): StringChange[] {
   if (!tsModule) {
@@ -36,8 +47,8 @@ export function addImport(
 }
 
 export function findMainRenderStatement(
-  source: ts.SourceFile
-): ts.CallExpression | null {
+  source: SourceFile
+): CallExpression | null {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -95,24 +106,16 @@ export function findMainRenderStatement(
 }
 
 export function findDefaultExport(
-  source: ts.SourceFile
-):
-  | ts.VariableDeclaration
-  | ts.FunctionDeclaration
-  | ts.ClassDeclaration
-  | null {
+  source: SourceFile
+): VariableDeclaration | FunctionDeclaration | ClassDeclaration | null {
   return (
     findDefaultExportDeclaration(source) || findDefaultClassOrFunction(source)
   );
 }
 
 export function findDefaultExportDeclaration(
-  source: ts.SourceFile
-):
-  | ts.VariableDeclaration
-  | ts.FunctionDeclaration
-  | ts.ClassDeclaration
-  | null {
+  source: SourceFile
+): VariableDeclaration | FunctionDeclaration | ClassDeclaration | null {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -139,10 +142,8 @@ export function findDefaultExportDeclaration(
 }
 
 export function findExportDeclarationsForJsx(
-  source: ts.SourceFile
-): Array<
-  ts.VariableDeclaration | ts.FunctionDeclaration | ts.ClassDeclaration
-> | null {
+  source: SourceFile
+): Array<VariableDeclaration | FunctionDeclaration | ClassDeclaration> | null {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -225,8 +226,8 @@ export function findExportDeclarationsForJsx(
 }
 
 export function findDefaultExportIdentifier(
-  source: ts.SourceFile
-): ts.Identifier | null {
+  source: SourceFile
+): Identifier | null {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -242,8 +243,8 @@ export function findDefaultExportIdentifier(
 }
 
 export function findDefaultClassOrFunction(
-  source: ts.SourceFile
-): ts.FunctionDeclaration | ts.ClassDeclaration | null {
+  source: SourceFile
+): FunctionDeclaration | ClassDeclaration | null {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -278,7 +279,7 @@ function hasDefaultExportModifier(
 
 export function findComponentImportPath(
   componentName: string,
-  source: ts.SourceFile
+  source: SourceFile
 ) {
   if (!tsModule) {
     tsModule = ensureTypescript();
@@ -303,7 +304,7 @@ export function findComponentImportPath(
   return appImport.moduleSpecifier.getText().replace(/['"]/g, '');
 }
 
-export function findElements(source: ts.SourceFile, tagName: string) {
+export function findElements(source: SourceFile, tagName: string): Node[] {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -314,7 +315,7 @@ export function findElements(source: ts.SourceFile, tagName: string) {
   return nodes.filter((node) => isTag(tagName, node));
 }
 
-export function findClosestOpening(tagName: string, node: ts.Node) {
+export function findClosestOpening(tagName: string, node: Node): Node | null {
   if (!node) {
     return null;
   }
@@ -326,7 +327,7 @@ export function findClosestOpening(tagName: string, node: ts.Node) {
   }
 }
 
-export function isTag(tagName: string, node: ts.Node) {
+export function isTag(tagName: string, node: Node) {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -349,7 +350,7 @@ export function isTag(tagName: string, node: ts.Node) {
 
 export function addInitialRoutes(
   sourcePath: string,
-  source: ts.SourceFile,
+  source: SourceFile,
   addBrowserRouter?: boolean
 ): StringChange[] {
   if (!tsModule) {
@@ -416,7 +417,7 @@ export function addInitialRoutes(
 
 export function addRoute(
   sourcePath: string,
-  source: ts.SourceFile,
+  source: SourceFile,
   options: {
     routePath: string;
     componentName: string;
@@ -472,7 +473,7 @@ export function addRoute(
 
 export function addBrowserRouter(
   sourcePath: string,
-  source: ts.SourceFile
+  source: SourceFile
 ): StringChange[] {
   const app = findElements(source, 'App')[0];
   if (app) {
@@ -499,7 +500,7 @@ export function addBrowserRouter(
 
 export function addReduxStoreToMain(
   sourcePath: string,
-  source: ts.SourceFile
+  source: SourceFile
 ): StringChange[] {
   const renderStmt = findMainRenderStatement(source);
   if (!renderStmt) {
@@ -543,7 +544,7 @@ const store = configureStore({
 
 export function updateReduxStore(
   sourcePath: string,
-  source: ts.SourceFile,
+  source: SourceFile,
   feature: {
     keyName: string;
     reducerName: string;
@@ -619,7 +620,7 @@ export function updateReduxStore(
   ];
 }
 
-export function getComponentNode(sourceFile: ts.SourceFile): ts.Node | null {
+export function getComponentNode(sourceFile: SourceFile): Node | null {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -640,10 +641,10 @@ export function getComponentNode(sourceFile: ts.SourceFile): ts.Node | null {
 }
 
 export function parseComponentPropsInfo(
-  sourceFile: ts.SourceFile,
-  cmpDeclaration: ts.Node
+  sourceFile: SourceFile,
+  cmpDeclaration: Node
 ): {
-  props: Array<ts.PropertySignature | ts.BindingElement>;
+  props: Array<PropertySignature | BindingElement>;
   propsTypeName: string | null;
   inlineTypeString: string | null;
 } | null {

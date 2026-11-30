@@ -3,12 +3,23 @@ import {
   ensureTypescript,
   tsquery,
   type TypescriptAst,
+  type CallExpression,
+  type Identifier,
+  type Node,
+  type NodeArray,
 } from '@nx/devkit/internal';
-import type { CallExpression, Identifier, Node, NodeArray } from 'typescript';
 
 let ts: TypescriptAst;
 
-export function extractRspackOptions(tree: Tree, rspackConfigPath: string) {
+export function extractRspackOptions(
+  tree: Tree,
+  rspackConfigPath: string
+): {
+  withNxConfig: Node | '' | undefined;
+  withReactConfig: Node | '' | undefined;
+  strippedSource: string | undefined;
+  leftoverHelpers: string[];
+} {
   const source = tree.read(rspackConfigPath, 'utf-8');
   if (source === null) {
     throw new Error(`Cannot read ${rspackConfigPath}`);

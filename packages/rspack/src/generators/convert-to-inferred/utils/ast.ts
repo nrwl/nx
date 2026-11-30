@@ -1,10 +1,11 @@
-import { ensureTypescript, type TypescriptAst } from '@nx/devkit/internal';
-import type {
-  Expression,
-  PropertyAssignment,
-  SourceFile,
-  StringLiteral,
-} from 'typescript';
+import {
+  ensureTypescript,
+  type TypescriptAst,
+  type Expression,
+  type PropertyAssignment,
+  type SourceFile,
+  type StringLiteral,
+} from '@nx/devkit/internal';
 
 let ts: TypescriptAst;
 

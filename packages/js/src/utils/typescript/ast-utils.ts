@@ -1,12 +1,15 @@
 import type { Tree } from '@nx/devkit';
 import type * as ts from 'typescript';
 import { ensureTypescript } from './ensure-typescript';
-import type { Node, SyntaxKind } from 'typescript';
 import { workspaceRoot } from '@nx/devkit';
 import {
   createTsModuleResolver,
   readTsConfigWithoutFiles,
   type TypescriptAst,
+  type ClassDeclaration,
+  type Node,
+  type SourceFile,
+  type SyntaxKind,
 } from '@nx/devkit/internal';
 import { getSourceNodes } from './get-source-nodes';
 
@@ -74,11 +77,11 @@ function updateTsSourceFile(
 
 export function insertChange(
   host: Tree,
-  sourceFile: ts.SourceFile,
+  sourceFile: SourceFile,
   filePath: string,
   insertPosition: number,
   contentToInsert: string
-): ts.SourceFile {
+): SourceFile {
   const content = readFile(host, filePath);
   const prefix = content.substring(0, insertPosition);
   const suffix = content.substring(insertPosition);
@@ -90,12 +93,12 @@ export function insertChange(
 
 export function replaceChange(
   host: Tree,
-  sourceFile: ts.SourceFile,
+  sourceFile: SourceFile,
   filePath: string,
   insertPosition: number,
   contentToInsert: string,
   oldContent: string
-) {
+): SourceFile {
   const content = readFile(host, filePath);
 
   const prefix = content.substring(0, insertPosition);
@@ -115,11 +118,11 @@ export function replaceChange(
 
 export function removeChange(
   host: Tree,
-  sourceFile: ts.SourceFile,
+  sourceFile: SourceFile,
   filePath: string,
   removePosition: number,
   contentToRemove: string
-): ts.SourceFile {
+): SourceFile {
   const content = readFile(host, filePath);
   const prefix = content.substring(0, removePosition);
   const suffix = content.substring(removePosition + contentToRemove.length);
@@ -130,12 +133,12 @@ export function removeChange(
 
 export function insertImport(
   host: Tree,
-  source: ts.SourceFile,
+  source: SourceFile,
   fileToEdit: string,
   symbolName: string,
   fileName: string,
   isDefault = false
-): ts.SourceFile {
+): SourceFile {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -259,10 +262,10 @@ function insertAfterLastOccurrence(
 
 export function addGlobal(
   host: Tree,
-  source: ts.SourceFile,
+  source: SourceFile,
   modulePath: string,
   statement: string
-): ts.SourceFile {
+): SourceFile {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -282,7 +285,7 @@ export function addGlobal(
 }
 
 export function getImport(
-  source: ts.SourceFile,
+  source: SourceFile,
   predicate: (a: any) => boolean
 ): { moduleSpec: string; bindings: string[] }[] {
   if (!tsModule) {
@@ -318,11 +321,11 @@ export function getImport(
 
 export function replaceNodeValue(
   host: Tree,
-  sourceFile: ts.SourceFile,
+  sourceFile: SourceFile,
   modulePath: string,
-  node: ts.Node,
+  node: Node,
   content: string
-) {
+): SourceFile {
   return replaceChange(
     host,
     sourceFile,
@@ -335,10 +338,10 @@ export function replaceNodeValue(
 
 export function addParameterToConstructor(
   tree: Tree,
-  source: ts.SourceFile,
+  source: SourceFile,
   modulePath: string,
   opts: { className: string; param: string }
-): ts.SourceFile {
+): SourceFile {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -359,10 +362,10 @@ export function addParameterToConstructor(
 
 export function addMethod(
   tree: Tree,
-  source: ts.SourceFile,
+  source: SourceFile,
   modulePath: string,
   opts: { className: string; methodHeader: string; body?: string }
-): ts.SourceFile {
+): SourceFile {
   const clazz = findClass(source, opts.className);
   const body = opts.body
     ? `
@@ -378,10 +381,10 @@ ${opts.methodHeader} {}
 }
 
 export function findClass(
-  source: ts.SourceFile,
+  source: SourceFile,
   className: string,
   silent: boolean = false
-): ts.ClassDeclaration {
+): ClassDeclaration {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }

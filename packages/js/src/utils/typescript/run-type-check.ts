@@ -12,14 +12,7 @@ import {
 } from 'fs';
 import { EOL } from 'os';
 import * as path from 'path';
-import type {
-  BuilderProgram,
-  CompilerOptions,
-  Diagnostic,
-  Node,
-  Program,
-  SourceFile,
-} from 'typescript';
+import type { BuilderProgram } from 'typescript';
 import type {
   CompilerOptions as ApiCompilerOptions,
   Diagnostic as ApiDiagnostic,
@@ -28,13 +21,22 @@ import type {
 import { highlight } from '../code-frames/highlight';
 import { readTsConfig } from '../../utils/typescript/ts-config';
 import { isFileSystemCaseSensitive } from './file-system-case';
+import type { ClassicTypescriptOnly } from './types';
 import {
   codeFrameColumns,
   getTypescriptAst,
   getTypescriptBackend,
   unhandledTypescriptBackend,
   withTypescriptApi,
+  type ApiTypes,
   type ApiTypescriptBackend,
+  type ClassicTypescript,
+  type CompilerOptions,
+  type Diagnostic,
+  type IfClassicTypescript,
+  type Node,
+  type Program,
+  type SourceFile,
 } from '@nx/devkit/internal';
 
 export interface TypeCheckResult {
@@ -186,15 +188,16 @@ function runApiTypeCheckWatch(
       pos: 0,
       end: 0,
     };
+    const status: ApiTypes['Diagnostic'] = {
+      category: diagnostic.category,
+      code,
+      file: undefined,
+      start: undefined,
+      length: undefined,
+      messageText: text,
+    };
     callback(
-      {
-        category: diagnostic.category,
-        code,
-        file: undefined,
-        start: undefined,
-        length: undefined,
-        messageText: text,
-      } as Diagnostic,
+      status as Diagnostic,
       getFormattedApiDiagnostic(backend, workspaceRoot, diagnostic),
       errorCount
     );
@@ -712,7 +715,10 @@ function getTypeCheckResult<D extends { category: number }>(
 }
 
 export function getFormattedDiagnostic(
-  ts: typeof import('typescript'),
+  ts: IfClassicTypescript<
+    ClassicTypescript,
+    ClassicTypescriptOnly<'getFormattedDiagnostic needs TypeScript 6 installed as typescript'>
+  >,
   workspaceRoot: string,
   diagnostic: Diagnostic
 ): string {

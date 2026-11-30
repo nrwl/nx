@@ -1,8 +1,12 @@
 import { offsetFromRoot, Tree, workspaceRoot } from '@nx/devkit';
-import { readTsConfig as readTsConfigWithBackend } from '@nx/devkit/internal';
+import {
+  readTsConfig as readTsConfigWithBackend,
+  type Node,
+  type ParsedCommandLine,
+  type SyntaxKind,
+} from '@nx/devkit/internal';
 import { existsSync } from 'fs';
 import { join } from 'path';
-import type { Node, ParsedCommandLine, SyntaxKind } from 'typescript';
 import { ensureTypescript } from './typescript';
 
 export function readTsConfig(tsConfigPath: string): ParsedCommandLine {

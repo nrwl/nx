@@ -34,8 +34,13 @@
 //   node in a JSDoc array has none.
 
 import type * as esquery from 'esquery';
-import type { Node, ScriptKind, SourceFile } from 'typescript';
-import { getTypescriptAst, type TypescriptAst } from 'nx/src/devkit-internals';
+import {
+  getTypescriptAst,
+  type TypescriptAst,
+  type Node,
+  type ScriptKind,
+  type SourceFile,
+} from 'nx/src/devkit-internals';
 
 type Properties = {
   kindName: string | undefined;

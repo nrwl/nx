@@ -2,9 +2,9 @@ import type { Tree } from '@nx/devkit';
 import {
   parseTsConfigContent,
   readTsConfigWithoutFiles,
+  type CompilerOptions,
 } from '@nx/devkit/internal';
 import { dirname } from 'path';
-import type { CompilerOptions } from 'typescript';
 import { createTreeParseConfigHost } from './ts-config';
 
 const enumOptions = new Set<string>([
