@@ -32,7 +32,7 @@ import { sandboxSocketHint } from '../../../daemon/sandbox-socket-hint';
 import { isPermissionDenied } from '../../../utils/permission-errors';
 import { SOCKET_REFUSED_EXIT_CODE } from '../../../utils/socket-refused-exit-code';
 import { isSandbox } from '../../../utils/is-sandbox';
-import { MACHINE_ID_ENV } from '../../../utils/machine-id-cache';
+import { ANALYTICS_INPUTS_ENV } from '../../../analytics/analytics-inputs';
 import '../../../utils/perf-logging';
 
 type Environment = Pick<
@@ -80,7 +80,7 @@ const traceEnv = process.env.FSTRACE_OUT
         'FSTRACE_SIP_DIR',
         'LD_PRELOAD',
         'DYLD_INSERT_LIBRARIES',
-        MACHINE_ID_ENV,
+        ANALYTICS_INPUTS_ENV,
       ]
         .filter((key) => process.env[key] !== undefined)
         .map((key) => [key, process.env[key]])
