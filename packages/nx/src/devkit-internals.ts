@@ -104,6 +104,7 @@ export {
   withTypescriptApi,
 } from './plugins/js/utils/typescript-backend';
 export type { ApiTypescriptBackend } from './plugins/js/utils/typescript-backend';
+export type { ApiTypes } from './plugins/js/utils/typescript-api-types';
 export {
   addSyntheticLeadingComment,
   getSyntaxErrors,
@@ -128,6 +129,47 @@ export {
 } from './plugins/js/utils/typescript';
 export * as tsEnums from './plugins/js/utils/typescript-enums';
 export type { TsConfigHost } from './plugins/js/utils/typescript';
+export type {
+  BindingElement,
+  Bundle,
+  CallExpression,
+  ClassDeclaration,
+  ClassicTypescript,
+  CompilerOptions,
+  CustomTransformerFactory,
+  CustomTransformers,
+  Diagnostic,
+  ElementAccessExpression,
+  ExportAssignment,
+  Expression,
+  ExpressionStatement,
+  ExtendedConfigCacheEntry,
+  FunctionDeclaration,
+  Identifier,
+  IfClassicTypescript,
+  ImportDeclaration,
+  LanguageVariant,
+  MapLike,
+  Node,
+  NodeArray,
+  NumericLiteral,
+  ObjectBindingPattern,
+  ObjectLiteralExpression,
+  ParseConfigHost,
+  ParsedCommandLine,
+  Program,
+  PropertyAssignment,
+  PropertySignature,
+  ScriptKind,
+  SourceFile,
+  SpreadElement,
+  StringLiteral,
+  SymbolFlags,
+  SyntaxKind,
+  TransformerFactory,
+  VariableDeclaration,
+  VariableStatement,
+} from './plugins/js/utils/typescript-types';
 export { interpolate } from './tasks-runner/utils';
 export {
   getEnvFilesForTask,
