@@ -18,8 +18,8 @@ import {
 } from '@nx/devkit/internal';
 import { getLockFileName, readTsConfig } from '@nx/js';
 import { TS_SOLUTION_SETUP_TSCONFIG_INPUT } from '@nx/js/internal';
-import { existsSync, readdirSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export interface NestPluginOptions {
   buildTargetName?: string;
@@ -40,6 +40,14 @@ type NestCliConfig = {
 const nestCliConfigGlob = '**/nest-cli.json';
 
 type NestTargets = Record<string, TargetConfiguration<NestPluginOptions>>;
+
+type ResolvedTsConfig = {
+  outDir?: string;
+  hash: string;
+  inputs: string[];
+  externalDependencies: string[];
+  cacheable: boolean;
+};
 
 export const createNodes: CreateNodes<NestPluginOptions> = [
   nestCliConfigGlob,
@@ -92,13 +100,18 @@ function createNodesInternal(
   hash: string
 ) {
   const projectRoot = getProjectRootFromConfigFilePath(configFilePath);
-  const hashKey = `${hash}:${configFilePath}`;
+  const nestCliConfig = readNestCliConfig(configFilePath, context);
+  const tsConfig = readNestTsConfig(
+    nestCliConfig,
+    projectRoot,
+    context.workspaceRoot
+  );
+  const hashKey = `${hash}:${configFilePath}:${tsConfig.hash}`;
 
   if (!targetsCache.has(hashKey)) {
-    const nestCliConfig = readNestCliConfig(configFilePath, context);
     targetsCache.set(
       hashKey,
-      buildNestTargets(projectRoot, nestCliConfig, options, context)
+      buildNestTargets(projectRoot, tsConfig, options, context)
     );
   }
 
@@ -117,13 +130,13 @@ function createNodesInternal(
 
 function buildNestTargets(
   projectRoot: string,
-  nestCliConfig: NestCliConfig,
+  tsConfig: ResolvedTsConfig,
   options: NestPluginOptions,
   context: CreateNodesContext
 ): Record<string, TargetConfiguration> {
   const namedInputs = getNamedInputs(projectRoot, context);
   const buildOutputs = normalizeOutputPath(
-    readOutDir(nestCliConfig, projectRoot, context.workspaceRoot),
+    tsConfig.outDir,
     projectRoot,
     context.workspaceRoot
   );
@@ -134,9 +147,9 @@ function buildNestTargets(
       options: {
         cwd: projectRoot,
       },
-      cache: true,
+      cache: tsConfig.cacheable,
       dependsOn: [`^${options.buildTargetName}`],
-      inputs: getBuildInputs(namedInputs),
+      inputs: getBuildInputs(namedInputs, tsConfig),
       outputs: buildOutputs ? [buildOutputs] : [],
       metadata: {
         technologies: ['nest'],
@@ -158,16 +171,18 @@ function buildNestTargets(
 }
 
 function getBuildInputs(
-  namedInputs: NxJsonConfiguration['namedInputs']
+  namedInputs: NxJsonConfiguration['namedInputs'],
+  tsConfig: ResolvedTsConfig
 ): TargetConfiguration['inputs'] {
   return [
     ...('production' in namedInputs
       ? ['production', '^production']
       : ['default', '^default']),
     {
-      externalDependencies: ['@nestjs/cli'],
+      externalDependencies: ['@nestjs/cli', ...tsConfig.externalDependencies],
     },
     TS_SOLUTION_SETUP_TSCONFIG_INPUT,
+    ...tsConfig.inputs,
   ];
 }
 
@@ -201,26 +216,76 @@ function resolveTsConfigPath(
     : 'tsconfig.json';
 }
 
-function readOutDir(
+function readNestTsConfig(
   nestCliConfig: NestCliConfig,
   projectRoot: string,
   workspaceRoot: string
-): string | undefined {
-  const tsConfigPath = join(
+): ResolvedTsConfig {
+  const tsConfigPath = resolve(
     workspaceRoot,
     projectRoot,
     resolveTsConfigPath(nestCliConfig, projectRoot, workspaceRoot)
   );
-  if (!existsSync(tsConfigPath)) {
-    return undefined;
-  }
+  const files: Record<string, string | undefined> = {};
+  const inputs = new Set<string>();
+  const externalDependencies = new Set<string>();
+  let cacheable = true;
+  let outDir: string | undefined;
 
   try {
-    // Resolves `extends`, matching how the Nest CLI reads the same file.
-    return readTsConfig(tsConfigPath).options.outDir;
-  } catch {
-    return undefined;
-  }
+    const { sys }: typeof import('typescript') = require('typescript');
+    // Let TypeScript resolve relative, package and array-form extends. Record
+    // the files it reads so both inference and build caches follow that chain.
+    outDir = readTsConfig(tsConfigPath, {
+      ...sys,
+      readDirectory: () => [],
+      readFile: (filePath) => {
+        const contents = sys.readFile(filePath);
+        files[normalizePath(filePath)] = contents;
+        if (contents !== undefined) {
+          const actualPath = realpathSync(filePath);
+          files[normalizePath(actualPath)] = contents;
+          const normalizedPath = normalizePath(actualPath);
+          const nodeModulesSegment = '/node_modules/';
+          const nodeModulesIndex =
+            normalizedPath.lastIndexOf(nodeModulesSegment);
+          if (nodeModulesIndex !== -1) {
+            const packagePath = normalizedPath.slice(
+              nodeModulesIndex + nodeModulesSegment.length
+            );
+            const parts = packagePath.split('/');
+            externalDependencies.add(
+              parts[0].startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]
+            );
+          } else if (isOutside(workspaceRoot, actualPath)) {
+            // Nx fileset inputs cannot track files outside the workspace.
+            cacheable = false;
+          } else if (isOutside(join(workspaceRoot, projectRoot), actualPath)) {
+            inputs.add(
+              joinPathFragments(
+                '{workspaceRoot}',
+                relative(workspaceRoot, actualPath)
+              )
+            );
+          }
+        }
+        return contents;
+      },
+    }).options.outDir;
+  } catch {}
+
+  return {
+    outDir,
+    hash: hashObject(files),
+    inputs: [...inputs].sort(),
+    externalDependencies: [...externalDependencies].sort(),
+    cacheable,
+  };
+}
+
+function isOutside(root: string, filePath: string): boolean {
+  const path = relative(root, filePath);
+  return path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path);
 }
 
 // `readTsConfig` always resolves `outDir` to an absolute path, so the output

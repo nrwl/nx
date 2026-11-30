@@ -432,6 +432,155 @@ describe('@nx/nest/plugin', () => {
     expect(devkitModule.runTasksInSerial).not.toHaveBeenCalled();
   });
 
+  it('invalidates inferred outputs when an inherited config outside the project changes', async () => {
+    await tempFs.createFiles({
+      ...createNestProjectFiles(
+        'apps/api',
+        {},
+        {
+          'tsconfig.build.json': { extends: '../../tsconfig.base.json' },
+        }
+      ),
+      'tsconfig.base.json': JSON.stringify({
+        compilerOptions: { outDir: 'dist/first' },
+      }),
+    });
+
+    const first = await createProject('apps/api/nest-cli.json');
+    expect(first.targets.build.outputs).toEqual(['{workspaceRoot}/dist/first']);
+
+    tempFs.writeFile(
+      'tsconfig.base.json',
+      JSON.stringify({
+        compilerOptions: { outDir: 'dist/second' },
+      })
+    );
+
+    const second = await createProject('apps/api/nest-cli.json');
+    expect(second.targets.build.outputs).toEqual([
+      '{workspaceRoot}/dist/second',
+    ]);
+    expect(second.targets.build.inputs).toContain(
+      '{workspaceRoot}/tsconfig.base.json'
+    );
+    expect(second.targets.build.cache).toBe(true);
+  });
+
+  it('tracks all configs in array and transitive extends chains', async () => {
+    await tempFs.createFiles({
+      ...createNestProjectFiles(
+        'apps/api',
+        {},
+        {
+          'tsconfig.build.json': {
+            extends: [
+              '../../tsconfig.base.json',
+              '../../configs/tsconfig.json',
+            ],
+          },
+        }
+      ),
+      'tsconfig.base.json': '{}',
+      'configs/tsconfig.json': JSON.stringify({ extends: './parent.json' }),
+      'configs/parent.json': JSON.stringify({
+        compilerOptions: { outDir: '../dist/first' },
+      }),
+    });
+
+    const first = await createProject('apps/api/nest-cli.json');
+    expect(first.targets.build.inputs).toEqual(
+      expect.arrayContaining([
+        '{workspaceRoot}/tsconfig.base.json',
+        '{workspaceRoot}/configs/tsconfig.json',
+        '{workspaceRoot}/configs/parent.json',
+      ])
+    );
+    expect(first.targets.build.outputs).toEqual(['{workspaceRoot}/dist/first']);
+
+    tempFs.writeFile(
+      'configs/parent.json',
+      JSON.stringify({
+        compilerOptions: { outDir: '../dist/second' },
+      })
+    );
+    const second = await createProject('apps/api/nest-cli.json');
+    expect(second.targets.build.outputs).toEqual([
+      '{workspaceRoot}/dist/second',
+    ]);
+  });
+
+  it('does not track unrelated configs outside the project', async () => {
+    await tempFs.createFiles({
+      ...createNestProjectFiles('apps/api'),
+      'tsconfig.unused.json': JSON.stringify({
+        compilerOptions: { outDir: 'unused' },
+      }),
+    });
+
+    const project = await createProject('apps/api/nest-cli.json');
+    expect(project.targets.build.inputs).not.toContain(
+      '{workspaceRoot}/tsconfig.unused.json'
+    );
+    expect(project.targets.build.outputs).toEqual(['{projectRoot}/dist']);
+    expect(project.targets.build.cache).toBe(true);
+  });
+
+  it('tracks package-form extends as an external dependency', async () => {
+    await tempFs.createFiles({
+      ...createNestProjectFiles(
+        'apps/api',
+        {},
+        {
+          'tsconfig.build.json': { extends: '@test/config/base.json' },
+        }
+      ),
+      'node_modules/@test/config/package.json': JSON.stringify({
+        name: '@test/config',
+        version: '1.0.0',
+      }),
+      'node_modules/@test/config/base.json': JSON.stringify({
+        compilerOptions: { strict: true },
+      }),
+    });
+
+    const project = await createProject('apps/api/nest-cli.json');
+    expect(project.targets.build.inputs).toContainEqual({
+      externalDependencies: ['@nestjs/cli', '@test/config'],
+    });
+    expect(project.targets.build.inputs).not.toContain(
+      '{workspaceRoot}/node_modules/@test/config/base.json'
+    );
+    expect(project.targets.build.cache).toBe(true);
+  });
+
+  it('disables build caching for inherited configs outside the workspace', async () => {
+    const outside = new TempFs('nest-external-config', false);
+    try {
+      await outside.createFiles({
+        'base.json': JSON.stringify({ compilerOptions: { strict: true } }),
+      });
+      await tempFs.createFiles(
+        createNestProjectFiles(
+          'apps/api',
+          {},
+          {
+            'tsconfig.build.json': {
+              extends: join(outside.tempDir, 'base.json'),
+            },
+          }
+        )
+      );
+
+      const project = await createProject('apps/api/nest-cli.json');
+      expect(project.targets.build.cache).toBe(false);
+      expect(project.targets.build.inputs).not.toEqual(
+        expect.arrayContaining([expect.stringContaining('{workspaceRoot}/..')])
+      );
+    } finally {
+      outside.cleanup();
+    }
+  });
+
   async function createProject(
     configFilePath: string,
     options: Record<string, string> = {}
