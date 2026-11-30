@@ -52,6 +52,7 @@ const PLAYWRIGHT_ENV = [
   'PLAYWRIGHT_BROWSERS_PATH',
   'npm_config_playwright_browsers_path',
   'npm_package_config_playwright_browsers_path',
+  'PLAYWRIGHT_SKIP_BROWSER_GC',
   'INIT_CWD',
 ];
 
@@ -76,7 +77,6 @@ describe('installBrowsersExecutor', () => {
       nxJsonConfiguration: {},
       projectGraph: { nodes: {}, dependencies: {} },
     } as ExecutorContext;
-    writePlaywrightVersion('1.64.1');
 
     savedEnv = {};
     for (const name of PLAYWRIGHT_ENV) {
@@ -216,6 +216,81 @@ describe('installBrowsersExecutor', () => {
     }
   );
 
+  describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'with PLAYWRIGHT_BROWSERS_PATH set to 0',
+    () => {
+      // Playwright keeps the browsers in the playwright-core package of the CLI
+      // that runs, and its dry run prints each browser's folder there.
+      it.each([
+        {
+          name: 'skips the install when the folder the dry run names is not writable',
+          folder: '.local-browsers',
+          writable: false,
+          installs: false,
+        },
+        {
+          name: 'installs when the folder the dry run names is writable',
+          folder: '.local-browsers',
+          writable: true,
+          installs: true,
+        },
+        {
+          name: 'installs when the dry run names no playwright-core browsers folder',
+          folder: 'ms-playwright',
+          writable: false,
+          installs: true,
+        },
+      ])('$name', async ({ folder, writable, installs }) => {
+        process.env.PLAYWRIGHT_BROWSERS_PATH = '0';
+        const coreFolder = join(root, 'node_modules', 'playwright-core');
+        mkdirSync(coreFolder, { recursive: true });
+        if (!writable) {
+          chmodSync(coreFolder, 0o555);
+        }
+        vi.mocked(runCommandsExecutor).mockImplementation(
+          async ({ command }) => ({
+            success: true,
+            terminalOutput: command.includes('install --dry-run')
+              ? installDryRunOutput(join(coreFolder, folder))
+              : '',
+          })
+        );
+
+        try {
+          await installBrowsersExecutor({ browsers: ['chromium'] }, context);
+
+          expect(commands()).toEqual([
+            'playwright install --dry-run chromium',
+            ...(installs ? ['playwright install chromium'] : []),
+          ]);
+        } finally {
+          chmodSync(coreFolder, 0o755);
+        }
+      });
+    }
+  );
+
+  it.each([
+    {
+      name: "keeps the browsers other Playwright copies use when PLAYWRIGHT_SKIP_BROWSER_GC isn't set",
+      userValue: undefined,
+      env: { PLAYWRIGHT_SKIP_BROWSER_GC: '1' },
+    },
+    {
+      name: 'leaves the cleanup to PLAYWRIGHT_SKIP_BROWSER_GC when it is set',
+      userValue: '0',
+      env: undefined,
+    },
+  ])('$name', async ({ userValue, env }) => {
+    if (userValue !== undefined) {
+      process.env.PLAYWRIGHT_SKIP_BROWSER_GC = userValue;
+    }
+
+    await installBrowsersExecutor({ browsers: ['chromium'] }, context);
+
+    expect(vi.mocked(runCommandsExecutor).mock.calls[0][0].env).toEqual(env);
+  });
+
   describe('lock', () => {
     // The folder guards read process.platform, so they must see the host's.
     beforeEach(() => {
@@ -352,6 +427,7 @@ describe('installBrowsersExecutor', () => {
       setPlatform(os);
       vi.mocked(isCI).mockReturnValue(ci);
       mockHostCommands({ aptGet: true });
+      mockDepsDryRun('confirmed');
 
       await installBrowsersExecutor(
         { browsers: ['chromium'], withDeps },
@@ -364,85 +440,52 @@ describe('installBrowsersExecutor', () => {
       ]);
     });
 
-    it('installs them when the dry run finds missing packages', async () => {
-      setPlatform('linux');
-      mockHostCommands({ aptGet: true });
-      vi.mocked(runCommandsExecutor).mockImplementation(async (options) => ({
-        success: !options.command.includes('--dry-run'),
-        terminalOutput: '',
-      }));
-
-      const result = await installBrowsersExecutor(
-        { browsers: ['chromium'], withDeps: true },
-        context
-      );
-
-      expect(result).toEqual({ success: true });
-      expect(logger.error).not.toHaveBeenCalled();
-      expect(commands()).toEqual([
-        'playwright install-deps --dry-run chromium',
-        'playwright install-deps chromium',
-        'playwright install chromium',
-      ]);
-    });
-
-    // Before 1.60.0 the dry run exits 0 even when packages are missing, so
-    // root access and `withDeps` decide whether apt runs.
+    // Only a dry run that confirms every package skips apt. Otherwise root
+    // access and `withDeps` decide.
     it.each([
       {
-        name: 'installs them as root before Playwright 1.60.0',
-        version: '1.59.1',
-        uid: 0,
-        passwordlessSudo: false,
-        withDeps: undefined,
-        expected: ['playwright install-deps chromium'],
-      },
-      {
-        name: 'installs them through passwordless sudo before Playwright 1.60.0',
-        version: '1.59.1',
-        uid: 1000,
-        passwordlessSudo: true,
-        withDeps: undefined,
-        expected: ['playwright install-deps chromium'],
-      },
-      {
-        name: 'skips them without root or passwordless sudo before Playwright 1.60.0',
-        version: '1.59.1',
-        uid: 1000,
-        passwordlessSudo: false,
-        withDeps: undefined,
-        expected: [],
-      },
-      {
-        name: 'skips them without root or passwordless sudo when the Playwright version is unknown',
-        version: null,
-        uid: 1000,
-        passwordlessSudo: false,
-        withDeps: undefined,
-        expected: [],
-      },
-      {
-        name: 'installs them without root or passwordless sudo when withDeps is true',
-        version: '1.59.1',
+        name: 'skips them when the dry run confirms them, even with withDeps true',
+        dryRun: 'confirmed',
         uid: 1000,
         passwordlessSudo: false,
         withDeps: true,
-        expected: ['playwright install-deps chromium'],
+        installsThem: false,
       },
       {
-        name: 'installs them without root or passwordless sudo from Playwright 1.60.0 when the dry run finds missing packages',
-        version: '1.64.1',
+        name: 'installs them with withDeps true when the dry run exits 0 without confirming them',
+        dryRun: 'unconfirmed',
+        uid: 1000,
+        passwordlessSudo: false,
+        withDeps: true,
+        installsThem: true,
+      },
+      {
+        name: 'installs them as root when the dry run finds missing packages',
+        dryRun: 'missing',
+        uid: 0,
+        passwordlessSudo: false,
+        withDeps: undefined,
+        installsThem: true,
+      },
+      {
+        name: 'installs them through passwordless sudo when the dry run finds missing packages',
+        dryRun: 'missing',
+        uid: 1000,
+        passwordlessSudo: true,
+        withDeps: undefined,
+        installsThem: true,
+      },
+      {
+        name: 'skips them without root or passwordless sudo when the dry run cannot confirm them',
+        dryRun: 'unconfirmed',
         uid: 1000,
         passwordlessSudo: false,
         withDeps: undefined,
-        expected: [
-          'playwright install-deps --dry-run chromium',
-          'playwright install-deps chromium',
-        ],
+        installsThem: false,
       },
     ] as const)(
       '$name',
-      async ({ version, uid, passwordlessSudo, withDeps, expected }) => {
+      async ({ dryRun, uid, passwordlessSudo, withDeps, installsThem }) => {
         setPlatform('linux');
         vi.mocked(isCI).mockReturnValue(true);
         Object.defineProperty(process, 'getuid', {
@@ -450,15 +493,7 @@ describe('installBrowsersExecutor', () => {
           configurable: true,
         });
         mockHostCommands({ aptGet: true, passwordlessSudo });
-        if (version === null) {
-          rmSync(join(root, 'node_modules'), { recursive: true });
-        } else {
-          writePlaywrightVersion(version);
-        }
-        vi.mocked(runCommandsExecutor).mockImplementation(async (options) => ({
-          success: !options.command.includes('--dry-run'),
-          terminalOutput: '',
-        }));
+        mockDepsDryRun(dryRun);
 
         const result = await installBrowsersExecutor(
           { browsers: ['chromium'], withDeps },
@@ -467,7 +502,8 @@ describe('installBrowsersExecutor', () => {
 
         expect(result).toEqual({ success: true });
         expect(commands()).toEqual([
-          ...expected,
+          'playwright install-deps --dry-run chromium',
+          ...(installsThem ? ['playwright install-deps chromium'] : []),
           'playwright install chromium',
         ]);
       }
@@ -502,7 +538,6 @@ describe('installBrowsersExecutor', () => {
     it('fails without installing the browsers when the system packages fail to install', async () => {
       setPlatform('linux');
       mockHostCommands({ aptGet: true });
-      writePlaywrightVersion('1.59.1');
       vi.mocked(runCommandsExecutor).mockResolvedValue({
         success: false,
         terminalOutput: '',
@@ -514,22 +549,53 @@ describe('installBrowsersExecutor', () => {
       );
 
       expect(result).toEqual({ success: false });
-      expect(commands()).toEqual(['playwright install-deps chromium']);
+      expect(commands()).toEqual([
+        'playwright install-deps --dry-run chromium',
+        'playwright install-deps chromium',
+      ]);
       expect(logger.error).toHaveBeenCalledWith(
         expect.stringContaining('"withDeps": false')
       );
     });
   });
-
-  function writePlaywrightVersion(version: string): void {
-    const packageFolder = join(root, 'node_modules', '@playwright', 'test');
-    mkdirSync(packageFolder, { recursive: true });
-    writeFileSync(
-      join(packageFolder, 'package.json'),
-      JSON.stringify({ name: '@playwright/test', version })
-    );
-  }
 });
+
+// Playwright 1.60 and later confirm the packages, or list the missing ones and
+// exit 1. Older versions print the apt command. run-commands output can end
+// lines with CRLF.
+const depsDryRuns = {
+  confirmed: {
+    success: true,
+    terminalOutput: 'All system dependencies are installed.\r\n',
+  },
+  unconfirmed: {
+    success: true,
+    terminalOutput:
+      'sudo -- sh -c "apt-get update && apt-get install -y --no-install-recommends libasound2"\r\n',
+  },
+  missing: {
+    success: false,
+    terminalOutput: 'Missing system dependencies (1):\r\n  libasound2\r\n',
+  },
+};
+
+// Every other command succeeds.
+function mockDepsDryRun(result: keyof typeof depsDryRuns): void {
+  vi.mocked(runCommandsExecutor).mockImplementation(async ({ command }) =>
+    command.includes('install-deps --dry-run')
+      ? depsDryRuns[result]
+      : { success: true, terminalOutput: '' }
+  );
+}
+
+function installDryRunOutput(browsersFolder: string): string {
+  return [
+    'Chrome for Testing 156.0.8078.4 (playwright chromium v1248)',
+    `  Install location:    ${join(browsersFolder, 'chromium-1248')}`,
+    '  Download url:        https://cdn.playwright.dev/builds/cft/156.0.8078.4/mac-arm64/chrome-mac-arm64.zip',
+    '',
+  ].join('\r\n');
+}
 
 function setPlatform(value: NodeJS.Platform): void {
   Object.defineProperty(process, 'platform', { value });

@@ -111,9 +111,8 @@ interface InstallBrowsersOptions {
   browsers?: 'all' | string[];
   /**
    * Whether to install the browsers' system packages before the browsers.
-   * Defaults to true on Linux in CI, and to false otherwise. Below Playwright
-   * 1.60, the default skips them when the user can't run apt-get as root
-   * without a password.
+   * Defaults to true on Linux in CI, and to false otherwise. The default skips
+   * them when the user can't run apt-get as root without a password.
    */
   withDeps?: boolean;
 }
