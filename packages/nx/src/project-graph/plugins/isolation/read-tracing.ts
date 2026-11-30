@@ -9,7 +9,16 @@ import {
 } from 'node:fs';
 import { release } from 'node:os';
 import { dirname, join } from 'node:path';
+import {
+  ANALYTICS_INPUTS_ENV,
+  resolveAnalyticsInputs,
+} from '../../../analytics/analytics-inputs';
 import { workspaceDataDirectory } from '../../../utils/cache-directory';
+import {
+  REPO_KEY_ENV,
+  repoKeyForTracedWorker,
+} from '../../../utils/workspace-id';
+import { workspaceRoot } from '../../../utils/workspace-root';
 import { NX_USER_TMP_DIR } from '../../../utils/nx-tmp-dir';
 import {
   ensureOwnedPrivateDir,
@@ -258,6 +267,29 @@ function removeStaleReadLogs(): void {
       rmSync(join(READ_LOG_DIR, name), { force: true });
     }
   }
+}
+
+let hostValues: Promise<Record<string, string>> | undefined;
+
+/**
+ * Values a traced worker would otherwise start processes to read, resolved
+ * once per host. Only values nx.json does not decide are passed, so a worker
+ * that reads a newer nx.json never pairs them with a stale decision.
+ */
+export function hostValuesForTracedWorker(): Promise<Record<string, string>> {
+  hostValues ??= (async () => {
+    const env: Record<string, string> = {};
+    try {
+      env[REPO_KEY_ENV] = repoKeyForTracedWorker(workspaceRoot);
+    } catch {}
+    try {
+      env[ANALYTICS_INPUTS_ENV] = JSON.stringify(
+        await resolveAnalyticsInputs()
+      );
+    } catch {}
+    return env;
+  })();
+  return hostValues;
 }
 
 export function removeReadLog(logPath: string): void {

@@ -25,10 +25,6 @@ import {
 } from '../../../utils/consume-messages-from-socket';
 import { getPluginResolveConditionNodeArgs } from '../../../plugins/js/utils/typescript';
 import { getNxRequirePaths } from '../../../utils/installation-directory';
-import {
-  ANALYTICS_INPUTS_ENV,
-  analyticsInputsForTracedWorker,
-} from '../../../analytics/analytics-inputs';
 import { isSandbox } from '../../../utils/is-sandbox';
 import { logger } from '../../../utils/logger';
 import { ProgressTopics } from '../../../utils/progress-topics';
@@ -75,6 +71,7 @@ import {
 } from './evaluation-cache';
 import type { EnvReads } from './env-reads';
 import {
+  hostValuesForTracedWorker,
   isReadTracingEnabled,
   removeReadLog,
   traceWorkerCommand,
@@ -893,9 +890,8 @@ async function startPluginWorker(
     env,
   };
   const traced = traceWorkerCommand(command, socketId);
-  const analyticsInputs = traced && (await analyticsInputsForTracedWorker());
-  if (analyticsInputs) {
-    traced.env[ANALYTICS_INPUTS_ENV] = analyticsInputs;
+  if (traced) {
+    Object.assign(traced.env, await hostValuesForTracedWorker());
   }
   const { command: file, args, env: workerEnv } = traced ?? command;
   const readTrace: TraceMarkers | null = traced
