@@ -1,5 +1,6 @@
-//! Match shared tracked globs once per file-map scope, then fold each group's
-//! union in path order, like the ordinary file-map expansion.
+//! Match tracked globs once per file-map scope, kept for the life of the
+//! file map, then fold each group's union in path order, like the ordinary
+//! file-map expansion.
 use super::{MIN_BATCH_GROUPS, OnceCache};
 use crate::native::glob::build_glob_set;
 use crate::native::tasks::recorded_globs::{GLOBSET_LIMIT, RootRead, root_read};
@@ -10,13 +11,14 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-/// Only file positions survive a hashing call. They belong to one TaskHasher's
-/// immutable file map. Pattern matches can grow with the requests and stay in
-/// the batch that needs them.
+/// Each scope's files in path order and the matches of every pattern asked
+/// of it. They belong to one TaskHasher's immutable file map, so they last
+/// as long as it does, growing with the patterns asked.
 #[derive(Default)]
 pub(crate) struct TrackedFileIndices {
-    projects: OnceLock<DashMap<String, Arc<PathOrder>>>,
-    workspace: Arc<PathOrder>,
+    projects: OnceLock<DashMap<String, Arc<KeptScope>>>,
+    workspace: Arc<KeptScope>,
+    shapes: DashMap<(usize, String), RootRead>,
 }
 
 #[cfg(test)]
@@ -24,12 +26,26 @@ impl TrackedFileIndices {
     pub(crate) fn indexed_scopes(&self) -> (usize, Option<&[u32]>) {
         (
             self.projects.get().map_or(0, DashMap::len),
-            self.workspace.get().and_then(Option::as_deref),
+            self.workspace.order.get().and_then(Option::as_deref),
         )
+    }
+
+    fn kept_patterns(&self) -> usize {
+        let projects = self.projects.get().into_iter().flat_map(|scopes| {
+            scopes
+                .iter()
+                .map(|scope| scope.patterns.len())
+                .collect::<Vec<_>>()
+        });
+        projects.sum::<usize>() + self.workspace.patterns.len()
     }
 }
 
-type PathOrder = OnceLock<Option<Vec<u32>>>;
+#[derive(Default)]
+struct KeptScope {
+    order: OnceLock<Option<Vec<u32>>>,
+    patterns: OnceCache<Option<Matches>>,
+}
 
 fn sorted_positions(files: &[FileData]) -> Option<Vec<u32>> {
     if cfg!(windows) && files.iter().any(|f| f.file.contains('\\')) {
@@ -134,19 +150,10 @@ struct Matches {
 
 struct Scope<'a> {
     files: &'a [FileData],
-    order: Arc<PathOrder>,
-    patterns: OnceCache<Option<Matches>>,
+    kept: Arc<KeptScope>,
 }
 
 impl<'a> Scope<'a> {
-    fn new(files: &'a [FileData], order: Arc<PathOrder>) -> Self {
-        Self {
-            files,
-            order,
-            patterns: OnceCache::new(),
-        }
-    }
-
     fn matches(&self, pattern: Pattern, by_path: &[u32]) -> Result<Matches> {
         let Pattern {
             root,
@@ -182,9 +189,6 @@ pub(crate) struct TrackedBatch<'a> {
     projects: &'a HashMap<String, Vec<FileData>>,
     workspace: &'a [FileData],
     indices: &'a TrackedFileIndices,
-    scopes: DashMap<String, Arc<Scope<'a>>>,
-    workspace_scope: OnceLock<Arc<Scope<'a>>>,
-    shapes: DashMap<(usize, String), RootRead>,
 }
 
 impl<'a> TrackedBatch<'a> {
@@ -197,9 +201,6 @@ impl<'a> TrackedBatch<'a> {
             projects,
             workspace,
             indices,
-            scopes: DashMap::new(),
-            workspace_scope: OnceLock::new(),
-            shapes: DashMap::new(),
         }
     }
 
@@ -223,46 +224,35 @@ impl<'a> TrackedBatch<'a> {
             .then(|| Self::new(projects, workspace, indices))
     }
 
-    fn scope(&self, project: Option<&str>, globs: &[String]) -> Result<Option<Arc<Scope<'a>>>> {
-        let cached = match project {
-            Some(p) => self.scopes.get(p).map(|scope| Arc::clone(&scope)),
-            None => self.workspace_scope.get().cloned(),
+    fn scope(&self, project: Option<&str>, globs: &[String]) -> Result<Option<Scope<'a>>> {
+        let files = match project {
+            Some(p) => match self.projects.get(p) {
+                Some(files) => files.as_slice(),
+                None => return Ok(None),
+            },
+            None => self.workspace,
         };
-        if cached.is_some() {
-            return Ok(cached);
+        let projects = self.indices.projects.get_or_init(DashMap::new);
+        let kept = match project {
+            Some(p) => projects.get(p).map(|kept| Arc::clone(&kept)),
+            None => (self.indices.workspace.order.get().is_some())
+                .then(|| Arc::clone(&self.indices.workspace)),
+        };
+        if let Some(kept) = kept {
+            return Ok(Some(Scope { files, kept }));
         }
         // A new scope only pays to sort its file map if the whole group can
         // use it. Existing scopes already memoize each pattern and its cost.
         if !visit_group(globs, project.is_none(), |_, text| {
-            Ok(Pattern::parse(text, &self.shapes).map(|p| p.regex_cost))
+            Ok(Pattern::parse(text, &self.indices.shapes).map(|p| p.regex_cost))
         })? {
             return Ok(None);
         }
-        let scope = if let Some(project) = project {
-            let Some(files) = self.projects.get(project) else {
-                return Ok(None);
-            };
-            self.scopes
-                .entry(project.to_owned())
-                .or_insert_with(|| {
-                    let order = self
-                        .indices
-                        .projects
-                        .get_or_init(DashMap::new)
-                        .entry(project.to_owned())
-                        .or_default()
-                        .clone();
-                    Arc::new(Scope::new(files, order))
-                })
-                .clone()
-        } else {
-            self.workspace_scope
-                .get_or_init(|| {
-                    Arc::new(Scope::new(self.workspace, self.indices.workspace.clone()))
-                })
-                .clone()
+        let kept = match project {
+            Some(p) => projects.entry(p.to_owned()).or_default().clone(),
+            None => Arc::clone(&self.indices.workspace),
         };
-        Ok(Some(scope))
+        Ok(Some(Scope { files, kept }))
     }
 
     /// None requests the ordinary matcher, including invalid patterns, mixed
@@ -286,14 +276,18 @@ impl<'a> TrackedBatch<'a> {
         let Some(scope) = self.scope(project, globs)? else {
             return Ok(None);
         };
-        let Some(by_path) = scope.order.get_or_init(|| sorted_positions(scope.files)) else {
+        let Some(by_path) = scope
+            .kept
+            .order
+            .get_or_init(|| sorted_positions(scope.files))
+        else {
             return Ok(None);
         };
         let mut positive = Vec::new();
         let mut negative_matches = Vec::new();
         if !visit_group(globs, project.is_none(), |exclude, body| {
-            let cached = scope.patterns.get_or_try_init(body.to_owned(), || {
-                Pattern::parse(body, &self.shapes)
+            let cached = scope.kept.patterns.get_or_try_init(body.to_owned(), || {
+                Pattern::parse(body, &self.indices.shapes)
                     .map(|p| scope.matches(p, by_path))
                     .transpose()
             })?;
@@ -407,6 +401,47 @@ mod tests {
                 .is_none()
         );
         assert_eq!(indices.indexed_scopes(), (0, None));
+        Ok(())
+    }
+
+    #[test]
+    fn pattern_matches_outlive_the_batch_that_found_them() -> Result<()> {
+        let files: Vec<_> = ["p/a.ts", "p/b.ts", "p/c.css"]
+            .into_iter()
+            .map(|path| FileData {
+                file: path.into(),
+                hash: path.into(),
+            })
+            .collect();
+        let projects = HashMap::from([("project".to_owned(), files.clone())]);
+        let indices = TrackedFileIndices::default();
+        let select = |batch: &TrackedBatch, project, group: &[&str]| -> Result<Vec<String>> {
+            let globs: Vec<_> = group.iter().map(|g| g.to_string()).collect();
+            Ok(batch
+                .select(project, &globs)?
+                .expect("indexed group")
+                .into_iter()
+                .map(|f| f.file.clone())
+                .collect())
+        };
+        let group = ["p/**/*.ts", "!p/b.ts"];
+        let first = TrackedBatch::new(&projects, &files, &indices);
+        assert_eq!(select(&first, Some("project"), &group)?, ["p/a.ts"]);
+        assert_eq!(indices.kept_patterns(), 2);
+
+        // The next call's batch finds both patterns matched already.
+        let next = TrackedBatch::new(&projects, &files, &indices);
+        assert_eq!(select(&next, Some("project"), &group)?, ["p/a.ts"]);
+        assert_eq!(indices.kept_patterns(), 2);
+        assert_eq!(
+            select(&next, Some("project"), &["p/**/*.css"])?,
+            ["p/c.css"]
+        );
+        assert_eq!(
+            select(&next, None, &["{workspaceRoot}/p/**/*.ts"])?,
+            ["p/a.ts", "p/b.ts"]
+        );
+        assert_eq!(indices.kept_patterns(), 4);
         Ok(())
     }
 
