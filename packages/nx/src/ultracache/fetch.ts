@@ -3,6 +3,7 @@ import {
   verifyOrUpdateNxCloudClient,
   type NxCloudClient,
 } from '../nx-cloud/update-manager';
+import { logger } from '../utils/logger';
 import { workspaceRoot } from '../utils/workspace-root';
 import type { UltracacheCloudOptions } from './config';
 
@@ -82,18 +83,57 @@ export async function fetchUltracacheConfigurations(
 }
 
 /**
- * The CI pipeline the Nx Cloud client resolves configurations for, so a set
- * stored for one pipeline is not reused by the next one at the same commit.
- * `null` outside a pipeline; `undefined` when the client can't say (it can't
- * be loaded, or predates `ultracachePipelineId`).
+ * The Nx Cloud client's say in which stored set of `commit` this run reuses.
+ * It keeps that per CI pipeline, so a later pipeline at the same commit
+ * imports its own pinned set instead of hashing with an earlier one's.
  */
-export async function readUltracachePipelineId(
-  cloudClient: Promise<NxCloudClient | undefined>
-): Promise<string | null | undefined> {
+export interface UltracacheConfigurationReuse {
+  /**
+   * The `fetchedAt` of the stored set to reuse; `null` to fetch (also when
+   * the client can't be loaded); `undefined` to reuse the newest stored set
+   * (outside a pipeline, or a client without a say).
+   */
+  toReuse(): number | null | undefined;
+  /** Tells the client which stored set this run imported. */
+  recordImport(fetchedAt: number): void;
+}
+
+export async function ultracacheConfigurationReuse(
+  cloudClient: Promise<NxCloudClient | undefined>,
+  commit: string,
+  runnerOptions: UltracacheCloudOptions
+): Promise<UltracacheConfigurationReuse> {
   const client = await cloudClient.catch(() => undefined);
-  return typeof client?.ultracachePipelineId === 'function'
-    ? client.ultracachePipelineId()
-    : undefined;
+  if (!client) {
+    // No client to fetch with: no stored set either, the run hashes natively.
+    return { toReuse: () => null, recordImport: () => {} };
+  }
+  if (
+    typeof client.ultracacheConfigurationsToReuse !== 'function' ||
+    typeof client.recordUltracacheConfigurationsImport !== 'function'
+  ) {
+    return { toReuse: () => undefined, recordImport: () => {} };
+  }
+  const options = { commit, nxCloudOptions: runnerOptions };
+  return {
+    toReuse: () => {
+      try {
+        return client.ultracacheConfigurationsToReuse(options);
+      } catch {
+        return null;
+      }
+    },
+    recordImport: (fetchedAt) => {
+      try {
+        client.recordUltracacheConfigurationsImport({ ...options, fetchedAt });
+      } catch (e) {
+        // Without the record the next run in this pipeline fetches again, which is only slower.
+        logger.verbose(
+          `Could not record the imported Ultracache configurations: ${e instanceof Error ? e.message : String(e)}`
+        );
+      }
+    },
+  };
 }
 
 export async function loadCloudClient(

@@ -87,8 +87,16 @@ export interface NxCloudClient {
   commands: Record<string, () => Promise<void>>;
   nxCloudTasksRunner: TasksRunner<CloudTaskRunnerOptions>;
   getRemoteCache: () => RemoteCacheV2;
-  /** The CI pipeline Ultracache configurations resolve for; see `readUltracachePipelineId`. */
-  ultracachePipelineId?: () => string | null;
+  /** Clients that decide which stored set a CI pipeline reuses; see `ultracacheConfigurationReuse`. */
+  ultracacheConfigurationsToReuse?: (options: {
+    commit: string;
+    nxCloudOptions?: CloudTaskRunnerOptions;
+  }) => number | null | undefined;
+  recordUltracacheConfigurationsImport?: (options: {
+    commit: string;
+    fetchedAt: number;
+    nxCloudOptions?: CloudTaskRunnerOptions;
+  }) => void;
   readUltracacheConfigurationFiles?: (
     options: ReadUltracacheConfigurationsOptions
   ) => Promise<ReadUltracacheConfigurationFilesResult | null>;

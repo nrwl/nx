@@ -1,7 +1,7 @@
 import type { NxCloudClient } from '../nx-cloud/update-manager';
 import {
   fetchUltracacheConfigurations,
-  readUltracachePipelineId,
+  ultracacheConfigurationReuse,
 } from './fetch';
 
 const cloud = vi.hoisted(() => ({
@@ -12,6 +12,7 @@ const cloud = vi.hoisted(() => ({
 vi.mock('../nx-cloud/update-manager', () => ({
   verifyOrUpdateNxCloudClient: cloud.verifyOrUpdateNxCloudClient,
 }));
+vi.mock('../utils/logger', () => ({ logger: { verbose: vi.fn() } }));
 vi.mock('../nx-cloud/resolution-helpers', () => ({
   findAncestorNodeModules: () => [],
 }));
@@ -114,26 +115,64 @@ describe('fetchUltracacheConfigurations', () => {
   });
 });
 
-describe('readUltracachePipelineId', () => {
+describe('ultracacheConfigurationReuse', () => {
   const client = (value: object) => Promise.resolve(value as NxCloudClient);
 
-  it('asks the client for the pipeline it resolves configurations for', async () => {
-    expect(
-      await readUltracachePipelineId(
-        client({ ultracachePipelineId: () => 'pipeline-a' })
-      )
-    ).toBe('pipeline-a');
-    expect(
-      await readUltracachePipelineId(
-        client({ ultracachePipelineId: () => null })
-      )
-    ).toBeNull();
+  it("asks the client about the commit with the run's options", async () => {
+    const toReuse = vi.fn(() => 7);
+    const record = vi.fn();
+    const reuse = await ultracacheConfigurationReuse(
+      client({
+        ultracacheConfigurationsToReuse: toReuse,
+        recordUltracacheConfigurationsImport: record,
+      }),
+      'head',
+      { accessToken: 't' }
+    );
+
+    expect(reuse.toReuse()).toBe(7);
+    reuse.recordImport(8);
+    expect(toReuse).toHaveBeenCalledWith({
+      commit: 'head',
+      nxCloudOptions: { accessToken: 't' },
+    });
+    expect(record).toHaveBeenCalledWith({
+      commit: 'head',
+      fetchedAt: 8,
+      nxCloudOptions: { accessToken: 't' },
+    });
   });
 
-  it('cannot say with an older client or none', async () => {
-    expect(await readUltracachePipelineId(client({}))).toBeUndefined();
-    expect(
-      await readUltracachePipelineId(Promise.reject(new Error('x')))
-    ).toBeUndefined();
+  it('reuses the newest stored set with an older client', async () => {
+    const reuse = await ultracacheConfigurationReuse(client({}), 'head', {});
+    expect(reuse.toReuse()).toBeUndefined();
+    expect(() => reuse.recordImport(1)).not.toThrow();
+  });
+
+  it('reuses no stored set without a client', async () => {
+    for (const cloudClient of [
+      Promise.resolve(undefined),
+      Promise.reject(new Error('ENOSPC')),
+    ]) {
+      const reuse = await ultracacheConfigurationReuse(cloudClient, 'head', {});
+      expect(reuse.toReuse()).toBeNull();
+    }
+  });
+
+  it('fetches when the client fails to answer, and survives a failed record', async () => {
+    const fail = () => {
+      throw new Error('EACCES');
+    };
+    const reuse = await ultracacheConfigurationReuse(
+      client({
+        ultracacheConfigurationsToReuse: fail,
+        recordUltracacheConfigurationsImport: fail,
+      }),
+      'head',
+      {}
+    );
+
+    expect(reuse.toReuse()).toBeNull();
+    expect(() => reuse.recordImport(1)).not.toThrow();
   });
 });
