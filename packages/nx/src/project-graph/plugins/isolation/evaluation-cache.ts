@@ -213,12 +213,6 @@ function readTrace(
   let sawWorkerScript = false;
   for (const line of lines) {
     if (!line) continue;
-    if (line.startsWith('!untraced ')) {
-      logger.verbose(
-        `[plugin-evaluation-cache] untraced exec: ${line.slice(10)}`
-      );
-      return null;
-    }
     if (line.startsWith('!begin ')) {
       if (traceId === null) break;
       if (line === `!begin ${traceId}`) phase = 'call';
@@ -230,6 +224,10 @@ function readTrace(
       continue;
     }
     if (phase !== 'load' && phase !== 'call') continue;
+    if (line.startsWith('!untraced ')) {
+      logger.verbose(`[plugin-evaluation-cache] untraced: ${line.slice(10)}`);
+      return null;
+    }
     if (line.startsWith('!list ')) {
       const dir = resolve(line.slice(6));
       if (!isNoise(dir)) listings.add(dir);
