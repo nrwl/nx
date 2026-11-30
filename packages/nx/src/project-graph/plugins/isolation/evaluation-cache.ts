@@ -32,7 +32,8 @@ import type { EnvReads } from './env-reads';
  * started. What it depended on:
  *
  * - the plugin's identity and options, `nx.json`, the `NX_*` environment and
- *   every other variable the worker read;
+ *   the variables the worker read, or the whole environment once it enumerated
+ *   it or started a child, less the variables that never reach the daemon;
  * - the exact config files its pattern matched;
  * - which files exist under each config file's directory and each project
  *   root it produced (names only), which covers test discovery and existence
@@ -67,6 +68,8 @@ export interface CallTrace {
   reads: string[];
   listings: string[];
   writes: string[];
+  /** Whether it started a child process, whose environment reads go untraced. */
+  spawned: boolean;
 }
 
 /** A traced call's file activity and the environment variables it read. */
@@ -204,6 +207,7 @@ function readTrace(
   const reads = new Set<string>();
   const listings = new Set<string>();
   const writes = new Set<string>();
+  let spawned = false;
   // Reads before any call marker are the worker loading the plugin.
   let phase: 'load' | 'other' | 'call' | 'done' = 'load';
   let sawWorkerScript = false;
@@ -235,13 +239,22 @@ function readTrace(
       writes.add(resolve(line.slice(7)));
       continue;
     }
+    if (line.startsWith('!exec ')) {
+      spawned = true;
+      continue;
+    }
     const path = resolve(line);
     if (samePath(path, markers.workerScript)) sawWorkerScript = true;
     if (!isNoise(path)) reads.add(path);
   }
   const finished = traceId === null || phase === 'done';
   return sawWorkerScript && finished
-    ? { reads: [...reads], listings: [...listings], writes: [...writes] }
+    ? {
+        reads: [...reads],
+        listings: [...listings],
+        writes: [...writes],
+        spawned,
+      }
     : null;
 }
 
@@ -281,6 +294,11 @@ function envInputs(env: EnvReads): string[] {
     .filter(isClientGraphEnvVar)
     .sort()
     .map((k) => JSON.stringify([k, process.env[k] ?? null]));
+}
+
+/** What a call read, counting a child it started as reading everything. */
+function envOf(call: CallReads): EnvReads {
+  return call.spawned ? { ...call.env, all: true } : call.env;
 }
 
 function mergeEnvReads(a: EnvReads | undefined, b: EnvReads): EnvReads {
@@ -425,9 +443,10 @@ export class LoadResultCache<T> {
     );
     if (!fingerprints) return;
     mkdirSync(CACHE_DIR, { recursive: true });
+    const env = envOf(call);
     writeJsonFile(this.cachePath, {
-      key: this.key(call.env),
-      env: call.env,
+      key: this.key(env),
+      env,
       ...fingerprints,
       result,
     });
@@ -575,7 +594,7 @@ export class EvaluationCache {
     );
     if (!fingerprints) return;
     const files = [...configFiles].sort();
-    const env = mergeEnvReads(previous?.env, call.env);
+    const env = mergeEnvReads(previous?.env, envOf(call));
     const entry: EvaluationEntry & { key: string } = {
       key: this.key(context, env),
       configFiles: files,
