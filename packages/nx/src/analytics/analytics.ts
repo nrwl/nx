@@ -17,6 +17,7 @@ import * as os from 'os';
 import { createHash } from 'crypto';
 import { isCI } from '../utils/is-ci';
 import { analyticsInputs } from './analytics-inputs';
+import { generateWorkspaceId } from '../utils/workspace-id';
 import { getDbConnection } from '../utils/db-connection';
 
 // Conditionally import telemetry functions only on non-WASM platforms
@@ -72,12 +73,15 @@ export async function startAnalytics() {
       return;
     }
 
-    const inputs = await analyticsInputs(nxJson);
-    if (!inputs) {
+    const rawWorkspaceId = generateWorkspaceId(workspaceRoot, nxJson);
+    if (!rawWorkspaceId) {
       // Not a git repo — no telemetry
       return;
     }
-    const rawWorkspaceId = inputs.workspaceId;
+    const inputs = await analyticsInputs();
+    if (!inputs) {
+      return;
+    }
     const isNxCloud = !!(nxJson?.nxCloudId ?? nxJson?.nxCloudAccessToken);
     // The Nx Cloud id or access token is a credential; the repo key is
     // already a digest.

@@ -31,6 +31,7 @@ describe('recordEnvReads', () => {
     process.env.FSTRACE_OUT;
     process.env.LD_PRELOAD;
     process.env.NX_PLUGIN_WORKER_ANALYTICS_INPUTS;
+    process.env.NX_PLUGIN_WORKER_REPO_KEY;
     expect(recorder.stop().names).toEqual([]);
   });
 

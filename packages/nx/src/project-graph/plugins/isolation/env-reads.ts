@@ -1,4 +1,5 @@
 import { ANALYTICS_INPUTS_ENV } from '../../../analytics/analytics-inputs';
+import { REPO_KEY_ENV } from '../../../utils/workspace-id';
 
 /** The environment variables a traced plugin read, or `all` when it enumerated them. */
 export interface EnvReads {
@@ -13,6 +14,7 @@ const TRACER_VARS = new Set([
   'LD_PRELOAD',
   'DYLD_INSERT_LIBRARIES',
   ANALYTICS_INPUTS_ENV,
+  REPO_KEY_ENV,
 ]);
 
 export class EnvReadRecorder {
