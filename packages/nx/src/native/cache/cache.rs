@@ -16,7 +16,7 @@ use crate::native::cache::expand_outputs::{
     outputs_below_a_link,
 };
 use crate::native::cache::file_ops::{
-    copy_and_list, copy_outputs_into_workspace, find_link_leaving_output,
+    copy_and_list, copy_outputs_into_workspace, find_link_leaving_output, outputs_to_copy,
 };
 use crate::native::db::connection::NxDbConnection;
 use crate::native::pseudo_terminal::strip_queries::strip_queries;
@@ -458,7 +458,7 @@ impl NxCache {
         // Copy the outputs to the cache
         let mut copied_files = 0;
         let mut written = vec![];
-        for expanded_output in expanded_outputs.iter() {
+        for expanded_output in outputs_to_copy(&self.workspace_root, &expanded_outputs) {
             let p = self.workspace_root.join(expanded_output);
             if p.exists() {
                 let cached_outputs_dir = task_dir.join(expanded_output);
@@ -637,37 +637,45 @@ impl NxCache {
         let buffer_amount = (0.1 * user_specified_max_cache_size as f64) as i64;
         let target_cache_size = user_specified_max_cache_size - buffer_amount;
 
-        let full_cache_size = self.get_cache_size()?;
-        if user_specified_max_cache_size < full_cache_size {
-            let mut cache_size = full_cache_size;
-            let db = self.db.lock().unwrap();
-            let mut stmt = db.prepare(
+        let mut cache_size = self.get_cache_size()?;
+        if cache_size <= user_specified_max_cache_size {
+            return Ok(());
+        }
+        let mut db = self.db.lock().unwrap();
+        while cache_size > target_cache_size {
+            // Read the whole batch before deleting any of it. An open cursor pins
+            // a WAL snapshot, and once another process commits, no retry can
+            // upgrade that snapshot to a write.
+            let oldest = db.query_map(
                 "SELECT hash, size FROM cache_outputs ORDER BY accessed_at ASC LIMIT 100",
+                [],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
             )?;
-            'outer: while cache_size > target_cache_size {
-                let rows = stmt.query_map([], |r| {
-                    let hash: String = r.get(0)?;
-                    let size: i64 = r.get(1)?;
-                    Ok((hash, size))
-                })?;
-                for row in rows {
-                    if let Ok((hash, size)) = row {
-                        cache_size -= size;
-                        db.execute("DELETE FROM cache_outputs WHERE hash = ?1", params![hash])?;
-                        // Both paths, matching remove_old_cache_records. Dropping
-                        // the row without the terminal output file would strand
-                        // that file with nothing left to point the GC at it.
-                        remove_items(&[
-                            self.cache_path.join(&hash),
-                            self.get_task_outputs_path_internal(&hash),
-                        ])?;
-                    }
-                    // We've deleted enough cache entries to be under the
-                    // target cache size, stop looking for more.
-                    if cache_size < target_cache_size {
-                        break 'outer;
-                    }
+            if oldest.is_empty() {
+                break;
+            }
+            let mut evicted = Vec::new();
+            for (hash, size) in oldest {
+                cache_size -= size;
+                evicted.push(hash);
+                if cache_size <= target_cache_size {
+                    break;
                 }
+            }
+            db.transaction_immediate(|conn| {
+                for hash in &evicted {
+                    conn.execute("DELETE FROM cache_outputs WHERE hash = ?1", params![hash])?;
+                }
+                Ok(())
+            })?;
+            // Both paths, matching remove_old_cache_records. Dropping the row
+            // without the terminal output file would strand that file with
+            // nothing left to point the GC at it.
+            for hash in &evicted {
+                remove_items(&[
+                    self.cache_path.join(hash),
+                    self.get_task_outputs_path_internal(hash),
+                ])?;
             }
         }
         Ok(())
@@ -1127,6 +1135,94 @@ mod test {
     }
 
     const LOG_SIZE: i64 = "log".len() as i64;
+
+    #[test]
+    fn caches_sharing_a_db_evict_concurrently_without_database_busy() {
+        let temp = TempDir::new().unwrap();
+        let caches: Vec<NxCache> = (0..8)
+            .map(|_| {
+                let mut cache = cache_with(
+                    &temp.path().join("workspace"),
+                    &temp.path().join("test.db"),
+                    &temp.path().join("cache"),
+                );
+                cache.max_cache_size = 500;
+                cache
+            })
+            .collect();
+
+        std::thread::scope(|scope| {
+            for (process, cache) in caches.iter().enumerate() {
+                scope.spawn(move || {
+                    for n in 0..100 {
+                        let hash = format!("{process}-{n}");
+                        let artifacts = cache.cache_path.join(&hash);
+                        create_dir_all(&artifacts).unwrap();
+                        for file in 0..20 {
+                            std::fs::write(artifacts.join(file.to_string()), b"built").unwrap();
+                        }
+                        record_task(cache, &hash);
+                        cache.record_to_cache(hash, 0, 10).unwrap();
+                    }
+                });
+            }
+        });
+
+        assert!(caches[0].get_cache_size().unwrap() <= 500);
+    }
+
+    #[test]
+    fn overlapping_outputs_are_copied_once_when_saved_and_restored() {
+        let cases: &[(&[&str], &[&str])] = &[
+            (
+                &["dist/app/main.js", "dist", "./dist"],
+                &["dist/app/main.js"],
+            ),
+            (
+                &["apps/a", "apps/a/../../dist/apps/a"],
+                &["apps/a/first.js", "dist/apps/a/second.js"],
+            ),
+        ];
+        for &(outputs, files) in cases {
+            let temp = TempDir::new().unwrap();
+            let mut cache = cache_in(&temp);
+            let hash = "1".to_string();
+            record_task(&cache, &hash);
+            let built = b"built";
+            for file in files {
+                let path = cache.workspace_root.join(file);
+                create_dir_all(path.parent().unwrap()).unwrap();
+                write(path, built).unwrap();
+            }
+            let outputs: Vec<String> = outputs.iter().map(|path| path.to_string()).collect();
+
+            let saved = cache
+                .put(hash.clone(), "log".to_string(), outputs.clone(), 0)
+                .unwrap();
+            assert_eq!(saved.expanded_outputs, outputs);
+            let hit = cache.get(hash).unwrap().unwrap();
+            let size = hit.size;
+
+            for file in files {
+                remove_file(cache.workspace_root.join(file)).unwrap();
+            }
+            let restored = cache.copy_files_from_cache(hit, outputs.clone()).unwrap();
+            assert_eq!(
+                (size, restored.map(|restored_files| restored_files.len())),
+                (
+                    Some(LOG_SIZE + (files.len() * built.len()) as i64),
+                    Some(files.len())
+                ),
+                "{outputs:?}"
+            );
+            for file in files {
+                assert_eq!(
+                    std::fs::read(cache.workspace_root.join(file)).unwrap(),
+                    built
+                );
+            }
+        }
+    }
 
     #[test]
     fn restore_keeps_a_file_where_a_glob_match_needs_a_directory() {

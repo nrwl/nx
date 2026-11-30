@@ -12,6 +12,7 @@ export const redirects = {
     '/docs/kb/docker-read-through-cache',
   '/features/ci-features/npm-read-through-cache':
     '/docs/kb/npm-read-through-cache',
+  '/kb/npm-proxy-cache-setup-for-nx-agents': '/docs/kb/npm-read-through-cache',
   '/guides/nx-cloud/optimize-your-ttg': '/docs/kb/optimize-your-ttg',
   '/guides/nx-cloud/record-commands': '/docs/kb/record-commands',
   '/guides/nx-cloud/cipe-affected-project-graph':
@@ -44,6 +45,11 @@ export const redirects = {
     '/docs/enterprise/single-tenant/overview',
   '/platform-features/enterprise/conformance-reference':
     '/docs/reference/conformance/overview',
+  // Conformance and owners left Enterprise when they became free (Nx 24.1).
+  '/enterprise/conformance': '/docs/features/conformance',
+  '/enterprise/owners': '/docs/features/owners',
+  '/core-features/enterprise/conformance-reference':
+    '/docs/core-features/code-organization/conformance',
   '/kb/setup-ci': '/docs/getting-started/setup-ci',
   // Executor reference pages removed in Nx 24 with their executors.
   '/technologies/test-tools/cypress/executors':

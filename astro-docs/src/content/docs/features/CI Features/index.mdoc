@@ -78,6 +78,8 @@ jobs:
       - run: npx nx affected -t lint test build
 ```
 
+To generate a starting file with workers set up, run `nx g @nx/workspace:ci-workflow --ci=nx-cloud`.
+
 `linux-medium-js` is a pre-built [launch template](/docs/kb/launch-templates) that checks out your repository and installs its dependencies.
 Before your first step, Nx Cloud sets `NX_BASE` and `NX_HEAD`, so `nx affected` needs no extra setup.
 
@@ -162,7 +164,7 @@ If your workspace has a `.nx/ci-config.yaml` file, [migrate it to `ci.yaml`](/do
 
 Fast CI comes from two things:
 
-- **Get more out of your machine minutes.** [Distributed task execution](/docs/features/ci-features/distribute-task-execution) spreads tasks across workers so work runs in parallel. Dynamic task packing runs tasks together when their combined CPU and memory needs fit on a worker, so you get more work out of each machine.
+- **Get more out of your machine minutes.** [Distributed task execution](/docs/features/ci-features/distribute-task-execution) spreads tasks across workers so work runs in parallel. Dynamic task packing runs tasks together when their combined CPU and memory needs fit on a worker, so you get more work out of each machine. [Splitting and caching e2e tests by file](/docs/features/ci-features/split-and-cache-e2e-tests) breaks slow suites into per-file tasks that workers can pack and cache individually.
 - **Only run what you have to.** [`nx affected`](/docs/features/ci-features/affected) selects tasks whose inputs your changes touch. [Remote caching](/docs/features/ci-features/remote-cache) reuses results from tasks that already ran with the same inputs, so they don't run again.
 
 ## Why task-based CI costs less
@@ -214,6 +216,8 @@ On the Hobby plan, Nx Cloud features turn off once the monthly credits are gone 
 
 The Team plan has no such cap, and usage beyond the $29 of included credit is billed at $5.50 per 10,000 credits. See [credit pricing](/docs/reference/nx-cloud/credits-pricing) for what each operation costs.
 
+The CI Plan starts at $99 a month, and is $0 during the beta. Usage is billed at the end of each month at the [CI Plan rates](/docs/kb/ci-plan-usage).
+
 ### Is Nx Cloud cheaper than running CI on GitHub Actions alone?
 
 With 70% of task time served from cache, pipeline times roughly halve and GitHub spend drops 15% to 40%, depending on how many machine-minutes the pipeline uses today. See [GitHub Actions pricing and how to cut your CI bill](/docs/kb/github-actions-pricing) for the rate tables and the break-even math.
@@ -232,7 +236,7 @@ Yes. Build your own server against the [remote cache OpenAPI specification](/doc
 
 ### When should I consider Enterprise or self-hosted options?
 
-The [Enterprise plan](https://nx.dev/enterprise) adds SSO and SAML, dedicated support with SLAs, [conformance rules](/docs/enterprise/conformance), [code owners](/docs/enterprise/owners), and cross-repo visibility.
+The [Enterprise plan](https://nx.dev/enterprise) adds SSO and SAML, dedicated support with SLAs, [conformance rules managed in Nx Cloud](/docs/enterprise/configure-conformance-rules-in-nx-cloud), and cross-repo visibility.
 
 On a [single-tenant instance](/docs/enterprise/single-tenant/overview) or an on-prem install, you choose the region and the infrastructure your cache and run data live on. For what a standard Nx Cloud workspace sends and stores, see the [privacy policy](https://nx.app/privacy).
 

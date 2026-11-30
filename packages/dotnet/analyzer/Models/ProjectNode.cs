@@ -15,6 +15,10 @@ public record NxProjectGraphNode
     /// </summary>
     public string Root { get; init; } = string.Empty;
 
+    public List<string>? Tags { get; init; }
+
+    public string? ProjectType { get; init; }
+
     /// <summary>
     /// Nx targets available for this project.
     /// </summary>

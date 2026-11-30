@@ -106,6 +106,10 @@ export interface PackageJson {
   // npm install-script allowlist (npm 11.16+). Keys are `name`, `name@version`,
   // or git specs; `true` approves, `false` denies.
   allowScripts?: Record<string, boolean>;
+  // Bun install-script allowlist; when set it replaces Bun's default list.
+  trustedDependencies?: string[];
+  // Bun patches, `name@version` -> patch file path.
+  patchedDependencies?: Record<string, string>;
   bin?: Record<string, string> | string;
   workspaces?:
     | string[]
@@ -565,7 +569,7 @@ export function installPackageToTmp(
   packageManager: PackageManager
 ): {
   tempDir: string;
-  cleanup: () => void;
+  cleanup: () => Promise<void>;
 } {
   const { tempDir, cleanup, preInstallCommand, installCommand, execOptions } =
     preparePackageInstallation(pkg, requiredVersion, packageManager);
@@ -595,7 +599,7 @@ export async function installPackageToTmpAsync(
   options: { env?: () => NodeJS.ProcessEnv } = {}
 ): Promise<{
   tempDir: string;
-  cleanup: () => void;
+  cleanup: () => Promise<void>;
 }> {
   const {
     tempDir,
@@ -851,6 +855,16 @@ function getDependencyVersionFromPackageJsonFromFileSystem(
   }
 
   return version;
+}
+
+const TARBALL_PATH = /\.(?:tgz|tar\.gz|tar)$/i;
+
+/**
+ * Whether a local dependency path names a tarball rather than a directory, by
+ * the rule npm and Bun share: a `.tgz`, `.tar.gz` or `.tar` suffix in any case.
+ */
+export function isTarballPath(path: string): boolean {
+  return TARBALL_PATH.test(path);
 }
 
 /**

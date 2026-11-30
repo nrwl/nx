@@ -1,26 +1,35 @@
 import type { Mock } from 'vitest';
 import { CreateNodesContext } from '@nx/devkit';
 import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { createNodesV2 } from './plugin';
 import { loadViteDynamicImport } from '../utils/executor-utils';
 
 // Mock fs to provide stable test environment
-vi.mock('node:fs', async () => ({
-  ...(await vi.importActual<any>('node:fs')),
-  readdirSync: vi.fn(() => [
-    'package.json',
-    'vitest.config.ts',
-    'tsconfig.lib.json',
-  ]),
-  existsSync: vi.fn((path) => {
-    if (path.endsWith('package.json') || path.endsWith('project.json')) {
-      return true;
-    }
-    return false;
-  }),
-}));
+vi.mock('node:fs', async () => {
+  const actual = await vi.importActual<typeof import('node:fs')>('node:fs');
+  return {
+    ...actual,
+    // The mocked file index lists test files that are not on disk, and each
+    // atomized target reads its test file for directives.
+    readFileSync: vi.fn((path, ...args) =>
+      actual.existsSync(path) ? actual.readFileSync(path, ...args) : ''
+    ),
+    readdirSync: vi.fn(() => [
+      'package.json',
+      'vitest.config.ts',
+      'tsconfig.lib.json',
+    ]),
+    existsSync: vi.fn((path) => {
+      if (path.endsWith('package.json') || path.endsWith('project.json')) {
+        return true;
+      }
+      return false;
+    }),
+  };
+});
 
 vi.mock('vitest/node', () => ({
   createVitest: vi.fn().mockImplementation(() => {
@@ -45,6 +54,9 @@ vi.mock('nx/src/utils/workspace-context', () => ({
   globWithWorkspaceContext: vi
     .fn()
     .mockResolvedValue(['src/test-2.ts', 'src/test-1.ts']),
+  getFilesInDirectoryUsingContext: vi
+    .fn()
+    .mockResolvedValue(['src/test-1.ts', 'src/test-2.ts']),
   hashWithWorkspaceContext: vi.fn().mockResolvedValue('hash'),
   hashMultiGlobWithWorkspaceContext: vi.fn(
     (_workspaceRoot: string, globGroups: string[][]) =>
@@ -734,6 +746,35 @@ describe('@nx/vitest', () => {
         expect.objectContaining({ dir: expect.stringMatching(/[/\\]tests$/) })
       );
       expect(globWithWorkspaceContext).not.toHaveBeenCalled();
+    });
+
+    it("should resolve test.dir from the workspace root on the 'vitest' opt-out path when cwd is 'workspaceRoot'", async () => {
+      (existsSync as Mock).mockReturnValue(false);
+      (loadViteDynamicImport as Mock).mockResolvedValueOnce({
+        resolveConfig: vi.fn().mockResolvedValue({
+          path: 'vitest.config.ts',
+          config: {},
+          dependencies: [],
+          test: { dir: 'libs/lib1/tests' },
+        }),
+      });
+      const { createVitest } = await import('vitest/node');
+
+      await createNodesFunction(
+        ['libs/lib1/vitest.config.ts'],
+        {
+          testTargetName: 'test',
+          ciTargetName: 'test-ci',
+          discoverTestFiles: 'vitest',
+          cwd: 'workspaceRoot',
+        },
+        context
+      );
+
+      expect(createVitest).toHaveBeenCalledWith(
+        'test',
+        expect.objectContaining({ dir: resolve('libs/lib1/tests') })
+      );
     });
 
     it("should use the serve-resolved test.dir on the 'vitest' opt-out path", async () => {

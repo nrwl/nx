@@ -17,11 +17,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tracing::trace;
 
 use crate::native::glob::{
-    NxGlobSet, NxGlobSetBuilder, expand_literal_braces, normalize_glob, partition_glob,
+    NxGlobSet, NxGlobSetBuilder, escape_glob_literal, expand_literal_braces, normalize_glob,
+    partition_glob,
 };
 use crate::native::tasks::hashers::{
-    OnceCache, Positive, ProjectScope, parse_group_with_exclusions, scope_roots,
-    validate_files_globs,
+    OnceCache, Positive, ProjectScope, parse_group, scope_roots, validate_files_globs,
 };
 use crate::native::tasks::inputs::{
     expand_single_project_inputs, get_inputs, get_inputs_for_dependency_group, get_named_inputs,
@@ -32,8 +32,8 @@ use crate::native::tasks::ultracache_eligibility::{
 };
 use crate::native::tasks::utils;
 use crate::native::ultracache::UltracacheConfigurations;
-use crate::native::utils::find_matching_projects;
 use crate::native::utils::path::parent_dirs;
+use crate::native::utils::{find_matching_projects, find_unmatched_patterns};
 use std::sync::{Arc, OnceLock};
 
 /// Ids a plan keeps even when a configuration replaces its declared files: those of
@@ -90,7 +90,7 @@ impl<'a> UltracacheContext<'a> {
     fn new(entry: &'a UltracacheTask) -> Self {
         let mut literal = HashSet::new();
         let mut patterns: Vec<&str> = Vec::new();
-        for glob in entry.files.iter().map(String::as_str) {
+        for glob in entry.files.iter().map(AsRef::as_ref) {
             if glob.starts_with('!') {
                 continue;
             }
@@ -321,24 +321,18 @@ impl HashPlanner {
     /// A disk-backed group whose globs stay out of nested projects. A group
     /// that does not parse is left unscoped: expanding it reports the error.
     fn ignored_file_set(&self, globs: Vec<String>) -> HashInstruction {
-        self.disk_file_set(globs, false)
+        self.disk_file_set(globs.into_iter().map(Arc::from).collect(), false)
     }
 
-    fn disk_file_set(&self, globs: Vec<String>, ultracache: bool) -> HashInstruction {
-        let (project_roots, ultracache) = match parse_group_with_exclusions(&globs, ultracache) {
-            Ok((positives, negatives)) => (
-                scope_roots(&positives, self.project_roots()),
-                // Keep equivalent declared and learned groups interned together.
-                negatives
-                    .iter()
-                    .any(|negative| negative.has_suffix_category()),
-            ),
-            Err(_) => (Vec::new(), ultracache),
-        };
+    fn disk_file_set(&self, globs: Vec<Arc<str>>, from_ultracache: bool) -> HashInstruction {
+        let project_roots = parse_group(&globs).map_or_else(
+            |_| Vec::new(),
+            |(positives, _)| scope_roots(&positives, self.project_roots()),
+        );
         HashInstruction::IgnoredFileSet {
-            globs,
+            globs: globs.into(),
             project_roots,
-            ultracache,
+            from_ultracache,
         }
     }
 
@@ -490,6 +484,9 @@ impl HashPlanner {
                     ids.extend(dep_ids);
                 }
 
+                if context.is_some() {
+                    drop_ultracache_duplicates(pool, &mut ids);
+                }
                 ids.sort_unstable();
                 ids.dedup();
 
@@ -596,13 +593,18 @@ impl HashPlanner {
         Ok(External::new(plans))
     }
 
-    /// Observed reads minus natively covered files, one disk-backed group per
-    /// owning project (else the `.` project, else the task's), plus the entry
-    /// digest. Declared filesets, negations included, never shape the groups.
+    /// Observed reads minus natively covered files, one group per owning
+    /// project and one for the reads no project owns, plus the entry digest.
+    /// A group is disk-backed, and unowned reads join the `.` project's group,
+    /// else the task's. With `includeUnstableFiles: false` it is an ordinary
+    /// fileset instead. Declared filesets, negations included, never shape
+    /// the groups.
     /// Replaces the declared filesets in `ids` (self, deps, `{input, projects}`)
     /// with `task`'s observed reads; TsConfiguration and JSON inputs survive
     /// only if read. `always` is kept, and added where the configuration path never
-    /// gathered it (the task's own filesets).
+    /// gathered it (the task's own filesets). With `includeUnstableFiles: false`
+    /// the reads are ordinary filesets of tracked files, so declared
+    /// `includeIgnored` filesets are kept too.
     fn replace_with_configuration(
         &self,
         task: &Task,
@@ -614,23 +616,34 @@ impl HashPlanner {
     ) {
         let pool = &self.instruction_pool;
         let keep_tsconfig = context.root_tsconfig_read();
+        let include_unstable = task
+            .ultracache
+            .as_ref()
+            .and_then(|ultracache| ultracache.include_unstable_files)
+            .unwrap_or(true);
         // Files under node_modules that no external hashes: upstream outputs,
-        // and what a declared `includeIgnored` group walks into there.
-        let mut not_installed = upstream_output_roots(task_graph, &task.id);
-        for id in ids.iter() {
-            if let HashInstruction::IgnoredFileSet { globs, .. } = &*pool.get(*id) {
-                not_installed.extend(
-                    globs
-                        .iter()
-                        .filter(|glob| !glob.starts_with('!'))
-                        .map(|glob| walk_root(glob))
-                        .filter(|root| root.split('/').any(|segment| segment == "node_modules")),
-                );
+        // and what a declared `includeIgnored` group walks into there. None
+        // of them is tracked.
+        let mut not_installed = Vec::new();
+        if include_unstable {
+            not_installed = upstream_output_roots(task_graph, &task.id);
+            for id in ids.iter() {
+                if let HashInstruction::IgnoredFileSet { globs, .. } = &*pool.get(*id) {
+                    not_installed.extend(
+                        globs
+                            .iter()
+                            .filter(|glob| !glob.starts_with('!'))
+                            .map(|glob| walk_root(glob))
+                            .filter(|root| {
+                                root.split('/').any(|segment| segment == "node_modules")
+                            }),
+                    );
+                }
             }
+            not_installed.sort_unstable();
         }
-        not_installed.sort_unstable();
         let own: hashbrown::HashSet<u32> = self
-            .configuration_file_instructions(task, context, &not_installed)
+            .ultracache_instructions(task, context, &not_installed, include_unstable)
             .into_iter()
             .map(|instruction| pool.intern(instruction))
             .collect();
@@ -638,17 +651,20 @@ impl HashPlanner {
             *id == always_on_id
                 || own.contains(id)
                 || always.contains(*id)
+                || (!include_unstable
+                    && matches!(&*pool.get(*id), HashInstruction::IgnoredFileSet { .. }))
                 || !pool.replaced_by_configuration(*id, keep_tsconfig, |path| context.read(path))
         });
         ids.extend(own);
         ids.extend(always.into_sorted_vec());
     }
 
-    fn configuration_file_instructions(
+    fn ultracache_instructions(
         &self,
         task: &Task,
         context: &UltracacheContext,
         not_installed: &[String],
+        include_unstable: bool,
     ) -> Vec<HashInstruction> {
         let entry = context.entry;
         let self_project = task.target.project.as_str();
@@ -663,17 +679,39 @@ impl HashPlanner {
             .find(|(_, project)| project.root == ".")
             .map(|(name, _)| name.as_str())
             .unwrap_or(self_project);
-        let owner = |glob: &str| -> &str {
-            parent_dirs(glob.strip_prefix('!').unwrap_or(glob))
+        let owner = |glob: &str| -> Option<&str> {
+            let glob = glob.strip_prefix('!').unwrap_or(glob);
+            if include_unstable {
+                // Only groups the reads: `disk_file_set` scopes each entry.
+                return parent_dirs(glob)
+                    .find_map(|dir| project_by_root.get(dir))
+                    .map_or(Some(unowned), |project| Some(project.as_str()));
+            }
+            // A fileset reads its project's files only, so an entry naming a
+            // project root has to belong to that project. With no owner it
+            // reads the workspace's files.
+            let root = walk_root(glob);
+            std::iter::once(root.as_str())
+                .chain(parent_dirs(&root))
                 .find_map(|dir| project_by_root.get(dir))
-                .map_or(unowned, String::as_str)
+                .map(String::as_str)
         };
 
         // A recorded glob stays whole unless its brace alternatives belong to
         // different projects or name a file the always-on set hashes.
-        let mut buckets: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-        let mut exclusions: Vec<String> = Vec::new();
-        for glob in &entry.files {
+        let mut buckets: BTreeMap<Option<&str>, Vec<Arc<str>>> = BTreeMap::new();
+        let mut exclusions: Vec<Arc<str>> = Vec::new();
+        for glob in entry.files.iter() {
+            if !glob.contains('{') {
+                if !covered_by_native_instruction(glob, not_installed) {
+                    if glob.starts_with('!') {
+                        exclusions.push(glob.clone());
+                    } else {
+                        buckets.entry(owner(glob)).or_default().push(glob.clone());
+                    }
+                }
+                continue;
+            }
             let expanded = expand_literal_braces(glob);
             let kept: Vec<String> = expanded
                 .iter()
@@ -684,15 +722,15 @@ impl HashPlanner {
             if glob.starts_with('!') {
                 match whole {
                     true => exclusions.push(glob.clone()),
-                    false => exclusions.extend(kept),
+                    false => exclusions.extend(kept.into_iter().map(Arc::from)),
                 }
             } else {
-                let owners: Vec<&str> = kept.iter().map(|g| owner(g)).collect();
+                let owners: Vec<Option<&str>> = kept.iter().map(|g| owner(g)).collect();
                 if whole && owners.iter().all(|o| *o == owners[0]) {
                     buckets.entry(owners[0]).or_default().push(glob.clone());
                 } else {
                     for (glob, project) in kept.into_iter().zip(owners) {
-                        buckets.entry(project).or_default().push(glob);
+                        buckets.entry(project).or_default().push(glob.into());
                     }
                 }
             }
@@ -703,12 +741,12 @@ impl HashPlanner {
             .collect();
 
         let mut instructions = Vec::new();
-        for mut group in buckets.into_values() {
+        for (project, mut group) in buckets {
             group.sort();
             group.dedup();
             // Exclusions apply to every recorded positive, so each group takes
             // the ones that could remove its files.
-            let mut group_exclusions: Vec<String> = Vec::new();
+            let mut group_exclusions: Vec<Arc<str>> = Vec::new();
             if !exclusions.is_empty() {
                 let mut roots: Vec<String> = group.iter().map(|glob| walk_root(glob)).collect();
                 roots.sort_unstable();
@@ -723,7 +761,23 @@ impl HashPlanner {
             group_exclusions.sort();
             group_exclusions.dedup();
             group.extend(group_exclusions);
-            instructions.push(self.disk_file_set(group, true));
+            if include_unstable {
+                instructions.push(self.disk_file_set(group, true));
+                continue;
+            }
+            // An ordinary fileset of the owner's files, or of the workspace's.
+            let globs = group.iter().map(|glob| normalize_glob(glob));
+            instructions.push(match project {
+                Some(project) => HashInstruction::ProjectFileSet(project.into(), globs.collect()),
+                None => HashInstruction::WorkspaceFileSet(
+                    globs
+                        .map(|glob| match glob.strip_prefix('!') {
+                            Some(excluded) => format!("!{{workspaceRoot}}/{excluded}"),
+                            None => format!("{{workspaceRoot}}/{glob}"),
+                        })
+                        .collect(),
+                ),
+            });
         }
         instructions.push(HashInstruction::UltracacheConfiguration(
             entry.digest.clone(),
@@ -743,110 +797,149 @@ impl HashPlanner {
             return Ok(None);
         };
 
-        // we can only vouch for @nx packages's executor dependencies
-        // if it's "run commands" or third-party we skip traversing since we have no info what this command depends on
-        if target
+        let declared = self.declared_external_deps(
+            project_name,
+            Some(target_name),
+            self_inputs,
+            external_deps_map,
+        )?;
+        let declares_external_deps = declared.is_some();
+        let mut external_deps = declared.unwrap_or_default();
+
+        // Only @nx executors have a known package. Anything else could depend
+        // on any external, unless the target declares which ones it uses.
+        let Some(executor_package) = target
             .executor
-            .as_ref()
-            .is_some_and(|e| e.starts_with("@nrwl/") || e.starts_with("@nx/"))
-        {
-            let executor_package = target
-                .executor
-                .as_ref()
-                .unwrap()
-                .split(':')
-                .next()
-                .expect("Executors should always have a ':'");
-            let existing_packages = find_external_dependency_node_names(
-                executor_package,
-                &self.project_graph,
-                &self.external_node_names,
-            );
-            if existing_packages.is_empty() {
-                // this usually happens because the executor was a local plugin.
-                // todo)) @Cammisuli: we need to gather the project's inputs and its dep inputs similar to how we do it in `self_and_deps_inputs`
-                return Ok(None);
-            }
-            let mut external_deps = hashbrown::HashSet::new();
-            for existing_package in existing_packages {
+            .as_deref()
+            .filter(|e| e.starts_with("@nrwl/") || e.starts_with("@nx/"))
+            .map(|e| {
+                e.split(':')
+                    .next()
+                    .expect("Executors should always have a ':'")
+            })
+        else {
+            return Ok(Some(if declares_external_deps {
+                external_instructions(external_deps)
+            } else {
+                vec![HashInstruction::AllExternalDependencies]
+            }));
+        };
+
+        let executor_nodes = find_external_dependency_node_names(
+            executor_package,
+            &self.project_graph,
+            &self.external_node_names,
+        );
+        if !executor_nodes.is_empty() {
+            for executor_node in executor_nodes {
                 trace!(
-                    "Add External Instruction for executor {existing_package}: {}",
-                    target.executor.as_ref().unwrap()
+                    "Add External Instructions for executor {executor_node} of {project_name}:{target_name}: {:?}",
+                    &external_deps_map[executor_node]
                 );
-                trace!(
-                    "Add External Instructions for dependencies of executor {existing_package}: {:?}",
-                    &external_deps_map[existing_package]
-                );
-                external_deps.insert(existing_package);
-                external_deps.extend(&external_deps_map[existing_package]);
+                external_deps.insert(executor_node);
+                external_deps.extend(&external_deps_map[executor_node]);
             }
-            Ok(Some(
-                external_deps
-                    .iter()
-                    .map(|s| HashInstruction::External(s.to_string()))
-                    .collect(),
-            ))
+            return Ok(Some(external_instructions(external_deps)));
+        }
+
+        // An uninstalled @nx executor is planned like a third-party one. A
+        // local plugin's project files are hashed on top, but they don't
+        // cover its npm imports.
+        let mut instructions = if declares_external_deps {
+            external_instructions(external_deps)
         } else {
-            let mut external_deps = hashbrown::HashSet::new();
-            let mut has_external_deps = false;
-            for input in self_inputs {
-                match input {
-                    Input::ExternalDependency(deps) => {
-                        has_external_deps = true;
-                        for dep in deps.iter() {
-                            let external_node_names = find_external_dependency_node_names(
-                                dep,
-                                &self.project_graph,
-                                &self.external_node_names,
-                            );
-                            if external_node_names.is_empty() {
-                                if self.project_graph.nodes.contains_key(dep) {
-                                    let deps = self.project_graph.dependencies.get(project_name);
-                                    if deps.is_some_and(|deps| deps.contains(dep)) {
-                                        anyhow::bail!(
-                                            "The externalDependency '{dep}' for '{project_name}:{target_name}' is not an external node and is already a dependency. Please remove it from the externalDependency inputs."
-                                        )
-                                    } else {
-                                        anyhow::bail!(
-                                            "The externalDependency '{dep}' for '{project_name}:{target_name}' is not an external node. If you believe this is a dependency, add an implicitDependency to '{project_name}'"
-                                        )
-                                    }
-                                } else {
-                                    anyhow::bail!(
-                                        "The externalDependency '{dep}' for '{project_name}:{target_name}' could not be found"
-                                    )
-                                }
-                            }
-                            for external_node_name in external_node_names {
-                                trace!(
-                                    "Add External Instruction for External Input {external_node_name}: {}",
-                                    target.executor.as_ref().unwrap()
-                                );
-                                trace!(
-                                    "Add External Instructions for dependencies of External Input {external_node_name}: {:?}",
-                                    &external_deps_map[external_node_name]
-                                );
-                                external_deps.insert(external_node_name);
-                                external_deps.extend(&external_deps_map[external_node_name]);
-                            }
+            vec![HashInstruction::AllExternalDependencies]
+        };
+        if let Some((executor_project, executor_config)) = target
+            .executor_project
+            .as_ref()
+            .and_then(|name| self.project_graph.nodes.get_key_value(name))
+        {
+            trace!(
+                "Add Project File Instruction for local executor {executor_project} of {project_name}:{target_name}"
+            );
+            instructions.push(HashInstruction::ProjectFileSet(
+                executor_project.to_string(),
+                vec![resolve_tokens(
+                    "{projectRoot}/**/*",
+                    &executor_config.root,
+                    executor_project,
+                )],
+            ));
+        }
+        Ok(Some(instructions))
+    }
+
+    /// The external nodes `inputs` name through `externalDependencies`, each
+    /// with its transitive externals, or `None` when no input declares any.
+    /// `target_name` is `None` for a project reached through another task's inputs.
+    fn declared_external_deps<'a>(
+        &'a self,
+        project_name: &str,
+        target_name: Option<&str>,
+        inputs: &[Input],
+        external_deps_map: &'a HashMap<String, Vec<String>>,
+    ) -> anyhow::Result<Option<hashbrown::HashSet<&'a String>>> {
+        let mut external_deps = hashbrown::HashSet::new();
+        let mut declares_external_deps = false;
+        for input in inputs {
+            let Input::ExternalDependency(deps) = input else {
+                continue;
+            };
+            declares_external_deps = true;
+            for dep in deps.iter() {
+                let external_node_names = find_external_dependency_node_names(
+                    dep,
+                    &self.project_graph,
+                    &self.external_node_names,
+                );
+                if external_node_names.is_empty() {
+                    let owner = match target_name {
+                        Some(target_name) => format!("{project_name}:{target_name}"),
+                        None => project_name.to_string(),
+                    };
+                    if self.project_graph.nodes.contains_key(dep) {
+                        let deps = self.project_graph.dependencies.get(project_name);
+                        if deps.is_some_and(|deps| deps.contains(dep)) {
+                            anyhow::bail!(
+                                "The externalDependency '{dep}' for '{owner}' is not an external node and is already a dependency. Please remove it from the externalDependency inputs."
+                            )
+                        } else {
+                            anyhow::bail!(
+                                "The externalDependency '{dep}' for '{owner}' is not an external node. If you believe this is a dependency, add an implicitDependency to '{project_name}'"
+                            )
                         }
+                    } else {
+                        anyhow::bail!(
+                            "The externalDependency '{dep}' for '{owner}' could not be found"
+                        )
                     }
-                    _ => continue,
+                }
+                for external_node_name in external_node_names {
+                    trace!(
+                        "Add External Instructions for External Input {external_node_name} of {project_name}: {:?}",
+                        &external_deps_map[external_node_name]
+                    );
+                    external_deps.insert(external_node_name);
+                    external_deps.extend(&external_deps_map[external_node_name]);
                 }
             }
-            if !external_deps.is_empty() {
-                Ok(Some(
-                    external_deps
-                        .iter()
-                        .map(|s| HashInstruction::External(s.to_string()))
-                        .collect(),
-                ))
-            } else if !has_external_deps {
-                Ok(Some(vec![HashInstruction::AllExternalDependencies]))
-            } else {
-                Ok(None)
-            }
         }
+        Ok(declares_external_deps.then_some(external_deps))
+    }
+
+    /// `target_input` covers the task's own project. Every other project
+    /// whose inputs reach the plan gets its declared externals from here.
+    fn declared_external_instructions(
+        &self,
+        project_name: &str,
+        inputs: &[Input],
+        external_deps_map: &HashMap<String, Vec<String>>,
+    ) -> anyhow::Result<Vec<HashInstruction>> {
+        Ok(self
+            .declared_external_deps(project_name, None, inputs, external_deps_map)?
+            .map(external_instructions)
+            .unwrap_or_default())
     }
 
     fn self_and_deps_inputs<'a>(
@@ -880,14 +973,13 @@ impl HashPlanner {
                     }),
             );
         }
-        // With a configuration, reads of other tasks' outputs are observed reads.
-        if context.is_none() {
-            ids.extend(
-                self.gather_dependency_outputs(task, task_graph, &inputs.deps_outputs)?
-                    .into_iter()
-                    .map(|instruction| pool.intern(instruction)),
-            );
-        }
+        // Kept with a configuration too; unless `includeUnstableFiles` is `false`
+        // the hasher drops recorded reads these hash.
+        ids.extend(
+            self.gather_dependency_outputs(task, task_graph, &inputs.deps_outputs)?
+                .into_iter()
+                .map(|instruction| pool.intern(instruction)),
+        );
         // Always gathered: a selected input can carry env, runtime or externals
         // too. Its filesets are dropped with the rest of the replaced set unless
         // it is `always`.
@@ -1036,6 +1128,11 @@ impl HashPlanner {
         let mut ids: InstructionIdSet = self
             .gather_self_inputs(dep, &dep_inputs.self_inputs, None)?
             .into_iter()
+            .chain(self.declared_external_instructions(
+                dep,
+                &dep_inputs.self_inputs,
+                external_deps_mapped,
+            )?)
             .map(|instruction| pool.intern(instruction))
             .collect();
         let mut always: InstructionIdSet = self
@@ -1117,6 +1214,14 @@ impl HashPlanner {
                     (
                         self.gather_self_inputs(dep, &inputs.self_inputs, None)?
                             .into_iter()
+                            .chain(
+                                self.declared_external_instructions(
+                                    dep,
+                                    &inputs.self_inputs,
+                                    self.external_deps_mapped
+                                        .get_or_init(|| self.compute_external_deps()),
+                                )?,
+                            )
                             .map(|instruction| self.instruction_pool.intern(instruction))
                             .collect(),
                         self.gather_always_self_inputs(dep, &inputs.self_inputs)?,
@@ -1286,6 +1391,15 @@ impl HashPlanner {
                 else {
                     continue;
                 };
+                deps_inputs.extend(
+                    self.declared_external_instructions(
+                        dep,
+                        &dep_inputs.self_inputs,
+                        external_deps_mapped,
+                    )?
+                    .into_iter()
+                    .map(|instruction| pool.intern(instruction)),
+                );
                 deps_inputs.extend(self.self_and_deps_inputs(
                     dep,
                     task,
@@ -1523,7 +1637,7 @@ impl HashPlanner {
                 continue;
             };
             if *always_input {
-                self.ensure_every_pattern_matches(input, projects)?;
+                self.ensure_every_pattern_matches(&task.id, input, projects)?;
             }
             let projects = find_matching_projects(projects, &self.project_graph)?;
             for project in projects {
@@ -1565,6 +1679,11 @@ impl HashPlanner {
                 result.extend(
                     self.gather_self_inputs(project, &expanded_input, None)?
                         .into_iter()
+                        .chain(self.declared_external_instructions(
+                            project,
+                            &expanded_input,
+                            external_deps_mapped,
+                        )?)
                         .map(|instruction| pool.intern(instruction)),
                 );
             }
@@ -1574,13 +1693,18 @@ impl HashPlanner {
 
     /// An `always` input is kept on purpose, so a pattern that selects nothing
     /// is a mistake (a typo, a renamed project) rather than an empty selection.
-    fn ensure_every_pattern_matches(&self, input: &str, patterns: &[&str]) -> anyhow::Result<()> {
-        for pattern in patterns.iter().filter(|p| !p.starts_with('!')) {
-            if find_matching_projects(&[pattern], &self.project_graph)?.is_empty() {
-                anyhow::bail!(
-                    "The input {{ \"input\": \"{input}\", \"projects\" }} with \"always\": true selects \"{pattern}\", which matches no project."
-                );
-            }
+    /// napi hands JavaScript only an `anyhow` error's outermost context, so the
+    /// task id goes in the message itself.
+    fn ensure_every_pattern_matches(
+        &self,
+        task_id: &str,
+        input: &str,
+        patterns: &[&str],
+    ) -> anyhow::Result<()> {
+        if let Some(pattern) = find_unmatched_patterns(patterns, &self.project_graph)?.first() {
+            anyhow::bail!(
+                "Task \"{task_id}\": the input {{ \"input\": \"{input}\", \"projects\" }} with \"always\": true selects \"{pattern}\", which matches no project."
+            );
         }
         Ok(())
     }
@@ -1592,13 +1716,37 @@ fn prefixed_cache_key(dep: &str, kind: char, rest: &str) -> String {
     format!("{}:{dep}{kind}{rest}", dep.len())
 }
 
+/// Drops groups from the Ultracache configuration that a declared group in
+/// the same plan already hashes, so the files are walked once.
+fn drop_ultracache_duplicates(pool: &InstructionPool, ids: &mut Vec<u32>) {
+    type Key = (Arc<[Arc<str>]>, Vec<String>);
+    let key = |id: &u32, from_configuration: bool| -> Option<Key> {
+        match pool.get(*id).value() {
+            HashInstruction::IgnoredFileSet {
+                globs,
+                project_roots,
+                from_ultracache,
+            } if *from_ultracache == from_configuration => {
+                Some((Arc::clone(globs), project_roots.clone()))
+            }
+            _ => None,
+        }
+    };
+    let declared: hashbrown::HashSet<Key> = ids.iter().filter_map(|id| key(id, false)).collect();
+    if !declared.is_empty() {
+        ids.retain(|id| key(id, true).is_none_or(|key| !declared.contains(&key)));
+    }
+}
+
 /// Tasks the up-front batch must leave out because they read what a task
 /// they depend on, directly or through the chain, writes: any task with a
 /// `dependentTasksOutputFiles` instruction, and any task with a disk-backed
 /// fileset that reads from a directory containing, or sitting inside, an
 /// output an upstream task declares. An output inside a project nested below
 /// the glob's own is not read by it, so it does not count. Any other
-/// disk-backed fileset hashes up front like a tracked one.
+/// disk-backed fileset hashes up front like a tracked one. A task that hashes
+/// its absolute cwd also waits: under distribution it runs on an agent whose
+/// cwd differs from the coordinator's.
 fn deferred_tasks(
     plans: &HashMap<String, Vec<u32>>,
     pool: &InstructionPool,
@@ -1611,7 +1759,9 @@ fn deferred_tasks(
             let mut disk_roots: Vec<(String, Vec<String>)> = Vec::new();
             for id in ids.iter() {
                 match &*pool.get(*id) {
-                    HashInstruction::TaskOutput(_, _) => return true,
+                    HashInstruction::TaskOutput(_, _) | HashInstruction::Cwd(CwdMode::Absolute) => {
+                        return true;
+                    }
                     HashInstruction::IgnoredFileSet {
                         globs,
                         project_roots,
@@ -1945,22 +2095,35 @@ fn covered_by_native_instruction(glob: &str, not_installed: &[String]) -> bool {
         && !overlaps_any(not_installed, &walk_root(path))
 }
 
-/// Resolves `{projectRoot}` and `{projectName}` tokens in a fileset pattern.
-/// For root-level projects (project_root == "."), strips `{projectRoot}/` instead of
-/// replacing with "." to avoid producing invalid paths like `./**/*`.
+/// Resolves `{projectRoot}` and `{projectName}` in a fileset pattern, escaped so
+/// a root like `app/(group)` matches only itself. One pass, so a substituted
+/// value is never read for tokens. A root-level project strips `{projectRoot}/`
+/// rather than producing `./**/*`.
 fn resolve_tokens(fileset: &str, project_root: &str, project_name: &str) -> String {
-    let resolved = if project_root == "." {
-        fileset.replace("{projectRoot}/", "")
-    } else {
-        fileset.replace("{projectRoot}", project_root)
+    let root_token = match project_root {
+        "." => "{projectRoot}/",
+        _ => "{projectRoot}",
     };
-    // Most patterns have no project-name token. Keep the first allocation in
-    // that case, preserving sequential substitution when the root adds a token.
-    if resolved.contains("{projectName}") {
-        resolved.replace("{projectName}", project_name)
-    } else {
-        resolved
+    let mut resolved = String::with_capacity(fileset.len());
+    let mut rest = fileset;
+    while let Some(start) = rest.find('{') {
+        resolved.push_str(&rest[..start]);
+        rest = &rest[start..];
+        if let Some(after) = rest.strip_prefix(root_token) {
+            if project_root != "." {
+                resolved.push_str(&escape_glob_literal(project_root));
+            }
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("{projectName}") {
+            resolved.push_str(&escape_glob_literal(project_name));
+            rest = after;
+        } else {
+            resolved.push('{');
+            rest = &rest[1..];
+        }
     }
+    resolved.push_str(rest);
+    resolved
 }
 
 /// Disk-backed globs are workspace-relative once resolved: `{workspaceRoot}/`
@@ -1974,6 +2137,13 @@ fn resolve_files_glob(glob: &str, project_root: &str, project_name: &str) -> Str
             .map(str::to_string)
             .unwrap_or(resolved),
     }
+}
+
+fn external_instructions(external_deps: hashbrown::HashSet<&String>) -> Vec<HashInstruction> {
+    external_deps
+        .into_iter()
+        .map(|dep| HashInstruction::External(dep.to_string()))
+        .collect()
 }
 
 /// Without an exact `<pkg>` or non-link `npm:<pkg>` node, every installed version
@@ -2017,6 +2187,7 @@ fn find_external_dependency_node_names<'a>(
 mod tests {
     use super::*;
     use crate::native::project_graph::types::{ExternalNode, Project, Target};
+    use crate::native::tasks::hashers::FileSet;
     use crate::native::test_utils::edges_to;
 
     fn mixed_cycle_planner(with_outputs: bool) -> HashPlanner {
@@ -2348,26 +2519,44 @@ mod tests {
     }
 
     #[test]
-    fn token_resolution_preserves_root_and_sequential_substitution() {
-        for (pattern, root, name) in [
-            ("!{projectRoot}/**/*", ".", "app"),
-            ("{projectRoot}", ".", "app"),
-            ("{workspaceRoot}/file", "libs/app", "app"),
+    fn token_resolution_escapes_the_substituted_root_and_name() {
+        for (pattern, root, name, resolved) in [
+            ("!{projectRoot}/**/*", ".", "app", "!**/*"),
+            ("{projectRoot}", ".", "app", "{projectRoot}"),
             (
-                "{projectRoot}/{projectName}/{projectRoot}",
-                "libs/{projectName}",
+                "{workspaceRoot}/file",
+                "libs/app",
                 "app",
+                "{workspaceRoot}/file",
             ),
-            ("{projectRoot}/{projectName}", "libs/app", "{projectRoot}"),
+            ("{projectRoot}/**/*", "libs/(g)", "app", r"libs/\(g\)/**/*"),
+            (
+                "{projectRoot}/{projectName}.ts",
+                "libs/a",
+                "[id]",
+                r"libs/a/\[id\].ts",
+            ),
+            (
+                "{projectRoot}/{projectName}",
+                "libs/{projectName}",
+                "{projectRoot}",
+                r"libs/\{projectName\}/\{projectRoot\}",
+            ),
         ] {
-            let old = if root == "." {
-                pattern.replace("{projectRoot}/", "")
-            } else {
-                pattern.replace("{projectRoot}", root)
-            }
-            .replace("{projectName}", name);
-            assert_eq!(resolve_tokens(pattern, root, name), old);
+            assert_eq!(resolve_tokens(pattern, root, name), resolved, "{pattern}");
         }
+    }
+
+    #[test]
+    fn a_project_root_with_glob_characters_matches_only_itself() {
+        let fileset = FileSet::parse(&[resolve_tokens(
+            "{projectRoot}/**/*",
+            "packages/(group)/lib-a",
+            "lib-a",
+        )])
+        .unwrap();
+        assert!(fileset.matches("packages/(group)/lib-a/src/index.ts"));
+        assert!(!fileset.matches("packages/group/lib-a/src/index.ts"));
     }
 
     #[test]
@@ -2669,12 +2858,44 @@ mod tests {
     }
 
     #[test]
+    fn defers_a_task_that_hashes_its_absolute_cwd() {
+        let pool = InstructionPool::new();
+        let plans: HashMap<String, Vec<u32>> = [
+            ("app:absolute", CwdMode::Absolute),
+            ("app:relative", CwdMode::Relative),
+        ]
+        .into_iter()
+        .map(|(id, mode)| {
+            (
+                id.to_string(),
+                vec![pool.intern(HashInstruction::Cwd(mode))],
+            )
+        })
+        .collect();
+        let task_graph = TaskGraph {
+            roots: vec![],
+            tasks: ["app:absolute", "app:relative"]
+                .into_iter()
+                .map(|id| {
+                    let (project, target) = id.split_once(':').unwrap();
+                    (id.to_string(), Task::new(project, target))
+                })
+                .collect(),
+            dependencies: HashMap::new(),
+            continuous_dependencies: HashMap::new(),
+        };
+
+        let deferred = deferred_tasks(&plans, &pool, &task_graph);
+        assert_eq!(deferred, HashSet::from(["app:absolute".to_string()]));
+    }
+
+    #[test]
     fn does_not_defer_for_an_output_in_a_nested_project_the_glob_skips() {
         let pool = InstructionPool::new();
         let scoped = pool.intern(HashInstruction::IgnoredFileSet {
-            globs: vec!["packages/gradle/**/*".into()],
+            globs: vec!["packages/gradle/**/*".into()].into(),
             project_roots: vec!["packages/gradle".into(), "packages/gradle/runner".into()],
-            ultracache: false,
+            from_ultracache: false,
         });
         let plans: HashMap<String, Vec<u32>> = [
             ("gradle:nested-output".to_string(), vec![scoped]),
@@ -2888,6 +3109,120 @@ mod tests {
                 expected.insert(0, "npm:is-number");
             }
             assert_eq!(externals, expected);
+        }
+    }
+
+    #[test]
+    fn another_projects_input_carries_its_externals_env_and_runtime() {
+        use crate::native::test_utils::task_graph;
+        use crate::native::types::{
+            DepsOutputsInput, EnvironmentInput, ExternalDependenciesInput, InputsInput, JsInputs,
+            RuntimeInput,
+        };
+        use napi::bindgen_prelude::{Either, Either9};
+
+        let caret = || Either9::B("^probeext".to_string());
+        let selected_project = || {
+            Either9::A(InputsInput {
+                input: "probeext".into(),
+                dependencies: None,
+                projects: Some(Either::B(vec!["lib".into()])),
+                always: None,
+            })
+        };
+        let deps_outputs = || {
+            Either9::G(DepsOutputsInput {
+                dependent_tasks_output_files: "**/*.js".into(),
+                transitive: None,
+            })
+        };
+        // No project has an edge to the package, so only the declaration names it.
+        let cases: [(&str, JsInputs, &[&str], Option<JsInputs>); 4] = [
+            ("memoized subtree", caret(), &[], None),
+            ("project cycle", caret(), &["app"], None),
+            ("task-dependent input", caret(), &[], Some(deps_outputs())),
+            ("selected project", selected_project(), &[], None),
+        ];
+        for (case, app_input, lib_dependencies, lib_extra_input) in cases {
+            let mut graph = graph_with_external_nodes(&[("npm:probe-pkg", "probe-pkg")]);
+            let build = |inputs| {
+                HashMap::from([(
+                    "build".to_string(),
+                    Target {
+                        executor: Some("nx:run-commands".into()),
+                        inputs: Some(inputs),
+                        ..Default::default()
+                    },
+                )])
+            };
+            let no_externals = || {
+                Either9::F(ExternalDependenciesInput {
+                    external_dependencies: vec![],
+                })
+            };
+            graph.nodes.insert(
+                "app".into(),
+                Project {
+                    root: "packages/app".into(),
+                    named_inputs: Some(HashMap::from([("probeext".into(), vec![])])),
+                    targets: build(vec![no_externals(), app_input]),
+                    ..Default::default()
+                },
+            );
+            let mut probeext: Vec<JsInputs> = vec![
+                Either9::F(ExternalDependenciesInput {
+                    external_dependencies: vec!["probe-pkg".into()],
+                }),
+                Either9::E(EnvironmentInput {
+                    env: "PROBE_ENV".into(),
+                }),
+                Either9::D(RuntimeInput {
+                    runtime: "echo probe".into(),
+                }),
+            ];
+            probeext.extend(lib_extra_input);
+            graph.nodes.insert(
+                "lib".into(),
+                Project {
+                    root: "packages/lib".into(),
+                    named_inputs: Some(HashMap::from([("probeext".into(), probeext)])),
+                    targets: build(vec![no_externals()]),
+                    ..Default::default()
+                },
+            );
+            graph.dependencies.insert("app".into(), vec!["lib".into()]);
+            graph.dependencies.insert(
+                "lib".into(),
+                lib_dependencies.iter().map(|dep| dep.to_string()).collect(),
+            );
+            let planner = HashPlanner::new(
+                NxJson { named_inputs: None },
+                &External::new(Arc::new(graph)),
+            );
+            let plans = planner
+                .get_plans_materialized(
+                    vec!["app:build"],
+                    task_graph(&[("app:build", &[])], &[]),
+                    None,
+                    &[],
+                )
+                .unwrap();
+            let externals: Vec<_> = plans["app:build"]
+                .iter()
+                .filter_map(|instruction| match instruction {
+                    HashInstruction::External(name) => Some(name.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(externals, ["npm:probe-pkg"], "{case}");
+            assert!(
+                plans["app:build"].contains(&HashInstruction::Environment("PROBE_ENV".into())),
+                "{case}"
+            );
+            assert!(
+                plans["app:build"].contains(&HashInstruction::Runtime("echo probe".into())),
+                "{case}"
+            );
         }
     }
 }
@@ -3143,10 +3478,28 @@ mod continuous_inputs_tests {
 mod always_tests {
     use super::*;
     use crate::native::project_graph::types::{Project, Target};
-    use crate::native::test_utils::{task_graph, ultracache_configurations};
-    use crate::native::types::{FileSetInput, InputsInput, JsInputs, JsonInput};
+    use crate::native::test_utils::{
+        excluding_unstable_files, including_unstable_files, task_graph, ultracache_configurations,
+    };
+    use crate::native::types::{DepsOutputsInput, FileSetInput, InputsInput, JsInputs, JsonInput};
     use napi::Either;
     use napi::bindgen_prelude::Either9;
+
+    #[test]
+    fn a_configuration_group_a_declared_group_matches_is_dropped() {
+        let pool = InstructionPool::new();
+        let group = |globs: &[&str], from_ultracache| HashInstruction::IgnoredFileSet {
+            globs: globs.iter().map(|glob| Arc::from(*glob)).collect(),
+            project_roots: vec!["libs/app".into()],
+            from_ultracache,
+        };
+        let declared = pool.intern(group(&["libs/app/fixtures/**"], false));
+        let duplicate = pool.intern(group(&["libs/app/fixtures/**"], true));
+        let other = pool.intern(group(&["libs/app/src/**"], true));
+        let mut ids = vec![declared, duplicate, other];
+        drop_ultracache_duplicates(&pool, &mut ids);
+        assert_eq!(ids, vec![declared, other]);
+    }
 
     fn named(input: &str, dependencies: bool, always: bool) -> JsInputs {
         Either9::A(InputsInput {
@@ -3234,6 +3587,12 @@ mod always_tests {
         )
     }
 
+    /// The fileset a recording that read only `e2e`'s spec adds to a plan.
+    fn recorded_spec_read(instruction: &HashInstruction) -> bool {
+        matches!(instruction, HashInstruction::ProjectFileSet(project, globs)
+            if project == "e2e" && globs == &["libs/e2e/src/app.spec.ts".to_string()])
+    }
+
     /// The projects whose declared files each task's plan hashes, with the
     /// e2e tasks hashed from a recording that read only their own spec.
     fn hashed_projects(
@@ -3262,6 +3621,7 @@ mod always_tests {
                 let mut projects: Vec<String> = ids
                     .iter()
                     .filter_map(|id| match plans.pool.get(*id).value() {
+                        instruction if recorded_spec_read(instruction) => None,
                         HashInstruction::ProjectFileSet(project, _) => Some(project.clone()),
                         _ => None,
                     })
@@ -3277,20 +3637,27 @@ mod always_tests {
         hashed_projects(&planner, &["e2e:e2e"], with_configurations).unwrap()["e2e:e2e"].clone()
     }
 
-    /// `e2e:e2e`'s plan, hashed from a recording that read only its spec.
+    /// `e2e:e2e`'s plan, hashed from a recording that read only its spec,
+    /// without the fileset for that read.
     fn recorded_e2e_plan(planner: &HashPlanner) -> Vec<HashInstruction> {
         recorded_e2e_plan_reading(planner, &["libs/e2e/src/app.spec.ts"])
+            .into_iter()
+            .filter(|instruction| !recorded_spec_read(instruction))
+            .collect()
     }
 
     fn recorded_e2e_plan_reading(planner: &HashPlanner, reads: &[&str]) -> Vec<HashInstruction> {
+        recorded_e2e_plan_in(planner, reads, task_graph(&[("e2e:e2e", &[])], &[]))
+    }
+
+    fn recorded_e2e_plan_in(
+        planner: &HashPlanner,
+        reads: &[&str],
+        graph: TaskGraph,
+    ) -> Vec<HashInstruction> {
         let (_dir, configurations) = ultracache_configurations(&[("e2e:e2e", reads)]);
         let plans = planner
-            .get_plans_internal(
-                vec!["e2e:e2e"],
-                task_graph(&[("e2e:e2e", &[])], &[]),
-                Some(&configurations),
-                &[],
-            )
+            .get_plans_internal(vec!["e2e:e2e"], graph, Some(&configurations), &[])
             .unwrap();
         plans.plans["e2e:e2e"]
             .iter()
@@ -3330,9 +3697,9 @@ mod always_tests {
             let plans = planner
                 .get_plans_internal(vec!["e2e:e2e"], graph, None, &[])
                 .unwrap();
-            let mut keys: Vec<Arc<str>> = plans.plans["e2e:e2e"]
+            let mut keys: Vec<String> = plans.plans["e2e:e2e"]
                 .iter()
-                .map(|id| plans.pool.key(*id))
+                .map(|id| plans.pool.get(*id).to_string())
                 .collect();
             keys.sort();
             keys
@@ -3440,9 +3807,146 @@ mod always_tests {
     }
 
     #[test]
+    fn a_recorded_group_an_always_fileset_matches_is_planned_once() {
+        let planner = planner(
+            vec![(
+                "e2e:e2e",
+                vec![ignored_fileset(
+                    "{projectRoot}/fixtures/a.json",
+                    false,
+                    true,
+                )],
+            )],
+            &[],
+        );
+        let groups: Vec<bool> = recorded_e2e_plan_reading(&planner, &["libs/e2e/fixtures/a.json"])
+            .into_iter()
+            .filter_map(|instruction| match instruction {
+                HashInstruction::IgnoredFileSet {
+                    globs,
+                    from_ultracache,
+                    ..
+                } if globs
+                    .iter()
+                    .any(|glob| &**glob == "libs/e2e/fixtures/a.json") =>
+                {
+                    Some(from_ultracache)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(groups, vec![false]);
+    }
+
+    #[test]
+    fn a_recording_is_an_ordinary_fileset_when_the_target_excludes_unstable_files() {
+        let planner = planner(
+            vec![(
+                "e2e:e2e",
+                vec![ignored_fileset("{projectRoot}/generated/**", false, false)],
+            )],
+            &[],
+        );
+        let filesets = |graph: TaskGraph| -> Vec<HashInstruction> {
+            recorded_e2e_plan_in(
+                &planner,
+                &["libs/e2e/src/app.spec.ts", "tools/setup.ts"],
+                graph,
+            )
+            .into_iter()
+            .filter(|instruction| {
+                matches!(
+                    instruction,
+                    HashInstruction::IgnoredFileSet { .. } | HashInstruction::ProjectFileSet(..)
+                ) || matches!(instruction, HashInstruction::WorkspaceFileSet(globs)
+                    if globs.iter().any(|glob| glob.contains("tools")))
+            })
+            .collect()
+        };
+        let sorted = |mut instructions: Vec<HashInstruction>| {
+            instructions.sort();
+            instructions
+        };
+        let graph = || task_graph(&[("e2e:e2e", &[])], &[]);
+        let disk = |glob: &str, from_ultracache: bool| HashInstruction::IgnoredFileSet {
+            globs: vec![glob.into()].into(),
+            project_roots: vec!["libs/e2e".into()],
+            from_ultracache,
+        };
+        // A read no project owns is a workspace fileset. The declared
+        // `includeIgnored` fileset stays: no read hashes an ignored file.
+        assert_eq!(
+            sorted(filesets(excluding_unstable_files(graph()))),
+            sorted(vec![
+                HashInstruction::WorkspaceFileSet(vec!["{workspaceRoot}/tools/setup.ts".into()]),
+                HashInstruction::ProjectFileSet(
+                    "e2e".into(),
+                    vec!["libs/e2e/src/app.spec.ts".into()]
+                ),
+                disk("libs/e2e/generated/**", false),
+            ])
+        );
+        let unstable = filesets(graph());
+        assert!(unstable.iter().all(|instruction| matches!(
+            instruction,
+            HashInstruction::IgnoredFileSet {
+                from_ultracache: true,
+                ..
+            }
+        )));
+        assert_eq!(unstable.len(), 1);
+    }
+
+    #[test]
+    fn a_recorded_exclusion_stays_in_the_fileset_of_the_reads_it_trims() {
+        let planner = planner(vec![("e2e:e2e", vec![])], &[]);
+        let recorded: Vec<HashInstruction> = recorded_e2e_plan_in(
+            &planner,
+            &["libs/e2e/**/*.ts", "!libs/e2e/src/**/*.ts"],
+            excluding_unstable_files(task_graph(&[("e2e:e2e", &[])], &[])),
+        )
+        .into_iter()
+        .filter(|instruction| matches!(instruction, HashInstruction::ProjectFileSet(..)))
+        .collect();
+        assert_eq!(
+            recorded,
+            vec![HashInstruction::ProjectFileSet(
+                "e2e".into(),
+                vec!["libs/e2e/**/*.ts".into(), "!libs/e2e/src/**/*.ts".into()]
+            )]
+        );
+    }
+
+    #[test]
+    fn a_recorded_read_of_an_upstream_output_does_not_defer_the_task() {
+        let planner = planner(vec![("e2e:e2e", vec![])], &[("e2e", &["app"])]);
+        // `app:build` declares a committed file as its output.
+        let graph = excluding_unstable_files(task_graph(
+            &[
+                ("e2e:e2e", &[]),
+                ("app:build", &["libs/app/src/generated.d.ts"]),
+            ],
+            &[("e2e:e2e", &["app:build"])],
+        ));
+        let (_dir, configurations) =
+            ultracache_configurations(&[("e2e:e2e", &["libs/app/src/generated.d.ts"])]);
+        let plans = planner
+            .get_plans_internal(vec!["e2e:e2e"], graph, Some(&configurations), &[])
+            .unwrap();
+        // Hashed up front from the file map: only a declared
+        // `dependentTasksOutputFiles` input waits for the producer.
+        assert!(!plans.deferred.contains("e2e:e2e"));
+        assert!(plans.plans["e2e:e2e"].iter().any(|id| matches!(
+            plans.pool.get(*id).value(),
+            HashInstruction::ProjectFileSet(project, globs)
+                if project == "app" && globs == &["libs/app/src/generated.d.ts".to_string()]
+        )));
+    }
+
+    #[test]
     fn keeps_only_the_marked_part_of_a_dependency_include_ignored_group() {
         let retained = |fixtures: bool, exclusion: bool| -> Vec<HashInstruction> {
-            recorded_e2e_plan(&planner(
+            let planner = planner(
                 vec![(
                     "e2e:e2e",
                     vec![
@@ -3452,7 +3956,12 @@ mod always_tests {
                     ],
                 )],
                 &[("e2e", &["app"])],
-            ))
+            );
+            recorded_e2e_plan_in(
+                &planner,
+                &["libs/e2e/src/app.spec.ts"],
+                including_unstable_files(task_graph(&[("e2e:e2e", &[])], &[])),
+            )
             .into_iter()
             .filter(|instruction| {
                 matches!(instruction, HashInstruction::IgnoredFileSet { globs, .. }
@@ -3466,9 +3975,10 @@ mod always_tests {
                 globs: vec![
                     "libs/app/fixtures/**".into(),
                     "!libs/app/fixtures/large/**".into()
-                ],
+                ]
+                .into(),
                 project_roots: vec!["libs/app".into()],
-                ultracache: false,
+                from_ultracache: false,
             }]
         );
         assert_eq!(retained(false, true), vec![]);
@@ -3521,11 +4031,12 @@ mod always_tests {
         let mut hashed: Vec<String> = plans.plans["e2e:e2e"]
             .iter()
             .filter_map(|id| match plans.pool.get(*id).value() {
-                HashInstruction::IgnoredFileSet { globs, .. } => Some(globs.clone()),
+                HashInstruction::IgnoredFileSet { globs, .. } => Some(globs.to_vec()),
                 _ => None,
             })
             .flatten()
             .filter(|glob| glob.contains("node_modules"))
+            .map(|glob| glob.to_string())
             .collect();
         hashed.sort();
         (hashed, plans.deferred.contains("e2e:e2e"))
@@ -3534,21 +4045,58 @@ mod always_tests {
     #[test]
     fn hashes_a_node_modules_read_inside_an_upstream_output() {
         let planner = planner(vec![("e2e:e2e", vec![])], &[("e2e", &["app"])]);
-        let graph = task_graph(
-            &[("e2e:e2e", &[]), ("app:build", &["node_modules/.gen/app"])],
-            &[("e2e:e2e", &["app:build"])],
-        );
+        let graph = || {
+            task_graph(
+                &[("e2e:e2e", &[]), ("app:build", &["node_modules/.gen/app"])],
+                &[("e2e:e2e", &["app:build"])],
+            )
+        };
+        let reads = [
+            "node_modules/.gen/app/index.js",
+            "node_modules/foo/index.js",
+            "dist/libs/app/node_modules/dep/index.js",
+        ];
         assert_eq!(
-            hashed_node_modules_reads(
-                &planner,
-                graph,
-                &[
-                    "node_modules/.gen/app/index.js",
-                    "node_modules/foo/index.js",
-                    "dist/libs/app/node_modules/dep/index.js",
-                ],
-            ),
+            hashed_node_modules_reads(&planner, graph(), &reads),
             (vec!["node_modules/.gen/app/index.js".to_string()], true)
+        );
+        // Without unstable files nothing under node_modules is tracked.
+        assert_eq!(
+            hashed_node_modules_reads(&planner, excluding_unstable_files(graph()), &reads),
+            (vec![], false)
+        );
+    }
+
+    #[test]
+    fn a_recording_keeps_dependent_tasks_output_files() {
+        let planner = planner(
+            vec![(
+                "e2e:e2e",
+                vec![Either9::G(DepsOutputsInput {
+                    dependent_tasks_output_files: "**/*.d.ts".into(),
+                    transitive: None,
+                })],
+            )],
+            &[("e2e", &["app"])],
+        );
+        let graph = excluding_unstable_files(task_graph(
+            &[("e2e:e2e", &[]), ("app:build", &["libs/app/dist"])],
+            &[("e2e:e2e", &["app:build"])],
+        ));
+        let (_dir, configurations) =
+            ultracache_configurations(&[("e2e:e2e", &["libs/e2e/src/app.spec.ts"])]);
+        let plans = planner
+            .get_plans_internal(vec!["e2e:e2e"], graph, Some(&configurations), &[])
+            .unwrap();
+        assert!(plans.plans["e2e:e2e"].iter().any(|id| matches!(
+            plans.pool.get(*id).value(),
+            HashInstruction::TaskOutput(glob, outputs)
+                if glob == "**/*.d.ts" && outputs == &["libs/app/dist"]
+        )));
+        assert!(
+            plans.plans["e2e:e2e"]
+                .iter()
+                .any(|id| recorded_spec_read(plans.pool.get(*id).value()))
         );
     }
 
@@ -3563,7 +4111,7 @@ mod always_tests {
         let hashed = |inputs: Vec<JsInputs>| {
             hashed_node_modules_reads(
                 &planner(vec![("e2e:e2e", inputs)], &[("e2e", &["app"])]),
-                task_graph(&[("e2e:e2e", &[])], &[]),
+                including_unstable_files(task_graph(&[("e2e:e2e", &[])], &[])),
                 &reads,
             )
             .0
@@ -3677,6 +4225,7 @@ mod always_tests {
         };
         assert!(plan(false).is_ok());
         let error = plan(true).unwrap_err().to_string();
+        assert!(error.starts_with("Task \"e2e:e2e\":"), "{error}");
         assert!(error.contains("\"featrue\""), "{error}");
     }
 
@@ -3784,7 +4333,9 @@ mod always_tests {
 mod nested_project_tests {
     use super::*;
     use crate::native::project_graph::types::{Project, Target};
-    use crate::native::test_utils::task_graph;
+    use crate::native::test_utils::{
+        excluding_unstable_files, including_unstable_files, task_graph,
+    };
     use crate::native::types::FileSetInput;
     use napi::bindgen_prelude::Either9;
 
@@ -3890,8 +4441,59 @@ mod nested_project_tests {
     }
 
     #[test]
+    fn a_recorded_read_naming_a_project_root_belongs_to_that_project() {
+        use crate::native::test_utils::ultracache_configurations;
+
+        let (_dir, configurations) = ultracache_configurations(&[(
+            "gradle:build",
+            &[
+                "packages/gradle/batch-runner",
+                "packages/gradle/{batch-runner,src}",
+                "packages/gradle//src/a.ts",
+            ],
+        )]);
+        let plans = planner()
+            .get_plans_materialized(
+                vec!["gradle:build"],
+                excluding_unstable_files(task_graph(&[("gradle:build", &[])], &[])),
+                Some(&configurations),
+                &[],
+            )
+            .unwrap();
+        let mut filesets: Vec<(String, Vec<String>)> = plans["gradle:build"]
+            .iter()
+            .filter_map(|instruction| match instruction {
+                HashInstruction::ProjectFileSet(project, globs) => {
+                    let mut globs = globs.clone();
+                    globs.sort();
+                    Some((project.clone(), globs))
+                }
+                _ => None,
+            })
+            .collect();
+        filesets.sort();
+        // The outer project's file list holds none of the nested project's files.
+        assert_eq!(
+            filesets,
+            vec![
+                (
+                    "batch-runner".to_string(),
+                    vec!["packages/gradle/batch-runner".to_string()]
+                ),
+                (
+                    "gradle".to_string(),
+                    vec![
+                        "packages/gradle/src".to_string(),
+                        "packages/gradle/src/a.ts".to_string()
+                    ]
+                ),
+            ]
+        );
+    }
+
+    #[test]
     fn a_recording_hashes_a_nested_project_only_through_its_own_globs() {
-        use crate::native::tasks::hashers::{Source, expand_globs_with_exclusions};
+        use crate::native::tasks::hashers::{Source, expand_globs};
         use crate::native::test_utils::ultracache_configurations;
         use assert_fs::TempDir;
         use assert_fs::prelude::*;
@@ -3916,7 +4518,7 @@ mod nested_project_tests {
         let plans = planner()
             .get_plans_materialized(
                 vec!["gradle:build"],
-                task_graph(&[("gradle:build", &[])], &[]),
+                including_unstable_files(task_graph(&[("gradle:build", &[])], &[])),
                 Some(&configurations),
                 &[],
             )
@@ -3927,14 +4529,12 @@ mod nested_project_tests {
                 HashInstruction::IgnoredFileSet {
                     globs,
                     project_roots,
-                    ultracache,
+                    ..
                 } => Some(
-                    expand_globs_with_exclusions(
-                        temp.path(),
+                    expand_globs(
                         globs,
                         project_roots,
                         &Source::fileset_from_disk(temp.path()),
-                        *ultracache,
                     )
                     .unwrap()
                     .files,

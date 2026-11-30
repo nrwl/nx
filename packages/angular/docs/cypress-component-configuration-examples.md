@@ -1,7 +1,15 @@
 :::caution[Can I use component testing?]
-Angular component testing with Nx requires **Cypress version 10.7.0** and up.
+Cypress officially supports these Angular versions for component testing:
 
-You can migrate to v11 via the [migrate-to-cypress-11 generator](/nx-api/cypress/generators/migrate-to-cypress-11).
+- Angular 20: Cypress 15.0.0 or higher, below 16. Cypress 16 runs Angular 20 with a warning but doesn't support it.
+- Angular 21: Cypress 15.8.0 or higher.
+- Angular 22: Cypress 16.0.0 or higher. With `@angular-devkit/build-angular` 22.2 and higher, Cypress 16.4.0 or higher.
+
+Projects without Zone.js need Cypress 15.8.0 or higher.
+
+Cypress runs Angular component tests through `@angular-devkit/build-angular`, so the workspace needs it installed.
+
+On Angular 20, install Cypress 15 before you run this generator. Without Cypress in the workspace, the generator installs Cypress 16.
 
 This generator is for Cypress based component testing.
 :::
@@ -54,7 +62,7 @@ nx g @nx/angular:cypress-component-configuration --project=my-cool-angular-proje
 Manually specifying the build target
 
 ```shell
-nx g @nx/angular:cypress-component-configuration --project=my-cool-angular-project --build-target:some-angular-app:build --generate-tests
+nx g @nx/angular:cypress-component-configuration --project=my-cool-angular-project --build-target=some-angular-app:build --generate-tests
 ```
 
 :::note[Build Target with Configuration]

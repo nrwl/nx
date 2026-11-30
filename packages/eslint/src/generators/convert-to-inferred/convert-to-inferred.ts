@@ -13,6 +13,7 @@ import {
   createProjectGraphAsync,
   formatFiles,
   joinPathFragments,
+  logger,
   normalizePath,
   readNxJson,
   type NxJsonConfiguration,
@@ -31,8 +32,11 @@ import {
   type EslintPluginOptions,
 } from '../../plugins/plugin';
 import { assertSupportedEslintVersion } from '../../utils/assert-supported-eslint-version';
-import { ESLINT_CONFIG_FILENAMES } from '../../utils/config-file';
-import { targetOptionsToCliMap } from './lib/target-options-map';
+import { ESLINT_CONFIG_FILENAMES, isFlatConfig } from '../../utils/config-file';
+import {
+  executorOptions,
+  targetOptionsToCliMap,
+} from './lib/target-options-map';
 
 interface Schema {
   project?: string;
@@ -62,6 +66,11 @@ export async function convertToInferred(tree: Tree, options: Schema) {
             inferredTargetConfiguration
           ) => {
             const projectNode = projectGraph.nodes[projectDetails.projectName];
+            removeUnknownExecutorOptions(
+              target,
+              projectDetails.projectName,
+              inferredTargetConfiguration.name
+            );
             return postTargetTransformer(
               target,
               tree,
@@ -81,7 +90,10 @@ export async function convertToInferred(tree: Tree, options: Schema) {
                 ?.outputs
             );
           },
-          targetPluginOptionMapper: (targetName) => ({ targetName }),
+          targetPluginOptionMapper: (targetName, project) =>
+            project.root === '.'
+              ? { targetName }
+              : { targetName, cwd: 'workspaceRoot' as const },
           skipTargetFilter,
         },
       ],
@@ -94,6 +106,57 @@ export async function convertToInferred(tree: Tree, options: Schema) {
 
   if (!options.skipFormat) {
     await formatFiles(tree);
+  }
+}
+
+/**
+ * The nested flat config the plugin passes with `--config`: the nearest ESLint
+ * config at or above the project root, below the workspace root.
+ */
+function getNestedFlatConfigFile(tree: Tree, root: string): string | undefined {
+  for (let dir = root; dir !== '.'; dir = dirname(dir)) {
+    const configFiles = ESLINT_CONFIG_FILENAMES.map((file) =>
+      joinPathFragments(dir, file)
+    ).filter((file) => tree.exists(file));
+    if (configFiles.length !== 0) {
+      return configFiles.find(isFlatConfig);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Drops options the executor never defined and therefore ignored. The converted
+ * target forwards its options to run-commands, which reads some of them as its
+ * own, and `command` replaces the lint command outright.
+ */
+function removeUnknownExecutorOptions(
+  target: TargetConfiguration,
+  projectName: string,
+  targetName: string
+): void {
+  const dropped = new Set<string>();
+  const strip = (options: Record<string, any> | undefined) => {
+    for (const option of Object.keys(options ?? {})) {
+      if (!executorOptions.has(option)) {
+        delete options[option];
+        dropped.add(option);
+      }
+    }
+  };
+
+  strip(target.options);
+  for (const configuration of Object.values(target.configurations ?? {})) {
+    strip(configuration);
+  }
+
+  if (dropped.size) {
+    const names = [...dropped].map((option) => `"${option}"`).join(', ');
+    const [subject, object] =
+      dropped.size === 1 ? ['that option', 'it'] : ['those options', 'them'];
+    logger.warn(
+      `Removed ${names} from the "${targetName}" target of project "${projectName}". The "@nx/eslint:lint" executor did not define ${subject}, so keeping ${object} would change what the converted target runs.`
+    );
   }
 }
 
@@ -111,8 +174,13 @@ function getConvertedTarget(
 ): TargetConfiguration {
   const { root, projectName } = projectDetails;
   const pluginTarget: TargetConfiguration = {
-    command: getLintCommand(root, getStandaloneSrcPath(root, tree.root)),
-    options: { cwd: root },
+    command: getLintCommand(
+      root,
+      getStandaloneSrcPath(root, tree.root),
+      '.',
+      getNestedFlatConfigFile(tree, root)
+    ),
+    options: { cwd: '.' },
   };
   let convertedTarget = resolveCommandSyntacticSugar(pluginTarget, root);
   for (const [, , { projects }] of createTargetDefaultsResults(
@@ -155,7 +223,8 @@ function postTargetTransformer(
         .replace('{workspaceRoot}', '')
         .replace('{projectRoot}', projectDetails.root)
         .replace('{projectName}', projectDetails.projectName)
-        .replace(/^\//, '');
+        .replace(/^\//, '')
+        .replace(/\\([\\*?[\]{}()!])/g, '$1');
     };
 
     const inputs = target.inputs.filter((input) => {
@@ -195,7 +264,7 @@ function postTargetTransformer(
   const reportPaths: string[] = [];
 
   if (target.options) {
-    handlePropertiesInOptions(target.options, projectDetails, cwd, false);
+    handlePropertiesInOptions(target.options, projectDetails, cwd);
     if (target.options['output-file']) {
       reportPaths.push(joinPathFragments(cwd, target.options['output-file']));
     }
@@ -211,20 +280,14 @@ function postTargetTransformer(
       tree.root
     );
     const configuration = target.configurations?.[configurationName] ?? {};
-    handlePropertiesInOptions(
-      configuration,
-      projectDetails,
-      configurationCwd,
-      true
-    );
+    handlePropertiesInOptions(configuration, projectDetails, configurationCwd);
     // the base options were rebased onto the base cwd
     if (configurationCwd !== cwd) {
       const inheritedOptions = structuredClone(baseOptions);
       handlePropertiesInOptions(
         inheritedOptions,
         projectDetails,
-        configurationCwd,
-        false
+        configurationCwd
       );
       for (const [option, value] of Object.entries(inheritedOptions)) {
         // only `convertedTarget` has the target defaults, but it keeps the
@@ -314,8 +377,7 @@ const reportOutputToken = '{options.outputFile}';
 function handlePropertiesInOptions(
   options: Record<string, any>,
   projectDetails: { projectName: string; root: string },
-  cwd: string,
-  isConfiguration: boolean
+  cwd: string
 ) {
   // inferred targets are only identified after known files that ESLint would
   // pick up, so we can remove the eslintConfig option
@@ -345,22 +407,23 @@ function handlePropertiesInOptions(
     'ignorePath',
     'resolvePluginsRelativeTo',
     'printConfig',
+    'cacheLocation',
   ]) {
     if (!(option in options)) {
       continue;
     }
     // The executor treated an empty value as unset. ESLint rejects an empty
-    // path, and run-commands skips `null`, which still overrides the base.
+    // path, and run-commands skips `null`, which still overrides an inherited
+    // value.
     if (!options[option]) {
-      if (isConfiguration) {
-        options[option] = null;
-      } else {
-        delete options[option];
-      }
+      options[option] = null;
       continue;
     }
     options[option] = toCwdRelativePath(
-      options[option],
+      // The executor kept one cache per project under cacheLocation.
+      option === 'cacheLocation'
+        ? joinPathFragments(options[option], projectDetails.projectName)
+        : options[option],
       option,
       projectDetails,
       cwd
@@ -395,11 +458,15 @@ function handlePropertiesInOptions(
   }
 
   for (const key in targetOptionsToCliMap) {
-    if (options[key] || options[key] === null) {
-      const prevValue = options[key];
-      delete options[key];
-      options[targetOptionsToCliMap[key]] = prevValue;
+    if (!(key in options)) {
+      continue;
     }
+    const value = options[key];
+    delete options[key];
+    // The executor treated `false` and `''` as unset. run-commands skips
+    // `null`, which still overrides an inherited value.
+    options[targetOptionsToCliMap[key]] =
+      value === false || value === '' ? null : value;
   }
 
   if ('lintFilePatterns' in options) {
@@ -410,6 +477,10 @@ function handlePropertiesInOptions(
           projectRoot: projectDetails.root,
           projectName: projectDetails.projectName,
         });
+
+        if (cwd !== projectDetails.root) {
+          return interpolatedPattern.replace(/^\.\//, '');
+        }
 
         if (interpolatedPattern === projectDetails.root) {
           return '.';
@@ -427,7 +498,7 @@ function handlePropertiesInOptions(
       .filter((p) =>
         projectDetails.root === '.'
           ? !['.', 'src', './src', 'lib', './lib'].includes(p)
-          : p !== '.'
+          : p !== (cwd === projectDetails.root ? '.' : projectDetails.root)
       );
     if (options.args.length === 0) {
       delete options.args;

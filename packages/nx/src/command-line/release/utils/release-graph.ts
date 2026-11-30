@@ -134,6 +134,11 @@ export class ReleaseGraph {
     ReleaseGroupWithName,
     Set<string>
   >();
+  /**
+   * Names of release groups that no filter selected, which are only in scope because
+   * `updateDependents` pulled in some of their projects as dependents.
+   */
+  readonly releaseGroupsAddedForDependents = new Set<string>();
   private originalFilteredProjects = new Set<string>();
   private matchedProjectsForFilter = new Set<string>();
 
@@ -589,6 +594,7 @@ export class ReleaseGraph {
         resolvedVersionPlans: false,
       } as const;
       this.releaseGroups.push(groupForDependents);
+      this.releaseGroupsAddedForDependents.add(group.name);
       // Add the projects from this group that are actually being processed
       const projectsInGroup = new Set(
         group.projects.filter((p) => dependentsToProcess.has(p))
@@ -693,21 +699,11 @@ export class ReleaseGraph {
     const releaseTagPattern = releaseGroup.releaseTag.pattern;
 
     if (finalConfigForProject.currentVersionResolver === 'git-tag') {
-      latestMatchingGitTag = await getLatestGitTagForPattern(
-        releaseTagPattern,
-        {
-          projectName: sanitizeProjectNameForGitTag(projectGraphNode.name),
-          releaseGroupName: releaseGroup.name,
-        },
-        this.resolveRepositoryTags.bind(this),
-        {
-          checkAllBranchesWhen: releaseGroup.releaseTag.checkAllBranchesWhen,
-          preid: preid,
-          requireSemver: releaseGroup.releaseTag.requireSemver,
-          strictPreid: releaseGroup.releaseTag.strictPreid,
-        }
+      latestMatchingGitTag = await this.resolveLatestMatchingGitTag(
+        releaseGroup,
+        projectName,
+        preid
       );
-      this.cachedLatestMatchingGitTag.set(projectName, latestMatchingGitTag);
     }
 
     return resolveCurrentVersion(
@@ -721,6 +717,45 @@ export class ReleaseGraph {
       releaseTagPattern,
       latestMatchingGitTag
     );
+  }
+
+  /**
+   * Resolve and cache the latest git tag matching the release tag pattern of
+   * the given project's release group.
+   *
+   * @internal
+   */
+  async resolveLatestMatchingGitTag(
+    releaseGroup: ReleaseGroupWithName,
+    projectName: string,
+    preid: string
+  ): Promise<Awaited<ReturnType<typeof getLatestGitTagForPattern>>> {
+    const latestMatchingGitTag = await getLatestGitTagForPattern(
+      releaseGroup.releaseTag.pattern,
+      {
+        projectName: sanitizeProjectNameForGitTag(projectName),
+        releaseGroupName: releaseGroup.name,
+      },
+      this.resolveRepositoryTags.bind(this),
+      {
+        checkAllBranchesWhen: releaseGroup.releaseTag.checkAllBranchesWhen,
+        preid: preid,
+        requireSemver: releaseGroup.releaseTag.requireSemver,
+        strictPreid: releaseGroup.releaseTag.strictPreid,
+      }
+    );
+    this.cachedLatestMatchingGitTag.set(projectName, latestMatchingGitTag);
+    return latestMatchingGitTag;
+  }
+
+  /**
+   * The projects matched by the user's filters, before any dependents were
+   * added according to `updateDependents`.
+   *
+   * @internal
+   */
+  getOriginallyFilteredProjects(): ReadonlySet<string> {
+    return this.originalFilteredProjects;
   }
 
   /**
