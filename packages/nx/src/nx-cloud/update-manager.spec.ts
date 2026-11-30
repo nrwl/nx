@@ -193,14 +193,14 @@ describe('update-manager bundle download', () => {
     vi.resetModules();
     const { setWorkspaceRoot } = await import('../utils/workspace-root');
     setWorkspaceRoot(workspace);
-    const { resetSharedRootCacheForTesting, workspaceDataDirectory } =
+    const { resetSharedRootCacheForTesting } =
       await import('../utils/cache-directory');
     resetSharedRootCacheForTesting();
 
     updateManager = await import('./update-manager');
     installDir = updateManager.getBundleInstallDefaultLocation();
     assertContainedInFixture(installDir, workspace);
-    stateDir = join(workspaceDataDirectory, 'nx-cloud');
+    stateDir = `${installDir}-state`;
     assertContainedInFixture(stateDir, workspace);
     mkdirSync(installDir, { recursive: true });
 
@@ -588,14 +588,14 @@ describe('update-manager download lock', () => {
     vi.resetModules();
     const { setWorkspaceRoot } = await import('../utils/workspace-root');
     setWorkspaceRoot(workspace);
-    const { resetSharedRootCacheForTesting, workspaceDataDirectory } =
+    const { resetSharedRootCacheForTesting } =
       await import('../utils/cache-directory');
     resetSharedRootCacheForTesting();
 
     updateManager = await import('./update-manager');
     installDir = updateManager.getBundleInstallDefaultLocation();
     assertContainedInFixture(installDir, workspace);
-    stateDir = join(workspaceDataDirectory, 'nx-cloud');
+    stateDir = `${installDir}-state`;
     assertContainedInFixture(stateDir, workspace);
     mkdirSync(installDir, { recursive: true });
     peers = [];
@@ -981,14 +981,14 @@ describe('update-manager client loading', () => {
     }));
     const { setWorkspaceRoot } = await import('../utils/workspace-root');
     setWorkspaceRoot(workspace);
-    const { resetSharedRootCacheForTesting, workspaceDataDirectory } =
+    const { resetSharedRootCacheForTesting } =
       await import('../utils/cache-directory');
     resetSharedRootCacheForTesting();
 
     updateManager = await import('./update-manager');
     installDir = updateManager.getBundleInstallDefaultLocation();
     assertContainedInFixture(installDir, workspace);
-    stateDir = join(workspaceDataDirectory, 'nx-cloud');
+    stateDir = `${installDir}-state`;
     assertContainedInFixture(stateDir, workspace);
     mkdirSync(installDir, { recursive: true });
     mkdirSync(stateDir, { recursive: true });
@@ -1027,6 +1027,33 @@ describe('update-manager client loading', () => {
       expect(existsSync(damaged)).toBe(false);
     }
   );
+
+  it('runs the bundle another checkout sharing the install directory installed', async () => {
+    apiClient = cloudApi({
+      verify: (params) =>
+        params.version === VERSION
+          ? { valid: true, url: null, version: null }
+          : servesFreshBundle.verify(),
+    });
+    await updateManager.verifyOrUpdateNxCloudClient({});
+    const installed = readdirSync(installDir);
+
+    const secondCheckout = join(workspace, 'second-checkout');
+    mkdirSync(secondCheckout);
+    writeFileSync(join(secondCheckout, 'nx.json'), '{}');
+    vi.resetModules();
+    const { setWorkspaceRoot } = await import('../utils/workspace-root');
+    setWorkspaceRoot(secondCheckout);
+    const fromSecondCheckout = await import('./update-manager');
+    process.env.NX_CLOUD_FORCE_REVALIDATE = 'true';
+    try {
+      await fromSecondCheckout.verifyOrUpdateNxCloudClient({});
+    } finally {
+      delete process.env.NX_CLOUD_FORCE_REVALIDATE;
+    }
+
+    expect(readdirSync(installDir)).toEqual(installed);
+  });
 
   it('loads the installed bundle without asking the server when verification is skipped', async () => {
     seedBundle({ 'index.js': clientSource('installed') });
