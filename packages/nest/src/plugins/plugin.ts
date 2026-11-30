@@ -12,14 +12,14 @@ import {
 import {
   calculateHashesForCreateNodes,
   getNamedInputs,
+  hashObject,
   PluginCache,
+  workspaceDataDirectory,
 } from '@nx/devkit/internal';
 import { getLockFileName, readTsConfig } from '@nx/js';
 import { TS_SOLUTION_SETUP_TSCONFIG_INPUT } from '@nx/js/internal';
 import { existsSync, readdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
-import { hashObject } from 'nx/src/devkit-internals';
-import { workspaceDataDirectory } from 'nx/src/utils/cache-directory';
 
 export interface NestPluginOptions {
   buildTargetName?: string;
