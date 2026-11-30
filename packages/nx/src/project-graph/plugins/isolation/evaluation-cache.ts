@@ -4,11 +4,17 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import type { PluginConfiguration } from '../../../config/nx-json';
+import {
+  hashDaemonClientEnv,
+  isClientGraphEnvVar,
+} from '../../../daemon/client/daemon-environment';
 import { hashArray, hashObject } from '../../../hasher/file-hasher';
 import { workspaceDataDirectory } from '../../../utils/cache-directory';
 import { readJsonFile, writeJsonFile } from '../../../utils/fileutils';
@@ -18,13 +24,15 @@ import { canonicalDir } from '../../../utils/owned-private-dir';
 import { nxVersion } from '../../../utils/versions';
 import { globWithWorkspaceContext } from '../../../utils/workspace-context';
 import type { CreateNodesContext, CreateNodesResult } from '../public-api';
+import type { EnvReads } from './env-reads';
 
 /**
  * Reuses an isolated plugin's last `createNodes` results while nothing it
  * depended on has changed, so the plugin is not called and its worker is not
  * started. What it depended on:
  *
- * - the plugin's identity and options, `nx.json`, and the `NX_*` environment;
+ * - the plugin's identity and options, `nx.json`, the `NX_*` environment and
+ *   every other variable the worker read;
  * - the exact config files its pattern matched;
  * - which files exist under each config file's directory and each project
  *   root it produced (names only), which covers test discovery and existence
@@ -50,6 +58,7 @@ interface EvaluationEntry {
   listingHash: string;
   inputs: Array<[path: string, fingerprint: string]>;
   listings: Array<[dir: string, names: string]>;
+  env: EnvReads;
   results: CreateNodesResults;
 }
 
@@ -60,6 +69,11 @@ export interface CallTrace {
   writes: string[];
 }
 
+/** A traced call's file activity and the environment variables it read. */
+export interface CallReads extends CallTrace {
+  env: EnvReads;
+}
+
 export interface TraceMarkers {
   logPath: string;
   /** The worker's entry script. Its absence means tracing never started. */
@@ -67,6 +81,25 @@ export interface TraceMarkers {
 }
 
 const CACHE_DIR = join(workspaceDataDirectory, 'plugin-evaluations');
+
+let stamps = 0;
+
+/**
+ * The filesystem clock's current time. File times come from a coarser clock
+ * than `performance`, so only this can say whether a write followed it.
+ */
+export function startStamp(): bigint | null {
+  const path = join(CACHE_DIR, `.stamp-${process.pid}-${stamps++}`);
+  try {
+    mkdirSync(CACHE_DIR, { recursive: true });
+    writeFileSync(path, '');
+    return statSync(path, { bigint: true }).mtimeNs;
+  } catch {
+    return null;
+  } finally {
+    rmSync(path, { force: true });
+  }
+}
 const caseInsensitive = process.platform === 'win32';
 
 function samePath(a: string, b: string): boolean {
@@ -239,6 +272,23 @@ function nxEnv(): string[] {
     .map((k) => `${k}=${process.env[k]}`);
 }
 
+/** This process's values of what the plugin read. */
+function envInputs(env: EnvReads): string[] {
+  if (env.all) {
+    return [hashDaemonClientEnv()];
+  }
+  return [...new Set(env.names)]
+    .filter(isClientGraphEnvVar)
+    .sort()
+    .map((k) => JSON.stringify([k, process.env[k] ?? null]));
+}
+
+function mergeEnvReads(a: EnvReads | undefined, b: EnvReads): EnvReads {
+  return a
+    ? { names: [...new Set([...a.names, ...b.names])], all: a.all || b.all }
+    : b;
+}
+
 type Fingerprints = Pick<EvaluationEntry, 'inputs' | 'listings'>;
 
 /** Whether every recorded file and listing still matches. */
@@ -265,14 +315,14 @@ function unchanged(
 
 /**
  * Fingerprints what a traced run read and listed, or `null` when any of it
- * changed after `startedMs`, because the run may have seen either version.
+ * changed at or after `startedNs`, because the run may have seen either version.
  */
 function fingerprintTrace(
   plugin: string,
   paths: Iterable<string>,
   dirs: Iterable<string>,
   written: ReadonlySet<string>,
-  startedMs: number
+  startedNs: bigint
 ): Fingerprints | null {
   const changed = (path: string) => {
     logger.verbose(
@@ -280,7 +330,6 @@ function fingerprintTrace(
     );
     return null;
   };
-  const startedNs = BigInt(Math.floor(startedMs * 1_000_000));
   const changedDuringCall = (s: BigIntStats) =>
     s.mtimeNs >= startedNs || (ownCtime(s) ?? 0n) >= startedNs;
 
@@ -346,35 +395,42 @@ export class LoadResultCache<T> {
     this.cachePath = join(CACHE_DIR, `${hashArray(this.identity)}.json`);
   }
 
-  private key(): string {
-    return hashArray([...this.identity, ...nxEnv()]);
+  private key(env: EnvReads): string {
+    return hashArray([...this.identity, ...nxEnv(), ...envInputs(env)]);
   }
 
   lookup(): T | null {
-    let entry: Fingerprints & { key: string; result: T };
+    let entry: Fingerprints & { key: string; env: EnvReads; result: T };
     try {
       entry = readJsonFile(this.cachePath);
     } catch {
       return null;
     }
-    return entry.key === this.key() && unchanged(this.identity[3], entry)
+    return entry.env &&
+      entry.key === this.key(entry.env) &&
+      unchanged(this.identity[3], entry)
       ? entry.result
       : null;
   }
 
-  store(result: T, trace: CallTrace, startedMs: number): void {
+  store(result: T, call: CallReads, startedNs: bigint): void {
     const isPluginCache = (path: string) =>
       isUnder(path, workspaceDataDirectory) && !isWorkspaceIndex(path);
     const fingerprints = fingerprintTrace(
       this.identity[3],
-      trace.reads.filter((p) => !isPluginCache(p)),
-      trace.listings.filter((d) => !isUnder(d, workspaceDataDirectory)),
-      new Set(trace.writes),
-      startedMs
+      call.reads.filter((p) => !isPluginCache(p)),
+      call.listings.filter((d) => !isUnder(d, workspaceDataDirectory)),
+      new Set(call.writes),
+      startedNs
     );
     if (!fingerprints) return;
     mkdirSync(CACHE_DIR, { recursive: true });
-    writeJsonFile(this.cachePath, { key: this.key(), ...fingerprints, result });
+    writeJsonFile(this.cachePath, {
+      key: this.key(call.env),
+      env: call.env,
+      ...fingerprints,
+      result,
+    });
   }
 }
 
@@ -391,12 +447,13 @@ export class EvaluationCache {
     this.cachePath = join(CACHE_DIR, `${hashArray(this.identity)}.json`);
   }
 
-  private key(context: CreateNodesContext): string {
+  private key(context: CreateNodesContext, env: EnvReads): string {
     return hashArray([
       ...this.identity,
       context.workspaceRoot,
       hashObject(context.nxJsonConfiguration ?? {}),
       ...nxEnv(),
+      ...envInputs(env),
     ]);
   }
 
@@ -440,9 +497,9 @@ export class EvaluationCache {
     const entry = this.readEntry();
     if (!entry) return null;
     const files = [...configFiles].sort();
-    if (entry.key !== this.key(context)) {
+    if (!entry.env || entry.key !== this.key(context, entry.env)) {
       logger.verbose(
-        `[plugin-evaluation-cache] ${this.identity[2]}: nx.json, the plugin's options or the NX_ environment changed`
+        `[plugin-evaluation-cache] ${this.identity[2]}: nx.json, the plugin's options or an environment variable it read changed`
       );
       return null;
     }
@@ -476,8 +533,8 @@ export class EvaluationCache {
     configFiles: readonly string[],
     context: CreateNodesContext,
     results: CreateNodesResults,
-    trace: CallTrace,
-    callStartedMs: number,
+    call: CallReads,
+    callStartedNs: bigint,
     bypassedPluginCaches: boolean
   ): Promise<void> {
     const previous = bypassedPluginCaches ? null : this.readEntry();
@@ -486,7 +543,7 @@ export class EvaluationCache {
       return;
     }
     const paths = new Set<string>();
-    for (const path of trace.reads) {
+    for (const path of call.reads) {
       if (isUnder(path, workspaceDataDirectory) && !isWorkspaceIndex(path)) {
         if (bypassedPluginCaches) {
           // Read with plugin caches off: a cache that ignores the switch, such
@@ -503,7 +560,7 @@ export class EvaluationCache {
     for (const [path] of previous?.inputs ?? []) paths.add(path);
 
     const dirs = new Set<string>();
-    for (const dir of trace.listings) {
+    for (const dir of call.listings) {
       // Plugin caches list their own directory as they rewrite it.
       if (!isUnder(dir, workspaceDataDirectory)) dirs.add(dir);
     }
@@ -513,13 +570,14 @@ export class EvaluationCache {
       this.identity[2],
       paths,
       dirs,
-      new Set(trace.writes),
-      callStartedMs
+      new Set(call.writes),
+      callStartedNs
     );
     if (!fingerprints) return;
     const files = [...configFiles].sort();
+    const env = mergeEnvReads(previous?.env, call.env);
     const entry: EvaluationEntry & { key: string } = {
-      key: this.key(context),
+      key: this.key(context, env),
       configFiles: files,
       listingHash: await this.listingHash(
         context.workspaceRoot,
@@ -527,6 +585,7 @@ export class EvaluationCache {
         results
       ),
       ...fingerprints,
+      env,
       results,
     };
     mkdirSync(CACHE_DIR, { recursive: true });
