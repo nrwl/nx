@@ -1,3 +1,4 @@
+import { dirname, join } from 'path';
 import {
   buildMasterInvocation,
   masterBootstrapPrompt,
@@ -9,6 +10,7 @@ import { encodeTomlString } from '../definitions';
 const runId = '20260715T101530-3f9a1c02';
 const ctx: MasterInvocationContext = {
   runId,
+  runDirPath: join('/ws', '.nx', 'migrate-runs', runId),
   reconcileCommand: `pnpm exec nx migrate --run-id=${runId}`,
   runbookPath: `.nx/migrate-runs/${runId}/RUNBOOK.md`,
   sentinelPath: `.nx/migrate-runs/${runId}/handoffs/session-complete`,
@@ -44,7 +46,7 @@ describe('master invocation prompts', () => {
 
 describe('buildMasterInvocation', () => {
   it('claude-code pre-allows the run-scoped handoff write and appends the invariant ahead of the bootstrap', () => {
-    expect(buildMasterInvocation('claude-code', ctx)).toEqual({
+    expect(buildMasterInvocation({ id: 'claude-code' }, ctx)).toEqual({
       args: [
         '--allowedTools',
         `Edit(.nx/migrate-runs/${runId}/handoffs/**)`,
@@ -56,7 +58,7 @@ describe('buildMasterInvocation', () => {
   });
 
   it('codex carries the invariant as developer instructions', () => {
-    expect(buildMasterInvocation('codex', ctx)).toEqual({
+    expect(buildMasterInvocation({ id: 'codex' }, ctx)).toEqual({
       args: [
         '-c',
         `developer_instructions=${encodeTomlString(masterInvariant(ctx))}`,
@@ -65,8 +67,11 @@ describe('buildMasterInvocation', () => {
     });
   });
 
-  it('opencode carries the invariant through a transient agent config', () => {
-    const spec = buildMasterInvocation('opencode', ctx);
+  it('opencode 1.x carries the invariant through a transient agent config', () => {
+    const spec = buildMasterInvocation(
+      { id: 'opencode', opencodeMajor: 1 },
+      ctx
+    );
     expect(spec.args).toEqual([
       '--agent',
       'nx-migrate',
@@ -76,5 +81,99 @@ describe('buildMasterInvocation', () => {
     expect(JSON.parse(spec.env.OPENCODE_CONFIG_CONTENT)).toEqual({
       agent: { 'nx-migrate': { prompt: masterInvariant(ctx) } },
     });
+  });
+
+  it('opencode 2.x runs a standalone session whose default build agent carries the invariant', () => {
+    const spec = buildMasterInvocation(
+      { id: 'opencode', opencodeMajor: 2 },
+      ctx
+    );
+    expect(spec.args).toEqual([
+      '--standalone',
+      '--prompt',
+      masterBootstrapPrompt(ctx),
+    ]);
+    expect(JSON.parse(spec.env.OPENCODE_CONFIG_CONTENT)).toEqual({
+      default_agent: 'build',
+      agents: {
+        build: { system: masterInvariant(ctx), mode: 'primary', hidden: false },
+      },
+    });
+  });
+
+  it('refuses to launch opencode without its version', () => {
+    expect(() => buildMasterInvocation({ id: 'opencode' }, ctx)).toThrow(
+      'Unhandled OpenCode major version: undefined'
+    );
+  });
+
+  describe('copilot', () => {
+    const originalDirs = process.env.COPILOT_CUSTOM_INSTRUCTIONS_DIRS;
+
+    afterEach(() => {
+      if (originalDirs === undefined) {
+        delete process.env.COPILOT_CUSTOM_INSTRUCTIONS_DIRS;
+      } else {
+        process.env.COPILOT_CUSTOM_INSTRUCTIONS_DIRS = originalDirs;
+      }
+    });
+
+    it('pre-allows the run-scoped handoff write and pins the invariant through a run-scoped instructions file', () => {
+      delete process.env.COPILOT_CUSTOM_INSTRUCTIONS_DIRS;
+
+      const spec = buildMasterInvocation({ id: 'copilot' }, ctx);
+
+      expect(spec).toEqual({
+        args: [
+          `--allow-tool=write(.nx/migrate-runs/${runId}/handoffs/**)`,
+          '--interactive',
+          masterBootstrapPrompt(ctx),
+        ],
+        env: {
+          COPILOT_CUSTOM_INSTRUCTIONS_DIRS: `.nx/migrate-runs/${runId}/copilot`,
+        },
+        files: [
+          {
+            path: 'copilot/.github/instructions/nx-migrate.instructions.md',
+            content: expect.stringContaining(masterInvariant(ctx)),
+          },
+        ],
+      });
+      expect(spec.files[0].content).toContain(
+        'subagent, do not run nx migrate commands'
+      );
+      expect(spec.files[0].content).toContain('its latest [nx] line says');
+    });
+
+    it('keeps the instruction directories the user configured', () => {
+      process.env.COPILOT_CUSTOM_INSTRUCTIONS_DIRS = '/home/me/instructions';
+
+      expect(buildMasterInvocation({ id: 'copilot' }, ctx).env).toEqual({
+        COPILOT_CUSTOM_INSTRUCTIONS_DIRS: `/home/me/instructions,.nx/migrate-runs/${runId}/copilot`,
+      });
+    });
+  });
+
+  it('antigravity: adds the directory of its rules file by absolute path and pins the invariant', () => {
+    const spec = buildMasterInvocation({ id: 'antigravity' }, ctx);
+
+    expect(spec.files).toEqual([
+      {
+        path: 'antigravity/AGENTS.md',
+        content: expect.stringContaining(masterInvariant(ctx)),
+      },
+    ]);
+    expect(spec.files[0].content).toContain(
+      'subagent, do not run nx migrate commands'
+    );
+    expect(spec.files[0].content).toContain(
+      "fails in the terminal sandbox because it can't find or run Node.js or the package manager, run every later nx command outside the sandbox"
+    );
+    expect(spec.args).toEqual([
+      '--add-dir',
+      join(ctx.runDirPath, dirname(spec.files[0].path)),
+      '--prompt-interactive',
+      masterBootstrapPrompt(ctx),
+    ]);
   });
 });

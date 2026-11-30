@@ -756,6 +756,33 @@ When versioning with `--preid`, the implicit patch bumps given to dependents (an
 
 Set `version.applyPreidToDependents` to `true` if you want the `--preid` value to flow through to those side-effectful bumps instead. It can also be set per release group under `release.groups.<group>.version.applyPreidToDependents`. See [Update Dependents](/docs/guides/nx-release/update-dependents#propagating---preid-to-dependent-bumps) for the full walkthrough and guidance on when to enable it.
 
+#### Release boundary check
+
+`version.releaseBoundaryCheck` checks a release for dependency relationships that cross the boundary of what's being released.
+It runs after Nx determines the new versions and before Nx writes them, which is after any pre-version commands have run.
+The values are `"off"` (the default), `"warn"`, and `"error"`.
+It's only supported at the root level, not per release group.
+
+```jsonc
+// nx.json
+{
+  "release": {
+    "version": {
+      "releaseBoundaryCheck": "warn",
+    },
+  },
+}
+```
+
+With `"warn"`, Nx prints the findings and continues.
+With `"error"`, Nx prints the findings and fails before writing the new versions.
+The `releaseVersion` and `release` programmatic APIs return the findings as `releaseBoundaryFindings`, or reject with a `ReleaseBoundaryCheckError` whose `findings` property holds them in `"error"` mode.
+Each finding has one of these `type` values:
+
+- `added-by-dependents`: a project outside the `--groups` or `--projects` selection is released because `updateDependents` added it.
+- `dependent-not-released`: a project in a release group depends on a released project but isn't released itself.
+- `dependency-not-released`: a released project depends on a project in a release group that isn't released but has pending changes, or whose pending changes Nx can't determine.
+
 ### Changelog
 
 The `changelog` property configures the changelog phase of the release process. It is used to generate a changelog for your projects, and commit it to your repository.
@@ -1050,16 +1077,16 @@ These are workspace-wide defaults for the [`nx migrate`](/docs/reference/nx-comm
 }
 ```
 
-| Property                  | Description                                                                                                                                                                                                                                                                                              |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **createCommits**         | Whether to automatically create a git commit after each migration runs. Equivalent to the `--create-commits` flag. Defaults to `true` when the agentic flow runs the migrations in a Git repository, and `false` otherwise.                                                                              |
-| **commitPrefix**          | Commit message prefix applied to each migration commit when commits are enabled. Equivalent to the `--commit-prefix` flag. Defaults to `"chore: [nx migration] "`.                                                                                                                                       |
-| **include**               | Restricts which packages to migrate, for target packages that support optional updates: `required` (the target package and the related packages it ships with), `optional` (the optional dependency updates those packages recommend), or `all`. Equivalent to the `--include` flag. Defaults to `all`.  |
-| **multiMajorMode**        | How to handle a migration that crosses more than one major version: `direct` (migrate straight to the target) or `gradual` (migrate to the smallest recommended step). Equivalent to the `--multi-major-mode` flag. The `NX_MULTI_MAJOR_MODE` environment variable takes precedence over this value.     |
-| **useRegistryResolution** | Whether `nx migrate` resolves package versions via the npm registry (faster) instead of a package-manager install. Set to `false` to always resolve versions through your package manager. The `NX_MIGRATE_USE_REGISTRY_RESOLUTION` environment variable takes precedence over this. Defaults to `true`. |
-| **agentic**               | Default for the agentic flow used by `nx migrate --run-migrations`: `false` (never use it), `true` (use it and resolve the installed agent), or an agent id (`"claude-code"`, `"codex"`, `"opencode"`) to always use that agent. Equivalent to the `--agentic` flag.                                     |
-| **validate**              | Whether the AI agent driving a migrate run reviews the changes of generator-only migrations. Equivalent to the `--validate` flag. Defaults to `true`.                                                                                                                                                    |
-| **finalValidation**       | Whether a migrate run an AI agent drives ends with a final check, where the agent makes sure the projects the run touched still lint, build, and pass their unit tests. Equivalent to the `--final-validation` flag. Defaults to `true`.                                                                 |
+| Property                  | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **createCommits**         | Whether to automatically create a git commit after each migration runs. Equivalent to the `--create-commits` flag. Defaults to `true` when the agentic flow runs the migrations in a Git repository, and `false` otherwise.                                                                                                                                                                                                                                                                                                |
+| **commitPrefix**          | Commit message prefix applied to each migration commit when commits are enabled. Equivalent to the `--commit-prefix` flag. Defaults to `"chore: [nx migration] "`.                                                                                                                                                                                                                                                                                                                                                         |
+| **include**               | Restricts which packages to migrate, for target packages that support optional updates: `required` (the target package and the related packages it ships with), `optional` (the optional dependency updates those packages recommend), or `all`. Equivalent to the `--include` flag. Defaults to `all`.                                                                                                                                                                                                                    |
+| **multiMajorMode**        | How to handle a migration that crosses more than one major version: `direct` (migrate straight to the target) or `gradual` (migrate to the smallest recommended step). Equivalent to the `--multi-major-mode` flag. The `NX_MULTI_MAJOR_MODE` environment variable takes precedence over this value.                                                                                                                                                                                                                       |
+| **useRegistryResolution** | Whether `nx migrate` resolves package versions via the npm registry (faster) instead of a package-manager install. Set to `false` to always resolve versions through your package manager. The `NX_MIGRATE_USE_REGISTRY_RESOLUTION` environment variable takes precedence over this. Defaults to `true`.                                                                                                                                                                                                                   |
+| **agentic**               | Default for the agentic flow used by `nx migrate --run-migrations`: `false` (never use it), `true` (use it and resolve the installed agent), or an agent id (`"claude-code"`, `"codex"`, `"opencode"`, `"copilot"`, `"antigravity"`) to use that agent. If Nx can't find or use the requested agent, it warns and selects from the other usable agents. If no usable agent is available, the command exits with an error. A non-interactive run skips the agentic flow with a warning. Equivalent to the `--agentic` flag. |
+| **validate**              | Whether the AI agent driving a migrate run reviews the changes of generator-only migrations. Equivalent to the `--validate` flag. Defaults to `true`.                                                                                                                                                                                                                                                                                                                                                                      |
+| **finalValidation**       | Whether a migrate run an AI agent drives ends with a final check, where the agent makes sure the projects the run touched still lint, build, and pass their unit tests. Equivalent to the `--final-validation` flag. Defaults to `true`.                                                                                                                                                                                                                                                                                   |
 
 ## Generators
 
@@ -1155,7 +1182,7 @@ The `tui` property in `nx.json` configures the [Terminal UI](/docs/kb/terminal-u
 
 ## Conformance
 
-The `conformance` property in `nx.json` configures the usage of [Nx Conformance](/docs/enterprise/conformance).
+The `conformance` property in `nx.json` configures the usage of [Nx Conformance](/docs/features/conformance).
 
 ```jsonc
 // nx.json

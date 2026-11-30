@@ -17,7 +17,12 @@ if (config.port != null || process.env.CYPRESS_PORT != null) {
 }
 const component = config.component;
 const devServer = component?.devServer;
-if (devServer?.bundler !== 'webpack' || !devServer.webpackConfig) {
+// Cypress builds the Angular preset's webpack config from the project, and
+// merges a webpackConfig over it.
+if (
+  devServer?.bundler !== 'webpack' ||
+  (!devServer.webpackConfig && devServer.framework !== 'angular')
+) {
   throw new Error('Expected a Webpack component testing configuration');
 }
 module.exports = {
@@ -29,7 +34,7 @@ module.exports = {
       webpackConfig: async () => {
         const webpackConfig = typeof devServer.webpackConfig === 'function'
           ? await devServer.webpackConfig()
-          : devServer.webpackConfig;
+          : devServer.webpackConfig ?? {};
         return {
           ...webpackConfig,
           devServer: { ...webpackConfig.devServer, port: ${port} },

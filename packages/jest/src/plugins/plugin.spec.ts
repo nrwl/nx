@@ -64,8 +64,8 @@ describe.each([true, false])('@nx/jest/plugin', (disableJestRuntime) => {
 
   afterEach(() => {
     jest.resetModules();
-    tempFs.cleanup();
     process.chdir(cwd);
+    tempFs.cleanup();
   });
 
   it('should create nodes based on jest.config.ts', async () => {
@@ -301,6 +301,9 @@ describe.each([true, false])('@nx/jest/plugin', (disableJestRuntime) => {
                       "technologies": [
                         "jest",
                       ],
+                      "testFileDirectives": {
+                        "file": "proj/src/unit.spec.ts",
+                      },
                     },
                     "options": {
                       "cwd": "proj",
@@ -1141,6 +1144,9 @@ describe.each([true, false])('@nx/jest/plugin', (disableJestRuntime) => {
                         "technologies": [
                           "jest",
                         ],
+                        "testFileDirectives": {
+                          "file": "proj/src/unit.spec.ts",
+                        },
                       },
                       "options": {
                         "cwd": "proj",
@@ -1295,6 +1301,9 @@ describe.each([true, false])('@nx/jest/plugin', (disableJestRuntime) => {
                         "technologies": [
                           "jest",
                         ],
+                        "testFileDirectives": {
+                          "file": "proj/src/unit.spec.ts",
+                        },
                       },
                       "options": {
                         "cwd": "proj",
@@ -1449,6 +1458,9 @@ describe.each([true, false])('@nx/jest/plugin', (disableJestRuntime) => {
                         "technologies": [
                           "jest",
                         ],
+                        "testFileDirectives": {
+                          "file": "proj/src/unit.spec.ts",
+                        },
                       },
                       "options": {
                         "cwd": "proj",
@@ -1501,8 +1513,8 @@ describe('@nx/jest/plugin config file inputs', () => {
 
   afterEach(() => {
     jest.resetModules();
-    tempFs.cleanup();
     process.chdir(cwd);
+    tempFs.cleanup();
   });
 
   function mockConfig(config: any) {
@@ -1614,6 +1626,31 @@ describe('@nx/jest/plugin config file inputs', () => {
     const inputs = getTestInputs(results);
     expect(inputs).toContainEqual('{workspaceRoot}/scripts/global-setup.js');
     expect(inputs).toContainEqual('{workspaceRoot}/scripts/global-teardown.js');
+  });
+
+  it('should escape glob characters in resolved file input paths', async () => {
+    await tempFs.createFiles({
+      'proj/(group)/[id]/setup.js': '',
+      'scripts/(group)/[id]/setup.js': '',
+    });
+    mockConfig({
+      setupFiles: [
+        './(group)/[id]/setup.js',
+        '../scripts/(group)/[id]/setup.js',
+      ],
+    });
+    const results = await createNodesFunction(
+      ['proj/jest.config.js'],
+      { targetName: 'test', disableJestRuntime: true },
+      context
+    );
+    const inputs = getTestInputs(results);
+    expect(inputs).toContainEqual(
+      '{projectRoot}/\\(group\\)/\\[id\\]/setup.js'
+    );
+    expect(inputs).toContainEqual(
+      '{workspaceRoot}/scripts/\\(group\\)/\\[id\\]/setup.js'
+    );
   });
 
   it('should resolve moduleNameMapper file values and skip backreferences', async () => {

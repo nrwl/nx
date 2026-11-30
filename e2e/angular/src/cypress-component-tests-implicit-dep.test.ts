@@ -1,4 +1,8 @@
-import { runCLI, shouldRunCypressTests } from '@nx/e2e-utils';
+import {
+  configureCypressComponentTesting,
+  runCLI,
+  shouldRunCypressTests,
+} from '@nx/e2e-utils';
 import {
   setupCypressComponentTests,
   cleanupCypressComponentTests,
@@ -8,8 +12,7 @@ import {
   CypressComponentTestsSetup,
 } from './cypress-component-tests-setup';
 
-// TODO(leosvelperez): Re-enable once a Cypress release fixes https://github.com/cypress-io/cypress/issues/34259
-xdescribe('Angular Cypress Component Tests - Implicit Dep', () => {
+describe('Angular Cypress Component Tests - Implicit Dep', () => {
   let setup: CypressComponentTestsSetup;
 
   beforeAll(async () => {
@@ -37,9 +40,12 @@ xdescribe('Angular Cypress Component Tests - Implicit Dep', () => {
     updateBuilableLibTestsToAssertAppStyles(appName, buildableLibName);
 
     if (await shouldRunCypressTests()) {
-      expect(runCLI(`component-test ${buildableLibName}`)).toContain(
-        'All specs passed!'
+      const componentTestArgs = await configureCypressComponentTesting(
+        `${buildableLibName}/cypress.config.ts`
       );
+      expect(
+        runCLI(`component-test ${buildableLibName} ${componentTestArgs}`)
+      ).toContain('All specs passed!');
     }
   });
 });

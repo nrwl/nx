@@ -13,7 +13,6 @@ on:
 
 env:
   NX_E2E_PORT_POOL: '10000-32767'
-  CYPRESS_CACHE_FOLDER: ${{ github.workspace }}/.cypress
   # npm 10 crashes resolving Vitest 4's optional peer graph after Vitest 5's release.
   NPM_VERSION: '11.12.0'
   # See the root Cargo.toml: the release profile is incremental for local dev.
@@ -29,7 +28,10 @@ jobs:
   preinstall:
     if: ${{ github.repository_owner == 'nrwl' }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: >-
+      ${{ github.repository == 'nrwl/nx' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (matrix.cache_writer == 'gradle' || matrix.cache_writer == 'maven') && 26 || 20 }}
     env:
       NODE_VERSION: ${{ matrix.node_version }}
     strategy:
@@ -49,6 +51,19 @@ jobs:
             node_version: 22
           # - os: windows-latest TODO(Jack): Windows fails to build gradle wrapper which always runs when we build nx. Re-enable when we fix this.
           #   node_version: 22
+        include:
+          - os: ubuntu-latest
+            node_version: 22
+            cache_writer: gradle
+          - os: macos-latest
+            node_version: 24
+            cache_writer: gradle
+          - os: ubuntu-latest
+            node_version: 24
+            cache_writer: maven
+          - os: macos-latest
+            node_version: 26
+            cache_writer: maven
 
     name: Cache install (${{ matrix.os }}, node v${{ matrix.node_version }})
     steps:
@@ -87,14 +102,40 @@ jobs:
         id: brew-install-python-setuptools
         run: brew install python-setuptools
 
+      - name: Prepare Maven caches on the writer
+        id: maven-cache
+        if: github.repository == 'nrwl/nx' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && matrix.cache_writer == 'maven'
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: ./.github/actions/nightly-maven-cache
+        with:
+          mode: prepare-writer
+
       - name: Install pnpm packages
         run: pnpm install --frozen-lockfile
 
-      - name: Install Playwright
-        run: pnpm playwright install --with-deps
+      - name: Seed Maven repository cache
+        if: steps.maven-cache.outputs.repository-seed-key != ''
+        timeout-minutes: 4
+        continue-on-error: true
+        uses: ./.github/actions/nightly-maven-cache
+        with:
+          mode: save-repository
+          repository-key: ${{ steps.maven-cache.outputs.repository-seed-key }}
 
       - name: Restore .NET packages
         run: dotnet restore nx.sln
+
+      - name: Seed root Gradle caches
+        if: >-
+          ${{ github.repository == 'nrwl/nx' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          matrix.cache_writer == 'gradle' }}
+        continue-on-error: true
+        timeout-minutes: 6
+        uses: ./.github/actions/nightly-gradle-cache
+        with:
+          mode: seed
 
       - name: Homebrew cache directory path
         if: ${{ matrix.os == 'macos-latest' }}
@@ -110,18 +151,6 @@ jobs:
           key: brew-${{ matrix.node_version }}
           restore-keys: |
             brew-
-
-      - name: Cache Cypress
-        id: cache-cypress
-        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          lookup-only: true
-          path: '${{ github.workspace }}/.cypress'
-          key: ${{ runner.os }}-cypress
-
-      - name: Install Cypress
-        if: steps.cache-cypress.outputs.cache-hit != 'true'
-        run: npx cypress install
 
   prepare-matrix:
     name: Prepare matrix combinations
@@ -179,11 +208,16 @@ jobs:
           corepack enable
           corepack prepare --activate
 
+      - name: Restore Maven caches
+        if: matrix.os == 'ubuntu-latest' || matrix.os == 'macos-latest'
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: ./.github/actions/nightly-maven-cache
+        with:
+          mode: restore
+
       - name: Install pnpm packages
         run: pnpm install --frozen-lockfile
-
-      - name: Install Playwright
-        run: pnpm playwright install --with-deps
 
       - name: Restore .NET packages
         run: dotnet restore nx.sln
@@ -217,17 +251,6 @@ jobs:
           key: brew-${{ matrix.node_version }}
           restore-keys: |
             brew-
-
-      - name: Cache Cypress
-        id: cache-cypress
-        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: '${{ github.workspace }}/.cypress'
-          key: ${{ runner.os }}-cypress
-
-      - name: Install Cypress
-        if: steps.cache-cypress.outputs.cache-hit != 'true'
-        run: npx cypress install
 
       - name: Configure Detox Environment, Install applesimutils
         if: ${{ matrix.os == 'macos-latest' }}
@@ -331,6 +354,18 @@ jobs:
         run: |
           git config --global user.email test@users.noreply.github.com
           git config --global user.name 'Test Test'
+
+      - name: Restore root Gradle caches
+        if: >-
+          ${{ github.repository == 'nrwl/nx' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (matrix.os == 'ubuntu-latest' ||
+          (matrix.os == 'macos-latest' && steps.reset-simulators.outcome == 'success')) }}
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/nightly-gradle-cache
+        with:
+          mode: restore
 
       - name: Set starting timestamp
         if: ${{ (matrix.os != 'macos-latest') || (matrix.os == 'macos-latest' && steps.reset-simulators.outcome == 'success') }}

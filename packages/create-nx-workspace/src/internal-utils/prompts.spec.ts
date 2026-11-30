@@ -322,7 +322,7 @@ describe('determineAiAgents', () => {
   it('should not configure copilot-cli, which detection reports but the generator cannot set up', async () => {
     // Detection is broader than `supportedAgents`. Passing this through would
     // run setupAiAgentsGenerator with an agent no `hasAgent` branch matches:
-    // no rules file, but still the unconditional .claude/* .gitignore entries.
+    // no agent setup, but still the unconditional .claude/* .gitignore entries.
     // Copilot CLI configuration is tracked separately (NXC-4622).
     mockDetect.mockReturnValue('copilot-cli');
 
@@ -333,5 +333,11 @@ describe('determineAiAgents', () => {
     mockDetect.mockReturnValue(null);
 
     expect(await determineAiAgents({} as any)).toEqual([]);
+  });
+
+  it('should ignore a detected agent when none is requested', async () => {
+    mockDetect.mockReturnValue('claude');
+
+    expect(await determineAiAgents({ aiAgents: ['none'] } as any)).toEqual([]);
   });
 });

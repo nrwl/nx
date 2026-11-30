@@ -1019,6 +1019,23 @@ export class TaskOrchestrator {
       );
     }
 
+    // A member skipped outside a wave's run (a dependency failed) gets no result
+    // from it; agents expect one per task, as runTaskDirectly returns.
+    const returned = new Set(results.map((result) => result.task.id));
+    for (const taskId of taskIds) {
+      if (
+        !returned.has(taskId) &&
+        this.completedTasks.get(taskId) === 'skipped'
+      ) {
+        results.push({
+          task: batch.taskGraph.tasks[taskId],
+          code: 1,
+          status: 'skipped',
+          terminalOutput: '',
+        });
+      }
+    }
+
     // Once, after every wave: an earlier status would end the batch in the TUI.
     const hasFailures = taskIds.some((taskId) => {
       const status = this.completedTasks.get(taskId);
@@ -1773,6 +1790,8 @@ export class TaskOrchestrator {
           streamOutput: streamOutput && !shouldPrefix,
         };
 
+        // The TUI discards stderr, so run-commands warnings go to the task output
+        const warnings: string[] = [];
         // As in a forked run, run-commands builds its env on the task env
         const runningTask = await runCommands(
           runCommandsOptions,
@@ -1780,7 +1799,8 @@ export class TaskOrchestrator {
             root: workspaceRoot, // only root is needed in runCommands
           } as any,
           task,
-          env
+          env,
+          this.tuiEnabled ? (message) => warnings.push(message) : undefined
         );
 
         this.runningRunCommandsTasks.set(task.id, runningTask);
@@ -1809,6 +1829,13 @@ export class TaskOrchestrator {
             runningTask.onOutput((output) => {
               this.options.lifeCycle.appendTaskOutput(task.id, output, false);
             });
+          }
+          for (const warning of warnings) {
+            this.options.lifeCycle.appendTaskOutput(
+              task.id,
+              `${pc.yellow(warning)}\r\n`,
+              false
+            );
           }
         }
 
@@ -2282,7 +2309,7 @@ export class TaskOrchestrator {
         continue;
       }
       // A producer in this task graph is held by dispatch and settled by its
-      // probe or row poll; one outside it (an agent's flat graph) has only its row
+      // probe or row poll; one outside it (on an agent, another call's) has only its row
       if (this.taskGraph.tasks[producerId]) {
         await this.readinessOf(producerId).promise;
       } else {
@@ -2431,7 +2458,7 @@ export class TaskOrchestrator {
     state.reject(e);
   }
 
-  // On an agent the waiter runs in another process with its own flat graph
+  // On an agent the waiter may run in another process, outside this task graph
   private hasReadyWaiter(producerId: string): boolean {
     return Object.values(this.fullTaskGraph.tasks).some((task) =>
       getReadyProducerIds(task, this.fullTaskGraph).includes(producerId)

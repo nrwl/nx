@@ -15,6 +15,7 @@ import {
   quoteShellArg,
 } from '@nx/devkit/internal';
 import {
+  escapeGlob,
   CreateNodesContext,
   createNodesFromFiles,
   CreateNodes,
@@ -47,6 +48,12 @@ import {
   type RawTsconfigJsonCache,
 } from '@nx/js/internal';
 import { getInstalledJestMajorVersion } from '../utils/versions';
+import { createRequire } from 'node:module';
+
+// Node passes a stand-in require, without a cache, require.extensions or
+// Module._load, when an ESM loader hook supplies this module's source, as
+// Yarn PnP does.
+if (!require.cache) require = createRequire(__filename);
 
 const REPORTER_BUILTINS = new Set(['default', 'github-actions', 'summary']);
 
@@ -831,9 +838,9 @@ function classifyResolvedPath(
     relative(absoluteProjectRoot, absolutePath)
   );
   if (relToProject.startsWith('..')) {
-    return joinPathFragments('{workspaceRoot}', relToWorkspace);
+    return `{workspaceRoot}/${escapeGlob(relToWorkspace)}`;
   }
-  return joinPathFragments('{projectRoot}', relToProject);
+  return `{projectRoot}/${escapeGlob(relToProject)}`;
 }
 
 function extractPackageName(value: string): string {
