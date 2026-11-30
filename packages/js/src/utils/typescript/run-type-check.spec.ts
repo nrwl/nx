@@ -247,7 +247,7 @@ describe.each(typescriptInstalls)(
       await fs.createFiles({
         'proj/source.ts': `export const value: number = 'one';`,
       });
-      const statuses: [number, string, number | undefined][] = [];
+      const statuses: [number, unknown, string, number | undefined][] = [];
       let stdout = '';
       const write = vi
         .spyOn(process.stdout, 'write')
@@ -268,6 +268,7 @@ describe.each(typescriptInstalls)(
           (diagnostic, formattedDiagnostic, errorCount) => {
             statuses.push([
               diagnostic.code,
+              diagnostic.messageText,
               stripVTControlCharacters(formattedDiagnostic),
               errorCount,
             ]);
@@ -295,14 +296,30 @@ describe.each(typescriptInstalls)(
       }
 
       expect(statuses).toEqual([
-        [6031, 'info: Starting compilation in watch mode...\n', undefined],
-        [6193, 'info: Found 1 error. Watching for file changes.\n', 1],
+        [
+          6031,
+          'Starting compilation in watch mode...',
+          'info: Starting compilation in watch mode...\n',
+          undefined,
+        ],
+        [
+          6193,
+          'Found 1 error. Watching for file changes.',
+          'info: Found 1 error. Watching for file changes.\n',
+          1,
+        ],
         [
           6032,
+          'File change detected. Starting incremental compilation...',
           'info: File change detected. Starting incremental compilation...\n',
           undefined,
         ],
-        [6194, 'info: Found 0 errors. Watching for file changes.\n', 0],
+        [
+          6194,
+          'Found 0 errors. Watching for file changes.',
+          'info: Found 0 errors. Watching for file changes.\n',
+          0,
+        ],
       ]);
       expect(
         stdout

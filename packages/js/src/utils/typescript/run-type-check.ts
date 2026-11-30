@@ -186,10 +186,15 @@ function runApiTypeCheckWatch(
       pos: 0,
       end: 0,
     };
-    // The callback gets TypeScript 7.1's diagnostic shape under TypeScript 6's
-    // public type.
     callback(
-      diagnostic as unknown as Diagnostic,
+      {
+        category: diagnostic.category,
+        code,
+        file: undefined,
+        start: undefined,
+        length: undefined,
+        messageText: text,
+      } as Diagnostic,
       getFormattedApiDiagnostic(backend, workspaceRoot, diagnostic),
       errorCount
     );
