@@ -33,6 +33,7 @@ import { isPermissionDenied } from '../../../utils/permission-errors';
 import { SOCKET_REFUSED_EXIT_CODE } from '../../../utils/socket-refused-exit-code';
 import { isSandbox } from '../../../utils/is-sandbox';
 import { ANALYTICS_INPUTS_ENV } from '../../../analytics/analytics-inputs';
+import { REPO_KEY_ENV } from '../../../utils/workspace-id';
 import '../../../utils/perf-logging';
 
 type Environment = Pick<
@@ -81,6 +82,7 @@ const traceEnv = process.env.FSTRACE_OUT
         'LD_PRELOAD',
         'DYLD_INSERT_LIBRARIES',
         ANALYTICS_INPUTS_ENV,
+        REPO_KEY_ENV,
       ]
         .filter((key) => process.env[key] !== undefined)
         .map((key) => [key, process.env[key]])
