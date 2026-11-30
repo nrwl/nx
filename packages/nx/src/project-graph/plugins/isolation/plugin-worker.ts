@@ -95,7 +95,7 @@ function recordPluginEnvReads() {
 }
 
 // The host attributes the reads between a call's markers to that call. Opened
-// write-only, so the tracer logs the marker writes as writes, not reads.
+// write-only, so the tracer never records the marker writes as reads.
 function markTrace(kind: 'begin' | 'end', traceId: string | undefined) {
   if (traceId && process.env.FSTRACE_OUT) {
     appendFileSync(process.env.FSTRACE_OUT, `!${kind} ${traceId}\n`);
