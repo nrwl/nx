@@ -1,6 +1,13 @@
 import { exec } from 'child_process';
 import { createHash } from 'crypto';
 
+/**
+ * Set by the host for a traced plugin worker, so the worker starts no process
+ * to read it. A started process marks the worker's calls as reading the whole
+ * environment.
+ */
+export const MACHINE_ID_ENV = 'NX_MACHINE_ID';
+
 let _cachedMachineId: string | null = null;
 
 /**
@@ -86,6 +93,9 @@ function machineId(): Promise<string> {
  * @returns The machine ID or empty string if unable to retrieve
  */
 export async function getCurrentMachineId(): Promise<string> {
+  if (_cachedMachineId === null && process.env[MACHINE_ID_ENV] !== undefined) {
+    _cachedMachineId = process.env[MACHINE_ID_ENV];
+  }
   if (_cachedMachineId === null) {
     try {
       _cachedMachineId = await machineId();
