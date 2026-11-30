@@ -512,15 +512,15 @@ impl WatchPipeline {
                         let handler_started_at = Instant::now();
 
                         // Collect until delivery goes quiet. An idle channel
-                        // returns once a short grace from the START of the
-                        // flush has passed; each accepted event restarts the
-                        // longer FORCE_FLUSH_QUIET window so a trickle isn't
-                        // cut mid-stream. An event the filter drops restarts
-                        // nothing: the daemon's own log under `.nx/`, or any
-                        // write under `node_modules`, would otherwise hold
-                        // every flush to FORCE_FLUSH_MAX. Bounded by
-                        // FORCE_FLUSH_MAX. A Delivered flush takes only what
-                        // is already in the channel.
+                        // returns once a short grace has passed since the
+                        // latest Settled request joined; each accepted event
+                        // restarts the longer FORCE_FLUSH_QUIET window so a
+                        // trickle isn't cut mid-stream. An event the filter
+                        // drops restarts nothing: the daemon's own log under
+                        // `.nx/`, or any write under `node_modules`, would
+                        // otherwise hold every flush to FORCE_FLUSH_MAX.
+                        // Bounded by FORCE_FLUSH_MAX. A Delivered flush takes
+                        // only what is already in the channel.
                         let deadline = handler_started_at + FORCE_FLUSH_MAX;
                         let mut quiet_until = handler_started_at
                             + if self.has_pending() {
@@ -560,6 +560,12 @@ impl WatchPipeline {
                                 },
                                 recv(flush_rx) -> res => match res {
                                     Ok(late) => {
+                                        // Its write may still be in flight,
+                                        // so it is owed a grace of its own.
+                                        if late.mode == FlushMode::Settled {
+                                            quiet_until = quiet_until
+                                                .max(Instant::now() + FORCE_FLUSH_GRACE);
+                                        }
                                         mode = mode.max(late.mode);
                                         replies.push(late.reply);
                                     }
@@ -1685,6 +1691,35 @@ mod tests {
         assert!(
             elapsed < FORCE_FLUSH_MAX - Duration::from_millis(50),
             "flush took {elapsed:?} — filtered events extended the quiet window"
+        );
+    }
+
+    #[test]
+    fn a_late_settled_flush_gets_its_own_grace() {
+        // Regression: the grace ran from the start of the flush, so a request
+        // that joined near its end was answered before its own write could
+        // have arrived.
+        let dir = tempdir().expect("tempdir");
+        let (pipeline, _notify_tx) =
+            WatchPipeline::with_test_channel(dir.path().to_str().expect("utf-8 path"));
+        let (flush_tx, flush_rx) = unbounded::<FlushRequest>();
+        std::thread::spawn(move || pipeline.run(flush_rx, Box::new(|_| {})));
+        let session = Arc::new(WatchSession { flush_tx });
+
+        let first = {
+            let session = session.clone();
+            std::thread::spawn(move || session.flush(FlushMode::Settled))
+        };
+        std::thread::sleep(FORCE_FLUSH_GRACE * 3 / 5);
+
+        let asked_at = Instant::now();
+        session.flush(FlushMode::Settled);
+        let waited = asked_at.elapsed();
+        first.join().unwrap();
+
+        assert!(
+            waited >= FORCE_FLUSH_GRACE,
+            "late flush answered after {waited:?}, under the {FORCE_FLUSH_GRACE:?} grace"
         );
     }
 
