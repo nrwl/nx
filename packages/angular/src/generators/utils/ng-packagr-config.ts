@@ -30,8 +30,6 @@ export function readTargetDefaults(
   );
 }
 
-// The options of a run of a target. Target defaults apply to it, and a default
-// configuration overrides the target options.
 export function readRunOptions(
   target: TargetConfiguration,
   inheritedDefaults: Partial<TargetConfiguration> | null,

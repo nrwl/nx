@@ -115,12 +115,20 @@ async function convertProjectTargets(
   }
 
   const buildTarget = project.targets[buildTargetName];
+  const nxJsonTargetDefaults = readNxJson(tree)?.targetDefaults;
   // Target defaults keyed by the old executor stop applying after the
   // conversion, so read the service worker options the old target ran with.
   const targetDefaults = readApplicableTargetDefaults(
     buildTargetName,
     buildTarget.executor,
-    readNxJson(tree)?.targetDefaults,
+    nxJsonTargetDefaults,
+    projectName,
+    { name: projectName, type: 'app', data: project }
+  );
+  const newTargetDefaults = readApplicableTargetDefaults(
+    buildTargetName,
+    newExecutor,
+    nxJsonTargetDefaults,
     projectName,
     { name: projectName, type: 'app', data: project }
   );
@@ -143,6 +151,18 @@ async function convertProjectTargets(
       (configurationName === undefined
         ? effectiveBuildTarget.options
         : effectiveBuildTarget.configurations?.[configurationName]) ?? options;
+    // Defaults alone never enable it. A configuration only they declare can
+    // disappear with the old executor, and its fallback would then build one.
+    const declaresServiceWorker =
+      options['serviceWorker'] !== undefined ||
+      options['ngswConfigPath'] !== undefined;
+    const keepsInheritedFalse =
+      options['serviceWorker'] === undefined &&
+      (configurationName === undefined
+        ? newTargetDefaults?.options
+        : newTargetDefaults?.configurations?.[configurationName])?.[
+        'serviceWorker'
+      ] === false;
     if (options['index'] === '') {
       options['index'] = false;
     }
@@ -152,7 +172,7 @@ async function convertProjectTargets(
     if (serverTargetName && typeof options['browser'] === 'string') {
       options['server'] = dirname(options['browser']) + '/main.server.ts';
     }
-    if (serviceWorker === true) {
+    if (serviceWorker === true && declaresServiceWorker) {
       // The application builder only accepts a path. The webpack browser
       // builder defaults it in code, and browser-esbuild builds no service
       // worker without one.
@@ -165,14 +185,14 @@ async function convertProjectTargets(
     } else if (
       serviceWorker === undefined &&
       baseServiceWorker === true &&
-      typeof ngswConfigPath === 'string'
+      typeof options['ngswConfigPath'] === 'string'
     ) {
       // A configuration that only changes the config path of the service
       // worker enabled in the base options.
       options['serviceWorker'] = ngswConfigPath;
-    } else if (serviceWorker === false) {
-      // An inherited `false` can stop applying with the old executor, which
-      // would leave the converted base path in effect.
+    } else if (serviceWorker === false && !keepsInheritedFalse) {
+      // Without the inherited `false`, the converted base path would take
+      // effect, so copy it unless the defaults that apply after the swap give it.
       options['serviceWorker'] = false;
     }
 

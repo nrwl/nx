@@ -143,9 +143,12 @@ describe('convert-to-application-executor generator', () => {
     }
   );
 
-  it.each(['@angular-devkit/build-angular:browser', 'build'])(
+  it.each([
+    ['@angular-devkit/build-angular:browser', false],
+    ['build', undefined],
+  ])(
     'should convert the service worker enabled by the "%s" target defaults',
-    async (targetDefaultsKey) => {
+    async (targetDefaultsKey, expectedDevelopmentServiceWorker) => {
       updateJson(tree, 'nx.json', (json) => {
         json.targetDefaults = {
           [targetDefaultsKey]: {
@@ -181,10 +184,42 @@ describe('convert-to-application-executor generator', () => {
       expect(build.configurations.production.serviceWorker).toBe(
         'app1/ngsw-config.prod.json'
       );
-      expect(build.configurations.development.serviceWorker).toBe(false);
+      expect(build.configurations.development.serviceWorker).toBe(
+        expectedDevelopmentServiceWorker
+      );
       expect(build.configurations.staging.serviceWorker).toBe(false);
     }
   );
+
+  it('should not enable a service worker that only the target defaults enable', async () => {
+    updateJson(tree, 'nx.json', (json) => {
+      json.targetDefaults = {
+        '@angular-devkit/build-angular:browser': {
+          options: {
+            serviceWorker: true,
+            ngswConfigPath: 'app1/ngsw-config.json',
+          },
+          configurations: { offline: { serviceWorker: false } },
+        },
+      };
+      return json;
+    });
+    addProjectConfiguration(tree, 'app1', {
+      root: 'app1',
+      projectType: 'application',
+      targets: {
+        build: {
+          executor: '@angular-devkit/build-angular:browser',
+          options: { optimization: true },
+        },
+      },
+    });
+
+    await convertToApplicationExecutor(tree, {});
+
+    const { build } = readProjectConfiguration(tree, 'app1').targets;
+    expect(build.options.serviceWorker).toBeUndefined();
+  });
 
   it('should keep the service worker disabled for browser-esbuild targets without a config path', async () => {
     addProjectConfiguration(tree, 'app1', {
