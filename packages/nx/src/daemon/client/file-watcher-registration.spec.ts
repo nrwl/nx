@@ -84,12 +84,11 @@ describe('file watcher registration readiness', () => {
       { watchProjects: 'all', includeFiles: ['./'] },
       vi.fn()
     );
-    const rejected = expect(registration).rejects.toThrow(
-      'Invalid --includeFiles pattern'
-    );
     await vi.waitFor(() => expect(registrations).toHaveLength(1));
     rejectRegistration(0, 'Invalid --includeFiles pattern "./"');
-    await rejected;
+    await expect(registration).rejects.toThrow(
+      'Invalid --includeFiles pattern'
+    );
     expect((client as any).fileWatcherRegistrations.size).toBe(0);
     expect((client as any).fileWatcherCallbacks.size).toBe(0);
     expect((client as any).fileWatcherConfigs.size).toBe(0);
@@ -109,10 +108,9 @@ describe('file watcher registration readiness', () => {
       { watchProjects: ['second'] },
       vi.fn()
     );
-    const rejected = expect(second).rejects.toThrow('bad glob');
     await vi.waitFor(() => expect(registrations).toHaveLength(2));
     rejectRegistration(1, 'bad glob');
-    await rejected;
+    await expect(second).rejects.toThrow('bad glob');
 
     expect(firstCallback).not.toHaveBeenCalled();
     expect((client as any).fileWatcherCallbacks.size).toBe(1);
