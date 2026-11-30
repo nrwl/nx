@@ -16,7 +16,7 @@ use parking_lot::RwLock;
 use tracing::{debug, trace};
 
 use crate::native::hasher::hash_file_path;
-use crate::native::tasks::hashers::DiskListing;
+use crate::native::tasks::hashers::{DiskListing, MemberListing};
 use crate::native::walker::{
     DiskWalkIgnores, PathPredicate, disk_relative_path, read_directory, seed_walk,
 };
@@ -50,6 +50,11 @@ pub struct IgnoredIndex {
     listed: RwLock<BTreeSet<String>>,
     /// Every file under a listed directory, sorted, workspace-relative.
     members: RwLock<BTreeSet<String>>,
+    /// Bumped whenever a file joins or leaves `members`.
+    membership: AtomicU64,
+    /// `members` as one list with its glob matches, and the `membership` it
+    /// was taken at.
+    member_listing: parking_lot::Mutex<Option<(u64, Arc<MemberListing>)>>,
     /// Content by path, under a tracked directory, or anywhere when nothing
     /// watches.
     contents: DashMap<String, Content>,
@@ -179,6 +184,8 @@ impl IgnoredIndex {
             tracked: RwLock::new(BTreeSet::new()),
             listed: RwLock::new(BTreeSet::new()),
             members: RwLock::new(BTreeSet::new()),
+            membership: AtomicU64::new(0),
+            member_listing: parking_lot::Mutex::new(None),
             contents: DashMap::new(),
             watch,
             announced_whole_workspace: std::sync::atomic::AtomicBool::new(false),
@@ -363,6 +370,44 @@ impl IgnoredIndex {
         Some(members_under(&self.members.read(), dir))
     }
 
+    /// Whether a listing may answer for `dir`: something tracks it, and a
+    /// watch behind the index reports everything under it where it stands.
+    pub(crate) fn can_list(
+        &self,
+        workspace_root: &Path,
+        dir: &str,
+        in_place: Option<&DashMap<String, bool>>,
+    ) -> bool {
+        self.is_tracked(dir)
+            && self.watch.as_ref().is_none_or(|watch| {
+                // A listed ancestor can have skipped this explicit root,
+                // including a directory reached through a symlink.
+                !watch.may_miss_under(dir) && self.resolves_in_place(workspace_root, dir, in_place)
+            })
+    }
+
+    /// Walks `dir` into a listing unless a walk already holds it. False when
+    /// the walk could not settle.
+    pub(crate) fn ensure_listed(&self, workspace_root: &Path, dir: &str) -> bool {
+        self.is_listed(dir) || self.walk_into_listing(workspace_root, dir)
+    }
+
+    /// Every listed file as one sorted list with the glob matches found in
+    /// it. The same list is handed out until a file joins or leaves.
+    pub(crate) fn member_listing(&self) -> Arc<MemberListing> {
+        let members = self.members.read();
+        let membership = self.membership.load(Ordering::Acquire);
+        let mut kept = self.member_listing.lock();
+        if let Some((at, listing)) = kept.as_ref()
+            && *at == membership
+        {
+            return Arc::clone(listing);
+        }
+        let listing = Arc::new(MemberListing::new(members.iter().cloned().collect()));
+        *kept = Some((membership, Arc::clone(&listing)));
+        listing
+    }
+
     /// The files under `dir` that `accept` admits, workspace-relative and in
     /// no particular order. The one way anything asks what a directory holds.
     /// With
@@ -393,14 +438,7 @@ impl IgnoredIndex {
         skip: &[String],
         in_place: Option<&DashMap<String, bool>>,
     ) -> Option<Vec<String>> {
-        let can_list = cached
-            && self.is_tracked(dir)
-            && self.watch.as_ref().is_none_or(|watch| {
-                // A listed ancestor can have skipped this explicit root,
-                // including a directory reached through a symlink.
-                !watch.may_miss_under(dir) && self.resolves_in_place(workspace_root, dir, in_place)
-            });
-        if can_list {
+        if cached && self.can_list(workspace_root, dir, in_place) {
             // A listing that cannot settle, because the disk kept moving
             // under the walk, must not read as an empty directory: fall
             // through and read it the way an untracked one is read.
@@ -453,8 +491,11 @@ impl IgnoredIndex {
             self.forget(path);
             return;
         }
-        if listed && disk_relative_path(workspace_root, &full_path).is_some() {
-            self.members.write().insert(path.to_string());
+        if listed
+            && disk_relative_path(workspace_root, &full_path).is_some()
+            && self.members.write().insert(path.to_string())
+        {
+            self.membership.fetch_add(1, Ordering::AcqRel);
         }
     }
 
@@ -547,6 +588,9 @@ impl IgnoredIndex {
             members.remove(p);
             self.contents.remove(p);
         }
+        if !gone.is_empty() {
+            self.membership.fetch_add(1, Ordering::AcqRel);
+        }
         drop(members);
         self.contents.remove(path).is_some() || !gone.is_empty()
     }
@@ -557,13 +601,19 @@ impl IgnoredIndex {
     fn replace_under(&self, members: &mut BTreeSet<String>, dir: &str, seeded: Vec<String>) {
         let before = members_under(members, dir);
         let fresh: BTreeSet<String> = seeded.into_iter().collect();
+        let mut changed = false;
         for path in &before {
             if !fresh.contains(path) {
                 members.remove(path);
                 self.contents.remove(path);
+                changed = true;
             }
         }
+        let count = members.len();
         members.extend(fresh);
+        if changed || members.len() != count {
+            self.membership.fetch_add(1, Ordering::AcqRel);
+        }
     }
 
     /// The hash a trusted entry holds, with no look at the disk.

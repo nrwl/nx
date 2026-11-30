@@ -11,6 +11,7 @@ use rayon::prelude::*;
 use std::fs::Metadata;
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::native::utils::path::parent_dirs;
 use crate::native::walker::{DiskWalkIgnores, PathPredicate, walk_disk};
@@ -27,6 +28,64 @@ struct ListedFile {
 impl ListedFile {
     fn new(path: String, visible_from: usize) -> Self {
         Self { path, visible_from }
+    }
+}
+
+impl AsRef<str> for ListedFile {
+    fn as_ref(&self) -> &str {
+        &self.path
+    }
+}
+
+// A sibling such as "pkg-tests" sorts between "pkg" and "pkg/".
+fn below<T: AsRef<str>>(files: &[T], root: &str) -> Range<usize> {
+    if root.is_empty() {
+        return 0..files.len();
+    }
+    let prefix = format!("{root}/");
+    let start = files.partition_point(|f| f.as_ref() < prefix.as_str());
+    let end = start + files[start..].partition_point(|f| f.as_ref().starts_with(&prefix));
+    start..end
+}
+
+fn exact<T: AsRef<str>>(files: &[T], path: &str) -> Option<usize> {
+    files.binary_search_by(|f| f.as_ref().cmp(path)).ok()
+}
+
+/// The ids `glob`'s negations exclude, sorted.
+fn negative_ids<T: AsRef<str>>(files: &[T], glob: &str) -> Result<Vec<u32>> {
+    let mut ids = Vec::new();
+    for n in parse_group(&[glob])?.1 {
+        let root = n.root.as_str();
+        ids.extend(
+            exact(files, root)
+                .into_iter()
+                .chain(below(files, root))
+                .filter(|&i| n.excludes(files[i].as_ref()))
+                .map(|i| i as u32),
+        );
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids)
+}
+
+/// Drops every negative id from `positives`, which are sorted and unique.
+pub(super) fn subtract(positives: &mut Vec<u32>, negatives: &[Arc<Vec<u32>>]) {
+    let probes = negatives.iter().map(|g| g.len()).sum::<usize>();
+    // Tiny positives can probe broad negative sets directly. Otherwise
+    // subtract sorted IDs in one pass, preserving canonical path order.
+    if probes > positives.len().saturating_mul(32) {
+        positives.retain(|id| negatives.iter().all(|g| g.binary_search(id).is_err()));
+    } else if probes != 0 {
+        let mut excluded: Vec<_> = negatives.iter().flat_map(|g| g.iter().copied()).collect();
+        excluded.sort_unstable();
+        excluded.dedup();
+        let mut excluded = excluded.into_iter().peekable();
+        positives.retain(|id| {
+            while excluded.next_if(|n| n < id).is_some() {}
+            excluded.next_if_eq(id).is_none()
+        });
     }
 }
 
@@ -201,23 +260,12 @@ impl DiskListing {
         })
     }
 
-    // A sibling such as "pkg-tests" sorts between "pkg" and "pkg/".
     fn below(&self, root: &str) -> Range<usize> {
-        if root.is_empty() {
-            return 0..self.files.len();
-        }
-        let prefix = format!("{root}/");
-        let start = self
-            .files
-            .partition_point(|f| f.path.as_str() < prefix.as_str());
-        let end = start + self.files[start..].partition_point(|f| f.path.starts_with(&prefix));
-        start..end
+        below(&self.files, root)
     }
 
     fn exact(&self, path: &str) -> Option<usize> {
-        self.files
-            .binary_search_by(|file| file.path.as_str().cmp(path))
-            .ok()
+        exact(&self.files, path)
     }
 
     // Exact tracked files still use the workspace snapshot up front. Directory
@@ -261,23 +309,6 @@ impl DiskListing {
         Ok(matches)
     }
 
-    fn negative_ids(&self, glob: &str) -> Result<Vec<u32>> {
-        let mut ids = Vec::new();
-        for n in parse_group(&[glob])?.1 {
-            let root = n.root.as_str();
-            ids.extend(
-                self.exact(root)
-                    .into_iter()
-                    .chain(self.below(root))
-                    .filter(|&i| n.excludes(&self.files[i].path))
-                    .map(|i| i as u32),
-            );
-        }
-        ids.sort_unstable();
-        ids.dedup();
-        Ok(ids)
-    }
-
     /// The ids of the files a group matches, in path order. Each glob's
     /// matches are found once and kept with the listing.
     pub(super) fn match_ids(
@@ -293,7 +324,7 @@ impl DiskListing {
             if glob.starts_with('!') {
                 let group = self
                     .negatives
-                    .get_or_try_init(glob.to_string(), || self.negative_ids(glob))?;
+                    .get_or_try_init(glob.to_string(), || negative_ids(&self.files, glob))?;
                 if !group.is_empty() {
                     negatives.push(group);
                 }
@@ -318,21 +349,7 @@ impl DiskListing {
         }
         positives.sort_unstable();
         positives.dedup();
-        let probes = negatives.iter().map(|g| g.len()).sum::<usize>();
-        // Tiny positives can probe broad negative sets directly. Otherwise
-        // subtract sorted IDs in one pass, preserving canonical path order.
-        if probes > positives.len().saturating_mul(32) {
-            positives.retain(|id| negatives.iter().all(|g| g.binary_search(id).is_err()));
-        } else if probes != 0 {
-            let mut excluded: Vec<_> = negatives.iter().flat_map(|g| g.iter().copied()).collect();
-            excluded.sort_unstable();
-            excluded.dedup();
-            let mut excluded = excluded.into_iter().peekable();
-            positives.retain(|id| {
-                while excluded.next_if(|n| n < id).is_some() {}
-                excluded.next_if_eq(id).is_none()
-            });
-        }
+        subtract(&mut positives, &negatives);
         Ok(positives)
     }
 
@@ -349,6 +366,66 @@ impl DiskListing {
                 .map(|id| self.path(id).to_owned())
                 .collect(),
         })
+    }
+}
+
+/// The files the ignored index holds under its listed directories, as one
+/// sorted list kept across hash calls until a file joins or leaves it, with
+/// each glob's matches below the directories it names. See
+/// `IgnoredIndex::member_listing`.
+pub(crate) struct MemberListing {
+    files: Vec<String>,
+    positives: OnceCache<Vec<EntryMatches>>,
+    negatives: OnceCache<Vec<u32>>,
+}
+
+/// One positive entry of a glob: the directory it reads from, and the listed
+/// files below that it names.
+pub(super) struct EntryMatches {
+    pub(super) root: String,
+    pub(super) pattern: bool,
+    pub(super) ids: Vec<u32>,
+}
+
+impl MemberListing {
+    /// `files` sorted, as the index keeps them.
+    pub(crate) fn new(files: Vec<String>) -> Self {
+        Self {
+            files,
+            positives: OnceCache::new(),
+            negatives: OnceCache::new(),
+        }
+    }
+
+    pub(super) fn path(&self, id: u32) -> &str {
+        &self.files[id as usize]
+    }
+
+    pub(super) fn positives(&self, glob: &str) -> Result<Arc<Vec<EntryMatches>>> {
+        self.positives.get_or_try_init(glob.to_string(), || {
+            Ok(parse_group(&[glob])?
+                .0
+                .into_iter()
+                .map(|entry| EntryMatches {
+                    pattern: entry.below.is_pattern(),
+                    ids: below(&self.files, &entry.root)
+                        .filter(|&i| entry.matches(&self.files[i]))
+                        .map(|i| i as u32)
+                        .collect(),
+                    root: entry.root,
+                })
+                .collect())
+        })
+    }
+
+    pub(super) fn negatives(&self, glob: &str) -> Result<Arc<Vec<u32>>> {
+        self.negatives
+            .get_or_try_init(glob.to_string(), || negative_ids(&self.files, glob))
+    }
+
+    #[cfg(test)]
+    pub(super) fn cached_globs(&self) -> usize {
+        self.positives.len() + self.negatives.len()
     }
 }
 

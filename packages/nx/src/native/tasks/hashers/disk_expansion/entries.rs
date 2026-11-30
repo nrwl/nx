@@ -110,6 +110,11 @@ impl Positive {
         Ok(Self { root, below })
     }
 
+    /// The root `parse` splits `glob` at, without compiling the pattern.
+    pub(super) fn root_of(glob: &str) -> String {
+        partition_glob(&normalize_glob(glob)).0
+    }
+
     /// `path` as written, whatever characters it has: a file, or a directory
     /// and everything under it.
     pub(crate) fn exact(path: &str) -> Self {

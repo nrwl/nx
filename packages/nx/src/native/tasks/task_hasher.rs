@@ -18,13 +18,13 @@ use crate::native::{
 };
 use crate::native::{
     tasks::hashers::{
-        DiskBatch, FilesExpansion, FilesExpansionCache, JsonHashResult, ProjectFileIndicesCache,
-        ProjectFileSetCache, Source, TrackedBatch, WorkspaceFileIndex, WorkspaceFileIndicesCache,
-        WorkspaceFileSetCache, collect_project_file_paths_cached, collect_project_files,
-        collect_workspace_file_paths_cached, expand_cached, expand_globs, expand_task_outputs,
-        file_hashes, fold_file_hashes, hash_all_externals, hash_external, hash_files,
-        hash_json_files, hash_project_config, hash_project_files_cached, hash_task_output,
-        hash_tsconfig_selectively, hash_workspace_files_cached, output_prefixes,
+        DiskBatch, FilesExpansion, FilesExpansionCache, JsonHashResult, MemberBatch,
+        ProjectFileIndicesCache, ProjectFileSetCache, Source, TrackedBatch, WorkspaceFileIndex,
+        WorkspaceFileIndicesCache, WorkspaceFileSetCache, collect_project_file_paths_cached,
+        collect_project_files, collect_workspace_file_paths_cached, expand_cached, expand_globs,
+        expand_task_outputs, file_hashes, fold_file_hashes, hash_all_externals, hash_external,
+        hash_files, hash_json_files, hash_project_config, hash_project_files_cached,
+        hash_task_output, hash_tsconfig_selectively, hash_workspace_files_cached, output_prefixes,
     },
     types::FileData,
     walker::{PathPredicate, is_normalized_disk_root},
@@ -442,15 +442,19 @@ impl TaskHasher {
                 read(accept)
             }
         };
+        let tracked_file = |path: &str| run_stage.nothing_ran() && self.workspace_tracks_file(path);
         expand_cached(&format!("files#{id}"), files_expansion_cache, || {
+            if let Some(expansion) = batch
+                .members
+                .as_ref()
+                .and_then(|members| members.expand(globs, project_roots, &tracked_file))
+            {
+                return Ok(expansion);
+            }
             expand_globs(
                 globs,
                 project_roots,
-                &Source::fileset(
-                    workspace_root,
-                    &|path| run_stage.nothing_ran() && self.workspace_tracks_file(path),
-                    list_directory,
-                ),
+                &Source::fileset(workspace_root, &tracked_file, list_directory),
             )
         })
     }
@@ -809,6 +813,19 @@ impl TaskHasher {
         if hash_plans.plans.values().any(|plan| plan.has(kind::DISK)) {
             self.ignored_index.catch_up();
         }
+        let in_place = dashmap::DashMap::new();
+        // While the watch keeps the index's listings current, groups resolve
+        // from the listing it keeps across calls.
+        let members = if run_stage.nothing_ran() && self.ignored_index.index().has_watch() {
+            MemberBatch::for_plans(
+                Path::new(&self.workspace_root),
+                hash_plans,
+                self.ignored_index.index(),
+                &in_place,
+            )
+        } else {
+            None
+        };
         let batch = FileSetBatch {
             tracked: TrackedBatch::for_plans(
                 hash_plans,
@@ -828,7 +845,8 @@ impl TaskHasher {
                     self.ignored_index.index(),
                 )?
             },
-            in_place: Default::default(),
+            members,
+            in_place,
         };
         // Id-indexed snapshots so the hot loop reads a plain Vec instead of
         // taking a DashMap shard lock per (task, instruction) entry. Every
@@ -1402,6 +1420,7 @@ struct RecordedCaches {
 
 struct FileSetBatch<'snapshot> {
     disk: Option<DiskBatch>,
+    members: Option<MemberBatch>,
     tracked: Option<TrackedBatch<'snapshot>>,
     /// Per-call answers to `IgnoredIndex::files_under_in`'s resolve check.
     in_place: dashmap::DashMap<String, bool>,
