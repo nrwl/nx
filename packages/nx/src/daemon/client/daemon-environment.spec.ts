@@ -714,6 +714,78 @@ describe('daemon environment', () => {
       expect(normalized.Path).toEqual('C:\\Windows');
     });
 
+    it('yields equal identities for a pnpm launch and a direct one', () => {
+      const pnpmStore = '/ws/node_modules/.pnpm';
+      const pnpmIdentity = normalizeDaemonEnvironmentForGraph(
+        {
+          PATH: './node_modules/.bin:/ws/node_modules/.bin:/usr/bin',
+          NODE: '/usr/local/bin/node',
+          NODE_PATH: [
+            `${pnpmStore}/nx@24.1.0/node_modules/nx/bin/node_modules`,
+            `${pnpmStore}/nx@24.1.0/node_modules`,
+            `${pnpmStore}/node_modules`,
+          ].join(':'),
+        },
+        'linux'
+      );
+      const directIdentity = normalizeDaemonEnvironmentForGraph(
+        { PATH: '/usr/bin' },
+        'linux'
+      );
+
+      expect(pnpmIdentity).toEqual(directIdentity);
+    });
+
+    it('yields equal identities for an npm launch and a direct one', () => {
+      const npmIdentity = normalizeDaemonEnvironmentForGraph(
+        {
+          PATH: [
+            '/ws/packages/a/node_modules/.bin',
+            '/ws/node_modules/.bin',
+            '/node_modules/.bin',
+            '/opt/node/lib/node_modules/npm/node_modules/@npmcli/run-script/lib/node-gyp-bin',
+            '/usr/bin',
+          ].join(':'),
+          NODE: '/opt/node/bin/node',
+        },
+        'linux'
+      );
+
+      expect(npmIdentity).toEqual({ PATH: '/usr/bin' });
+    });
+
+    it('drops package-manager entries with either separator on win32', () => {
+      const normalized = normalizeDaemonEnvironmentForGraph(
+        {
+          Path: [
+            'C:\\ws\\node_modules\\.bin',
+            'C:/ws/packages/a/Node_Modules/.bin',
+            'C:\\Windows',
+          ].join(';'),
+          NODE: 'C:\\node\\node.exe',
+          NODE_PATH: 'C:\\ws\\node_modules\\.pnpm\\node_modules',
+        },
+        'win32'
+      );
+
+      expect(normalized).toEqual({ Path: 'C:\\Windows' });
+    });
+
+    it('keeps toolchain PATH entries and user NODE_PATH entries in the identity', () => {
+      const normalized = normalizeDaemonEnvironmentForGraph(
+        {
+          PATH: '/ws/node_modules/.bin:/opt/jdk-21/bin:/usr/bin',
+          NODE_PATH: '/ws/node_modules/.pnpm/node_modules:/opt/shared/lib',
+        },
+        'linux'
+      );
+
+      expect(normalized).toEqual({
+        PATH: '/opt/jdk-21/bin:/usr/bin',
+        NODE_PATH: '/opt/shared/lib',
+      });
+    });
+
     it('returns the env untouched without a Berry folder and never mutates its input', () => {
       const env = { PATH: '/usr/bin', FOO: 'bar' };
       expect(normalizeDaemonEnvironmentForGraph(env)).toEqual(env);

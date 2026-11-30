@@ -447,44 +447,61 @@ export function applyDaemonEnvFromClient(newEnv: NodeJS.ProcessEnv): string[] {
 
 const BERRY_BIN_FOLDER_GRAPH_IDENTITY = '<YARN_BERRY_BIN_FOLDER>';
 
+// The `node_modules/.bin` folders npm and pnpm prepend to PATH, and the
+// `node-gyp-bin` folder that follows them.
+const PACKAGE_MANAGER_PATH_ENTRY =
+  /(^|\/)(node_modules\/\.bin|node-gyp-bin)\/?$/;
+// pnpm's bin shims export a NODE_PATH that points into its virtual store.
+const PNPM_SHIM_NODE_PATH_ENTRY = /(^|\/)node_modules\/\.pnpm\//;
+
 /**
- * Yarn Berry creates a fresh BERRY_BIN_FOLDER for every invocation and puts it
- * first on PATH. Plugin workers, and the daemon's own PATH when it runs plugins
- * itself, get its wrappers only while a connected client carries it. Its random name is not
- * project-graph identity: two invocations whose environments differ only by it
- * would compute the same graph. Strips the folder from PATH and pins the var to a sentinel so such
- * environments compare equal. Returns a copy; never mutates runtime env.
+ * Drops what the launcher added to the env (npm and pnpm bin folders on PATH,
+ * NODE, pnpm's shim NODE_PATH, Yarn Berry's per-invocation bin folder), so
+ * clients that differ only by it compare equal. BERRY_BIN_FOLDER is pinned to
+ * a sentinel instead, which keeps a Yarn launch distinct from a direct one.
+ * Returns a copy; never mutates runtime env.
  */
 export function normalizeDaemonEnvironmentForGraph(
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform
 ): NodeJS.ProcessEnv {
   const normalized = { ...env };
-  const berryBinFolder = normalized.BERRY_BIN_FOLDER;
-  if (!berryBinFolder) {
-    return normalized;
-  }
-
-  const pathKey = Object.keys(normalized).find(
-    (key) => key.toUpperCase() === 'PATH'
-  );
-  if (pathKey && normalized[pathKey]) {
-    const pathDelimiter = platform === 'win32' ? ';' : ':';
-    const canonicalize = (value: string) => {
-      const withPlatformSeparators =
-        platform === 'win32' ? value.replaceAll('/', '\\') : value;
-      return platform === 'win32'
-        ? withPlatformSeparators.toLowerCase()
-        : withPlatformSeparators;
-    };
-    const canonicalBerryBinFolder = canonicalize(berryBinFolder);
-    normalized[pathKey] = normalized[pathKey]
+  const pathDelimiter = platform === 'win32' ? ';' : ':';
+  const canonicalize = (value: string) =>
+    platform === 'win32' ? value.replaceAll('\\', '/').toLowerCase() : value;
+  const withoutEntries = (
+    key: string | undefined,
+    isLauncherEntry: (canonicalEntry: string) => boolean
+  ) => {
+    if (!key || !normalized[key]) {
+      return;
+    }
+    const kept = normalized[key]
       .split(pathDelimiter)
-      .filter((entry) => canonicalize(entry) !== canonicalBerryBinFolder)
-      .join(pathDelimiter);
-  }
+      .filter((entry) => !isLauncherEntry(canonicalize(entry)));
+    if (kept.length > 0) {
+      normalized[key] = kept.join(pathDelimiter);
+    } else {
+      delete normalized[key];
+    }
+  };
 
-  normalized.BERRY_BIN_FOLDER = BERRY_BIN_FOLDER_GRAPH_IDENTITY;
+  const berryBinFolder = normalized.BERRY_BIN_FOLDER;
+  const canonicalBerryBinFolder = berryBinFolder
+    ? canonicalize(berryBinFolder)
+    : undefined;
+  withoutEntries(
+    Object.keys(normalized).find((key) => key.toUpperCase() === 'PATH'),
+    (entry) =>
+      entry === canonicalBerryBinFolder ||
+      PACKAGE_MANAGER_PATH_ENTRY.test(entry)
+  );
+  withoutEntries('NODE_PATH', (entry) => PNPM_SHIM_NODE_PATH_ENTRY.test(entry));
+  delete normalized.NODE;
+
+  if (berryBinFolder) {
+    normalized.BERRY_BIN_FOLDER = BERRY_BIN_FOLDER_GRAPH_IDENTITY;
+  }
   return normalized;
 }
 
