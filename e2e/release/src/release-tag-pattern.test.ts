@@ -1,13 +1,13 @@
-import { NxJsonConfiguration } from '@nx/devkit';
 import {
   normalizePerformanceReport,
   cleanupProject,
   newProject,
   runCLI,
   runCommandAsync,
+  tmpProjPath,
   uniq,
-  updateJson,
 } from '@nx/e2e-utils';
+import { updateNxJson } from './update-nx-json';
 import {
   type GitBaseline,
   recordGitBaseline,
@@ -68,7 +68,7 @@ describe('nx release releaseTag.pattern', () => {
   afterAll(() => cleanupProject());
 
   it('should prefer stable versions over prereleases', async () => {
-    updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
+    updateNxJson(tmpProjPath('nx.json'), (nxJson) => {
       nxJson.release = {
         releaseTag: { pattern: 'v{version}' },
         version: {
@@ -99,7 +99,7 @@ describe('nx release releaseTag.pattern', () => {
 
   describe('releaseTag.checkAllBranchesWhen', () => {
     it('should check the current branch first, and then fall back to all branches by default/when not specified', async () => {
-      updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
+      updateNxJson(tmpProjPath('nx.json'), (nxJson) => {
         nxJson.release = {
           releaseTag: { pattern: 'v{version}' },
           version: {
@@ -145,7 +145,7 @@ describe('nx release releaseTag.pattern', () => {
     });
 
     it('should check all branches immediately when releaseTag.checkAllBranchesWhen is true', async () => {
-      updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
+      updateNxJson(tmpProjPath('nx.json'), (nxJson) => {
         nxJson.release = {
           releaseTag: { pattern: 'v{version}', checkAllBranchesWhen: true },
           version: {
@@ -185,7 +185,7 @@ describe('nx release releaseTag.pattern', () => {
     });
 
     it('should only check the current branch when releaseTag.checkAllBranchesWhen is false, never all branches', async () => {
-      updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
+      updateNxJson(tmpProjPath('nx.json'), (nxJson) => {
         nxJson.release = {
           releaseTag: { pattern: 'v{version}', checkAllBranchesWhen: false },
           version: {
@@ -235,7 +235,7 @@ describe('nx release releaseTag.pattern', () => {
     });
 
     it('should check all branches when the current branch matches one of the entries in the releaseTag.checkAllBranchesWhen array', async () => {
-      updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
+      updateNxJson(tmpProjPath('nx.json'), (nxJson) => {
         nxJson.release = {
           // This means => when we are on a branch called "main", we should check all branches, not just the current one
           releaseTag: { pattern: 'v{version}', checkAllBranchesWhen: ['main'] },
@@ -275,7 +275,7 @@ describe('nx release releaseTag.pattern', () => {
       );
 
       // Change the config to confirm its behavior changes accordingly
-      updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
+      updateNxJson(tmpProjPath('nx.json'), (nxJson) => {
         nxJson.release = {
           // This means => when we are on a branch called "does-not-exist", we should check all branches, not just the current one (this will intentionally not match the current branch)
           releaseTag: {
@@ -295,7 +295,7 @@ describe('nx release releaseTag.pattern', () => {
       );
 
       // Change the config to confirm it supports glob patterns
-      updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
+      updateNxJson(tmpProjPath('nx.json'), (nxJson) => {
         nxJson.release = {
           // This means => when we are on a branch that matches the pattern "ma*", we should check all branches, not just the current one (this should match the current branch called "main")
           releaseTag: { pattern: 'v{version}', checkAllBranchesWhen: ['ma*'] },

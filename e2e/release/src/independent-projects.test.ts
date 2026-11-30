@@ -1,4 +1,4 @@
-import { joinPathFragments, NxJsonConfiguration } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit';
 import {
   normalizePerformanceReport,
   cleanupProject,
@@ -15,6 +15,7 @@ import {
   updateJson,
 } from '@nx/e2e-utils';
 import { execSync } from 'child_process';
+import { updateNxJson } from './update-nx-json';
 
 expect.addSnapshotSerializer({
   serialize(str: string) {
@@ -119,7 +120,7 @@ describe('nx release - independent projects', () => {
       /**
        * Configure independent releases in the most minimal way possible.
        */
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -301,7 +302,7 @@ describe('nx release - independent projects', () => {
       `);
 
       // Enable git commit and tag operations for the version command via config
-      updateJson('nx.json', (json) => {
+      updateNxJson(tmpProjPath('nx.json'), (json) => {
         return {
           ...json,
           release: {
@@ -426,7 +427,7 @@ describe('nx release - independent projects', () => {
 
   describe('changelog', () => {
     beforeEach(() => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -596,7 +597,7 @@ describe('nx release - independent projects', () => {
       expect(runCommand(`git rev-parse HEAD`).trim()).toEqual(updatedHeadSHA);
 
       // Disable git commit and tag operations for the changelog command via config
-      updateJson<NxJsonConfiguration>('nx.json', (json) => {
+      updateNxJson(tmpProjPath('nx.json'), (json) => {
         return {
           ...json,
           release: {
@@ -635,7 +636,7 @@ describe('nx release - independent projects', () => {
 
   describe('publish', () => {
     beforeEach(() => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -800,7 +801,7 @@ describe('nx release - independent projects', () => {
     });
 
     it('should only run the publish task for the filtered projects within the group when updateDependents=auto', async () => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -933,7 +934,7 @@ describe('nx release - independent projects', () => {
     });
 
     it('should only run the publish task for the filtered projects and projects across groups when updateDependents=always', async () => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -1109,7 +1110,7 @@ describe('nx release - independent projects', () => {
 
   describe('release command', () => {
     it('should allow versioning projects independently', async () => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -1163,7 +1164,7 @@ describe('nx release - independent projects', () => {
     });
 
     it('should allow versioning projects independently with conventional commits', async () => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -1283,7 +1284,7 @@ describe('nx release - independent projects', () => {
 
     it('should include dependent projects in the commit message when using --projects filter with updateDependents', async () => {
       // pkg2 depends on pkg3 (set up in beforeAll)
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
