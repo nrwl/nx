@@ -1423,7 +1423,7 @@ describe('Cypress Component Testing Configuration', () => {
     // this cypress version also fails the zoneless check, which the angular
     // version check must take precedence over
     updateJson(tree, 'package.json', (json) => {
-      json.dependencies = { ...json.dependencies, cypress: '15.20.0' };
+      json.dependencies = { ...json.dependencies, cypress: '15.7.0' };
       return json;
     });
     await generateTestApplication(tree, {
