@@ -1013,12 +1013,14 @@ export class TargetProjectLocator {
     filePath: string
   ): string | null | undefined {
     let resolvedModule: string | null | undefined;
+    // findProjectForPath expects a workspace-relative path, so find the project
+    // before the path becomes absolute.
+    const projectName = findProjectForPath(filePath, this.projectRootMappings);
     if (!isAbsolute(filePath)) {
       // Convert to an absolute file path because TypeScript's module resolution won't
       // properly walk up the directory tree (toward the workspace root) when given a relative path.
       filePath = this.getAbsolutePath(filePath);
     }
-    const projectName = findProjectForPath(filePath, this.projectRootMappings);
     const cacheScope = projectName
       ? // fall back to the project name if the project root can't be determined
         this.nodes[projectName]?.data?.root || projectName
