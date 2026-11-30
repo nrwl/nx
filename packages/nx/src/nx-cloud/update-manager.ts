@@ -87,6 +87,8 @@ export interface NxCloudClient {
   commands: Record<string, () => Promise<void>>;
   nxCloudTasksRunner: TasksRunner<CloudTaskRunnerOptions>;
   getRemoteCache: () => RemoteCacheV2;
+  /** The CI pipeline Ultracache configurations resolve for; see `readUltracachePipelineId`. */
+  ultracachePipelineId?: () => string | null;
   readUltracacheConfigurationFiles?: (
     options: ReadUltracacheConfigurationsOptions
   ) => Promise<ReadUltracacheConfigurationFilesResult | null>;

@@ -1,4 +1,8 @@
-import { fetchUltracacheConfigurations } from './fetch';
+import type { NxCloudClient } from '../nx-cloud/update-manager';
+import {
+  fetchUltracacheConfigurations,
+  readUltracachePipelineId,
+} from './fetch';
 
 const cloud = vi.hoisted(() => ({
   verifyOrUpdateNxCloudClient: vi.fn(),
@@ -107,5 +111,29 @@ describe('fetchUltracacheConfigurations', () => {
     await expect(fetchUltracacheConfigurations({})).rejects.toMatchObject({
       code,
     });
+  });
+});
+
+describe('readUltracachePipelineId', () => {
+  const client = (value: object) => Promise.resolve(value as NxCloudClient);
+
+  it('asks the client for the pipeline it resolves configurations for', async () => {
+    expect(
+      await readUltracachePipelineId(
+        client({ ultracachePipelineId: () => 'pipeline-a' })
+      )
+    ).toBe('pipeline-a');
+    expect(
+      await readUltracachePipelineId(
+        client({ ultracachePipelineId: () => null })
+      )
+    ).toBeNull();
+  });
+
+  it('cannot say with an older client or none', async () => {
+    expect(await readUltracachePipelineId(client({}))).toBeUndefined();
+    expect(
+      await readUltracachePipelineId(Promise.reject(new Error('x')))
+    ).toBeUndefined();
   });
 });

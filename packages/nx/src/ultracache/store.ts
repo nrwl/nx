@@ -1,3 +1,4 @@
+import { readFileSync, renameSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import type { NxJsonConfiguration } from '../config/nx-json';
 import {
@@ -22,6 +23,8 @@ import {
 } from './config';
 import {
   fetchUltracacheConfigurations,
+  loadCloudClient,
+  readUltracachePipelineId,
   type ReadUltracacheConfigurationsResult,
 } from './fetch';
 
@@ -104,10 +107,13 @@ export function openUltracacheConfigurations(
 
 /**
  * This run's Ultracache configurations for HEAD, in the process that owns the
- * fetch: the newest stored set, otherwise what Nx Cloud reads, imported into
- * the store. The Nx Cloud client imports a fresh set when each CI run starts,
- * so a stored set is never older than its run. Returns `null` when Ultracache
- * is not enabled for this workspace; never throws.
+ * fetch: the set stored for this CI pipeline, otherwise what Nx Cloud reads,
+ * imported into the store. Each pipeline pins its own set, so a checkout
+ * reused by a later pipeline at the same commit imports that pipeline's set
+ * instead of hashing with the earlier one's. Without a pipeline id (outside
+ * a pipeline, or a Nx Cloud client that can't name it), the newest stored set
+ * for HEAD is reused. Returns `null` when Ultracache is not enabled for this
+ * workspace; never throws.
  */
 export async function loadUltracacheConfigurationsForRun(
   nxJson: NxJsonConfiguration,
@@ -125,8 +131,14 @@ export async function loadUltracacheConfigurationsForRun(
   }
   try {
     const store = getUltracacheConfigurationStore();
+    // Loaded once for both the pipeline id and, on a miss, the read.
+    const cloudClient = loadCloudClient(runnerOptions);
+    cloudClient.catch(() => {});
+    const pipelineId = await readUltracachePipelineId(cloudClient);
     const cached = () => {
-      const stored = store.get(head);
+      const stored = pipelineId
+        ? storedForPipeline(store, head, pipelineId)
+        : store.get(head);
       return (
         stored &&
         reportUltracacheConfigurationResolution({
@@ -143,17 +155,28 @@ export async function loadUltracacheConfigurationsForRun(
         if (stored) {
           return stored;
         }
-        const result = await fetchUltracacheConfigurations(runnerOptions);
+        const result = await fetchUltracacheConfigurations(
+          runnerOptions,
+          cloudClient
+        );
+        const configurations =
+          'files' in result
+            ? store.importFiles(
+                head,
+                result.files.manifestPath,
+                result.files.filesDirectory
+              )
+            : store.importEntries(head, result.configurations);
+        if (pipelineId) {
+          recordPipelineImport(
+            head,
+            pipelineId,
+            configurations.resolution.fetchedAt
+          );
+        }
         return reportUltracacheConfigurationResolution({
           status: 'fetched',
-          configurations:
-            'files' in result
-              ? store.importFiles(
-                  head,
-                  result.files.manifestPath,
-                  result.files.filesDirectory
-                )
-              : store.importEntries(head, result.configurations),
+          configurations,
         });
       }))
     );
@@ -162,6 +185,78 @@ export async function loadUltracacheConfigurationsForRun(
     // recording the run could not refresh, and CI can hash natively instead.
     return reportUltracacheConfigurationResolution(
       skippedUltracacheOutcome(reasonFromError(e), errorMessage(e))
+    );
+  }
+}
+
+/**
+ * The set each pipeline imported, per commit, beside the workspace database.
+ * Written under the fetch lock.
+ */
+const PIPELINE_IMPORTS_FILE = 'ultracache-configuration-pipelines.json';
+const MAX_PIPELINE_IMPORTS = 32;
+
+interface PipelineImport {
+  commit: string;
+  pipelineId: string;
+  fetchedAt: number;
+}
+
+function pipelineImportKey(commit: string, pipelineId: string): string {
+  return JSON.stringify([commit, pipelineId]);
+}
+
+function pipelineImportsPath(): string {
+  return join(
+    sharedWorkspaceDataDirectory(workspaceRoot),
+    PIPELINE_IMPORTS_FILE
+  );
+}
+
+function readPipelineImports(): Record<string, PipelineImport> {
+  try {
+    const parsed = JSON.parse(readFileSync(pipelineImportsPath(), 'utf-8'));
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The set this pipeline imported for `commit`, if it is still stored. */
+function storedForPipeline(
+  store: UltracacheConfigurationStore,
+  commit: string,
+  pipelineId: string
+): UltracacheConfigurations | null {
+  const recorded = readPipelineImports()[pipelineImportKey(commit, pipelineId)];
+  return typeof recorded?.fetchedAt === 'number'
+    ? store.getVersion(commit, recorded.fetchedAt)
+    : null;
+}
+
+function recordPipelineImport(
+  commit: string,
+  pipelineId: string,
+  fetchedAt: number
+): void {
+  const imports = readPipelineImports();
+  imports[pipelineImportKey(commit, pipelineId)] = {
+    commit,
+    pipelineId,
+    fetchedAt,
+  };
+  const kept = Object.entries(imports)
+    .sort(([, a], [, b]) => b.fetchedAt - a.fetchedAt)
+    .slice(0, MAX_PIPELINE_IMPORTS);
+  const path = pipelineImportsPath();
+  const temporary = `${path}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temporary, JSON.stringify(Object.fromEntries(kept)));
+    renameSync(temporary, path);
+  } catch (e) {
+    // Without the record the next load fetches again, which is only slower.
+    logger.verbose(
+      `Could not record the Ultracache configuration pipeline: ${errorMessage(e)}`
     );
   }
 }

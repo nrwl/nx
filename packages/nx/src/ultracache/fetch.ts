@@ -38,12 +38,15 @@ export interface ReadUltracacheConfigurationFilesResult {
  * `NO_CONFIGURATIONS`.
  */
 export async function fetchUltracacheConfigurations(
-  runnerOptions: UltracacheCloudOptions
+  runnerOptions: UltracacheCloudOptions,
+  cloudClient: Promise<NxCloudClient | undefined> = loadCloudClient(
+    runnerOptions
+  )
 ): Promise<
   | ReadUltracacheConfigurationsResult
   | { files: ReadUltracacheConfigurationFilesResult }
 > {
-  const client = await loadCloudClient(runnerOptions).catch((e) => {
+  const client = await cloudClient.catch((e) => {
     throw codedError(
       'NO_CLOUD_CLIENT',
       e instanceof Error ? e.message : String(e)
@@ -76,6 +79,21 @@ export async function fetchUltracacheConfigurations(
     'NO_CONFIGURATIONS',
     'Nx Cloud returned no Ultracache configurations'
   );
+}
+
+/**
+ * The CI pipeline the Nx Cloud client resolves configurations for, so a set
+ * stored for one pipeline is not reused by the next one at the same commit.
+ * `null` outside a pipeline; `undefined` when the client can't say (it can't
+ * be loaded, or predates `ultracachePipelineId`).
+ */
+export async function readUltracachePipelineId(
+  cloudClient: Promise<NxCloudClient | undefined>
+): Promise<string | null | undefined> {
+  const client = await cloudClient.catch(() => undefined);
+  return typeof client?.ultracachePipelineId === 'function'
+    ? client.ultracachePipelineId()
+    : undefined;
 }
 
 export async function loadCloudClient(

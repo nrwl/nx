@@ -1,3 +1,5 @@
+import { rmSync, writeFileSync } from 'fs';
+import { join } from 'path';
 import {
   importUltracacheConfigurations,
   importUltracacheConfigurationFiles,
@@ -11,7 +13,16 @@ const store = vi.hoisted(() => ({
   get: vi.fn(),
   getVersion: vi.fn(),
 }));
-const cloud = vi.hoisted(() => ({ fetchUltracacheConfigurations: vi.fn() }));
+const cloud = vi.hoisted(() => ({
+  fetchUltracacheConfigurations: vi.fn(),
+  readUltracachePipelineId: vi.fn(),
+}));
+const workspaceData = vi.hoisted(() => {
+  const { mkdtempSync } = require('fs');
+  const { tmpdir } = require('os');
+  const { join } = require('path');
+  return mkdtempSync(join(tmpdir(), 'ultracache-store-spec-'));
+});
 
 const UltracacheConfigurationStore = vi.hoisted(() =>
   vi.fn(function () {
@@ -32,11 +43,13 @@ vi.mock('../native', () => ({
 }));
 vi.mock('./fetch', () => ({
   fetchUltracacheConfigurations: cloud.fetchUltracacheConfigurations,
+  readUltracachePipelineId: cloud.readUltracachePipelineId,
+  loadCloudClient: async () => undefined,
 }));
 vi.mock('../utils/git-utils', () => ({ getLatestCommitSha: () => 'head' }));
 vi.mock('../utils/db-connection', () => ({
   getDbConnection: () => 'db',
-  sharedWorkspaceDataDirectory: () => '/workspace-data',
+  sharedWorkspaceDataDirectory: () => workspaceData,
 }));
 vi.mock('../utils/nx-cloud-utils', () => ({
   isNxCloudConfigured: () => true,
@@ -72,8 +85,14 @@ describe('loadUltracacheConfigurationsForRun', () => {
     store.get.mockReset();
     store.importEntries.mockReset();
     store.get.mockReturnValue(null);
+    store.getVersion.mockReset();
+    store.getVersion.mockReturnValue(null);
+    cloud.readUltracachePipelineId.mockResolvedValue(undefined);
     cloud.fetchUltracacheConfigurations.mockResolvedValue({
       configurations: {},
+    });
+    rmSync(join(workspaceData, 'ultracache-configuration-pipelines.json'), {
+      force: true,
     });
   });
 
@@ -124,9 +143,10 @@ describe('loadUltracacheConfigurationsForRun', () => {
       { accessToken: 't' },
       optedIn()
     );
-    expect(cloud.fetchUltracacheConfigurations).toHaveBeenCalledWith({
-      accessToken: 't',
-    });
+    expect(cloud.fetchUltracacheConfigurations).toHaveBeenCalledWith(
+      { accessToken: 't' },
+      expect.any(Promise)
+    );
     expect(store.importEntries).toHaveBeenCalledWith('head', configurations);
     expect(result).toEqual({ status: 'fetched', configurations: set });
   });
@@ -267,6 +287,98 @@ describe('loadUltracacheConfigurationsForRun', () => {
       status: 'skipped',
       reason: 'write-failed',
     });
+  });
+});
+
+describe('loadUltracacheConfigurationsForRun across pipelines', () => {
+  const optedIn = { NX_CLOUD_USE_ULTRACACHE: 'true' };
+  const version = (fetchedAt: number) => ({
+    commit: 'head',
+    resolution: { fetchedAt, requestedCommit: 'head', tasks: 1 },
+  });
+  const load = () => loadUltracacheConfigurationsForRun({} as any, {}, optedIn);
+
+  beforeEach(() => {
+    vi.stubEnv('CI', 'true');
+    vi.clearAllMocks();
+    store.get.mockReset();
+    store.getVersion.mockReset();
+    store.importEntries.mockReset();
+    rmSync(join(workspaceData, 'ultracache-configuration-pipelines.json'), {
+      force: true,
+    });
+    cloud.fetchUltracacheConfigurations.mockResolvedValue({
+      configurations: {},
+    });
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("reuses the set within one pipeline and imports a new pipeline's own set at the same commit", async () => {
+    const first = version(1);
+    const second = version(2);
+    store.importEntries.mockReturnValueOnce(first).mockReturnValueOnce(second);
+    store.getVersion.mockImplementation((_commit: string, fetchedAt: number) =>
+      fetchedAt === 1 ? first : fetchedAt === 2 ? second : null
+    );
+    // A set some earlier pipeline stored: never consulted with a pipeline id.
+    store.get.mockReturnValue(version(0));
+
+    cloud.readUltracachePipelineId.mockResolvedValue('pipeline-a');
+    expect(await load()).toEqual({ status: 'fetched', configurations: first });
+    expect(await load()).toEqual({ status: 'cached', configurations: first });
+
+    cloud.readUltracachePipelineId.mockResolvedValue('pipeline-b');
+    expect(await load()).toEqual({ status: 'fetched', configurations: second });
+    expect(await load()).toEqual({ status: 'cached', configurations: second });
+
+    expect(cloud.fetchUltracacheConfigurations).toHaveBeenCalledTimes(2);
+    expect(store.get).not.toHaveBeenCalled();
+  });
+
+  it("keeps each pipeline's set when pipelines at one commit interleave", async () => {
+    const sets = [version(1), version(2)];
+    store.importEntries
+      .mockReturnValueOnce(sets[0])
+      .mockReturnValueOnce(sets[1]);
+    store.getVersion.mockImplementation(
+      (_commit: string, fetchedAt: number) => sets[fetchedAt - 1] ?? null
+    );
+    for (const pipelineId of ['a', 'b', 'a', 'b']) {
+      cloud.readUltracachePipelineId.mockResolvedValue(pipelineId);
+      await load();
+    }
+    expect(cloud.fetchUltracacheConfigurations).toHaveBeenCalledTimes(2);
+  });
+
+  it('fetches when the record file is unreadable', async () => {
+    writeFileSync(
+      join(workspaceData, 'ultracache-configuration-pipelines.json'),
+      '{not json'
+    );
+    cloud.readUltracachePipelineId.mockResolvedValue('pipeline-a');
+    store.importEntries.mockReturnValue(version(1));
+    store.getVersion.mockReturnValue(version(1));
+    expect(await load()).toMatchObject({ status: 'fetched' });
+    expect(await load()).toMatchObject({ status: 'cached' });
+  });
+
+  it('fetches again when the recorded set is no longer stored', async () => {
+    cloud.readUltracachePipelineId.mockResolvedValue('pipeline-a');
+    store.importEntries.mockReturnValue(version(1));
+    await load();
+    store.getVersion.mockReturnValue(null);
+    expect(await load()).toMatchObject({ status: 'fetched' });
+    expect(cloud.fetchUltracacheConfigurations).toHaveBeenCalledTimes(2);
+  });
+
+  it('reuses the newest stored set when the client cannot name the pipeline', async () => {
+    for (const pipelineId of [undefined, null]) {
+      cloud.readUltracachePipelineId.mockResolvedValue(pipelineId);
+      const set = version(5);
+      store.get.mockReturnValue(set);
+      expect(await load()).toEqual({ status: 'cached', configurations: set });
+    }
+    expect(cloud.fetchUltracacheConfigurations).not.toHaveBeenCalled();
   });
 });
 
