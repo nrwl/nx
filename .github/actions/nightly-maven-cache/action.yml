@@ -32,7 +32,8 @@ runs:
         SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
       with:
         path: ~/.cache/nx-nightly-maven/repository
-        key: ${{ steps.keys.outputs.repository }}
+        key: install-${{ steps.keys.outputs.repository }}
+        restore-keys: ${{ inputs.mode == 'restore' && steps.keys.outputs.repository || '' }}
 
     - name: Prepare Maven repository
       id: repository-prepare
@@ -41,7 +42,9 @@ runs:
       continue-on-error: true
       env:
         MODE: ${{ inputs.mode }}
-        REPOSITORY_HIT: ${{ steps.repository.outcome == 'success' && steps.repository.outputs.cache-hit == 'true' }}
+        REPOSITORY_HIT: >-
+          ${{ steps.repository.outcome == 'success' &&
+          (steps.repository.outputs.cache-hit == 'true' || steps.repository.outputs.cache-matched-key == steps.keys.outputs.repository) }}
         REPOSITORY_KEY: ${{ steps.keys.outputs.repository }}
       run: bash "$GITHUB_ACTION_PATH/cache.sh" prepare-repository
 
@@ -93,9 +96,29 @@ runs:
       shell: bash
       run: echo "::warning::Maven repository cache was not seeded. Maven can still resolve dependencies online."
 
-    - name: Save the Maven repository
+    - name: Save the Maven repository for graph inference
+      id: graph-save
       if: steps.repository-seed.outcome == 'success'
       uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
       with:
         path: ~/.cache/nx-nightly-maven/repository
         key: ${{ inputs.repository-key }}
+
+    - name: Fetch Maven install dependencies
+      id: install-seed
+      if: steps.graph-save.outcome == 'success'
+      shell: bash
+      continue-on-error: true
+      run: bash "$GITHUB_ACTION_PATH/cache.sh" seed-install-dependencies
+
+    - name: Warn when Maven install dependencies cannot be cached
+      if: steps.install-seed.outcome == 'failure'
+      shell: bash
+      run: echo "::warning::Maven install dependencies were not cached. The next nightly writer will retry."
+
+    - name: Save the Maven repository with install dependencies
+      if: steps.install-seed.outcome == 'success'
+      uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+      with:
+        path: ~/.cache/nx-nightly-maven/repository
+        key: install-${{ inputs.repository-key }}
