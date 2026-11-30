@@ -36,9 +36,9 @@ const active = new Set<EnvReadRecorder>();
 let installed = false;
 
 /**
- * Records `process.env` reads until `stop()`. Spawning a child without an
- * explicit env enumerates `process.env`, so a call whose children read the
- * environment natively is recorded as reading all of it.
+ * Records `process.env` reads until `stop()`. Enumerating `process.env` counts
+ * as reading all of it. Reads by child processes are not seen here; the tracer
+ * reports the children instead.
  */
 export function recordEnvReads(): EnvReadRecorder {
   if (!installed) {

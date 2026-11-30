@@ -401,7 +401,7 @@ unsafe fn run(
         }
         if let Some(l) = listener {
             if fds[1].revents & libc::POLLIN != 0 {
-                serve(l, log);
+                serve(l, log, pid);
             } else if fds[1].revents != 0 {
                 libc::close(l);
                 listener = None;
@@ -488,6 +488,7 @@ unsafe fn exit_like(status: c_int) -> ! {
 
 enum Event {
     Read(Vec<u8>),
+    Exec(Vec<u8>),
     Listed(Vec<u8>),
     Unreadable,
     ForeignAbi,
@@ -495,7 +496,8 @@ enum Event {
 
 static REPORTED_FOREIGN_ABI: AtomicBool = AtomicBool::new(false);
 
-unsafe fn serve(listener: c_int, log: c_int) {
+/// `root` is the program itself, whose execs start it rather than a child.
+unsafe fn serve(listener: c_int, log: c_int, root: libc::pid_t) {
     let mut req: SeccompNotif = zeroed();
     if libc::ioctl(listener, SECCOMP_IOCTL_NOTIF_RECV, &mut req) != 0 {
         return;
@@ -510,6 +512,12 @@ unsafe fn serve(listener: c_int, log: c_int) {
     if libc::ioctl(listener, SECCOMP_IOCTL_NOTIF_ID_VALID, &req.id) == 0 {
         match event {
             Some(Event::Read(path)) => write_line(log, b"", &path),
+            Some(Event::Exec(path)) => {
+                write_line(log, b"", &path);
+                if req.pid as libc::pid_t != root {
+                    write_line(log, b"!exec ", &path);
+                }
+            }
             Some(Event::Listed(dir)) => write_line(log, b"!list ", &dir),
             Some(Event::Unreadable) => {
                 let pid = req.pid.to_string();
@@ -547,10 +555,10 @@ unsafe fn event(pid: u32, nr: c_long, a: &[u64; 6]) -> Option<Event> {
         return open_event(pid, a[0] as c_int, a[1], a[2] as c_int);
     }
     if nr == libc::SYS_execveat {
-        return path_event(pid, a[0] as c_int, a[1]);
+        return path_event(pid, a[0] as c_int, a[1]).map(exec_event);
     }
     if nr == libc::SYS_execve {
-        return path_event(pid, libc::AT_FDCWD, a[0]);
+        return path_event(pid, libc::AT_FDCWD, a[0]).map(exec_event);
     }
     if nr == libc::SYS_lseek {
         let path = fd_path(pid, a[0] as c_int)?;
@@ -571,6 +579,13 @@ unsafe fn event(pid: u32, nr: c_long, a: &[u64; 6]) -> Option<Event> {
         return open_event(pid, a[0] as c_int, a[1], flags);
     }
     None
+}
+
+fn exec_event(event: Event) -> Event {
+    match event {
+        Event::Read(path) => Event::Exec(path),
+        e => e,
+    }
 }
 
 fn denied(errno: c_int) -> bool {

@@ -72,19 +72,27 @@ static void record(HANDLE h, POBJECT_ATTRIBUTES oa) {
   write_path("", h, oa);
 }
 
-// Marks a child whose subtree is not traced, so a consumer can distrust the read list.
-static void record_untraced(LPCWSTR app, LPWSTR cmd) {
+// Writes `<prefix><app or command line>`, or `<prefix>?` when it does not fit, so the
+// record itself is never lost.
+static void record_command(const char *prefix, LPCWSTR app, LPWSTR cmd) {
   if (g_log == INVALID_HANDLE_VALUE) return;
   const WCHAR *what = app ? app : cmd ? cmd : L"?";
   char out[4100];
-  int len = WideCharToMultiByte(CP_UTF8, 0, what, -1, out + 10, sizeof out - 12, NULL, NULL);
-  if (len <= 1) return;
-  memcpy(out, "!untraced ", 10);
-  len += 9;
+  size_t plen = strlen(prefix);
+  memcpy(out, prefix, plen);
+  int len = WideCharToMultiByte(CP_UTF8, 0, what, -1, out + plen, (int)(sizeof out - plen - 1), NULL, NULL);
+  if (len <= 1) {
+    out[plen] = '?';
+    len = 2;
+  }
+  len += (int)plen - 1;
   out[len++] = '\n';
   DWORD written;
   WriteFile(g_log, out, len, &written, NULL);
 }
+
+// Marks a child whose subtree is not traced, so a consumer can distrust the read list.
+static void record_untraced(LPCWSTR app, LPWSTR cmd) { record_command("!untraced ", app, cmd); }
 
 static void maybe_record(NTSTATUS s, HANDLE *h, ACCESS_MASK access, POBJECT_ATTRIBUTES oa, ULONG opts) {
   if (!NT_SUCCESS(s) || !(access & READS) || (opts & FILE_DIRECTORY_FILE) || g_log == INVALID_HANDLE_VALUE || t_busy)
@@ -213,6 +221,8 @@ static BOOL carry_env(LPVOID env, DWORD flags, WCHAR **carried) {
 static BOOL WINAPI My_CreateProcessW(LPCWSTR app, LPWSTR cmd, LPSECURITY_ATTRIBUTES pa, LPSECURITY_ATTRIBUTES ta,
                                      BOOL inherit, DWORD flags, LPVOID env, LPCWSTR cwd, LPSTARTUPINFOW si,
                                      LPPROCESS_INFORMATION pi) {
+  // Its environment reads go through no hook, so the call reads all of it.
+  record_command("!exec ", app, cmd);
   WCHAR *carried;
   BOOL logged = carry_env(env, flags, &carried);
   DWORD create_flags = flags | CREATE_SUSPENDED | (carried ? CREATE_UNICODE_ENVIRONMENT : 0);

@@ -73,6 +73,13 @@ static void record_as(const char *prefix, int dirfd, const char *path) {
 
 static void record(int dirfd, const char *path) { record_as("", dirfd, path); }
 
+// Marks a child started by a traced process, whose environment reads no hook sees.
+static void record_exec(const char *path) {
+  int saved = errno;
+  write_line("!exec ", path);
+  errno = saved;
+}
+
 // Marks an exec whose subtree is not traced, so a consumer can distrust the read list.
 static void record_untraced(const char *path) {
   int saved = errno;
@@ -375,6 +382,7 @@ static int resolve_in_path(const char *file, char *out, size_t n) {
 }
 
 static int my_execve(const char *path, char *const argv[], char *const envp[]) {
+  record_exec(path);
   exec_plan plan;
   int redirect = plan_exec(path, argv, &plan);
   char **env = carry_env(envp);
@@ -399,12 +407,13 @@ static int spawn_resolved(pid_t *pid, const char *path, const posix_spawn_file_a
 
 static int my_posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa,
                           const posix_spawnattr_t *attr, char *const argv[], char *const envp[]) {
+  record_exec(path);
   return spawn_resolved(pid, path, fa, attr, argv, envp);
 }
 
 // posix_spawnp reaches posix_spawn inside libsystem_kernel, where interposing does not
 // apply, so it is resolved here and routed through the same path.
-static int my_posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t *fa,
+static int spawnp_resolved(pid_t *pid, const char *file, const posix_spawn_file_actions_t *fa,
                            const posix_spawnattr_t *attr, char *const argv[], char *const envp[]) {
   char path[PATH_MAX];
   if (!resolve_in_path(file, path, sizeof path)) {
@@ -414,6 +423,12 @@ static int my_posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_
     return r;
   }
   return spawn_resolved(pid, path, fa, attr, argv, envp);
+}
+
+static int my_posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t *fa,
+                           const posix_spawnattr_t *attr, char *const argv[], char *const envp[]) {
+  record_exec(file);
+  return spawnp_resolved(pid, file, fa, attr, argv, envp);
 }
 
 static const char *env_value(char *const envp[], const char *name) {
@@ -448,7 +463,7 @@ __attribute__((visibility("default"))) int fstrace_spawn(pid_t *pid, const char 
   posix_spawn_file_actions_t fa;
   posix_spawn_file_actions_init(&fa);
   if (cwd) posix_spawn_file_actions_addchdir_np(&fa, cwd);
-  int r = my_posix_spawnp(pid, file, &fa, NULL, argv, envp);
+  int r = spawnp_resolved(pid, file, &fa, NULL, argv, envp);
   posix_spawn_file_actions_destroy(&fa);
 
   if (g_log >= 0) close(g_log);
