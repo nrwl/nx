@@ -3,31 +3,38 @@ import { FileLock, isCI, runCommandsExecutor } from '@nx/devkit/internal';
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import installBrowsersExecutor from './install-browsers.impl';
 
-// Stands in for the host's /tmp, which the Linux lock uses whatever TMPDIR says.
-const hostTmp = vi.hoisted(() => ({ folder: '' }));
+// Stand-ins for /tmp/.nx, its folder for this user, and ~/.nx.
+const nxFolders = vi.hoisted(() => ({
+  shared: '',
+  user: '',
+  home: '',
+}));
 
 vi.mock('@nx/devkit/internal', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@nx/devkit/internal')>();
-  const { basename, dirname, join } = await import('node:path');
-  function FileLock(lockFilePath: string) {
-    return new actual.FileLock(
-      dirname(lockFilePath) === join('/tmp')
-        ? join(hostTmp.folder, basename(lockFilePath))
-        : lockFilePath
-    );
-  }
   return {
     ...actual,
-    FileLock: FileLock as unknown as typeof actual.FileLock,
+    get NX_TMP_DIR() {
+      return nxFolders.shared;
+    },
+    get NX_USER_TMP_DIR() {
+      return nxFolders.user;
+    },
+    get NX_HOME_TMP_DIR() {
+      return nxFolders.home;
+    },
+    homeDirIsDistinctFromSharedTmp: () => true,
     isCI: vi.fn(),
     runCommandsExecutor: vi.fn(),
   };
@@ -46,10 +53,6 @@ const PLAYWRIGHT_ENV = [
   'npm_config_playwright_browsers_path',
   'npm_package_config_playwright_browsers_path',
   'INIT_CWD',
-  // os.tmpdir() reads TMPDIR on POSIX and TEMP or TMP on Windows.
-  'TMPDIR',
-  'TEMP',
-  'TMP',
 ];
 
 describe('installBrowsersExecutor', () => {
@@ -70,6 +73,8 @@ describe('installBrowsersExecutor', () => {
         version: 2,
         projects: { 'app-e2e': { root: 'apps/app-e2e' } },
       },
+      nxJsonConfiguration: {},
+      projectGraph: { nodes: {}, dependencies: {} },
     } as ExecutorContext;
     writePlaywrightVersion('1.64.1');
 
@@ -79,11 +84,11 @@ describe('installBrowsersExecutor', () => {
       delete process.env[name];
     }
     process.env.PLAYWRIGHT_BROWSERS_PATH = join(root, 'browsers');
-    const lockFolder = join(root, 'tmp');
-    mkdirSync(lockFolder);
-    process.env.TMPDIR = process.env.TEMP = process.env.TMP = lockFolder;
-    hostTmp.folder = join(root, 'host-tmp');
-    mkdirSync(hostTmp.folder);
+    nxFolders.shared = join(root, 'tmp', '.nx');
+    nxFolders.user = join(nxFolders.shared, 'user');
+    nxFolders.home = join(root, 'home', '.nx');
+    mkdirSync(join(root, 'tmp'));
+    mkdirSync(join(root, 'home'));
 
     setPlatform('darwin');
     vi.mocked(isCI).mockReturnValue(false);
@@ -92,6 +97,7 @@ describe('installBrowsersExecutor', () => {
       terminalOutput: '',
     });
     vi.spyOn(logger, 'info').mockImplementation(() => {});
+    vi.spyOn(logger, 'warn').mockImplementation(() => {});
     vi.spyOn(logger, 'error').mockImplementation(() => {});
   });
 
@@ -210,45 +216,98 @@ describe('installBrowsersExecutor', () => {
     }
   );
 
-  it.each<[NodeJS.Platform, () => string]>([
-    ['darwin', () => tmpdir()],
-    // The other install's temp folder differs from this one's.
-    ['linux', () => '/tmp'],
-  ])(
-    'waits for another install that holds the lock on %s',
-    async (platform, lockFolder) => {
-      setPlatform(platform);
-      const otherInstall = new FileLock(
-        join(lockFolder(), 'nx-playwright-install.lock')
-      );
-      otherInstall.lock();
+  describe('lock', () => {
+    // The folder guards read process.platform, so they must see the host's.
+    beforeEach(() => {
+      Object.defineProperty(process, 'platform', platform);
+    });
 
-      const result = installBrowsersExecutor(
+    it.each([
+      ['its own folder in the shared temp folder', () => nxFolders.user],
+      [
+        'the home folder when its shared one is refused',
+        () => {
+          refuseFolder(nxFolders.user);
+          return nxFolders.home;
+        },
+      ],
+      [
+        'the home folder when its shared lock file cannot be opened',
+        () => {
+          blockLockFileIn(nxFolders.user);
+          return nxFolders.home;
+        },
+      ],
+    ])(
+      'waits for another install that holds the lock in %s',
+      async (_, lockFolder) => {
+        const otherInstall = new FileLock(lockFileIn(lockFolder()));
+        otherInstall.lock();
+
+        const result = installBrowsersExecutor(
+          { browsers: ['chromium'] },
+          context
+        );
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(runCommandsExecutor).not.toHaveBeenCalled();
+
+        otherInstall.unlock();
+        expect(await result).toEqual({ success: true });
+        expect(commands()).toEqual(['playwright install chromium']);
+      }
+    );
+
+    it.each([
+      [
+        'no lock file can be opened',
+        () => {
+          blockLockFileIn(nxFolders.user);
+          blockLockFileIn(nxFolders.home);
+        },
+      ],
+      [
+        'no lock folder is usable',
+        () => {
+          refuseFolder(nxFolders.user);
+          refuseFolder(nxFolders.home);
+        },
+      ],
+    ])('installs without the lock when %s', async (_, setUp) => {
+      setUp();
+
+      const result = await installBrowsersExecutor(
         { browsers: ['chromium'] },
         context
       );
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(runCommandsExecutor).not.toHaveBeenCalled();
 
-      otherInstall.unlock();
-      expect(await result).toEqual({ success: true });
+      expect(result).toEqual({ success: true });
       expect(commands()).toEqual(['playwright install chromium']);
-    }
-  );
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('without waiting for other installs')
+      );
+    });
 
-  it('installs without the lock when the lock file cannot be opened', async () => {
-    mkdirSync(join(tmpdir(), 'nx-playwright-install.lock'));
-    vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    // The ancestry walk judges modes only where process.getuid exists.
+    it.skipIf(process.platform === 'win32')(
+      'skips the home folder when other accounts can write a folder above it',
+      async () => {
+        refuseFolder(nxFolders.user);
+        // The warning names the folder with links resolved.
+        const homeParent = realpathSync(dirname(nxFolders.home));
+        chmodSync(homeParent, 0o777);
 
-    const result = await installBrowsersExecutor(
-      { browsers: ['chromium'] },
-      context
-    );
+        const result = await installBrowsersExecutor(
+          { browsers: ['chromium'] },
+          context
+        );
 
-    expect(result).toEqual({ success: true });
-    expect(commands()).toEqual(['playwright install chromium']);
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('without waiting for other installs')
+        expect(result).toEqual({ success: true });
+        expect(commands()).toEqual(['playwright install chromium']);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining(`${homeParent} is writable by other users`)
+        );
+        expect(existsSync(nxFolders.home)).toBe(false);
+      }
     );
   });
 
@@ -476,6 +535,22 @@ function setPlatform(value: NodeJS.Platform): void {
   Object.defineProperty(process, 'platform', { value });
 }
 
+function lockFileIn(folder: string): string {
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  return join(folder, 'playwright-install.lock');
+}
+
+// A folder where the lock file belongs, which the lock can't open.
+function blockLockFileIn(folder: string): void {
+  mkdirSync(lockFileIn(folder));
+}
+
+// A file where a lock folder belongs, which the folder guards refuse.
+function refuseFolder(folder: string): void {
+  mkdirSync(dirname(folder), { recursive: true });
+  writeFileSync(folder, '');
+}
+
 function mockHostCommands({
   aptGet,
   passwordlessSudo = false,
@@ -497,7 +572,7 @@ function mockHostCommands({
   }) as unknown as typeof spawnSync);
 }
 
-function commands(): string[] {
+function commands() {
   return vi
     .mocked(runCommandsExecutor)
     .mock.calls.map(([options]) => options.command);
