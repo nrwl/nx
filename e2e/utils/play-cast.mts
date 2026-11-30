@@ -4,6 +4,7 @@
 //   node e2e/utils/play-cast.mts --run <runId> --task <taskId>   (fetches the log from Nx Cloud)
 // Options: --pick <n | part of the test name> (when a log holds several), --save <file.cast>, --speed <x>,
 //   --idle <seconds> (cap on pauses; 0 plays in real time, default from the recording)
+// Keys while playing: space pauses and resumes, ← → seek 1s, q quits.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
@@ -109,30 +110,122 @@ async function play(cast: string, speed: number) {
   const idle =
     values.idle === undefined ? header.idle_time_limit : Number(values.idle);
   const idleLimit = idle > 0 ? idle : Infinity;
-  process.stdout.write(
-    `\x1b[2m▶ ${header.title ?? ''} (${header.width}x${header.height})\x1b[0m\r\n`
-  );
+
+  // Each event at its playback time, i.e. with long pauses already shortened.
+  let playTime = 0;
   let previous = 0;
-  let atLineStart = true;
-  for (const line of eventLines) {
+  const events = eventLines.flatMap((line) => {
     const [time, code, data] = JSON.parse(line) as [number, string, string];
     const gap = time - previous;
     previous = time;
-    if (gap > idleLimit) {
-      // Inline, so it can smear a full-screen TUI until its next redraw.
+    playTime += Math.min(gap, idleLimit);
+    return code === 'o'
+      ? [{ at: playTime, data, pause: gap > idleLimit ? gap : 0 }]
+      : [];
+  });
+  const end = playTime;
+
+  let next = 0;
+  let clock = 0;
+  let paused = false;
+  let atLineStart = true;
+  const write = (data: string) => {
+    process.stdout.write(data);
+    atLineStart = data.endsWith('\n');
+  };
+  const restart = () => {
+    process.stdout.write('\x1b[0m\x1b[2J\x1b[3J\x1b[H');
+    write(
+      `\x1b[2m▶ ${header.title ?? ''} (${header.width}x${header.height})\x1b[0m\r\n`
+    );
+    next = 0;
+  };
+  // A status line on the bottom row, kept out of the recording's way with a
+  // scroll region. Needs a row below the recording's own height.
+  const rows = process.stdout.isTTY ? process.stdout.rows : 0;
+  const statusBar = rows > header.height;
+  if (statusBar) process.stdout.write(`\x1b[1;${rows - 1}r`);
+  const showTime = () => {
+    const status = `${paused ? '⏸ paused' : '▶ playing'}  ${clockTime(clock)} / ${clockTime(end)}`;
+    process.stdout.write(`\x1b]0;${status}\x07`);
+    if (statusBar) {
       process.stdout.write(
-        `${atLineStart ? '' : '\r\n'}\x1b[2m⏸ ${formatDuration(gap)} pause, shortened to ${formatDuration(idleLimit)}\x1b[0m\r\n`
+        `\x1b7\x1b[${rows};1H\x1b[0m\x1b[2K\x1b[7m ${status} \x1b[0m\x1b[2m  space pause · ← → seek 1s · q quit\x1b[0m\x1b8`
       );
-      atLineStart = true;
     }
-    const wait = Math.min(gap, idleLimit) / speed;
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait * 1000));
-    if (code === 'o') {
-      process.stdout.write(data);
-      atLineStart = data.endsWith('\n');
+  };
+  const clearStatus = () => {
+    if (statusBar) {
+      process.stdout.write(`\x1b7\x1b[${rows};1H\x1b[2K\x1b8\x1b[r`);
     }
+  };
+  const stopKeys = listenForKeys({
+    togglePause: () => (paused = !paused),
+    seek: (seconds) => {
+      const target = Math.min(Math.max(clock + seconds, 0), end);
+      // A terminal can't undo output, so going back replays from the start.
+      if (target < clock) restart();
+      clock = target;
+    },
+    quit: () => clearStatus(),
+  });
+
+  restart();
+  let last = performance.now();
+  while (next < events.length) {
+    while (next < events.length && events[next].at <= clock) {
+      const { data, pause } = events[next++];
+      if (pause) {
+        // Inline, so it can smear a full-screen TUI until its next redraw.
+        write(
+          `${atLineStart ? '' : '\r\n'}\x1b[2m⏸ ${formatDuration(pause)} pause, shortened to ${formatDuration(idleLimit)}\x1b[0m\r\n`
+        );
+      }
+      write(data);
+    }
+    showTime();
+    await new Promise((r) => setTimeout(r, 50));
+    const now = performance.now();
+    if (!paused) clock += ((now - last) / 1000) * speed;
+    last = now;
   }
+  stopKeys();
+  clearStatus();
   process.stdout.write('\x1b[0m\r\n\x1b[2m■ end of recording\x1b[0m\r\n');
+}
+
+function listenForKeys(handlers: {
+  togglePause: () => void;
+  seek: (seconds: number) => void;
+  quit: () => void;
+}): () => void {
+  const stop = () => {
+    process.stdout.write('\x1b]0;\x07');
+    if (process.stdin.isTTY) process.stdin.setRawMode(false);
+    process.stdin.pause();
+  };
+  if (!process.stdin.isTTY) return stop;
+  process.stdin.setRawMode(true);
+  process.stdin.on('data', (chunk) => {
+    // Keys pressed quickly can arrive together in one chunk.
+    for (const [k] of chunk.toString().matchAll(/\x1b\[[A-D]|[^]/g)) {
+      if (k === ' ') handlers.togglePause();
+      else if (k === '\x1b[C') handlers.seek(1);
+      else if (k === '\x1b[D') handlers.seek(-1);
+      else if (k === 'q' || k === '\x03') {
+        stop();
+        handlers.quit();
+        process.stdout.write('\x1b[0m\r\n');
+        process.exit(0);
+      }
+    }
+  });
+  return stop;
+}
+
+function clockTime(seconds: number): string {
+  const whole = Math.floor(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 }
 
 function formatDuration(seconds: number): string {
