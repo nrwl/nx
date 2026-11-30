@@ -714,11 +714,13 @@ export function packageInstall(
 
 /**
  * Creates a new Angular CLI workspace or restores a cached one if exists.
+ * `devDependencies` are installed with the workspace and kept in the cache.
  * @returns the workspace name
  */
 export function runNgNew(
   packageManager = getSelectedPackageManager(),
-  angularCliVersion = defaultAngularCliVersion
+  angularCliVersion = defaultAngularCliVersion,
+  devDependencies: Record<string, string> = {}
 ): string {
   const pmc = getPackageManagerCommand({ packageManager });
 
@@ -770,6 +772,7 @@ export function runNgNew(
   updateJson('package.json', (json) => {
     updateAngularDependencies(json.dependencies ?? {});
     updateAngularDependencies(json.devDependencies ?? {});
+    json.devDependencies = { ...json.devDependencies, ...devDependencies };
     return json;
   });
 
