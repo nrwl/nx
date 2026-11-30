@@ -4,17 +4,10 @@ import {
   compileTypeScriptWatcher,
   TypeScriptCompilationOptions,
 } from './compilation';
-import type { Diagnostic } from 'typescript';
 import { NormalizedExecutorOptions } from '../schema';
 
+const TYPESCRIPT_FOUND_1_ERROR_WATCHING_FOR_FILE_CHANGES = 6193;
 const TYPESCRIPT_FOUND_N_ERRORS_WATCHING_FOR_FILE_CHANGES = 6194;
-// Typescript diagnostic message for 6194: Found {0} errors. Watching for file changes.
-// https://github.com/microsoft/TypeScript/blob/d45012c5e2ab122919ee4777a7887307c5f4a1e0/src/compiler/diagnosticMessages.json#L4763-L4766
-const ERROR_COUNT_REGEX = /Found (\d+) errors/;
-
-function getErrorCountFromMessage(messageText: string) {
-  return Number.parseInt(ERROR_COUNT_REGEX.exec(messageText)[1]);
-}
 
 export interface TypescriptCompilationResult {
   success: boolean;
@@ -43,16 +36,15 @@ export function compileTypeScriptFiles(
           if (normalizedOptions.watch) {
             const host = compileTypeScriptWatcher(
               tscOptions,
-              async (d: Diagnostic) => {
+              async (diagnostic, _newLine, _options, errorCount) => {
                 if (
-                  d.code === TYPESCRIPT_FOUND_N_ERRORS_WATCHING_FOR_FILE_CHANGES
+                  diagnostic.code ===
+                    TYPESCRIPT_FOUND_1_ERROR_WATCHING_FOR_FILE_CHANGES ||
+                  diagnostic.code ===
+                    TYPESCRIPT_FOUND_N_ERRORS_WATCHING_FOR_FILE_CHANGES
                 ) {
                   await postCompilationCallback();
-                  next(
-                    getResult(
-                      getErrorCountFromMessage(d.messageText as string) === 0
-                    )
-                  );
+                  next(getResult(errorCount === 0));
                 }
               }
             );

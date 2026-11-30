@@ -4,6 +4,8 @@ import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { stripVTControlCharacters } from 'node:util';
 import { dirname, join, relative } from 'path';
+import type { NormalizedExecutorOptions } from '../schema';
+import { compileTypeScriptFiles } from './compile-typescript-files';
 import { compileTypeScript, compileTypeScriptWatcher } from './compilation';
 
 // Real installs: the repo's `typescript` is TS 6, and 7.1 is aliased.
@@ -205,6 +207,56 @@ describe.each(typescriptInstalls)(
       expect(readFileSync(join(outputPath, 'src/index.js'), 'utf-8')).toMatch(
         'export const value = 1;'
       );
+    });
+
+    it('should report a build with one error as failed and the fixed build as successful in watch mode', async () => {
+      writeFileSync(
+        join(projectRoot, 'src/index.ts'),
+        `export const value: number = 'one';`
+      );
+      vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      const compilation = compileTypeScriptFiles(
+        {
+          watch: true,
+          mainOutputPath: join(outputPath, 'src/index.js'),
+        } as NormalizedExecutorOptions,
+        {
+          outputPath,
+          projectName: 'a',
+          projectRoot,
+          rootDir: projectRoot,
+          tsConfig,
+        },
+        () => {}
+      );
+      const results: boolean[] = [];
+      const consumed = (async () => {
+        for await (const { success } of compilation.iterator) {
+          results.push(success);
+        }
+      })();
+      try {
+        await vi.waitFor(() => expect(results).toHaveLength(1), {
+          timeout: 10_000,
+          interval: 50,
+        });
+
+        // On macOS, fs.watch misses a change made right after it starts.
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        writeFileSync(
+          join(projectRoot, 'src/index.ts'),
+          `export const value = 1;`
+        );
+        await vi.waitFor(() => expect(results.at(-1)).toBe(true), {
+          timeout: 10_000,
+          interval: 50,
+        });
+      } finally {
+        await compilation.close();
+        await consumed;
+      }
+
+      expect(results[0]).toBe(false);
     });
   }
 );
