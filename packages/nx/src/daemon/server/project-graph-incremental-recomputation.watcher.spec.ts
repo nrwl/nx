@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { TempFs } from '../../internal-testing-utils/temp-fs';
 
-// Loading the module under test pulls in the daemon server (via ./watcher),
-// which registers a process-global PerformanceObserver. That observer outlives
+// Loading the module under test pulls in the daemon's modules, which register
+// a process-global PerformanceObserver. That observer outlives
 // each test's isolated module registry, so a measure emitted by the last real
 // compute would dispatch after teardown and its lazy requires would throw.
 vi.mock('../../utils/perf-logging', () => ({}));
@@ -48,22 +48,20 @@ describe('getCachedSerializedProjectGraphPromise — watcher race coverage', () 
     const { setWorkspaceRoot } = await import('../../utils/workspace-root');
     setWorkspaceRoot(fs.tempDir);
 
-    const { watchWorkspace } = await import('./watcher');
-    const { storeWatcherInstance } = await import('./shutdown-utils');
-    const { getCachedSerializedProjectGraphPromise } =
+    const {
+      setupWorkspaceContext,
+      subscribeToWorkspaceChanges,
+      stopWatchingWorkspaceContext,
+    } = await import('../../utils/workspace-context');
+    const { getCachedSerializedProjectGraphPromise, routeAppliedChanges } =
       await import('./project-graph-incremental-recomputation');
-    const { routeWorkspaceChanges } =
-      await import('./file-watching/route-workspace-changes');
 
-    const fakeServer = {} as unknown as import('net').Server;
-    const watcher = await watchWorkspace(
-      fakeServer,
-      async (err: unknown, events: { type: string; path: string }[]) => {
-        if (err || !events) return;
-        routeWorkspaceChanges(events);
-      }
-    );
-    storeWatcherInstance(watcher);
+    setupWorkspaceContext(fs.tempDir, { watch: true });
+    subscribeToWorkspaceChanges(fs.tempDir, (err, batch) => {
+      if (err || !batch) return;
+      routeAppliedChanges(batch);
+    });
+    const watcher = { stop: async () => stopWatchingWorkspaceContext() };
 
     try {
       // First request — graph has no 'foo' project.
@@ -86,9 +84,8 @@ describe('getCachedSerializedProjectGraphPromise — watcher race coverage', () 
         second = await getCachedSerializedProjectGraphPromise();
       }
 
-      // The smoking gun. Without the fix, the watcher event could
-      // be missed and the daemon would re-serve the first graph
-      // (no 'foo').
+      // A missed watcher event makes the daemon re-serve the first
+      // graph, which has no 'foo'.
       expect(second.projectGraph?.nodes?.foo).toBeDefined();
       expect(second.projectGraph?.nodes?.foo?.data?.root).toBe('libs/foo');
     } finally {
@@ -213,7 +210,7 @@ describe('getCachedSerializedProjectGraphPromise — watcher race coverage', () 
       await new Promise((r) => setImmediate(r));
       await new Promise((r) => setImmediate(r));
 
-      // Without the fix this orphaned rejection is unhandled — the crash.
+      // An unhandled orphaned rejection crashes the daemon.
       expect(
         unhandled.filter(
           (r) =>
@@ -233,6 +230,84 @@ describe('getCachedSerializedProjectGraphPromise — watcher race coverage', () 
       expect(pluginsCallCount).toBeGreaterThan(callsBeforeRetry);
     } finally {
       process.removeListener('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('serves the newer graph when an older plugin load fails', async () => {
+    fs.createFilesSync({
+      'nx.json': JSON.stringify({}),
+      'libs/foo/project.json': JSON.stringify({ name: 'before' }),
+    });
+
+    vi.resetModules();
+    const { setWorkspaceRoot } = await import('../../utils/workspace-root');
+    setWorkspaceRoot(fs.tempDir);
+
+    let releaseOlderLoad: () => void;
+    const heldLoad = new Promise<void>((resolve) => {
+      releaseOlderLoad = resolve;
+    });
+    let olderLoadStarted: () => void;
+    const olderLoad = new Promise<void>((resolve) => {
+      olderLoadStarted = resolve;
+    });
+    let holdNextLoad = false;
+    let loadError: Error | undefined;
+    vi.doMock('../../project-graph/plugins/get-plugins', async () => {
+      const actual = await vi.importActual<
+        typeof import('../../project-graph/plugins/get-plugins')
+      >('../../project-graph/plugins/get-plugins');
+      return {
+        ...actual,
+        getPluginsSeparated: async (
+          ...args: Parameters<typeof actual.getPluginsSeparated>
+        ) => {
+          if (holdNextLoad) {
+            holdNextLoad = false;
+            olderLoadStarted();
+            await heldLoad;
+            throw new Error('The older plugin load failed');
+          }
+          if (loadError) {
+            throw loadError;
+          }
+          return actual.getPluginsSeparated(...args);
+        },
+      };
+    });
+    const {
+      getCachedSerializedProjectGraphPromise,
+      invalidateGraphCache,
+      scheduleProjectGraphRecomputation,
+    } = await import('./project-graph-incremental-recomputation');
+
+    const before = await getCachedSerializedProjectGraphPromise();
+    expect(before.projectGraph.nodes.before).toBeDefined();
+
+    holdNextLoad = true;
+    invalidateGraphCache();
+    const early = getCachedSerializedProjectGraphPromise();
+    try {
+      await olderLoad;
+      fs.createFileSync(
+        'libs/foo/project.json',
+        JSON.stringify({ name: 'after' })
+      );
+      scheduleProjectGraphRecomputation([], ['libs/foo/project.json'], []);
+      const after = await getCachedSerializedProjectGraphPromise();
+      expect(after.projectGraph.nodes.after).toBeDefined();
+      loadError = new Error('The newer graph should still be cached');
+    } finally {
+      releaseOlderLoad();
+    }
+
+    for (const result of [
+      await early,
+      await getCachedSerializedProjectGraphPromise(),
+    ]) {
+      expect(result.error).toBeNull();
+      expect(result.projectGraph.nodes.after).toBeDefined();
+      expect(result.projectGraph.nodes.before).toBeUndefined();
     }
   });
 });

@@ -1,13 +1,10 @@
-// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`ci-workflow generator connected to nxCloud circleci pipeline should match snapshot 1`] = `
+exports[`ci-workflow generator > connected to nxCloud > circleci pipeline > should match snapshot 1`] = `
 "version: 2.1
 
 orbs:
   nx: nrwl/nx@1.6.2
-
-env:
-  NX_BATCH_MODE: true
 
 jobs:
   main:
@@ -28,10 +25,6 @@ jobs:
       # # Nx Affected runs only tasks affected by the changes in this PR/commit. Learn more: https://nx.dev/ci/features/affected.
       - run:
           command: ./nx affected --base=$NX_BASE --head=$NX_HEAD -t build
-      # Nx Cloud recommends fixes for failures to help you get CI green faster. Learn more: https://nx.dev/ci/features/self-healing-ci
-      - run:
-          command: ./nx fix-ci
-          when: always
 
 workflows:
   version: 2
@@ -42,7 +35,7 @@ workflows:
 "
 `;
 
-exports[`ci-workflow generator connected to nxCloud github pipeline should match snapshot 1`] = `
+exports[`ci-workflow generator > connected to nxCloud > github pipeline > should match snapshot 1`] = `
 "name: CI
 
 on:
@@ -54,9 +47,6 @@ on:
 permissions:
   actions: read
   contents: read
-
-env:
-  NX_BATCH_MODE: true
 
 jobs:
   main:
@@ -81,20 +71,42 @@ jobs:
 
       # # Nx Affected runs only tasks affected by the changes in this PR/commit. Learn more: https://nx.dev/ci/features/affected.
       - run: ./nx affected -t build
-      # Nx Cloud recommends fixes for failures to help you get CI green faster. Learn more: https://nx.dev/ci/features/self-healing-ci
-      - run: ./nx fix-ci
-        if: always()
 "
 `;
 
-exports[`ci-workflow generator not connected to nxCloud circleci pipeline should match snapshot 1`] = `
+exports[`ci-workflow generator > connected to nxCloud > nx-cloud pipeline > should match snapshot 1`] = `
+"# yaml-language-server: $schema=https://cloud.nx.app/nx-cloud/static/schemas/workflow.schema.json
+# Nx Cloud CI runs this pipeline. It is in private beta, see https://nx.dev/docs/features/ci-features#run-ci-on-nx-cloud
+# Learn how to configure this file at https://nx.dev/docs/reference/nx-cloud/ci-config
+name: CI
+
+on:
+  pull-requests:
+    event: PR
+  main-pushes:
+    event: PUSH
+    branches: [main]
+
+worker-templates:
+  default:
+    workers: 3 linux-medium-dotnet
+    stop-after:
+      - build
+
+jobs:
+  main:
+    runs-on: linux-medium-dotnet
+    workers: default
+    steps:
+      - run: ./nx affected -t build
+"
+`;
+
+exports[`ci-workflow generator > not connected to nxCloud > circleci pipeline > should match snapshot 1`] = `
 "version: 2.1
 
 orbs:
   nx: nrwl/nx@1.6.2
-
-env:
-  NX_BATCH_MODE: true
 
 jobs:
   main:
@@ -115,10 +127,6 @@ jobs:
       # # Nx Affected runs only tasks affected by the changes in this PR/commit. Learn more: https://nx.dev/ci/features/affected.
       - run:
           command: ./nx affected --base=$NX_BASE --head=$NX_HEAD -t build
-      # Nx Cloud recommends fixes for failures to help you get CI green faster. Learn more: https://nx.dev/ci/features/self-healing-ci
-      - run:
-          command: ./nx fix-ci
-          when: always
 
 workflows:
   version: 2
@@ -129,7 +137,7 @@ workflows:
 "
 `;
 
-exports[`ci-workflow generator not connected to nxCloud github pipeline should match snapshot 1`] = `
+exports[`ci-workflow generator > not connected to nxCloud > github pipeline > should match snapshot 1`] = `
 "name: CI
 
 on:
@@ -141,9 +149,6 @@ on:
 permissions:
   actions: read
   contents: read
-
-env:
-  NX_BATCH_MODE: true
 
 jobs:
   main:
@@ -168,8 +173,33 @@ jobs:
 
       # # Nx Affected runs only tasks affected by the changes in this PR/commit. Learn more: https://nx.dev/ci/features/affected.
       - run: ./nx affected -t build
-      # Nx Cloud recommends fixes for failures to help you get CI green faster. Learn more: https://nx.dev/ci/features/self-healing-ci
-      - run: ./nx fix-ci
-        if: always()
+"
+`;
+
+exports[`ci-workflow generator > not connected to nxCloud > nx-cloud pipeline > should match snapshot 1`] = `
+"# yaml-language-server: $schema=https://cloud.nx.app/nx-cloud/static/schemas/workflow.schema.json
+# Nx Cloud CI runs this pipeline. It is in private beta, see https://nx.dev/docs/features/ci-features#run-ci-on-nx-cloud
+# Learn how to configure this file at https://nx.dev/docs/reference/nx-cloud/ci-config
+name: CI
+
+on:
+  pull-requests:
+    event: PR
+  main-pushes:
+    event: PUSH
+    branches: [main]
+
+worker-templates:
+  default:
+    workers: 3 linux-medium-dotnet
+    stop-after:
+      - build
+
+jobs:
+  main:
+    runs-on: linux-medium-dotnet
+    workers: default
+    steps:
+      - run: ./nx affected -t build
 "
 `;

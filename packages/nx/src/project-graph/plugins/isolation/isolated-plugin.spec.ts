@@ -5,6 +5,7 @@ import {
   connectToWorker,
   describeWorkerExit,
   getPluginWorkerSocketId,
+  getRefusedSocketOperation,
   isPluginWorkerSocketRefusal,
   IsolatedPlugin,
   LoadResultPayload,
@@ -103,7 +104,6 @@ describe('IsolatedPlugin', () => {
     plugin._alive = true;
     plugin.pendingCount = 0;
     plugin.spawnAndConnectCount = 0;
-    plugin.shutdownCount = 0;
 
     // Mock spawnAndConnect
     const spawnAndConnect = vi.fn().mockImplementation(async () => {
@@ -116,7 +116,6 @@ describe('IsolatedPlugin', () => {
     // Mock shutdown
     const shutdown = vi.fn().mockImplementation(async () => {
       plugin._alive = false;
-      plugin.shutdownCount++;
     });
     plugin.shutdown = shutdown;
 
@@ -337,6 +336,78 @@ describe('IsolatedPlugin', () => {
     });
   });
 
+  describe('a connect the operating system refuses', () => {
+    afterEach(() => {
+      vi.mocked(waitForSocketConnection).mockReset();
+    });
+
+    // A sandbox that allows the worker's bind and refuses the host's connect:
+    // ENOENT until the worker listens, then EPERM.
+    it('stops polling, stops the worker and reports a refusal', async () => {
+      const worker = new EventEmitter() as any;
+      worker.kill = vi.fn();
+      vi.mocked(waitForSocketConnection).mockImplementation(
+        async (socketPath: string, options) => {
+          for (const code of ['ENOENT', 'EPERM']) {
+            const error = Object.assign(
+              new Error(`connect ${code} ${socketPath}`),
+              { code }
+            );
+            if (options?.onConnectError?.(error, socketPath)) {
+              return null;
+            }
+          }
+          throw new Error('polled past a refused connect');
+        }
+      );
+
+      const error = await connectToWorker(
+        worker,
+        '/mock/socket/path',
+        'test-plugin'
+      ).catch((e) => e);
+
+      expect(getRefusedSocketOperation(error)).toBe('connect');
+      expect(error.message).toContain('connect EPERM /mock/socket/path');
+      expect(error.message).toContain('connect to its unix socket');
+      expect(error.message).not.toContain('NX_SOCKET_DIR');
+      expect(worker.kill).toHaveBeenCalled();
+    });
+  });
+
+  describe('a load that fails', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('puts the worker down instead of leaving it loading', async () => {
+      const shutdown = vi.spyOn(IsolatedPlugin.prototype as any, 'shutdown');
+      vi.spyOn(
+        IsolatedPlugin.prototype as any,
+        'spawnAndConnect'
+      ).mockRejectedValue(new Error('Loading "test-plugin" timed out'));
+
+      await expect(IsolatedPlugin.load('test-plugin', '/root')).rejects.toThrow(
+        'timed out'
+      );
+
+      expect(shutdown).toHaveBeenCalled();
+    });
+
+    it('ends the socket of a worker that never answered a load', () => {
+      const plugin: any = Object.create(IsolatedPlugin.prototype);
+      const socket = { end: vi.fn() };
+      // What a load timeout leaves behind: connected, never alive.
+      plugin._alive = false;
+      plugin.worker = null;
+      plugin.socket = socket;
+
+      plugin.shutdown();
+
+      expect(socket.end).toHaveBeenCalled();
+    });
+  });
+
   describe('lifecycle integration', () => {
     it('should shutdown after single-hook plugin completes', async () => {
       const { plugin, shutdown } = createTestPlugin(
@@ -398,6 +469,57 @@ describe('IsolatedPlugin', () => {
     });
   });
 
+  describe('environment updates during worker restart', () => {
+    it('forwards an update to a worker whose restart is still connecting', async () => {
+      const loadResult = createLoadResult({
+        createNodesPattern: '**/*.json',
+        hasCreateDependencies: true,
+      });
+      const { plugin, spawnAndConnect, sendRequest } =
+        createTestPlugin(loadResult);
+      await plugin.shutdown();
+
+      let finishConnecting: () => void;
+      spawnAndConnect.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finishConnecting = () => {
+              plugin._alive = true;
+              resolve(loadResult);
+            };
+          })
+      );
+      sendRequest.mockImplementation((type: string) =>
+        type === 'setWorkerEnv'
+          ? { success: true }
+          : { success: true, result: [] }
+      );
+
+      const hook = plugin.createNodes[1]([], {});
+      const env = { BASE_URL: 'http://localhost:4301' };
+      const update = plugin.setWorkerEnv(env);
+      expect(sendRequest).not.toHaveBeenCalled();
+
+      finishConnecting();
+      await Promise.all([hook, update]);
+
+      expect(spawnAndConnect).toHaveBeenCalledTimes(1);
+      expect(sendRequest).toHaveBeenCalledWith('setWorkerEnv', env);
+    });
+
+    it('does not start a stopped worker just to update its environment', async () => {
+      const { plugin, spawnAndConnect, sendRequest } = createTestPlugin(
+        createLoadResult({ createNodesPattern: '**/*.json' })
+      );
+      await plugin.shutdown();
+
+      await plugin.setWorkerEnv({ BASE_URL: 'http://localhost:4301' });
+
+      expect(spawnAndConnect).not.toHaveBeenCalled();
+      expect(sendRequest).not.toHaveBeenCalled();
+    });
+  });
+
   describe('restart on hook call after shutdown', () => {
     it('should restart worker when calling hook after shutdown', async () => {
       const { plugin, spawnAndConnect, shutdown } = createTestPlugin(
@@ -454,6 +576,42 @@ describe('IsolatedPlugin', () => {
 
       // Now should shutdown
       expect(shutdown).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('a released plugin', () => {
+    // Later hooks in the phase, so only the release can shut the worker down.
+    const graphHooks = {
+      createNodesPattern: '**/*.json',
+      hasCreateDependencies: true,
+      hasCreateMetadata: true,
+    };
+
+    it('answers a straggling call and then puts the worker back down', async () => {
+      const { plugin, spawnAndConnect, shutdown } = createTestPlugin(
+        createLoadResult(graphHooks)
+      );
+
+      plugin.dispose();
+      expect(shutdown).toHaveBeenCalledTimes(1);
+
+      // A caller that took this plugin while it was still the current one.
+      await plugin.createNodes![1]([], {} as any);
+
+      expect(spawnAndConnect).toHaveBeenCalledTimes(1);
+      expect(shutdown).toHaveBeenCalledTimes(2);
+      expect(plugin._alive).toBe(false);
+    });
+
+    it('keeps the worker up for the rest of the phase while it is still held', async () => {
+      const { plugin, shutdown } = createTestPlugin(
+        createLoadResult(graphHooks)
+      );
+
+      await plugin.createNodes![1]([], {} as any);
+
+      expect(shutdown).not.toHaveBeenCalled();
+      expect(plugin._alive).toBe(true);
     });
   });
 

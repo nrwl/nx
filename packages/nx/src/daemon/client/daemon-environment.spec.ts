@@ -1,4 +1,12 @@
-import { delimiter } from 'node:path';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
 import {
   applyDaemonEnvFromClient,
   getAppliedDaemonClientEnv,
@@ -8,6 +16,8 @@ import {
   getDaemonSpawnEnv,
   hashDaemonClientEnv,
   normalizeDaemonEnvironmentForGraph,
+  withoutBerryBinFolders,
+  withTrustedBerryBinFolders,
 } from './daemon-environment';
 
 describe('daemon environment', () => {
@@ -60,6 +70,42 @@ describe('daemon environment', () => {
       expect(env.PWD).toBeUndefined();
       expect(env.INIT_CWD).toBeUndefined();
       expect(env.COLOR).toBeUndefined();
+    });
+
+    it('should exclude package-manager vars not covered by the lowercase prefixes', () => {
+      process.env.PNPM_HOME = '/home/user/.local/share/pnpm';
+      process.env.PNPM_SCRIPT_SRC_DIR = '/some/project/subdir';
+      process.env.COREPACK_ENABLE_STRICT = '0';
+      process.env.COREPACK_ROOT = '/usr/lib/node_modules/corepack';
+
+      const env = getDaemonEnv();
+
+      expect(env.PNPM_HOME).toBeUndefined();
+      expect(env.PNPM_SCRIPT_SRC_DIR).toBeUndefined();
+      expect(env.COREPACK_ENABLE_STRICT).toBeUndefined();
+      expect(env.COREPACK_ROOT).toBeUndefined();
+    });
+
+    it('should exclude the vars git sets when Nx runs from a hook', () => {
+      process.env.GIT_INDEX_FILE = '/repo/.git/index.lock';
+      process.env.GIT_PREFIX = 'packages/nx/';
+      process.env.GIT_REFLOG_ACTION = 'pull';
+      process.env.GIT_AUTHOR_DATE = '@1754990000 +0000';
+      process.env.GIT_COMMITTER_DATE = '@1754990000 +0000';
+
+      const env = getDaemonEnv();
+
+      expect(env.GIT_INDEX_FILE).toBeUndefined();
+      expect(env.GIT_PREFIX).toBeUndefined();
+      expect(env.GIT_REFLOG_ACTION).toBeUndefined();
+      expect(env.GIT_AUTHOR_DATE).toBeUndefined();
+      expect(env.GIT_COMMITTER_DATE).toBeUndefined();
+    });
+
+    it('should exclude NX_CONSOLE', () => {
+      process.env.NX_CONSOLE = 'true';
+
+      expect(getDaemonEnv().NX_CONSOLE).toBeUndefined();
     });
 
     it('should exclude terminal identification vars', () => {
@@ -182,6 +228,28 @@ describe('daemon environment', () => {
       expect(env.CLAUDE_CODE_SESSION_ID).toBeUndefined();
     });
 
+    it('should exclude Antigravity harness vars while preserving other AGY_ vars', () => {
+      process.env.ANTIGRAVITY_AGENT = '1';
+      process.env.ANTIGRAVITY_CONVERSATION_ID = 'per-session-uuid';
+      process.env.ANTIGRAVITY_TRAJECTORY_ID = 'per-session-trajectory';
+      process.env.ANTIGRAVITY_CSRF_TOKEN = 'per-session-token';
+      process.env.ANTIGRAVITY_LS_ADDRESS = '127.0.0.1:12345';
+      process.env.ANTIGRAVITY_LS_VERSION = '1.0.0';
+      process.env.AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP = '1';
+      process.env.AGY_CUSTOM_SETTING = 'keep-me';
+
+      const env = getDaemonEnv();
+
+      expect(env.ANTIGRAVITY_AGENT).toBeUndefined();
+      expect(env.ANTIGRAVITY_CONVERSATION_ID).toBeUndefined();
+      expect(env.ANTIGRAVITY_TRAJECTORY_ID).toBeUndefined();
+      expect(env.ANTIGRAVITY_CSRF_TOKEN).toBeUndefined();
+      expect(env.ANTIGRAVITY_LS_ADDRESS).toBeUndefined();
+      expect(env.ANTIGRAVITY_LS_VERSION).toBeUndefined();
+      expect(env.AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP).toBeUndefined();
+      expect(env.AGY_CUSTOM_SETTING).toBe('keep-me');
+    });
+
     it('should exclude Nx CLI mechanics vars', () => {
       process.env.NX_CLI_SET = 'true';
       process.env.NX_WORKSPACE_ROOT_PATH = '/workspace/root';
@@ -295,6 +363,31 @@ describe('daemon environment', () => {
 
       expect('NX_MAX_MESSAGE_SIZE' in getDaemonSpawnEnv()).toBe(false);
     });
+
+    it('should keep TMPDIR so the daemon and its children use the spawning user temp dir', () => {
+      process.env.TMPDIR = '/private/user/tmp';
+
+      expect(getDaemonSpawnEnv().TMPDIR).toBe('/private/user/tmp');
+      expect(getDaemonEnv().TMPDIR).toBeUndefined();
+    });
+
+    it('should not add TMPDIR when the client does not have it', () => {
+      delete process.env.TMPDIR;
+
+      expect('TMPDIR' in getDaemonSpawnEnv()).toBe(false);
+    });
+
+    it('should keep NX_ALLOW_INSECURE_DIRECTORIES in the spawn env but not reflect it', () => {
+      process.env.NX_ALLOW_INSECURE_DIRECTORIES = 'true';
+
+      expect(getDaemonSpawnEnv().NX_ALLOW_INSECURE_DIRECTORIES).toBe('true');
+      expect(getDaemonEnv().NX_ALLOW_INSECURE_DIRECTORIES).toBeUndefined();
+
+      delete process.env.NX_ALLOW_INSECURE_DIRECTORIES;
+      expect('NX_ALLOW_INSECURE_DIRECTORIES' in getDaemonSpawnEnv()).toBe(
+        false
+      );
+    });
   });
 
   describe('applyDaemonEnvFromClient', () => {
@@ -329,6 +422,15 @@ describe('daemon environment', () => {
 
       expect(changed).not.toContain('NX_MAX_MESSAGE_SIZE');
       expect(process.env.NX_MAX_MESSAGE_SIZE).toBe('1048576');
+    });
+
+    it('should keep the spawn-time TMPDIR across clients that do not set it', () => {
+      process.env.TMPDIR = '/private/user/tmp';
+
+      const changed = applyDaemonEnvFromClient({});
+
+      expect(changed).not.toContain('TMPDIR');
+      expect(process.env.TMPDIR).toBe('/private/user/tmp');
     });
 
     it('should converge after one application of a client env payload', () => {
@@ -636,4 +738,99 @@ describe('daemon environment', () => {
       ).toEqual(['A', 'C', 'D']);
     });
   });
+
+  describe.skipIf(process.platform === 'win32')(
+    'Yarn Berry bin folders on PATH',
+    () => {
+      let root: string;
+
+      beforeEach(() => {
+        root = mkdtempSync(join(tmpdir(), 'nx-berry-'));
+      });
+
+      afterEach(() => {
+        vi.restoreAllMocks();
+        rmSync(root, { recursive: true, force: true });
+      });
+
+      function berryFolder(name: string, mode = 0o755): string {
+        const dir = join(root, name);
+        mkdirSync(dir);
+        chmodSync(dir, mode);
+        return dir;
+      }
+
+      function yarnEnv(folder: string, ...rest: string[]) {
+        return {
+          BERRY_BIN_FOLDER: folder,
+          PATH: [folder, ...rest, '/usr/bin'].join(delimiter),
+        };
+      }
+
+      it('spawns the daemon without any Berry folder on PATH', () => {
+        const inner = berryFolder('xfs-0000000a');
+        const outer = berryFolder('xfs-0000000b');
+        Object.assign(process.env, yarnEnv(inner, outer));
+
+        const env = getDaemonSpawnEnv();
+
+        expect(env.PATH).toEqual('/usr/bin');
+        expect(env.BERRY_BIN_FOLDER).toEqual(inner);
+      });
+
+      it('strips every Berry folder for work that outlives the client', () => {
+        const folder = berryFolder('xfs-1a2b3c4d');
+
+        const env = withoutBerryBinFolders(yarnEnv(folder));
+
+        expect(env).toEqual({ PATH: '/usr/bin' });
+      });
+
+      it('keeps an owner-only folder for a live client', () => {
+        const folder = berryFolder('xfs-1a2b3c4d');
+
+        expect(withTrustedBerryBinFolders(yarnEnv(folder))).toEqual(
+          yarnEnv(folder)
+        );
+      });
+
+      it.each([
+        ['deleted', () => join(root, 'xfs-1a2b3c4d')],
+        ['group-writable', () => berryFolder('xfs-1a2b3c4d', 0o775)],
+        ['world-writable', () => berryFolder('xfs-1a2b3c4d', 0o777)],
+        [
+          'a symlink',
+          () => {
+            const link = join(root, 'xfs-1a2b3c4d');
+            symlinkSync(berryFolder('elsewhere'), link);
+            return link;
+          },
+        ],
+      ])('drops a live client folder that is %s', (_, makeFolder) => {
+        const env = withTrustedBerryBinFolders(yarnEnv(makeFolder()));
+
+        expect(env).toEqual({ PATH: '/usr/bin' });
+      });
+
+      it('drops a live client folder owned by another user', () => {
+        const folder = berryFolder('xfs-1a2b3c4d');
+        const uid = process.getuid();
+        vi.spyOn(process, 'getuid').mockReturnValue(uid + 1);
+
+        const env = withTrustedBerryBinFolders(yarnEnv(folder));
+
+        expect(env).toEqual({ PATH: '/usr/bin' });
+      });
+
+      it("checks enclosing Yarn invocations' folders too", () => {
+        const inner = berryFolder('xfs-0000000a');
+        const outer = join(root, 'xfs-0000000b');
+        const notBerry = berryFolder('xfs-tools', 0o777);
+
+        const env = withTrustedBerryBinFolders(yarnEnv(inner, outer, notBerry));
+
+        expect(env.PATH).toEqual([inner, notBerry, '/usr/bin'].join(delimiter));
+      });
+    }
+  );
 });

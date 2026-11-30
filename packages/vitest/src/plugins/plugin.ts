@@ -1,15 +1,18 @@
 import {
+  applyTestFileDirectives,
   calculateHashesForCreateNodes,
   getNamedInputs,
   PluginCache,
   hashObject,
   workspaceDataDirectory,
   deriveGroupNameFromTarget,
+  getFilesInDirectoryUsingContext,
   globWithWorkspaceContext,
   quoteShellArg,
+  retryOnRequireEsmRace,
 } from '@nx/devkit/internal';
 import {
-  CreateDependencies,
+  escapeGlob,
   CreateNodesContext,
   createNodesFromFiles,
   CreateNodes,
@@ -34,6 +37,10 @@ import {
   loadViteDynamicImport,
   loadVitestConfigDynamicImport,
 } from '../utils/executor-utils';
+import {
+  collectSetupFileInputs,
+  resolveSetupFileCandidates,
+} from './setup-file-inputs';
 
 export interface VitestPluginOptions {
   testTargetName?: string;
@@ -72,15 +79,16 @@ export interface VitestPluginOptions {
    * @default 'glob'
    */
   discoverTestFiles?: 'glob' | 'vitest';
+  /**
+   * Where Vitest runs from. `workspaceRoot` runs it from the workspace root
+   * with `--root <projectRoot>`.
+   * @default 'projectRoot'
+   */
+  cwd?: 'projectRoot' | 'workspaceRoot';
 }
 
-type VitestTargets = Pick<ProjectConfiguration, 'targets' | 'metadata'>;
-
-/**
- * @deprecated The 'createDependencies' function is now a no-op. This functionality is included in 'createNodesV2'.
- */
-export const createDependencies: CreateDependencies = () => {
-  return [];
+type VitestTargets = Pick<ProjectConfiguration, 'targets' | 'metadata'> & {
+  setupFileCandidates: string[];
 };
 
 const vitestConfigGlob = '**/{vite,vitest}.config.{js,ts,mjs,mts,cjs,cts}';
@@ -135,6 +143,8 @@ export const createNodes: CreateNodes<VitestPluginOptions> = [
       ])
     );
 
+    const setupTsconfigJsonCache: RawTsconfigJsonCache = new Map();
+
     try {
       return await createNodesFromFiles(
         async (configFile, _, context, idx) => {
@@ -145,7 +155,12 @@ export const createNodes: CreateNodes<VitestPluginOptions> = [
           // Adding the config file path to the hash ensures that the final hash value is different
           // for different config files.
           const hash = hashes[idx] + configFile;
-          if (!targetsCache.has(hash)) {
+          const cachedTargets = targetsCache.get(hash);
+          // Older cache entries predate `setupFileCandidates`.
+          if (
+            cachedTargets === undefined ||
+            (cachedTargets && !cachedTargets.setupFileCandidates)
+          ) {
             const result = await buildVitestTargets(
               configFile,
               projectRoot,
@@ -164,11 +179,19 @@ export const createNodes: CreateNodes<VitestPluginOptions> = [
           if (!cached) {
             return { projects: {} };
           }
-          const { metadata, targets } = cached;
+          const { metadata, targets, setupFileCandidates } = cached;
 
           const project: ProjectConfiguration = {
             root: projectRoot,
-            targets,
+            // Resolved on every run: the cache key does not cover setup files
+            // or their tsconfigs.
+            targets: withSetupFileInputs(
+              targets,
+              setupFileCandidates,
+              projectRoot,
+              context.workspaceRoot,
+              setupTsconfigJsonCache
+            ),
             metadata,
           };
 
@@ -212,19 +235,6 @@ async function buildVitestTargets(
     // do nothing
   }
 
-  // Workaround for race condition with ESM-only Vite plugins (e.g. @vitejs/plugin-vue@6+)
-  // If vite.config.ts is compiled as CJS, then when both require('@vitejs/plugin-vue') and import('@vitejs/plugin-vue')
-  // are pending in the same process, Node will throw an error:
-  // Error [ERR_INTERNAL_ASSERTION]: Cannot require() ES Module @vitejs/plugin-vue/dist/index.js because it is not yet fully loaded.
-  // This may be caused by a race condition if the module is simultaneously dynamically import()-ed via Promise.all().
-  try {
-    const importVuePlugin = () =>
-      new Function('return import("@vitejs/plugin-vue")')();
-    await importVuePlugin();
-  } catch {
-    // Plugin not installed or not needed, ignore
-  }
-
   // Workaround for race condition with vitest/node on Node 24+
   // When multiple vitest.config files are processed in parallel, Node can throw:
   // Error [ERR_INTERNAL_ASSERTION]: Cannot require() ES Module vitest/dist/node.js
@@ -239,12 +249,30 @@ async function buildVitestTargets(
   }
 
   const { resolveConfig } = await loadViteDynamicImport();
-  const viteBuildConfig = await resolveConfig(
-    {
-      configFile: absoluteConfigFilePath,
-      mode: 'development',
-    },
-    'build'
+  // Vite fills a missing `root` with `process.cwd()`, which at graph time is
+  // the workspace root - not where the task runs. Capture what the config
+  // actually authored so a relative path can be resolved the way Vitest will.
+  let authoredViteRoot: string | undefined;
+  const viteBuildConfig = await retryOnRequireEsmRace(() =>
+    resolveConfig(
+      {
+        configFile: absoluteConfigFilePath,
+        mode: 'development',
+        plugins: [
+          {
+            name: 'nx-capture-authored-vitest-root',
+            enforce: 'post' as const,
+            config: {
+              order: 'post' as const,
+              handler(config: { root?: string }) {
+                authoredViteRoot = config.root;
+              },
+            },
+          },
+        ],
+      },
+      'build'
+    )
   );
 
   // A root config that aggregates project configs via `test.projects` is just an
@@ -268,14 +296,25 @@ async function buildVitestTargets(
   const namedInputs = getNamedInputs(projectRoot, context);
 
   const targets: Record<string, TargetConfiguration> = {};
+  let setupFileCandidates: string[] = [];
+  const { cwd, rootArg } = getRunLocation(projectRoot, options.cwd);
 
   // if file is vitest.config or vite.config has definition for test, create targets for test and/or atomized tests
   if (configFilePath.includes('vitest.config') || hasTest) {
     const isTypecheckEnabled = !!viteBuildConfig.test?.typecheck?.enabled;
+    setupFileCandidates = resolveSetupFileCandidates(
+      viteBuildConfig,
+      projectRoot,
+      context.workspaceRoot,
+      cwd,
+      // `--root` replaces an authored root.
+      rootArg ? undefined : authoredViteRoot
+    );
     targets[options.testTargetName] = await testTarget(
       namedInputs,
       testOutputs,
-      projectRoot,
+      cwd,
+      rootArg,
       options.testMode,
       pmc,
       isTypecheckEnabled,
@@ -307,45 +346,51 @@ async function buildVitestTargets(
       // Capture the raw root after user hooks: graph construction and the
       // atom run resolve it against different cwds.
       let configuredViteRoot: string | undefined;
-      const viteServeConfig = await resolveConfig(
-        {
-          configFile: absoluteConfigFilePath,
-          mode: 'test',
-          plugins: [
-            {
-              // Promotes test.root before user hooks as Vitest does, so a
-              // later hook can override it. No options.root: atoms pass no --root.
-              name: 'nx-promote-vitest-root',
-              enforce: 'pre' as const,
-              config(config: { root?: string; test?: { root?: string } }) {
-                if (config.test?.root) {
-                  return { root: config.test.root };
-                }
-              },
-            },
-            {
-              name: 'nx-capture-vitest-root',
-              enforce: 'post' as const,
-              config: {
-                order: 'post' as const,
-                handler(config: { root?: string }) {
-                  configuredViteRoot = config.root;
+      const fullProjectRoot = resolve(context.workspaceRoot, projectRoot);
+      const fullRunCwd = resolve(context.workspaceRoot, cwd);
+      const viteServeConfig = await retryOnRequireEsmRace(() =>
+        resolveConfig(
+          {
+            configFile: absoluteConfigFilePath,
+            mode: 'test',
+            // Mirrors the atoms' `--root`, which replaces the config's `root`.
+            ...(rootArg ? { root: fullProjectRoot } : {}),
+            plugins: [
+              {
+                // Promotes test.root before user hooks as Vitest does, so a
+                // later hook can override it.
+                name: 'nx-promote-vitest-root',
+                enforce: 'pre' as const,
+                config(config: { root?: string; test?: { root?: string } }) {
+                  if (config.test?.root) {
+                    return { root: config.test.root };
+                  }
                 },
               },
-            },
-          ],
-        },
-        'serve'
+              {
+                name: 'nx-capture-vitest-root',
+                enforce: 'post' as const,
+                config: {
+                  order: 'post' as const,
+                  handler(config: { root?: string }) {
+                    configuredViteRoot = config.root;
+                  },
+                },
+              },
+            ],
+          },
+          'serve'
+        )
       );
-      const projectRootRelativeTestPaths =
-        await getTestPathsRelativeToProjectRoot(
-          projectRoot,
-          context.workspaceRoot,
-          // Only the glob path reads this config; the opt-out path forces the
-          // runtime by receiving no config, and takes `test.dir` separately.
-          useGlobDiscovery ? viteServeConfig : undefined,
-          viteServeConfig.test?.dir
-        );
+      const discoveredTestFiles = await getTestPathsRelativeToProjectRoot(
+        projectRoot,
+        context.workspaceRoot,
+        fullRunCwd,
+        // Only the glob path reads this config; the opt-out path forces the
+        // runtime by receiving no config, and takes `test.dir` separately.
+        useGlobDiscovery ? viteServeConfig : undefined,
+        viteServeConfig.test?.dir
+      );
 
       // Each atom writes coverage to its own directory or the reports would
       // overwrite one another. The nested flag never enables coverage.
@@ -354,24 +399,24 @@ async function buildVitestTargets(
       // Atom directories mirror spec paths. A shared base outside the project
       // gets a project-root prefix unless it already ends with it, as the
       // generated `<offset>/coverage/<projectRoot>` configs do.
-      const fullProjectRoot = resolve(context.workspaceRoot, projectRoot);
       // A relative reportsDirectory resolves against the Vitest root, mapped
-      // here as the atom run would (cwd is the project root). A root computed
-      // from runtime state such as `process.cwd()` cannot be mapped and is
-      // not supported.
+      // here as the atom run would from its cwd. A root computed from runtime
+      // state such as `process.cwd()` cannot be mapped and is not supported.
       const effectiveVitestRoot = !configuredViteRoot
         ? fullProjectRoot
         : isAbsolute(configuredViteRoot)
           ? configuredViteRoot
-          : resolve(fullProjectRoot, configuredViteRoot);
+          : resolve(fullRunCwd, configuredViteRoot);
       const resolvedReportsDirectory = resolve(
         effectiveVitestRoot,
         coverageReportsDirectory
       );
-      // Vitest refuses a reports directory equal to its root or cwd, and redirecting
-      // under it would point each atom at its own spec path for coverage to delete.
+      // Vitest refuses a reports directory equal to its root or cwd. Redirecting
+      // under one of those or the project root would point each atom at its own
+      // spec path for coverage to delete.
       const vitestRejectsReportsDirectory =
         relative(effectiveVitestRoot, resolvedReportsDirectory) === '' ||
+        relative(fullRunCwd, resolvedReportsDirectory) === '' ||
         relative(fullProjectRoot, resolvedReportsDirectory) === '';
       const atomSubfolderPrefix =
         isPathOutside(relative(fullProjectRoot, resolvedReportsDirectory)) &&
@@ -386,7 +431,7 @@ async function buildVitestTargets(
       );
       const atomOutputs: string[] = [];
 
-      for (const relativePath of projectRootRelativeTestPaths) {
+      for (const relativePath of discoveredTestFiles.testPaths) {
         if (relativePath.includes('../')) {
           throw new Error(
             '@nx/vitest attempted to run tests outside of the project root. This is not supported and should not happen. Please open an issue at https://github.com/nrwl/nx/issues/new/choose with the following information:\n\n' +
@@ -394,7 +439,7 @@ async function buildVitestTargets(
                 {
                   projectRoot,
                   relativePath,
-                  projectRootRelativeTestPaths,
+                  projectRootRelativeTestPaths: discoveredTestFiles.testPaths,
                   context,
                 },
                 null,
@@ -412,10 +457,14 @@ async function buildVitestTargets(
           ? join(coverageReportsDirectory, outputSubfolder)
           : joinPathFragments(coverageReportsDirectory, outputSubfolder);
         const targetName = `${options.ciTargetName}--${relativePath}`;
+        // A path from the cwd still matches under `test.dir` or `test.root`.
+        const testFileFilter = rootArg
+          ? joinPathFragments(projectRoot, relativePath)
+          : relativePath;
         dependsOn.push(targetName);
-        targets[targetName] = {
+        const atomTarget: TargetConfiguration = {
           // It does not make sense to run atomized tests in watch mode as they are intended to be run in CI
-          command: `vitest run ${quoteShellArg(relativePath)}${
+          command: `vitest run${rootArg} ${quoteShellArg(testFileFilter)}${
             vitestRejectsReportsDirectory
               ? ''
               : ` --coverage.reportsDirectory=${quoteShellArg(
@@ -435,7 +484,7 @@ async function buildVitestTargets(
                 ]
               : [],
           options: {
-            cwd: projectRoot,
+            cwd,
             env: targets[options.testTargetName].options.env,
           },
           metadata: {
@@ -451,6 +500,16 @@ async function buildVitestTargets(
             },
           },
         };
+        // The inference cache key hashes only indexed files, so a directive
+        // edit in a file outside the index would leave stale targets.
+        targets[targetName] = discoveredTestFiles.isIndexed(relativePath)
+          ? applyTestFileDirectives(
+              atomTarget,
+              context.workspaceRoot,
+              joinPathFragments(projectRoot, relativePath),
+              { ignoreServerInputs: false }
+            )
+          : atomTarget;
         atomOutputs.push(...targets[targetName].outputs);
         targetGroup.push(targetName);
       }
@@ -459,7 +518,12 @@ async function buildVitestTargets(
         targets[options.ciTargetName] = {
           executor: 'nx:noop',
           cache: isCoverageCacheable,
-          inputs: targets[options.testTargetName].inputs,
+          // A cache hit restores the atoms' coverage, so the hash covers what
+          // they wrote. Atom inputs can differ from the test target's.
+          inputs: [
+            ...targets[options.testTargetName].inputs,
+            { dependentTasksOutputFiles: '**/*' },
+          ],
           // Exactly the atom directories: a cache restore replaces each declared
           // directory, and any wider one can hold other projects' coverage.
           outputs: atomOutputs,
@@ -483,7 +547,40 @@ async function buildVitestTargets(
     }
   }
 
-  return { targets, metadata };
+  return { targets, metadata, setupFileCandidates };
+}
+
+function withSetupFileInputs(
+  targets: Record<string, TargetConfiguration>,
+  setupFileCandidates: string[],
+  projectRoot: string,
+  workspaceRoot: string,
+  jsonCache: RawTsconfigJsonCache
+): Record<string, TargetConfiguration> {
+  if (setupFileCandidates.length === 0) return targets;
+  const { files, tsconfigs } = collectSetupFileInputs(
+    setupFileCandidates,
+    projectRoot,
+    workspaceRoot,
+    jsonCache
+  );
+  if (files.length === 0 && tsconfigs.length === 0) return targets;
+
+  const setupInputs = [
+    ...tsconfigs.map((f) => ({
+      json: `{workspaceRoot}/${escapeGlob(f)}`,
+      fields: ['compilerOptions'],
+    })),
+    // Whole-file, not just `compilerOptions`: these are sources Vitest
+    // executes, so any change to them changes the run.
+    ...files.map((f) => `{workspaceRoot}/${escapeGlob(f)}`),
+  ];
+  return Object.fromEntries(
+    Object.entries(targets).map(([name, target]) => [
+      name,
+      { ...target, inputs: [...target.inputs, ...setupInputs] },
+    ])
+  );
 }
 
 async function testTarget(
@@ -491,17 +588,18 @@ async function testTarget(
     [inputName: string]: any[];
   },
   outputs: string[],
-  projectRoot: string,
+  cwd: string,
+  rootArg: string,
   testMode: 'watch' | 'run' = 'watch',
   pmc: ReturnType<typeof getPackageManagerCommand>,
   isTypecheckEnabled: boolean,
   tsconfigInputs: string[]
 ) {
-  const command = testMode === 'run' ? 'vitest run' : 'vitest';
+  const command = `${testMode === 'run' ? 'vitest run' : 'vitest'}${rootArg}`;
   const depOutputsGlob = isTypecheckEnabled ? '**/*.{js,d.ts}' : '**/*.js';
   return {
     command,
-    options: { cwd: joinPathFragments(projectRoot) },
+    options: { cwd },
     cache: true,
     inputs: [
       // Vitest runs on Vite, which transforms a dependency's sources and
@@ -526,7 +624,7 @@ async function testTarget(
           ]
         : ['default', '^default']),
       ...tsconfigInputs.map((f) => ({
-        json: `{workspaceRoot}/${f}`,
+        json: `{workspaceRoot}/${escapeGlob(f)}`,
         fields: ['compilerOptions'],
       })),
       {
@@ -550,6 +648,16 @@ async function testTarget(
       },
     },
   };
+}
+
+function getRunLocation(
+  projectRoot: string,
+  cwdOption: VitestPluginOptions['cwd']
+): { cwd: string; rootArg: string } {
+  if (cwdOption !== 'workspaceRoot' || projectRoot === '.') {
+    return { cwd: joinPathFragments(projectRoot), rootArg: '' };
+  }
+  return { cwd: '.', rootArg: ` --root ${quoteShellArg(projectRoot)}` };
 }
 
 function getOutputs(
@@ -641,7 +749,7 @@ function normalizeOutputPath(
     }
   } else {
     if (isAbsolute(outputPath)) {
-      return `{workspaceRoot}/${relative(workspaceRoot, outputPath)}`;
+      return `{workspaceRoot}/${normalizePath(relative(workspaceRoot, outputPath))}`;
     } else {
       if (outputPath.startsWith('..')) {
         return joinPathFragments('{workspaceRoot}', projectRoot, outputPath);
@@ -686,6 +794,36 @@ function collectTsconfigInputsByProjectRoot(
 
   const rootTsConfigName = getRootTsConfigFileName();
 
+  // A directory cache requires project-specific filtering on replay.
+  const dirChainCache = new Map<string, string[]>();
+  const collectDirChain = (dir: string): string[] => {
+    const cached = dirChainCache.get(dir);
+    if (cached !== undefined) return cached;
+    const paths: string[] = [];
+    const localSeen = new Set<string>();
+    const tsconfigPath = dir
+      ? join(workspaceRoot, dir, 'tsconfig.json')
+      : join(workspaceRoot, 'tsconfig.json');
+    if (existsSync(tsconfigPath)) {
+      walkTsconfigExtendsChain(
+        tsconfigPath,
+        (absPath) => {
+          const wsRelative = relative(workspaceRoot, absPath)
+            .split(sep)
+            .join('/');
+          if (!localSeen.has(wsRelative)) {
+            localSeen.add(wsRelative);
+            paths.push(wsRelative);
+          }
+          return 'continue';
+        },
+        { jsonCache }
+      );
+    }
+    dirChainCache.set(dir, paths);
+    return paths;
+  };
+
   for (const projectRoot of projectRoots) {
     if (projectRoot === '.') continue;
 
@@ -693,10 +831,7 @@ function collectTsconfigInputsByProjectRoot(
     const seen = new Set<string>();
     const projectPrefix = `${projectRoot}/`;
 
-    const collect = (absolutePath: string) => {
-      const wsRelative = relative(workspaceRoot, absolutePath)
-        .split(sep)
-        .join('/');
+    const collectWsRelative = (wsRelative: string) => {
       if (seen.has(wsRelative)) return;
       seen.add(wsRelative);
       if (wsRelative.startsWith('../') || wsRelative === '..') return;
@@ -711,13 +846,15 @@ function collectTsconfigInputsByProjectRoot(
       outside.push(wsRelative);
     };
 
-    // 1. Walk the project tsconfig's extends chain
     const projectTsconfig = join(workspaceRoot, projectRoot, 'tsconfig.json');
     if (existsSync(projectTsconfig)) {
       walkTsconfigExtendsChain(
         projectTsconfig,
         (absPath) => {
-          collect(absPath);
+          const wsRelative = relative(workspaceRoot, absPath)
+            .split(sep)
+            .join('/');
+          collectWsRelative(wsRelative);
           return 'continue';
         },
         { jsonCache }
@@ -728,16 +865,8 @@ function collectTsconfigInputsByProjectRoot(
     //    between the entry point and the filesystem root)
     let dir = dirname(projectRoot);
     while (dir && dir !== '.') {
-      const ancestorTsconfig = join(workspaceRoot, dir, 'tsconfig.json');
-      if (existsSync(ancestorTsconfig)) {
-        walkTsconfigExtendsChain(
-          ancestorTsconfig,
-          (absPath) => {
-            collect(absPath);
-            return 'continue';
-          },
-          { jsonCache }
-        );
+      for (const wsRelative of collectDirChain(dir)) {
+        collectWsRelative(wsRelative);
       }
       const parent = dirname(dir);
       if (parent === dir) break;
@@ -745,16 +874,8 @@ function collectTsconfigInputsByProjectRoot(
     }
 
     // 3. Check the workspace root itself (dirname loop above stops at '.')
-    const rootTsconfig = join(workspaceRoot, 'tsconfig.json');
-    if (existsSync(rootTsconfig)) {
-      walkTsconfigExtendsChain(
-        rootTsconfig,
-        (absPath) => {
-          collect(absPath);
-          return 'continue';
-        },
-        { jsonCache }
-      );
+    for (const wsRelative of collectDirChain('')) {
+      collectWsRelative(wsRelative);
     }
 
     if (outside.length > 0) {
@@ -781,46 +902,65 @@ function checkIfConfigFileShouldBeProject(
   return true;
 }
 
+interface DiscoveredTestFiles {
+  testPaths: string[];
+  isIndexed: (testPath: string) => boolean;
+}
+
 async function getTestPathsRelativeToProjectRoot(
   projectRoot: string,
   workspaceRoot: string,
+  fullRunCwd: string,
   viteConfig: ResolvedConfig | undefined,
   // Serve-resolved `test.dir` (the command Vitest runs under). Only used on the
   // opt-out path below, which receives no `viteConfig` to read it from.
   optOutTestDir: string | undefined
-): Promise<string[]> {
+): Promise<DiscoveredTestFiles> {
   const fullProjectRoot = join(workspaceRoot, projectRoot);
 
-  // `viteConfig` is resolved only when glob discovery is requested; its absence
+  // `viteConfig` is passed only when glob discovery is requested; its absence
   // means the runtime path was selected (`discoverTestFiles: 'vitest'`).
   if (viteConfig) {
     const test: InlineConfig = viteConfig.test ?? {};
     if (!configRequiresVitestRuntime(test, viteConfig, fullProjectRoot)) {
-      return globTestPathsRelativeToProjectRoot(
-        test,
-        workspaceRoot,
-        projectRoot,
-        fullProjectRoot
-      );
+      return {
+        testPaths: await globTestPathsRelativeToProjectRoot(
+          test,
+          workspaceRoot,
+          projectRoot,
+          fullRunCwd
+        ),
+        isIndexed: () => true,
+      };
     }
 
-    return getTestPathsViaVitestRuntime(fullProjectRoot, projectRoot, test.dir);
+    return getTestPathsViaVitestRuntime(
+      workspaceRoot,
+      fullProjectRoot,
+      projectRoot,
+      resolveTestDir(fullProjectRoot, fullRunCwd, test.dir)
+    );
   }
 
   return getTestPathsViaVitestRuntime(
+    workspaceRoot,
     fullProjectRoot,
     projectRoot,
-    optOutTestDir
+    resolveTestDir(fullProjectRoot, fullRunCwd, optOutTestDir)
   );
 }
 
 /**
  * The directory Vitest enumerates from: `test.dir` when set, else the project
- * root. Vitest resolves a relative `test.dir` against the working directory,
- * which for both the `test` and atomized targets is the project root.
+ * root. Vitest resolves a relative `test.dir` against the working directory
+ * of the `test` and atomized targets.
  */
-function resolveTestDir(fullProjectRoot: string, testDir: string | undefined) {
-  return testDir ? resolve(fullProjectRoot, testDir) : fullProjectRoot;
+function resolveTestDir(
+  fullProjectRoot: string,
+  fullRunCwd: string,
+  testDir: string | undefined
+) {
+  return testDir ? resolve(fullRunCwd, testDir) : fullProjectRoot;
 }
 
 /**
@@ -839,7 +979,7 @@ async function globTestPathsRelativeToProjectRoot(
   test: InlineConfig,
   workspaceRoot: string,
   projectRoot: string,
-  fullProjectRoot: string
+  fullRunCwd: string
 ): Promise<string[]> {
   const { configDefaults } = await loadVitestConfigDynamicImport();
 
@@ -850,9 +990,7 @@ async function globTestPathsRelativeToProjectRoot(
   // patterns are relative to the directory Vitest enumerates from; anchor them
   // to it.
   const scanRoot = test.dir
-    ? normalizePath(
-        relative(workspaceRoot, resolveTestDir(fullProjectRoot, test.dir))
-      )
+    ? normalizePath(relative(workspaceRoot, resolve(fullRunCwd, test.dir)))
     : projectRoot;
   // The workspace context only reads `!` at index 0, so a negated pattern has
   // to be re-prefixed rather than anchored as-is.
@@ -1033,17 +1171,17 @@ function configRequiresVitestRuntime(
 }
 
 async function getTestPathsViaVitestRuntime(
+  workspaceRoot: string,
   fullProjectRoot: string,
   projectRoot: string,
-  testDir?: string
-): Promise<string[]> {
+  testDir: string
+): Promise<DiscoveredTestFiles> {
   const { createVitest } = await import('vitest/node');
   const vitest = await createVitest('test', {
     root: fullProjectRoot,
-    // `dir` defaults to `root`, and a relative `test.dir` would resolve against
-    // the working directory, which during graph creation is the workspace root
-    // rather than the project root.
-    dir: resolveTestDir(fullProjectRoot, testDir),
+    // Passed absolute: a relative `dir` resolves against the graph process's
+    // cwd, not the task's.
+    dir: testDir,
     filesOnly: true,
     watch: false,
   });
@@ -1052,10 +1190,23 @@ async function getTestPathsViaVitestRuntime(
   // Sort to keep atomized target name insertion order stable.
   // vitest.getRelevantTestSpecifications uses tinyglobby internally,
   // which does not sort its filesystem traversal output.
-  return relevantTestSpecifications
+  const testPaths = relevantTestSpecifications
     .filter((ts) =>
       fullProjectRoot === '.' ? true : ts.moduleId.startsWith(fullProjectRoot)
     )
     .map((ts) => normalizePath(relative(projectRoot, ts.moduleId)))
     .sort();
+  // Vitest also returns files that .gitignore or .nxignore keep out of the
+  // Nx file index.
+  const indexedFiles = new Set(
+    await getFilesInDirectoryUsingContext(
+      workspaceRoot,
+      projectRoot === '.' ? '' : projectRoot
+    )
+  );
+  return {
+    testPaths,
+    isIndexed: (testPath) =>
+      indexedFiles.has(joinPathFragments(projectRoot, testPath)),
+  };
 }

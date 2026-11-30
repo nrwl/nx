@@ -12,7 +12,7 @@ use super::{
 use flate2::Compression;
 use reqwest::{Client, ClientBuilder, StatusCode, header};
 use tar::{Archive, Builder};
-use tracing::trace;
+use tracing::{Instrument, trace};
 
 #[napi]
 pub struct HttpRemoteCache {
@@ -72,8 +72,16 @@ impl HttpRemoteCache {
         cache_directory: String,
     ) -> napi::Result<Option<CachedResult>> {
         let span = tracing::trace_span!("retrieve", hash = %hash);
-        let _guard = span.enter();
+        self.retrieve_inner(hash, cache_directory)
+            .instrument(span)
+            .await
+    }
 
+    async fn retrieve_inner(
+        &self,
+        hash: String,
+        cache_directory: String,
+    ) -> napi::Result<Option<CachedResult>> {
         let url: String = format!("{}/v1/cache/{}", self.url, hash);
         let response = self
             .client
@@ -110,8 +118,18 @@ impl HttpRemoteCache {
         code: u32,
     ) -> napi::Result<bool> {
         let span = tracing::trace_span!("store", hash = %hash);
-        let _guard = span.enter();
+        self.store_inner(hash, cache_directory, terminal_output, code)
+            .instrument(span)
+            .await
+    }
 
+    async fn store_inner(
+        &self,
+        hash: String,
+        cache_directory: String,
+        terminal_output: String,
+        code: u32,
+    ) -> napi::Result<bool> {
         // We can change the creation of the tar in a future version without
         // worrying about breaking existing user cache's, because when the
         // user updates their task's hashes will be changed... so users
@@ -295,6 +313,8 @@ mod test {
     use assert_fs::TempDir;
     use flate2::Compression;
     use flate2::write::GzEncoder;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
     use tar::{Builder, EntryType, Header};
 
     /// Forge a tar entry, writing `name` straight into the header to bypass the
@@ -389,43 +409,72 @@ mod test {
     #[cfg(unix)]
     #[test]
     fn extract_rejects_symlink_escape() {
-        let temp = TempDir::new().unwrap();
-        let cache_dir = temp.join("cache");
-        let outside = temp.join("outside");
-        std::fs::create_dir_all(&outside).unwrap();
+        for (name, entry_type, data) in [
+            ("evil/pwned.txt", EntryType::Regular, b"PWNED".as_slice()),
+            ("evil", EntryType::Directory, b"".as_slice()),
+        ] {
+            let temp = TempDir::new().unwrap();
+            let cache_dir = temp.join("cache");
+            let outside = temp.join("outside");
+            std::fs::create_dir_all(&outside).unwrap();
+            std::fs::set_permissions(&outside, fs::Permissions::from_mode(0o700)).unwrap();
 
-        // `evil` -> <temp>/outside, then `evil/pwned.txt` would escape if followed.
-        let tar = build_tar_gz(vec![
-            raw_entry(
-                "evil",
-                EntryType::Symlink,
-                Some(outside.to_str().unwrap()),
-                b"",
-            ),
-            raw_entry("evil/pwned.txt", EntryType::Regular, None, b"PWNED"),
-        ]);
+            let (mut header, data) = raw_entry(name, entry_type, None, data);
+            header.set_mode(0o755);
+            header.set_cksum();
+            let tar = build_tar_gz(vec![
+                raw_entry(
+                    "evil",
+                    EntryType::Symlink,
+                    Some(outside.to_str().unwrap()),
+                    b"",
+                ),
+                (header, data),
+                code_entry(0),
+                terminal_output_entry("done"),
+            ]);
 
-        let result = HttpRemoteCache::extract_tarball(&tar, cache_dir.to_str().unwrap(), "123");
+            let result = HttpRemoteCache::extract_tarball(&tar, cache_dir.to_str().unwrap(), "123");
 
-        assert!(
-            result.is_err(),
-            "writing through a symlink must be rejected"
-        );
-        assert!(
-            !outside.join("pwned.txt").exists(),
-            "extraction must not write through a symlink out of the cache directory"
-        );
+            assert_eq!(
+                outside.metadata().unwrap().permissions().mode() & 0o777,
+                0o700,
+                "extraction must not change permissions outside the cache directory"
+            );
+            assert!(result.is_err(), "a symlink escape must be rejected");
+            assert!(
+                !outside.join("pwned.txt").exists(),
+                "extraction must not write through a symlink out of the cache directory"
+            );
+        }
     }
 
     #[test]
     fn extract_unpacks_legitimate_tarball() {
         let temp = TempDir::new().unwrap();
         let cache_dir = temp.join("cache");
-        let tar = build_tar_gz(vec![
+        let (mut directory_header, directory_data) =
+            raw_entry("dist", EntryType::Directory, None, b"");
+        directory_header.set_mode(0o755);
+        directory_header.set_cksum();
+        let entries = vec![
+            (directory_header, directory_data),
             raw_entry("dist/main.js", EntryType::Regular, None, b"console.log(1)"),
             code_entry(0),
             terminal_output_entry("build complete"),
-        ]);
+        ];
+        #[cfg(unix)]
+        let entries = {
+            let mut entries = entries;
+            entries.push(raw_entry(
+                "dist/main-link.js",
+                EntryType::Symlink,
+                Some("main.js"),
+                b"",
+            ));
+            entries
+        };
+        let tar = build_tar_gz(entries);
 
         let result = HttpRemoteCache::extract_tarball(&tar, cache_dir.to_str().unwrap(), "123")
             .expect("legitimate tarball should extract");
@@ -438,6 +487,23 @@ mod test {
             std::fs::read_to_string(&extracted).unwrap(),
             "console.log(1)"
         );
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                extracted
+                    .parent()
+                    .unwrap()
+                    .metadata()
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o755
+            );
+            let symlink = extracted.with_file_name("main-link.js");
+            assert!(symlink.symlink_metadata().unwrap().is_symlink());
+            assert_eq!(std::fs::read_to_string(symlink).unwrap(), "console.log(1)");
+        }
         assert_eq!(
             result.size,
             Some(("build complete".len() + "console.log(1)".len()) as i64)
@@ -495,6 +561,52 @@ mod test {
             result.is_err(),
             "a missing code entry must be rejected, not panic"
         );
+    }
+
+    #[test]
+    fn pending_requests_leave_no_span_entered_on_the_polling_thread() {
+        use std::future::Future;
+        use std::task::{Context, Waker};
+
+        // The runtime is never driven, so each request stops at its first await (the TCP
+        // connect); the listener only has to exist so the connect is not refused.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let cache = HttpRemoteCache {
+            client: Client::new(),
+            url: format!("http://{}", listener.local_addr().unwrap()),
+        };
+        let temp = TempDir::new().unwrap();
+        std::fs::create_dir_all(temp.join("123")).unwrap();
+        let cache_dir = temp.to_str().unwrap().to_string();
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _runtime = runtime.enter();
+
+        // A bare registry keeps `trace` spans alive, as the TUI layer does in production.
+        tracing::subscriber::with_default(tracing_subscriber::registry(), || {
+            assert!(
+                !tracing::trace_span!("probe").is_disabled(),
+                "trace spans must be enabled or this test proves nothing"
+            );
+            let mut cx = Context::from_waker(Waker::noop());
+            let current = || tracing::Span::current().metadata().map(|m| m.name());
+
+            let mut retrieve = Box::pin(cache.retrieve("123".into(), cache_dir.clone()));
+            assert!(retrieve.as_mut().poll(&mut cx).is_pending());
+            assert_eq!(
+                current(),
+                None,
+                "retrieve left its span entered while pending"
+            );
+
+            let mut store =
+                Box::pin(cache.store("123".into(), cache_dir.clone(), String::new(), 0));
+            assert!(store.as_mut().poll(&mut cx).is_pending());
+            assert_eq!(current(), None, "store left its span entered while pending");
+        });
     }
 
     #[test]

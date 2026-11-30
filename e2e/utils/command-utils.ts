@@ -9,7 +9,6 @@ import { existsSync } from 'fs-extra';
 import * as isCI from 'is-ci';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
-import { gte } from 'semver';
 import { packageInstall, tmpProjPath } from './create-project-utils';
 import {
   ensureCypressInstallation,
@@ -19,13 +18,13 @@ import { fileExists, readJson, updateJson } from './file-utils';
 import {
   detectPackageManager,
   getNpmMajorVersion,
-  getPnpmVersion,
   getPublishedVersion,
   getStrippedEnvironmentVariables,
   getYarnMajorVersion,
   isVerboseE2ERun,
 } from './get-env-info';
-import { logError, logInfo } from './log-utils';
+import { logError, logInfo, secondsSince } from './log-utils';
+import { promisifiedTreeKill } from './process-utils';
 
 export interface RunCmdOpts {
   silenceError?: boolean;
@@ -129,7 +128,6 @@ export function getPackageManagerCommand({
 } {
   const npmMajorVersion = getNpmMajorVersion();
   const yarnMajorVersion = getYarnMajorVersion(path);
-  const pnpmVersion = getPnpmVersion();
   const publishedVersion = getPublishedVersion();
   const isYarnWorkspace = fileExists(join(path, 'package.json'))
     ? readJson('package.json').workspaces
@@ -158,11 +156,16 @@ export function getPackageManagerCommand({
         npmMajorVersion && +npmMajorVersion >= 7 ? '--yes' : ''
       } create-nx-workspace@${publishedVersion}`,
       run: (script: string, args: string) => `yarn ${script} ${args}`,
-      runNx: `yarn nx`,
+      // Yarn Classic's script runner consumes the first `--`, including the
+      // delimiter required by `nx exec`. Its exec command preserves argv.
+      runNx:
+        yarnMajorVersion && +yarnMajorVersion >= 2
+          ? 'yarn nx'
+          : 'yarn exec -- nx',
       runNxSilent:
         yarnMajorVersion && +yarnMajorVersion >= 2
           ? 'yarn nx'
-          : `yarn --silent nx`,
+          : 'yarn --silent exec -- nx',
       runUninstalledPackage: 'npx --yes',
       install: 'yarn',
       ciInstall: 'yarn --frozen-lockfile',
@@ -173,7 +176,10 @@ export function getPackageManagerCommand({
         yarnMajorVersion && +yarnMajorVersion >= 2
           ? 'yarn lerna'
           : `yarn --silent lerna`,
-      exec: 'yarn',
+      exec:
+        yarnMajorVersion && +yarnMajorVersion >= 2
+          ? 'yarn'
+          : 'yarn --silent exec --',
     },
     pnpm: {
       createWorkspace: `pnpm dlx create-nx-workspace@${publishedVersion}`,
@@ -188,7 +194,7 @@ export function getPackageManagerCommand({
       addDev: isPnpmWorkspace ? 'pnpm add -Dw' : 'pnpm add -D',
       list: 'pnpm ls --depth 10',
       runLerna: `pnpm exec lerna`,
-      exec: pnpmVersion && gte(pnpmVersion, '6.13.0') ? 'pnpm exec' : 'pnpx',
+      exec: 'pnpm exec',
     },
     bun: {
       // See note in runCreateWorkspace in create-project-utils.ts for why we don't set @{version} for `bunx create-nx-workspace` right now
@@ -208,19 +214,30 @@ export function getPackageManagerCommand({
   }[packageManager.trim() as PackageManager];
 }
 
-export async function runE2ETests(runner?: 'cypress' | 'playwright') {
+export async function shouldRunCypressTests(): Promise<boolean> {
+  if (!isE2ERunEnabled()) {
+    return false;
+  }
+  const startTime = performance.now();
+  // Workspace installs skip the Cypress binary, so install it before the suite
+  // runs Cypress.
+  await ensureCypressInstallation();
+  logInfo(`Cypress ready (${secondsSince(startTime)}s)`);
+  return true;
+}
+
+export async function shouldRunPlaywrightTests(): Promise<boolean> {
+  if (!isE2ERunEnabled()) {
+    return false;
+  }
+  const startTime = performance.now();
+  ensurePlaywrightBrowsersInstallation();
+  logInfo(`Playwright ready (${secondsSince(startTime)}s)`);
+  return true;
+}
+
+function isE2ERunEnabled(): boolean {
   if (process.env.NX_E2E_RUN_E2E === 'true') {
-    // Cypress unzips into a cache shared by the whole machine, so this has to
-    // finish before the suite starts running tests.
-    if (!runner || runner === 'cypress') {
-      await ensureCypressInstallation();
-    }
-    // Playwright is deliberately not awaited: `npx playwright install
-    // --with-deps` takes longer than a test's timeout, so waiting on it here
-    // fails the suite outright.
-    if (!runner || runner === 'playwright') {
-      ensurePlaywrightBrowsersInstallation();
-    }
     return true;
   }
 
@@ -241,7 +258,6 @@ export function runCommandAsync(
   command: string,
   opts: RunCmdOpts = {
     silenceError: false,
-    env: process['env'],
   }
 ): Promise<{ stdout: string; stderr: string; combinedOutput: string }> {
   return new Promise((resolve, reject) => {
@@ -286,6 +302,36 @@ export function runCommandAsync(
   });
 }
 
+// Commands started by runCommandUntil since the last cleanup, each with its
+// kill once one starts. A test that Jest times out never reaches its own
+// cleanup, so these are stopped after each test.
+const startedCommands = new Map<ChildProcess, Promise<void> | undefined>();
+
+export async function stopRunningCommands(): Promise<void> {
+  await Promise.all([...startedCommands.keys()].map(stopCommand));
+}
+
+// Every caller waits for the same kill, so an afterEach that overlaps the
+// timeout's kill waits for it to finish even after the root process exits
+function stopCommand(p: ChildProcess): Promise<void> {
+  let kill = startedCommands.get(p);
+  if (!kill) {
+    kill = killCommandTree(p).finally(() => startedCommands.delete(p));
+    startedCommands.set(p, kill);
+  }
+  return kill;
+}
+
+async function killCommandTree(p: ChildProcess): Promise<void> {
+  if (p.pid !== undefined && p.exitCode === null && p.signalCode === null) {
+    try {
+      await promisifiedTreeKill(p.pid, 'SIGKILL');
+    } catch (error) {
+      logError('Failed to terminate command', String(error));
+    }
+  }
+}
+
 export function runCommandUntil(
   command: string,
   criteria: (output: string) => boolean,
@@ -293,6 +339,7 @@ export function runCommandUntil(
 ): Promise<ChildProcess> {
   const pm = getPackageManagerCommand();
   const timeout = opts.timeout ?? 30_000;
+  const startedAt = Date.now();
   const p = exec(`${pm.runNx} ${command}`, {
     cwd: tmpProjPath(),
     encoding: 'utf-8',
@@ -307,27 +354,48 @@ export function runCommandUntil(
     },
     windowsHide: false,
   });
+  startedCommands.set(p, undefined);
   return new Promise((res, rej) => {
     let output = '';
     let complete = false;
+    // Each output line with the seconds from the command's start to the line's
+    // first character, so a timeout shows how long every phase took
+    const timedLines: string[] = [];
+    let partialLine = '';
+    let partialLineAt = startedAt;
+    const stamp = (at: number, line: string) =>
+      `    [${((at - startedAt) / 1000).toFixed(1)}s] ${line}`;
+    const recordOutput = (text: string) => {
+      const now = Date.now();
+      const [first, ...rest] = text.split('\n');
+      if (!partialLine) partialLineAt = now;
+      partialLine += first;
+      for (const line of rest) {
+        timedLines.push(stamp(partialLineAt, partialLine));
+        partialLine = line;
+        partialLineAt = now;
+      }
+    };
+    const timedOutput = () =>
+      (partialLine
+        ? [...timedLines, stamp(partialLineAt, partialLine)]
+        : timedLines
+      ).join('\n');
 
-    const timeoutId = setTimeout(() => {
+    const timeoutId = setTimeout(async () => {
       if (!complete) {
         complete = true;
-        p.kill();
-        logError(
-          `Output did not meet the criteria:`,
-          output
-            .split('\n')
-            .map((l) => `    ${l}`)
-            .join('\n')
-        );
+        await stopCommand(p);
+        logError(`Output did not meet the criteria:`, timedOutput());
         rej(new Error(`Timed out after ${timeout}ms waiting for criteria`));
       }
     }, timeout);
 
     function checkCriteria(c) {
-      output += c.toString();
+      if (complete) return;
+      const text = c.toString();
+      output += text;
+      recordOutput(text);
       const strippedOutput = stripVTControlCharacters(output);
       if (criteria(strippedOutput) && !complete) {
         complete = true;
@@ -342,13 +410,7 @@ export function runCommandUntil(
       if (!complete) {
         complete = true;
         clearTimeout(timeoutId);
-        logError(
-          `Original output:`,
-          output
-            .split('\n')
-            .map((l) => `    ${l}`)
-            .join('\n')
-        );
+        logError(`Original output:`, timedOutput());
         rej(new Error(`Exited with ${code}`));
       }
     });
@@ -479,8 +541,7 @@ export function runCLI(
       maxBuffer: 50 * 1024 * 1024,
       timeout: timeoutMs,
     });
-    const elapsed = ((performance.now() - startTime) / 1000).toFixed(1);
-    logInfo(`Run Command: ${command} (${elapsed}s)`);
+    logInfo(`Run Command: ${command} (${secondsSince(startTime)}s)`);
 
     if (opts.verbose ?? isVerboseE2ERun()) {
       output.log({

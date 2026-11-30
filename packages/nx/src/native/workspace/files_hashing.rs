@@ -1,33 +1,34 @@
 use std::cmp;
-use std::path::Path;
 use std::thread::available_parallelism;
 
 use rayon::prelude::*;
 use tracing::trace;
 
 use crate::native::hasher::hash_file_path;
-use crate::native::walker::{NxFile, nx_walker};
-use crate::native::workspace::files_archive::{NxFileHashed, NxFileHashes};
+use crate::native::walker::NxFile;
+use crate::native::workspace::files_archive::{FilesArchive, NxFileHashed, NxFileHashes};
 
-pub fn full_files_hash(workspace_root: &Path) -> NxFileHashes {
-    let files = nx_walker(workspace_root, true).collect::<Vec<_>>();
+pub fn full_files_hash(files: Vec<NxFile>) -> NxFileHashes {
     trace!("Found {} files", files.len());
     hash_files(files).into_iter().collect()
 }
 
-pub fn selective_files_hash(
-    workspace_root: &Path,
-    mut archived_files: NxFileHashes,
-) -> NxFileHashes {
-    let files = nx_walker(workspace_root, true).collect::<Vec<_>>();
+pub fn selective_files_hash(files: Vec<NxFile>, archived_files: &FilesArchive) -> NxFileHashes {
     let mut archived = vec![];
     let mut not_archived = vec![];
     let now = std::time::Instant::now();
+    // Reuse needs the whole metadata key, not just the mtime, because a rewrite
+    // inside one mtime tick keeps the mtime. The gather-window guard stays on top
+    // of it for filesystems whose other timestamps are just as coarse.
+    let gathered_at = archived_files.gathered_at();
 
     for file in files {
-        if let Some(archived_file) = archived_files.remove(&file.normalized_path) {
-            if archived_file.1 == file.mod_time {
-                archived.push((file.normalized_path, archived_file));
+        if let Some((hash, metadata_key)) = archived_files.get(&file.normalized_path) {
+            if metadata_key == file.metadata_key && file.mod_time < gathered_at {
+                archived.push((
+                    file.normalized_path,
+                    NxFileHashed(hash.to_owned(), metadata_key),
+                ));
                 continue;
             }
         }
@@ -57,7 +58,7 @@ fn hash_files(files: Vec<NxFile>) -> Vec<(String, NxFileHashed)> {
             .into_par_iter()
             .filter_map(|file| {
                 hash_file_path(&file.full_path)
-                    .map(|hash| (file.normalized_path, NxFileHashed(hash, file.mod_time)))
+                    .map(|hash| (file.normalized_path, NxFileHashed(hash, file.metadata_key)))
             })
             .collect::<Vec<_>>()
     } else {
@@ -72,7 +73,7 @@ fn hash_files(files: Vec<NxFile>) -> Vec<(String, NxFileHashed)> {
                     hash_file_path(&file.full_path).map(|hash| {
                         (
                             file.normalized_path.clone(),
-                            NxFileHashed(hash, file.mod_time),
+                            NxFileHashed(hash, file.metadata_key),
                         )
                     })
                 })
@@ -89,8 +90,9 @@ mod tests {
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
 
-    use crate::native::utils::get_mod_time;
-    use crate::native::workspace::files_archive::{NxFileHashed, NxFileHashes};
+    use crate::native::utils::{get_metadata_key, get_mod_time};
+    use crate::native::walker::nx_walker;
+    use crate::native::workspace::files_archive::{FilesArchive, NxFileHashed, NxFileHashes};
 
     fn setup_fs() -> TempDir {
         let temp = TempDir::new().unwrap();
@@ -114,30 +116,28 @@ mod tests {
                 String::from("test.txt"),
                 NxFileHashed(
                     String::from("hash1"),
-                    get_mod_time(&temp.child("test.txt").metadata().unwrap()),
+                    get_metadata_key(&temp.child("test.txt").metadata().unwrap()),
                 ),
             ),
             (
                 String::from("foo.txt"),
                 NxFileHashed(
                     String::from("hash2"),
-                    get_mod_time(&temp.child("foo.txt").metadata().unwrap()),
+                    get_metadata_key(&temp.child("foo.txt").metadata().unwrap()),
                 ),
             ),
             (
                 String::from("bar.txt"),
                 NxFileHashed(
                     String::from("hash3"),
-                    get_mod_time(&temp.child("bar.txt").metadata().unwrap()),
+                    get_metadata_key(&temp.child("bar.txt").metadata().unwrap()),
                 ),
             ),
-            // this file was modified, so the mod time in the archive should be less than whats on the fs to simulate a write
+            // this file was modified, so the key in the archive is not the key its
+            // metadata produces now
             (
                 String::from("modified.txt"),
-                NxFileHashed(
-                    String::from("hash4"),
-                    get_mod_time(&temp.child("modified.txt").metadata().unwrap()) - 10,
-                ),
+                NxFileHashed(String::from("hash4"), 0),
             ),
             // this file is does not exist on the fs, aka it was deleted
             (
@@ -146,16 +146,22 @@ mod tests {
             ),
         ]
         .into_iter()
-        .collect::<NxFileHashes>();
+        .collect::<NxFileHashes>()
+        // Stamped past every file's mtime so the unmodified entries are eligible
+        // for reuse; without a stamp an archive is treated as entirely
+        // untrustworthy. See `should_rehash_entries_read_during_the_gather_window`.
+        .with_gathered_at(get_mod_time(&temp.child("test.txt").metadata().unwrap()) + 1);
 
-        let hashed_files = super::selective_files_hash(temp.path(), archived_files);
-        let mut hashed_files = hashed_files
+        let archived_files = FilesArchive::from_hashes(&archived_files).unwrap();
+        let hashed_files =
+            super::selective_files_hash(nx_walker(temp.path(), true).collect(), &archived_files);
+        let mut paths = hashed_files
             .iter()
             .map(|(path, _)| path.as_str())
             .collect::<Vec<_>>();
-        hashed_files.sort();
+        paths.sort();
         assert_eq!(
-            hashed_files,
+            paths,
             vec![
                 "bar.txt",
                 "baz/new.txt",
@@ -163,6 +169,131 @@ mod tests {
                 "modified.txt",
                 "test.txt"
             ]
-        )
+        );
+
+        // Assert the hashes, not just the paths. `selective_files_hash` returns
+        // every walked file whether it was reused or re-hashed, so a path-set
+        // assertion passes identically either way and cannot fail for the
+        // selectivity this test is named after.
+        let hash_of = |name: &str| hashed_files.get(name).expect(name).0.clone();
+        assert_eq!(hash_of("test.txt"), "hash1", "unmodified: reused");
+        assert_eq!(hash_of("foo.txt"), "hash2", "unmodified: reused");
+        assert_eq!(hash_of("bar.txt"), "hash3", "unmodified: reused");
+        assert_ne!(
+            hash_of("modified.txt"),
+            "hash4",
+            "its metadata no longer produces the archived key, so it must be re-hashed"
+        );
+    }
+
+    #[test]
+    fn should_rehash_entries_read_during_the_gather_window() {
+        // An entry whose mtime is at or after the gather's own stamp was read
+        // while the workspace could still change inside that same mtime tick, so
+        // a matching timestamp does not prove the content matches. Reusing the
+        // archived hash here is how a rewrite goes missing permanently.
+        let temp = TempDir::new().unwrap();
+        temp.child("same-tick.txt").write_str("rewritten").unwrap();
+        let metadata = temp.child("same-tick.txt").metadata().unwrap();
+        let mod_time = get_mod_time(&metadata);
+
+        let archived = vec![(
+            String::from("same-tick.txt"),
+            NxFileHashed(String::from("stale-hash"), get_metadata_key(&metadata)),
+        )]
+        .into_iter()
+        .collect::<NxFileHashes>()
+        .with_gathered_at(mod_time);
+        let archived = FilesArchive::from_hashes(&archived).unwrap();
+
+        let hashed = super::selective_files_hash(nx_walker(temp.path(), true).collect(), &archived);
+        assert_ne!(
+            hashed.get("same-tick.txt").unwrap().0,
+            "stale-hash",
+            "an entry read during the gather window must be re-hashed, not reused"
+        );
+    }
+
+    #[test]
+    fn should_still_reuse_entries_settled_before_the_gather() {
+        // The optimization has to survive the fix: an entry that stopped changing
+        // before the gather began cannot have been rewritten inside the read's
+        // tick, so it is reused without the file being touched. If this breaks,
+        // every rescan degrades into a full re-hash of the workspace.
+        let temp = TempDir::new().unwrap();
+        temp.child("settled.txt").write_str("rewritten").unwrap();
+        let metadata = temp.child("settled.txt").metadata().unwrap();
+        let mod_time = get_mod_time(&metadata);
+
+        let archived = vec![(
+            String::from("settled.txt"),
+            NxFileHashed(String::from("archived-hash"), get_metadata_key(&metadata)),
+        )]
+        .into_iter()
+        .collect::<NxFileHashes>()
+        .with_gathered_at(mod_time + 1);
+        let archived = FilesArchive::from_hashes(&archived).unwrap();
+
+        let hashed = super::selective_files_hash(nx_walker(temp.path(), true).collect(), &archived);
+        assert_eq!(
+            hashed.get("settled.txt").unwrap().0,
+            "archived-hash",
+            "an entry settled before the gather should still be reused"
+        );
+    }
+
+    // Only the ctime moves here: same size, same mtime, different bytes. Unix
+    // only, because a walk's metadata on Windows carries no change time, so
+    // nothing there separates the two reads.
+    #[cfg(unix)]
+    #[test]
+    fn should_rehash_a_rewrite_that_kept_its_size_and_mtime() {
+        let temp = TempDir::new().unwrap();
+        let file = temp.child("same-size.txt");
+        file.write_str("xx").unwrap();
+        let before = file.metadata().unwrap();
+
+        let archived = vec![(
+            String::from("same-size.txt"),
+            NxFileHashed(String::from("stale-hash"), get_metadata_key(&before)),
+        )]
+        .into_iter()
+        .collect::<NxFileHashes>()
+        .with_gathered_at(get_mod_time(&before) + 1);
+        let archived = FilesArchive::from_hashes(&archived).unwrap();
+
+        // Linux stamps ctime from a coarse clock tick (up to 10ms), so a rewrite
+        // inside the same tick would keep the ctime too.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        file.write_str("yy").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(file.path())
+            .unwrap()
+            .set_modified(before.modified().unwrap())
+            .unwrap();
+
+        let after = file.metadata().unwrap();
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_ne!(
+                (after.ctime(), after.ctime_nsec()),
+                (before.ctime(), before.ctime_nsec()),
+                "the rewrite must move the ctime"
+            );
+        }
+        assert_eq!(after.len(), before.len(), "the rewrite must keep the size");
+        assert_eq!(
+            after.modified().unwrap(),
+            before.modified().unwrap(),
+            "the rewrite must keep the mtime"
+        );
+
+        let hashed = super::selective_files_hash(nx_walker(temp.path(), true).collect(), &archived);
+        assert_ne!(
+            hashed.get("same-size.txt").unwrap().0,
+            "stale-hash",
+            "a rewrite the mtime cannot show must still be re-hashed"
+        );
     }
 }

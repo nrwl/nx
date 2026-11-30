@@ -1,47 +1,58 @@
-import { ExecException } from 'child_process';
 import { join } from 'path';
+import { detectPackageManager } from '@nx/devkit';
 import { getNpmRegistry, getNpmTag, parseRegistryOptions } from './npm-config';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
-import { PackageJson } from '@nx/devkit/internal';
+import { PackageJson, safeSpawn } from '@nx/devkit/internal';
 
-jest.mock('child_process', () => {
-  const original = jest.requireActual('child_process');
+vi.mock('@nx/devkit', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit')),
+  detectPackageManager: vi.fn(() => 'npm'),
+}));
+
+vi.mock('@nx/devkit/internal', async () => {
+  const { EventEmitter } = await vi.importActual<any>('events');
+  const { PassThrough } = await vi.importActual<any>('stream');
+  const CONFIG_VALUES: Record<string, Record<string, string>> = {
+    npm: {
+      '@scope:registry': 'https://scoped-registry.com',
+      '@missing:registry': 'undefined',
+      '@empty:registry': 'undefined',
+      '@nullish:registry': 'undefined',
+      registry: 'https://custom-registry.com',
+      tag: 'next',
+    },
+    pnpm: {
+      '@pnpm-scope:registry': 'https://pnpm-scoped-registry.com/',
+      '@empty:registry': '',
+      '@nullish:registry': 'null',
+      '@missing:registry': 'undefined',
+      '@guarded:registry': 'undefined',
+      registry: 'https://pnpm-registry.com/',
+      tag: 'undefined',
+    },
+  };
+
   return {
-    ...original,
-    exec: jest
-      .fn()
-      .mockImplementation(
-        (
-          command: string,
-          _: unknown,
-          callback: (
-            error: ExecException,
-            stdout: string,
-            stderr: string
-          ) => void
-        ) => {
-          switch (command) {
-            case 'npm config get @scope:registry':
-              callback(null, 'https://scoped-registry.com', null);
-              break;
-            case 'npm config get @missing:registry':
-              callback(null, 'undefined', null);
-              break;
-            case 'npm config get registry':
-              callback(null, 'https://custom-registry.com', null);
-              break;
-            case 'npm config get tag':
-              callback(null, 'next', null);
-              break;
-            default:
-              callback(
-                new Error(`unexpected command: ${command}`),
-                null,
-                'ERROR'
-              );
-          }
-        }
-      ),
+    ...(await vi.importActual<any>('@nx/devkit/internal')),
+    safeSpawn: vi.fn((binary: string, args: string[]) => {
+      const child: any = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+
+      const [subcommand, action, key] = args;
+      const value =
+        subcommand === 'config' && action === 'get'
+          ? CONFIG_VALUES[binary]?.[key]
+          : undefined;
+
+      process.nextTick(() => {
+        child.stdout.end(value === undefined ? '' : `${value}\n`);
+        child.stderr.end(value === undefined ? 'ERROR' : '');
+        setImmediate(() => child.emit('close', value === undefined ? 1 : 0));
+      });
+
+      return child;
+    }),
   };
 });
 
@@ -50,6 +61,7 @@ describe('npm-config', () => {
 
   beforeEach(() => {
     tempFs = new TempFs('npm-config');
+    vi.mocked(detectPackageManager).mockReturnValue('npm');
   });
 
   describe('getNpmRegistry', () => {
@@ -63,14 +75,74 @@ describe('npm-config', () => {
       expect(registry).toEqual('https://custom-registry.com');
     });
 
+    it('should not fall back to the unscoped registry if npm refuses to print the scoped registry', async () => {
+      const registry = await getNpmRegistry(tempFs.tempDir, '@protected');
+      expect(registry).toBeUndefined();
+    });
+
     it('should return registry if package is not scoped', async () => {
       const registry = await getNpmRegistry(tempFs.tempDir);
       expect(registry).toEqual('https://custom-registry.com');
+    });
+
+    it('should pass a scope carrying shell syntax to npm as a single argv element', async () => {
+      // the scope comes from the package's own manifest name
+      const scope = '@evil$(touch NX_PWNED)';
+
+      await getNpmRegistry(tempFs.tempDir, scope);
+
+      expect(safeSpawn).toHaveBeenCalledWith(
+        'npm',
+        ['config', 'get', `${scope}:registry`],
+        expect.anything()
+      );
+    });
+  });
+
+  describe('getNpmRegistry with pnpm', () => {
+    beforeEach(() => {
+      vi.mocked(detectPackageManager).mockReturnValue('pnpm');
+    });
+
+    it('should read the scoped registry from pnpm config', async () => {
+      const registry = await getNpmRegistry(tempFs.tempDir, '@pnpm-scope');
+      expect(registry).toEqual('https://pnpm-scoped-registry.com/');
+    });
+
+    it('should use the pnpm registry if the scoped registry does not exist', async () => {
+      const registry = await getNpmRegistry(tempFs.tempDir, '@missing');
+      expect(registry).toEqual('https://pnpm-registry.com/');
+    });
+
+    it.each(['@empty', '@nullish'])(
+      'should treat an empty or null pnpm value for %s as unset',
+      async (scope) => {
+        const registry = await getNpmRegistry(tempFs.tempDir, scope);
+        expect(registry).toEqual('https://pnpm-registry.com/');
+      }
+    );
+
+    it('should not fall back to the unscoped registry if pnpm reports the scope as unset but npm refuses to print it', async () => {
+      const registry = await getNpmRegistry(tempFs.tempDir, '@guarded');
+      expect(registry).toBeUndefined();
+    });
+
+    it('should fall back to npm config if pnpm config fails', async () => {
+      const registry = await getNpmRegistry(tempFs.tempDir, '@scope');
+      expect(registry).toEqual('https://scoped-registry.com');
     });
   });
 
   describe('getNpmTag', () => {
     it('should return tag from npm config', async () => {
+      const tag = await getNpmTag(tempFs.tempDir);
+      expect(tag).toEqual('next');
+    });
+  });
+
+  describe('getNpmTag with pnpm', () => {
+    it('should fall back to npm config when pnpm has no tag set', async () => {
+      vi.mocked(detectPackageManager).mockReturnValue('pnpm');
       const tag = await getNpmTag(tempFs.tempDir);
       expect(tag).toEqual('next');
     });
@@ -272,6 +344,23 @@ describe('npm-config', () => {
 
       expect(registry).toEqual('https://custom-registry.com');
       expect(registryConfigKey).toEqual('@missing:registry');
+    });
+
+    it('should leave the registry to npm if npm refuses to print the scoped registry', async () => {
+      const { registry, registryConfigKey } = await parseRegistryOptions(
+        tempFs.tempDir,
+        {
+          packageRoot: tempFs.tempDir,
+          packageJson: {
+            name: '@protected/pkg1',
+          } as PackageJson,
+        },
+        {},
+        logFn
+      );
+
+      expect(registry).toBeUndefined();
+      expect(registryConfigKey).toEqual('@protected:registry');
     });
 
     it('should defer to npm config for registry if package is not scoped', async () => {

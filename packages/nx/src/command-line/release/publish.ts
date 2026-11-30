@@ -16,7 +16,11 @@ import {
 } from '../../project-graph/plugins/tasks-execution-hooks';
 import { createProjectGraphAsync } from '../../project-graph/project-graph';
 import { TaskResult } from '../../tasks-runner/life-cycle';
-import { runCommandForTasks } from '../../tasks-runner/run-command';
+import type { NxArgs } from '../../utils/command-line-utils';
+import {
+  runTasksForCommand,
+  selectTasksForProjects,
+} from '../../tasks-runner/run-command';
 import {
   createOverrides,
   readGraphFileFromGraphArg,
@@ -32,8 +36,9 @@ import {
   handleNxReleaseConfigError,
 } from './config/config';
 import { deepMergeJson } from './config/deep-merge-json';
+import type { ReleaseGroupWithName } from './config/filter-release-groups';
 import { printConfigAndExit } from './utils/print-config';
-import { createReleaseGraph } from './utils/release-graph';
+import { createReleaseGraph, type ReleaseGraph } from './utils/release-graph';
 
 export interface PublishProjectsResult {
   [projectName: string]: {
@@ -138,42 +143,8 @@ export function createAPI(
 
     let overallPublishProjectsResult: PublishProjectsResult = {};
 
-    if (args.projects?.length) {
-      /**
-       * Run publishing for all remaining release groups and filtered projects within them
-       * in topological order
-       */
-      for (const releaseGroupName of releaseGraph.sortedReleaseGroups) {
-        const releaseGroup = releaseGraph.releaseGroups.find(
-          (g) => g.name === releaseGroupName
-        );
-        if (!releaseGroup) {
-          // Release group was filtered out, skip
-          continue;
-        }
-        const publishProjectsResult = await runPublishOnProjects(
-          _args,
-          projectGraph,
-          nxJson,
-          Array.from(
-            releaseGraph.releaseGroupToFilteredProjects.get(releaseGroup)
-          ),
-          {
-            excludeTaskDependencies: shouldExcludeTaskDependencies,
-            loadDotEnvFiles: process.env.NX_LOAD_DOT_ENV_FILES !== 'false',
-          }
-        );
-        overallPublishProjectsResult = {
-          ...overallPublishProjectsResult,
-          ...publishProjectsResult,
-        };
-      }
-
-      return overallPublishProjectsResult;
-    }
-
     /**
-     * Run publishing for all remaining release groups
+     * Run publishing for all remaining release groups in topological order
      */
     for (const releaseGroupName of releaseGraph.sortedReleaseGroups) {
       const releaseGroup = releaseGraph.releaseGroups.find(
@@ -183,11 +154,20 @@ export function createAPI(
         // Release group was filtered out, skip
         continue;
       }
+      const projectNames = getProjectsToPublish(
+        releaseGraph,
+        releaseGroup,
+        projectGraph,
+        args.projects?.length > 0
+      );
+      if (projectNames.length === 0) {
+        continue;
+      }
       const publishProjectsResult = await runPublishOnProjects(
         _args,
         projectGraph,
         nxJson,
-        releaseGroup.projects,
+        projectNames,
         {
           excludeTaskDependencies: shouldExcludeTaskDependencies,
           loadDotEnvFiles: process.env.NX_LOAD_DOT_ENV_FILES !== 'false',
@@ -201,6 +181,32 @@ export function createAPI(
 
     return overallPublishProjectsResult;
   };
+}
+
+function getProjectsToPublish(
+  releaseGraph: ReleaseGraph,
+  releaseGroup: ReleaseGroupWithName,
+  projectGraph: ProjectGraph,
+  isFilteredByProjects: boolean
+): string[] {
+  const isAddedForDependents = releaseGraph.releaseGroupsAddedForDependents.has(
+    releaseGroup.name
+  );
+  // Versioning bumps every member of a fixed group, even one only pulled in for some of its dependents
+  const projectNames =
+    isFilteredByProjects ||
+    (isAddedForDependents && releaseGroup.projectsRelationship !== 'fixed')
+      ? Array.from(
+          releaseGraph.releaseGroupToFilteredProjects.get(releaseGroup)
+        )
+      : releaseGroup.projects;
+  if (!isAddedForDependents) {
+    return projectNames;
+  }
+  // The user did not select this group, so private dependents in it are expected, not a misconfiguration
+  return projectNames.filter((projectName) =>
+    projectHasTarget(projectGraph.nodes[projectName], 'nx-release-publish')
+  );
 }
 
 async function runPublishOnProjects(
@@ -272,6 +278,15 @@ async function runPublishOnProjects(
         targets: [requiredTargetName],
         projects: projectNamesWithTarget,
         file,
+        taskSelection: () =>
+          selectTasksForProjects(
+            projectGraph,
+            projectNamesWithTarget,
+            { targets: [requiredTargetName] } as NxArgs,
+            overrides,
+            {},
+            extraOptions.excludeTaskDependencies
+          ),
       },
       projectNamesWithTarget
     );
@@ -307,22 +322,31 @@ async function runPublishOnProjects(
    * NOTE: Force TUI to be disabled for now.
    */
   process.env.NX_TUI = 'false';
-  const { taskResults } = await runCommandForTasks(
-    projectsWithTarget,
+  const publishOutputStyle = (args as any).specifiedOutputStyle ?? 'static';
+  const publishArgs = {
+    targets: [requiredTargetName],
+    ...(args as any),
+    // All output is printed from inside the task, so the failures-only default
+    // would hide it. Set after the spread, on all three fields: the middleware
+    // always writes `resolvedOutputStyle`.
+    outputStyle: publishOutputStyle,
+    specifiedOutputStyle: publishOutputStyle,
+    resolvedOutputStyle: publishOutputStyle,
+    // It is possible for workspaces to have circular dependencies between packages and still release them to a registry
+    nxIgnoreCycles: true,
+  };
+  const { taskResults } = await runTasksForCommand(
+    selectTasksForProjects(
+      projectGraph,
+      projectsWithTarget.map((p) => p.name),
+      publishArgs,
+      overrides,
+      {},
+      extraOptions.excludeTaskDependencies
+    ),
     projectGraph,
     { nxJson },
-    {
-      targets: [requiredTargetName],
-      // Everything this command reports — the registry, the tag, the
-      // package.json diff, the dry-run summary — is printed from inside the
-      // task, so the failures-only default would swallow all of it (under
-      // --dry-run every task succeeds by definition). An explicit
-      // --output-style still wins, since it comes in through the spread.
-      outputStyle: 'static',
-      ...(args as any),
-      // It is possible for workspaces to have circular dependencies between packages and still release them to a registry
-      nxIgnoreCycles: true,
-    },
+    publishArgs,
     overrides,
     null,
     {},

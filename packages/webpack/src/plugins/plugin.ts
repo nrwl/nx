@@ -1,13 +1,14 @@
 import {
   calculateHashesForCreateNodes,
   getNamedInputs,
+  getReadyCheckReadyWhen,
   PluginCache,
   hashObject,
   workspaceDataDirectory,
 } from '@nx/devkit/internal';
+import { sendsReadySignal } from '../utils/dev-server-ready-signal';
 import {
   AggregateCreateNodesError,
-  CreateDependencies,
   CreateNodesContext,
   createNodesFromFiles,
   CreateNodesResult,
@@ -20,17 +21,20 @@ import {
   ProjectConfiguration,
   TargetConfiguration,
   workspaceRoot,
+  normalizePath,
 } from '@nx/devkit';
 import { getLockFileName, getRootTsConfigPath } from '@nx/js';
 import {
+  BUN_INSTALL_SETTINGS_INPUTS,
   isUsingTsSolutionSetup,
   pnpmInstallSettingsInputsForInferredTarget,
+  shouldIncludeBunInstallSettingsInputs,
   shouldIncludePnpmMajorRuntimeInput,
   TS_SOLUTION_SETUP_TSCONFIG_INPUT,
   addBuildAndWatchDepsTargets,
 } from '@nx/js/internal';
 import { readdirSync } from 'fs';
-import { dirname, isAbsolute, join, relative, resolve } from 'path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'path';
 import { readWebpackOptions } from '../utils/webpack/read-webpack-options';
 import { resolveUserDefinedWebpackConfig } from '../utils/webpack/resolve-user-defined-webpack-config';
 export interface WebpackPluginOptions {
@@ -43,13 +47,6 @@ export interface WebpackPluginOptions {
 }
 
 type WebpackTargets = Pick<ProjectConfiguration, 'targets' | 'metadata'>;
-
-/**
- * @deprecated The 'createDependencies' function is now a no-op. This functionality is included in 'createNodesV2'.
- */
-export const createDependencies: CreateDependencies = () => {
-  return [];
-};
 
 const webpackConfigGlob = '**/webpack.config.{js,ts,mjs,cjs}';
 
@@ -71,6 +68,11 @@ export const createNodes: CreateNodes<WebpackPluginOptions> = [
       packageManager,
       context.workspaceRoot
     );
+    const includeBunInstallSettingsInputs =
+      shouldIncludeBunInstallSettingsInputs(
+        packageManager,
+        context.workspaceRoot
+      );
 
     try {
       const { entries, preErrors } = await filterWebpackConfigs(
@@ -80,7 +82,11 @@ export const createNodes: CreateNodes<WebpackPluginOptions> = [
 
       const projectHashes = await calculateHashesForCreateNodes(
         entries.map((e) => e.projectRoot),
-        { ...normalizedOptions, includePnpmMajorRuntimeInput },
+        {
+          ...normalizedOptions,
+          includePnpmMajorRuntimeInput,
+          includeBunInstallSettingsInputs,
+        },
         context,
         entries.map(() => [lockFileName])
       );
@@ -99,6 +105,7 @@ export const createNodes: CreateNodes<WebpackPluginOptions> = [
               packageManager,
               pmc,
               includePnpmMajorRuntimeInput,
+              includeBunInstallSettingsInputs,
               projectHashes[idx]
             ),
           entries.map((e) => e.configFile),
@@ -136,6 +143,7 @@ async function createNodesInternal(
   packageManager: PackageManager,
   pmc: ReturnType<typeof getPackageManagerCommand>,
   includePnpmMajorRuntimeInput: boolean,
+  includeBunInstallSettingsInputs: boolean,
   hash: string
 ): Promise<CreateNodesResult> {
   const projectRoot = dirname(configFilePath);
@@ -151,7 +159,8 @@ async function createNodesInternal(
         isTsSolutionSetup,
         packageManager,
         pmc,
-        includePnpmMajorRuntimeInput
+        includePnpmMajorRuntimeInput,
+        includeBunInstallSettingsInputs
       )
     );
   }
@@ -177,7 +186,8 @@ async function createWebpackTargets(
   isTsSolutionSetup: boolean,
   packageManager: PackageManager,
   pmc: ReturnType<typeof getPackageManagerCommand>,
-  includePnpmMajorRuntimeInput: boolean
+  includePnpmMajorRuntimeInput: boolean,
+  includeBunInstallSettingsInputs: boolean
 ): Promise<WebpackTargets> {
   const namedInputs = getNamedInputs(projectRoot, context);
 
@@ -198,6 +208,16 @@ async function createWebpackTargets(
 
   const targets: Record<string, TargetConfiguration> = {};
 
+  const buildInputs: TargetConfiguration['inputs'] = [
+    ...('production' in namedInputs
+      ? ['production', '^production']
+      : ['default', '^default']),
+    {
+      externalDependencies: ['webpack-cli'],
+    },
+    TS_SOLUTION_SETUP_TSCONFIG_INPUT,
+  ];
+
   targets[options.buildTargetName] = {
     command: `webpack-cli build`,
     options: { cwd: projectRoot, env: { NODE_ENV: 'production' } },
@@ -209,21 +229,18 @@ async function createWebpackTargets(
     cache: true,
     dependsOn: [`^${options.buildTargetName}`],
     inputs: [
-      ...('production' in namedInputs
-        ? ['production', '^production']
-        : ['default', '^default']),
-      {
-        externalDependencies: ['webpack-cli'],
-      },
-      TS_SOLUTION_SETUP_TSCONFIG_INPUT,
-      // The build can emit a pruned pnpm deploy output (NxAppWebpackPlugin
-      // with generatePackageJson), whose install settings come from these
-      // otherwise-unhashed root sources.
+      ...buildInputs,
+      // A dependency consumed as built is read from its build's outputs.
+      { dependentTasksOutputFiles: '**/*', transitive: true },
+      // The build can emit a pruned pnpm or Bun deploy output
+      // (NxAppWebpackPlugin with generatePackageJson), whose install settings
+      // come from these otherwise-unhashed root sources.
       ...(packageManager === 'pnpm'
         ? pnpmInstallSettingsInputsForInferredTarget(
             includePnpmMajorRuntimeInput
           )
         : []),
+      ...(includeBunInstallSettingsInputs ? BUN_INSTALL_SETTINGS_INPUTS : []),
     ],
     outputs,
     metadata: {
@@ -241,13 +258,20 @@ async function createWebpackTargets(
     },
   };
 
+  const devServerReadyWhen = getDevServerReadyWhen(
+    configFilePath,
+    webpackOptions
+  );
+
   targets[options.serveTargetName] = {
     continuous: true,
+    inputs: [...buildInputs],
     command: `webpack-cli serve`,
     options: {
       cwd: projectRoot,
       env: { NODE_ENV: 'development' },
     },
+    readyWhen: devServerReadyWhen,
     metadata: {
       technologies: ['webpack'],
       description: 'Starts Webpack dev server',
@@ -264,11 +288,13 @@ async function createWebpackTargets(
 
   targets[options.previewTargetName] = {
     continuous: true,
+    inputs: [...buildInputs],
     command: `webpack-cli serve`,
     options: {
       cwd: projectRoot,
       env: { NODE_ENV: 'production' },
     },
+    readyWhen: devServerReadyWhen,
     metadata: {
       technologies: ['webpack'],
       description: 'Starts Webpack dev server in production mode',
@@ -285,12 +311,14 @@ async function createWebpackTargets(
 
   targets[options.serveStaticTargetName] = {
     continuous: true,
+    inputs: [...buildInputs],
     dependsOn: [options.buildTargetName],
     executor: '@nx/web:file-server',
     options: {
       buildTarget: options.buildTargetName,
       spa: true,
     },
+    readyWhen: { signal: true },
   };
 
   // for `convert-to-inferred` we need to leave the port undefined or the options will not match
@@ -342,9 +370,8 @@ function normalizeOutputPath(
        * If outputPath is absolute, we need to resolve it relative to the workspaceRoot first.
        * After that, we can use the relative path to the workspaceRoot token {workspaceRoot} to generate the output path.
        */
-      return `{workspaceRoot}/${relative(
-        workspaceRoot,
-        resolve(workspaceRoot, outputPath)
+      return `{workspaceRoot}/${normalizePath(
+        relative(workspaceRoot, resolve(workspaceRoot, outputPath))
       )}`;
     } else {
       if (outputPath.startsWith('..')) {
@@ -406,4 +433,25 @@ function normalizeOptions(
     buildDepsTargetName: 'build-deps',
     watchDepsTargetName: 'watch-deps',
   };
+}
+
+// A dev server whose config loads NxAppWebpackPlugin or NxReadySignalPlugin reports
+// when it listens. Otherwise the check reads the config when the task runs,
+// with the task's env and options, and waits for the dev server's port.
+function getDevServerReadyWhen(
+  configFilePath: string,
+  configs: { devServer?: unknown; plugins?: unknown[] }[]
+): TargetConfiguration['readyWhen'] {
+  // webpack-cli starts a dev server for each config with devServer. Only the
+  // first one to listen would signal, so several get the check that waits
+  // for each of them.
+  const withDevServer = configs.filter((config) => config.devServer);
+  const signals =
+    withDevServer.length === 1 && sendsReadySignal(withDevServer[0]);
+  return signals
+    ? { signal: true }
+    : getReadyCheckReadyWhen(
+        '@nx/webpack/ready-check',
+        basename(configFilePath)
+      );
 }

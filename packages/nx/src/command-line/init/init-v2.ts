@@ -6,7 +6,6 @@ import {
   multiselectPrompt,
   confirmationPrompt,
 } from '../../utils/prompt-helpers';
-import { prerelease } from 'semver';
 import { NxJsonConfiguration, readNxJson } from '../../config/nx-json';
 import { readJsonFile, writeJsonFile } from '../../utils/fileutils';
 import { getPackageNameFromImportPath } from '../../utils/get-package-name-from-import-path';
@@ -36,11 +35,10 @@ import {
   isMonorepo,
   printFinalMessage,
   readErrorStderr,
-  setNeverConnectToCloud,
   toErrorString,
   updateGitIgnore,
 } from './implementation/utils';
-import { ensurePackageHasProvenance } from '../../utils/provenance';
+import { resolveVersionWithProvenance } from '../../utils/provenance';
 import { handleImport } from '../../utils/handle-import';
 import { isAiAgent } from '../../native';
 import { Agent, agentConfigWriteBlockedLines } from '../../ai/utils';
@@ -83,10 +81,14 @@ export async function initHandler(
 
   let cleanup: () => void | undefined;
   try {
-    await ensurePackageHasProvenance('nx', 'latest');
-    const packageInstallResults = installPackageToTmp(
+    const version = await resolveVersionWithProvenance(
       'nx',
       'latest',
+      process.cwd()
+    );
+    const packageInstallResults = installPackageToTmp(
+      'nx',
+      version,
       detectPackageManager(process.cwd())
     );
     cleanup = packageInstallResults.cleanup;
@@ -161,18 +163,15 @@ async function initHandlerImpl(options: InitArgs): Promise<void> {
   });
 
   try {
-    return await runInit(options, baseMeta);
+    return await runInit(options);
   } catch (error) {
     await recordInitError(error, baseMeta);
   }
 }
 
-async function runInit(
-  options: InitArgs,
-  baseMeta: Record<string, string | boolean>
-): Promise<void> {
-  const version =
-    process.env.NX_VERSION ?? (prerelease(nxVersion) ? nxVersion : 'latest');
+async function runInit(options: InitArgs): Promise<void> {
+  // Resolving `latest` here would install a version nothing has verified.
+  const version = process.env.NX_VERSION ?? nxVersion;
   if (process.env.NX_VERSION) {
     output.log({ title: `Using version ${process.env.NX_VERSION}` });
   }
@@ -277,7 +276,12 @@ async function runInit(
 
   // AI mode defaults to minimum setup, humans can choose
   let guided = !aiMode; // Default to minimum (false) for AI, guided (true) for humans
-  if (options.interactive && !(_isTurborepo || _isNonJs)) {
+  // An explicit --plugins only applies to the guided setup, so skip the question
+  if (
+    options.interactive &&
+    options.plugins === undefined &&
+    !(_isTurborepo || _isNonJs)
+  ) {
     const setupType = await selectPrompt({
       message: 'Would you like a minimum or guided setup?',
       choices: [{ value: 'Minimum' }, { value: 'Guided' }],
@@ -419,13 +423,28 @@ async function runInit(
       );
     }
   } else if (guided) {
-    // Non-AI guided mode: existing behavior with interactive prompts
-    output.log({ title: '🧐 Checking dependencies' });
+    // Non-AI guided mode: honor --plugins when given, otherwise prompt
+    // (or install everything detected when running non-interactively)
+    const parsedPlugins = parsePluginsFlag(options.plugins);
 
-    const { plugins: _plugins, updatePackageScripts: _updatePackageScripts } =
-      await detectPlugins(nxJson, packageJson, options.interactive);
-    pluginsToInstall = _plugins;
-    updatePackageScripts = _updatePackageScripts;
+    if (parsedPlugins === 'skip') {
+      pluginsToInstall = [];
+    } else if (Array.isArray(parsedPlugins)) {
+      pluginsToInstall = parsedPlugins;
+      updatePackageScripts = true;
+    } else {
+      output.log({ title: '🧐 Checking dependencies' });
+
+      // `all` means "no prompts, take everything detected"
+      const { plugins: _plugins, updatePackageScripts: _updatePackageScripts } =
+        await detectPlugins(
+          nxJson,
+          packageJson,
+          options.interactive && parsedPlugins !== 'all'
+        );
+      pluginsToInstall = _plugins;
+      updatePackageScripts = _updatePackageScripts;
+    }
 
     if (pluginsToInstall.length > 0) {
       output.log({ title: '📦 Installing Nx' });
@@ -455,7 +474,6 @@ async function runInit(
       const tree = new FsTree(repoRoot, false);
       const aiAgentsCallback = await setupAiAgentsGenerator(tree, {
         directory: '.',
-        writeNxCloudRules: options.nxCloud !== false,
         packageVersion: 'latest',
         agents: [...selectedAgents],
       });
@@ -493,8 +511,6 @@ async function runInit(
   }
   if (nxCloudChoice === 'yes') {
     await initCloud('nx-init');
-  } else if (nxCloudChoice === 'never') {
-    setNeverConnectToCloud(repoRoot);
   }
 
   const analyticsPrompt = await ensureAnalyticsPreferenceSet(
@@ -570,7 +586,6 @@ export function getPluginReason(plugin: string): string {
     '@nx/next': 'next.js detected in dependencies',
     '@nx/nuxt': 'nuxt detected in dependencies',
     '@nx/react-native': 'react-native detected in dependencies',
-    '@nx/remix': '@remix-run/dev detected in dependencies',
     '@nx/rsbuild': '@rsbuild/core detected in dependencies',
     '@nx/react': '@react-router/dev detected in dependencies',
     '@nx/gradle': 'gradlew detected in workspace',
@@ -625,7 +640,6 @@ const npmPackageToPluginMap: Record<string, `@nx/${string}`> = {
   next: '@nx/next',
   nuxt: '@nx/nuxt',
   'react-native': '@nx/react-native',
-  '@remix-run/dev': '@nx/remix',
   '@rsbuild/core': '@nx/rsbuild',
   '@react-router/dev': '@nx/react',
 };

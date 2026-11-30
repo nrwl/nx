@@ -1,3 +1,4 @@
+import type { MockInstance } from 'vitest';
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
 import {
@@ -11,6 +12,7 @@ import {
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { generateTestLibrary } from '../utils/testing';
 import { librarySecondaryEntryPointGenerator } from './library-secondary-entry-point';
+import * as devkitModule from '@nx/devkit';
 
 describe('librarySecondaryEntryPoint generator', () => {
   let tree: Tree;
@@ -267,18 +269,54 @@ describe('librarySecondaryEntryPoint generator', () => {
     ]);
   });
 
+  it('should not prefix globs that belong to existing secondary entry points', async () => {
+    await generateTestLibrary(tree, {
+      name: 'lib1',
+      directory: 'libs/lib1',
+      importPath: '@my-org/lib1',
+      publishable: true,
+      skipFormat: true,
+    });
+
+    await librarySecondaryEntryPointGenerator(tree, {
+      name: 'secondary1',
+      library: 'lib1',
+      skipFormat: true,
+    });
+
+    await librarySecondaryEntryPointGenerator(tree, {
+      name: 'secondary2',
+      library: 'lib1',
+      skipFormat: true,
+    });
+
+    const tsConfig = readJson(tree, 'libs/lib1/tsconfig.lib.json');
+    expect(tsConfig.include).toStrictEqual([
+      'src/**/*.ts',
+      'secondary1/src/**/*.ts',
+      'secondary2/src/**/*.ts',
+    ]);
+    expect(tsConfig.exclude).toStrictEqual([
+      'src/**/*.spec.ts',
+      'src/**/*.test.ts',
+      'secondary1/src/**/*.spec.ts',
+      'secondary1/src/**/*.test.ts',
+      'secondary2/src/**/*.spec.ts',
+      'secondary2/src/**/*.test.ts',
+    ]);
+  });
+
   describe('--skipFormat', () => {
-    let formatFilesSpy: jest.SpyInstance;
+    let formatFilesSpy: MockInstance;
 
     beforeEach(() => {
-      const devkitModule = require('@nx/devkit');
-      formatFilesSpy = jest
+      formatFilesSpy = vi
         .spyOn(devkitModule, 'formatFiles')
         .mockImplementation(() => Promise.resolve());
     });
 
     afterAll(() => {
-      jest.restoreAllMocks();
+      vi.restoreAllMocks();
     });
 
     it('should format files', async () => {

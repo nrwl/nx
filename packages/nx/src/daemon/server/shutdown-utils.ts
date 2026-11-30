@@ -3,7 +3,6 @@ import type { Server, Socket } from 'net';
 import { serverLogger } from '../logger';
 import { serializeResult } from '../socket-utils';
 import { deleteDaemonJsonProcessCache } from '../cache';
-import type { Watcher } from '../../native';
 import {
   DaemonProjectGraphError,
   ProjectGraphError,
@@ -64,26 +63,6 @@ async function startNewDaemonInBackground() {
   serverLogger.log('Started new daemon process in background');
 }
 
-let watcherInstance: Watcher | undefined;
-
-export function storeWatcherInstance(instance: Watcher) {
-  watcherInstance = instance;
-}
-
-export function getWatcherInstance() {
-  return watcherInstance;
-}
-
-let outputWatcherInstance: Watcher | undefined;
-
-export function storeOutputWatcherInstance(instance: Watcher) {
-  outputWatcherInstance = instance;
-}
-
-export function getOutputWatcherInstance() {
-  return outputWatcherInstance;
-}
-
 interface HandleServerProcessTerminationParams {
   server: Server;
   reason: string;
@@ -110,7 +89,23 @@ export async function handleServerProcessTerminationWithRestart({
   await performShutdown(server, reason, sockets);
 }
 
-async function performShutdown(
+let shutdownPromise: Promise<void> | null = null;
+
+function performShutdown(
+  server: Server,
+  reason: string,
+  sockets: Iterable<Socket>
+): Promise<void> {
+  // Shutdown gets triggered more than once in practice: `nx daemon --stop`
+  // raises SIGTERM and also trips the "no longer the current daemon" check in
+  // server.ts, which runs every 20ms. Without this guard the second call walks
+  // an already-torn-down server straight to the `process.exit` in
+  // `runShutdown`, killing the first call while it is still awaiting cleanup.
+  shutdownPromise ??= runShutdown(server, reason, sockets);
+  return shutdownPromise;
+}
+
+async function runShutdown(
   server: Server,
   reason: string,
   sockets: Iterable<Socket>
@@ -126,25 +121,12 @@ async function performShutdown(
       }
     });
 
-    if (watcherInstance) {
-      await watcherInstance.stop();
-      serverLogger.watcherLog(
-        `Stopping the watcher for ${workspaceRoot} (sources)`
-      );
-    }
-
-    if (outputWatcherInstance) {
-      await outputWatcherInstance.stop();
-      serverLogger.watcherLog(
-        `Stopping the watcher for ${workspaceRoot} (outputs)`
-      );
-    }
-
     deleteDaemonJsonProcessCache();
     cleanupPlugins();
 
-    // Clean up shared latest Nx installation
-    cleanupLatestNx();
+    // Clean up shared latest Nx installation. This must be awaited: the
+    // `process.exit` below drops pending work instead of draining it.
+    await cleanupLatestNx();
 
     // Flush analytics before exiting
     flushAnalytics();
@@ -224,6 +206,9 @@ export async function respondWithErrorAndExit(
 
   // Project Graph errors are okay. Restarting the daemon won't help with this.
   if (!(error instanceof DaemonProjectGraphError)) {
+    // This exit skips `performShutdown`, so the temp install has to be removed
+    // here or it is leaked.
+    await cleanupLatestNx();
     process.exit(1);
   }
 }

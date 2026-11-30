@@ -12,6 +12,7 @@ import {
   CachedResult as NativeCacheResult,
   NxCache,
   getDefaultMaxCacheSize,
+  sweepBatchOutputs as nativeSweepBatchOutputs,
 } from '../native';
 import {
   NxCloudClientUnavailableError,
@@ -32,6 +33,7 @@ import {
 } from './default-tasks-runner';
 import { getTaskIOService } from './task-io-service';
 import { handleImport } from '../utils/handle-import';
+import { resolveInstalledPackage } from '../utils/installation-directory';
 
 export type CachedResult = {
   terminalOutput: string;
@@ -70,8 +72,77 @@ export function getCache(options: DefaultTasksRunnerOptions): DbCache | Cache {
         // Remove this in Nx 21
         nxCloudRemoteCache: isNxCloudUsed(nxJson) ? options.remoteCache : null,
         skipRemoteCache: options.skipRemoteCache,
+        parallel: options.parallel,
       })
     : new Cache(options);
+}
+
+/**
+ * Collects the batch worker logs written by `batchOutputPathForKey`.
+ *
+ * Guarded rather than called straight through: `cache.rs` is
+ * `#[cfg(not(target_arch = "wasm32"))]`, so this export does not exist in the
+ * WASM binding and calling it there is a `TypeError`. Every other native cache
+ * entry point is kept off that path by `dbCacheEnabled()`; this one is a free
+ * function, so it needs its own guard. The logs are collected on the next
+ * non-WASM run.
+ */
+export function sweepBatchOutputs(): void {
+  if (IS_WASM) {
+    return;
+  }
+  nativeSweepBatchOutputs(cacheDir);
+}
+
+/**
+ * Where a batch worker's own log lives. Mirrors `batch_outputs_path` in
+ * cache.rs, which is what sweeps the directory — the same mirroring
+ * `terminalOutputPathForHash` does for `get_task_outputs_path_internal`.
+ */
+export function batchOutputPathForKey(key: string): string {
+  return join(cacheDir, 'batchOutputs', `${key}.log`);
+}
+
+// Used when --parallel was not passed through. Retrieve is I/O, so this is
+// wider than the task runner's default of 3.
+const DEFAULT_REMOTE_CACHE_RETRIEVE_CONCURRENCY = 10;
+const MAX_REMOTE_CACHE_RETRIEVE_CONCURRENCY = 16;
+
+export function remoteCacheRetrieveConcurrency(
+  parallel: number | undefined
+): number {
+  const configured =
+    typeof parallel === 'number' && Number.isFinite(parallel)
+      ? Math.floor(parallel)
+      : DEFAULT_REMOTE_CACHE_RETRIEVE_CONCURRENCY;
+  return Math.min(
+    Math.max(configured, 1),
+    MAX_REMOTE_CACHE_RETRIEVE_CONCURRENCY
+  );
+}
+
+async function mapWithConcurrency<T>(
+  items: readonly T[],
+  concurrency: number,
+  fn: (item: T) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) {
+    return;
+  }
+  let nextIndex = 0;
+  const workers = Math.min(Math.max(concurrency, 1), items.length);
+
+  async function worker(): Promise<void> {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= items.length) {
+        return;
+      }
+      await fn(items[index]);
+    }
+  }
+
+  await Promise.all(Array.from({ length: workers }, () => worker()));
 }
 
 export class DbCache {
@@ -93,6 +164,7 @@ export class DbCache {
     private readonly options: {
       nxCloudRemoteCache: RemoteCache;
       skipRemoteCache?: boolean;
+      parallel?: number;
     }
   ) {}
 
@@ -122,14 +194,11 @@ export class DbCache {
         this.cache.cacheDirectory
       );
 
-      if (res) {
-        this.applyRemoteCacheResults(task.hash, res, task.outputs);
-
-        return {
-          ...res,
-          terminalOutput: res.terminalOutput ?? '',
-          remote: true,
-        };
+      const terminalOutput = res
+        ? this.applyRemoteCacheResults(task, res)
+        : null;
+      if (terminalOutput !== null) {
+        return { ...res, terminalOutput, remote: true };
       } else {
         return null;
       }
@@ -171,25 +240,25 @@ export class DbCache {
       }
     }
 
-    // 2. Remote: parallel HTTP retrievals for anything the local SQL missed.
-    //    The RemoteCache interface has no batch endpoint, so this is just
-    //    Promise.all over individual retrieve() calls.
+    // Remote misses are fetched before --parallel gates task execution, and
+    // RemoteCache has no batch retrieve. Cap in-flight calls so a cold run
+    // cannot open one connection per task.
     if (remoteMisses.length > 0) {
-      await Promise.all(
-        remoteMisses.map(async (task) => {
+      await mapWithConcurrency(
+        remoteMisses,
+        remoteCacheRetrieveConcurrency(this.options.parallel),
+        async (task) => {
           const res = await this.remoteCache.retrieve(
             task.hash,
             this.cache.cacheDirectory
           );
-          if (res) {
-            this.applyRemoteCacheResults(task.hash, res, task.outputs);
-            results.set(task.hash, {
-              ...res,
-              terminalOutput: res.terminalOutput ?? '',
-              remote: true,
-            });
+          const terminalOutput = res
+            ? this.applyRemoteCacheResults(task, res)
+            : null;
+          if (terminalOutput !== null) {
+            results.set(task.hash, { ...res, terminalOutput, remote: true });
           }
-        })
+        }
       );
     }
 
@@ -201,11 +270,23 @@ export class DbCache {
   }
 
   private applyRemoteCacheResults(
-    hash: string,
-    res: NativeCacheResult,
-    outputs: string[]
-  ) {
-    return this.cache.applyRemoteCacheResults(hash, res, outputs);
+    task: Task,
+    res: NativeCacheResult
+  ): string | null {
+    const terminalOutput = this.cache.applyRemoteCacheResults(
+      task.hash,
+      res,
+      task.outputs
+    );
+    if (terminalOutput === null) {
+      output.warn({
+        title: `Ignoring the remote cache result for ${task.id}`,
+        bodyLines: [
+          'Its outputs contain a symlink that points outside the output it is in.',
+        ],
+      });
+    }
+    return terminalOutput;
   }
 
   async put(
@@ -215,7 +296,7 @@ export class DbCache {
     code: number
   ) {
     return tryAndRetry(async () => {
-      const expandedOutputs = this.cache.put(
+      const { expandedOutputs, files, outputsBelowALink } = this.cache.put(
         task.hash,
         terminalOutput,
         outputs,
@@ -225,7 +306,15 @@ export class DbCache {
       // Notify TaskIOService of actual output files
       getTaskIOService().notifyTaskOutputs(task.id, expandedOutputs);
 
-      if (this.remoteCache) {
+      if (outputsBelowALink.length > 0) {
+        output.warn({
+          title: `Not caching ${task.id}`,
+          bodyLines: [
+            'These outputs are inside a symlinked directory, so they cannot be cached:',
+            ...outputsBelowALink.map((o) => `- ${o}`),
+          ],
+        });
+      } else if (this.remoteCache) {
         await this.remoteCache.store(
           task.hash,
           this.cache.cacheDirectory,
@@ -233,7 +322,18 @@ export class DbCache {
           code
         );
       }
+      return files;
     });
+  }
+
+  /**
+   * Register terminal outputs that were written outside of `put` — uncacheable
+   * tasks, and cacheable ones run with `--skip-nx-cache`. `removeOldCacheRecords`
+   * only collects hashes it finds in the database, so without this the files
+   * would never be cleaned up.
+   */
+  recordTerminalOutputs(records: { hash: string; size: number }[]) {
+    this.cache.recordTerminalOutputs(records);
   }
 
   copyFilesFromCache(_: string, cachedResult: CachedResult, outputs: string[]) {
@@ -365,9 +465,11 @@ export class DbCache {
   }
 
   private resolvePackage(pkg: string) {
-    return require.resolve(pkg, {
-      paths: [process.cwd(), workspaceRoot, __dirname],
-    });
+    return resolveInstalledPackage(pkg, [
+      process.cwd(),
+      workspaceRoot,
+      __dirname,
+    ]);
   }
 
   private assertCacheIsValid() {
@@ -546,6 +648,12 @@ export class Cache {
   temporaryOutputPath(task: Task) {
     return join(this.terminalOutputsDir, task.hash);
   }
+
+  /**
+   * No-op: the legacy cache has no database to record against, and its
+   * collection is directory-based rather than driven by cache records.
+   */
+  recordTerminalOutputs(_records: { hash: string; size: number }[]) {}
 
   private async expandOutputsInWorkspace(outputs: string[]) {
     return this._expandOutputs(outputs, workspaceRoot);

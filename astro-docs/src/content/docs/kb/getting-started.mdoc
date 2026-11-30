@@ -108,7 +108,7 @@ After generating the application, you will notice the following:
 The `rspack.config.ts` file is a configuration file for Rspack. It contains the configuration options for Rspack and for Angular Rspack a helper [createConfig](/docs/kb/create-config)
 function is used to map the options you would expect to set in the `project.json` or `angular.json` files to the Rspack configuration.
 
-The `project.json` file does not contain the `targets.build` or `targets.serve` targets because Angular Rspack uses Nx [Inferred Tasks](/docs/concepts/mental-model#inferred-tasks) to build and serve your application with Rspack.
+The `project.json` file does not contain the `targets.build` or `targets.serve` targets because Angular Rspack uses Nx [Inferred Tasks](/docs/features/run-tasks#inferred-tasks) to build and serve your application with Rspack.
 
 ## Building your Angular Rspack application
 
@@ -132,6 +132,8 @@ npx nx serve myapp
 This command will serve your Angular Rspack application.  
 For Client-Side Rendering (CSR) applications, the default port is `4200`. You can visit the application by navigating to `http://localhost:4200` in your browser.
 
-For Server-Side Rendering (SSR) applications, the default port is `4000`. You can visit the application by navigating to `http://localhost:4000` in your browser.
+SSR applications use the same port when they set `ssr.serveFromDevServer`,
+as generated applications do.
+For SSR applications without it, see the [`ssr` option of `createConfig`](/docs/kb/create-config#ssr).
 
 HMR is enabled by default so you can make changes to your application and see the changes in real-time.

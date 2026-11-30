@@ -8,12 +8,15 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import chalk from 'chalk';
 import { isCI } from '../ci/is-ci';
 import { terminalLink } from '../terminal-link';
 import type { BannerVariant, CompletionMessageKey } from './messages';
 
 export const NX_CLOUD_URL = 'https://nx.dev/nx-cloud';
+export const NX_CLOUD_DEMO_URL = 'https://cloud.nx.app/demo/intro';
+
+const UTM_QUERY =
+  '?utm_source=nx-cli&utm_medium=cli&utm_campaign=nx-cloud-connect&utm_content=create-nx-workspace';
 
 /**
  * Clickable Nx Cloud marketing link for cloud prompt footers. Every
@@ -24,7 +27,13 @@ export const NX_CLOUD_URL = 'https://nx.dev/nx-cloud';
  */
 export const NX_CLOUD_HYPERLINK = terminalLink(
   NX_CLOUD_URL,
-  `${NX_CLOUD_URL}?utm_source=nx-cli&utm_medium=cli&utm_campaign=nx-cloud-connect&utm_content=create-nx-workspace`
+  `${NX_CLOUD_URL}${UTM_QUERY}`
+);
+
+/** Same as `NX_CLOUD_HYPERLINK`, pointing at the Nx Cloud demo (CLOUD-4640). */
+export const NX_CLOUD_DEMO_HYPERLINK = terminalLink(
+  NX_CLOUD_DEMO_URL,
+  `${NX_CLOUD_DEMO_URL}${UTM_QUERY}`
 );
 
 // Flow variant controls both tracking and banner display (CLOUD-4235)
@@ -147,7 +156,7 @@ export function isEnterpriseCloudUrl(cloudUrl?: string): boolean {
  * Get the banner variant for completion messages.
  * Now locked to variant 2 (CLOUD-4255).
  * - Variant 0: Plain link - used for enterprise URLs and docs generation
- * - Variant 2: "Enable remote caching and automatic fixes" banner
+ * - Variant 2: Simple box banner with setup URL
  *
  * @param cloudUrl - The Nx Cloud URL. If enterprise, always returns '0'.
  */
@@ -173,7 +182,6 @@ export const NxCloudChoices = [
   'bitbucket-pipelines',
   'circleci',
   'skip',
-  'never',
   'yes', // Deprecated but still handled
 ];
 
@@ -196,7 +204,7 @@ const messageOptions: Record<string, MessageData[]> = {
         { value: 'circleci', name: 'Circle CI\n' },
         { value: 'skip', name: 'Do it later' },
       ],
-      footer: `\nSelf-healing CI, remote caching, and task distribution are provided by Nx Cloud: ${NX_CLOUD_HYPERLINK}`,
+      footer: `\nRemote caching and task distribution are provided by Nx Cloud: ${NX_CLOUD_HYPERLINK}\nSee it in action: ${NX_CLOUD_DEMO_HYPERLINK}`,
       fallback: { value: 'skip', key: 'setupNxCloud' },
       completionMessage: 'ci-setup',
     },
@@ -214,7 +222,7 @@ const messageOptions: Record<string, MessageData[]> = {
         { value: 'yes', name: 'Yes' },
         { value: 'skip', name: 'Skip' },
       ],
-      footer: `\nAutomatically fix broken PRs, 70% faster CI: ${NX_CLOUD_HYPERLINK}`,
+      footer: `\n70% faster CI with remote caching and task distribution: ${NX_CLOUD_HYPERLINK}\nSee it in action: ${NX_CLOUD_DEMO_HYPERLINK}`,
       fallback: undefined,
       completionMessage: 'platform-setup',
     },
@@ -230,9 +238,8 @@ const messageOptions: Record<string, MessageData[]> = {
       choices: [
         { value: 'yes', name: 'Yes' },
         { value: 'skip', name: 'Skip for now' },
-        { value: 'never', name: chalk.dim("No, don't ask again") },
       ],
-      footer: `\nFree for small teams. Remote caching and task distribution. 2-minute setup: ${NX_CLOUD_HYPERLINK}`,
+      footer: `\nFree for small teams. Remote caching and task distribution. 2-minute setup: ${NX_CLOUD_HYPERLINK}\nSee it in action: ${NX_CLOUD_DEMO_HYPERLINK}`,
       fallback: undefined,
       completionMessage: 'platform-setup',
     },

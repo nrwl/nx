@@ -469,6 +469,8 @@ describe('ReleaseGraph', () => {
         expect(graph.allProjectsToProcess.size).toBe(2);
         expect(graph.isProjectToProcess('projectB')).toBe(true);
         expect(graph.isProjectToProcess('projectA')).toBe(true);
+        // projectA's group was already selected, so no group is added for it
+        expect(graph.releaseGroupsAddedForDependents).toEqual(new Set());
       });
     });
 
@@ -786,6 +788,9 @@ describe('ReleaseGraph', () => {
         expect(graph.isProjectToProcess('pkg-b')).toBe(false); // No dependency chain
         expect(graph.isProjectToProcess('pkg-d')).toBe(false); // No dependency chain
         expect(graph.isProjectToProcess('pkg-f')).toBe(false); // Not included in projects filter and the group is independent
+        expect(graph.releaseGroupsAddedForDependents).toEqual(
+          new Set(['group1', 'group2'])
+        );
       });
     });
 
@@ -834,6 +839,45 @@ describe('ReleaseGraph', () => {
         // Only group1 should be in sortedReleaseGroups
         expect(graph.sortedReleaseGroups.length).toBe(1);
         expect(graph.sortedReleaseGroups).toContain('group1');
+      });
+
+      it('should retain every configured group in allReleaseGroups, sharing instances with the filtered groups', async () => {
+        const { nxReleaseConfig, projectGraph, filters } =
+          await createNxReleaseConfigAndPopulateWorkspace(
+            tree,
+            `
+            group1 ({ "projectsRelationship": "independent" }):
+              - pkg-a@1.0.0 [js]
+            group2 ({ "projectsRelationship": "independent" }):
+              - pkg-b@2.0.0 [js]
+          `,
+            {
+              version: {
+                conventionalCommits: true,
+              },
+            },
+            mockResolveCurrentVersion,
+            {
+              groups: ['group1'],
+            }
+          );
+
+        const graph = await createReleaseGraph({
+          tree,
+          projectGraph,
+          nxReleaseConfig,
+          filters,
+          firstRelease: false,
+          preid: undefined,
+          verbose: false,
+        });
+
+        expect(graph.releaseGroups.map((g) => g.name)).toEqual(['group1']);
+        expect(graph.allReleaseGroups.map((g) => g.name)).toEqual([
+          'group1',
+          'group2',
+        ]);
+        expect(graph.allReleaseGroups[0]).toBe(graph.releaseGroups[0]);
       });
 
       it('should NOT include dependent groups when filtering by group with updateDependents=auto (group1 -> group2, filter group2)', async () => {
@@ -922,6 +966,13 @@ describe('ReleaseGraph', () => {
         expect(graph.isProjectToProcess('pkg-d')).toBe(true);
         expect(graph.isProjectToProcess('pkg-a')).toBe(true); // Included via updateDependents=always
         expect(graph.isProjectToProcess('pkg-b')).toBe(false); // No dependency
+        expect(graph.releaseGroupsAddedForDependents).toEqual(
+          new Set(['group1'])
+        );
+        const group1 = graph.releaseGroups.find((g) => g.name === 'group1');
+        expect(graph.releaseGroupToFilteredProjects.get(group1)).toEqual(
+          new Set(['pkg-a'])
+        );
       });
 
       it('should NOT include dependent groups when filtering by group with updateDependents=never (group1 -> group2, filter group2)', async () => {
@@ -1407,16 +1458,19 @@ describe('ReleaseGraph', () => {
         verbose: false,
       });
 
-      await expect(
-        releaseGraph.resolveCurrentVersionForDependency(
-          tree,
-          projectGraph,
-          'external-project',
-          ''
-        )
-      ).rejects.toThrow(
-        'dependency project "external-project" because it is not configured for Nx Release'
+      const result = releaseGraph.resolveCurrentVersionForDependency(
+        tree,
+        projectGraph,
+        'external-project',
+        ''
       );
+
+      await expect(result).rejects.toMatchObject({
+        code: 'NX_RELEASE_PROJECT_NOT_CONFIGURED',
+        message: expect.stringContaining(
+          'dependency project "external-project" because it is not configured for Nx Release'
+        ),
+      });
     });
 
     it('retains the underlying resolver failure in the actionable error', async () => {

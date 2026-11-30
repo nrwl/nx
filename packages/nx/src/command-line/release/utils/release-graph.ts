@@ -134,6 +134,11 @@ export class ReleaseGraph {
     ReleaseGroupWithName,
     Set<string>
   >();
+  /**
+   * Names of release groups that no filter selected, which are only in scope because
+   * `updateDependents` pulled in some of their projects as dependents.
+   */
+  readonly releaseGroupsAddedForDependents = new Set<string>();
   private originalFilteredProjects = new Set<string>();
   private matchedProjectsForFilter = new Set<string>();
 
@@ -152,13 +157,21 @@ export class ReleaseGraph {
    */
   filterLog: { title: string; bodyLines: string[] } | null = null;
 
+  /**
+   * Every configured release group, regardless of filters. Version plans must be resolved
+   * against these, as pending plans may target projects outside the current filter.
+   */
+  readonly allReleaseGroups: ReleaseGroupWithName[];
+
   constructor(
     public releaseGroups: ReleaseGroupWithName[],
     public readonly filters: {
       projects?: string[];
       groups?: string[];
     }
-  ) {}
+  ) {
+    this.allReleaseGroups = [...releaseGroups];
+  }
 
   /**
    * Initialize the graph by building all relationships and caches
@@ -581,6 +594,7 @@ export class ReleaseGraph {
         resolvedVersionPlans: false,
       } as const;
       this.releaseGroups.push(groupForDependents);
+      this.releaseGroupsAddedForDependents.add(group.name);
       // Add the projects from this group that are actually being processed
       const projectsInGroup = new Set(
         group.projects.filter((p) => dependentsToProcess.has(p))
@@ -685,21 +699,11 @@ export class ReleaseGraph {
     const releaseTagPattern = releaseGroup.releaseTag.pattern;
 
     if (finalConfigForProject.currentVersionResolver === 'git-tag') {
-      latestMatchingGitTag = await getLatestGitTagForPattern(
-        releaseTagPattern,
-        {
-          projectName: sanitizeProjectNameForGitTag(projectGraphNode.name),
-          releaseGroupName: releaseGroup.name,
-        },
-        this.resolveRepositoryTags.bind(this),
-        {
-          checkAllBranchesWhen: releaseGroup.releaseTag.checkAllBranchesWhen,
-          preid: preid,
-          requireSemver: releaseGroup.releaseTag.requireSemver,
-          strictPreid: releaseGroup.releaseTag.strictPreid,
-        }
+      latestMatchingGitTag = await this.resolveLatestMatchingGitTag(
+        releaseGroup,
+        projectName,
+        preid
       );
-      this.cachedLatestMatchingGitTag.set(projectName, latestMatchingGitTag);
     }
 
     return resolveCurrentVersion(
@@ -713,6 +717,45 @@ export class ReleaseGraph {
       releaseTagPattern,
       latestMatchingGitTag
     );
+  }
+
+  /**
+   * Resolve and cache the latest git tag matching the release tag pattern of
+   * the given project's release group.
+   *
+   * @internal
+   */
+  async resolveLatestMatchingGitTag(
+    releaseGroup: ReleaseGroupWithName,
+    projectName: string,
+    preid: string
+  ): Promise<Awaited<ReturnType<typeof getLatestGitTagForPattern>>> {
+    const latestMatchingGitTag = await getLatestGitTagForPattern(
+      releaseGroup.releaseTag.pattern,
+      {
+        projectName: sanitizeProjectNameForGitTag(projectName),
+        releaseGroupName: releaseGroup.name,
+      },
+      this.resolveRepositoryTags.bind(this),
+      {
+        checkAllBranchesWhen: releaseGroup.releaseTag.checkAllBranchesWhen,
+        preid: preid,
+        requireSemver: releaseGroup.releaseTag.requireSemver,
+        strictPreid: releaseGroup.releaseTag.strictPreid,
+      }
+    );
+    this.cachedLatestMatchingGitTag.set(projectName, latestMatchingGitTag);
+    return latestMatchingGitTag;
+  }
+
+  /**
+   * The projects matched by the user's filters, before any dependents were
+   * added according to `updateDependents`.
+   *
+   * @internal
+   */
+  getOriginallyFilteredProjects(): ReadonlySet<string> {
+    return this.originalFilteredProjects;
   }
 
   /**
@@ -746,8 +789,11 @@ export class ReleaseGraph {
       !this.projectsToVersionActions.has(projectName) ||
       !this.finalConfigsByProject.has(projectName)
     ) {
-      throw new Error(
-        `Cannot resolve a concrete current version for dependency project "${projectName}" because it is not configured for Nx Release. Include the project in an Nx Release group so that its current version resolver can be configured.`
+      throw Object.assign(
+        new Error(
+          `Cannot resolve a concrete current version for dependency project "${projectName}" because it is not configured for Nx Release. Include the project in an Nx Release group so that its current version resolver can be configured.`
+        ),
+        { code: 'NX_RELEASE_PROJECT_NOT_CONFIGURED' }
       );
     }
 

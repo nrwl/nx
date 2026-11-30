@@ -56,6 +56,17 @@ describe('TaskHasher', () => {
       expect(result.selfInputs).toEqual([]);
     });
 
+    it('keeps a project selection with dependencies a project selection', () => {
+      const result = splitInputsIntoSelfAndDependencies(
+        [{ input: 'production', projects: ['app'], dependencies: true }],
+        {}
+      );
+      expect(result.projectInputs).toEqual([
+        { input: 'production', projects: ['app'], dependencies: true },
+      ]);
+      expect(result.depsInputs).toEqual([]);
+    });
+
     it('should handle mixed inputs correctly', () => {
       const result = splitInputsIntoSelfAndDependencies(
         [
@@ -316,6 +327,26 @@ describe('TaskHasher', () => {
       );
 
       expect(filtered.map((f) => f.file)).toEqual(['a.ts', 'dir/a.ts']);
+    });
+
+    it('should match a root with glob characters literally', () => {
+      const files = [
+        { file: 'libs/[id]/a.ts' },
+        { file: 'libs/[id]/a.spec.ts' },
+        { file: 'libs/i/a.ts' },
+      ] as any;
+
+      expect(
+        filterUsingGlobPatterns('libs/[id]', files.slice(0, 2), [
+          '{projectRoot}/**/*',
+          '!{projectRoot}/**/*.spec.ts',
+        ]).map((f) => f.file)
+      ).toEqual(['libs/[id]/a.ts']);
+      expect(
+        filterUsingGlobPatterns('libs/[id]', files, [
+          '{projectRoot}/**/*.ts',
+        ]).map((f) => f.file)
+      ).toEqual(['libs/[id]/a.ts', 'libs/[id]/a.spec.ts']);
     });
   });
 });

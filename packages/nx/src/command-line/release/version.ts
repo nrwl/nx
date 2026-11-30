@@ -14,6 +14,7 @@ import { createProjectGraphAsync } from '../../project-graph/project-graph';
 import type { ProjectGraph } from '../../config/project-graph';
 import { handleErrors } from '../../utils/handle-errors';
 import { orange, output } from '../../utils/output';
+import { redactUrlCredentials } from '../../utils/redact-url-credentials';
 import { joinPathFragments } from '../../utils/path';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { VersionOptions } from './command-object';
@@ -21,6 +22,7 @@ import {
   createNxReleaseConfig,
   handleNxReleaseConfigError,
   type NxReleaseConfig,
+  validateCommitMessageTokens,
 } from './config/config';
 import { deepMergeJson } from './config/deep-merge-json';
 import { ReleaseGroupWithName } from './config/filter-release-groups';
@@ -42,6 +44,12 @@ import {
 } from './utils/shared';
 import { validateResolvedVersionPlansAgainstFilter } from './utils/version-plan-utils';
 import { ReleaseGroupProcessor } from './version/release-group-processor';
+import {
+  ReleaseBoundaryCheckError,
+  ReleaseBoundaryFinding,
+  checkReleaseBoundary,
+  formatReleaseBoundaryFinding,
+} from './version/release-boundary-check';
 import { SemverBumpType } from './version/version-actions';
 
 export interface NxReleaseVersionResult {
@@ -62,6 +70,10 @@ export interface NxReleaseVersionResult {
    * This can be passed to subsequent operations (changelog, publish) to avoid recomputing.
    */
   releaseGraph: ReleaseGraph;
+  /**
+   * Findings of the release boundary check. Only present when `release.version.releaseBoundaryCheck` is not "off".
+   */
+  releaseBoundaryFindings?: ReleaseBoundaryFinding[];
 }
 
 export const releaseVersionCLIHandler = (args: VersionOptions) =>
@@ -93,6 +105,9 @@ export function createAPI(
     );
     if (configError) {
       return await handleNxReleaseConfigError(configError);
+    }
+    if (args.gitCommitMessage) {
+      validateCommitMessageTokens(args.gitCommitMessage);
     }
     // --print-config exits directly as it is not designed to be combined with any other programmatic operations
     if (args.printConfig) {
@@ -155,7 +170,7 @@ export function createAPI(
       const rawVersionPlans = await readRawVersionPlans();
       await setResolvedVersionPlansOnGroups(
         rawVersionPlans,
-        releaseGraph.releaseGroups,
+        releaseGraph.allReleaseGroups,
         Object.keys(projectGraph.nodes),
         args.verbose
       );
@@ -163,7 +178,7 @@ export function createAPI(
       // Validate version plans against the filter after resolution
       const versionPlanValidationError =
         validateResolvedVersionPlansAgainstFilter(
-          releaseGraph.releaseGroups,
+          releaseGraph.allReleaseGroups,
           releaseGraph.releaseGroupToFilteredProjects
         );
       if (versionPlanValidationError) {
@@ -251,8 +266,35 @@ export function createAPI(
       }
     );
 
+    const releaseBoundaryCheck =
+      nxReleaseConfig.version.releaseBoundaryCheck ?? 'off';
+    let releaseBoundaryFindings: ReleaseBoundaryFinding[] | undefined;
+
     try {
       await processor.processGroups();
+
+      if (releaseBoundaryCheck !== 'off') {
+        releaseBoundaryFindings = await checkReleaseBoundary({
+          tree,
+          projectGraph,
+          nxReleaseConfig,
+          releaseGraph,
+          versionData: processor.getVersionData(),
+          preid: args.preid ?? '',
+          userGivenSpecifier: args.specifier,
+        });
+        if (releaseBoundaryFindings.length) {
+          if (releaseBoundaryCheck === 'error') {
+            throw new ReleaseBoundaryCheckError(releaseBoundaryFindings);
+          }
+          output.warn({
+            title: `The release boundary check found ${releaseBoundaryFindings.length} issue(s)`,
+            bodyLines: releaseBoundaryFindings.map(
+              (f) => `- ${formatReleaseBoundaryFinding(f)}`
+            ),
+          });
+        }
+      }
 
       // Delete processed version plan files if applicable
       if (args.deleteVersionPlans) {
@@ -390,6 +432,7 @@ export function createAPI(
         workspaceVersion,
         projectsVersionData: versionData,
         releaseGraph,
+        ...(releaseBoundaryFindings && { releaseBoundaryFindings }),
       };
     }
 
@@ -434,7 +477,7 @@ export function createAPI(
 
     if (args.gitPush ?? nxReleaseConfig.version.git.push) {
       output.logSingleLine(
-        `Pushing to git remote "${args.gitRemote ?? 'origin'}"`
+        `Pushing to git remote "${redactUrlCredentials(args.gitRemote ?? 'origin')}"`
       );
       await gitPush({
         gitRemote: args.gitRemote,
@@ -449,6 +492,7 @@ export function createAPI(
       workspaceVersion,
       projectsVersionData: versionData,
       releaseGraph,
+      ...(releaseBoundaryFindings && { releaseBoundaryFindings }),
     };
   };
 }

@@ -1,7 +1,7 @@
-import { exec } from 'child_process';
 import { existsSync } from 'fs';
 import { join, relative } from 'path';
-import { PackageJson } from '@nx/devkit/internal';
+import { detectPackageManager } from '@nx/devkit';
+import { PackageJson, safeSpawn } from '@nx/devkit/internal';
 
 export async function parseRegistryOptions(
   cwd: string,
@@ -14,7 +14,11 @@ export async function parseRegistryOptions(
     tag?: string;
   },
   logWarnFn: (message: string) => void = console.warn
-): Promise<{ registry: string; tag: string; registryConfigKey: string }> {
+): Promise<{
+  registry: string | undefined;
+  tag: string;
+  registryConfigKey: string;
+}> {
   const npmRcPath = join(pkg.packageRoot, '.npmrc');
   if (existsSync(npmRcPath)) {
     const relativeNpmRcPath = relative(cwd, npmRcPath);
@@ -72,18 +76,22 @@ export async function parseRegistryOptions(
 export async function getNpmRegistry(
   cwd: string,
   scope?: string
-): Promise<string> {
-  let registry: string | undefined;
-
+): Promise<string | undefined> {
   if (scope) {
-    registry = await getNpmConfigValue(`${scope}:registry`, cwd);
+    let scopedRegistry: string | undefined;
+    try {
+      scopedRegistry = await readNpmConfigValue(`${scope}:registry`, cwd);
+    } catch {
+      // npm refuses to print values it would redact, so the scope may still
+      // have a registry. Falling back to the unscoped one would override it.
+      return undefined;
+    }
+    if (scopedRegistry) {
+      return scopedRegistry;
+    }
   }
 
-  if (!registry) {
-    registry = await getNpmConfigValue('registry', cwd);
-  }
-
-  return registry;
+  return getNpmConfigValue('registry', cwd);
 }
 
 /**
@@ -96,21 +104,65 @@ export async function getNpmTag(cwd: string): Promise<string> {
   return getNpmConfigValue('tag', cwd);
 }
 
-async function getNpmConfigValue(key: string, cwd: string): Promise<string> {
+async function getNpmConfigValue(
+  key: string,
+  cwd: string
+): Promise<string | undefined> {
   try {
-    const result = await execAsync(`npm config get ${key}`, cwd);
-    return result === 'undefined' ? undefined : result;
-  } catch (e) {
-    return Promise.resolve(undefined);
+    return await readNpmConfigValue(key, cwd);
+  } catch {
+    return undefined;
   }
 }
 
-async function execAsync(command: string, cwd: string): Promise<string> {
+async function readNpmConfigValue(
+  key: string,
+  cwd: string
+): Promise<string | undefined> {
+  const binaries =
+    detectPackageManager(cwd) === 'pnpm' ? ['pnpm', 'npm'] : ['npm'];
+  const failures: unknown[] = [];
+
+  for (const binary of binaries) {
+    try {
+      const result = await configGet(binary, key, cwd);
+      if (result && result !== 'undefined' && result !== 'null') {
+        return result;
+      }
+    } catch (e) {
+      failures.push(e);
+    }
+  }
+  if (failures.length > 0) {
+    throw failures[0];
+  }
+  return undefined;
+}
+
+// `key` carries the package's own scope, so it goes to npm as an argument
+// rather than through a shell.
+async function configGet(
+  binary: string,
+  key: string,
+  cwd: string
+): Promise<string> {
   // Must be non-blocking async to allow spinner to render
   return new Promise<string>((resolve, reject) => {
-    exec(command, { cwd, windowsHide: true }, (error, stdout, stderr) => {
-      if (error) {
-        return reject((stderr ? `${stderr}\n` : '') + error);
+    const child = safeSpawn(binary, ['config', 'get', key], {
+      cwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf-8').on('data', (chunk) => (stdout += chunk));
+    child.stderr.setEncoding('utf-8').on('data', (chunk) => (stderr += chunk));
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code !== 0) {
+        return reject(
+          (stderr ? `${stderr}\n` : '') +
+            `${binary} config get ${key} exited with code ${code}`
+        );
       }
       return resolve(stdout.trim());
     });

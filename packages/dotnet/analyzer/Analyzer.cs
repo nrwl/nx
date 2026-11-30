@@ -1,4 +1,7 @@
+using Microsoft.Build.Construction;
+using Microsoft.Build.Definition;
 using Microsoft.Build.Evaluation;
+using Microsoft.Build.Evaluation.Context;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Graph;
 using MsbuildAnalyzer.Models;
@@ -71,11 +74,43 @@ public static class Analyzer
         ProjectGraph projectGraph;
         using (var graphPerf = PerfLogger.Start("analyze workspace > create project graph"))
         {
-            projectGraph = new ProjectGraph(absoluteProjectFiles);
+            // Evaluation only. The SDK's default EmbeddedResource, None and Content globs
+            // are switched off: they walk every file under each project directory to
+            // produce items that all sit inside it, and the only items read here are the
+            // explicit ones linked in from outside, which survive. Compile stays on
+            // because its evaluated items are the only faithful answer to "what does this
+            // project compile" (excludes, Remove/Update entries, hand-listed sources),
+            // which per-class test splitting needs; it costs a few milliseconds per
+            // project. The shared context caches SDK resolution and directory listings
+            // across the projects.
+            var globalProperties = new Dictionary<string, string>
+            {
+                ["EnableDefaultEmbeddedResourceItems"] = "false",
+                ["EnableDefaultNoneItems"] = "false",
+                ["EnableDefaultContentItems"] = "false",
+            };
+            var evaluationContext = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
+            using var projectCollection = new ProjectCollection();
+            // A dangling ProjectReference gets an empty stand-in so the graph still builds.
+            projectGraph = new ProjectGraph(
+                absoluteProjectFiles.Select(p => new ProjectGraphEntryPoint(p, globalProperties)),
+                projectCollection,
+                (path, properties, collection) => File.Exists(path)
+                    ? ProjectInstance.FromFile(
+                        path,
+                        new ProjectOptions
+                        {
+                            GlobalProperties = properties,
+                            ProjectCollection = collection,
+                            EvaluationContext = evaluationContext,
+                            LoadSettings = ProjectLoadSettings.DoNotEvaluateElementsWithFalseCondition,
+                        })
+                    : new ProjectInstance(ProjectRootElement.Create(path, collection), properties, null, collection));
         }
 
         var nodesByFile = new Dictionary<string, NxProjectGraphNode>();
         var referencesByRoot = new Dictionary<string, ReferencesInfo>();
+        var evaluationInputs = new SortedSet<string>(StringComparer.Ordinal);
 
         // Group nodes by project file path to handle multi-targeting projects.
         // Multi-targeting projects (using TargetFrameworks plural) create multiple nodes:
@@ -94,7 +129,7 @@ public static class Analyzer
             // imported files (e.g. Directory.Build.props) can appear as graph nodes; treating one
             // as a project would emit a phantom project named after the file (e.g. "Directory.Build")
             // whose targets run dotnet against a directory with no project to build.
-            if (!ProjectUtilities.IsProjectFile(path))
+            if (!ProjectUtilities.IsProjectFile(path) || !File.Exists(path))
             {
                 continue;
             }
@@ -142,21 +177,54 @@ public static class Analyzer
                     var properties = CollectProperties(primaryNode.ProjectInstance!);
 
                     // Determine project type
-                    var isTest = IsTestProject(properties, packageRefs);
-                    var isExe = IsExecutableProject(properties);
+                    var isTest = ProjectUtilities.IsTestProject(properties, packageRefs);
+                    var isExe = properties.IsExecutable;
 
                     // Build targets
                     var projectName = ProjectUtilities.GetProjectName(primaryNode.ProjectInstance);
                     var projectDirectory = Path.GetDirectoryName(projectPath)!;
+                    var innerBuilds = nodes
+                        .Where(node => !string.IsNullOrEmpty(
+                            node.ProjectInstance?.GetPropertyValue("TargetFramework")))
+                        .Select(node => node.ProjectInstance!)
+                        .ToList();
+                    var tags = ProjectUtilities.GetNxTags(
+                        innerBuilds.Count > 0 ? innerBuilds : nodes.Select(node => node.ProjectInstance!));
 
-                    // The closest Directory.Build.* / Directory.Solution.* ancestors that exist
-                    // for this project — declared as inputs on every target that already has an
-                    // Inputs array, so Nx invalidates downstream caches when they change.
+                    // Everything outside the project directory that feeds the build — the nearest
+                    // Directory.* ancestors, every file MSBuild imported, and sources or analyzer
+                    // files linked in from elsewhere — declared as inputs on every target that
+                    // already has an Inputs array. Imports and items are unioned across inner
+                    // builds, since a conditional import can differ per target framework.
+                    var instances = nodes
+                        .Select(n => n.ProjectInstance)
+                        .Where(instance => instance is not null)
+                        .Select(instance => instance!)
+                        .ToList();
+                    // Restore writes <project>.nuget.g.props/.targets into the project
+                    // extensions directory and MSBuild imports them when present. They
+                    // embed the absolute packages folder and change on every restore, so
+                    // they are neither a task input nor part of the evaluation key.
+                    var extensionsDirectory = Path.GetFullPath(
+                        Path.Combine(projectDirectory, properties.ProjectExtensionsPath));
+                    var importPaths = instances
+                        .SelectMany(instance => instance.ImportPaths)
+                        .Where(path => !ProjectUtilities.IsUnderDirectory(path, extensionsDirectory))
+                        .ToList();
+                    var linkedFiles = instances
+                        .SelectMany(instance => LinkedItemTypes.SelectMany(instance.GetItems))
+                        .Select(item => item.GetMetadataValue("FullPath"));
                     var directoryBuildInputs = ProjectUtilities.GetDirectoryBuildInputs(
-                        projectPath,
-                        workspaceRoot,
-                        directoryFilesByDir
-                    );
+                            projectPath,
+                            workspaceRoot,
+                            directoryFilesByDir
+                        )
+                        .Concat(ProjectUtilities.GetSharedInputs(projectDirectory, workspaceRoot, importPaths.Concat(linkedFiles)))
+                        .Distinct()
+                        .ToList();
+
+                    evaluationInputs.Add(relativeProjectFile);
+                    evaluationInputs.UnionWith(ProjectUtilities.GetWorkspaceRelativePaths(workspaceRoot, importPaths));
 
                     var targets = TargetBuilder.BuildTargets(
                         projectName,
@@ -176,6 +244,7 @@ public static class Analyzer
                     {
                         Name = projectName,
                         Root = projectRoot,
+                        Tags = tags,
                         Targets = targets,
                         Metadata = new Models.ProjectMetadata
                         {
@@ -202,9 +271,16 @@ public static class Analyzer
         return new AnalysisResult
         {
             NodesByFile = nodesByFile,
-            ReferencesByRoot = referencesByRoot
+            ReferencesByRoot = referencesByRoot,
+            EvaluationInputs = evaluationInputs.ToList()
         };
     }
+
+    /// <summary>
+    /// Item types whose includes are build inputs. Only entries resolving outside the
+    /// project directory are declared; the rest are covered by the {projectRoot} input.
+    /// </summary>
+    private static readonly string[] LinkedItemTypes = { "Compile", "AdditionalFiles", "EmbeddedResource", "Content" };
 
     private static List<PackageReference> CollectPackageReferences(ProjectInstance project)
     {
@@ -249,6 +325,14 @@ public static class Analyzer
                 ? refPath
                 : Path.GetFullPath(Path.Combine(projectDir, refPath));
 
+            if (!File.Exists(absoluteRefPath))
+            {
+                Console.Error.WriteLine(
+                    $"Warning: {Path.GetRelativePath(workspaceRoot, projectPath)} has a ProjectReference to " +
+                    $"{Path.GetRelativePath(workspaceRoot, absoluteRefPath)}, which does not exist. Skipping it.");
+                continue;
+            }
+
             var relativeRefRoot = ProjectUtilities.GetRelativeProjectRoot(absoluteRefPath, workspaceRoot);
             projectRefs.Add(relativeRefRoot);
         }
@@ -258,12 +342,12 @@ public static class Analyzer
 
     /// <summary>
     /// Snapshots the project's evaluated MSBuild properties. Every property is
-    /// captured rather than a curated list: the helpers that read them look up
-    /// by name, so a list is one more thing to keep in sync and a typo in it
+    /// captured rather than a curated list: <see cref="EvaluatedProperties"/> looks
+    /// them up by name, so a list is one more thing to keep in sync and a typo in it
     /// fails silently. Empty values are skipped so callers can treat a missing
     /// key and an unset property alike.
     /// </summary>
-    private static Dictionary<string, string> CollectProperties(ProjectInstance project)
+    private static EvaluatedProperties CollectProperties(ProjectInstance project)
     {
         // MSBuild property names are case-insensitive; matching that here keeps
         // a project that spells one <outputpath> readable to the helpers.
@@ -278,19 +362,5 @@ public static class Analyzer
         }
 
         return properties;
-    }
-
-    private static bool IsTestProject(
-        Dictionary<string, string> properties,
-        List<PackageReference> packageRefs)
-    {
-        return properties.GetValueOrDefault("IsTestProject") == "true" ||
-               packageRefs.Any(p => p.Include == "Microsoft.NET.Test.Sdk" || p.Include.StartsWith("Microsoft.Testing"));
-    }
-
-    private static bool IsExecutableProject(Dictionary<string, string> properties)
-    {
-        return properties.GetValueOrDefault("OutputType")?
-            .Equals("Exe", StringComparison.OrdinalIgnoreCase) == true;
     }
 }

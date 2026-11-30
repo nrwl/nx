@@ -45,16 +45,6 @@ export default async function (globalConfig: Config.ConfigGlobals) {
     const registry = `http://${listenAddress}:${port}`;
     const authToken = 'secretVerdaccioToken';
 
-    while (true) {
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      try {
-        await assertLocalRegistryIsRunning(registry);
-        break;
-      } catch {
-        console.log(`Waiting for Local registry to start on ${registry}...`);
-      }
-    }
-
     process.env.npm_config_registry = registry;
     // Use environment variable instead of npm config command to avoid polluting other tests
     process.env[`npm_config_//${listenAddress}:${port}/:_authToken`] =
@@ -99,26 +89,49 @@ export default async function (globalConfig: Config.ConfigGlobals) {
     // pnpm resolves an exact version from its own metadata cache without asking
     // the registry; `pnpm_config_` is the prefix it honours for cache-dir.
     process.env.pnpm_config_cache_dir = join(e2eCacheDir, 'pnpm');
+    // pnpm 12 serializes store writes per process only, so suites sharing an agent's
+    // store can delete each other's half-written files ("failed to import …").
+    process.env.pnpm_config_store_dir = join(e2eCacheDir, 'pnpm-store');
     // yarnv1
     process.env.YARN_CACHE_FOLDER = join(e2eCacheDir, 'yarn');
     // yarnv2
     process.env.YARN_ENABLE_GLOBAL_CACHE = 'false';
+    // Yarn keeps registry metadata in its global folder even with a local
+    // package cache. Do not reuse metadata from an earlier local registry.
+    process.env.YARN_GLOBAL_FOLDER = join(e2eCacheDir, 'yarn-global');
+
+    // get-env-info.ts creates each test file's e2e root in here, so teardown can remove them all.
+    const e2eRunDir = isCI ? mkdtempSync(join(tmpdir(), 'nx-e2e-')) : undefined;
+    if (e2eRunDir) {
+      process.env.NX_E2E_RUN_DIR = e2eRunDir;
+    }
 
     process.env.NX_SKIP_PROVENANCE_CHECK = 'true';
 
-    // Installing a workspace unzips the Cypress binary into a cache directory
-    // shared by everything on the machine, so two suites running side by side
-    // can clear that directory out from under each other mid-unzip. Suites that
-    // never run e2e tests do not need the binary at all; the ones that do get it
-    // from `ensureCypressInstallation`, which takes a lock first.
-    if (process.env.NX_E2E_RUN_E2E !== 'true') {
-      process.env.CYPRESS_INSTALL_BINARY = '0';
+    // Workspace installs would unzip the Cypress binary into the user's cache
+    // with no lock, and two unzips at once can clear it mid-unzip. Suites that
+    // run Cypress get it from `ensureCypressInstallation`, which locks first
+    // and installs from the developer's binary source saved here.
+    const cypressInstallBinary = process.env.CYPRESS_INSTALL_BINARY;
+    // Cypress trims and dequotes the value before comparing it to `0`.
+    if (
+      cypressInstallBinary &&
+      cypressInstallBinary.trim().replace(/^"([\s\S]*)"$/, '$1') !== '0'
+    ) {
+      process.env.NX_E2E_CYPRESS_INSTALL_BINARY = cypressInstallBinary;
     }
+    process.env.CYPRESS_INSTALL_BINARY = '0';
 
     global.e2eTeardown = () => {
       // Clean up environment variable instead of npm config command
       delete process.env[`npm_config_//${listenAddress}:${port}/:_authToken`];
       delete process.env[`pnpm_config_//${listenAddress}:${port}/:_authToken`];
+      // Nothing else removes the run's caches and workspaces, which add up to
+      // gigabytes per agent. cleanupProject applies the same conditions to each workspace.
+      if (e2eRunDir && !process.env.NX_E2E_SKIP_PROJECT_CLEANUP) {
+        removeLeftovers(e2eCacheDir);
+        removeLeftovers(e2eRunDir);
+      }
     };
 
     /**
@@ -126,7 +139,10 @@ export default async function (globalConfig: Config.ConfigGlobals) {
      * verdaccio storage.
      */
     if (!requiresLocalRelease) {
-      let publishedVersion = await getPublishedVersion();
+      // An explicit version identifies the packages under test. Registry
+      // `latest` can resolve to an upstream release instead of our local build.
+      const publishedVersion =
+        process.env.PUBLISHED_VERSION ?? (await getPublishedVersion());
       console.log(`Testing Published version: Nx ${publishedVersion}`);
       if (publishedVersion) {
         process.env.PUBLISHED_VERSION = publishedVersion;
@@ -159,6 +175,15 @@ export default async function (globalConfig: Config.ConfigGlobals) {
   }
 }
 
+// A throwing global teardown fails the Jest run even when every test passed.
+function removeLeftovers(dir: string) {
+  try {
+    removeSync(dir);
+  } catch (err) {
+    console.warn(`Could not remove ${dir}: ${(err as Error).message}`);
+  }
+}
+
 function getPublishedVersion(): Promise<string | undefined> {
   execSync(`npm config get registry`, {
     stdio: 'inherit',
@@ -178,11 +203,4 @@ function getPublishedVersion(): Promise<string | undefined> {
       }
     );
   });
-}
-
-async function assertLocalRegistryIsRunning(url) {
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`HTTP error! status: ${response.status}`);
-  }
 }

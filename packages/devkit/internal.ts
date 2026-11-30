@@ -5,12 +5,20 @@ export {
   safeWriteFileCache,
   emitPluginWorkerLog,
   resolveImplementation,
+  resolveInstalledPackage,
   resolveSchema,
   ImplementationResolutionError,
   SchemaResolutionError,
   resolvePrompt,
   PromptResolutionError,
   acknowledgeBuildScripts,
+  acknowledgeDeclaredBuildScripts,
+  createCliOptions,
+  createOverrides,
+  isAiAgent,
+  readShebangHeaders,
+  transformProjectGraphForProjectMatching,
+  unmatchedProjectPatterns,
   // getCatalogManager takes the barrel route here because this file *is*
   // @nx/devkit/internal — first-party consumers only, released in lockstep. Its
   // class-1 siblings in packages/devkit/src/utils/ (semver.ts, package-json.ts)
@@ -22,6 +30,8 @@ export {
   applyDaemonEnvFromClient,
   getGraphTimeDotEnvForTask,
   hashDaemonClientEnv,
+  readLockFileSnapshot,
+  resolveStartupHost,
 } from 'nx/src/devkit-internals';
 
 // Formatter detection and setup. `@nx/js` needs these to write and detect a
@@ -38,6 +48,10 @@ export {
 export type { FormatterType } from 'nx/src/devkit-internals';
 
 // Generators
+export {
+  addReadyWhenSignalToTargets,
+  readApplicableTargetDefaults,
+} from './src/generators/add-ready-when-signal';
 export {
   determineArtifactNameAndDirectoryOptions,
   getRelativeCwd,
@@ -69,6 +83,7 @@ export {
   determineProjectNameAndRootOptions,
   ensureRootProjectName,
   resolveImportPath,
+  type ProjectNameAndRootOptions,
 } from './src/generators/project-name-and-root-utils';
 export { isInteractive } from './src/generators/prompt';
 export {
@@ -85,10 +100,13 @@ export { addPlugin } from './src/utils/add-plugin';
 export {
   getDeclaredPackageVersion,
   getInstalledPackageVersion,
+  getInstalledPackageVersionFromTree,
 } from './src/utils/installed-version';
 export {
   assertSupportedInstalledPackageVersion,
   assertSupportedPackageVersion,
+  getResolvedPackageVersion,
+  getSatisfyingInstalledPackageVersion,
 } from './src/utils/version-floor';
 export {
   createAsyncIterable,
@@ -100,8 +118,37 @@ export {
   calculateHashesForCreateNodes,
 } from './src/utils/calculate-hash-for-create-nodes';
 export { loadConfigFile, clearRequireCache } from './src/utils/config-utils';
+export {
+  isRequireEsmRaceError,
+  retryOnRequireEsmRace,
+} from './src/utils/require-esm-race';
 export { findPluginForConfigFile } from './src/utils/find-plugin-for-config-file';
 export { getNamedInputs } from './src/utils/get-named-inputs';
+export {
+  matchNxDirective,
+  NX_DIRECTIVE_NAMES,
+  parseNxDirectives,
+  readNxDirectiveHeader,
+  type NxDirectiveHeaderLine,
+} from './src/utils/nx-directives';
+export {
+  getForwardedArgs,
+  getListeningUrl,
+  getReadyCheckReadyWhen,
+  getServerAddress,
+  parseCacArgs,
+  parseCommanderArgs,
+  runReadyCheck,
+  type ServerAddress,
+} from './src/utils/readiness';
+export {
+  applyTestFileDirectives,
+  appliesTestFileDirective,
+  recordedTestFile,
+  type TestFileDirective,
+} from './src/utils/test-file-directives';
+export { dependsOnProjects } from './src/utils/test-file-depends-on';
+export { hasIgnoreServerInputsDirective } from './src/utils/ignore-server-inputs-directive';
 export { logShowProjectCommand } from './src/utils/log-show-project-command';
 export { eachValueFrom } from './src/utils/rxjs-for-await';
 export { checkAndCleanWithSemver } from './src/utils/semver';
@@ -132,7 +179,6 @@ export {
   type ChangedFile,
   CompositeLifeCycle,
   DeletedFileChange,
-  type DependsOnEntryLocation,
   confirmationPrompt,
   // NOTE: distinct from @nx/devkit's public FileChange (generators/tree.ts),
   // which describes a pending Tree write. This one is a per-file diff
@@ -156,6 +202,7 @@ export {
   type PackageJson,
   type PackageJsonDependencySection,
   type PackageManagerCommands,
+  type ProjectMetadata,
   type ProjectRootMappings,
   RemoteCacheV2,
   type RunCommandsOptions,
@@ -174,10 +221,14 @@ export {
   buildProjectGraphAndSourceMapsWithoutDaemon,
   calculateFileChanges,
   calculateReverseDeps,
+  checkCircularPath,
+  circularPathHasPair,
   codeFrameColumns,
   combineGlobPatterns,
+  computeJsonLineNumbers,
   connectToNxCloud,
   createDirectory,
+  createFileMapUsingProjectGraph,
   createLockFile,
   createNxCloudOnboardingURL,
   createNxCloudOnboardingURLForWelcomeApp,
@@ -194,6 +245,7 @@ export {
   directoryExists,
   dropEmptyPeerDependencySections,
   expandDependencyConfigSyntaxSugar,
+  expandIgnoredCircularDependencies,
   expandInitiatingTasksThroughNoop,
   expandWildcardTargetConfiguration,
   fileDataDepTarget,
@@ -201,12 +253,16 @@ export {
   fileExists,
   filterUsingGlobPatterns,
   findAllProjectNodeDependencies,
+  findFilesInCircularPath,
+  findFilesWithDynamicImports,
   findInstalledPlugins,
   findMatchingConfigFiles,
+  findClosestMatches,
   findMatchingProjects,
   findMatchingTargetNames,
   findProjectForPath,
   findProjectsNpmDependencies,
+  flushChanges,
   forceRegisterEsmLoader,
   generatePrunedDeployOutput,
   getCliPath,
@@ -233,9 +289,12 @@ export {
   getSourceDirOfDependentProjects,
   getTargetConfigurationForTask,
   getTargetInputs,
+  getPath,
   getUnparsedOverrideArgs,
+  getVcsRemoteInfo,
   getWorkspacePackagesFromGraph,
   globWithWorkspaceContext,
+  handleErrors,
   handleImport,
   handleProjectGraphError,
   hashFile,
@@ -256,6 +315,7 @@ export {
   killChildOnHostExit,
   killProcessTreeGraceful,
   loadTsFile,
+  matchGlobPaths,
   mergeTargetConfigurations,
   movePeerDependencyToDependencies,
   multiselectPrompt,
@@ -266,6 +326,7 @@ export {
   orange,
   parseExecutor,
   parseVersionFromPackageManagerField,
+  pathExists,
   preventRecursionInGraphConstruction,
   quoteShellArg,
   readCachedProjectConfiguration,
@@ -283,6 +344,8 @@ export {
   requireWithTsconfigFallback,
   resetWorkspaceContext,
   resolveCommandSyntacticSugar,
+  resolveNxTokensInOptions,
+  resolveWorkspaceModuleDependency,
   runNxSync,
   safeExecFileSync,
   safeSpawn,
@@ -296,6 +359,7 @@ export {
   transformLegacyOutputs,
   textPrompt,
   unparse,
+  hasTextBunLockfile,
   validateOutputs,
   warnUnshippableLocalPathSpec,
   workspaceDataDirectory,
@@ -311,3 +375,13 @@ export {
 // Only erased types are re-exported — `AfterAllProjectsVersioned` below, and
 // `FinalConfigForProject` via nx/src/devkit-internals.
 export type { AfterAllProjectsVersioned } from 'nx/release';
+export { migrateRemovedExecutors } from './src/generators/plugin-migrations/remove-executors';
+export {
+  assertAcceptedOptions,
+  assertOutputOptionsKept,
+  convertWithUninferredTargetsRewritten,
+  isPlainPath,
+  optionsFor,
+  type TargetOptions,
+  type UninferredTargetRewrite,
+} from './src/generators/plugin-migrations/rewrite-uninferred-targets';

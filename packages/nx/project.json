@@ -10,6 +10,13 @@
     }
   },
   "targets": {
+    "check-native-wasm": {
+      "cache": true,
+      "inputs": ["native", "{workspaceRoot}/scripts/check-wasm-target.sh"],
+      "outputs": [],
+      "parallelism": false,
+      "command": "./scripts/check-wasm-target.sh"
+    },
     "build-native-wasm": {
       "cache": true,
       "inputs": ["native"],
@@ -65,7 +72,10 @@
       "outputs": [
         "{projectRoot}/dist/**/*.{js,cjs,mjs,jsx,json,d.ts,d.cts,d.mts}{,.map}",
         "{projectRoot}/dist/tsconfig.tsbuildinfo"
-      ]
+      ],
+      "ultracache": {
+        "mode": "off"
+      }
     },
     "copy-assets": {
       "dependsOn": ["build-native", "^build-client"]

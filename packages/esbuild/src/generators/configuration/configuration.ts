@@ -65,6 +65,8 @@ function addBuildTarget(
 ) {
   addBuildTargetDefaults(tree, '@nx/esbuild:esbuild', options.buildTarget, [
     TS_SOLUTION_SETUP_TSCONFIG_INPUT,
+    // A dependency consumed as built is read from its build's outputs.
+    { dependentTasksOutputFiles: '**/*', transitive: true },
   ]);
   const project = readProjectConfiguration(tree, options.project);
 
@@ -174,9 +176,6 @@ function updatePackageJson(
       format = ['esm'],
       esbuildOptions,
     } = mergedTarget.options;
-
-    // the file must exist in the TS solution setup
-    const tsconfigBase = readJson(tree, 'tsconfig.base.json');
 
     // can't use the declarationRootDir as rootDir because it only affects the typings,
     // not the runtime entry point

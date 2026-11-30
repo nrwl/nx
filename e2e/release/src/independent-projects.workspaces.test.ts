@@ -1,4 +1,4 @@
-import { joinPathFragments, NxJsonConfiguration } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit';
 import {
   normalizePerformanceReport,
   cleanupProject,
@@ -7,6 +7,7 @@ import {
   getSelectedPackageManager,
   newProject,
   readFile,
+  readJson,
   runCLI,
   runCommand,
   tmpProjPath,
@@ -14,7 +15,19 @@ import {
   updateJson,
 } from '@nx/e2e-utils';
 import { execSync } from 'child_process';
+import {
+  closeSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { prepareAndInstallDependencies, setupWorkspaces } from './utils';
+import { updateNxJson } from './update-nx-json';
 
 expect.addSnapshotSerializer({
   serialize(str: string) {
@@ -52,6 +65,7 @@ expect.addSnapshotSerializer({
         )
         .replaceAll('pnpm install --lockfile-only', '{lock-file-command}')
         .replaceAll(getSelectedPackageManager(), '{package-manager}')
+        .replaceAll(`${e2eRegistryUrl}/`, '{registryUrl}')
         .replaceAll(e2eRegistryUrl, '{registryUrl}')
         // Filter out plugin worker verbose logs
         .replaceAll(/\[(isolated-plugin|plugin-worker)\].*\n/g, '')
@@ -78,6 +92,9 @@ describe('nx release - independent projects - workspaces', () => {
       packages: ['@nx/js'],
     });
 
+    // Keep generated package names aligned with the fixture's dependencies.
+    updateJson('package.json', (json) => ({ ...json, name: '@proj/source' }));
+
     pkg1 = uniq('my-pkg-1');
     runCLI(`generate @nx/workspace:npm-package ${pkg1}`);
 
@@ -102,7 +119,7 @@ describe('nx release - independent projects - workspaces', () => {
     await prepareAndInstallDependencies(packageManager, pmc.install);
 
     // Normalize git committer information so it is deterministic in snapshots
-    runCommand(`git config user.email "test@test.com"`);
+    runCommand(`git config user.email "test@users.noreply.github.com"`);
     runCommand(`git config user.name "Test"`);
     // Create a baseline version tag for each project
     runCommand(`git tag ${pkg1}@0.0.0`);
@@ -119,7 +136,7 @@ describe('nx release - independent projects - workspaces', () => {
       /**
        * Configure independent releases in the most minimal way possible.
        */
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -194,7 +211,12 @@ describe('nx release - independent projects - workspaces', () => {
       const versionPkg3Output = runCLI(
         `release version 999.9.9-package.3 -p ${pkg3}`
       );
-      expect(versionPkg3Output).toMatchInlineSnapshot(`
+      expect(
+        readJson(`${pkg2}/package.json`).dependencies[`@proj/${pkg3}`]
+      ).toBe(packageManager === 'pnpm' ? 'workspace:*' : '999.9.9-package.3');
+      // workspace:* is preserved by pnpm; concrete npm/Yarn ranges are updated.
+      if (packageManager === 'pnpm') {
+        expect(versionPkg3Output).toMatchInlineSnapshot(`
 
           NX   Your filter "{project-name}" matched the following projects:
 
@@ -233,6 +255,53 @@ describe('nx release - independent projects - workspaces', () => {
 
 
         `);
+      } else {
+        expect(versionPkg3Output).toMatchInlineSnapshot(`
+
+          NX   Your filter "{project-name}" matched the following projects:
+
+          - {project-name}
+
+
+          NX   Running release version for project: {project-name}
+
+          {project-name} 📄 Resolved the current version as 999.9.9-package.2 from manifest: {project-name}/package.json
+          {project-name} ❓ Applied semver relative bump "patch", because a dependency was bumped, to get new version 999.9.9
+          {project-name} ✍️  New version 999.9.9 written to manifest: {project-name}/package.json
+          {project-name} ✍️  Updated 1 dependency in manifest: {project-name}/package.json
+
+          NX   Running release version for project: {project-name}
+
+          {project-name} 📄 Resolved the current version as 0.0.0 from manifest: {project-name}/package.json
+          {project-name} ❓ Applied explicit semver value "999.9.9-package.3", from the given specifier, to get new version 999.9.9-package.3
+          {project-name} ✍️  New version 999.9.9-package.3 written to manifest: {project-name}/package.json
+
+
+          "name": "@proj/{project-name}",
+          -   "version": "0.0.0",
+          +   "version": "999.9.9-package.3",
+          "exports": {
+
+
+          "name": "@proj/{project-name}",
+          -   "version": "999.9.9-package.2",
+          +   "version": "999.9.9",
+          "exports": {
+
+          "dependencies": {
+          -     "@proj/{project-name}": "0.0.0"
+          +     "@proj/{project-name}": "999.9.9-package.3"
+          }
+
+
+          NX   Updating {package-manager} lock file
+
+
+          NX   Staging changed files with git
+
+
+        `);
+      }
     }, 500000);
 
     it('should support automated git operations after versioning when configured', async () => {
@@ -303,7 +372,7 @@ describe('nx release - independent projects - workspaces', () => {
               `);
 
       // Enable git commit and tag operations for the version command via config
-      updateJson('nx.json', (json) => {
+      updateNxJson(tmpProjPath('nx.json'), (json) => {
         return {
           ...json,
           release: {
@@ -336,7 +405,16 @@ describe('nx release - independent projects - workspaces', () => {
       const versionWithGitActionsConfigOutput = runCLI(
         `release version 999.9.9-version-git-operations-test.3 --verbose` // add verbose so we get richer output
       );
-      expect(versionWithGitActionsConfigOutput).toMatchInlineSnapshot(`
+      expect(
+        readJson(`${pkg2}/package.json`).dependencies[`@proj/${pkg3}`]
+      ).toBe(
+        packageManager === 'pnpm'
+          ? 'workspace:*'
+          : '999.9.9-version-git-operations-test.3'
+      );
+      // workspace:* is preserved by pnpm; concrete npm/Yarn ranges are updated.
+      if (packageManager === 'pnpm') {
+        expect(versionWithGitActionsConfigOutput).toMatchInlineSnapshot(`
 
           NX   Running release version for project: {project-name}
 
@@ -398,6 +476,76 @@ describe('nx release - independent projects - workspaces', () => {
           git tag --annotate {project-name}@999.9.9-version-git-operations-test.3 --message {project-name}@999.9.9-version-git-operations-test.3
 
       `);
+      } else {
+        expect(versionWithGitActionsConfigOutput).toMatchInlineSnapshot(`
+
+          NX   Running release version for project: {project-name}
+
+          {project-name} 📄 Resolved the current version as 999.9.9-package.3 from manifest: {project-name}/package.json
+          {project-name} ❓ Applied explicit semver value "999.9.9-version-git-operations-test.3", from the given specifier, to get new version 999.9.9-version-git-operations-test.3
+          {project-name} ✍️  New version 999.9.9-version-git-operations-test.3 written to manifest: {project-name}/package.json
+
+          NX   Running release version for project: {project-name}
+
+          {project-name} 📄 Resolved the current version as 999.9.9-version-git-operations-test.2 from manifest: {project-name}/package.json
+          {project-name} ❓ Applied explicit semver value "999.9.9-version-git-operations-test.3", from the given specifier, to get new version 999.9.9-version-git-operations-test.3
+          {project-name} ✍️  New version 999.9.9-version-git-operations-test.3 written to manifest: {project-name}/package.json
+
+          NX   Running release version for project: {project-name}
+
+          {project-name} 📄 Resolved the current version as 999.9.9 from manifest: {project-name}/package.json
+          {project-name} ❓ Applied explicit semver value "999.9.9-version-git-operations-test.3", from the given specifier, to get new version 999.9.9-version-git-operations-test.3
+          {project-name} ✍️  New version 999.9.9-version-git-operations-test.3 written to manifest: {project-name}/package.json
+          {project-name} ✍️  Updated 1 dependency in manifest: {project-name}/package.json
+
+
+          "name": "@proj/{project-name}",
+          -   "version": "999.9.9-package.3",
+          +   "version": "999.9.9-version-git-operations-test.3",
+          "exports": {
+
+
+          "name": "@proj/{project-name}",
+          -   "version": "999.9.9-version-git-operations-test.2",
+          +   "version": "999.9.9-version-git-operations-test.3",
+          "exports": {
+
+
+          "name": "@proj/{project-name}",
+          -   "version": "999.9.9",
+          +   "version": "999.9.9-version-git-operations-test.3",
+          "exports": {
+
+          "dependencies": {
+          -     "@proj/{project-name}": "999.9.9-package.3"
+          +     "@proj/{project-name}": "999.9.9-version-git-operations-test.3"
+          }
+
+
+          NX   Updating {package-manager} lock file
+
+          Updating {lock-file} with the following command:
+          {lock-file-command}
+
+          NX   Committing changes with git
+
+          Staging files in git with the following command:
+          git add {project-name}/package.json {project-name}/package.json {project-name}/package.json {lock-file}
+
+          Committing files in git with the following command:
+          git commit --message chore(release): publish --message - project: {project-name} 999.9.9-version-git-operations-test.3 --message - project: {project-name} 999.9.9-version-git-operations-test.3 --message - release-group: fixed 999.9.9-version-git-operations-test.3
+
+          NX   Tagging commit with git
+
+          Tagging the current commit in git with the following command:
+          git tag --annotate {project-name}@999.9.9-version-git-operations-test.3 --message {project-name}@999.9.9-version-git-operations-test.3
+          Tagging the current commit in git with the following command:
+          git tag --annotate {project-name}@999.9.9-version-git-operations-test.3 --message {project-name}@999.9.9-version-git-operations-test.3
+          Tagging the current commit in git with the following command:
+          git tag --annotate {project-name}@999.9.9-version-git-operations-test.3 --message {project-name}@999.9.9-version-git-operations-test.3
+
+      `);
+      }
 
       // Ensure the git operations were performed
       expect(runCommand(`git rev-parse HEAD`).trim()).not.toEqual(headSHA);
@@ -424,7 +572,7 @@ describe('nx release - independent projects - workspaces', () => {
 
   describe('changelog', () => {
     beforeEach(() => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -590,7 +738,7 @@ describe('nx release - independent projects - workspaces', () => {
       expect(runCommand(`git rev-parse HEAD`).trim()).toEqual(updatedHeadSHA);
 
       // Disable git commit and tag operations for the changelog command via config
-      updateJson<NxJsonConfiguration>('nx.json', (json) => {
+      updateNxJson(tmpProjPath('nx.json'), (json) => {
         return {
           ...json,
           release: {
@@ -631,7 +779,7 @@ describe('nx release - independent projects - workspaces', () => {
 
   describe('publish', () => {
     beforeEach(() => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -796,7 +944,7 @@ describe('nx release - independent projects - workspaces', () => {
     });
 
     it('should only run the publish task for the filtered projects within the group when updateDependents=auto', async () => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -931,7 +1079,7 @@ describe('nx release - independent projects - workspaces', () => {
     });
 
     it('should only run the publish task for the filtered projects and projects across groups when updateDependents=always', async () => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -1018,7 +1166,7 @@ describe('nx release - independent projects - workspaces', () => {
 
       `);
 
-      // Should only contain the 1 project from group2
+      // Should contain the 1 project from group2, then only pkg2 from group1 because it depends on pkg3
       expect(runCLI(`release publish -g group2 -d`)).toMatchInlineSnapshot(`
 
         NX   Running target nx-release-publish for project {project-name}:
@@ -1062,9 +1210,8 @@ describe('nx release - independent projects - workspaces', () => {
         Critical path: {DURATION} (1 task)
         Recoverable time: {DURATION}
 
-        NX   Running target nx-release-publish for 2 projects:
+        NX   Running target nx-release-publish for project {project-name}:
 
-        - {project-name}
         - {project-name}
 
         With additional flags:
@@ -1094,35 +1241,13 @@ describe('nx release - independent projects - workspaces', () => {
 
         Would publish to {registryUrl} with tag "latest", but [dry-run] was set
 
-        > nx run {project-name}:nx-release-publish
 
 
-        📦  @proj/{project-name}@X.X.X-dry-run
-        === Tarball Contents ===
-
-        XXXB CHANGELOG.md
-        XXB  index.js
-        XXXB package.json
-        XXB  project.json
-        === Tarball Details ===
-        name:          @proj/{project-name}
-        version:       X.X.X-dry-run
-        filename:      proj-{project-name}-X.X.X-dry-run.tgz
-        package size: XXXB
-        unpacked size: XXXB
-        shasum:        {SHASUM}
-        integrity: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-        total files:   4
-
-        Would publish to {registryUrl} with tag "latest", but [dry-run] was set
-
-
-
-        NX   Successfully ran target nx-release-publish for 2 projects
+        NX   Successfully ran target nx-release-publish for project {project-name}
 
 
         Run duration: {DURATION}
-        Cache: 0/2 hit (0%)
+        Cache: 0/1 hit (0%)
         Critical path: {DURATION} (1 task)
         Recoverable time: {DURATION}
 
@@ -1132,7 +1257,7 @@ describe('nx release - independent projects - workspaces', () => {
 
   describe('release command', () => {
     it('should allow versioning projects independently', async () => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -1188,7 +1313,7 @@ describe('nx release - independent projects - workspaces', () => {
     });
 
     it('should allow versioning projects independently with conventional commits', async () => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -1307,5 +1432,48 @@ describe('nx release - independent projects - workspaces', () => {
         ).length
       ).toEqual(1);
     });
+  });
+});
+
+describe('release fixture configuration updates', () => {
+  it('keeps an in-flight read consistent while replacing nx.json', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'nx-release-config-'));
+    let reader: number | undefined;
+
+    try {
+      const nxJsonPath = join(directory, 'nx.json');
+      const original = {
+        defaultBase: 'aaaa',
+        cli: { packageManager: 'yarn' },
+        workspaceLayout: { appsDir: 'cccc' },
+      };
+      const updated = {
+        defaultBase: 'bbbb',
+        cli: { packageManager: 'yarn' },
+        workspaceLayout: { appsDir: 'dddd' },
+      };
+      const content = JSON.stringify(original, null, 2);
+      writeFileSync(nxJsonPath, content);
+      reader = openSync(nxJsonPath, 'r');
+      const prefix = Buffer.alloc(content.indexOf('"workspaceLayout"'));
+      expect(readSync(reader, prefix, 0, prefix.length, null)).toBe(
+        prefix.length
+      );
+
+      updateNxJson(nxJsonPath, (json) => ({
+        ...json,
+        defaultBase: 'bbbb',
+        workspaceLayout: { ...json.workspaceLayout, appsDir: 'dddd' },
+      }));
+
+      const inFlightRead = prefix.toString() + readFileSync(reader, 'utf8');
+      expect(JSON.parse(inFlightRead)).toEqual(original);
+      expect(readFileSync(nxJsonPath, 'utf8')).toBe(
+        JSON.stringify(updated, null, 2)
+      );
+    } finally {
+      if (reader !== undefined) closeSync(reader);
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });

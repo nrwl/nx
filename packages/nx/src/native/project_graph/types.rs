@@ -3,6 +3,9 @@ use std::collections::HashMap;
 
 #[napi(object)]
 pub struct ExternalNode {
+    /// The ecosystem the node belongs to, `npm` for a package the JS lock-file
+    /// parsers found. Optional because a plugin may leave it unset.
+    pub r#type: Option<String>,
     pub package_name: Option<String>,
     pub version: String,
     pub hash: Option<String>,
@@ -20,6 +23,8 @@ pub struct Target {
     pub options: Option<String>,
     pub configurations: Option<String>,
     pub parallelism: Option<bool>,
+    /// The workspace project a local `@nx/*` executor loads from.
+    pub executor_project: Option<String>,
 }
 
 #[napi(object)]
