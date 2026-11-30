@@ -169,16 +169,21 @@ When the remote endpoint comes from there, turn the task off.
 
 On Linux in CI, the task first installs the system packages the browsers need, as
 `playwright install --with-deps` does.
-It runs apt only when a package is missing, which needs root or passwordless sudo.
-Playwright versions before 1.60 can't report missing packages, so the task runs apt on every
-install.
-When the CI user has no root or passwordless sudo, it skips the system packages instead.
-Set `withDeps` to `true` to run apt anyway.
+It skips them when the CI user has no root or passwordless sudo, since Playwright would ask for a
+password.
+From Playwright 1.60, it also skips them when Playwright finds every package installed.
+Earlier versions can't check, so the task runs apt on every install.
+Set `withDeps` to `true` to install them anyway.
 On Windows Server, `playwright install --with-deps` also installs the `Server-Media-Foundation`
 feature for Chromium, which the task skips by default.
-Set `withDeps` to `true` when the task replaces that CI step.
+Keep that step in your Windows Server CI workflow.
+Setting `withDeps` to `true` instead also runs the system package step on Linux outside CI,
+developer machines included.
+Playwright may prompt for a password when it needs elevated permissions to install packages.
 
 The task isn't cached, and Playwright downloads nothing when the browsers are already installed.
+By default, the task keeps unused browser versions.
+Set `PLAYWRIGHT_SKIP_BROWSER_GC=0` to let Playwright remove them.
 The task loads its own `.env` files, like any other task.
 It skips the install when `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD` is set in the shell, in `.env` or in
 `.env.playwright-install`.

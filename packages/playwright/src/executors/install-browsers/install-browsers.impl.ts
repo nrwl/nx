@@ -17,16 +17,8 @@ import {
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
-import {
-  installedPlaywrightIsBelow,
-  installedPlaywrightVersion,
-} from '../../utils/installed-playwright';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Schema } from './schema';
-
-// The first version whose `install-deps --dry-run` exits non-zero when a
-// package is missing. Older versions print the apt command and exit 0.
-const minPlaywrightVersionForDepsDryRun = '1.60.0';
 
 const skipOnThisMachine =
   'To skip the install on this machine, set PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1.';
@@ -43,9 +35,13 @@ export async function installBrowsersExecutor(
 
   const projectRoot =
     context.projectsConfigurations.projects[context.projectName].root;
-  const projectPath = join(context.root, projectRoot);
+  const browsers = options.browsers ?? [];
 
-  const browsersFolder = getBrowsersFolder(projectPath);
+  const browsersFolder = await getBrowsersFolder(
+    browsers,
+    projectRoot,
+    context
+  );
   if (browsersFolder && !canWriteFolder(browsersFolder)) {
     logger.info(
       `Skipping the Playwright browser install: ${browsersFolder} is not writable by this user.`
@@ -62,7 +58,6 @@ export async function installBrowsersExecutor(
   }
 
   try {
-    const browsers = options.browsers ?? [];
     if (
       shouldInstallSystemPackages(options.withDeps) &&
       !(await installSystemPackages(
@@ -77,10 +72,15 @@ export async function installBrowsersExecutor(
       );
       return { success: false };
     }
-    const success = await runPlaywright(
+    // Playwright's install also deletes the browsers no Playwright copy links to,
+    // and a copy writes its link only when it runs the install from its path.
+    const { success } = await runPlaywright(
       ['install', ...browsers],
       projectRoot,
-      context
+      context,
+      readPlaywrightEnv('PLAYWRIGHT_SKIP_BROWSER_GC') === undefined
+        ? { env: { PLAYWRIGHT_SKIP_BROWSER_GC: '1' } }
+        : {}
     );
     if (!success) {
       logger.error(
@@ -174,13 +174,17 @@ function readPlaywrightBooleanEnv(name: string): boolean {
 
 /**
  * The folder Playwright installs the browsers into, resolved the way
- * Playwright's registry does. `null` when that folder sits inside the
- * installed package or the platform has no default folder.
+ * Playwright's registry does. `null` when the platform has no default folder,
+ * or when the dry run for `0` names no package folder.
  */
-function getBrowsersFolder(projectPath: string): string | null {
+async function getBrowsersFolder(
+  browsers: string[],
+  projectRoot: string,
+  context: ExecutorContext
+): Promise<string | null> {
   const configured = readPlaywrightEnv('PLAYWRIGHT_BROWSERS_PATH');
   if (configured === '0') {
-    return null;
+    return getPackageBrowsersFolder(browsers, projectRoot, context);
   }
   const folder = configured || getDefaultBrowsersFolder();
   if (!folder) {
@@ -189,7 +193,39 @@ function getBrowsersFolder(projectPath: string): string | null {
   // The install runs from the project folder.
   return isAbsolute(folder)
     ? folder
-    : resolve(readPlaywrightEnv('INIT_CWD') || projectPath, folder);
+    : resolve(
+        readPlaywrightEnv('INIT_CWD') || join(context.root, projectRoot),
+        folder
+      );
+}
+
+// For `0`, Playwright keeps the browsers in the playwright-core package of the
+// CLI that runs the install, which its dry run names. Channels print `<system>`.
+async function getPackageBrowsersFolder(
+  browsers: string[],
+  projectRoot: string,
+  context: ExecutorContext
+): Promise<string | null> {
+  const { success, terminalOutput } = await runPlaywright(
+    ['install', '--dry-run', ...browsers],
+    projectRoot,
+    context,
+    { streamOutput: false }
+  );
+  if (!success) {
+    return null;
+  }
+  for (const line of terminalOutput.split(/\r?\n/)) {
+    const location = line.trim().match(/^Install location:\s+(.+)$/)?.[1];
+    if (
+      location &&
+      isAbsolute(location) &&
+      basename(dirname(location)) === '.local-browsers'
+    ) {
+      return dirname(location);
+    }
+  }
+  return null;
 }
 
 function getDefaultBrowsersFolder(): string | null {
@@ -251,7 +287,9 @@ async function installSystemPackages(
         context
       );
     case 'win32':
-      return runPlaywright(['install-deps', ...browsers], projectRoot, context);
+      return (
+        await runPlaywright(['install-deps', ...browsers], projectRoot, context)
+      ).success;
     default:
       return true;
   }
@@ -274,35 +312,33 @@ async function installLinuxSystemPackages(
     );
     return true;
   }
-  const version = installedPlaywrightVersion([
-    join(context.root, projectRoot),
-    context.root,
-  ]);
+  // Before 1.60, the dry run prints the apt command and exits 0, so only the
+  // line from 1.60 confirms every package and skips apt and its root need.
+  const dryRun = await runPlaywright(
+    ['install-deps', '--dry-run', ...browsers],
+    projectRoot,
+    context,
+    { streamOutput: false }
+  );
   if (
-    version !== null &&
-    !installedPlaywrightIsBelow(version, minPlaywrightVersionForDepsDryRun)
+    dryRun.success &&
+    dryRun.terminalOutput
+      .split(/\r?\n/)
+      .some((line) => line.trim() === 'All system dependencies are installed.')
   ) {
-    // A dry run that passes means every package is already installed, so the
-    // apt step and its root requirement are skipped.
-    if (
-      await runPlaywright(
-        ['install-deps', '--dry-run', ...browsers],
-        projectRoot,
-        context,
-        false
-      )
-    ) {
-      return true;
-    }
-  } else if (!withDepsSet && !canRunAsRootWithoutPassword()) {
-    // Without the dry run, apt would run on every install and fail on images
-    // that already have the packages but give the user no root access.
+    return true;
+  }
+  // Without root, Playwright asks for a password, which fails or blocks the task.
+  // The dry run also reports packages headless tests don't need, such as xvfb.
+  if (!withDepsSet && !canRunAsRootWithoutPassword()) {
     logger.info(
-      'Skipping the Playwright system packages: this Playwright version cannot report which ones are missing, and this user cannot run apt-get as root without a password. To install them anyway, set "installBrowsers": { "withDeps": true } in the @nx/playwright/plugin options in nx.json.'
+      'Skipping the Playwright system packages: the dry run could not confirm that all system packages are installed, and this user cannot run apt-get as root without a password. To install them anyway, set "installBrowsers": { "withDeps": true } in the @nx/playwright/plugin options in nx.json.'
     );
     return true;
   }
-  return runPlaywright(['install-deps', ...browsers], projectRoot, context);
+  return (
+    await runPlaywright(['install-deps', ...browsers], projectRoot, context)
+  ).success;
 }
 
 // Playwright gets root for apt-get through sudo when it exists, and through
@@ -321,18 +357,21 @@ async function runPlaywright(
   args: string[],
   projectRoot: string,
   context: ExecutorContext,
-  streamOutput = true
-): Promise<boolean> {
-  const { success } = await runCommandsExecutor(
+  {
+    streamOutput = true,
+    env,
+  }: { streamOutput?: boolean; env?: Record<string, string> } = {}
+): Promise<{ success: boolean; terminalOutput: string }> {
+  return runCommandsExecutor(
     {
       command: ['playwright', ...args.map((arg) => quoteShellArg(arg))].join(
         ' '
       ),
       cwd: projectRoot,
       streamOutput,
+      env,
       __unparsed__: [],
     },
     context
   );
-  return success;
 }
