@@ -841,6 +841,17 @@ export function calculateCwd(
   return join(context.root, cwd);
 }
 
+// Matches `path-key`, which npm-run-path's `env()` picks its key with: `PATH`
+// off Windows whatever else the env holds, the last case-insensitive match on it.
+function getPathKey(env: NodeJS.ProcessEnv): string {
+  if (process.platform !== 'win32') return 'PATH';
+  return (
+    Object.keys(env)
+      .reverse()
+      .find((key) => key.toUpperCase() === 'PATH') ?? 'Path'
+  );
+}
+
 /**
  * Env variables are processed in the following order:
  * - env option from executor options
@@ -857,9 +868,8 @@ export function processEnv(
   const localEnv: NodeJS.ProcessEnv = { ...baseEnv };
   // npm-run-path's `env()` spreads the whole env it is given, which doubled
   // the process.env copy per task; ask it for the PATH alone and write it back
-  // under whichever key the platform uses.
-  const pathKey =
-    Object.keys(localEnv).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
+  // under the key `env()` would have used.
+  const pathKey = getPathKey(localEnv);
   localEnv[pathKey] = npmRunPath({
     cwd: cwd ?? process.cwd(),
     path: localEnv[pathKey],
