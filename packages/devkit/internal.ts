@@ -105,6 +105,7 @@ export {
 export {
   assertSupportedInstalledPackageVersion,
   assertSupportedPackageVersion,
+  getNpmAliasRange,
   getResolvedPackageVersion,
   getSatisfyingInstalledPackageVersion,
 } from './src/utils/version-floor';
