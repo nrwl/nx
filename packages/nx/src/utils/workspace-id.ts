@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { resolve } from 'path';
 import type { NxJsonConfiguration } from '../config/nx-json';
 import {
   getFirstCommitSha,
@@ -36,6 +37,10 @@ export function generateWorkspaceId(
  * a git repository, or a shallow clone without a remote.
  */
 export function deriveRepoKey(directory: string): string | null {
+  const fromHost = repoKeyFromHost(directory);
+  if (fromHost !== undefined) {
+    return fromHost;
+  }
   if (inheritedRepoKey?.directory === directory) {
     return inheritedRepoKey.key;
   }
@@ -71,6 +76,32 @@ function readInheritedRepoKey(): {
     key: inherited.slice(0, separator) || null,
     directory: inherited.slice(separator + 1),
   };
+}
+
+/**
+ * Set by the host for a traced plugin worker. Deriving the key can start
+ * `git`, and a process the worker starts marks its calls as reading the whole
+ * environment.
+ */
+export const REPO_KEY_ENV = 'NX_PLUGIN_WORKER_REPO_KEY';
+
+export function repoKeyForTracedWorker(directory: string): string {
+  return JSON.stringify({ directory, repoKey: deriveRepoKey(directory) });
+}
+
+function repoKeyFromHost(directory: string): string | null | undefined {
+  const raw = process.env.FSTRACE_OUT ? process.env[REPO_KEY_ENV] : undefined;
+  if (!raw) {
+    return undefined;
+  }
+  try {
+    const fromHost = JSON.parse(raw);
+    return resolve(fromHost.directory) === resolve(directory)
+      ? fromHost.repoKey
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function computeRepoKey(identity: string, relativePath: string): string {
