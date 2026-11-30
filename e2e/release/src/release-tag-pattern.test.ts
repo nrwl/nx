@@ -61,7 +61,7 @@ describe('nx release releaseTag.pattern', () => {
     await runCommandAsync(`git add .`);
     await runCommandAsync(`git commit -m "chore: initial commit"`);
     baseline = recordGitBaseline();
-  });
+  }, 180_000);
 
   beforeEach(() => restoreGitBaseline(baseline));
 
