@@ -8,14 +8,10 @@ import { logger, NX_PREFIX, stripIndent } from '../../../utils/logger';
 import { workspaceRoot } from '../../../utils/workspace-root';
 import { getRootTsConfigPath, readTsConfigWithoutFiles } from './typescript';
 import {
-  registerTypescriptApiImportHook,
-  registerTypescriptApiRequireHook,
-} from './typescript-api-hooks';
-import {
+  classicTypescriptRequiredMessage,
   getTypescriptBackend,
   requireClassicTypescript,
   unhandledTypescriptBackend,
-  type ApiTypescriptBackend,
   type TypescriptBackend,
 } from './typescript-backend';
 import {
@@ -38,9 +34,7 @@ let isTsEsmLoaderRegistered = false;
 /**
  * Force-register an ESM loader (`@swc-node/register/esm` if available, else
  * `ts-node/esm`) via `Module.register` so dynamic `import()` of TS files
- * goes through a transpiler. When the workspace's `typescript` is >= 7.1, an
- * in-thread `module.registerHooks` hook transpiles through the TypeScript API
- * instead.
+ * goes through a transpiler.
  *
  * **IMPORTANT — global side effect:** `Module.register` is one-shot per
  * process and applies to *every* subsequent ESM resolution in the process.
@@ -57,8 +51,8 @@ let isTsEsmLoaderRegistered = false;
  *
  * Idempotent: subsequent calls are no-ops.
  *
- * Throws if neither `@swc-node/register` nor `ts-node` is installed, or, with
- * TypeScript >= 7.1, on Node.js < 22.15.
+ * Throws if neither `@swc-node/register` nor `ts-node` is installed, or if the
+ * workspace's `typescript` is >= 7.1, which neither loads with.
  */
 export function forceRegisterEsmLoader(): void {
   ensureEsmLoaderRegistered({ required: true });
@@ -73,29 +67,20 @@ function ensureEsmLoaderRegistered(opts: { required: boolean }): void {
       registerClassicEsmLoader(opts);
       return;
     case 'api':
-      registerTypescriptApiEsmLoader(backend, opts);
+      // swc-node and ts-node load only with the TypeScript 6 API.
+      if (opts.required) {
+        throw noEsmLoaderError();
+      }
       return;
     default:
       return unhandledTypescriptBackend(backend);
   }
 }
 
-function registerTypescriptApiEsmLoader(
-  backend: ApiTypescriptBackend,
-  opts: { required: boolean }
-): void {
-  const tsConfigPath = getRootTsConfigPath();
-  const compilerOptions: CompilerOptions = {
-    ...(tsConfigPath ? readTsConfigWithoutFiles(tsConfigPath).options : {}),
-    inlineSourceMap: true,
-  };
-  if (registerTypescriptApiImportHook(backend, compilerOptions)) {
-    isTsEsmLoaderRegistered = true;
-  } else if (opts.required) {
-    throw new Error(
-      `${NX_PREFIX} Transpiling TypeScript loaded through import() with TypeScript ${backend.version} needs module.registerHooks, available from Node.js 22.15. Upgrade Node.js, or install TypeScript 6 as "typescript" and TypeScript ${backend.version} under an alias.`
-    );
-  }
+function noEsmLoaderError(): Error {
+  return new Error(
+    `${NX_PREFIX} Cannot register an ESM TypeScript loader to fall back from native stripping. Install @swc-node/register or ts-node, or ${STRIP_TYPES_OPT_OUT_HINT}${getTypescriptApiFallbackNote()}`
+  );
 }
 
 function registerClassicEsmLoader(opts: { required: boolean }): void {
@@ -116,9 +101,7 @@ function registerClassicEsmLoader(opts: { required: boolean }): void {
 
   if (!loaderPath) {
     if (opts.required) {
-      throw new Error(
-        `${NX_PREFIX} Cannot register an ESM TypeScript loader to fall back from native stripping. Install @swc-node/register or ts-node, or ${STRIP_TYPES_OPT_OUT_HINT}`
-      );
+      throw noEsmLoaderError();
     }
     isTsEsmLoaderRegistered = true;
     return;
@@ -624,13 +607,13 @@ const nodeSupportsNativeTypescript: boolean = !!(process as any).features
 
 /**
  * When process.features.typescript is truthy, default to letting Node.js
- * handle TypeScript natively via type stripping and skip registering a
- * transpiler. Users can opt out by setting NX_PREFER_NODE_STRIP_TYPES=false.
+ * handle TypeScript natively via type stripping and skip registering swc-node
+ * or ts-node. Users can opt out by setting NX_PREFER_NODE_STRIP_TYPES=false.
  *
  * Some constructs (enum, runtime namespace, legacy decorators,
  * import = require, parameter properties, etc.) aren't supported by native
  * type stripping. `loadTsFile` catches these failures and falls back to
- * registering a transpiler + tsconfig-paths automatically.
+ * registering swc/ts-node + tsconfig-paths automatically.
  *
  * Setting NX_PREFER_TS_NODE=true also opts out, since that flag explicitly
  * requests ts-node for transpilation.
@@ -648,7 +631,7 @@ const preferNodeStripTypes: boolean = (() => {
 })();
 
 /**
- * Skip tsconfig-paths registration on the transpiler fallback path. Useful
+ * Skip tsconfig-paths registration on the swc/ts-node fallback path. Useful
  * for workspaces relying on package manager workspaces (pnpm, yarn, npm) for
  * project linking, where tsconfig path aliases aren't needed.
  */
@@ -665,8 +648,7 @@ export function isNativeStripPreferred(): boolean {
 }
 
 /**
- * This function registers swc-node or ts-node, or with TypeScript >= 7.1 a require hook on the
- * TypeScript API, to transpile TypeScript files on the fly.
+ * This function registers either ts-node or swc-node to transpile TypeScript files on the fly.
  * It also registers tsconfig-paths to handle path mapping based on the provided tsconfig.
  *
  * The TypeScript transpiler registration is done regardless of NX_PREFER_NODE_STRIP_TYPES.
@@ -894,11 +876,8 @@ export function getTranspiler(
       }
       break;
     case 'api':
-      // TypeScript 7 removed node10 resolution, and transpiling ignores
-      // resolution. swc-node and ts-node load only with the classic API.
-      compilerOptions.moduleResolution = undefined;
-      _getTranspiler = (options) =>
-        registerTypescriptApiRequireHook(backend, options);
+      // swc-node and ts-node load only with the TypeScript 6 API.
+      _getTranspiler = undefined;
       break;
     default:
       unhandledTypescriptBackend(backend);
@@ -1041,7 +1020,7 @@ export function isTsEsmNamedExportLinkageError(
  */
 const NX_PREFER_NODE_STRIP_TYPES_DOCS_URL =
   'https://nx.dev/docs/reference/environment-variables#nx-prefer-node-strip-types';
-const STRIP_TYPES_OPT_OUT_HINT = `Set NX_PREFER_NODE_STRIP_TYPES=false to opt out of Node's native TypeScript stripping and transpile TypeScript files instead. See ${NX_PREFER_NODE_STRIP_TYPES_DOCS_URL}`;
+const STRIP_TYPES_OPT_OUT_HINT = `Set NX_PREFER_NODE_STRIP_TYPES=false to opt out of Node's native TypeScript stripping and use swc/ts-node instead. See ${NX_PREFER_NODE_STRIP_TYPES_DOCS_URL}`;
 
 /**
  * Load a TypeScript file via `require()`.
@@ -1049,9 +1028,9 @@ const STRIP_TYPES_OPT_OUT_HINT = `Set NX_PREFER_NODE_STRIP_TYPES=false to opt ou
  * When the runtime exposes native TypeScript stripping
  * (`process.features.typescript`) and the user hasn't opted out via
  * `NX_PREFER_NODE_STRIP_TYPES=false`, the file loads directly with no
- * transpiler and no tsconfig-paths registration. If Node throws on an
+ * swc/ts-node and no tsconfig-paths registration. If Node throws on an
  * unsupported construct (enum, runtime namespace, legacy decorators, etc.),
- * this registers a transpiler + tsconfig-paths and retries - matching the
+ * this registers swc/ts-node + tsconfig-paths and retries - matching the
  * pre-v23 registration. Set `NX_DISABLE_TSCONFIG_PATHS=true` to skip
  * tsconfig-paths even on fallback (useful when relying on package manager
  * workspaces). Set `NX_VERBOSE_LOGGING=true` to log when fallback triggers.
@@ -1059,7 +1038,7 @@ const STRIP_TYPES_OPT_OUT_HINT = `Set NX_PREFER_NODE_STRIP_TYPES=false to opt ou
  * When native strip is opted out (`NX_PREFER_NODE_STRIP_TYPES=false` or
  * unsupported Node), uses the legacy `registerTsProject` path.
  *
- * `tsConfigPath` is only consulted on the transpiler fallback path (for
+ * `tsConfigPath` is only consulted on the swc/ts-node fallback path (for
  * compilerOptions) and for tsconfig-paths registration. Native strip ignores
  * it. When omitted, defaults to the workspace root tsconfig.
  *
@@ -1093,7 +1072,7 @@ export function loadTsFile<T = any>(
   if (!preferNodeStripTypes) {
     if (!resolvedTsConfigPath) {
       throw new Error(
-        `${NX_PREFIX} loadTsFile could not find a workspace tsconfig to transpile ${filePath}. Pass an explicit tsConfigPath or add a tsconfig.base.json/tsconfig.json at the workspace root.`
+        `${NX_PREFIX} loadTsFile could not find a workspace tsconfig while loading ${filePath} on the swc/ts-node path. Pass an explicit tsConfigPath or add a tsconfig.base.json/tsconfig.json at the workspace root.`
       );
     }
     const cleanup = registerTsProject(resolvedTsConfigPath);
@@ -1111,8 +1090,8 @@ export function loadTsFile<T = any>(
   //   - MODULE_NOT_FOUND -> first try tsconfig-paths (alias resolution).
   //     If that still fails (e.g. extensionless `import './foo'` when
   //     `foo.ts` is adjacent - Node's resolver doesn't add `.ts`), escalate
-  //     to a transpiler, whose `.ts` require hook makes the resolver try `.ts`.
-  //   - ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX -> register a transpiler + tsconfig-paths
+  //     to swc/ts-node which handles `.ts` extension resolution.
+  //   - ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX -> register swc/ts-node + tsconfig-paths
   // Each registration kind runs at most once, so a file recovers in at
   // most three attempts.
   let pathsRegistered = false;
@@ -1123,12 +1102,12 @@ export function loadTsFile<T = any>(
     if (!isTranspilerAvailable()) {
       const original = err instanceof Error ? err.message : String(err);
       throw new Error(
-        `${NX_PREFIX} ${filePath} could not be loaded under Node's native TypeScript stripping (${original}). Install @swc-node/register and @swc/core (or ts-node) to enable the swc/ts-node fallback, or ${STRIP_TYPES_OPT_OUT_HINT}`
+        `${NX_PREFIX} ${filePath} could not be loaded under Node's native TypeScript stripping (${original}). Install @swc-node/register and @swc/core (or ts-node) to enable the swc/ts-node fallback, or ${STRIP_TYPES_OPT_OUT_HINT}${getTypescriptApiFallbackNote()}`
       );
     }
     if (!resolvedTsConfigPath) {
       throw new Error(
-        `${NX_PREFIX} ${filePath} needs a transpiler, but no workspace tsconfig was found. Pass an explicit tsConfigPath or add a tsconfig.base.json/tsconfig.json at the workspace root. ${STRIP_TYPES_OPT_OUT_HINT}`
+        `${NX_PREFIX} ${filePath} requires the swc/ts-node fallback but no workspace tsconfig was found. Pass an explicit tsConfigPath or add a tsconfig.base.json/tsconfig.json at the workspace root. ${STRIP_TYPES_OPT_OUT_HINT}`
       );
     }
     if (!pathsRegistered && !disableTsConfigPaths) {
@@ -1170,7 +1149,7 @@ export function loadTsFile<T = any>(
           continue;
         }
 
-        // Heavy fallback: register a transpiler (+ paths) and retry. Triggered
+        // Heavy fallback: register swc/ts-node (+ paths) and retry. Triggered
         // by:
         //   - strip-types failure (`ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`)
         //   - module resolution failure that tsconfig-paths alone can't fix
@@ -1196,16 +1175,16 @@ export function loadTsFile<T = any>(
             filePath,
             err,
             isNativeTypeStripError(err)
-              ? 'Native Node.js TypeScript stripping failed; falling back to a transpiler + tsconfig-paths.'
+              ? 'Native Node.js TypeScript stripping failed; falling back to swc/ts-node + tsconfig-paths.'
               : isCjsSyntaxError(err, filePath)
-                ? 'ESM syntax in forced-CJS file; falling back to a transpiler + tsconfig-paths.'
+                ? 'ESM syntax in forced-CJS file; falling back to swc/ts-node + tsconfig-paths.'
                 : isTsEsmSyntaxError(err, filePath)
-                  ? 'ESM syntax in TypeScript file parsed as CommonJS; falling back to a transpiler + tsconfig-paths.'
+                  ? 'ESM syntax in TypeScript file parsed as CommonJS; falling back to swc/ts-node + tsconfig-paths.'
                   : isRequireInEsmScopeError(err, filePath)
-                    ? 'CommonJS require in native ESM TypeScript file; falling back to a transpiler + tsconfig-paths.'
+                    ? 'CommonJS require in native ESM TypeScript file; falling back to swc/ts-node + tsconfig-paths.'
                     : isTsEsmNamedExportLinkageError(err, filePath)
-                      ? 'Native ESM named export linkage failed; falling back to a transpiler + tsconfig-paths.'
-                      : 'Module not found after tsconfig-paths; falling back to a transpiler + tsconfig-paths.'
+                      ? 'Native ESM named export linkage failed; falling back to swc/ts-node + tsconfig-paths.'
+                      : 'Module not found after tsconfig-paths; falling back to swc/ts-node + tsconfig-paths.'
           );
           registerTranspilerFallback(err);
           continue;
@@ -1301,8 +1280,7 @@ function logFallback(filePath: string, err: unknown, summary: string): void {
 }
 
 /**
- * Register swc-node or ts-node, or with TypeScript >= 7.1 a require hook on the
- * TypeScript API, given a set of compiler options.
+ * Register ts-node or swc-node given a set of compiler options.
  *
  * Note: Several options require enums from typescript. To avoid importing typescript,
  * use import type + raw values
@@ -1446,23 +1424,47 @@ function warnNoTranspiler() {
 }
 
 function isTranspilerAvailable(): boolean {
-  if (swcNodeInstalled || tsNodeInstalled) {
-    return true;
-  }
   let backend: TypescriptBackend;
   try {
     backend = getTypescriptBackend();
   } catch (e) {
     if ((e as NodeJS.ErrnoException)?.code === 'MODULE_NOT_FOUND') {
-      return false;
+      return swcNodeInstalled || tsNodeInstalled;
     }
     throw e;
   }
   switch (backend.kind) {
     case 'classic':
-      return false;
+      return swcNodeInstalled || tsNodeInstalled;
     case 'api':
-      return true;
+      // swc-node and ts-node load only with the TypeScript 6 API.
+      return false;
+    default:
+      return unhandledTypescriptBackend(backend);
+  }
+}
+
+/**
+ * Appended to messages that recommend the swc/ts-node fallback, which with
+ * TypeScript >= 7.1 also needs TypeScript 6. Empty for any other
+ * `typescript`, including one that fails to load.
+ */
+export function getTypescriptApiFallbackNote(): string {
+  let backend: TypescriptBackend;
+  try {
+    backend = getTypescriptBackend();
+  } catch {
+    // Callers are reporting another error, which a setup error would replace.
+    return '';
+  }
+  switch (backend.kind) {
+    case 'classic':
+      return '';
+    case 'api':
+      return `\n\n${classicTypescriptRequiredMessage(
+        'The swc/ts-node fallback',
+        backend.version
+      )}`;
     default:
       return unhandledTypescriptBackend(backend);
   }

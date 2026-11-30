@@ -140,11 +140,22 @@ export function requireClassicTypescript(feature: string): typeof ts {
       return backend.ts;
     case 'api':
       throw new TypescriptSetupError(
-        `${feature} needs the TypeScript 6 API, but the workspace's "typescript" is ${backend.version}. Install TypeScript 6 as "typescript" and TypeScript ${backend.version} under an alias, e.g. "@typescript/native": "npm:typescript@${backend.version}".`
+        classicTypescriptRequiredMessage(feature, backend.version)
       );
     default:
       return unhandledTypescriptBackend(backend);
   }
+}
+
+/**
+ * Explains that `feature` needs the TypeScript 6 API while the workspace's
+ * `typescript` is `version`, and how to install both.
+ */
+export function classicTypescriptRequiredMessage(
+  feature: string,
+  version: string
+): string {
+  return `${feature} needs the TypeScript 6 API, but the workspace's "typescript" is ${version}. Install TypeScript 6 as "typescript" and TypeScript ${version} under an alias, e.g. "@typescript/native": "npm:typescript@${version}".`;
 }
 
 /**

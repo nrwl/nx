@@ -874,26 +874,80 @@ describe('with TypeScript 7.1 as typescript', () => {
     fs.cleanup();
   });
 
-  it('should load an ESM config with top-level await through the TypeScript API', async () => {
-    const { pathToFileURL } = require('node:url');
+  it('should ask for TypeScript 6 when a file needs a transpiler, even with swc-node installed', async () => {
     fs.createFilesSync({
-      'config.mts':
-        'enum Kind { Esm = 1 }\nexport const kind = await Promise.resolve(Kind.Esm);\nexport const url = import.meta.url;\n',
+      'plugin.ts': 'enum Kind { Strip = 1 }\nexport default Kind.Strip;\n',
     });
-    const configUrl = pathToFileURL(join(fs.tempDir, 'config.mts')).href;
 
-    // Kept out of the entry's source text as an import: the entry is CommonJS.
     expect(
       await runInWorkspace(
         fs,
-        `(forceRegisterEsmLoader(), new Function('s', 'return import(s)')(${JSON.stringify(
-          configUrl
-        )})).then((m) => ({ kind: m.kind, url: m.url }))`
+        `loadTsFile(${JSON.stringify(join(fs.tempDir, 'plugin.ts'))}).default`
       )
     ).toEqual({
-      ok: true,
-      backend: 'api',
-      value: { kind: 1, url: configUrl },
+      ok: false,
+      message: expect.stringContaining(
+        'needs the TypeScript 6 API, but the workspace\'s "typescript" is 7.1'
+      ),
+    });
+  }, 60_000);
+});
+
+describe('with TypeScript 7.0 as typescript', () => {
+  let fs: TempFs;
+
+  beforeEach(() => {
+    fs = new TempFs('nx-register-ts-7-0');
+    fs.createFilesSync({
+      'node_modules/typescript/package.json': JSON.stringify({
+        name: 'typescript',
+        version: '7.0.2',
+        exports: {
+          '.': './lib/version.cjs',
+          './package.json': './package.json',
+        },
+      }),
+      'node_modules/typescript/lib/version.cjs':
+        "module.exports = { version: '7.0.2' };",
+    });
+  });
+
+  afterEach(() => {
+    fs.cleanup();
+  });
+
+  it('should report the unsupported version when a file needs a transpiler and none is installed', async () => {
+    fs.createFilesSync({
+      'tsconfig.json': '{}',
+      'plugin.ts': 'enum Kind { Strip = 1 }\nexport default Kind.Strip;\n',
+    });
+
+    expect(
+      await runInWorkspace(
+        fs,
+        `loadTsFile(${JSON.stringify(join(fs.tempDir, 'plugin.ts'))}).default`,
+        { hide: 'loaders' }
+      )
+    ).toEqual({
+      ok: false,
+      message: expect.stringContaining('TypeScript 7.0.2 has no stable API'),
+    });
+  }, 60_000);
+
+  it("should keep a JavaScript plugin's missing dependency error", async () => {
+    fs.createFilesSync({
+      'plugin.cjs': "require('missing-pkg');\n",
+    });
+
+    expect(
+      await runInWorkspace(
+        fs,
+        `handleImport(${JSON.stringify(join(fs.tempDir, 'plugin.cjs'))})`,
+        { keepSwcNode: true }
+      )
+    ).toEqual({
+      ok: false,
+      message: expect.stringContaining("Cannot find module 'missing-pkg'"),
     });
   }, 60_000);
 });
@@ -919,7 +973,7 @@ describe('without TypeScript', () => {
       await runInWorkspace(
         fs,
         `loadTsFile(${JSON.stringify(join(fs.tempDir, 'plugin.ts'))}).default`,
-        { hideTypescript: true }
+        { hide: 'loaders-and-typescript' }
       )
     ).toEqual({
       ok: false,
@@ -932,10 +986,17 @@ describe('without TypeScript', () => {
 
 // The vitest setup compiles every required .ts file with swc-node, so the
 // loads under test run in a child that drops swc-node once nx is loaded.
+// `keepSwcNode` keeps it for loads that require nx modules lazily.
 async function runInWorkspace(
   fs: TempFs,
   load: string,
-  { hideTypescript = false } = {}
+  {
+    hide,
+    keepSwcNode = false,
+  }: {
+    hide?: 'loaders' | 'loaders-and-typescript';
+    keepSwcNode?: boolean;
+  } = {}
 ): Promise<unknown> {
   const { fork } = require('node:child_process');
   fs.createFilesSync({
@@ -943,23 +1004,24 @@ async function runInWorkspace(
 const Module = require('node:module');
 const findPath = Module._findPath;
 // Nx looks packages up with Module._findPath, which require() also uses.
-// These loaders resolve the repo's TypeScript 6, which a workspace with only
-// TypeScript 7.1 does not have.
-let hidden = /^(@swc-node\\/register|ts-node)(\\/|$)/;
+const { hide, keepSwcNode } = JSON.parse(process.argv[5]);
+let hidden = hide ? /^(@swc-node\\/register|ts-node)(\\/|$)/ : null;
 Module._findPath = function (request, ...rest) {
-  return hidden.test(request) ? false : findPath.call(this, request, ...rest);
+  return hidden?.test(request) ? false : findPath.call(this, request, ...rest);
 };
 const revert = require(process.argv[2]).register();
-const { loadTsFile, forceRegisterEsmLoader } = require(process.argv[3]);
-const { getTypescriptBackend } = require(process.argv[4]);
-revert();
-if (process.argv[5] === 'hide-typescript') {
+const { loadTsFile } = require(process.argv[3]);
+const { handleImport } = require(process.argv[4]);
+if (!keepSwcNode) {
+  revert();
+}
+if (hide === 'loaders-and-typescript') {
   hidden = /^(@swc-node\\/register|ts-node|typescript)(\\/|$)/;
 }
 Promise.resolve()
   .then(() => ${load})
   .then(
-    (value) => process.send({ ok: true, backend: getTypescriptBackend().kind, value }),
+    (value) => process.send({ ok: true, value }),
     (e) => process.send({ ok: false, message: String(e) })
   );
 `,
@@ -970,8 +1032,8 @@ Promise.resolve()
     [
       require.resolve('@swc-node/register/register'),
       require.resolve('./register'),
-      require.resolve('./typescript-backend'),
-      ...(hideTypescript ? ['hide-typescript'] : []),
+      require.resolve('../../../utils/handle-import'),
+      JSON.stringify({ hide, keepSwcNode }),
     ],
     {
       cwd: process.cwd(),

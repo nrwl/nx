@@ -76,37 +76,24 @@ describe('TypeScript 7.1', () => {
     );
   });
 
-  it('should load a local plugin that Node cannot strip types from', () => {
-    // An enum is not erasable syntax, so Nx transpiles the plugin.
+  it('should ask for TypeScript 6 to load a local plugin that Node cannot strip types from', () => {
+    // An enum is not erasable syntax, so the plugin needs swc-node or ts-node.
     updateFile(
-      'tools/echo-plugin.ts',
-      `import { dirname } from 'node:path';
-
-enum TargetName {
-  Echo = 'echo',
+      'tools/enum-plugin.ts',
+      `enum Kind {
+  Strip = 'strip',
 }
 
-export const createNodes = [
-  'packages/*/package.json',
-  (files: string[]) =>
-    files.map((file) => [
-      file,
-      {
-        projects: {
-          [dirname(file)]: {
-            targets: { [TargetName.Echo]: { command: 'echo hello' } },
-          },
-        },
-      },
-    ]),
-];
+export const createNodes = ['packages/*/package.json', () => []];
 `
     );
     updateJson('nx.json', (json) => {
-      json.plugins = [...(json.plugins ?? []), './tools/echo-plugin.ts'];
+      json.plugins = [...(json.plugins ?? []), './tools/enum-plugin.ts'];
       return json;
     });
 
-    expect(runCLI(`run @proj/${parent}:echo`)).toContain('hello');
+    expect(runCLI('show projects', { silenceError: true })).toContain(
+      'Install TypeScript 6 as "typescript"'
+    );
   });
 });
