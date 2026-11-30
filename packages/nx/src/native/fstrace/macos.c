@@ -48,11 +48,18 @@ static const char *g_sip_dir;
 // ---------------------------------------------------------------------------------------
 // Event log
 
+static const char UNRECORDABLE[] = "!untraced a path the log cannot hold\n";
+
+// A path that cannot be written exactly on one line is reported untraced, so it is never
+// fingerprinted under the wrong name.
 static void write_line(const char *prefix, const char *path) {
   if (g_log < 0 || !path) return;
   char buf[PATH_MAX * 2 + 32];
   int n = snprintf(buf, sizeof buf, "%s%s\n", prefix, path);
-  if (n > 0) write(g_log, buf, (size_t)n < sizeof buf ? (size_t)n : sizeof buf - 1);
+  if (n <= 0 || (size_t)n >= sizeof buf || strpbrk(path, "\r\n"))
+    write(g_log, UNRECORDABLE, sizeof UNRECORDABLE - 1);
+  else
+    write(g_log, buf, (size_t)n);
 }
 
 static void record_as(const char *prefix, int dirfd, const char *path) {
@@ -63,10 +70,11 @@ static void record_as(const char *prefix, int dirfd, const char *path) {
   } else {
     char dir[PATH_MAX], full[PATH_MAX * 2 + 2];
     int ok = dirfd == AT_FDCWD ? getcwd(dir, sizeof dir) != NULL : fcntl(dirfd, F_GETPATH, dir) == 0;
-    if (ok) {
-      snprintf(full, sizeof full, "%s/%s", dir, path);
+    int n = ok ? snprintf(full, sizeof full, "%s/%s", dir, path) : -1;
+    if (n > 0 && (size_t)n < sizeof full)
       write_line(prefix, full);
-    }
+    else
+      write(g_log, UNRECORDABLE, sizeof UNRECORDABLE - 1);
   }
   errno = saved;
 }
@@ -92,7 +100,10 @@ static void record_listing(int fd) {
   if (g_log < 0) return;
   int saved = errno;
   char dir[PATH_MAX];
-  if (fcntl(fd, F_GETPATH, dir) == 0) write_line("!list ", dir);
+  if (fcntl(fd, F_GETPATH, dir) == 0)
+    write_line("!list ", dir);
+  else
+    write(g_log, UNRECORDABLE, sizeof UNRECORDABLE - 1);
   errno = saved;
 }
 

@@ -99,10 +99,14 @@ fn open_log(path: &OsString) -> c_int {
     }
 }
 
-/// One write(2) per line, so lines from concurrent writers never interleave.
+/// One write(2) per line, so lines from concurrent writers never interleave. A line break in
+/// `body` would split it into records it does not mean, so it is reported untraced instead.
 fn write_line(log: c_int, prefix: &[u8], body: &[u8]) {
     if log < 0 {
         return;
+    }
+    if body.iter().any(|&b| b == b'\n' || b == b'\r') {
+        return write_line(log, b"!untraced ", b"a path the log cannot hold");
     }
     let mut line = Vec::with_capacity(prefix.len() + body.len() + 1);
     line.extend_from_slice(prefix);
