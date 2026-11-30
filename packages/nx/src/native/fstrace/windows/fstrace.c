@@ -29,6 +29,8 @@ static PFN_NtQueryDirectoryFile Real_NtQueryDirectoryFile;
 static PFN_NtQueryDirectoryFileEx Real_NtQueryDirectoryFileEx;
 static PFN_GetProcAddress Real_GetProcAddress;
 static HANDLE g_log = INVALID_HANDLE_VALUE;
+static WCHAR g_out[MAX_PATH];
+static DWORD g_out_len;
 static HMODULE g_self;
 static WCHAR g_dll[MAX_PATH];
 static __declspec(thread) int t_busy;
@@ -134,11 +136,94 @@ static NTSTATUS NTAPI My_NtQueryDirectoryFileEx(HANDLE h, HANDLE ev, PVOID apc, 
   return s;
 }
 
+// Length of an environment block up to, not including, its final terminator.
+static size_t env_block_len(const WCHAR *env) {
+  const WCHAR *p = env;
+  while (*p) p += wcslen(p) + 1;
+  return p - env;
+}
+
+static size_t env_block_len_a(const char *env) {
+  const char *p = env;
+  while (*p) p += strlen(p) + 1;
+  return p - env;
+}
+
+static BOOL env_block_has(const WCHAR *env, const WCHAR *name) {
+  size_t n = wcslen(name);
+  for (const WCHAR *p = env; *p; p += wcslen(p) + 1)
+    if (_wcsnicmp(p, name, n) == 0 && p[n] == L'=') return TRUE;
+  return FALSE;
+}
+
+// A child's tracer opens the log named by its own FSTRACE_OUT, which its environment may
+// lack. Sets `*carried` to a Unicode copy of that environment with it added, or to NULL when
+// it can be used as is. FALSE when the child would trace into no log.
+static BOOL carry_env(LPVOID env, DWORD flags, WCHAR **carried) {
+  static const WCHAR var[] = L"FSTRACE_OUT=";
+  const size_t var_len = (sizeof var / sizeof var[0]) - 1;
+  *carried = NULL;
+  if (g_log == INVALID_HANDLE_VALUE) return TRUE;
+
+  HANDLE heap = GetProcessHeap();
+  WCHAR *inherited = NULL;
+  WCHAR *wide = NULL;
+  const WCHAR *src;
+  size_t len;
+  if (!env) {
+    if (GetEnvironmentVariableW(L"FSTRACE_OUT", NULL, 0)) return TRUE;
+    inherited = GetEnvironmentStringsW();
+    if (!inherited) return FALSE;
+    src = inherited;
+    len = env_block_len(src);
+  } else if (flags & CREATE_UNICODE_ENVIRONMENT) {
+    src = env;
+    len = env_block_len(src);
+  } else {
+    size_t a_len = env_block_len_a(env);
+    int n = a_len ? MultiByteToWideChar(CP_ACP, 0, env, (int)a_len, NULL, 0) : 0;
+    if (a_len && n <= 0) return FALSE;
+    wide = HeapAlloc(heap, 0, ((size_t)n + 1) * sizeof(WCHAR));
+    if (!wide) return FALSE;
+    if (n) MultiByteToWideChar(CP_ACP, 0, env, (int)a_len, wide, n);
+    wide[n] = 0;
+    src = wide;
+    len = n;
+  }
+  WCHAR *block = NULL;
+  BOOL ok = env_block_has(src, L"FSTRACE_OUT");
+  if (!ok) {
+    size_t total = len + var_len + g_out_len + 2;
+    block = HeapAlloc(heap, 0, total * sizeof(WCHAR));
+    if (block) {
+      memcpy(block, src, len * sizeof(WCHAR));
+      memcpy(block + len, var, var_len * sizeof(WCHAR));
+      memcpy(block + len + var_len, g_out, g_out_len * sizeof(WCHAR));
+      block[total - 2] = 0;
+      block[total - 1] = 0;
+      ok = TRUE;
+    }
+  }
+  if (inherited) FreeEnvironmentStringsW(inherited);
+  if (wide) HeapFree(heap, 0, wide);
+  *carried = block;
+  return ok;
+}
+
 static BOOL WINAPI My_CreateProcessW(LPCWSTR app, LPWSTR cmd, LPSECURITY_ATTRIBUTES pa, LPSECURITY_ATTRIBUTES ta,
                                      BOOL inherit, DWORD flags, LPVOID env, LPCWSTR cwd, LPSTARTUPINFOW si,
                                      LPPROCESS_INFORMATION pi) {
-  if (!Real_CreateProcessW(app, cmd, pa, ta, inherit, flags | CREATE_SUSPENDED, env, cwd, si, pi)) return FALSE;
-  if (!fstrace_inject(pi->hProcess, pi->hThread, g_dll, Real_CreateProcessW)) record_untraced(app, cmd);
+  WCHAR *carried;
+  BOOL logged = carry_env(env, flags, &carried);
+  DWORD create_flags = flags | CREATE_SUSPENDED | (carried ? CREATE_UNICODE_ENVIRONMENT : 0);
+  BOOL ok = Real_CreateProcessW(app, cmd, pa, ta, inherit, create_flags, carried ? carried : env, cwd, si, pi);
+  DWORD err = GetLastError();
+  if (carried) HeapFree(GetProcessHeap(), 0, carried);
+  if (!ok) {
+    SetLastError(err);
+    return FALSE;
+  }
+  if (!logged || !fstrace_inject(pi->hProcess, pi->hThread, g_dll, Real_CreateProcessW)) record_untraced(app, cmd);
   if (!(flags & CREATE_SUSPENDED)) ResumeThread(pi->hThread);
   return TRUE;
 }
@@ -204,9 +289,9 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
   g_self = hinst;
   GetModuleFileNameW(hinst, g_dll, MAX_PATH);
 
-  WCHAR out[MAX_PATH];
-  if (GetEnvironmentVariableW(L"FSTRACE_OUT", out, MAX_PATH))
-    g_log = CreateFileW(out, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+  g_out_len = GetEnvironmentVariableW(L"FSTRACE_OUT", g_out, MAX_PATH);
+  if (g_out_len && g_out_len < MAX_PATH)
+    g_log = CreateFileW(g_out, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                         OPEN_EXISTING, 0, NULL);
 
   HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
