@@ -31,7 +31,10 @@ function getProcessRole(): import('./perf-report').ProcessRole {
     require('../daemon/is-on-daemon') as typeof import('../daemon/is-on-daemon');
   if (isOnDaemon()) return 'daemon';
   if (process.env['NX_TASK_HASH']) return 'task-worker';
-  if ((process.argv[2] ?? '').endsWith('.sock')) return 'plugin-worker';
+  // The socket argument is a named pipe on Windows, so go by the entry script.
+  if (/[\\/]plugin-worker\.[jt]s$/.test(process.argv[1] ?? '')) {
+    return 'plugin-worker';
+  }
   return 'main';
 }
 
