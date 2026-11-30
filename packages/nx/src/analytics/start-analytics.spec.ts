@@ -131,7 +131,7 @@ describe('startAnalytics in a traced plugin worker', () => {
     process.env.FSTRACE_OUT = '/tmp/worker.log';
     process.env.NX_PLUGIN_WORKER_REPO_KEY = JSON.stringify({
       directory: workspaceRoot,
-      repoKey: 'repo-key-from-host',
+      value: 'repo-key-from-host',
     });
     process.env.NX_PLUGIN_WORKER_ANALYTICS_INPUTS = JSON.stringify({
       packageManager: { name: 'pnpm', version: '9.9.9' },
@@ -156,6 +156,15 @@ describe('startAnalytics in a traced plugin worker', () => {
     expect(JSON.stringify(initializeTelemetry.mock.calls)).not.toContain(
       'access-token-456'
     );
+  });
+
+  it('should report nothing when the host passed no analytics inputs', async () => {
+    delete process.env.NX_PLUGIN_WORKER_ANALYTICS_INPUTS;
+    nxJson.current = {};
+
+    await startAnalytics();
+
+    expect(initializeTelemetry).not.toHaveBeenCalled();
   });
 
   it("should report the host's repo key and package manager", async () => {
