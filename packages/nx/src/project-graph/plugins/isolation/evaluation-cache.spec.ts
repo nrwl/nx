@@ -177,6 +177,18 @@ describe('readCallTrace', () => {
     expect(readCallTrace(markers(), 'a')).toBeNull();
   });
 
+  it('should keep trusting a call when another call was untraced', () => {
+    write(
+      workerScript,
+      '!begin a',
+      '!untraced /usr/bin/sudo',
+      '!end a',
+      '!begin b',
+      '!end b'
+    );
+    expect(readCallTrace(markers(), 'b')).not.toBeNull();
+  });
+
   it('should distrust a trace with an untraced child', () => {
     write(workerScript, '!begin a', '!untraced /usr/bin/sudo', '!end a');
     expect(readCallTrace(markers(), 'a')).toBeNull();
@@ -332,6 +344,18 @@ describe('EvaluationCache', () => {
     delete process.env.TERM_SESSION_ID;
   });
   afterAll(() => rmSync(dataDir, { recursive: true, force: true }));
+
+  // A call start the filesystem clock dates after `file`'s last change.
+  const stampAfter = async (file: string) => {
+    const { mtimeNs, ctimeNs } = statSync(file, { bigint: true });
+    const last = mtimeNs > ctimeNs ? mtimeNs : ctimeNs;
+    let stamp = startStamp()!;
+    while (stamp <= last) {
+      await new Promise((r) => setTimeout(r, 1));
+      stamp = startStamp()!;
+    }
+    return stamp;
+  };
 
   const withEnv = (names: string[], all = false) => ({
     ...t([a]),
@@ -596,8 +620,7 @@ describe('EvaluationCache', () => {
   });
 
   it('should record a temporary file the call wrote and removed as absent', async () => {
-    await new Promise((r) => setTimeout(r, 20));
-    const started = startStamp()!;
+    const started = await stampAfter(a);
     const temp = join(dir, 'config.timestamp-1.mjs');
     writeFileSync(temp, 'export default {}');
     rmSync(temp);
@@ -687,8 +710,7 @@ describe('EvaluationCache', () => {
     });
 
     it('should not store when a listed directory gains an entry as it is fingerprinted', async () => {
-      await new Promise((r) => setTimeout(r, 20));
-      const started = startStamp()!;
+      const started = await stampAfter(listed);
       const real = vi.mocked(readdirSync).getMockImplementation()!;
       vi.mocked(readdirSync).mockImplementationOnce(((path, options) => {
         writeFileSync(join(listed, 'two.txt'), '2');
