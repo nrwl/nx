@@ -70,6 +70,31 @@ describe('normalizeWatchGlobs', () => {
       normalizeWatchGlobs(['!**/*.spec.ts'], '--excludeFiles')
     ).toThrow(/negated patterns are not supported/);
   });
+
+  // The daemon normalizes the CLI's output again, so anything the CLI accepts
+  // must survive a second pass.
+  it('rejects a pattern that is empty or negated once ./ is stripped', () => {
+    expect(() => normalizeWatchGlobs(['./'], '--includeFiles')).toThrow(
+      'Invalid --includeFiles pattern "./": the pattern is empty'
+    );
+    expect(() =>
+      normalizeWatchGlobs(['./!**/*.spec.ts'], '--excludeFiles')
+    ).toThrow(/negated patterns are not supported/);
+    expect(() => normalizeWatchGlobs(['././'], '--includeFiles')).toThrow(
+      /the pattern is empty/
+    );
+    expect(() =>
+      normalizeWatchGlobs(['././!**/*.spec.ts'], '--excludeFiles')
+    ).toThrow(/negated patterns are not supported/);
+  });
+
+  it.each(['./src/**', '././src/**', './.config/**', '../shared/**'])(
+    'normalizes %s to a pattern a second pass leaves alone',
+    (pattern) => {
+      const once = normalizeWatchGlobs([pattern], '--includeFiles');
+      expect(normalizeWatchGlobs(once, '--includeFiles')).toEqual(once);
+    }
+  );
 });
 
 describe('fileMatchesGlobFilter', () => {

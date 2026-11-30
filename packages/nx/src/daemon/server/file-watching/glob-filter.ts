@@ -29,13 +29,16 @@ export type WatchGlobFlag = '--includeFiles' | '--excludeFiles';
  *
  * A leading `./` is stripped rather than rejected: patterns are matched
  * against workspace-root-relative paths, which never carry that prefix, but
- * `./src/**` is a natural thing to copy out of a tsconfig.
+ * `./src/**` is a natural thing to copy out of a tsconfig. Every leading `./`
+ * goes before the checks run, so normalizing the result again is a no-op.
  */
 export function normalizeWatchGlob(
   pattern: string,
   flag: WatchGlobFlag
 ): string {
-  if (pattern.startsWith('!')) {
+  const normalized = pattern.replace(/^(\.\/)+/, '');
+
+  if (normalized.startsWith('!')) {
     throw new Error(
       `Invalid ${flag} pattern ${JSON.stringify(
         pattern
@@ -45,7 +48,7 @@ export function normalizeWatchGlob(
     );
   }
 
-  if (pattern.trim() === '') {
+  if (normalized.trim() === '') {
     throw new Error(
       `Invalid ${flag} pattern ${JSON.stringify(
         pattern
@@ -53,7 +56,7 @@ export function normalizeWatchGlob(
     );
   }
 
-  return pattern.startsWith('./') ? pattern.slice(2) : pattern;
+  return normalized;
 }
 
 /**
