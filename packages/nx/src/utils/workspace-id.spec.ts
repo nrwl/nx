@@ -154,12 +154,17 @@ describe('deriveRepoKey', () => {
 describe('deriveRepoKey in a traced plugin worker', () => {
   let dir: string;
 
+  const hostKey = (repoKey: string | null) =>
+    JSON.stringify({ directory: dir, value: repoKey });
+
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'nx-not-a-repo-'));
-    process.env[REPO_KEY_ENV] = JSON.stringify({
-      directory: dir,
-      repoKey: 'repo-key-from-host',
+    dir = mkdtempSync(join(tmpdir(), 'nx-traced-repo-'));
+    execSync('git init', { cwd: dir, stdio: 'pipe' });
+    execSync('git remote add origin https://github.com/acme/widgets.git', {
+      cwd: dir,
+      stdio: 'pipe',
     });
+    process.env[REPO_KEY_ENV] = hostKey('repo-key-from-host');
   });
 
   afterEach(() => {
@@ -173,21 +178,22 @@ describe('deriveRepoKey in a traced plugin worker', () => {
     expect(deriveRepoKey(dir)).toEqual('repo-key-from-host');
   });
 
+  // The repo has a remote, so a worker that ignored the host would find a key.
   it("should keep the host's answer that there is no key", () => {
     process.env.FSTRACE_OUT = '/tmp/worker.log';
-    process.env[REPO_KEY_ENV] = JSON.stringify({
-      directory: dir,
-      repoKey: null,
-    });
+    process.env[REPO_KEY_ENV] = hostKey(null);
     expect(deriveRepoKey(dir)).toBeNull();
   });
 
   it("should ignore the host's key for another directory", () => {
     process.env.FSTRACE_OUT = '/tmp/worker.log';
-    expect(deriveRepoKey(join(dir, 'other'))).toBeNull();
+    const other = join(dir, 'other');
+    mkdirSync(other);
+    expect(deriveRepoKey(other)).not.toEqual('repo-key-from-host');
   });
 
   it("should ignore the host's key in a process that is not traced", () => {
-    expect(deriveRepoKey(dir)).toBeNull();
+    expect(deriveRepoKey(dir)).not.toEqual('repo-key-from-host');
+    expect(deriveRepoKey(dir)).not.toBeNull();
   });
 });

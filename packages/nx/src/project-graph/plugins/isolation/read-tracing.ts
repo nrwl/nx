@@ -19,6 +19,15 @@ import {
   repoKeyForTracedWorker,
 } from '../../../utils/workspace-id';
 import { workspaceRoot } from '../../../utils/workspace-root';
+import { readNxJson } from '../../../config/nx-json';
+import { isAnalyticsEnabled } from '../../../utils/analytics-enabled';
+import { hostValue } from '../../../utils/host-value';
+import {
+  detectPackageManager,
+  getPackageManagerVersion,
+  PACKAGE_MANAGER_ENV,
+  type PackageManager,
+} from '../../../utils/package-manager';
 import { NX_USER_TMP_DIR } from '../../../utils/nx-tmp-dir';
 import {
   ensureOwnedPrivateDir,
@@ -273,8 +282,9 @@ let hostValues: Promise<Record<string, string>> | undefined;
 
 /**
  * Values a traced worker would otherwise start processes to read, resolved
- * once per host. Only values nx.json does not decide are passed, so a worker
- * that reads a newer nx.json never pairs them with a stale decision.
+ * once per host. The repo key and machine id do not depend on nx.json. The
+ * package manager can come from its `cli.packageManager`, so after that changes
+ * a worker reports the old one until the daemon restarts.
  */
 export function hostValuesForTracedWorker(): Promise<Record<string, string>> {
   hostValues ??= (async () => {
@@ -282,10 +292,21 @@ export function hostValuesForTracedWorker(): Promise<Record<string, string>> {
     try {
       env[REPO_KEY_ENV] = repoKeyForTracedWorker(workspaceRoot);
     } catch {}
+    let packageManager: { name: PackageManager; version: string } | undefined;
     try {
-      env[ANALYTICS_INPUTS_ENV] = JSON.stringify(
-        await resolveAnalyticsInputs()
-      );
+      const name = detectPackageManager(workspaceRoot);
+      packageManager = {
+        name,
+        version: getPackageManagerVersion(name, workspaceRoot),
+      };
+      env[PACKAGE_MANAGER_ENV] = hostValue(workspaceRoot, packageManager);
+    } catch {}
+    try {
+      if (packageManager && isAnalyticsEnabled(readNxJson(workspaceRoot))) {
+        env[ANALYTICS_INPUTS_ENV] = JSON.stringify(
+          await resolveAnalyticsInputs(packageManager)
+        );
+      }
     } catch {}
     return env;
   })();
