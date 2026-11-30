@@ -41,27 +41,33 @@ export function recordCommand(command: string) {
 
 let teeFileCount = 0;
 
+interface RecordingOptions {
+  label?: string;
+  /** For setup commands only: in a terminal, nx and others print differently. */
+  tty?: boolean;
+}
+
 /**
  * `execSync`, recorded into the running test's recording with the output at
  * the times it was printed, by running the command through `cast-tee.cjs`.
- * It runs in a pseudo-terminal, so the recording shows what a terminal would,
- * unless `NX_E2E_RECORD_TTY=false`. The caller gets the final screen text, with
- * stdout and stderr merged.
+ * With `tty`, it runs in a pseudo-terminal so the recording shows what a
+ * terminal would; the caller then gets the final screen text, with stdout and
+ * stderr merged. `NX_E2E_RECORD_TTY=true|false` overrides `tty` for every call.
  */
 export function execSyncRecorded(
   command: string,
   options: ExecSyncOptionsWithStringEncoding,
-  label?: string
+  recording?: RecordingOptions
 ): string;
 export function execSyncRecorded(
   command: string,
   options: ExecSyncOptions,
-  label?: string
+  recording?: RecordingOptions
 ): string | Buffer;
 export function execSyncRecorded(
   command: string,
   options: ExecSyncOptions,
-  label = command
+  { label = command, tty = false }: RecordingOptions = {}
 ): string | Buffer {
   const recorder = getE2ERecorder();
   if (!recorder) return execSync(command, options);
@@ -81,7 +87,11 @@ export function execSyncRecorded(
           ...(options.env ?? process.env),
           NX_E2E_TEE_COMMAND: command,
           NX_E2E_TEE_FILE: teeFile,
-          NX_E2E_TEE_TTY: String(process.env.NX_E2E_RECORD_TTY !== 'false'),
+          NX_E2E_TEE_TTY: String(
+            process.env.NX_E2E_RECORD_TTY
+              ? process.env.NX_E2E_RECORD_TTY === 'true'
+              : tty
+          ),
         },
       }
     );

@@ -37,6 +37,8 @@ export interface RunCmdOpts {
   timeout?: number;
   /** Override daemon mode for this call. Defaults to `true`; set `false` to exercise the non-daemon path. */
   daemon?: boolean;
+  /** Runs in a pseudo-terminal for the recording; stdout and stderr then arrive merged. */
+  tty?: boolean;
 }
 
 /**
@@ -455,12 +457,16 @@ export function runNgAdd(
     const pmc = getPackageManagerCommand();
     packageInstall(packageName, undefined, version);
     const fullCommand = pmc.run(`ng g ${packageName}:ng-add`, command ?? '');
-    const result = execSyncRecorded(fullCommand, {
-      cwd: tmpProjPath(),
-      stdio: 'pipe',
-      env: { ...(opts.env || getStrippedEnvironmentVariables()) },
-      encoding: 'utf-8',
-    });
+    const result = execSyncRecorded(
+      fullCommand,
+      {
+        cwd: tmpProjPath(),
+        stdio: 'pipe',
+        env: { ...(opts.env || getStrippedEnvironmentVariables()) },
+        encoding: 'utf-8',
+      },
+      { tty: true }
+    );
 
     const r = stripVTControlCharacters(result);
 
@@ -551,7 +557,7 @@ export function runCLI(
         maxBuffer: 50 * 1024 * 1024,
         timeout: timeoutMs,
       },
-      `nx ${command}`
+      { label: `nx ${command}`, tty: opts.tty }
     );
     logInfo(`Run Command: ${command} (${secondsSince(startTime)}s)`);
 

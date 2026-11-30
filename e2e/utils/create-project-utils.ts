@@ -361,12 +361,16 @@ export function newProject({
       // pnpm creates sym links to the pnpm store,
       // we need to run the install again after copying the temp folder
       try {
-        execSyncRecorded(getPackageManagerCommand().install, {
-          cwd: projectDirectory,
-          stdio: 'pipe',
-          env: { CI: 'true', ...process.env },
-          encoding: 'utf-8',
-        });
+        execSyncRecorded(
+          getPackageManagerCommand().install,
+          {
+            cwd: projectDirectory,
+            stdio: 'pipe',
+            env: { CI: 'true', ...process.env },
+            encoding: 'utf-8',
+          },
+          { tty: true }
+        );
         // pnpm 12 skips an install whose lockfile is unchanged, so the copied bin
         // shims keep NODE_PATHs into the staging directory the backup was built in.
         repointPnpmBinShims(
@@ -600,7 +604,8 @@ export function runCreateWorkspace(
           ...getStrippedEnvironmentVariables(),
         },
         encoding: 'utf-8',
-      }
+      },
+      { tty: true }
     );
 
     if (isVerbose()) {
@@ -654,7 +659,8 @@ export function runCreatePlugin(
         stdio: 'pipe',
         env: process.env,
         encoding: 'utf-8',
-      }
+      },
+      { tty: true }
     );
 
     if (isVerbose()) {
@@ -690,12 +696,16 @@ export function packageInstall(
   } ${pkgsWithVersions}`;
 
   try {
-    const install = execSyncRecorded(command, {
-      cwd,
-      stdio: isVerbose() ? 'inherit' : 'pipe',
-      env: process.env,
-      encoding: 'utf-8',
-    });
+    const install = execSyncRecorded(
+      command,
+      {
+        cwd,
+        stdio: isVerbose() ? 'inherit' : 'pipe',
+        env: process.env,
+        encoding: 'utf-8',
+      },
+      { tty: true }
+    );
 
     if (isVerbose()) {
       output.log({
@@ -752,12 +762,16 @@ export function runNgNew(
   // Installed once below, after the ranges are pinned. Installing here would
   // resolve the latest minor, which npm then refuses to downgrade to the pin.
   const command = `${pmc.runUninstalledPackage} @angular/cli@${angularCliVersion} new ${projName} --package-manager=${packageManager} --skip-install`;
-  execSyncRecorded(command, {
-    cwd: e2eCwd,
-    stdio: isVerbose() ? 'inherit' : 'pipe',
-    env: process.env,
-    encoding: 'utf-8',
-  });
+  execSyncRecorded(
+    command,
+    {
+      cwd: e2eCwd,
+      stdio: isVerbose() ? 'inherit' : 'pipe',
+      env: process.env,
+      encoding: 'utf-8',
+    },
+    { tty: true }
+  );
 
   // ensure angular packages are installed with ~ instead of ^ to prevent
   // potential failures when new minor versions are released
@@ -776,12 +790,16 @@ export function runNgNew(
     return json;
   });
 
-  execSyncRecorded(pmc.install, {
-    cwd: join(e2eCwd, projName),
-    stdio: isVerbose() ? 'inherit' : 'pipe',
-    env: process.env,
-    encoding: 'utf-8',
-  });
+  execSyncRecorded(
+    pmc.install,
+    {
+      cwd: join(e2eCwd, projName),
+      stdio: isVerbose() ? 'inherit' : 'pipe',
+      env: process.env,
+      encoding: 'utf-8',
+    },
+    { tty: true }
+  );
 
   copySync(tmpProjPath(), tmpBackupNgCliProjPath());
 
