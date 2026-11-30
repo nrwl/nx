@@ -30,7 +30,18 @@ export function readConnectEndpoint(
 export function getConfigBrowsers(config: PlaywrightTestConfig): string[] {
   const browsers = new Set<string>();
   // Without `projects`, Playwright runs the config itself as the one project.
-  for (const project of config.projects ?? [config]) {
+  // It rejects a non-array `projects` and non-object entries, which a config
+  // can produce under an env it isn't run with, so those add no browser.
+  const projects =
+    config.projects === undefined
+      ? [config]
+      : Array.isArray(config.projects)
+        ? config.projects
+        : [];
+  for (const project of projects) {
+    if (!project || typeof project !== 'object') {
+      continue;
+    }
     const browser = getDownloadedBrowser(mergeUse(config.use, project.use));
     if (browser) {
       browsers.add(browser);

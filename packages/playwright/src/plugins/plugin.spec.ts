@@ -4539,6 +4539,12 @@ module.exports = {};`,
         { use: { launchOptions: { executablePath: '/usr/bin/chromium' } } },
       ],
       ['no projects', { projects: [] }],
+      // Playwright rejects it, so it only reaches the plugin from an env the
+      // tests don't run under.
+      [
+        'a non-array projects value',
+        { projects: {} as PlaywrightTestConfig['projects'] },
+      ],
     ])('infers no install target for a config with %s', async (_, config) => {
       const targets = await inferTargets(config);
 
@@ -4622,6 +4628,23 @@ module.exports = {};`,
           { target: 'playwright-install' },
         ]);
         expect(targets[atomizedTargetName].dependsOn).toEqual([
+          { target: 'playwright-install' },
+        ]);
+      });
+
+      it('installs the browser of a project only a dotenv file defines', async () => {
+        await tempFs.createFiles({
+          '.env.e2e': 'NX_PW_TEST_PROJECT=1\n',
+        });
+
+        const targets = await inferTargets(
+          `module.exports = { testDir: 'tests', projects: [process.env.NX_PW_TEST_PROJECT && { use: { browserName: 'webkit' } }] }`
+        );
+
+        expect(targets['playwright-install'].options).toEqual({
+          browsers: ['webkit'],
+        });
+        expect(targets['e2e'].dependsOn).toEqual([
           { target: 'playwright-install' },
         ]);
       });
