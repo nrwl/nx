@@ -29,9 +29,9 @@ pub enum HttpRemoteCacheErrors {
          cache miss rather than stopping the run.\n\
          To resolve this:\n  \
          - Check whether the cache server is healthy and not overloaded.\n  \
-         - On a 429, check whether a proxy or CDN in front of the cache is rate limiting Nx. A run \
-         that misses many hashes requests them all at once, so lowering --parallel reduces how many \
-         requests are in flight."
+         - On a 429, check whether a proxy or CDN in front of the cache is rate limiting Nx. Nx \
+         fetches as many missed hashes at once as --parallel allows, up to 16, so lowering \
+         --parallel reduces how many requests are in flight."
     )]
     ServerUnavailable(String),
     #[error(
