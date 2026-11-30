@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { existsSync } from 'fs';
-import { join, resolve } from 'path';
+import { join } from 'path';
 import type { NxJsonConfiguration } from '../config/nx-json';
 import {
   getFirstCommitSha,
@@ -14,6 +14,7 @@ import {
   statIdentity,
   type LocatedGitDir,
 } from './git-utils';
+import { hostValue, hostValueFor } from './host-value';
 
 /** Keys derived earlier, by the git state they were derived from. */
 export interface RepoKeyStore {
@@ -55,7 +56,7 @@ export function deriveRepoKey(
   directory: string,
   openStore?: () => RepoKeyStore | null
 ): string | null {
-  const fromHost = repoKeyFromHost(directory);
+  const fromHost = hostValueFor<string | null>(REPO_KEY_ENV, directory);
   if (fromHost !== undefined) {
     return fromHost;
   }
@@ -162,30 +163,11 @@ function readInheritedRepoKey(): {
   };
 }
 
-/**
- * Set by the host for a traced plugin worker. Deriving the key can start
- * `git`, and a process the worker starts marks its calls as reading the whole
- * environment.
- */
+/** Set by the host for a traced plugin worker: deriving the key can start `git`. */
 export const REPO_KEY_ENV = 'NX_PLUGIN_WORKER_REPO_KEY';
 
 export function repoKeyForTracedWorker(directory: string): string {
-  return JSON.stringify({ directory, repoKey: deriveRepoKey(directory) });
-}
-
-function repoKeyFromHost(directory: string): string | null | undefined {
-  const raw = process.env.FSTRACE_OUT ? process.env[REPO_KEY_ENV] : undefined;
-  if (!raw) {
-    return undefined;
-  }
-  try {
-    const fromHost = JSON.parse(raw);
-    return resolve(fromHost.directory) === resolve(directory)
-      ? fromHost.repoKey
-      : undefined;
-  } catch {
-    return undefined;
-  }
+  return hostValue(directory, deriveRepoKey(directory));
 }
 
 export function computeRepoKey(identity: string, relativePath: string): string {

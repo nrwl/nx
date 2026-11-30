@@ -8,8 +8,10 @@ import {
 } from '../utils/package-manager';
 
 /**
- * The analytics inputs read by starting a process. None depends on nx.json, so
- * the host can resolve them once for workers that read a newer nx.json.
+ * The analytics inputs read by starting a process. For traced workers the host
+ * resolves them once per daemon. The package manager can come from nx.json's
+ * `cli.packageManager`, so after that changes a worker reports the old one
+ * until the daemon restarts.
  */
 export interface AnalyticsInputs {
   packageManager: { name: string; version: string };
@@ -23,10 +25,15 @@ export interface AnalyticsInputs {
  */
 export const ANALYTICS_INPUTS_ENV = 'NX_PLUGIN_WORKER_ANALYTICS_INPUTS';
 
-export async function resolveAnalyticsInputs(): Promise<AnalyticsInputs> {
-  const name = detectPackageManager();
+export async function resolveAnalyticsInputs(
+  packageManager?: AnalyticsInputs['packageManager']
+): Promise<AnalyticsInputs> {
+  if (!packageManager) {
+    const name = detectPackageManager();
+    packageManager = { name, version: packageManagerVersion(name) };
+  }
   return {
-    packageManager: { name, version: packageManagerVersion(name) },
+    packageManager,
     machineId: isCI() ? undefined : await getCurrentMachineId(),
   };
 }
