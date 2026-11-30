@@ -64,8 +64,12 @@ static void write_path(const char *prefix, HANDLE h, POBJECT_ATTRIBUTES oa) {
     n = name->Length / sizeof(WCHAR) - 4;
   } else {
     n = GetFinalPathNameByHandleW(h, wbuf, 4096, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
-    // Pipes, consoles and devices have no DOS path, and are not inputs.
-    if (n == 0) return;
+    // Pipes, consoles and devices have no DOS path and are not inputs. A file on a volume
+    // without a drive letter has none either, and is an input that cannot be recorded.
+    if (n == 0) {
+      if (GetFileType(h) == FILE_TYPE_DISK) WriteFile(g_log, UNRECORDABLE, sizeof UNRECORDABLE - 1, &written, NULL);
+      return;
+    }
     if (n >= 4096) {
       WriteFile(g_log, UNRECORDABLE, sizeof UNRECORDABLE - 1, &written, NULL);
       return;
@@ -370,7 +374,8 @@ static struct {
 static FARPROC WINAPI My_GetProcAddress(HMODULE mod, LPCSTR name) {
   FARPROC p = Real_GetProcAddress(mod, name);
   for (size_t i = 0; p && i < NHOOKS; i++)
-    if ((void *)p == *g_hooks[i].real || (void *)p == g_hooks[i].kernel32_stub) return (FARPROC)g_hooks[i].mine;
+    if (*g_hooks[i].real && ((void *)p == *g_hooks[i].real || (void *)p == g_hooks[i].kernel32_stub))
+      return (FARPROC)g_hooks[i].mine;
   return p;
 }
 
@@ -384,6 +389,8 @@ static void patch_module(HMODULE mod) {
     for (IMAGE_THUNK_DATA *t = (IMAGE_THUNK_DATA *)(b + d->FirstThunk); t->u1.Function; t++) {
       void **slot = (void **)&t->u1.Function;
       for (size_t i = 0; i < NHOOKS; i++) {
+        // A hook whose original this Windows build does not export would call NULL.
+        if (!*g_hooks[i].real) continue;
         if (*slot != *g_hooks[i].real && (!g_hooks[i].kernel32_stub || *slot != g_hooks[i].kernel32_stub)) continue;
         DWORD old;
         VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old);
