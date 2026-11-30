@@ -1,12 +1,20 @@
 // Replays an e2e recording in this terminal.
 //   node e2e/utils/play-cast.mts <file.cast>
 //   node e2e/utils/play-cast.mts --from-log <saved task log>
-//   node e2e/utils/play-cast.mts --run <runId> --task <taskId>   (fetches the log from Nx Cloud)
-// Options: --pick <n | part of the test name> (when a log holds several), --save <file.cast>, --speed <x>,
+//   node e2e/utils/play-cast.mts --run <runId> --task <taskId>   (fetches the task's outputs, or its log, from Nx Cloud)
+// Options: --pick <n | part of the test name> (when there are several), --save <file.cast>, --speed <x>,
 //   --idle <seconds> (cap on pauses; 0 plays in real time, default from the recording)
 // Keys while playing: space pauses and resumes, ← → seek 1s, q quits.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { parseArgs } from 'node:util';
 
@@ -34,9 +42,12 @@ if (values.save) {
 function loadCast(): string {
   if (positionals[0]) return readFileSync(positionals[0], 'utf-8');
   if (values['from-log']) {
-    return pickFromLog(readFileSync(values['from-log'], 'utf-8'));
+    return pickCast(castsFromLog(readFileSync(values['from-log'], 'utf-8')));
   }
-  if (values.run && values.task) return pickFromLog(fetchTaskLog());
+  if (values.run && values.task) {
+    const casts = castsFromArtifact();
+    return pickCast(casts.length ? casts : castsFromLog(fetchTaskLog()));
+  }
   console.error(
     readFileSync(new URL(import.meta.url), 'utf-8')
       .split('\n')
@@ -65,10 +76,44 @@ function fetchTaskLog(): string {
   });
 }
 
+// The task's outputs hold its recordings (e2e-recording-outputs-plugin.ts);
+// Nx Agents upload them for failed tasks too. Empty when there are none.
+function castsFromArtifact(): string[] {
+  const dir = mkdtempSync(join(tmpdir(), 'nx-e2e-artifact-'));
+  try {
+    const path = [values.run, values.task]
+      .map(encodeURIComponent)
+      .join('/tasks/');
+    execFileSync(
+      'pnpm',
+      [
+        'nx-cloud',
+        'api',
+        `/nx-cloud/data/v1/runs/${path}/assets/artifact`,
+        '-o',
+        join(dir, 'artifact.tar.gz'),
+      ],
+      { stdio: 'ignore' }
+    );
+    execFileSync('tar', ['-xzf', join(dir, 'artifact.tar.gz'), '-C', dir]);
+    return readdirSync(join(dir, 'outputs'), {
+      recursive: true,
+      encoding: 'utf-8',
+    })
+      .filter((f) => f.endsWith('.cast'))
+      .sort()
+      .map((f) => readFileSync(join(dir, 'outputs', f), 'utf-8'));
+  } catch {
+    return [];
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 // Matches the block written by embedCastForLog in cast-embed.ts.
-function pickFromLog(log: string): string {
+function castsFromLog(log: string): string[] {
   const text = log.replace(/\x1b\[[0-9;]*m/g, '');
-  const blocks = [
+  return [
     ...text.matchAll(
       /^----- BEGIN NX E2E RECORDING[^\n]*\n([A-Za-z0-9+/=\s]+?)\n----- END NX E2E RECORDING -----/gm
     ),
@@ -77,8 +122,11 @@ function pickFromLog(log: string): string {
       'utf-8'
     )
   );
+}
+
+function pickCast(blocks: string[]): string {
   if (blocks.length === 0) {
-    console.error('No e2e recordings in this log.');
+    console.error('No e2e recordings found.');
     process.exit(1);
   }
   const titles = blocks.map((b) => JSON.parse(b.split('\n')[0]).title ?? '');
@@ -94,8 +142,8 @@ function pickFromLog(log: string): string {
   if (matches.length !== 1) {
     console.log(
       query && matches.length === 0
-        ? `No recording matches "${query}". Recordings in this log:`
-        : 'Recordings in this log (choose one with --pick <n or part of the test name>):'
+        ? `No recording matches "${query}". Recordings:`
+        : 'Recordings (choose one with --pick <n or part of the test name>):'
     );
     (matches.length ? matches : blocks.map((_, i) => i)).forEach((i) =>
       console.log(`  ${i + 1}. ${titles[i]}`)
