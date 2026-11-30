@@ -231,6 +231,22 @@ describe(loadAndExpandDotEnvFile.name, () => {
       ENDPOINT: 'http://alpha:3000',
     });
   });
+  it('lets the last file win a shared key only when overriding', () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'nx-task-env-'));
+    const firstFile = join(tempDir, '.env');
+    const secondFile = join(tempDir, '.env.local');
+    writeFileSync(firstFile, 'SHARED=first\n');
+    writeFileSync(secondFile, 'SHARED=second\n');
+
+    const kept: NodeJS.ProcessEnv = {};
+    loadAndExpandDotEnvFile([firstFile, secondFile], kept, false);
+    expect(kept.SHARED).toBe('first');
+
+    const overridden: NodeJS.ProcessEnv = {};
+    loadAndExpandDotEnvFile([firstFile, secondFile], overridden, true);
+    expect(overridden.SHARED).toBe('second');
+  });
+
   it('skips candidate files that do not exist and still loads the ones that do', () => {
     tempDir = mkdtempSync(join(tmpdir(), 'nx-task-env-'));
     const present = join(tempDir, '.env');
@@ -322,17 +338,18 @@ describe(getTaskSpecificEnv.name, () => {
       getTaskSpecificEnv(task('p:build:a'), graph).ROOT_ONLY
     ).toBeUndefined();
 
-    // A different length so the stat signature changes even within one tick.
-    writeFileSync(join(tempDir, '.env'), 'ROOT_ONLY=second-value\n');
-    process.env.ROOT_ONLY = 'second-value';
-    expect(
-      getTaskSpecificEnv(task('p:build:b'), graph).ROOT_ONLY
-    ).toBeUndefined();
+    // The file now defines another key, so a stale snapshot would still drop
+    // ROOT_ONLY. A different length changes the stat signature within one tick.
+    writeFileSync(join(tempDir, '.env'), 'OTHER_ROOT=second\n');
+    process.env.OTHER_ROOT = 'second';
+    const reread = getTaskSpecificEnv(task('p:build:b'), graph);
+    expect(reread.ROOT_ONLY).toBe('first');
+    expect(reread.OTHER_ROOT).toBeUndefined();
 
     // A value the file no longer defines is kept.
     rmSync(join(tempDir, '.env'));
-    expect(getTaskSpecificEnv(task('p:build:c'), graph).ROOT_ONLY).toBe(
-      'second-value'
+    expect(getTaskSpecificEnv(task('p:build:c'), graph).OTHER_ROOT).toBe(
+      'second'
     );
   });
 

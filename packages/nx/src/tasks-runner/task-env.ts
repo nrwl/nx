@@ -96,8 +96,8 @@ const ROOT_DOT_ENV_FILES = ['.env', '.local.env', '.env.local'];
 let rootUnloadedEnv: { signature: string; env: NodeJS.ProcessEnv } | undefined;
 
 // process.env with the root dotenv files Nx loaded on init unloaded again. The
-// same for every task, so it is computed once per run and re-validated by stat:
-// spreading process.env per task cost ~60ms across 1110 tasks on its own.
+// same for every task, so it is kept for the life of the process and rebuilt
+// when a stat shows a root file changed. Callers copy it.
 function getRootUnloadedEnv(): NodeJS.ProcessEnv {
   let signature: string;
   try {
@@ -331,8 +331,9 @@ function loadWithDotEnv(
  * @param environmentVariables the object to load environment variables into
  * @param override whether to override existing environment variables
  *
- * Parsed file content is cached in-process, keyed by each file's path, mtime,
- * size and inode. Repeated calls for unchanged files skip the read and parse.
+ * Parsed file content is cached in-process, keyed by `override` and each file's
+ * path, mtime, size and inode. Repeated calls for unchanged files skip the read
+ * and parse.
  * Variable expansion still runs per call, since it depends on the caller's env.
  */
 export function loadAndExpandDotEnvFile(
@@ -372,7 +373,8 @@ export function loadAndExpandDotEnvFile(
       : loadWithDotEnv(filename, environmentVariables, override);
   }
 
-  const cacheKey = present.join('\0');
+  // `override` decides which file wins a key that several of them define.
+  const cacheKey = [override, ...present].join('\0');
   const signature = signatures.join('|');
   const cached = dotEnvParseCache.get(cacheKey);
   if (cached && cached.signature === signature) {
