@@ -1,5 +1,5 @@
 // Loaded into every process in the traced tree. Rebinds import-table entries for ntdll's
-// file opens and directory queries and for CreateProcessW, records successful read-opens
+// file opens and directory queries and for the CreateProcess family, records successful read-opens
 // of regular files and directory listings to %FSTRACE_OUT%, and injects itself into child
 // processes.
 #include "fstrace.h"
@@ -20,6 +20,12 @@ typedef NTSTATUS(NTAPI *PFN_NtQueryDirectoryFile)(HANDLE, HANDLE, PVOID, PVOID, 
 typedef NTSTATUS(NTAPI *PFN_NtQueryDirectoryFileEx)(HANDLE, HANDLE, PVOID, PVOID, PIO_STATUS_BLOCK, PVOID, ULONG,
                                                     FILE_INFORMATION_CLASS, ULONG, PUNICODE_STRING);
 typedef FARPROC(WINAPI *PFN_GetProcAddress)(HMODULE, LPCSTR);
+typedef BOOL(WINAPI *PFN_CreateProcessA)(LPCSTR, LPSTR, LPSECURITY_ATTRIBUTES, LPSECURITY_ATTRIBUTES, BOOL, DWORD,
+                                         LPVOID, LPCSTR, LPSTARTUPINFOA, LPPROCESS_INFORMATION);
+typedef BOOL(WINAPI *PFN_CreateProcessAsUserW)(HANDLE, LPCWSTR, LPWSTR, LPSECURITY_ATTRIBUTES, LPSECURITY_ATTRIBUTES,
+                                               BOOL, DWORD, LPVOID, LPCWSTR, LPSTARTUPINFOW, LPPROCESS_INFORMATION);
+typedef BOOL(WINAPI *PFN_CreateProcessAsUserA)(HANDLE, LPCSTR, LPSTR, LPSECURITY_ATTRIBUTES, LPSECURITY_ATTRIBUTES,
+                                               BOOL, DWORD, LPVOID, LPCSTR, LPSTARTUPINFOA, LPPROCESS_INFORMATION);
 
 static PFN_NtCreateFile Real_NtCreateFile;
 static PFN_NtOpenFile Real_NtOpenFile;
@@ -28,6 +34,9 @@ static PFN_CreateProcessW Real_CreateProcessW;
 static PFN_NtQueryDirectoryFile Real_NtQueryDirectoryFile;
 static PFN_NtQueryDirectoryFileEx Real_NtQueryDirectoryFileEx;
 static PFN_GetProcAddress Real_GetProcAddress;
+static PFN_CreateProcessA Real_CreateProcessA;
+static PFN_CreateProcessAsUserW Real_CreateProcessAsUserW;
+static PFN_CreateProcessAsUserA Real_CreateProcessAsUserA;
 static HANDLE g_log = INVALID_HANDLE_VALUE;
 static WCHAR g_out[MAX_PATH];
 static DWORD g_out_len;
@@ -35,34 +44,48 @@ static HMODULE g_self;
 static WCHAR g_dll[MAX_PATH];
 static __declspec(thread) int t_busy;
 
+static const char UNRECORDABLE[] = "!untraced a path the log cannot hold\n";
+// Per thread, not on the stack: a hooked open can run on a native addon's small-stack thread.
+static __declspec(thread) WCHAR t_wbuf[4096];
+static __declspec(thread) char t_out[4096 * 3 + 16];
+
 // Writes `<prefix><path>` for an open handle. Absolute DOS paths in `oa` are used as given;
-// anything else asks the kernel.
+// anything else asks the kernel. A path that does not fit is reported untraced, so it is
+// never fingerprinted under the wrong name.
 static void write_path(const char *prefix, HANDLE h, POBJECT_ATTRIBUTES oa) {
-  WCHAR wbuf[1024];
+  WCHAR *wbuf = t_wbuf;
   const WCHAR *p;
   DWORD n;
+  DWORD written;
   UNICODE_STRING *name = oa ? oa->ObjectName : NULL;
   if (name && !oa->RootDirectory && name->Length >= 14 && wcsncmp(name->Buffer, L"\\??\\", 4) == 0 &&
       name->Buffer[5] == L':') {
     p = name->Buffer + 4;
     n = name->Length / sizeof(WCHAR) - 4;
   } else {
-    n = GetFinalPathNameByHandleW(h, wbuf, 1024, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
-    if (n == 0 || n >= 1024) return;
+    n = GetFinalPathNameByHandleW(h, wbuf, 4096, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    // Pipes, consoles and devices have no DOS path, and are not inputs.
+    if (n == 0) return;
+    if (n >= 4096) {
+      WriteFile(g_log, UNRECORDABLE, sizeof UNRECORDABLE - 1, &written, NULL);
+      return;
+    }
     p = wbuf;
     if (n > 4 && wcsncmp(p, L"\\\\?\\", 4) == 0) {
       p += 4;
       n -= 4;
     }
   }
-  char out[4110];
+  char *out = t_out;
   size_t plen = strlen(prefix);
   memcpy(out, prefix, plen);
-  int len = WideCharToMultiByte(CP_UTF8, 0, p, n, out + plen, (int)(sizeof out - plen - 1), NULL, NULL);
-  if (len <= 0) return;
+  int len = WideCharToMultiByte(CP_UTF8, 0, p, n, out + plen, (int)(sizeof t_out - plen - 1), NULL, NULL);
+  if (len <= 0) {
+    WriteFile(g_log, UNRECORDABLE, sizeof UNRECORDABLE - 1, &written, NULL);
+    return;
+  }
   len += (int)plen;
   out[len++] = '\n';
-  DWORD written;
   WriteFile(g_log, out, len, &written, NULL);
 }
 
@@ -86,9 +109,22 @@ static void record_command(const char *prefix, LPCWSTR app, LPWSTR cmd) {
     len = 2;
   }
   len += (int)plen - 1;
+  // A label, not a path: a line break in a command line must not split the record.
+  for (int i = (int)plen; i < len; i++)
+    if (out[i] == '\n' || out[i] == '\r') out[i] = '?';
   out[len++] = '\n';
   DWORD written;
   WriteFile(g_log, out, len, &written, NULL);
+}
+
+static __declspec(thread) WCHAR t_cmd[4096];
+
+static void record_command_a(const char *prefix, LPCSTR app, LPSTR cmd) {
+  const char *what = app ? app : cmd;
+  if (what && MultiByteToWideChar(CP_ACP, 0, what, -1, t_cmd, 4096) > 0)
+    record_command(prefix, t_cmd, NULL);
+  else
+    record_command(prefix, NULL, NULL);
 }
 
 // Marks a child whose subtree is not traced, so a consumer can distrust the read list.
@@ -218,23 +254,82 @@ static BOOL carry_env(LPVOID env, DWORD flags, WCHAR **carried) {
   return ok;
 }
 
+// Every CreateProcess hook records the child with `!exec`, because the child's environment
+// reads go through no hook and the plugin call counts as reading all of it. The child starts
+// suspended so the tracer is loaded before it runs.
+static DWORD child_flags(DWORD flags, const WCHAR *carried) {
+  return flags | CREATE_SUSPENDED | (carried ? CREATE_UNICODE_ENVIRONMENT : 0);
+}
+
+// Frees the carried environment, keeping CreateProcess's error for the caller.
+static BOOL created(BOOL ok, WCHAR *carried) {
+  DWORD err = GetLastError();
+  if (carried) HeapFree(GetProcessHeap(), 0, carried);
+  SetLastError(err);
+  return ok;
+}
+
+static BOOL injected(BOOL logged, LPPROCESS_INFORMATION pi) {
+  return logged && fstrace_inject(pi->hProcess, pi->hThread, g_dll, Real_CreateProcessW);
+}
+
+static void resume_child(DWORD flags, LPPROCESS_INFORMATION pi) {
+  if (!(flags & CREATE_SUSPENDED)) ResumeThread(pi->hThread);
+}
+
 static BOOL WINAPI My_CreateProcessW(LPCWSTR app, LPWSTR cmd, LPSECURITY_ATTRIBUTES pa, LPSECURITY_ATTRIBUTES ta,
                                      BOOL inherit, DWORD flags, LPVOID env, LPCWSTR cwd, LPSTARTUPINFOW si,
                                      LPPROCESS_INFORMATION pi) {
-  // Its environment reads go through no hook, so the call reads all of it.
   record_command("!exec ", app, cmd);
   WCHAR *carried;
   BOOL logged = carry_env(env, flags, &carried);
-  DWORD create_flags = flags | CREATE_SUSPENDED | (carried ? CREATE_UNICODE_ENVIRONMENT : 0);
-  BOOL ok = Real_CreateProcessW(app, cmd, pa, ta, inherit, create_flags, carried ? carried : env, cwd, si, pi);
-  DWORD err = GetLastError();
-  if (carried) HeapFree(GetProcessHeap(), 0, carried);
-  if (!ok) {
-    SetLastError(err);
-    return FALSE;
-  }
-  if (!logged || !fstrace_inject(pi->hProcess, pi->hThread, g_dll, Real_CreateProcessW)) record_untraced(app, cmd);
-  if (!(flags & CREATE_SUSPENDED)) ResumeThread(pi->hThread);
+  BOOL ok = Real_CreateProcessW(app, cmd, pa, ta, inherit, child_flags(flags, carried), carried ? carried : env,
+                                cwd, si, pi);
+  if (!created(ok, carried)) return FALSE;
+  if (!injected(logged, pi)) record_untraced(app, cmd);
+  resume_child(flags, pi);
+  return TRUE;
+}
+
+static BOOL WINAPI My_CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES pa, LPSECURITY_ATTRIBUTES ta,
+                                     BOOL inherit, DWORD flags, LPVOID env, LPCSTR cwd, LPSTARTUPINFOA si,
+                                     LPPROCESS_INFORMATION pi) {
+  record_command_a("!exec ", app, cmd);
+  WCHAR *carried;
+  BOOL logged = carry_env(env, flags, &carried);
+  BOOL ok = Real_CreateProcessA(app, cmd, pa, ta, inherit, child_flags(flags, carried), carried ? carried : env,
+                                cwd, si, pi);
+  if (!created(ok, carried)) return FALSE;
+  if (!injected(logged, pi)) record_command_a("!untraced ", app, cmd);
+  resume_child(flags, pi);
+  return TRUE;
+}
+
+static BOOL WINAPI My_CreateProcessAsUserW(HANDLE token, LPCWSTR app, LPWSTR cmd, LPSECURITY_ATTRIBUTES pa,
+                                           LPSECURITY_ATTRIBUTES ta, BOOL inherit, DWORD flags, LPVOID env,
+                                           LPCWSTR cwd, LPSTARTUPINFOW si, LPPROCESS_INFORMATION pi) {
+  record_command("!exec ", app, cmd);
+  WCHAR *carried;
+  BOOL logged = carry_env(env, flags, &carried);
+  BOOL ok = Real_CreateProcessAsUserW(token, app, cmd, pa, ta, inherit, child_flags(flags, carried),
+                                      carried ? carried : env, cwd, si, pi);
+  if (!created(ok, carried)) return FALSE;
+  if (!injected(logged, pi)) record_untraced(app, cmd);
+  resume_child(flags, pi);
+  return TRUE;
+}
+
+static BOOL WINAPI My_CreateProcessAsUserA(HANDLE token, LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES pa,
+                                           LPSECURITY_ATTRIBUTES ta, BOOL inherit, DWORD flags, LPVOID env,
+                                           LPCSTR cwd, LPSTARTUPINFOA si, LPPROCESS_INFORMATION pi) {
+  record_command_a("!exec ", app, cmd);
+  WCHAR *carried;
+  BOOL logged = carry_env(env, flags, &carried);
+  BOOL ok = Real_CreateProcessAsUserA(token, app, cmd, pa, ta, inherit, child_flags(flags, carried),
+                                      carried ? carried : env, cwd, si, pi);
+  if (!created(ok, carried)) return FALSE;
+  if (!injected(logged, pi)) record_command_a("!untraced ", app, cmd);
+  resume_child(flags, pi);
   return TRUE;
 }
 
@@ -259,10 +354,16 @@ static struct {
     {(void **)&Real_NtQueryDirectoryFile, (void *)My_NtQueryDirectoryFile, NULL},
     {(void **)&Real_NtQueryDirectoryFileEx, (void *)My_NtQueryDirectoryFileEx, NULL},
     {(void **)&Real_GetProcAddress, (void *)My_GetProcAddress, NULL},
+    {(void **)&Real_CreateProcessA, (void *)My_CreateProcessA, NULL},
+    {(void **)&Real_CreateProcessAsUserW, (void *)My_CreateProcessAsUserW, NULL},
+    {(void **)&Real_CreateProcessAsUserA, (void *)My_CreateProcessAsUserA, NULL},
 };
 #define NHOOKS (sizeof g_hooks / sizeof g_hooks[0])
 #define HOOK_CREATE_PROCESS 3
 #define HOOK_GET_PROC_ADDRESS 6
+#define HOOK_CREATE_PROCESS_A 7
+#define HOOK_CREATE_PROCESS_AS_USER_W 8
+#define HOOK_CREATE_PROCESS_AS_USER_A 9
 
 // Runtimes such as libuv look ntdll functions up by name instead of importing them, so
 // lookups of a hooked function return the hook.
@@ -313,9 +414,15 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
   Real_NtQueryDirectoryFile = (PFN_NtQueryDirectoryFile)GetProcAddress(ntdll, "NtQueryDirectoryFile");
   Real_NtQueryDirectoryFileEx = (PFN_NtQueryDirectoryFileEx)GetProcAddress(ntdll, "NtQueryDirectoryFileEx");
   Real_GetProcAddress = (PFN_GetProcAddress)GetProcAddress(kb, "GetProcAddress");
+  Real_CreateProcessA = (PFN_CreateProcessA)GetProcAddress(kb, "CreateProcessA");
+  Real_CreateProcessAsUserW = (PFN_CreateProcessAsUserW)GetProcAddress(kb, "CreateProcessAsUserW");
+  Real_CreateProcessAsUserA = (PFN_CreateProcessAsUserA)GetProcAddress(kb, "CreateProcessAsUserA");
   HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
   g_hooks[HOOK_CREATE_PROCESS].kernel32_stub = (void *)GetProcAddress(k32, "CreateProcessW");
   g_hooks[HOOK_GET_PROC_ADDRESS].kernel32_stub = (void *)GetProcAddress(k32, "GetProcAddress");
+  g_hooks[HOOK_CREATE_PROCESS_A].kernel32_stub = (void *)GetProcAddress(k32, "CreateProcessA");
+  g_hooks[HOOK_CREATE_PROCESS_AS_USER_W].kernel32_stub = (void *)GetProcAddress(k32, "CreateProcessAsUserW");
+  g_hooks[HOOK_CREATE_PROCESS_AS_USER_A].kernel32_stub = (void *)GetProcAddress(k32, "CreateProcessAsUserA");
 
   HMODULE mods[1024];
   DWORD needed;
