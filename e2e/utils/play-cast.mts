@@ -56,6 +56,7 @@ function fetchTaskLog(): string {
   const item = JSON.parse(response.slice(response.indexOf('{'))).items[0];
   if (!item?.url) {
     console.error(`No log for ${values.task}: ${item?.error?.message}`);
+    console.error('A run is only available once it finishes.');
     process.exit(1);
   }
   return execFileSync('sh', ['-c', 'curl -sf "$0" | tar -xzO', item.url], {
@@ -147,7 +148,7 @@ async function play(cast: string, speed: number) {
   if (statusBar) process.stdout.write(`\x1b[1;${rows - 1}r`);
   const showTime = () => {
     const status = `${paused ? '⏸ paused' : '▶ playing'}  ${clockTime(clock)} / ${clockTime(end)}`;
-    process.stdout.write(`\x1b]0;${status}\x07`);
+    if (process.stdout.isTTY) process.stdout.write(`\x1b]0;${status}\x07`);
     if (statusBar) {
       process.stdout.write(
         `\x1b7\x1b[${rows};1H\x1b[0m\x1b[2K\x1b[7m ${status} \x1b[0m\x1b[2m  space pause · ← → seek 1s · q quit\x1b[0m\x1b8`
@@ -200,7 +201,7 @@ function listenForKeys(handlers: {
   quit: () => void;
 }): () => void {
   const stop = () => {
-    process.stdout.write('\x1b]0;\x07');
+    if (process.stdout.isTTY) process.stdout.write('\x1b]0;\x07');
     if (process.stdin.isTTY) process.stdin.setRawMode(false);
     process.stdin.pause();
   };
