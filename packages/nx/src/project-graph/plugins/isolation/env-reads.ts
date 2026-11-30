@@ -1,15 +1,18 @@
+import { MACHINE_ID_ENV } from '../../../utils/machine-id-cache';
+
 /** The environment variables a traced plugin read, or `all` when it enumerated them. */
 export interface EnvReads {
   names: string[];
   all: boolean;
 }
 
-// The tracer's own variables. They differ per worker and shape no result.
+// Set by the host for tracing. They differ per worker and shape no result.
 const TRACER_VARS = new Set([
   'FSTRACE_OUT',
   'FSTRACE_SIP_DIR',
   'LD_PRELOAD',
   'DYLD_INSERT_LIBRARIES',
+  MACHINE_ID_ENV,
 ]);
 
 export class EnvReadRecorder {
