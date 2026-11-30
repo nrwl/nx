@@ -180,9 +180,18 @@ export class CastRecorder {
     return entry;
   }
 
+  /** Prints how the command ended, so playback runs to the real end. */
   endCommand(entry: RecordedCommand, exitCode: number | string) {
     entry.exitCode = exitCode;
     entry.durationSeconds = this.elapsed() - entry.startSeconds;
+    const symbol = exitCode === 0 ? '✔' : '✖';
+    const lineBreak =
+      this.outputs.at(-1)?.endsWith('\n') === false ? '\r\n' : '';
+    // Kept out of `outputs`, so the failure report's last screen shows only the command.
+    this.write(
+      'o',
+      `${lineBreak}\x1b[2m${symbol} ${describeExit(exitCode)} after ${entry.durationSeconds.toFixed(1)}s\x1b[0m\r\n`
+    );
   }
 
   /** The last screen with content; a TUI clears its screen when it exits. */
@@ -208,7 +217,7 @@ export class CastRecorder {
       const status =
         c.exitCode === undefined
           ? 'still running'
-          : `${typeof c.exitCode === 'number' ? `exit ${c.exitCode}` : c.exitCode}, ${c.durationSeconds.toFixed(1)}s`;
+          : `${describeExit(c.exitCode)}, ${c.durationSeconds.toFixed(1)}s`;
       return `  ${c.startSeconds.toFixed(1).padStart(6)}s  $ ${c.command}  (${status})`;
     });
     return [
@@ -237,6 +246,11 @@ export class CastRecorder {
       JSON.stringify([Number(this.lastTime.toFixed(6)), code, data]) + '\n'
     );
   }
+}
+
+function describeExit(exitCode: number | string): string {
+  if (typeof exitCode === 'number') return `exit ${exitCode}`;
+  return exitCode === 'timeout' ? 'timed out' : exitCode;
 }
 
 function readScreen(term: Terminal): string {
