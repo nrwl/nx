@@ -66,8 +66,10 @@ import {
   LoadResultCache,
   readCallTrace,
   readLoadTrace,
+  startStamp,
   type TraceMarkers,
 } from './evaluation-cache';
+import type { EnvReads } from './env-reads';
 import {
   isReadTracingEnabled,
   removeReadLog,
@@ -186,12 +188,12 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     }
 
     try {
-      const startedMs = performance.timeOrigin + performance.now();
-      const loadResult = await instance.spawnAndConnect();
+      const startedNs = loadCache && startStamp();
+      const { envReads, ...loadResult } = await instance.spawnAndConnect();
       instance.setupHooks(loadResult);
       const trace = instance.readTrace && readLoadTrace(instance.readTrace);
-      if (loadCache && trace) {
-        loadCache.store(loadResult, trace, startedMs);
+      if (loadCache && trace && envReads && startedNs) {
+        loadCache.store(loadResult, { ...trace, env: envReads }, startedNs);
       }
       return instance;
     } catch (e) {
@@ -474,32 +476,27 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       );
 
     if (loadResult.createNodesPattern) {
-      if (isReadTracingEnabled()) {
-        this.evaluationCache = new EvaluationCache(
-          this.name,
-          this.index,
-          this.plugin
-        );
-      }
+      // Used only while the cache is enabled, which is checked per call so
+      // turning it off reaches a running daemon.
+      this.evaluationCache = new EvaluationCache(
+        this.name,
+        this.index,
+        this.plugin
+      );
       (this as { createNodes: IsolatedPlugin['createNodes'] }).createNodes = [
         loadResult.createNodesPattern,
         wrap(
           'createNodes',
           async (configFiles, ctx) => {
-            const readTrace = this.readTrace;
+            const readTrace = isReadTracingEnabled() ? this.readTrace : null;
             const traceId = readTrace
               ? this.generateTxId('createNodesTrace')
               : undefined;
-            // Sub-millisecond, because file times are compared against it in
-            // nanoseconds: a config saved just before the call must not look
-            // like it was written during it.
-            const startedMs = performance.timeOrigin + performance.now();
+            const startedNs = readTrace ? startStamp() : null;
             // The first entry has no inputs to carry forward, so it needs a
             // run that reads everything.
             const bypassPluginCaches =
-              !!readTrace &&
-              !!this.evaluationCache &&
-              !this.evaluationCache.hasEntry();
+              !!startedNs && !this.evaluationCache.hasEntry();
             const result = await this.sendRequest('createNodes', {
               configFiles,
               context: ctx,
@@ -509,14 +506,15 @@ export class IsolatedPlugin implements LoadedNxPlugin {
             if (result.success === false) {
               throw result.error;
             }
-            if (readTrace && this.evaluationCache) {
+            if (startedNs && result.envReads) {
               await this.storeEvaluation(
                 configFiles,
                 ctx,
                 result.result,
+                result.envReads,
                 readTrace,
                 traceId,
-                startedMs,
+                startedNs,
                 bypassPluginCaches
               );
             }
@@ -524,12 +522,14 @@ export class IsolatedPlugin implements LoadedNxPlugin {
           },
           () => [],
           (configFiles, ctx) =>
-            this.evaluationCache?.lookup(configFiles, ctx).catch((e) => {
-              logger.verbose(
-                `[isolated-plugin] could not read cached createNodes results for "${this.name}": ${e}`
-              );
-              return null;
-            })
+            isReadTracingEnabled()
+              ? this.evaluationCache.lookup(configFiles, ctx).catch((e) => {
+                  logger.verbose(
+                    `[isolated-plugin] could not read cached createNodes results for "${this.name}": ${e}`
+                  );
+                  return null;
+                })
+              : undefined
         ),
       ];
     }
@@ -616,9 +616,10 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     configFiles: string[],
     ctx: CreateNodesContext,
     results: Awaited<ReturnType<IsolatedPlugin['createNodes'][1]>>,
+    envReads: EnvReads,
     readTrace: TraceMarkers,
     traceId: string,
-    startedMs: number,
+    startedNs: bigint,
     bypassPluginCaches: boolean
   ): Promise<void> {
     try {
@@ -633,8 +634,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         configFiles,
         ctx,
         results,
-        trace,
-        startedMs,
+        { ...trace, env: envReads },
+        startedNs,
         bypassPluginCaches
       );
     } catch (e) {

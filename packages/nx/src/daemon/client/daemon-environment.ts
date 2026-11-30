@@ -301,6 +301,13 @@ function isExcludedEnvVar(key: string): boolean {
   return DAEMON_ENV_PREFIX_EXCLUSIONS.some((prefix) => key.startsWith(prefix));
 }
 
+/** Whether a client's value of `key` reaches the daemon and can shape its graph. */
+export function isClientGraphEnvVar(key: string): boolean {
+  return (
+    !isExcludedEnvVar(key) && !Object.hasOwn(DAEMON_ENV_REQUIRED_SETTINGS, key)
+  );
+}
+
 /**
  * Digest of the client-controlled portion of the daemon env: the vars
  * `getDaemonEnv` would send, minus the required settings the daemon pins
@@ -311,10 +318,7 @@ function isExcludedEnvVar(key: string): boolean {
 export function hashDaemonClientEnv(): string {
   const env: NodeJS.ProcessEnv = {};
   for (const key in process.env) {
-    if (
-      !isExcludedEnvVar(key) &&
-      !Object.hasOwn(DAEMON_ENV_REQUIRED_SETTINGS, key)
-    ) {
+    if (isClientGraphEnvVar(key)) {
       env[key] = process.env[key];
     }
   }
