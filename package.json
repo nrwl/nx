@@ -142,7 +142,7 @@
     "babel-loader": "^9.1.2",
     "browserslist": "^4.26.0",
     "chalk": "catalog:",
-    "cypress": "16.0.0",
+    "cypress": "16.4.0",
     "cytoscape": "^3.18.2",
     "cytoscape-dagre": "^2.4.0",
     "cz-git": "^1.4.0",

@@ -1,5 +1,6 @@
 import {
   addDependenciesToPackageJson,
+  getDependencyVersionFromPackageJson,
   getProjects,
   joinPathFragments,
   readJson,
@@ -16,6 +17,7 @@ import {
 import { ensureTypescript } from '@nx/js/internal';
 import { basename, dirname } from 'path';
 import type { AngularProjectConfiguration } from '../../plugins/plugin';
+import { findCypressBelow } from '../../utils/assert-cypress-component-testing-support';
 
 // Keep these versions pinned; versions.ts advances to later Angular versions.
 const ANGULAR_22_2_VERSIONS: Record<string, string> = {
@@ -56,6 +58,7 @@ const ANGULAR_22_2_VERSIONS: Record<string, string> = {
   'ng-packagr': '~22.2.0',
   'zone.js': '~0.16.2',
 };
+const MIN_CYPRESS_VERSION = '16.4.0';
 
 const COMPONENT_TESTING_SPECIFIER =
   /^(@?cypress\/angular|@nx\/angular\/plugins\/component-testing$)/;
@@ -100,23 +103,50 @@ export default async function upgradeToAngular222(tree: Tree) {
   );
 
   const reasons: string[] = [];
-  if (scan.componentTestingFiles.length > 0) {
-    reasons.push(
-      `Cypress component testing (${scan.componentTestingFiles.join(', ')}) fails with the webpack-dev-server 6 that Angular 22.2 installs (https://github.com/cypress-io/cypress/issues/34259)`
-    );
-  }
+  const remedies: string[] = [];
+  let moduleFederationReason: string | undefined;
   if (moduleFederationConfigs.length > 0) {
-    reasons.push(
-      `Module Federation builds (${moduleFederationConfigs.join(', ')}) fail with the webpack 5.111 that Angular 22.2 installs (https://github.com/module-federation/core/issues/5077)`
-    );
+    moduleFederationReason = `Module Federation builds (${moduleFederationConfigs.join(', ')}) fail with the webpack 5.111 that Angular 22.2 installs (https://github.com/module-federation/core/issues/5077)`;
   } else if (unresolved.length > 0 && scan.moduleFederationFiles.length > 0) {
-    reasons.push(
-      `Module Federation fails with the webpack 5.111 that Angular 22.2 installs (https://github.com/module-federation/core/issues/5077). ${scan.moduleFederationFiles.join(', ')} import it, and the migration could not tell whether an Angular webpack build does: ${unresolved.join('; ')}`
+    moduleFederationReason = `Module Federation fails with the webpack 5.111 that Angular 22.2 installs (https://github.com/module-federation/core/issues/5077). ${scan.moduleFederationFiles.join(', ')} import it, and the migration could not tell whether an Angular webpack build does: ${unresolved.join('; ')}`;
+  }
+
+  if (scan.componentTestingFiles.length > 0) {
+    const cypressReason = `Cypress component testing (${scan.componentTestingFiles.join(', ')}) needs Cypress ${MIN_CYPRESS_VERSION} or higher to run with the webpack-dev-server 6 that Angular 22.2 installs (https://github.com/cypress-io/cypress/issues/34259)`;
+    const declaredCypress = getDependencyVersionFromPackageJson(
+      tree,
+      'cypress'
+    );
+    if (!declaredCypress) {
+      reasons.push(
+        `${cypressReason}, and the root package.json doesn't declare Cypress`
+      );
+      remedies.push(
+        `Move the Angular packages to 22.2 by hand once these component tests run on Cypress ${MIN_CYPRESS_VERSION} or higher.`
+      );
+    } else {
+      const found = findCypressBelow(tree, MIN_CYPRESS_VERSION);
+      if (found) {
+        reasons.push(
+          `${cypressReason}, and the workspace has Cypress ${found}`
+        );
+        remedies.push(
+          moduleFederationReason
+            ? `Update Cypress to ${MIN_CYPRESS_VERSION} or higher.`
+            : `Update Cypress to ${MIN_CYPRESS_VERSION} or higher, then update the Angular packages to 22.2.`
+        );
+      }
+    }
+  }
+  if (moduleFederationReason) {
+    reasons.push(moduleFederationReason);
+    remedies.push(
+      'A later Nx migration updates Angular once the Module Federation issue is fixed. To update before then, move the Angular packages to 22.2 by hand and work around it.'
     );
   }
   if (reasons.length > 0) {
     const nextSteps = [
-      `Kept Angular 22.1. ${reasons.join('. ')}. A later Nx migration updates Angular once these issues are fixed. To update before then, move the Angular packages to 22.2 by hand and work around the issues.`,
+      `Kept Angular 22.1. ${reasons.join('. ')}. ${remedies.join(' ')}`,
     ];
     return { nextSteps, agentContext: nextSteps };
   }
