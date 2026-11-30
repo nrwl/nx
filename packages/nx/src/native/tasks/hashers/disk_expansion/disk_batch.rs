@@ -2,9 +2,8 @@
 //! ignored index walks, each listed file read at most once for the call.
 use super::super::MIN_BATCH_GROUPS;
 use super::entries::{Negation, Positive};
-use super::listing::{
-    CallMatches, DiskListing, MIN_DISK_CHUNK_SIZE, MIN_PARALLEL_DISK_OPS, Resolved,
-};
+use super::glob_matches::{CallMatches, Resolved, SortedPaths, ordered};
+use super::listing::{DiskListing, MIN_DISK_CHUNK_SIZE, MIN_PARALLEL_DISK_OPS};
 use super::{FilesExpansion, ProjectScope, parse_group};
 use anyhow::{Context, Result};
 use dashmap::{DashMap, mapref::entry::Entry};
@@ -274,8 +273,7 @@ impl DiskBatch {
         read: &'a (impl Fn(&str) -> Option<String> + Sync),
     ) -> impl Iterator<Item = (&'a str, Option<std::borrow::Cow<'a, str>>)> {
         self.prefetch_content(&resolved.ids, tracked, read);
-        self.listing
-            .ordered(resolved)
+        ordered(&*self.listing, resolved)
             .into_iter()
             .map(move |(path, id)| {
                 let hash = match id {
@@ -308,9 +306,7 @@ impl DiskBatch {
     ) -> Result<FilesExpansion> {
         let resolved = self.resolve(globs, roots, tracked)?;
         Ok(FilesExpansion {
-            files: self
-                .listing
-                .ordered(&resolved)
+            files: ordered(&*self.listing, &resolved)
                 .into_iter()
                 .map(|(path, _)| path.to_owned())
                 .collect(),

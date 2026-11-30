@@ -1,19 +1,23 @@
-//! Match tracked globs once per file-map scope, kept for the life of the
-//! file map, then fold each group's union in path order, like the ordinary
-//! file-map expansion.
-use super::{MIN_BATCH_GROUPS, OnceCache};
+//! Tracked filesets matched against the file map through the shared glob
+//! core (`GlobMatches`): each scope's files in path order, each glob's
+//! matches kept for the life of the file map, then each group's union in path
+//! order, like the ordinary file-map expansion.
+use super::MIN_BATCH_GROUPS;
+use super::disk_expansion::{
+    CallMatches, EntryMatches, Excluded, GlobEntries, GlobMatches, GlobRules, Negation, RootState,
+    SortedPaths, below, exact,
+};
 use crate::native::glob::build_glob_set;
 use crate::native::tasks::recorded_globs::{GLOBSET_LIMIT, RootRead, root_read};
 use crate::native::types::FileData;
 use anyhow::Result;
 use dashmap::DashMap;
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-/// Each scope's files in path order and the matches of every pattern asked
-/// of it. They belong to one TaskHasher's immutable file map, so they last
-/// as long as it does, growing with the patterns asked.
+/// Each scope's files in path order and the matches of every glob asked of
+/// it. They belong to one TaskHasher's immutable file map, so they last as
+/// long as it does, growing with the globs asked.
 #[derive(Default)]
 pub(crate) struct TrackedFileIndices {
     projects: OnceLock<DashMap<String, Arc<KeptScope>>>,
@@ -34,17 +38,20 @@ impl TrackedFileIndices {
         let projects = self.projects.get().into_iter().flat_map(|scopes| {
             scopes
                 .iter()
-                .map(|scope| scope.patterns.len())
+                .map(|scope| scope.matches.len())
                 .collect::<Vec<_>>()
         });
-        projects.sum::<usize>() + self.workspace.patterns.len()
+        projects.sum::<usize>() + self.workspace.matches.len()
     }
 }
 
 #[derive(Default)]
 struct KeptScope {
     order: OnceLock<Option<Vec<u32>>>,
-    patterns: OnceCache<Option<Matches>>,
+    matches: GlobMatches,
+    /// The file map never changes under a scope, so neither does what each
+    /// glob's root is.
+    decided: CallMatches,
 }
 
 fn sorted_positions(files: &[FileData]) -> Option<Vec<u32>> {
@@ -62,6 +69,22 @@ fn sorted_positions(files: &[FileData]) -> Option<Vec<u32>> {
         return None;
     }
     Some(by_path)
+}
+
+/// A scope's files in path order.
+struct ScopePaths<'a> {
+    files: &'a [FileData],
+    order: &'a [u32],
+}
+
+impl SortedPaths for ScopePaths<'_> {
+    fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    fn path(&self, id: u32) -> &str {
+        &self.files[self.order[id as usize] as usize].file
+    }
 }
 
 struct Pattern<'a> {
@@ -109,6 +132,80 @@ impl<'a> Pattern<'a> {
     }
 }
 
+/// Regular fileset rules for the shapes Nx's fileset compiler and this
+/// matcher read alike: a literal path, or `dir/**/*tail`. Anything else, and
+/// a group that could exceed the compiler's regex budget, goes the ordinary
+/// way and keeps its diagnostics.
+struct FileMapRules<'a> {
+    workspace: bool,
+    shapes: &'a DashMap<(usize, String), RootRead>,
+}
+
+impl FileMapRules<'_> {
+    fn pattern<'g>(&self, glob: &'g str) -> Option<Pattern<'g>> {
+        let text = glob.strip_prefix('!').unwrap_or(glob);
+        let body = match self.workspace {
+            true => text.strip_prefix("{workspaceRoot}/")?,
+            false => text,
+        };
+        Pattern::parse(body, self.shapes)
+    }
+}
+
+/// The files below the pattern's root that it names.
+fn ids_under(paths: &impl SortedPaths, pattern: &Pattern) -> Result<Vec<u32>> {
+    let under = below(paths, pattern.root).map(|i| i as u32);
+    let Some(tail) = pattern.tail else {
+        return Ok(under.collect());
+    };
+    let matcher = build_glob_set(&[format!("**/*{tail}")])?;
+    let rest = pattern.root.len() + 1;
+    Ok(under
+        .filter(|&id| matcher.is_match(&paths.path(id)[rest..]))
+        .collect())
+}
+
+impl GlobRules for FileMapRules<'_> {
+    const COST_LIMIT: usize = GLOBSET_LIMIT;
+    const NEEDS_POSITIVE: bool = true;
+
+    fn positive(&self, glob: &str, paths: &impl SortedPaths) -> Result<Option<GlobEntries>> {
+        let Some(pattern) = self.pattern(glob) else {
+            return Ok(None);
+        };
+        Ok(Some(GlobEntries {
+            entries: vec![EntryMatches {
+                root: pattern.root.to_owned(),
+                pattern: pattern.tail.is_some(),
+                ids: ids_under(paths, &pattern)?,
+            }],
+            cost: pattern.regex_cost,
+        }))
+    }
+
+    fn negative(&self, glob: &str, paths: &impl SortedPaths) -> Result<Option<Excluded>> {
+        let Some(pattern) = self.pattern(glob) else {
+            return Ok(None);
+        };
+        let mut ids = ids_under(paths, &pattern)?;
+        if pattern.tail.is_none()
+            && let Some(id) = exact(paths, pattern.root)
+        {
+            // The root sorts before everything under it.
+            ids.insert(0, id as u32);
+        }
+        Ok(Some(Excluded {
+            ids,
+            cost: pattern.regex_cost,
+        }))
+    }
+
+    /// A file map holds every path it names, so no path is outside it.
+    fn negations(&self, _glob: &str) -> Result<Vec<Negation>> {
+        Ok(Vec::new())
+    }
+}
+
 /// Both the first suitability check and subsequent matches must accept the
 /// whole group, including its combined regex size.
 fn visit_group(
@@ -142,47 +239,9 @@ fn visit_group(
     Ok(saw_positive)
 }
 
-struct Matches {
-    // Positions in path order, so merging groups also produces the hash fold order.
-    ids: Vec<u32>,
-    regex_cost: usize,
-}
-
 struct Scope<'a> {
     files: &'a [FileData],
     kept: Arc<KeptScope>,
-}
-
-impl<'a> Scope<'a> {
-    fn matches(&self, pattern: Pattern, by_path: &[u32]) -> Result<Matches> {
-        let Pattern {
-            root,
-            tail,
-            regex_cost,
-        } = pattern;
-        let mut ids = Vec::new();
-        let path = |i: u32| self.files[i as usize].file.as_str();
-        if tail.is_none() {
-            let start = by_path.partition_point(|&i| path(i) < root);
-            let end = start + by_path[start..].partition_point(|&i| path(i) == root);
-            ids.extend(start as u32..end as u32);
-        }
-        let prefix = format!("{root}/");
-        let start = by_path.partition_point(|&i| path(i) < prefix.as_str());
-        let end = start + by_path[start..].partition_point(|&i| path(i).starts_with(&prefix));
-        let under = start as u32..end as u32;
-        if let Some(tail) = tail {
-            let matcher = build_glob_set(&[format!("**/*{tail}")])?;
-            ids.extend(
-                under.filter(|&rank| {
-                    matcher.is_match(&path(by_path[rank as usize])[prefix.len()..])
-                }),
-            );
-        } else {
-            ids.extend(under);
-        }
-        Ok(Matches { ids, regex_cost })
-    }
 }
 
 pub(crate) struct TrackedBatch<'a> {
@@ -276,86 +335,47 @@ impl<'a> TrackedBatch<'a> {
         let Some(scope) = self.scope(project, globs)? else {
             return Ok(None);
         };
-        let Some(by_path) = scope
+        let Some(order) = scope
             .kept
             .order
             .get_or_init(|| sorted_positions(scope.files))
         else {
             return Ok(None);
         };
-        let mut positive = Vec::new();
-        let mut negative_matches = Vec::new();
-        if !visit_group(globs, project.is_none(), |exclude, body| {
-            let cached = scope.kept.patterns.get_or_try_init(body.to_owned(), || {
-                Pattern::parse(body, &self.indices.shapes)
-                    .map(|p| scope.matches(p, by_path))
-                    .transpose()
-            })?;
-            let Some(m) = cached.as_ref() else {
-                return Ok(None);
-            };
-            let cost = m.regex_cost;
-            if exclude {
-                if !m.ids.is_empty() {
-                    negative_matches.push(cached);
-                }
-            } else {
-                positive.extend_from_slice(&m.ids)
-            }
-            Ok(Some(cost))
-        })? {
-            return Ok(None);
-        }
-        positive.sort_unstable();
-        positive.dedup();
-        let negative = filter_sparse_exclusions(
-            &mut positive,
-            negative_matches
-                .iter()
-                .flat_map(|cached| cached.iter())
-                .map(|m| m.ids.as_slice()),
-        );
-        let mut excluded = negative.iter().copied().peekable();
-        Ok(Some((
-            scope.files,
-            positive
-                .into_iter()
-                .filter_map(|i| {
-                    while excluded.next_if(|n| *n < i).is_some() {}
-                    excluded
-                        .next_if_eq(&i)
-                        .is_none()
-                        .then(|| by_path[i as usize])
-                })
-                .collect(),
-        )))
+        let paths = ScopePaths {
+            files: scope.files,
+            order,
+        };
+        let rules = FileMapRules {
+            workspace: project.is_none(),
+            shapes: &self.indices.shapes,
+        };
+        let state = |root: &str| {
+            Some(match exact(&paths, root) {
+                Some(_) => RootState::File,
+                None => RootState::Listed,
+            })
+        };
+        let resolved = scope.kept.matches.resolve(
+            &paths,
+            &rules,
+            globs,
+            &[],
+            &|_| false,
+            &state,
+            &scope.kept.decided,
+        )?;
+        Ok(resolved.map(|resolved| {
+            (
+                scope.files,
+                resolved
+                    .ids
+                    .into_iter()
+                    .map(|id| order[id as usize])
+                    .collect(),
+            )
+        }))
     }
-}
-
-/// Probe large shared exclusions when few positive IDs need checking. Keep
-/// denser exclusions for a single linear scan through the remaining positives.
-fn filter_sparse_exclusions<'a>(
-    positive: &mut Vec<u32>,
-    negatives: impl Iterator<Item = &'a [u32]>,
-) -> Cow<'a, [u32]> {
-    let mut scan = Cow::Borrowed(&[][..]);
-    for ids in negatives {
-        let probe_cost = positive
-            .len()
-            .saturating_mul(ids.len().ilog2() as usize + 1);
-        if probe_cost < ids.len() {
-            positive.retain(|id| ids.binary_search(id).is_err());
-        } else if scan.is_empty() {
-            scan = Cow::Borrowed(ids);
-        } else {
-            scan.to_mut().extend_from_slice(ids);
-        }
-    }
-    if let Cow::Owned(ids) = &mut scan {
-        ids.sort_unstable();
-        ids.dedup();
-    }
-    scan
 }
 
 #[cfg(test)]
@@ -446,20 +466,6 @@ mod tests {
     }
 
     #[test]
-    fn probes_broad_exclusions_for_sparse_positives_and_borrows_for_dense_positives() {
-        let broad_exclusion: Vec<_> = (0..4096).collect();
-        let mut sparse = vec![0, 2048, 4096];
-        let scan = filter_sparse_exclusions(&mut sparse, [broad_exclusion.as_slice()].into_iter());
-        assert!(scan.is_empty());
-        assert_eq!(sparse, [4096]);
-
-        let mut dense: Vec<_> = (0..8192).collect();
-        let scan = filter_sparse_exclusions(&mut dense, [broad_exclusion.as_slice()].into_iter());
-        assert!(std::ptr::eq(scan.as_ref(), broad_exclusion.as_slice()));
-        assert_eq!(dense.len(), 8192);
-    }
-
-    #[test]
     fn matches_many_sparse_groups_with_shared_broad_exclusions() -> Result<()> {
         const GROUPS: u32 = 64;
         const EXCLUDED_FILES: u32 = 4096;
@@ -533,6 +539,10 @@ mod tests {
                 .is_none()
         );
         assert_eq!(indices.indexed_scopes(), (0, None));
+        // Once a smaller group has indexed the scope, the budget still holds.
+        let batch = TrackedBatch::new(&projects, &[], &indices);
+        assert!(batch.select(Some("p"), &["pkg/a.ts".to_owned()])?.is_some());
+        assert!(batch.select(Some("p"), &group)?.is_none());
         Ok(())
     }
 

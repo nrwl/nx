@@ -4,7 +4,8 @@
 //! `expand_globs` over the index's listings would.
 use super::FilesExpansion;
 use super::entries::Positive;
-use super::listing::{CallMatches, DiskListing, RootState};
+use super::glob_matches::{CallMatches, RootState, ordered};
+use super::listing::DiskListing;
 use dashmap::DashMap;
 use hashbrown::{HashMap, HashSet};
 use rayon::prelude::*;
@@ -132,9 +133,7 @@ impl MemberBatch {
             .resolve(globs, project_roots, tracked_file, &state, &self.call)
             .ok()??;
         Some(FilesExpansion {
-            files: self
-                .listing
-                .ordered(&resolved)
+            files: ordered(&*self.listing, &resolved)
                 .into_iter()
                 .map(|(path, _)| path.to_owned())
                 .collect(),

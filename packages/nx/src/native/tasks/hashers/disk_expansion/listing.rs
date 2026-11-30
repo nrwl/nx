@@ -3,16 +3,17 @@
 //! watch keeps them current. See `IgnoredIndex::listing` and
 //! `IgnoredIndex::member_listing`. Explicit roots hidden beneath a skipped
 //! subtree get their own visibility.
-use super::super::OnceCache;
-use super::{Negation, ProjectScope, parse_group};
+use super::glob_matches::{
+    CallMatches, EntryMatches, Excluded, GlobEntries, GlobMatches, GlobRules, Resolved, RootState,
+    SortedPaths, below, exact,
+};
+use super::{Negation, parse_group};
 use anyhow::Result;
 use hashbrown::HashSet;
 use parking_lot::Mutex;
 use rayon::prelude::*;
 use std::fs::Metadata;
-use std::ops::Range;
 use std::path::Path;
-use std::sync::Arc;
 
 use crate::native::utils::path::parent_dirs;
 use crate::native::walker::{DiskWalkIgnores, PathPredicate, walk_disk};
@@ -32,116 +33,54 @@ impl ListedFile {
     }
 }
 
-impl AsRef<str> for ListedFile {
-    fn as_ref(&self) -> &str {
-        &self.path
-    }
-}
-
-// A sibling such as "pkg-tests" sorts between "pkg" and "pkg/".
-fn below<T: AsRef<str>>(files: &[T], root: &str) -> Range<usize> {
-    if root.is_empty() {
-        return 0..files.len();
-    }
-    let prefix = format!("{root}/");
-    let start = files.partition_point(|f| f.as_ref() < prefix.as_str());
-    let end = start + files[start..].partition_point(|f| f.as_ref().starts_with(&prefix));
-    start..end
-}
-
-fn exact<T: AsRef<str>>(files: &[T], path: &str) -> Option<usize> {
-    files.binary_search_by(|f| f.as_ref().cmp(path)).ok()
-}
-
-/// The ids `glob`'s negations exclude, sorted.
-fn negative_ids<T: AsRef<str>>(files: &[T], glob: &str) -> Result<Vec<u32>> {
-    let mut ids = Vec::new();
-    for n in parse_group(&[glob])?.1 {
-        let root = n.root.as_str();
-        ids.extend(
-            exact(files, root)
-                .into_iter()
-                .chain(below(files, root))
-                .filter(|&i| n.excludes(files[i].as_ref()))
-                .map(|i| i as u32),
-        );
-    }
-    ids.sort_unstable();
-    ids.dedup();
-    Ok(ids)
-}
-
-/// Drops every negative id from `positives`, which are sorted and unique.
-pub(super) fn subtract(positives: &mut Vec<u32>, negatives: &[Arc<Vec<u32>>]) {
-    let probes = negatives.iter().map(|g| g.len()).sum::<usize>();
-    // Tiny positives can probe broad negative sets directly. Otherwise
-    // subtract sorted IDs in one pass, preserving canonical path order.
-    if probes > positives.len().saturating_mul(32) {
-        positives.retain(|id| negatives.iter().all(|g| g.binary_search(id).is_err()));
-    } else if probes != 0 {
-        let mut excluded: Vec<_> = negatives.iter().flat_map(|g| g.iter().copied()).collect();
-        excluded.sort_unstable();
-        excluded.dedup();
-        let mut excluded = excluded.into_iter().peekable();
-        positives.retain(|id| {
-            while excluded.next_if(|n| n < id).is_some() {}
-            excluded.next_if_eq(id).is_none()
-        });
-    }
-}
-
 enum Found {
     File(ListedFile),
     Directory(String),
 }
 
-/// What a group's entry finds at its root this call.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum RootState {
-    Missing,
-    File,
-    Listed,
-    /// No listing answers for it, so the group expands the ordinary way.
-    Unlisted,
-}
+/// The `includeIgnored` glob rules: the disk glob engine, where a walk from
+/// an entry's root must be able to see the file.
+struct DiskRules;
 
-/// One positive entry of a glob: the directory it reads from, and the listed
-/// files below it that the entry names and a walk from there can see.
-struct EntryMatches {
-    root: String,
-    pattern: bool,
-    ids: Vec<u32>,
-}
+impl GlobRules for DiskRules {
+    fn positive(&self, glob: &str, paths: &impl SortedPaths) -> Result<Option<GlobEntries>> {
+        let entries = parse_group(&[glob])?
+            .0
+            .into_iter()
+            .map(|entry| EntryMatches {
+                pattern: entry.below.is_pattern(),
+                ids: below(paths, &entry.root)
+                    .map(|i| i as u32)
+                    .filter(|&id| {
+                        paths.visible_from(id) <= entry.root.len() && entry.matches(paths.path(id))
+                    })
+                    .collect(),
+                root: entry.root,
+            })
+            .collect();
+        Ok(Some(GlobEntries { entries, cost: 0 }))
+    }
 
-/// What one call makes of an entry: nothing, the exact path (by id when
-/// listed), or the files below its root.
-#[derive(Clone, Copy)]
-enum Pick {
-    Skip,
-    Literal(Option<u32>),
-    Directory,
-}
+    fn negative(&self, glob: &str, paths: &impl SortedPaths) -> Result<Option<Excluded>> {
+        let mut ids = Vec::new();
+        for n in parse_group(&[glob])?.1 {
+            let root = n.root.as_str();
+            ids.extend(
+                exact(paths, root)
+                    .into_iter()
+                    .chain(below(paths, root))
+                    .map(|i| i as u32)
+                    .filter(|&id| n.excludes(paths.path(id))),
+            );
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        Ok(Some(Excluded { ids, cost: 0 }))
+    }
 
-struct CallGlob {
-    entries: Arc<Vec<EntryMatches>>,
-    picks: Vec<Pick>,
-}
-
-/// One call's view of a listing: each glob's entries decided against this
-/// call's roots, and the parsed exclusions an unlisted path is checked
-/// against.
-#[derive(Default)]
-pub(super) struct CallMatches {
-    globs: OnceCache<Option<CallGlob>>,
-    negations: OnceCache<Vec<Negation>>,
-}
-
-/// A group's files: listed ones by id, in path order, and exact paths the
-/// listing does not hold.
-#[derive(Default)]
-pub(super) struct Resolved {
-    pub(super) ids: Vec<u32>,
-    pub(super) unlisted: Vec<String>,
+    fn negations(&self, glob: &str) -> Result<Vec<Negation>> {
+        Ok(parse_group(&[glob])?.1)
+    }
 }
 
 /// Files on disk sorted by path, with each glob's matches kept beside them.
@@ -153,8 +92,21 @@ pub(crate) struct DiskListing {
     /// The directories the walk read: `None` for a kept listing.
     walked: Option<HashSet<String>>,
     pub(super) counts: ListingCounts,
-    positives: OnceCache<Vec<EntryMatches>>,
-    negatives: OnceCache<Vec<u32>>,
+    matches: GlobMatches,
+}
+
+impl SortedPaths for DiskListing {
+    fn len(&self) -> usize {
+        self.files.len()
+    }
+
+    fn path(&self, id: u32) -> &str {
+        &self.files[id as usize].path
+    }
+
+    fn visible_from(&self, id: u32) -> usize {
+        self.files[id as usize].visible_from
+    }
 }
 
 #[derive(Default)]
@@ -178,7 +130,7 @@ impl DiskListing {
             Self::walk_with_metadata(workspace_root, roots, |path| std::fs::metadata(path).ok())?;
         let mut extra: Vec<_> = tracked
             .into_iter()
-            .filter(|path| listing.exact(path).is_none())
+            .filter(|path| exact(&listing, path).is_none())
             .map(|path| ListedFile::new(path.to_owned(), usize::MAX))
             .collect();
         if !extra.is_empty() {
@@ -199,8 +151,7 @@ impl DiskListing {
                 .collect(),
             walked: None,
             counts: ListingCounts::default(),
-            positives: OnceCache::new(),
-            negatives: OnceCache::new(),
+            matches: GlobMatches::default(),
         }
     }
 
@@ -299,23 +250,14 @@ impl DiskListing {
             files,
             walked: Some(directory_roots),
             counts,
-            positives: OnceCache::new(),
-            negatives: OnceCache::new(),
+            matches: GlobMatches::default(),
         })
-    }
-
-    pub(super) fn len(&self) -> usize {
-        self.files.len()
-    }
-
-    pub(super) fn path(&self, id: u32) -> &str {
-        &self.files[id as usize].path
     }
 
     /// What a walk from `dir` saw, when this listing walked it.
     pub(super) fn walked_from<'a>(&'a self, dir: &'a str) -> Option<impl Iterator<Item = &'a str>> {
         self.walked.as_ref()?.contains(dir).then(|| {
-            self.files[self.below(dir)]
+            self.files[below(self, dir)]
                 .iter()
                 .filter(move |file| file.visible_from <= dir.len())
                 .map(|file| file.path.as_str())
@@ -325,9 +267,8 @@ impl DiskListing {
     /// What a walked listing found at `root`. A kept listing cannot say.
     pub(super) fn walked_state(&self, root: &str) -> Option<RootState> {
         let walked = self.walked.as_ref()?;
-        let found_file = self
-            .exact(root)
-            .is_some_and(|id| self.files[id].visible_from != usize::MAX);
+        let found_file =
+            exact(self, root).is_some_and(|id| self.files[id].visible_from != usize::MAX);
         Some(if found_file {
             RootState::File
         } else if walked.contains(root) {
@@ -337,66 +278,7 @@ impl DiskListing {
         })
     }
 
-    fn below(&self, root: &str) -> Range<usize> {
-        below(&self.files, root)
-    }
-
-    fn exact(&self, path: &str) -> Option<usize> {
-        exact(&self.files, path)
-    }
-
-    fn positives(&self, glob: &str) -> Result<Arc<Vec<EntryMatches>>> {
-        self.positives.get_or_try_init(glob.to_string(), || {
-            Ok(parse_group(&[glob])?
-                .0
-                .into_iter()
-                .map(|entry| EntryMatches {
-                    pattern: entry.below.is_pattern(),
-                    ids: self
-                        .below(&entry.root)
-                        .filter(|&i| {
-                            let file = &self.files[i];
-                            file.visible_from <= entry.root.len() && entry.matches(&file.path)
-                        })
-                        .map(|i| i as u32)
-                        .collect(),
-                    root: entry.root,
-                })
-                .collect())
-        })
-    }
-
-    /// Decides each entry of `glob` once per call: `tracked` and `state`
-    /// answer for the call. `None` when an entry's root has no listing.
-    fn decide(
-        &self,
-        glob: &str,
-        tracked: PathPredicate,
-        state: &dyn Fn(&str) -> Option<RootState>,
-    ) -> Result<Option<CallGlob>> {
-        let entries = self.positives(glob)?;
-        let mut picks = Vec::with_capacity(entries.len());
-        for entry in entries.iter() {
-            let pick = if !entry.pattern && tracked(&entry.root) {
-                Pick::Literal(self.exact(&entry.root).map(|id| id as u32))
-            } else {
-                match state(&entry.root) {
-                    Some(RootState::File) if !entry.pattern => {
-                        Pick::Literal(self.exact(&entry.root).map(|id| id as u32))
-                    }
-                    Some(RootState::File | RootState::Missing) => Pick::Skip,
-                    Some(RootState::Listed) => Pick::Directory,
-                    Some(RootState::Unlisted) | None => return Ok(None),
-                }
-            };
-            picks.push(pick);
-        }
-        Ok(Some(CallGlob { entries, picks }))
-    }
-
-    /// The files a group matches. `tracked` and `state` say what each
-    /// entry's root is this call, and `call` keeps those answers. `None`
-    /// when a root has no listing to answer for it.
+    /// The files a group matches, see `GlobMatches::resolve`.
     pub(super) fn resolve(
         &self,
         globs: &[impl AsRef<str>],
@@ -405,88 +287,8 @@ impl DiskListing {
         state: &dyn Fn(&str) -> Option<RootState>,
         call: &CallMatches,
     ) -> Result<Option<Resolved>> {
-        let mut positives = Vec::new();
-        let mut negatives = Vec::new();
-        let mut negation_globs = Vec::new();
-        for glob in globs.iter().map(AsRef::as_ref) {
-            if glob.starts_with('!') {
-                let excluded = self
-                    .negatives
-                    .get_or_try_init(glob.to_string(), || negative_ids(&self.files, glob))?;
-                if !excluded.is_empty() {
-                    negatives.push(excluded);
-                }
-                negation_globs.push(glob);
-            } else {
-                let decided = call
-                    .globs
-                    .get_or_try_init(glob.to_string(), || self.decide(glob, tracked, state))?;
-                if decided.is_none() {
-                    return Ok(None);
-                }
-                positives.push(decided);
-            }
-        }
-        let scope = std::cell::OnceCell::new();
-        let mut resolved = Resolved::default();
-        for decided in positives
-            .iter()
-            .filter_map(|decided| Option::as_ref(decided))
-        {
-            for (entry, pick) in decided.entries.iter().zip(&decided.picks) {
-                match *pick {
-                    Pick::Skip => {}
-                    Pick::Literal(Some(id)) => resolved.ids.push(id),
-                    Pick::Literal(None) => resolved.unlisted.push(entry.root.clone()),
-                    Pick::Directory => {
-                        let scope = scope.get_or_init(|| ProjectScope::new(project_roots));
-                        if scope.nested_roots(&entry.root).next().is_some() {
-                            resolved.ids.extend(entry.ids.iter().copied().filter(|&id| {
-                                !scope.crosses_nested_root(&entry.root, self.path(id))
-                            }));
-                        } else {
-                            resolved.ids.extend_from_slice(&entry.ids);
-                        }
-                    }
-                }
-            }
-        }
-        resolved.ids.sort_unstable();
-        resolved.ids.dedup();
-        subtract(&mut resolved.ids, &negatives);
-        if !resolved.unlisted.is_empty() {
-            let negations = negation_globs
-                .into_iter()
-                .map(|glob| {
-                    call.negations
-                        .get_or_try_init(glob.to_owned(), || Ok(parse_group(&[glob])?.1))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            resolved.unlisted.retain(|path| {
-                !negations
-                    .iter()
-                    .flat_map(|n| n.iter())
-                    .any(|n| n.excludes(path))
-            });
-            resolved.unlisted.sort_unstable();
-            resolved.unlisted.dedup();
-        }
-        Ok(Some(resolved))
-    }
-
-    /// Every resolved path in order, with its id when listed.
-    pub(super) fn ordered<'a>(&'a self, resolved: &'a Resolved) -> Vec<(&'a str, Option<u32>)> {
-        let mut ordered: Vec<_> = resolved
-            .ids
-            .iter()
-            .map(|&id| (self.path(id), Some(id)))
-            .collect();
-        if !resolved.unlisted.is_empty() {
-            ordered.extend(resolved.unlisted.iter().map(|path| (path.as_str(), None)));
-            ordered.sort_unstable_by(|a, b| a.0.cmp(b.0));
-            ordered.dedup_by(|a, b| a.0 == b.0);
-        }
-        ordered
+        self.matches
+            .resolve(self, &DiskRules, globs, project_roots, tracked, state, call)
     }
 
     /// A walked listing's files for a group, see `resolve`.
@@ -508,8 +310,7 @@ impl DiskListing {
             )?
             .context("a walked listing answers for every root")?;
         Ok(super::FilesExpansion {
-            files: self
-                .ordered(&resolved)
+            files: super::glob_matches::ordered(self, &resolved)
                 .into_iter()
                 .map(|(path, _)| path.to_owned())
                 .collect(),
@@ -518,7 +319,7 @@ impl DiskListing {
 
     #[cfg(test)]
     pub(super) fn cached_globs(&self) -> usize {
-        self.positives.len() + self.negatives.len()
+        self.matches.len()
     }
 }
 
@@ -648,7 +449,7 @@ mod tests {
         for extra_root in ["other/project-a", "other/project-b"] {
             scope.push(extra_root.to_owned());
             assert_eq!(listing.paths(&globs, &scope, &|_| false)?.files, expected);
-            assert_eq!(listing.positives.len(), globs.len());
+            assert_eq!(listing.cached_globs(), globs.len());
             scope.pop();
         }
         Ok(())
@@ -675,7 +476,7 @@ mod tests {
                 scope.is_empty()
             );
         }
-        assert_eq!(listing.positives.len(), 1);
+        assert_eq!(listing.cached_globs(), 1);
         Ok(())
     }
 
