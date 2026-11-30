@@ -18,13 +18,13 @@ use crate::native::{
 };
 use crate::native::{
     tasks::hashers::{
-        FilesExpansion, FilesExpansionCache, JsonHashResult, ProjectFileIndicesCache,
-        ProjectFileSetCache, SettledFiles, Source, TrackedBatch, WorkspaceFileIndex,
-        WorkspaceFileIndicesCache, WorkspaceFileSetCache, collect_project_file_paths_cached,
-        collect_project_files, collect_workspace_file_paths_cached, expand_cached, expand_globs,
-        expand_task_outputs, file_hashes, fold_file_hashes, hash_all_externals, hash_external,
-        hash_files, hash_json_files, hash_project_config, hash_project_files_cached,
-        hash_task_output, hash_tsconfig_selectively, hash_workspace_files_cached, output_prefixes,
+        DiskBatch, FilesExpansion, FilesExpansionCache, JsonHashResult, ProjectFileIndicesCache,
+        ProjectFileSetCache, Source, TrackedBatch, WorkspaceFileIndex, WorkspaceFileIndicesCache,
+        WorkspaceFileSetCache, collect_project_file_paths_cached, collect_project_files,
+        collect_workspace_file_paths_cached, expand_cached, expand_globs, expand_task_outputs,
+        file_hashes, fold_file_hashes, hash_all_externals, hash_external, hash_files,
+        hash_json_files, hash_project_config, hash_project_files_cached, hash_task_output,
+        hash_tsconfig_selectively, hash_workspace_files_cached, output_prefixes,
     },
     types::FileData,
     walker::{PathPredicate, is_normalized_disk_root},
@@ -821,9 +821,12 @@ impl TaskHasher {
             disk: if run_stage.nothing_ran() && self.ignored_index.index().has_watch() {
                 None
             } else {
-                SettledFiles::for_plans(Path::new(&self.workspace_root), hash_plans, &|p| {
-                    run_stage.nothing_ran() && self.workspace_tracks_file(p)
-                })?
+                DiskBatch::for_plans(
+                    Path::new(&self.workspace_root),
+                    hash_plans,
+                    &|p| run_stage.nothing_ran() && self.workspace_tracks_file(p),
+                    self.ignored_index.index(),
+                )?
             },
             in_place: Default::default(),
         };
@@ -1132,8 +1135,8 @@ impl TaskHasher {
                 project_roots,
                 ..
             } => {
-                if let Some(inventory) = batch.disk_for_group(id) {
-                    let (hash, files) = inventory.hash(
+                if let Some(disk) = batch.disk_for_group(id) {
+                    let (hash, files) = disk.hash(
                         globs,
                         project_roots,
                         &|p| run_stage.nothing_ran() && self.workspace_tracks_file(p),
@@ -1398,14 +1401,14 @@ struct RecordedCaches {
 }
 
 struct FileSetBatch<'snapshot> {
-    disk: Option<SettledFiles>,
+    disk: Option<DiskBatch>,
     tracked: Option<TrackedBatch<'snapshot>>,
     /// Per-call answers to `IgnoredIndex::files_under_in`'s resolve check.
     in_place: dashmap::DashMap<String, bool>,
 }
 
 impl<'a> FileSetBatch<'a> {
-    fn disk_for_group(&self, id: u32) -> Option<&SettledFiles> {
+    fn disk_for_group(&self, id: u32) -> Option<&DiskBatch> {
         self.disk.as_ref()?.for_group(id)
     }
 

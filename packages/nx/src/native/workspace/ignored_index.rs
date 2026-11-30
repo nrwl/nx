@@ -16,6 +16,7 @@ use parking_lot::RwLock;
 use tracing::{debug, trace};
 
 use crate::native::hasher::hash_file_path;
+use crate::native::tasks::hashers::DiskListing;
 use crate::native::walker::{
     DiskWalkIgnores, PathPredicate, disk_relative_path, read_directory, seed_walk,
 };
@@ -648,6 +649,17 @@ impl IgnoredIndex {
             );
         }
         Some(hash)
+    }
+
+    /// The files under `roots`, found in one walk for one hash call. Each
+    /// path in `tracked` is kept even if the walk does not find it.
+    pub(crate) fn listing(
+        &self,
+        workspace_root: &Path,
+        roots: hashbrown::HashSet<&str>,
+        tracked: hashbrown::HashSet<&str>,
+    ) -> anyhow::Result<Arc<DiskListing>> {
+        Ok(Arc::new(DiskListing::walk(workspace_root, roots, tracked)?))
     }
 
     #[cfg(test)]
