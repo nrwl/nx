@@ -65,19 +65,39 @@ unsafe fn dir_of_fd(fd: c_int, buf: &mut [u8]) -> usize {
 const LISTED: &[u8] = b"!list ";
 const WRITTEN: &[u8] = b"!write ";
 
-/// One write(2) per event: O_APPEND keeps concurrent writers from interleaving.
+const UNRECORDABLE: &[u8] = b"!untraced a path the log cannot hold\n";
+
+/// One write(2) per event: O_APPEND keeps concurrent writers from interleaving. A path that
+/// cannot be written exactly on one line is reported untraced, so it is never fingerprinted
+/// under the wrong name.
 unsafe fn record(prefix: &[u8], dirfd: c_int, path: *const c_char) {
     let fd = log_fd();
     if fd < 0 || path.is_null() {
         return;
     }
     let saved_errno = *errno_location();
-    let mut buf = [0u8; BUF + LISTED.len()];
+    // The longest prefix, a 4096-byte base, `/`, a 4096-byte path and `\n`.
+    let mut buf = [0u8; BUF + WRITTEN.len()];
+    let line = assemble(&mut buf, prefix, dirfd, path).unwrap_or(UNRECORDABLE);
+    libc::write(fd, line.as_ptr() as *const c_void, line.len());
+    *errno_location() = saved_errno;
+}
+
+unsafe fn assemble<'a>(
+    buf: &'a mut [u8],
+    prefix: &[u8],
+    dirfd: c_int,
+    path: *const c_char,
+) -> Option<&'a [u8]> {
+    let plen = libc::strlen(path);
+    if plen > 4096 {
+        return None;
+    }
     buf[..prefix.len()].copy_from_slice(prefix);
     let mut len = prefix.len();
     if *path.cast::<u8>() != b'/' {
         let base = &mut buf[len..];
-        len += if dirfd == libc::AT_FDCWD {
+        let blen = if dirfd == libc::AT_FDCWD {
             if libc::getcwd(base.as_mut_ptr().cast(), 4096).is_null() {
                 0
             } else {
@@ -86,15 +106,23 @@ unsafe fn record(prefix: &[u8], dirfd: c_int, path: *const c_char) {
         } else {
             dir_of_fd(dirfd, base)
         };
+        if blen == 0 {
+            return None;
+        }
+        len += blen;
         buf[len] = b'/';
         len += 1;
     }
-    let plen = libc::strlen(path).min(4096);
     std::ptr::copy_nonoverlapping(path.cast::<u8>(), buf.as_mut_ptr().add(len), plen);
     len += plen;
+    if buf[prefix.len()..len]
+        .iter()
+        .any(|&b| b == b'\n' || b == b'\r')
+    {
+        return None;
+    }
     buf[len] = b'\n';
-    libc::write(fd, buf.as_ptr() as *const c_void, len + 1);
-    *errno_location() = saved_errno;
+    Some(&buf[..len + 1])
 }
 
 unsafe fn errno_location() -> *mut c_int {
