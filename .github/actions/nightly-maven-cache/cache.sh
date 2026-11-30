@@ -122,13 +122,25 @@ seed_repository() {
     test -s "$artifact"
     grep -Fx "${artifact##*/}>central=" "${artifact%/*}/_remote.repositories"
   fi
+  prepare_repository_archive
+  printf 'Verified Maven repository cache (%s).\n' "$origin"
+}
+
+seed_install_dependencies() {
+  test "${MAVEN_REPO_LOCAL:-}" = "$repository"
+  # Load the install plugin without adding checkout artifacts to the shared cache.
+  ./mvnw --batch-mode --no-transfer-progress --non-recursive \
+    --file packages/maven/parent-pom/pom.xml install:install@default-install -Dmaven.install.skip=true
+  prepare_repository_archive
+}
+
+prepare_repository_archive() {
   if grep -rl --include='_remote.repositories' '>=$' "$repository"; then
     return 1
   else
     test "$?" = 1
   fi
   find "$repository" -type f \( -name '*.lastUpdated' -o -name resolver-status.properties \) -delete
-  printf 'Verified Maven repository cache (%s).\n' "$origin"
 }
 
 case "$1" in
@@ -137,5 +149,6 @@ case "$1" in
   seed-wrapper) seed_wrapper ;;
   install-wrapper) install_wrapper ;;
   seed-repository) seed_repository ;;
+  seed-install-dependencies) seed_install_dependencies ;;
   *) exit 2 ;;
 esac
