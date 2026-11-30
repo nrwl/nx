@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -31,7 +32,16 @@ import {
   LoadResultCache,
   readCallTrace,
   readLoadTrace,
+  startStamp,
 } from './evaluation-cache';
+
+const noEnv = { names: [], all: false };
+const reads = (files: string[]) => ({
+  reads: files,
+  listings: [],
+  writes: [],
+  env: noEnv,
+});
 
 describe('readCallTrace', () => {
   let dir: string;
@@ -193,7 +203,7 @@ describe('LoadResultCache', () => {
   let dir: string;
   let pluginFile: string;
   const result = { name: 'plugin', createNodesPattern: '**/a.json' };
-  const later = () => Date.now() + 60_000;
+  const later = () => BigInt(Date.now() + 60_000) * 1_000_000n;
   let cache: LoadResultCache<typeof result>;
 
   beforeEach(() => {
@@ -205,14 +215,11 @@ describe('LoadResultCache', () => {
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
     delete process.env.NX_LOAD_TEST;
+    delete process.env.LOAD_CACHE_TEST;
   });
 
   it('should reuse the result until a file read while loading changes', () => {
-    cache.store(
-      result,
-      { reads: [pluginFile], listings: [], writes: [] },
-      later()
-    );
+    cache.store(result, reads([pluginFile]), later());
     expect(cache.lookup()).toEqual(result);
 
     writeFileSync(pluginFile, 'module.exports = { changed: true }');
@@ -220,28 +227,36 @@ describe('LoadResultCache', () => {
   });
 
   it('should miss when the NX_ environment changes', () => {
-    cache.store(
-      result,
-      { reads: [pluginFile], listings: [], writes: [] },
-      later()
-    );
+    cache.store(result, reads([pluginFile]), later());
     process.env.NX_LOAD_TEST = '1';
     expect(cache.lookup()).toBeNull();
   });
 
   it('should not store when a file changed while loading', () => {
-    cache.store(result, { reads: [pluginFile], listings: [], writes: [] }, 0);
+    cache.store(result, reads([pluginFile]), 0n);
+    expect(cache.lookup()).toBeNull();
+  });
+
+  it('should miss when a variable read while loading changes', () => {
+    process.env.LOAD_CACHE_TEST = 'a';
+    cache.store(
+      result,
+      {
+        ...reads([pluginFile]),
+        env: { names: ['LOAD_CACHE_TEST'], all: false },
+      },
+      later()
+    );
+    expect(cache.lookup()).toEqual(result);
+
+    process.env.LOAD_CACHE_TEST = 'b';
     expect(cache.lookup()).toBeNull();
   });
 
   it('should leave plugin cache files out', () => {
     const pluginCache = join(dataDir, 'load-plugin.hash');
     writeFileSync(pluginCache, '{}');
-    cache.store(
-      result,
-      { reads: [pluginFile, pluginCache], listings: [], writes: [] },
-      later()
-    );
+    cache.store(result, reads([pluginFile, pluginCache]), later());
     writeFileSync(pluginCache, '{"rewritten":true}');
     expect(cache.lookup()).toEqual(result);
   });
@@ -253,7 +268,7 @@ describe('EvaluationCache', () => {
   const results = [['plugin', 'a/config.js', { projects: {} }]] as const;
   const configFiles = ['a/config.js', 'b/config.js'];
   // Stored inputs must predate the call, so calls "start" in the future.
-  const later = () => Date.now() + 60_000;
+  const later = () => BigInt(Date.now() + 60_000) * 1_000_000n;
   const t = (
     reads: string[],
     listings: string[] = [],
@@ -262,6 +277,7 @@ describe('EvaluationCache', () => {
     reads,
     listings,
     writes,
+    env: noEnv,
   });
   let cache: EvaluationCache;
   let a: string;
@@ -275,8 +291,85 @@ describe('EvaluationCache', () => {
     writeFileSync(b, 'b');
     cache = new EvaluationCache(`plugin-${Math.random()}`, 0, 'plugin');
   });
-  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+    delete process.env.EVAL_CACHE_READ;
+    delete process.env.EVAL_CACHE_UNREAD;
+    delete process.env.TERM_SESSION_ID;
+  });
   afterAll(() => rmSync(dataDir, { recursive: true, force: true }));
+
+  const withEnv = (names: string[], all = false) => ({
+    ...t([a]),
+    env: { names, all },
+  });
+
+  it('should miss when a variable the plugin read changes', async () => {
+    process.env.EVAL_CACHE_READ = 'a';
+    await cache.store(
+      configFiles,
+      context,
+      [...results],
+      withEnv(['EVAL_CACHE_READ']),
+      later(),
+      true
+    );
+    process.env.EVAL_CACHE_UNREAD = 'changed';
+    expect(await cache.lookup(configFiles, context)).toEqual(results);
+
+    process.env.EVAL_CACHE_READ = 'b';
+    expect(await cache.lookup(configFiles, context)).toBeNull();
+  });
+
+  it('should carry variables read forward from the previous entry', async () => {
+    await cache.store(
+      configFiles,
+      context,
+      [...results],
+      withEnv(['EVAL_CACHE_READ']),
+      later(),
+      true
+    );
+    await cache.store(
+      configFiles,
+      context,
+      [...results],
+      withEnv([]),
+      later(),
+      false
+    );
+    process.env.EVAL_CACHE_READ = 'set';
+    expect(await cache.lookup(configFiles, context)).toBeNull();
+  });
+
+  it('should miss on any variable change when the plugin enumerated them', async () => {
+    await cache.store(
+      configFiles,
+      context,
+      [...results],
+      withEnv([], true),
+      later(),
+      true
+    );
+    expect(await cache.lookup(configFiles, context)).toEqual(results);
+
+    process.env.EVAL_CACHE_UNREAD = 'changed';
+    expect(await cache.lookup(configFiles, context)).toBeNull();
+  });
+
+  it('should ignore variables that never reach the daemon', async () => {
+    process.env.TERM_SESSION_ID = 'one';
+    await cache.store(
+      configFiles,
+      context,
+      [...results],
+      withEnv(['TERM_SESSION_ID']),
+      later(),
+      true
+    );
+    process.env.TERM_SESSION_ID = 'two';
+    expect(await cache.lookup(configFiles, context)).toEqual(results);
+  });
 
   it('should reuse results until an input changes', async () => {
     await cache.store(
@@ -379,7 +472,7 @@ describe('EvaluationCache', () => {
   });
 
   it('should not store when an input was written during the call', async () => {
-    await cache.store(configFiles, context, [...results], t([a]), 0, true);
+    await cache.store(configFiles, context, [...results], t([a]), 0n, true);
     expect(cache.hasEntry()).toBe(false);
   });
 
@@ -419,7 +512,7 @@ describe('EvaluationCache', () => {
   });
 
   it('should not store when an input was removed during the call', async () => {
-    const started = Date.now() - 10;
+    const started = startStamp()!;
     rmSync(b);
     await cache.store(
       configFiles,
@@ -434,7 +527,7 @@ describe('EvaluationCache', () => {
 
   it('should record a temporary file the call wrote and removed as absent', async () => {
     await new Promise((r) => setTimeout(r, 20));
-    const started = Date.now();
+    const started = startStamp()!;
     const temp = join(dir, 'config.timestamp-1.mjs');
     writeFileSync(temp, 'export default {}');
     rmSync(temp);
@@ -517,7 +610,7 @@ describe('EvaluationCache', () => {
         context,
         [...results],
         t([], [listed]),
-        Date.now() - 60_000,
+        0n,
         true
       );
       expect(cache.hasEntry()).toBe(false);
@@ -525,7 +618,7 @@ describe('EvaluationCache', () => {
 
     it('should not store when a listed directory gains an entry as it is fingerprinted', async () => {
       await new Promise((r) => setTimeout(r, 20));
-      const started = Date.now() - 10;
+      const started = startStamp()!;
       const real = vi.mocked(readdirSync).getMockImplementation()!;
       vi.mocked(readdirSync).mockImplementationOnce(((path, options) => {
         writeFileSync(join(listed, 'two.txt'), '2');
@@ -544,7 +637,7 @@ describe('EvaluationCache', () => {
     });
 
     it('should not store when a listed directory was removed during the call', async () => {
-      const started = Date.now() - 10;
+      const started = startStamp()!;
       rmSync(listed, { recursive: true });
       await cache.store(
         configFiles,
@@ -587,5 +680,25 @@ describe('EvaluationCache', () => {
       writeFileSync(join(pluginCaches, 'new.hash'), '{}');
       expect(await cache.lookup(configFiles, context)).toEqual(results);
     });
+  });
+});
+
+describe('startStamp', () => {
+  // File times come from a coarser clock than performance.now(), which used
+  // to date some of these writes before the call that made them.
+  it('should never date a later write before the stamp', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'start-stamp-'));
+    try {
+      const file = join(dir, 'input.txt');
+      for (let i = 0; i < 500; i++) {
+        const stamp = startStamp();
+        writeFileSync(file, String(i));
+        expect(statSync(file, { bigint: true }).mtimeNs).toBeGreaterThanOrEqual(
+          stamp
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -40,8 +40,8 @@ export interface TracedWorkerCommand extends WorkerCommand {
 const nativeDir = join(__dirname, '../../../native');
 const LINUX_LAUNCHER = 'fstrace-linux';
 
-/** Directory the worker logs live in, also used to tell nx's files from a plugin's. */
-export const READ_LOG_DIR = join(workspaceDataDirectory, 'plugin-reads');
+/** Directory the worker logs live in. */
+const READ_LOG_DIR = join(workspaceDataDirectory, 'plugin-reads');
 
 function windowsArch(): string | null {
   return (
