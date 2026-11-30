@@ -1,4 +1,6 @@
 import { ProjectGraph, readNxJson, Tree, updateNxJson } from '@nx/devkit';
+import { FsTree } from '@nx/devkit/internal';
+import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 
 import { initGenerator } from './init';
@@ -76,5 +78,58 @@ describe('@nx/playwright:init', () => {
         "@nx/playwright/plugin",
       ]
     `);
+  });
+
+  // The plugin has to infer the targets from files on disk to find a conflict.
+  describe('in a workspace on disk', () => {
+    let tempFs: TempFs;
+    let cwd: string;
+
+    beforeEach(() => {
+      tempFs = new TempFs('playwright-init');
+      cwd = process.cwd();
+      process.chdir(tempFs.tempDir);
+      tempFs.createFilesSync({
+        'nx.json': JSON.stringify({ plugins: [] }),
+        'package.json': JSON.stringify({ name: 'ws', devDependencies: {} }),
+        'apps/app-e2e/project.json': JSON.stringify({ name: 'app-e2e' }),
+        'apps/app-e2e/playwright.config.js': `module.exports = { testDir: 'e2e' };`,
+        'apps/app-e2e/e2e/app.spec.ts': '',
+      });
+    });
+
+    afterEach(() => {
+      process.chdir(cwd);
+      tempFs.cleanup();
+    });
+
+    it('names the install target differently when a playwright-install target exists', async () => {
+      tree = new FsTree(tempFs.tempDir, false);
+      projectGraph = {
+        nodes: {
+          'app-e2e': {
+            name: 'app-e2e',
+            type: 'e2e',
+            data: {
+              root: 'apps/app-e2e',
+              targets: { 'playwright-install': { command: 'echo install' } },
+            },
+          },
+        },
+        dependencies: {},
+      };
+
+      await initGenerator(tree, { skipFormat: true, skipPackageJson: true });
+
+      expect(readNxJson(tree).plugins).toEqual([
+        {
+          plugin: '@nx/playwright/plugin',
+          options: {
+            targetName: 'e2e',
+            installBrowsers: { targetName: 'playwright:install' },
+          },
+        },
+      ]);
+    });
   });
 });
