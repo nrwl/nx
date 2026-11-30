@@ -62,7 +62,7 @@ nx g @nx/angular:cypress-component-configuration --project=my-cool-angular-proje
 Manually specifying the build target
 
 ```shell
-nx g @nx/angular:cypress-component-configuration --project=my-cool-angular-project --build-target:some-angular-app:build --generate-tests
+nx g @nx/angular:cypress-component-configuration --project=my-cool-angular-project --build-target=some-angular-app:build --generate-tests
 ```
 
 :::note[Build Target with Configuration]
