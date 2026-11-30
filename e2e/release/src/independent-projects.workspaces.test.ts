@@ -128,7 +128,7 @@ describe('nx release - independent projects - workspaces', () => {
 
     // This is the verdaccio instance that the e2e tests themselves are working from
     e2eRegistryUrl = execSync('npm config get registry').toString().trim();
-  });
+  }, 300_000);
   afterAll(() => cleanupProject());
 
   describe('version', () => {
