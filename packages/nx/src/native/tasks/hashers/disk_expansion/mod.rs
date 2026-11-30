@@ -10,7 +10,8 @@
 //! - `file_map` is the source a regular fileset expands from.
 //! - `listing` is the files under many roots in one walk, or the ignored
 //!   index's listed files, with the glob matches found in them.
-//!   `disk_batch` and `member_batch` resolve a call's groups from one.
+//!   `disk_batch` (walked) and `member_batch` (kept) resolve a call's groups
+//!   from one.
 
 mod disk_batch;
 mod entries;
@@ -30,7 +31,7 @@ pub(crate) use expansion::{
 };
 pub(crate) use expansion::{parse_group, validate_files_glob, validate_files_globs};
 pub(crate) use file_map::{PathIndex, fold_files, match_file_map};
-pub(crate) use listing::{DiskListing, MemberListing};
+pub(crate) use listing::DiskListing;
 pub(crate) use member_batch::MemberBatch;
 pub(crate) use scope::{ProjectScope, ScopedMatcher, scope_roots};
 

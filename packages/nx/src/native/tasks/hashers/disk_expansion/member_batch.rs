@@ -2,10 +2,9 @@
 //! watch runs. Each directory the call's groups read from is classed once,
 //! so a group resolves from the listing's kept glob matches the way
 //! `expand_globs` over the index's listings would.
-use super::super::OnceCache;
+use super::FilesExpansion;
 use super::entries::Positive;
-use super::listing::{MemberListing, subtract};
-use super::{FilesExpansion, Negation, ProjectScope, parse_group};
+use super::listing::{CallMatches, DiskListing, RootState};
 use dashmap::DashMap;
 use hashbrown::{HashMap, HashSet};
 use rayon::prelude::*;
@@ -18,19 +17,10 @@ use crate::native::utils::path::parent_dirs;
 use crate::native::walker::{PathPredicate, is_normalized_disk_root};
 use crate::native::workspace::ignored_index::IgnoredIndex;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum RootState {
-    Missing,
-    File,
-    Listed,
-    /// No listing answers for it, so its groups expand the ordinary way.
-    Unlisted,
-}
-
 pub(crate) struct MemberBatch {
-    listing: Arc<MemberListing>,
+    listing: Arc<DiskListing>,
     roots: HashMap<String, RootState>,
-    negations: OnceCache<Vec<Negation>>,
+    call: CallMatches,
 }
 
 impl MemberBatch {
@@ -123,7 +113,7 @@ impl MemberBatch {
         Self {
             listing: index.member_listing(),
             roots,
-            negations: OnceCache::new(),
+            call: CallMatches::default(),
         }
     }
 
@@ -136,77 +126,19 @@ impl MemberBatch {
         project_roots: &[String],
         tracked_file: PathPredicate,
     ) -> Option<FilesExpansion> {
-        let mut positives = Vec::new();
-        let mut negatives = Vec::new();
-        let mut negation_globs = Vec::new();
-        for glob in globs.iter().map(AsRef::as_ref) {
-            if glob.starts_with('!') {
-                let excluded = self.listing.negatives(glob).ok()?;
-                if !excluded.is_empty() {
-                    negatives.push(excluded);
-                }
-                negation_globs.push(glob);
-            } else {
-                positives.push(self.listing.positives(glob).ok()?);
-            }
-        }
-        let scope = std::cell::OnceCell::new();
-        let mut ids = Vec::new();
-        let mut literals = Vec::new();
-        for entry in positives.iter().flat_map(|entries| entries.iter()) {
-            if !entry.pattern && tracked_file(&entry.root) {
-                literals.push(entry.root.as_str());
-                continue;
-            }
-            match self.roots.get(&entry.root)? {
-                RootState::Missing => {}
-                RootState::File if !entry.pattern => literals.push(entry.root.as_str()),
-                RootState::File => {}
-                RootState::Listed => {
-                    let scope = scope.get_or_init(|| ProjectScope::new(project_roots));
-                    if scope.nested_roots(&entry.root).next().is_some() {
-                        ids.extend(entry.ids.iter().copied().filter(|&id| {
-                            !scope.crosses_nested_root(&entry.root, self.listing.path(id))
-                        }));
-                    } else {
-                        ids.extend_from_slice(&entry.ids);
-                    }
-                }
-                RootState::Unlisted => return None,
-            }
-        }
-        ids.sort_unstable();
-        ids.dedup();
-        subtract(&mut ids, &negatives);
-        let mut files: Vec<String> = ids
-            .into_iter()
-            .map(|id| self.listing.path(id).to_owned())
-            .collect();
-        if !literals.is_empty() {
-            let negations = negation_globs
+        let state = |root: &str| self.roots.get(root).copied();
+        let resolved = self
+            .listing
+            .resolve(globs, project_roots, tracked_file, &state, &self.call)
+            .ok()??;
+        Some(FilesExpansion {
+            files: self
+                .listing
+                .ordered(&resolved)
                 .into_iter()
-                .map(|glob| {
-                    self.negations
-                        .get_or_try_init(glob.to_owned(), || Ok(parse_group(&[glob])?.1))
-                })
-                .collect::<anyhow::Result<Vec<_>>>()
-                .ok()?;
-            let excluded = |path: &str| {
-                negations
-                    .iter()
-                    .flat_map(|n| n.iter())
-                    .any(|n| n.excludes(path))
-            };
-            files.extend(
-                literals
-                    .into_iter()
-                    .filter(|path| !excluded(path))
-                    .map(str::to_owned),
-            );
-            files.sort_unstable();
-            files.dedup();
-        }
-        Some(FilesExpansion { files })
+                .map(|(path, _)| path.to_owned())
+                .collect(),
+        })
     }
 }
 

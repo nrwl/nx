@@ -16,7 +16,7 @@ use parking_lot::RwLock;
 use tracing::{debug, trace};
 
 use crate::native::hasher::hash_file_path;
-use crate::native::tasks::hashers::{DiskListing, MemberListing};
+use crate::native::tasks::hashers::DiskListing;
 use crate::native::walker::{
     DiskWalkIgnores, PathPredicate, disk_relative_path, read_directory, seed_walk,
 };
@@ -54,7 +54,7 @@ pub struct IgnoredIndex {
     membership: AtomicU64,
     /// `members` as one list with its glob matches, and the `membership` it
     /// was taken at.
-    member_listing: parking_lot::Mutex<Option<(u64, Arc<MemberListing>)>>,
+    member_listing: parking_lot::Mutex<Option<(u64, Arc<DiskListing>)>>,
     /// Content by path, under a tracked directory, or anywhere when nothing
     /// watches.
     contents: DashMap<String, Content>,
@@ -394,7 +394,7 @@ impl IgnoredIndex {
 
     /// Every listed file as one sorted list with the glob matches found in
     /// it. The same list is handed out until a file joins or leaves.
-    pub(crate) fn member_listing(&self) -> Arc<MemberListing> {
+    pub(crate) fn member_listing(&self) -> Arc<DiskListing> {
         let members = self.members.read();
         let membership = self.membership.load(Ordering::Acquire);
         let mut kept = self.member_listing.lock();
@@ -403,7 +403,7 @@ impl IgnoredIndex {
         {
             return Arc::clone(listing);
         }
-        let listing = Arc::new(MemberListing::new(members.iter().cloned().collect()));
+        let listing = Arc::new(DiskListing::kept(members.iter().cloned().collect()));
         *kept = Some((membership, Arc::clone(&listing)));
         listing
     }

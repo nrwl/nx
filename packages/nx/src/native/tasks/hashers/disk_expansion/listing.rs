@@ -1,9 +1,10 @@
-//! Files on disk under a set of roots, sorted by workspace-relative path, with
-//! the glob matches found in them. The ignored index hands these out, see
-//! `IgnoredIndex::listing`. Explicit roots hidden beneath a skipped subtree
-//! get their own visibility.
+//! Files on disk sorted by workspace-relative path, with the glob matches
+//! found in them: walked for one call, or kept by the ignored index while its
+//! watch keeps them current. See `IgnoredIndex::listing` and
+//! `IgnoredIndex::member_listing`. Explicit roots hidden beneath a skipped
+//! subtree get their own visibility.
 use super::super::OnceCache;
-use super::{FilesExpansion, ProjectScope, parse_group};
+use super::{Negation, ProjectScope, parse_group};
 use anyhow::Result;
 use hashbrown::HashSet;
 use parking_lot::Mutex;
@@ -94,18 +95,65 @@ enum Found {
     Directory(String),
 }
 
-struct PositiveMatches {
-    // Exact files bypass project scope. Directory matches retain the walk
-    // root so each group can apply its own nested project boundaries.
-    directory: Option<String>,
+/// What a group's entry finds at its root this call.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum RootState {
+    Missing,
+    File,
+    Listed,
+    /// No listing answers for it, so the group expands the ordinary way.
+    Unlisted,
+}
+
+/// One positive entry of a glob: the directory it reads from, and the listed
+/// files below it that the entry names and a walk from there can see.
+struct EntryMatches {
+    root: String,
+    pattern: bool,
     ids: Vec<u32>,
 }
 
+/// What one call makes of an entry: nothing, the exact path (by id when
+/// listed), or the files below its root.
+#[derive(Clone, Copy)]
+enum Pick {
+    Skip,
+    Literal(Option<u32>),
+    Directory,
+}
+
+struct CallGlob {
+    entries: Arc<Vec<EntryMatches>>,
+    picks: Vec<Pick>,
+}
+
+/// One call's view of a listing: each glob's entries decided against this
+/// call's roots, and the parsed exclusions an unlisted path is checked
+/// against.
+#[derive(Default)]
+pub(super) struct CallMatches {
+    globs: OnceCache<Option<CallGlob>>,
+    negations: OnceCache<Vec<Negation>>,
+}
+
+/// A group's files: listed ones by id, in path order, and exact paths the
+/// listing does not hold.
+#[derive(Default)]
+pub(super) struct Resolved {
+    pub(super) ids: Vec<u32>,
+    pub(super) unlisted: Vec<String>,
+}
+
+/// Files on disk sorted by path, with each glob's matches kept beside them.
+/// A walked listing serves one call and knows which directories it read;
+/// a kept one is the ignored index's files, served while its watch keeps
+/// them current, and each call says which directories it may answer for.
 pub(crate) struct DiskListing {
     files: Vec<ListedFile>,
-    directory_roots: HashSet<String>,
+    /// The directories the walk read: `None` for a kept listing.
+    walked: Option<HashSet<String>>,
     pub(super) counts: ListingCounts,
-    positives: OnceCache<Vec<PositiveMatches>>,
+    positives: OnceCache<Vec<EntryMatches>>,
     negatives: OnceCache<Vec<u32>>,
 }
 
@@ -140,6 +188,20 @@ impl DiskListing {
                 .par_sort_unstable_by(|a, b| a.path.cmp(&b.path));
         }
         Ok(listing)
+    }
+
+    /// The ignored index's files, `files` sorted as it keeps them.
+    pub(crate) fn kept(files: Vec<String>) -> Self {
+        Self {
+            files: files
+                .into_iter()
+                .map(|path| ListedFile::new(path, 0))
+                .collect(),
+            walked: None,
+            counts: ListingCounts::default(),
+            positives: OnceCache::new(),
+            negatives: OnceCache::new(),
+        }
     }
 
     fn walk_with_metadata(
@@ -235,7 +297,7 @@ impl DiskListing {
         counts.scan_seconds = timer.elapsed().as_secs_f64();
         Ok(Self {
             files,
-            directory_roots,
+            walked: Some(directory_roots),
             counts,
             positives: OnceCache::new(),
             negatives: OnceCache::new(),
@@ -252,11 +314,26 @@ impl DiskListing {
 
     /// What a walk from `dir` saw, when this listing walked it.
     pub(super) fn walked_from<'a>(&'a self, dir: &'a str) -> Option<impl Iterator<Item = &'a str>> {
-        self.directory_roots.contains(dir).then(|| {
+        self.walked.as_ref()?.contains(dir).then(|| {
             self.files[self.below(dir)]
                 .iter()
                 .filter(move |file| file.visible_from <= dir.len())
                 .map(|file| file.path.as_str())
+        })
+    }
+
+    /// What a walked listing found at `root`. A kept listing cannot say.
+    pub(super) fn walked_state(&self, root: &str) -> Option<RootState> {
+        let walked = self.walked.as_ref()?;
+        let found_file = self
+            .exact(root)
+            .is_some_and(|id| self.files[id].visible_from != usize::MAX);
+        Some(if found_file {
+            RootState::File
+        } else if walked.contains(root) {
+            RootState::Listed
+        } else {
+            RootState::Missing
         })
     }
 
@@ -268,148 +345,19 @@ impl DiskListing {
         exact(&self.files, path)
     }
 
-    // Exact tracked files still use the workspace snapshot up front. Directory
-    // matches must be visible from the requested root, including at ignored boundaries.
-    fn positive_matches(&self, glob: &str, tracked: PathPredicate) -> Result<Vec<PositiveMatches>> {
-        let mut matches = Vec::new();
-        for positive in parse_group(&[glob])?.0 {
-            let root = &positive.root;
-            let has_pattern = positive.below.is_pattern();
-            if let Some(id) = self.exact(root) {
-                let file = &self.files[id];
-                if !has_pattern && (tracked(root) || file.visible_from != usize::MAX) {
-                    matches.push(PositiveMatches {
-                        directory: None,
-                        ids: vec![id as u32],
-                    });
-                    continue;
-                }
-                if file.visible_from != usize::MAX {
-                    continue;
-                }
-            }
-            if !self.directory_roots.contains(root) {
-                continue;
-            }
-            let ids: Vec<_> = self
-                .below(root)
-                .filter(|&i| {
-                    let file = &self.files[i];
-                    file.visible_from <= root.len() && positive.matches(&file.path)
-                })
-                .map(|i| i as u32)
-                .collect();
-            if !ids.is_empty() {
-                matches.push(PositiveMatches {
-                    directory: Some(positive.root),
-                    ids,
-                });
-            }
-        }
-        Ok(matches)
-    }
-
-    /// The ids of the files a group matches, in path order. Each glob's
-    /// matches are found once and kept with the listing.
-    pub(super) fn match_ids(
-        &self,
-        globs: &[impl AsRef<str>],
-        roots: &[String],
-        tracked: PathPredicate,
-    ) -> Result<Vec<u32>> {
-        let scope = std::cell::OnceCell::new();
-        let mut positives = Vec::new();
-        let mut negatives = Vec::new();
-        for glob in globs.iter().map(AsRef::as_ref) {
-            if glob.starts_with('!') {
-                let group = self
-                    .negatives
-                    .get_or_try_init(glob.to_string(), || negative_ids(&self.files, glob))?;
-                if !group.is_empty() {
-                    negatives.push(group);
-                }
-                continue;
-            }
-            let group = self
-                .positives
-                .get_or_try_init(glob.to_string(), || self.positive_matches(glob, tracked))?;
-            for matched in group.iter() {
-                let nested = matched.directory.as_deref().and_then(|dir| {
-                    let scope = scope.get_or_init(|| ProjectScope::new(roots));
-                    scope.nested_roots(dir).next().map(|_| (dir, scope))
-                });
-                if let Some((dir, scope)) = nested {
-                    positives.extend(matched.ids.iter().copied().filter(|&id| {
-                        !scope.crosses_nested_root(dir, &self.files[id as usize].path)
-                    }));
-                } else {
-                    positives.extend_from_slice(&matched.ids);
-                }
-            }
-        }
-        positives.sort_unstable();
-        positives.dedup();
-        subtract(&mut positives, &negatives);
-        Ok(positives)
-    }
-
-    pub(crate) fn paths(
-        &self,
-        globs: &[impl AsRef<str>],
-        roots: &[String],
-        tracked: PathPredicate,
-    ) -> Result<FilesExpansion> {
-        Ok(FilesExpansion {
-            files: self
-                .match_ids(globs, roots, tracked)?
-                .into_iter()
-                .map(|id| self.path(id).to_owned())
-                .collect(),
-        })
-    }
-}
-
-/// The files the ignored index holds under its listed directories, as one
-/// sorted list kept across hash calls until a file joins or leaves it, with
-/// each glob's matches below the directories it names. See
-/// `IgnoredIndex::member_listing`.
-pub(crate) struct MemberListing {
-    files: Vec<String>,
-    positives: OnceCache<Vec<EntryMatches>>,
-    negatives: OnceCache<Vec<u32>>,
-}
-
-/// One positive entry of a glob: the directory it reads from, and the listed
-/// files below that it names.
-pub(super) struct EntryMatches {
-    pub(super) root: String,
-    pub(super) pattern: bool,
-    pub(super) ids: Vec<u32>,
-}
-
-impl MemberListing {
-    /// `files` sorted, as the index keeps them.
-    pub(crate) fn new(files: Vec<String>) -> Self {
-        Self {
-            files,
-            positives: OnceCache::new(),
-            negatives: OnceCache::new(),
-        }
-    }
-
-    pub(super) fn path(&self, id: u32) -> &str {
-        &self.files[id as usize]
-    }
-
-    pub(super) fn positives(&self, glob: &str) -> Result<Arc<Vec<EntryMatches>>> {
+    fn positives(&self, glob: &str) -> Result<Arc<Vec<EntryMatches>>> {
         self.positives.get_or_try_init(glob.to_string(), || {
             Ok(parse_group(&[glob])?
                 .0
                 .into_iter()
                 .map(|entry| EntryMatches {
                     pattern: entry.below.is_pattern(),
-                    ids: below(&self.files, &entry.root)
-                        .filter(|&i| entry.matches(&self.files[i]))
+                    ids: self
+                        .below(&entry.root)
+                        .filter(|&i| {
+                            let file = &self.files[i];
+                            file.visible_from <= entry.root.len() && entry.matches(&file.path)
+                        })
                         .map(|i| i as u32)
                         .collect(),
                     root: entry.root,
@@ -418,9 +366,154 @@ impl MemberListing {
         })
     }
 
-    pub(super) fn negatives(&self, glob: &str) -> Result<Arc<Vec<u32>>> {
-        self.negatives
-            .get_or_try_init(glob.to_string(), || negative_ids(&self.files, glob))
+    /// Decides each entry of `glob` once per call: `tracked` and `state`
+    /// answer for the call. `None` when an entry's root has no listing.
+    fn decide(
+        &self,
+        glob: &str,
+        tracked: PathPredicate,
+        state: &dyn Fn(&str) -> Option<RootState>,
+    ) -> Result<Option<CallGlob>> {
+        let entries = self.positives(glob)?;
+        let mut picks = Vec::with_capacity(entries.len());
+        for entry in entries.iter() {
+            let pick = if !entry.pattern && tracked(&entry.root) {
+                Pick::Literal(self.exact(&entry.root).map(|id| id as u32))
+            } else {
+                match state(&entry.root) {
+                    Some(RootState::File) if !entry.pattern => {
+                        Pick::Literal(self.exact(&entry.root).map(|id| id as u32))
+                    }
+                    Some(RootState::File | RootState::Missing) => Pick::Skip,
+                    Some(RootState::Listed) => Pick::Directory,
+                    Some(RootState::Unlisted) | None => return Ok(None),
+                }
+            };
+            picks.push(pick);
+        }
+        Ok(Some(CallGlob { entries, picks }))
+    }
+
+    /// The files a group matches. `tracked` and `state` say what each
+    /// entry's root is this call, and `call` keeps those answers. `None`
+    /// when a root has no listing to answer for it.
+    pub(super) fn resolve(
+        &self,
+        globs: &[impl AsRef<str>],
+        project_roots: &[String],
+        tracked: PathPredicate,
+        state: &dyn Fn(&str) -> Option<RootState>,
+        call: &CallMatches,
+    ) -> Result<Option<Resolved>> {
+        let mut positives = Vec::new();
+        let mut negatives = Vec::new();
+        let mut negation_globs = Vec::new();
+        for glob in globs.iter().map(AsRef::as_ref) {
+            if glob.starts_with('!') {
+                let excluded = self
+                    .negatives
+                    .get_or_try_init(glob.to_string(), || negative_ids(&self.files, glob))?;
+                if !excluded.is_empty() {
+                    negatives.push(excluded);
+                }
+                negation_globs.push(glob);
+            } else {
+                let decided = call
+                    .globs
+                    .get_or_try_init(glob.to_string(), || self.decide(glob, tracked, state))?;
+                if decided.is_none() {
+                    return Ok(None);
+                }
+                positives.push(decided);
+            }
+        }
+        let scope = std::cell::OnceCell::new();
+        let mut resolved = Resolved::default();
+        for decided in positives
+            .iter()
+            .filter_map(|decided| Option::as_ref(decided))
+        {
+            for (entry, pick) in decided.entries.iter().zip(&decided.picks) {
+                match *pick {
+                    Pick::Skip => {}
+                    Pick::Literal(Some(id)) => resolved.ids.push(id),
+                    Pick::Literal(None) => resolved.unlisted.push(entry.root.clone()),
+                    Pick::Directory => {
+                        let scope = scope.get_or_init(|| ProjectScope::new(project_roots));
+                        if scope.nested_roots(&entry.root).next().is_some() {
+                            resolved.ids.extend(entry.ids.iter().copied().filter(|&id| {
+                                !scope.crosses_nested_root(&entry.root, self.path(id))
+                            }));
+                        } else {
+                            resolved.ids.extend_from_slice(&entry.ids);
+                        }
+                    }
+                }
+            }
+        }
+        resolved.ids.sort_unstable();
+        resolved.ids.dedup();
+        subtract(&mut resolved.ids, &negatives);
+        if !resolved.unlisted.is_empty() {
+            let negations = negation_globs
+                .into_iter()
+                .map(|glob| {
+                    call.negations
+                        .get_or_try_init(glob.to_owned(), || Ok(parse_group(&[glob])?.1))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            resolved.unlisted.retain(|path| {
+                !negations
+                    .iter()
+                    .flat_map(|n| n.iter())
+                    .any(|n| n.excludes(path))
+            });
+            resolved.unlisted.sort_unstable();
+            resolved.unlisted.dedup();
+        }
+        Ok(Some(resolved))
+    }
+
+    /// Every resolved path in order, with its id when listed.
+    pub(super) fn ordered<'a>(&'a self, resolved: &'a Resolved) -> Vec<(&'a str, Option<u32>)> {
+        let mut ordered: Vec<_> = resolved
+            .ids
+            .iter()
+            .map(|&id| (self.path(id), Some(id)))
+            .collect();
+        if !resolved.unlisted.is_empty() {
+            ordered.extend(resolved.unlisted.iter().map(|path| (path.as_str(), None)));
+            ordered.sort_unstable_by(|a, b| a.0.cmp(b.0));
+            ordered.dedup_by(|a, b| a.0 == b.0);
+        }
+        ordered
+    }
+
+    /// A walked listing's files for a group, see `resolve`.
+    #[cfg(test)]
+    pub(crate) fn paths(
+        &self,
+        globs: &[impl AsRef<str>],
+        roots: &[String],
+        tracked: PathPredicate,
+    ) -> Result<super::FilesExpansion> {
+        use anyhow::Context;
+        let resolved = self
+            .resolve(
+                globs,
+                roots,
+                tracked,
+                &|root| self.walked_state(root),
+                &CallMatches::default(),
+            )?
+            .context("a walked listing answers for every root")?;
+        Ok(super::FilesExpansion {
+            files: self
+                .ordered(&resolved)
+                .into_iter()
+                .map(|(path, _)| path.to_owned())
+                .collect(),
+        })
     }
 
     #[cfg(test)]
@@ -472,6 +565,24 @@ mod tests {
             disk_relative_path(root, &valid).as_deref(),
             Some("pkg/name-\u{fffd}")
         );
+    }
+
+    #[test]
+    fn a_vouched_path_missing_on_disk_counts_only_while_vouched_for() -> Result<()> {
+        let temp = TempDir::new()?;
+        let tracked = ["absent.ts"].into_iter().collect();
+        let listing = DiskListing::walk(temp.path(), HashSet::new(), tracked)?;
+        assert_eq!(
+            listing.paths(&["absent.ts"], &[], &|_| true)?.files,
+            ["absent.ts"]
+        );
+        assert!(
+            listing
+                .paths(&["absent.ts"], &[], &|_| false)?
+                .files
+                .is_empty()
+        );
+        Ok(())
     }
 
     #[test]
@@ -681,7 +792,10 @@ mod tests {
                 "{glob}"
             );
         }
-        assert_eq!(listing.counts.read_dir_calls, listing.directory_roots.len());
+        assert_eq!(
+            listing.counts.read_dir_calls,
+            listing.walked.as_ref().unwrap().len()
+        );
         let new_file = "pkg/src/producer-output.ts";
         std::fs::write(workspace.join(new_file), "new contents")?;
         let fresh = DiskListing::walk(workspace, ["pkg"].into_iter().collect(), HashSet::new())?;

@@ -2,9 +2,11 @@
 //! ignored index walks, each listed file read at most once for the call.
 use super::super::MIN_BATCH_GROUPS;
 use super::entries::{Negation, Positive};
-use super::listing::{DiskListing, MIN_DISK_CHUNK_SIZE, MIN_PARALLEL_DISK_OPS};
+use super::listing::{
+    CallMatches, DiskListing, MIN_DISK_CHUNK_SIZE, MIN_PARALLEL_DISK_OPS, Resolved,
+};
 use super::{FilesExpansion, ProjectScope, parse_group};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use dashmap::{DashMap, mapref::entry::Entry};
 use hashbrown::{HashMap, HashSet};
 use once_cell::sync::OnceCell;
@@ -33,6 +35,7 @@ pub(crate) struct DiskBatch {
     // One per listed file, by id.
     reads: Vec<Read>,
     pruned_listings: DirectoryListings,
+    call: CallMatches,
 }
 
 impl DiskBatch {
@@ -166,6 +169,7 @@ impl DiskBatch {
             reads: (0..listing.len()).map(|_| Read::default()).collect(),
             listing,
             pruned_listings: DirectoryListings::new(),
+            call: CallMatches::default(),
         }))
     }
 
@@ -250,6 +254,38 @@ impl DiskBatch {
             });
     }
 
+    fn resolve(
+        &self,
+        globs: &[impl AsRef<str>],
+        roots: &[String],
+        tracked: PathPredicate,
+    ) -> Result<Resolved> {
+        let state = |root: &str| self.listing.walked_state(root);
+        self.listing
+            .resolve(globs, roots, tracked, &state, &self.call)?
+            .context("a walked listing answers for every root")
+    }
+
+    /// Each file's hash, from this call's read of it when the listing holds it.
+    fn hashed<'a>(
+        &'a self,
+        resolved: &'a Resolved,
+        tracked: PathPredicate,
+        read: &'a (impl Fn(&str) -> Option<String> + Sync),
+    ) -> impl Iterator<Item = (&'a str, Option<std::borrow::Cow<'a, str>>)> {
+        self.prefetch_content(&resolved.ids, tracked, read);
+        self.listing
+            .ordered(resolved)
+            .into_iter()
+            .map(move |(path, id)| {
+                let hash = match id {
+                    Some(id) => self.hash_of(id, read).map(std::borrow::Cow::Borrowed),
+                    None => read(path).map(std::borrow::Cow::Owned),
+                };
+                (path, hash)
+            })
+    }
+
     pub(crate) fn file_hashes(
         &self,
         globs: &[impl AsRef<str>],
@@ -257,16 +293,10 @@ impl DiskBatch {
         tracked: PathPredicate,
         read: impl Fn(&str) -> Option<String> + Sync,
     ) -> Result<Vec<(String, String)>> {
-        let ids = self.listing.match_ids(globs, roots, tracked)?;
-        self.prefetch_content(&ids, tracked, &read);
-        Ok(ids
-            .into_iter()
-            .filter_map(|id| {
-                Some((
-                    self.listing.path(id).to_owned(),
-                    self.hash_of(id, &read)?.to_owned(),
-                ))
-            })
+        let resolved = self.resolve(globs, roots, tracked)?;
+        Ok(self
+            .hashed(&resolved, tracked, &read)
+            .filter_map(|(path, hash)| Some((path.to_owned(), hash?.into_owned())))
             .collect())
     }
 
@@ -276,7 +306,15 @@ impl DiskBatch {
         roots: &[String],
         tracked: PathPredicate,
     ) -> Result<FilesExpansion> {
-        self.listing.paths(globs, roots, tracked)
+        let resolved = self.resolve(globs, roots, tracked)?;
+        Ok(FilesExpansion {
+            files: self
+                .listing
+                .ordered(&resolved)
+                .into_iter()
+                .map(|(path, _)| path.to_owned())
+                .collect(),
+        })
     }
 
     pub(crate) fn hash(
@@ -287,16 +325,14 @@ impl DiskBatch {
         read: impl Fn(&str) -> Option<String> + Sync,
         collect_inputs: bool,
     ) -> Result<(String, Vec<String>)> {
-        let ids = self.listing.match_ids(globs, roots, tracked)?;
-        self.prefetch_content(&ids, tracked, &read);
+        let resolved = self.resolve(globs, roots, tracked)?;
         let mut hash = xxhash_rust::xxh3::Xxh3::new();
         let mut inputs = Vec::new();
-        for id in ids {
-            let path = self.listing.path(id);
+        for (path, value) in self.hashed(&resolved, tracked, &read) {
             if collect_inputs {
                 inputs.push(path.to_owned());
             }
-            if let Some(value) = self.hash_of(id, &read) {
+            if let Some(value) = value {
                 hash.update(path.as_bytes());
                 hash.update(value.as_bytes());
             }
@@ -317,6 +353,7 @@ mod tests {
             reads: (0..listing.len()).map(|_| Read::default()).collect(),
             listing: Arc::new(listing),
             pruned_listings: DirectoryListings::new(),
+            call: CallMatches::default(),
         }
     }
 
