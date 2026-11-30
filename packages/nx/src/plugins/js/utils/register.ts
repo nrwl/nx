@@ -10,6 +10,12 @@ import {
 import { logger, NX_PREFIX, stripIndent } from '../../../utils/logger';
 import { workspaceRoot } from '../../../utils/workspace-root';
 import { getRootTsConfigPath, readTsConfigWithoutFiles } from './typescript';
+import { createRequire } from 'node:module';
+
+// Node passes a stand-in require, without a cache, require.extensions or
+// Module._load, when an ESM loader hook supplies this module's source, as
+// Yarn PnP does.
+if (!require.cache) require = createRequire(__filename);
 
 const swcNodeInstalled = packageIsInstalled('@swc-node/register');
 const tsNodeInstalled = packageIsInstalled('ts-node/register');
@@ -667,7 +673,10 @@ export function getSwcTranspiler(
   return typeof cleanupFn === 'function' ? cleanupFn : () => {};
 }
 
-export function getTsNodeTranspiler(
+// Deliberately not exported. Its `ts-node` parameter type would reach nx's
+// published declarations, and `ts-node` is an optional transpiler consumers
+// need not install.
+function getTsNodeTranspiler(
   compilerOptions: CompilerOptions,
   tsNodeOptions?: TsConfigOptions,
   preferTsNode?: boolean
@@ -1307,31 +1316,13 @@ function readCompilerOptions(tsConfigPath): {
 }
 
 function readCompilerOptionsWithSwc(tsConfigPath) {
-  const {
-    readDefaultTsConfig,
-  }: typeof import('@swc-node/register/read-default-tsconfig') = require(
-    resolveInstalledPackage('@swc-node/register/read-default-tsconfig', [
-      __dirname,
-    ])
-  );
-  const compilerOptions = readDefaultTsConfig(tsConfigPath);
-  // This is returned in compiler options for some reason, but not part of the typings.
-  // @swc-node/register filters the files to transpile based on it, but it can be limiting when processing
-  // files not part of the received tsconfig included files (e.g. shared helpers, or config files not in source, etc.).
-  delete compilerOptions.files;
+  const { options: compilerOptions } = readTsConfigWithoutFiles(tsConfigPath);
 
-  // @swc-node/register's readDefaultTsConfig auto-sets baseUrl to the
-  // dirname of the tsconfig when not explicitly configured. This is incorrect
-  // when paths are inherited via "extends" from a parent tsconfig at a
-  // different directory level (e.g., tsconfig.base.json at workspace root),
-  // because SWC will resolve "./"-prefixed paths relative to the wrong
-  // directory. Use the workspace root as baseUrl in that case.
+  // Inherited "paths" usually come from the workspace root tsconfig, so
+  // resolve them against the workspace root when no baseUrl is configured.
   // baseUrl will not be configured when using newer versions of TypeScript like `tsgo`.
-  if (compilerOptions.paths) {
-    const { options: tsOptions } = readTsConfigWithoutFiles(tsConfigPath);
-    if (!tsOptions.baseUrl) {
-      compilerOptions.baseUrl = workspaceRoot;
-    }
+  if (compilerOptions.paths && !compilerOptions.baseUrl) {
+    compilerOptions.baseUrl = workspaceRoot;
   }
 
   return compilerOptions;

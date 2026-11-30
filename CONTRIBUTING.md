@@ -80,7 +80,7 @@ If you open the repo in [Github Codespace](https://github.com/features/codespace
 > Then, try updating the base image used in [devcontainer.json](.devcontainer/devcontainer.json) and rebuild it, to see if it solved the issue.
 >
 > Current base image is `"mcr.microsoft.com/devcontainers/typescript-node:20-bookworm"` which is based on `Debian-12 (bookworm)`,
-> which comes with `GLIBC v2.36` pre-installed (Nx tools currenlty requires `GLIBC v2.33` or higher).
+> which comes with `GLIBC v2.36` pre-installed (Nx tools currently requires `GLIBC v2.33` or higher).
 
 ## Building the Project
 
@@ -235,7 +235,7 @@ Keep servers and clients on the same reserved address:
   Leave the Cypress runner port unset so Cypress can choose it separately.
 - Keep fixed-port and fallback assertions when they are the behavior under test.
   For tasks that share a fixed port, add matching `scheduling-constraints` and `cannot-run-with`
-  selectors in [.nx/workflows/dynamic-changesets.yaml](.nx/workflows/dynamic-changesets.yaml),
+  selectors in [.nx/ci-config.yaml](.nx/ci-config.yaml),
   following the module-federation rule.
   These constraints exclude matching tasks from running together on one agent.
   Other tasks can still share the agent, and conflicting cases within one task must run sequentially.

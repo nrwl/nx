@@ -598,6 +598,21 @@ describe('createPackageJson', () => {
           name: 'npm:typescript',
           data: { version: '4.9.5', hash: '', packageName: 'typescript' },
         },
+        'npm:foo': {
+          type: 'npm',
+          name: 'npm:foo',
+          data: { version: '1.0.0', hash: '', packageName: 'foo' },
+        },
+        'npm:bar': {
+          type: 'npm',
+          name: 'npm:bar',
+          data: { version: '4.9.5', hash: '', packageName: 'bar' },
+        },
+        'npm:qux': {
+          type: 'npm',
+          name: 'npm:qux',
+          data: { version: '1.0.0', hash: '', packageName: 'qux' },
+        },
       },
       dependencies: {
         app1: appDependencies,
@@ -637,6 +652,20 @@ describe('createPackageJson', () => {
         typescript: '^4.8.4',
         random: '1.0.0',
       },
+    });
+
+    const npmLockFile = (projectGraph: ProjectGraph) => ({
+      packages: Object.fromEntries(
+        Object.values(projectGraph.externalNodes).map(
+          ({ data: { packageName, version } }) => [
+            `node_modules/${packageName}`,
+            {
+              version,
+              resolved: `https://registry.npmjs.org/${packageName}/-/${packageName}-${version}.tgz`,
+            },
+          ]
+        )
+      ),
     });
 
     const spies = [];
@@ -1212,6 +1241,550 @@ describe('createPackageJson', () => {
       expect(result).not.toHaveProperty('overrides');
     });
 
+    it('should keep an npm override that only constrains the dependencies of a direct dependency', () => {
+      spies.push(
+        vi
+          .spyOn(fs, 'existsSync')
+          .mockImplementation(
+            (path) =>
+              path === 'libs/lib1/package.json' || path === 'package.json'
+          )
+      );
+      spies.push(
+        vi.spyOn(fileutilsModule, 'readJsonFile').mockImplementation((path) => {
+          if (path === 'package.json') {
+            return {
+              ...rootPackageJson(),
+              overrides: {
+                // `typescript` is a direct dependency of the generated
+                // package.json, but this sets no version for `typescript`
+                // itself, so npm accepts it and it is what makes a
+                // conflicting peer requirement resolvable in the dist.
+                typescript: { foo: '1.0.0' },
+              },
+            };
+          }
+          if (path === 'libs/lib1/package.json') {
+            return projectPackageJson();
+          }
+        })
+      );
+
+      expect(
+        createPackageJson('lib1', graph, {
+          root: '',
+        })
+      ).toEqual({
+        dependencies: {
+          random: '1.0.0',
+          typescript: '^4.8.4',
+        },
+        name: 'other-name',
+        version: '1.2.3',
+        overrides: {
+          typescript: { foo: '1.0.0' },
+        },
+      });
+    });
+
+    it('should drop only the "." key of an npm override on a direct dependency', () => {
+      spies.push(
+        vi
+          .spyOn(fs, 'existsSync')
+          .mockImplementation(
+            (path) =>
+              path === 'libs/lib1/package.json' ||
+              path === 'package.json' ||
+              path === 'package-lock.json'
+          )
+      );
+      spies.push(
+        vi.spyOn(fileutilsModule, 'readJsonFile').mockImplementation((path) => {
+          if (path === 'package.json') {
+            return {
+              ...rootPackageJson(),
+              overrides: {
+                // `.` sets the version of `typescript` itself, which npm
+                // rejects with EOVERRIDE against the direct dependency, while
+                // `foo` only constrains its dependencies and is kept.
+                typescript: { '.': '5.0.0', foo: '1.0.0' },
+                // transitive-only, in either form - must be carried through.
+                qux: '1.0.0',
+                bar: { '.': '2.0.0' },
+              },
+            };
+          }
+          if (path === 'package-lock.json') {
+            const { packages } = npmLockFile(graph);
+            return {
+              packages: {
+                ...packages,
+                // qux accepts the installed typescript without the `.` value.
+                'node_modules/qux': {
+                  ...packages['node_modules/qux'],
+                  dependencies: { typescript: '^4.8.4' },
+                },
+              },
+            };
+          }
+          if (path === 'libs/lib1/package.json') {
+            return projectPackageJson();
+          }
+        })
+      );
+
+      expect(
+        createPackageJson('lib1', graph, {
+          root: '',
+        })
+      ).toEqual({
+        dependencies: {
+          random: '1.0.0',
+          typescript: '^4.8.4',
+        },
+        name: 'other-name',
+        version: '1.2.3',
+        overrides: {
+          typescript: { foo: '1.0.0' },
+          qux: '1.0.0',
+          bar: { '.': '2.0.0' },
+        },
+      });
+    });
+
+    it('should drop an npm override on a direct dependency that only has a "." key', () => {
+      spies.push(
+        vi
+          .spyOn(fs, 'existsSync')
+          .mockImplementation(
+            (path) =>
+              path === 'libs/lib1/package.json' ||
+              path === 'package.json' ||
+              path === 'package-lock.json'
+          )
+      );
+      spies.push(
+        vi.spyOn(fileutilsModule, 'readJsonFile').mockImplementation((path) => {
+          if (path === 'package.json') {
+            return {
+              ...rootPackageJson(),
+              overrides: {
+                typescript: { '.': '5.0.0' },
+              },
+            };
+          }
+          if (path === 'package-lock.json') {
+            return npmLockFile(graph);
+          }
+          if (path === 'libs/lib1/package.json') {
+            return projectPackageJson();
+          }
+        })
+      );
+
+      expect(
+        createPackageJson('lib1', graph, {
+          root: '',
+        })
+      ).not.toHaveProperty('overrides');
+    });
+
+    it('should take a "." npm override on a direct dependency from the root package.json, not the project package.json', () => {
+      spies.push(vi.spyOn(configModule, 'readNxJson').mockReturnValue({}));
+      spies.push(
+        vi
+          .spyOn(fs, 'existsSync')
+          .mockImplementation(
+            (path) =>
+              path === 'libs/lib1/package.json' ||
+              path === 'package.json' ||
+              path === 'package-lock.json'
+          )
+      );
+      spies.push(
+        vi.spyOn(fileutilsModule, 'readJsonFile').mockImplementation((path) => {
+          if (path === 'package.json') {
+            return {
+              ...rootPackageJson(),
+              overrides: { typescript: { '.': '^4.8.2', foo: '1.0.0' } },
+            };
+          }
+          if (path === 'package-lock.json') {
+            return npmLockFile(graphWithRandom);
+          }
+          if (path === 'libs/lib1/package.json') {
+            // npm ignores overrides outside the root package.json, so the
+            // workspace lockfile was resolved with the root's rules only.
+            return {
+              ...projectPackageJson(),
+              overrides: {
+                typescript: { '.': '5.0.0', foo: '2.0.0' },
+                random: { '.': '1.0.0', foo: '1.0.0' },
+              },
+            };
+          }
+        })
+      );
+
+      const graphWithRandom: ProjectGraph = {
+        ...graph,
+        externalNodes: {
+          ...graph.externalNodes,
+          'npm:random': {
+            type: 'npm',
+            name: 'npm:random',
+            data: { version: '1.0.0', hash: '', packageName: 'random' },
+          },
+        },
+      };
+
+      expect(
+        createPackageJson('lib1', graphWithRandom, { root: '' }).overrides
+      ).toEqual({
+        typescript: { foo: '1.0.0' },
+      });
+    });
+
+    it('should keep the rest of a "." npm override on a direct dependency of a standalone project', () => {
+      spies.push(vi.spyOn(configModule, 'readNxJson').mockReturnValue({}));
+      spies.push(
+        vi
+          .spyOn(fs, 'existsSync')
+          .mockImplementation(
+            (path) => path === 'package.json' || path === 'package-lock.json'
+          )
+      );
+      spies.push(
+        vi.spyOn(fileutilsModule, 'readJsonFile').mockImplementation((path) => {
+          if (path === 'package.json') {
+            return {
+              ...rootPackageJson(),
+              name: 'standalone',
+              version: '1.0.0',
+              overrides: { '@nx/devkit': { '.': '~16.0.0', foo: '1.0.0' } },
+            };
+          }
+          if (path === 'package-lock.json') {
+            return npmLockFile(standaloneGraph);
+          }
+        })
+      );
+      const standaloneGraph: ProjectGraph = {
+        ...graph,
+        nodes: {
+          ...graph.nodes,
+          lib1: {
+            ...graph.nodes.lib1,
+            data: { ...graph.nodes.lib1.data, root: '.' },
+          },
+        },
+      };
+
+      const packageJson = createPackageJson(
+        'lib1',
+        standaloneGraph,
+        { root: '' },
+        fileMap
+      );
+
+      expect(packageJson.dependencies).toHaveProperty('@nx/devkit');
+      expect(packageJson.overrides).toEqual({
+        '@nx/devkit': { foo: '1.0.0' },
+      });
+    });
+
+    it('should replace "$name" values in the "." npm override of a direct dependency with the root spec', () => {
+      spies.push(vi.spyOn(configModule, 'readNxJson').mockReturnValue({}));
+      spies.push(
+        vi
+          .spyOn(fs, 'existsSync')
+          .mockImplementation(
+            (path) =>
+              path === 'libs/lib1/package.json' ||
+              path === 'package.json' ||
+              path === 'package-lock.json'
+          )
+      );
+      spies.push(
+        vi.spyOn(fileutilsModule, 'readJsonFile').mockImplementation((path) => {
+          if (path === 'package.json') {
+            return {
+              ...rootPackageJson(),
+              overrides: {
+                // `$tslib` and `$typescript` take the root spec whether or not
+                // the generated package.json declares them.
+                typescript: {
+                  '.': '$typescript',
+                  tslib: '$tslib',
+                  bar: '$typescript',
+                },
+                nx: { '.': '$nx' },
+                qux: '$tslib',
+              },
+            };
+          }
+          if (path === 'package-lock.json') {
+            return npmLockFile(graph);
+          }
+          if (path === 'libs/lib1/package.json') {
+            return projectPackageJson();
+          }
+        })
+      );
+
+      expect(createPackageJson('lib1', graph, { root: '' }).overrides).toEqual({
+        typescript: { tslib: '~2.4.0', bar: '^4.8.2' },
+        nx: { '.': '$nx' },
+        qux: '$tslib',
+      });
+    });
+
+    it.each<
+      [
+        string,
+        PackageJson['overrides'],
+        {
+          packages?: [string, string][];
+          workspacePackages?: string[];
+          lockfile?: Record<
+            string,
+            {
+              version?: string;
+              link?: boolean;
+              resolved?: string;
+              peerDependencies?: Record<string, string>;
+            }
+          > | null;
+        },
+        PackageJson['overrides'] | undefined,
+        Record<string, string>?,
+      ]
+    >([
+      [
+        'the workspace lockfile has no package for it',
+        { random: { '.': '1.0.0', foo: '1.0.0' } },
+        {},
+        undefined,
+      ],
+      [
+        'a copy of it is linked',
+        { typescript: { '.': '^4.8.2', foo: '1.0.0' } },
+        {
+          lockfile: {
+            'node_modules/typescript': { link: true, resolved: 'libs/ts' },
+          },
+        },
+        undefined,
+      ],
+      [
+        'a copy of it comes from a local tarball',
+        { typescript: { '.': '^4.8.2', foo: '1.0.0' } },
+        {
+          lockfile: {
+            'node_modules/qux/node_modules/typescript': {
+              resolved: 'file:vendor/typescript-4.8.4.tgz',
+            },
+          },
+        },
+        undefined,
+      ],
+      [
+        'a package depends on it with a range a copy of it does not satisfy',
+        { typescript: { '.': '^4.8.2', foo: '1.0.0' } },
+        {
+          lockfile: {
+            'node_modules/qux': {
+              version: '1.0.0',
+              peerDependencies: { typescript: '^5.0.0' },
+            },
+          },
+        },
+        undefined,
+      ],
+      [
+        'a package depends on another dropped override with a range a copy does not satisfy',
+        { typescript: { '.': '^4.8.2', foo: '1.0.0' }, random: '1.0.0' },
+        {
+          packages: [['random', '1.0.0']],
+          lockfile: {
+            'node_modules/qux': {
+              version: '1.0.0',
+              peerDependencies: { random: '^2.0.0' },
+            },
+          },
+        },
+        undefined,
+      ],
+      [
+        'the workspace has no npm lockfile',
+        { typescript: { '.': '^4.8.2', foo: '1.0.0' } },
+        { lockfile: null },
+        undefined,
+      ],
+      [
+        'a package it pins is not installed',
+        { typescript: { '.': '^4.8.2', foo: '1.0.0', missing: '1.0.0' } },
+        {},
+        undefined,
+      ],
+      [
+        'a package it pins is a workspace package',
+        { typescript: { '.': '^4.8.2', foo: '1.0.0' } },
+        { workspacePackages: ['foo'] },
+        undefined,
+      ],
+      [
+        'an installed copy of a package it pins has another version',
+        { typescript: { '.': '^4.8.2', foo: '1.0.0' } },
+        { packages: [['foo', '2.0.0']] },
+        undefined,
+      ],
+      [
+        'it holds a "$name" the root does not declare',
+        { typescript: { '.': '^4.8.2', foo: '1.0.0', bar: '$missing' } },
+        {},
+        undefined,
+      ],
+      [
+        'it holds a "$name" the root declares as "*"',
+        { typescript: { '.': '^4.8.2', foo: '$qux' } },
+        {},
+        undefined,
+        { qux: '*' },
+      ],
+      [
+        'it holds a local path',
+        { typescript: { '.': '^4.8.2', foo: '1.0.0', bar: 'file:../bar' } },
+        {},
+        undefined,
+      ],
+      [
+        'it holds a nested override',
+        { typescript: { '.': '^4.8.2', foo: '1.0.0', bar: { qux: '1.0.0' } } },
+        {},
+        undefined,
+      ],
+      [
+        'another override has nested rules',
+        {
+          nx: { qux: '1.0.0' },
+          typescript: { '.': '^4.8.2', foo: '1.0.0' },
+        },
+        {},
+        { nx: { qux: '1.0.0' } },
+      ],
+      [
+        'another override has a range',
+        {
+          'qux@^2.0.0': '1.0.0',
+          typescript: { '.': '^4.8.2', foo: '1.0.0' },
+        },
+        {},
+        { 'qux@^2.0.0': '1.0.0' },
+      ],
+      [
+        'another override names a package it pins',
+        { foo: '1.0.0', typescript: { '.': '^4.8.2', foo: '1.0.0' } },
+        {},
+        { foo: '1.0.0' },
+      ],
+      [
+        'another kept override pins the same package',
+        {
+          typescript: { '.': '^4.8.2', foo: '1.0.0' },
+          random: { '.': '1.0.0', foo: '1.0.0' },
+        },
+        { packages: [['random', '1.0.0']] },
+        undefined,
+      ],
+      [
+        'it pins a package twice',
+        {
+          typescript: {
+            '.': '^4.8.2',
+            'foo@^1.0.0': '1.0.0',
+            'foo@>=1.0.0': '1.0.0',
+          },
+        },
+        {},
+        undefined,
+      ],
+    ])(
+      'should drop a "." npm override on a direct dependency when %s',
+      (_, rootOverrides, installed, expected, rootDependencies = {}) => {
+        spies.push(vi.spyOn(configModule, 'readNxJson').mockReturnValue({}));
+        spies.push(
+          vi
+            .spyOn(fs, 'existsSync')
+            .mockImplementation(
+              (path) =>
+                path === 'libs/lib1/package.json' ||
+                path === 'package.json' ||
+                (path === 'package-lock.json' && installed.lockfile !== null)
+            )
+        );
+        spies.push(
+          vi
+            .spyOn(fileutilsModule, 'readJsonFile')
+            .mockImplementation((path) => {
+              if (path === 'package-lock.json') {
+                const lockFile = npmLockFile(installedGraph);
+                return {
+                  packages: { ...lockFile.packages, ...installed.lockfile },
+                };
+              }
+              if (path === 'package.json') {
+                const root = rootPackageJson();
+                return {
+                  ...root,
+                  dependencies: { ...root.dependencies, ...rootDependencies },
+                  overrides: rootOverrides,
+                };
+              }
+              if (path === 'libs/lib1/package.json') {
+                return projectPackageJson();
+              }
+            })
+        );
+        const installedGraph: ProjectGraph = {
+          ...graph,
+          nodes: {
+            ...graph.nodes,
+            ...Object.fromEntries(
+              (installed.workspacePackages ?? []).map((packageName) => [
+                packageName,
+                {
+                  type: 'lib' as const,
+                  name: packageName,
+                  data: {
+                    root: `libs/${packageName}`,
+                    metadata: { js: { packageName } },
+                  },
+                },
+              ])
+            ),
+          },
+          externalNodes: {
+            ...graph.externalNodes,
+            ...Object.fromEntries(
+              (installed.packages ?? []).map(([packageName, version]) => [
+                `npm:${packageName}@${version}`,
+                {
+                  type: 'npm' as const,
+                  name: `npm:${packageName}@${version}` as const,
+                  data: { version, hash: '', packageName },
+                },
+              ])
+            ),
+          },
+        };
+
+        expect(
+          createPackageJson('lib1', installedGraph, { root: '' }).overrides
+        ).toEqual(expected);
+      }
+    );
+
     it('should add resolutions (yarn)', () => {
       spies.push(
         vi
@@ -1630,6 +2203,569 @@ describe('createPackageJson', () => {
         expect.stringContaining('fixture-unreadable')
       );
     });
+  });
+
+  describe('local-path dependencies', () => {
+    beforeEach(() => {
+      vi.spyOn(hashModule, 'getTargetInputs').mockReturnValue({
+        selfInputs: ['{projectRoot}/**/*'],
+        dependencyInputs: ['{projectRoot}/**/*'],
+      });
+      vi.spyOn(hashModule, 'filterUsingGlobPatterns').mockImplementation(
+        (_root, files) => files
+      );
+    });
+
+    // A directory's graph version is relative to the workspace root. Bun records
+    // a tarball relative to its declarer without `file:`, pnpm from the root.
+    const createGraph = (tarballVersion: string): ProjectGraph => ({
+      nodes: {
+        myapp: {
+          type: 'app',
+          name: 'myapp',
+          data: { targets: { build: {} }, root: 'apps/myapp' },
+        },
+        lib1: {
+          type: 'lib',
+          name: 'lib1',
+          data: { targets: { build: {} }, root: 'libs/lib1' },
+        },
+      },
+      externalNodes: {
+        'npm:libvend': {
+          type: 'npm',
+          name: 'npm:libvend',
+          data: {
+            version: 'file:vendor/libvend',
+            hash: '',
+            packageName: 'libvend',
+          },
+        },
+        'npm:ltar': {
+          type: 'npm',
+          name: 'npm:ltar',
+          data: {
+            version: tarballVersion,
+            hash: '',
+            packageName: 'ltar',
+          },
+        },
+        'npm:abs': {
+          type: 'npm',
+          name: 'npm:abs',
+          data: { version: 'file:/opt/abs', hash: '', packageName: 'abs' },
+        },
+        'npm:rootvend': {
+          type: 'npm',
+          name: 'npm:rootvend',
+          data: {
+            version: 'file:vendor/rootvend',
+            hash: '',
+            packageName: 'rootvend',
+          },
+        },
+        'npm:ms': {
+          type: 'npm',
+          name: 'npm:ms',
+          data: { version: '2.1.3', hash: '', packageName: 'ms' },
+        },
+      },
+      dependencies: {
+        myapp: [
+          { source: 'myapp', target: 'lib1', type: DependencyType.static },
+          {
+            source: 'myapp',
+            target: 'npm:rootvend',
+            type: DependencyType.static,
+          },
+        ],
+        lib1: [
+          {
+            source: 'lib1',
+            target: 'npm:libvend',
+            type: DependencyType.static,
+          },
+          { source: 'lib1', target: 'npm:ltar', type: DependencyType.static },
+          { source: 'lib1', target: 'npm:abs', type: DependencyType.static },
+          { source: 'lib1', target: 'npm:ms', type: DependencyType.static },
+        ],
+      },
+    });
+    const fileMap: ProjectFileMap = {
+      myapp: [
+        createFile('apps/myapp/src/main.ts', [
+          ['apps/myapp/src/main.ts', 'lib1', DependencyType.static],
+          ['apps/myapp/src/main.ts', 'npm:rootvend', DependencyType.static],
+        ]),
+      ],
+      lib1: [
+        createFile('libs/lib1/src/index.ts', [
+          ['libs/lib1/src/index.ts', 'npm:libvend', DependencyType.static],
+          ['libs/lib1/src/index.ts', 'npm:ltar', DependencyType.static],
+          ['libs/lib1/src/index.ts', 'npm:abs', DependencyType.static],
+          ['libs/lib1/src/index.ts', 'npm:ms', DependencyType.static],
+        ]),
+      ],
+    };
+
+    it.each([
+      [
+        'bun',
+        'file:../../vendor/ltar-1.0.0.tgz',
+        '../../vendor/ltar-1.0.0.tgz',
+        {
+          abs: 'file:/opt/abs',
+          libvend: 'file:../../vendor/libvend',
+          ltar: 'file:../../vendor/ltar-1.0.0.tgz',
+          ms: '2.1.3',
+          rootvend: 'file:../../vendor/rootvend',
+        },
+      ],
+      [
+        'bun',
+        'file:1.0.0-rc.tgz',
+        '1.0.0-rc.tgz',
+        {
+          abs: 'file:/opt/abs',
+          libvend: 'file:../../vendor/libvend',
+          ltar: 'file:../../libs/lib1/1.0.0-rc.tgz',
+          ms: '2.1.3',
+          rootvend: 'file:../../vendor/rootvend',
+        },
+      ],
+      [
+        'pnpm',
+        'file:../../vendor/ltar-1.0.0.tgz',
+        'file:vendor/ltar-1.0.0.tgz',
+        {
+          abs: 'file:/opt/abs',
+          libvend: 'file:../../vendor/libvend',
+          ltar: 'file:../../vendor/ltar-1.0.0.tgz',
+          ms: '2.1.3',
+          rootvend: 'file:../../vendor/rootvend',
+        },
+      ],
+      [
+        'npm',
+        'file:../../vendor/ltar-1.0.0.tgz',
+        '../../vendor/ltar-1.0.0.tgz',
+        {
+          abs: 'file:/opt/abs',
+          libvend: 'file:vendor/libvend',
+          ltar: '../../vendor/ltar-1.0.0.tgz',
+          ms: '2.1.3',
+          rootvend: 'file:vendor/rootvend',
+        },
+      ],
+    ] as const)(
+      'should declare an inherited local-path dependency relative to the project on %s with %s',
+      (packageManager, tarballSpec, tarballVersion, expected) => {
+        vi.spyOn(configModule, 'readNxJson').mockReturnValue({
+          cli: { packageManager },
+        });
+        vi.spyOn(fs, 'existsSync').mockImplementation(
+          (path) => path === 'libs/lib1/package.json'
+        );
+        vi.spyOn(fileutilsModule, 'readJsonFile').mockImplementation((path) =>
+          path === 'libs/lib1/package.json'
+            ? {
+                name: 'lib1',
+                dependencies: {
+                  abs: 'file:/opt/abs',
+                  libvend: 'file:../../vendor/libvend/',
+                  ltar: tarballSpec,
+                  ms: '^2.1.0',
+                },
+              }
+            : {
+                name: 'root-package',
+                dependencies: { rootvend: 'file:./vendor/rootvend' },
+              }
+        );
+
+        const result = createPackageJson(
+          'myapp',
+          createGraph(tarballVersion),
+          { target: 'build', root: '', isProduction: true },
+          fileMap
+        );
+
+        expect(result.dependencies).toEqual(expected);
+      }
+    );
+
+    // The app reaches lib2 only through a graph edge none of its files use,
+    // like an excluded test importing a tool.
+    it.each([
+      [
+        'pnpm',
+        'npm:left-pad@1.3.0',
+        'link:../../../vendor/x',
+        'npm:left-pad@1.3.0',
+        'npm:left-pad@1.3.0',
+      ],
+      [
+        'bun',
+        'npm:left-pad@1.3.0',
+        'link:../../../vendor/x',
+        'npm:left-pad@1.3.0',
+        'npm:left-pad@1.3.0',
+      ],
+      [
+        'bun',
+        'npm:left-pad@1.3.0',
+        'file:1.3.0',
+        'npm:left-pad@1.3.0',
+        'npm:left-pad@1.3.0',
+      ],
+      [
+        'pnpm',
+        'link:../../../vendor/x',
+        'link:../../../vendor/x',
+        undefined,
+        'link:../../vendor/x',
+      ],
+      [
+        'bun',
+        'link:./vendor/x',
+        'link:../../../vendor/x',
+        undefined,
+        'link:../../vendor/x',
+      ],
+      [
+        'pnpm',
+        'npm:@s/x-real@file:vendor/@s/x',
+        'link:../../../vendor/x',
+        'file:./vendor/@s/x',
+        'file:../../vendor/@s/x',
+      ],
+      [
+        'bun',
+        'npm:@s/x-real@file:vendor/@s/x',
+        'link:../../../vendor/x',
+        'file:./vendor/@s/x',
+        'file:../../vendor/@s/x',
+      ],
+    ] as const)(
+      'should rebase a declared local-path spec only for the graph version it records on %s (%s, lib2 declares %s)',
+      (packageManager, graphVersion, lib2Spec, rootSpec, expected) => {
+        vi.spyOn(configModule, 'readNxJson').mockReturnValue({
+          cli: { packageManager },
+        });
+        vi.spyOn(fs, 'existsSync').mockImplementation(
+          (path) => path === 'libs/nested/lib2/package.json'
+        );
+        vi.spyOn(fileutilsModule, 'readJsonFile').mockImplementation((path) =>
+          path === 'libs/nested/lib2/package.json'
+            ? { name: 'lib2', dependencies: { x: lib2Spec } }
+            : {
+                name: 'root-package',
+                dependencies: rootSpec ? { x: rootSpec } : {},
+              }
+        );
+
+        const result = createPackageJson(
+          'myapp',
+          {
+            nodes: {
+              myapp: {
+                type: 'app',
+                name: 'myapp',
+                data: { targets: { build: {} }, root: 'apps/myapp' },
+              },
+              lib2: {
+                type: 'lib',
+                name: 'lib2',
+                data: { targets: {}, root: 'libs/nested/lib2' },
+              },
+            },
+            externalNodes: {
+              'npm:x': {
+                type: 'npm',
+                name: 'npm:x',
+                data: { version: graphVersion, hash: '', packageName: 'x' },
+              },
+            },
+            dependencies: {
+              myapp: [
+                {
+                  source: 'myapp',
+                  target: 'npm:x',
+                  type: DependencyType.static,
+                },
+                {
+                  source: 'myapp',
+                  target: 'lib2',
+                  type: DependencyType.static,
+                },
+              ],
+              lib2: [],
+            },
+          },
+          { target: 'build', root: '', isProduction: true },
+          {
+            myapp: [
+              createFile('apps/myapp/src/main.ts', [
+                ['apps/myapp/src/main.ts', 'npm:x', DependencyType.static],
+              ]),
+            ],
+            lib2: [],
+          }
+        );
+
+        expect(result.dependencies).toEqual({ x: expected });
+      }
+    );
+
+    // Unless a row sets `declarerSpec`, every declarer writes the same spec for
+    // its own `vendor/x`, which only the resolution of the import tells apart.
+    // `installed` maps the declarers whose node_modules links the package to
+    // the link's target.
+    it.each([
+      {
+        packageManager: 'pnpm',
+        scenario: 'myapp imports it and lib2 declares it',
+        importer: 'myapp',
+        declarers: ['lib2'],
+        edge: false,
+        expected: 'link:../../vendor/x',
+      },
+      {
+        packageManager: 'bun',
+        scenario: 'myapp imports it and lib2 declares it',
+        importer: 'myapp',
+        declarers: ['lib2'],
+        edge: false,
+        expected: 'file:../../vendor/x-1.0.0.tgz',
+      },
+      {
+        packageManager: 'pnpm',
+        scenario: 'lib2 imports and declares it',
+        importer: 'lib2',
+        declarers: ['lib2'],
+        edge: false,
+        expected: 'link:../../libs/nested/lib2/vendor/x',
+      },
+      {
+        packageManager: 'pnpm',
+        scenario: 'lib2 imports it and declares a link other than the root',
+        importer: 'lib2',
+        declarers: ['lib2'],
+        declarerSpec: 'link:../vendor/x',
+        installed: { lib2: 'libs/nested/vendor/x' },
+        edge: false,
+        expected: 'link:../../libs/nested/vendor/x',
+      },
+      {
+        packageManager: 'pnpm',
+        scenario:
+          "lib2 imports it and an override links lib2's declaration to the root's copy",
+        importer: 'lib2',
+        declarers: ['lib2'],
+        declarerSpec: 'link:../vendor/y',
+        installed: { lib2: 'vendor/x' },
+        edge: false,
+        expected: 'link:../../vendor/x',
+      },
+      {
+        packageManager: 'pnpm',
+        scenario:
+          'lib2 imports it and its parent declares a link nothing installed',
+        importer: 'lib2',
+        declarers: ['parent'],
+        declarerSpec: 'link:vendor/other',
+        edge: false,
+        expected: 'link:../../vendor/x',
+      },
+      {
+        packageManager: 'pnpm',
+        scenario: 'lib2 imports it and its parent declares it',
+        importer: 'lib2',
+        declarers: ['parent'],
+        edge: false,
+        expected: 'link:../../libs/nested/vendor/x',
+      },
+      {
+        packageManager: 'pnpm',
+        scenario:
+          'lib2 imports it and its parent, which it depends on, declares it',
+        importer: 'lib2',
+        declarers: ['parent'],
+        edge: true,
+        expected: 'link:../../libs/nested/vendor/x',
+      },
+      {
+        packageManager: 'bun',
+        scenario:
+          'lib2 imports it and its parent, which it depends on, declares it',
+        importer: 'lib2',
+        declarers: ['parent'],
+        edge: true,
+        expected: 'file:../../vendor/x-1.0.0.tgz',
+      },
+      {
+        packageManager: 'pnpm',
+        scenario:
+          'lib2 imports it and a project whose root only shares a prefix declares it',
+        importer: 'lib2',
+        declarers: ['prefixed'],
+        edge: false,
+        expected: 'link:../../vendor/x',
+      },
+    ] as const)(
+      'should inherit the spec the import resolves to on $packageManager when $scenario',
+      ({
+        packageManager,
+        importer,
+        declarers,
+        declarerSpec,
+        installed,
+        edge,
+        expected,
+      }) => {
+        const [graphVersion, spec] =
+          packageManager === 'pnpm'
+            ? ['link:vendor/x', 'link:vendor/x']
+            : ['vendor/x-1.0.0.tgz', 'file:vendor/x-1.0.0.tgz'];
+        const projectRoots = {
+          lib2: 'libs/nested/lib2',
+          parent: 'libs/nested',
+          prefixed: 'libs/nest',
+        };
+        const manifests = Object.fromEntries(
+          Object.entries(projectRoots).map(([name, projectRoot]) => [
+            `${projectRoot}/package.json`,
+            {
+              name,
+              dependencies: (declarers as readonly string[]).includes(name)
+                ? { x: declarerSpec ?? spec }
+                : {},
+            },
+          ])
+        );
+        vi.spyOn(configModule, 'readNxJson').mockReturnValue({
+          cli: { packageManager },
+        });
+        const installedLinks: Record<string, string> = Object.fromEntries(
+          Object.entries(installed ?? {}).map(([name, linkTarget]) => [
+            `${projectRoots[name]}/node_modules/x`,
+            linkTarget,
+          ])
+        );
+        vi.spyOn(fs, 'existsSync').mockImplementation(
+          (path) => typeof path === 'string' && path in manifests
+        );
+        vi.spyOn(fs, 'realpathSync').mockImplementation((path) => {
+          const link = String(path);
+          if (!link.includes('/node_modules/')) {
+            return link;
+          }
+          if (!(link in installedLinks)) {
+            throw new Error(`ENOENT: no such file or directory, '${link}'`);
+          }
+          return installedLinks[link];
+        });
+        vi.spyOn(fileutilsModule, 'readJsonFile').mockImplementation(
+          (path) =>
+            manifests[path] ?? {
+              name: 'root-package',
+              dependencies: { x: spec },
+            }
+        );
+        const importsX = (project: string) =>
+          project === importer
+            ? [
+                {
+                  source: project,
+                  target: 'npm:x',
+                  type: DependencyType.static,
+                },
+              ]
+            : [];
+
+        const result = createPackageJson(
+          'myapp',
+          {
+            nodes: {
+              myapp: {
+                type: 'app',
+                name: 'myapp',
+                data: { targets: { build: {} }, root: 'apps/myapp' },
+              },
+              ...Object.fromEntries(
+                Object.entries(projectRoots).map(([name, projectRoot]) => [
+                  name,
+                  {
+                    type: 'lib' as const,
+                    name,
+                    data: { targets: {}, root: projectRoot },
+                  },
+                ])
+              ),
+            },
+            externalNodes: {
+              'npm:x': {
+                type: 'npm',
+                name: 'npm:x',
+                data: { version: graphVersion, hash: '', packageName: 'x' },
+              },
+            },
+            dependencies: {
+              myapp: [
+                {
+                  source: 'myapp',
+                  target: 'lib2',
+                  type: DependencyType.static,
+                },
+                ...importsX('myapp'),
+              ],
+              lib2: [
+                ...(edge
+                  ? [
+                      {
+                        source: 'lib2',
+                        target: 'parent',
+                        type: DependencyType.static,
+                      },
+                    ]
+                  : []),
+                ...importsX('lib2'),
+              ],
+              parent: [],
+              prefixed: [],
+            },
+          },
+          { target: 'build', root: '', isProduction: true },
+          {
+            myapp: [
+              createFile('apps/myapp/src/main.ts', [
+                [
+                  'apps/myapp/src/main.ts',
+                  importer === 'myapp' ? 'npm:x' : 'lib2',
+                  DependencyType.static,
+                ],
+              ]),
+            ],
+            lib2:
+              importer === 'lib2'
+                ? [
+                    createFile('libs/nested/lib2/src/index.ts', [
+                      [
+                        'libs/nested/lib2/src/index.ts',
+                        'npm:x',
+                        DependencyType.static,
+                      ],
+                    ]),
+                  ]
+                : [],
+            parent: [],
+            prefixed: [],
+          }
+        );
+
+        expect(result.dependencies).toEqual({ x: expected });
+      }
+    );
   });
 });
 

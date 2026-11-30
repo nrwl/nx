@@ -24,8 +24,10 @@ import {
 } from '@nx/devkit';
 import { getLockFileName, getRootTsConfigPath } from '@nx/js';
 import {
+  BUN_INSTALL_SETTINGS_INPUTS,
   isUsingTsSolutionSetup,
   pnpmInstallSettingsInputsForInferredTarget,
+  shouldIncludeBunInstallSettingsInputs,
   shouldIncludePnpmMajorRuntimeInput,
   addBuildAndWatchDepsTargets,
 } from '@nx/js/internal';
@@ -71,6 +73,11 @@ export const createNodes: CreateNodes<RspackPluginOptions> = [
       packageManager,
       context.workspaceRoot
     );
+    const includeBunInstallSettingsInputs =
+      shouldIncludeBunInstallSettingsInputs(
+        packageManager,
+        context.workspaceRoot
+      );
     try {
       return await createNodesFromFiles(
         (configFile, options, context) =>
@@ -83,7 +90,8 @@ export const createNodes: CreateNodes<RspackPluginOptions> = [
             packageManager,
             pmc,
             lockFileName,
-            includePnpmMajorRuntimeInput
+            includePnpmMajorRuntimeInput,
+            includeBunInstallSettingsInputs
           ),
         configFilePaths,
         options,
@@ -109,7 +117,8 @@ async function createNodesInternal(
   packageManager: PackageManager,
   pmc: ReturnType<typeof getPackageManagerCommand>,
   lockFileName: string,
-  includePnpmMajorRuntimeInput: boolean
+  includePnpmMajorRuntimeInput: boolean,
+  includeBunInstallSettingsInputs: boolean
 ) {
   const projectRoot = dirname(configFilePath);
   // Do not create a project if package.json and project.json isn't there.
@@ -136,7 +145,12 @@ async function createNodesInternal(
   const nodeHash = hashArray([
     hashFile(join(context.workspaceRoot, configFilePath)),
     lockFileHash,
-    hashObject({ ...options, isTsSolutionSetup, includePnpmMajorRuntimeInput }),
+    hashObject({
+      ...options,
+      isTsSolutionSetup,
+      includePnpmMajorRuntimeInput,
+      includeBunInstallSettingsInputs,
+    }),
     hashObject(packageJson),
   ]);
   // We do not want to alter how the hash is calculated, so appending the config file path to the hash
@@ -154,7 +168,8 @@ async function createNodesInternal(
         isTsSolutionSetup,
         packageManager,
         pmc,
-        includePnpmMajorRuntimeInput
+        includePnpmMajorRuntimeInput,
+        includeBunInstallSettingsInputs
       )
     );
   }
@@ -180,7 +195,8 @@ async function createRspackTargets(
   isTsSolutionSetup: boolean,
   packageManager: PackageManager,
   pmc: ReturnType<typeof getPackageManagerCommand>,
-  includePnpmMajorRuntimeInput: boolean
+  includePnpmMajorRuntimeInput: boolean,
+  includeBunInstallSettingsInputs: boolean
 ): Promise<RspackTargets> {
   const namedInputs = getNamedInputs(projectRoot, context);
 
@@ -237,16 +253,31 @@ async function createRspackTargets(
     dependsOn: [`^${options.buildTargetName}`],
     inputs: [
       ...buildInputs,
-      // The build can emit a pruned pnpm deploy output (NxAppRspackPlugin
-      // with generatePackageJson), whose install settings come from these
-      // otherwise-unhashed root sources.
+      // A dependency consumed as built is read from its build's outputs.
+      { dependentTasksOutputFiles: '**/*', transitive: true },
+      // The build can emit a pruned pnpm or Bun deploy output
+      // (NxAppRspackPlugin with generatePackageJson), whose install settings
+      // come from these otherwise-unhashed root sources.
       ...(packageManager === 'pnpm'
         ? pnpmInstallSettingsInputsForInferredTarget(
             includePnpmMajorRuntimeInput
           )
         : []),
+      ...(includeBunInstallSettingsInputs ? BUN_INSTALL_SETTINGS_INPUTS : []),
     ],
     outputs,
+    metadata: {
+      technologies: ['rspack'],
+      description: 'Runs Rspack build',
+      help: {
+        command: `${pmc.exec} rspack build --help`,
+        example: {
+          options: {
+            json: 'stats.json',
+          },
+        },
+      },
+    },
   };
 
   const devServerReadyWhen = getDevServerReadyWhen(
@@ -264,6 +295,18 @@ async function createRspackTargets(
       env,
     },
     readyWhen: devServerReadyWhen,
+    metadata: {
+      technologies: ['rspack'],
+      description: 'Starts Rspack dev server',
+      help: {
+        command: `${pmc.exec} rspack serve --help`,
+        example: {
+          options: {
+            port: 4201,
+          },
+        },
+      },
+    },
   };
 
   targets[options.previewTargetName] = {
@@ -276,6 +319,18 @@ async function createRspackTargets(
       env,
     },
     readyWhen: devServerReadyWhen,
+    metadata: {
+      technologies: ['rspack'],
+      description: 'Starts Rspack dev server in production mode',
+      help: {
+        command: `${pmc.exec} rspack serve --help`,
+        example: {
+          options: {
+            port: 4201,
+          },
+        },
+      },
+    },
   };
 
   targets[options.serveStaticTargetName] = {

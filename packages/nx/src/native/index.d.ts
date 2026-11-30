@@ -73,9 +73,25 @@ export declare class FileLock {
   locked: boolean
   constructor(lockFilePath: string)
   unlock(): void
+  /**
+   * Whether anybody holds the lock, the caller included. A free lock is
+   * briefly taken and released to answer.
+   */
   check(): boolean
   wait(): Promise<void>
+  /**
+   * Resolves `true` once nobody holds the lock, `false` if `timeoutMs` passes
+   * first. `Infinity` is `wait()`; negative or NaN throws synchronously.
+   * Leaves `locked` as it was.
+   */
+  waitTimeout(timeoutMs: number): Promise<boolean>
   lock(): void
+  /**
+   * `lock()` that gives up: `false` if the lock is still held after
+   * `timeoutMs`. `0` is a single attempt and `Infinity` is `lock()`;
+   * negative or NaN throws. As with `tryLock()`, `false` leaves `locked` true.
+   */
+  lockTimeout(timeoutMs: number): boolean
   /** Takes the lock without blocking; false means another handle holds it. */
   tryLock(): boolean
 }
@@ -114,10 +130,6 @@ export declare class HttpRemoteCache {
   store(hash: string, cacheDirectory: string, terminalOutput: string, code: number): Promise<boolean>
 }
 
-/**
- * The hasher's handle on an index: lists only after catching up with the
- * watch behind it.
- */
 export declare class IgnoredIndexReader {
 
 }
@@ -289,6 +301,11 @@ export declare class RustPseudoTerminal {
    * this makes it possible to be backwards compatible with the old implementation
    */
   fork(id: string, forkScript: string, pseudoIpcPath: string, commandDir: string | undefined | null, jsEnv: Record<string, string> | undefined | null, execArgv: Array<string> | undefined | null, quiet: boolean, commandLabel?: string | undefined | null): ChildProcess
+  /**
+   * Release the pty master and slave file descriptors. Idempotent, and a
+   * no-op while a command is still running.
+   */
+  shutdown(): void
 }
 
 export declare class TaskDetails {
@@ -311,9 +328,9 @@ export declare class TaskHasher {
    * Like `hash_plans`, but only for the plans the planner did not defer
    * (`HashPlans::deferred`: a task that reads another task's outputs, or a
    * disk-backed fileset whose directory contains, or sits inside, an
-   * upstream task's output). The rest are left out and hash once those
-   * tasks have run; their ids are absent from the result and need no entry
-   * in `per_task_envs`.
+   * upstream task's output, or one that hashes its absolute cwd). The rest
+   * are left out and hash where they run; their ids are absent from the
+   * result and need no entry in `per_task_envs`.
    */
   hashPlansUpfront(hashPlans: ExternalObject<Record<string, Array<HashInstruction>>>, perTaskEnvs: Record<string, Record<string, string>>, cwd: string, collectTaskInputs?: boolean | undefined | null): Record<string, HashDetails>
   /**
@@ -365,39 +382,26 @@ export declare class TaskInvocationTracker {
 }
 
 /**
- * One stored version of a commit's Ultracache configurations. Handed to the hash planner as-is.
- * A fresh import holds every entry; a handle reopened from storage reads
- * them per task as they are asked for and remembers them, so it costs the
- * tasks it plans rather than the workspace's whole set.
+ * One pinned version of a commit's configurations. Reads and caches only the
+ * requested tasks, their distinct input lists, and the globs those lists use.
  */
 export declare class UltracacheConfigurations {
   get commit(): string
   get resolution(): UltracacheConfigurationResolution
 }
 
-/**
- * The workspace database's Ultracache configurations. Each import is its own version,
- * keyed by commit and fetch time, so a run that pinned one keeps reading it
- * while a newer one is imported. Failures throw with a `code` JS maps to a
- * skip reason: `STORE_UNAVAILABLE`, `INVALID_RESPONSE` or `WRITE_FAILED`.
- */
+/** The workspace database's Ultracache configurations, pinned by commit and fetch time. */
 export declare class UltracacheConfigurationStore {
   constructor(db: ExternalObject<NxDbConnection>)
-  /**
-   * Stores the set the Nx Cloud client read for `requested_commit` as a new
-   * version, and returns it with every entry in hand.
-   */
+  /** Compatibility with consumers of the original native JSON importer. */
   import(options: UltracacheConfigurationImportOptions): UltracacheConfigurations
-  /**
-   * The newest stored set for `commit`, without touching the network;
-   * `null` when none is stored or its row cannot be read. Reads only the
-   * version's summary row.
-   */
+  /** Imports the older Cloud API one JS property at a time. */
+  importEntries(requestedCommit: string, configurations: Readonly<Record<string, { commit: string; inputs: readonly string[] }>>): UltracacheConfigurations
+  /** Verifies and imports the immutable manifest and its referenced objects. */
+  importFiles(requestedCommit: string, manifestPath: string, filesDirectory: string): UltracacheConfigurations
+  /** The newest stored set for this commit, reading only its summary. */
   get(commit: string): UltracacheConfigurations | null
-  /**
-   * Exactly the version of `commit` fetched at `fetched_at`; `null` when it
-   * is not stored or its row cannot be read.
-   */
+  /** The exact version handed to the worker by its coordinator. */
   getVersion(commit: string, fetchedAt: number): UltracacheConfigurations | null
 }
 
@@ -860,8 +864,9 @@ export declare function getMainWorktreeRoot(workspaceRoot: string): string | nul
 export declare function getTransformableOutputs(outputs: Array<string>): Array<string>
 
 /**
- * Tasks whose Ultracache configuration read another task's outputs: they
- * hash after their producers ran, because those files only exist then. Needs
+ * Tasks hashing unstable files whose Ultracache configuration read another
+ * task's outputs: they hash after their producers ran, because those files
+ * only exist then. Any other task hashes its tracked reads alone. Needs
  * no project graph, so the client can call it before the first hashing wave
  * on the daemon path.
  * Opted-out and custom-hasher tasks are not excluded: deferring a task that
@@ -1344,6 +1349,8 @@ export interface Target {
   options?: string
   configurations?: string
   parallelism?: boolean
+  /** The workspace project a local `@nx/*` executor loads from. */
+  executorProject?: string
 }
 
 /** A representation of the invocation of an Executor */
@@ -1511,6 +1518,11 @@ export interface TaskUltracacheSettings {
    * pattern to a directory instead of leading with `**`.
    */
   ignoreWrites?: Array<string>
+  /**
+   * Hash recorded reads of unstable files too: those `.gitignore` or
+   * `.nxignore` exclude, such as dependency outputs. Defaults to `true`.
+   */
+  includeUnstableFiles?: boolean
 }
 
 export interface TerminalOutputRecord {
@@ -1609,6 +1621,8 @@ export interface UltracacheReport {
   diagnostics: Array<UltracacheDiagnostic>
   resolution: UltracacheConfigurationResolution
 }
+
+export declare function unmatchedProjectPatterns(projectGraph: ExternalObject<ProjectGraph>, patterns: Array<string>): Array<string>
 
 export interface UpdatedWorkspaceFiles {
   fileMap: FileMap

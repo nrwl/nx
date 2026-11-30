@@ -1,5 +1,6 @@
 import { TempFs } from '../../internal-testing-utils/temp-fs';
-import { rmSync } from 'fs';
+import { rmSync, writeFileSync } from 'fs';
+import { createHash } from 'crypto';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import {
@@ -1425,6 +1426,233 @@ describe('task planner', () => {
     }
   );
 
+  it.each([
+    {
+      name: 'a third-party executor with declared externals',
+      executor: 'nx:run-commands',
+      declared: ['declared'],
+      expected: ['npm:declared', 'npm:declared-dep'],
+    },
+    {
+      name: 'a third-party executor without declared externals',
+      executor: 'nx:run-commands',
+      expected: ['AllExternalDependencies'],
+    },
+    {
+      name: 'a third-party executor declaring no externals',
+      executor: 'nx:run-commands',
+      declared: [],
+      expected: [],
+    },
+    {
+      name: 'an installed @nx executor with declared externals',
+      executor: '@nx/installed:build',
+      declared: ['declared'],
+      expected: [
+        'npm:@nx/installed',
+        'npm:declared',
+        'npm:declared-dep',
+        'npm:installed-dep',
+      ],
+    },
+    {
+      name: 'an installed @nx executor without declared externals',
+      executor: '@nx/installed:build',
+      expected: ['npm:@nx/installed', 'npm:installed-dep'],
+    },
+    {
+      name: 'a local @nx executor named after its project',
+      executor: '@nx/local:build',
+      expected: ['@nx/local:libs/local/**/*', 'AllExternalDependencies'],
+    },
+    {
+      name: 'a local @nx executor found by package name',
+      executor: '@nrwl/packaged:build',
+      expected: [
+        'packaged-plugin:libs/packaged/**/*',
+        'AllExternalDependencies',
+      ],
+    },
+    {
+      name: 'a local @nx executor found by tsconfig path alias',
+      executor: '@nx/aliased:build',
+      expected: [
+        'differently-named:libs/differently-named/**/*',
+        'AllExternalDependencies',
+      ],
+    },
+    {
+      name: 'a local @nx executor with declared externals',
+      executor: '@nx/local:build',
+      declared: ['declared'],
+      expected: [
+        '@nx/local:libs/local/**/*',
+        'npm:declared',
+        'npm:declared-dep',
+      ],
+    },
+    {
+      name: 'an @nx executor that is neither installed nor a project',
+      executor: '@nx/missing:build',
+      expected: ['AllExternalDependencies'],
+    },
+  ])(
+    'should plan executor inputs for $name',
+    ({ executor, declared, expected }) => {
+      const builder = new ProjectGraphBuilder();
+      builder.addNode({
+        name: 'app',
+        type: 'app',
+        data: {
+          root: 'apps/app',
+          targets: {
+            build: {
+              executor,
+              inputs: [
+                '{projectRoot}/**/*',
+                ...(declared ? [{ externalDependencies: declared }] : []),
+              ],
+            },
+          },
+        },
+      });
+      builder.addNode({
+        name: '@nx/local',
+        type: 'lib',
+        data: { root: 'libs/local', targets: {} },
+      });
+      builder.addNode({
+        name: 'packaged-plugin',
+        type: 'lib',
+        data: {
+          root: 'libs/packaged',
+          metadata: { js: { packageName: '@nrwl/packaged' } },
+          targets: {},
+        },
+      });
+      builder.addNode({
+        name: 'differently-named',
+        type: 'lib',
+        data: { root: 'libs/differently-named', targets: {} },
+      });
+      tempFs.createFileSync(
+        'tsconfig.base.json',
+        JSON.stringify({
+          compilerOptions: {
+            paths: {
+              '@nx/aliased': ['libs/differently-named/src/index.ts'],
+            },
+          },
+        })
+      );
+      for (const packageName of [
+        '@nx/installed',
+        'installed-dep',
+        'declared',
+        'declared-dep',
+        'unrelated',
+      ]) {
+        builder.addExternalNode({
+          name: `npm:${packageName}`,
+          type: 'npm',
+          data: { packageName, version: '1.0.0' },
+        });
+      }
+      builder.addStaticDependency('npm:@nx/installed', 'npm:installed-dep');
+      builder.addStaticDependency('npm:declared', 'npm:declared-dep');
+      const graph = builder.getUpdatedProjectGraph();
+      const tasks = createTaskGraph(
+        graph,
+        {},
+        ['app'],
+        ['build'],
+        undefined,
+        {}
+      );
+      const planner = new HashPlanner(
+        {},
+        transferProjectGraph(toRustProjectGraph(graph, tempFs.tempDir))
+      );
+      const plan = planner.getPlans(['app:build'], tasks)['app:build'];
+
+      expect(
+        plan.filter(
+          (instruction) =>
+            instruction.startsWith('npm:') ||
+            instruction === 'AllExternalDependencies' ||
+            (!instruction.startsWith('app:') && instruction.includes(':libs/'))
+        )
+      ).toEqual(expected);
+    }
+  );
+
+  it('should invalidate a task when its tsconfig-aliased local executor changes', () => {
+    tempFs.createFileSync(
+      'tsconfig.base.json',
+      JSON.stringify({
+        compilerOptions: {
+          paths: { '@nx/aliased': ['libs/plugin-src/src/index.ts'] },
+        },
+      })
+    );
+    const builder = new ProjectGraphBuilder();
+    builder.addNode({
+      name: 'app',
+      type: 'app',
+      data: {
+        root: 'apps/app',
+        targets: {
+          build: {
+            executor: '@nx/aliased:build',
+            inputs: ['{projectRoot}/**/*'],
+          },
+        },
+      },
+    });
+    builder.addNode({
+      name: 'plugin-src',
+      type: 'lib',
+      data: { root: 'libs/plugin-src', targets: {} },
+    });
+    const graph = builder.getUpdatedProjectGraph();
+    const tasks = createTaskGraph(graph, {}, ['app'], ['build'], undefined, {});
+    const ref = transferProjectGraph(toRustProjectGraph(graph, tempFs.tempDir));
+    const planner = new HashPlanner({}, ref);
+
+    const hashWithExecutorSource = (executorHash: string) => {
+      const files = testOnlyTransferFileMap(
+        {
+          app: [{ file: 'apps/app/main.ts', hash: 'app-hash' }],
+          'plugin-src': [
+            { file: 'libs/plugin-src/src/index.ts', hash: executorHash },
+          ],
+        },
+        []
+      );
+      const hasher = new TaskHasher(
+        tempFs.tempDir,
+        ref,
+        files.projectFiles,
+        files.allWorkspaceFiles,
+        Buffer.from('{}'),
+        {},
+        undefined,
+        { selectivelyHashTsConfig: false },
+        files.ignoredIndex
+      );
+      return hasher.hashPlans(
+        planner.getPlansReference(['app:build'], tasks),
+        { 'app:build': {} },
+        tempFs.tempDir,
+        true
+      )['app:build'].value;
+    };
+
+    expect(hashWithExecutorSource('changed')).not.toBe(
+      hashWithExecutorSource('original')
+    );
+  });
+
   it('should interpolate {projectRoot} and {projectName} in {workspaceRoot} input patterns', async () => {
     let projectFileMap = {
       parent: [
@@ -1904,6 +2132,15 @@ describe('task planner', () => {
     });
   });
   describe('ultracache configurations', () => {
+    // Tracked reads only, unless a test turns unstable files back on.
+    function excludeUnstableFiles(
+      taskGraph: ReturnType<typeof createTaskGraph>
+    ) {
+      for (const task of Object.values(taskGraph.tasks)) {
+        task.ultracache = { includeUnstableFiles: false };
+      }
+    }
+
     function fixture(
       opts: {
         cyclic?: boolean;
@@ -1966,6 +2203,7 @@ describe('task planner', () => {
         undefined,
         {}
       );
+      excludeUnstableFiles(taskGraph);
       const nxJson = {
         namedInputs: { prod: ['default', '!{projectRoot}/**/*.spec.ts'] },
       } as any;
@@ -2029,6 +2267,143 @@ describe('task planner', () => {
       });
       return new UltracacheConfigurationStore(configurationDb).get(commit);
     }
+
+    it('keeps task hashes, exclusions, diagnostics and deferral identical across import formats', async () => {
+      const { planner, taskGraph, projectGraph } = fixture();
+      // The files are written after the file map is built, so read the disk.
+      taskGraph.tasks['parent:build'].ultracache = {
+        includeUnstableFiles: true,
+      };
+      const taskIds = ['parent:build', 'child:build'];
+      const parent = {
+        inputs: [
+          'libs/parent/src/**/*.ts',
+          '!libs/parent/src/**/*.spec.ts',
+          'dist/libs/child/report.json',
+          'libs/child/fileb.ts',
+        ],
+        outputs: ['dist/parent/log.txt'],
+      };
+      const child = {
+        inputs: ['libs/child/fileb.ts'],
+        outputs: ['dist/libs/child/report.json'],
+      };
+      const configs = { 'parent:build': parent, 'child:build': child };
+      const sha = (bytes: string) =>
+        createHash('sha256').update(bytes).digest('hex');
+      const writeObject = (value: unknown) => {
+        const bytes = JSON.stringify(value);
+        const id = sha(bytes);
+        writeFileSync(join(configurationDbDir, id + '.json'), bytes);
+        return { id, sizeBytes: Buffer.byteLength(bytes) };
+      };
+      const globs = [...parent.inputs, ...parent.outputs];
+      const page = writeObject(
+        Object.fromEntries(globs.map((glob, id) => [glob, id]))
+      );
+      const compact = writeObject({
+        inputs: parent.inputs.map((g) => globs.indexOf(g)),
+        outputs: parent.outputs.map((g) => globs.indexOf(g)),
+      });
+      const v2 = writeObject(child);
+      const parentId = sha(JSON.stringify(parent));
+      const manifestPath = join(configurationDbDir, 'manifest.json');
+      writeFileSync(
+        manifestPath,
+        JSON.stringify({
+          enabled: true,
+          updatedAt: 7,
+          tasks: {
+            'parent:build': {
+              commit: 'ancestor',
+              project: 'parent',
+              artifactId: parentId,
+            },
+            'child:build': {
+              commit: 'head',
+              project: 'child',
+              artifactId: v2.id,
+            },
+          },
+          artifacts: {
+            [parentId]: {
+              sizeBytes: compact.sizeBytes,
+              storageVersion: 3,
+              objectChecksum: compact.id,
+              dictionaryPageIds: [page.id],
+            },
+            [v2.id]: { sizeBytes: v2.sizeBytes },
+          },
+          dictionaryPages: { [page.id]: { sizeBytes: page.sizeBytes } },
+        })
+      );
+      const db = new UltracacheConfigurationStore(configurationDb);
+      const legacy = configurationsFor(configs);
+      const fromObject = db.importEntries(
+        'legacy-object',
+        Object.fromEntries(
+          Object.entries(configs).map(([id, config]) => [
+            id,
+            { commit: 'head', ...config },
+          ])
+        )
+      );
+      const imported = db.importFiles('head', manifestPath, configurationDbDir);
+      const pinned = db.getVersion('head', imported.resolution.fetchedAt);
+      await tempFs.createFiles({
+        'libs/parent/src/file.ts': 'included',
+        'libs/parent/src/ignored.spec.ts': 'excluded',
+        'libs/child/fileb.ts': 'shared',
+        'dist/libs/child/report.json': '{}',
+        'dist/parent/log.txt': 'recorded output',
+      });
+      const files = testOnlyTransferFileMap({ parent: [], child: [] }, []);
+      const hasher = new TaskHasher(
+        tempFs.tempDir,
+        transferProjectGraph(toRustProjectGraph(projectGraph)),
+        files.projectFiles,
+        files.allWorkspaceFiles,
+        Buffer.from('{}'),
+        {},
+        undefined,
+        { selectivelyHashTsConfig: false },
+        files.ignoredIndex
+      );
+      const hash = (handle: typeof legacy) =>
+        hasher.hashPlans(
+          planner.getPlansReference(taskIds, taskGraph, handle),
+          { 'parent:build': {}, 'child:build': {} },
+          tempFs.tempDir,
+          true
+        );
+      const expected = hash(legacy);
+      expect(expected['parent:build'].inputs.files).toContain(
+        'libs/parent/src/file.ts'
+      );
+      expect(expected['parent:build'].inputs.files).not.toContain(
+        'libs/parent/src/ignored.spec.ts'
+      );
+      expect(expected['parent:build'].inputs.files).not.toContain(
+        'dist/parent/log.txt'
+      );
+      for (const handle of [fromObject, imported, pinned]) {
+        expect(hash(handle)).toEqual(expected);
+        const report = getUltracacheReport(handle, {
+          ...getUltracacheSettings(taskGraph),
+          'missing:task': null,
+        });
+        expect(report.used).toEqual(['child:build', 'parent:build']);
+        expect(report.diagnostics).toEqual([
+          expect.objectContaining({
+            taskId: 'missing:task',
+            reason: 'missing',
+          }),
+        ]);
+        expect(getUltracacheDeferredTaskIds(handle, taskGraph)).toEqual([
+          'parent:build',
+        ]);
+      }
+    });
 
     it('leaves plans byte-identical when no task has an Ultracache configuration', () => {
       const { planner, taskGraph } = fixture();
@@ -2121,8 +2496,8 @@ describe('task planner', () => {
           },
         })
       )['parent:build'];
-      expect(plan).toContain('files:[libs/child/readme.md]');
-      expect(plan).toContain('files:[libs/parent/a.spec.ts]');
+      expect(plan).toContain('child:libs/child/readme.md');
+      expect(plan).toContain('parent:libs/parent/a.spec.ts');
     });
 
     it("keeps an always input's declared files", () => {
@@ -2171,7 +2546,7 @@ describe('task planner', () => {
 
       expect(plan).toContain('child:libs/child/**/*');
       expect(plan).not.toContainEqual(
-        expect.stringMatching(/^files:\[libs\/child\/src\/index\.ts[,\]]/)
+        expect.stringMatching(/^child:libs\/child\/src\/index\.ts(,|$)/)
       );
       expect(
         plan.filter((entry) => entry.startsWith('io-snapshot:'))
@@ -2212,9 +2587,10 @@ describe('task planner', () => {
       )['parent:build'];
       expect(plan).toEqual(
         expect.arrayContaining([
-          'files:[libs/child/src/index.ts]',
-          // Reads under no project root belong to the task's own project.
-          'files:[docs/readme.md,libs/parent/src/**/*.ts]',
+          'child:libs/child/src/index.ts',
+          // A read under no project root is a workspace fileset.
+          'workspace:[{workspaceRoot}/docs/readme.md]',
+          'parent:libs/parent/src/**/*.ts',
           'parent:ProjectConfiguration',
           'child:ProjectConfiguration',
           'env:TESTENV',
@@ -2225,9 +2601,13 @@ describe('task planner', () => {
           expect.stringMatching(/^io-snapshot:\d+$/),
         ])
       );
-      expect(plan).not.toContainEqual(
-        expect.stringMatching(/^(parent|child):libs\//)
-      );
+      // The declared filesets are gone: only the reads are left.
+      expect(
+        plan.filter((entry) => /^(parent|child):libs\//.test(entry))
+      ).toEqual([
+        'child:libs/child/src/index.ts',
+        'parent:libs/parent/src/**/*.ts',
+      ]);
       expect(plan).not.toContain('parent:TsConfig');
       expect(plan).not.toContain('child:TsConfig');
       expect(plan).not.toContain(
@@ -2253,7 +2633,8 @@ describe('task planner', () => {
           'parent:json:libs/parent/package.json[version]',
           // Both files are hashed whole too: the native instructions cover
           // only selected fields and a stripped tsconfig.
-          'files:[libs/parent/package.json,tsconfig.base.json]',
+          'parent:libs/parent/package.json',
+          'workspace:[{workspaceRoot}/tsconfig.base.json]',
         ])
       );
     });
@@ -2276,7 +2657,9 @@ describe('task planner', () => {
       )['parent:build'];
       // Externals hash resolved versions, not package.json scripts or the
       // rest of the lockfile.
-      expect(plan).toContain('files:[package.json,tools/x.ts,yarn.lock]');
+      expect(plan).toContain(
+        'workspace:[{workspaceRoot}/package.json,{workspaceRoot}/tools/x.ts,{workspaceRoot}/yarn.lock]'
+      );
       expect(plan).toContain('AllExternalDependencies');
       expect(plan).not.toContainEqual(expect.stringMatching(/node_modules/));
     });
@@ -2307,6 +2690,7 @@ describe('task planner', () => {
           undefined,
           {}
         );
+        excludeUnstableFiles(taskGraph);
         const planner = new HashPlanner(
           {} as any,
           transferProjectGraph(toRustProjectGraph(projectGraph))
@@ -2353,8 +2737,9 @@ describe('task planner', () => {
           expect(plan).toContain(external);
           expect(plan).not.toContain('npm:lodash');
           expect(plan).not.toContain('AllExternalDependencies');
+          expect(plan).toContain('tools:tools/audit-deps.js');
           expect(plan).toContain(
-            'files:[package-lock.json,tools/audit-deps.js]'
+            'workspace:[{workspaceRoot}/package-lock.json]'
           );
         }
       );
@@ -2375,7 +2760,7 @@ describe('task planner', () => {
             'tools:audit': { inputs: ['tools/audit-deps.js'] },
           })
         )['tools:audit'];
-        expect(plan).toContain('files:[tools/audit-deps.js]');
+        expect(plan).toContain('tools:tools/audit-deps.js');
         expect(plan).not.toContainEqual(
           expect.stringMatching(/package-lock\.json/)
         );
@@ -2413,8 +2798,7 @@ describe('task planner', () => {
       )['parent:build'];
       expect(plan).toContain('env:MODE');
       expect(plan).not.toContain('child:libs/child/**/*');
-      // Dependency outputs count through the reads the trace recorded.
-      expect(plan).not.toContain('**/*.d.ts:dist/libs/child');
+      expect(plan).toContain('**/*.d.ts:dist/libs/child');
     });
 
     it("keeps a selected project's read that its declared negation excludes", () => {
@@ -2445,9 +2829,7 @@ describe('task planner', () => {
       const childGroup = plan.find((entry) =>
         entry.includes('libs/child/fileb.ts')
       );
-      expect(childGroup).toBe(
-        'files:[libs/child/a.gen.ts,libs/child/fileb.ts]'
-      );
+      expect(childGroup).toBe('child:libs/child/a.gen.ts,libs/child/fileb.ts');
     });
 
     it.each([
@@ -2528,7 +2910,7 @@ describe('task planner', () => {
         },
       ],
     ])(
-      'replaces a declared includeIgnored group from a %s input with the reads',
+      'replaces a declared includeIgnored group from a %s input with the reads when the target includes unstable files',
       (_, declare) => {
         const { taskGraph, projectGraph } = fixture();
         declare(projectGraph);
@@ -2543,12 +2925,23 @@ describe('task planner', () => {
           ['parent:build'].find((entry) => entry.includes('libs/child/gen/**'));
         expect(declared).toBeDefined();
 
+        const configurations = configurationsFor({
+          'parent:build': { inputs: ['libs/child/gen/used.json'] },
+        });
+        // Recorded reads match tracked files only, so the declared group stays.
+        expect(
+          planner.getPlans(['parent:build'], taskGraph, configurations)[
+            'parent:build'
+          ]
+        ).toContain(declared);
+
+        taskGraph.tasks['parent:build'].ultracache = {
+          includeUnstableFiles: true,
+        };
         const plan = planner.getPlans(
           ['parent:build'],
           taskGraph,
-          configurationsFor({
-            'parent:build': { inputs: ['libs/child/gen/used.json'] },
-          })
+          configurations
         )['parent:build'];
         // An unread ignored file no longer reaches the hash; a read one does.
         expect(plan).not.toContain(declared);
@@ -2578,28 +2971,48 @@ describe('task planner', () => {
       expect(markerWith({ ignoreReads: [] })).toBe(none);
       // Recorded writes are never used, so their exclusions don't count.
       expect(markerWith({ ignoreWrites: ['tmp/**', 'cache/**'] })).toBe(none);
+      // It decides whether the recording holds unstable files, as it does by default.
+      expect(markerWith({ includeUnstableFiles: true })).toBe(none);
+      expect(markerWith({ includeUnstableFiles: false })).not.toBe(none);
     });
 
-    it("hashes reads of a producer task's outputs from disk and defers the task", () => {
-      const { planner, taskGraph } = fixture();
+    it("leaves a task that read a producer's outputs undeferred when the target excludes unstable files", () => {
+      const { taskGraph } = fixture();
       const configurations = configurationsFor({
         'parent:build': {
           inputs: ['dist/libs/child/index.js'],
         },
       });
-      const plan = planner.getPlans(
-        ['parent:build'],
-        taskGraph,
-        configurations
-      )['parent:build'];
-      expect(plan).toContain('files:[dist/libs/child/index.js]');
-      expect(plan).not.toContainEqual(
-        expect.stringMatching(/^dist\/libs\/child\/index\.js:/)
+      expect(getUltracacheDeferredTaskIds(configurations, taskGraph)).toEqual(
+        []
       );
-      expect(getUltracacheDeferredTaskIds(configurations, taskGraph)).toEqual([
-        'parent:build',
-      ]);
     });
+
+    // Unset follows the default.
+    it.each([undefined, {}, { includeUnstableFiles: true }])(
+      "hashes reads of a producer task's outputs from disk and defers the task when its ultracache is %j",
+      (ultracache) => {
+        const { planner, taskGraph } = fixture();
+        taskGraph.tasks['parent:build'].ultracache = ultracache;
+        const configurations = configurationsFor({
+          'parent:build': {
+            inputs: ['dist/libs/child/index.js'],
+          },
+        });
+        const plan = planner.getPlans(
+          ['parent:build'],
+          taskGraph,
+          configurations
+        )['parent:build'];
+        expect(plan).toContain('files:[dist/libs/child/index.js]');
+        expect(plan).not.toContainEqual(
+          expect.stringMatching(/^dist\/libs\/child\/index\.js:/)
+        );
+        expect(getUltracacheDeferredTaskIds(configurations, taskGraph)).toEqual(
+          ['parent:build']
+        );
+      }
+    );
 
     it('reports eligibility the same way it plans', () => {
       const { planner, taskGraph } = fixture();
@@ -2682,9 +3095,7 @@ describe('task planner', () => {
         taskGraph,
         configurations
       )['parent:build'];
-      expect(plan).toContainEqual(
-        expect.stringMatching(/^files:\[\*\*\/\*\.gen,/)
-      );
+      expect(plan).toContain('workspace:[{workspaceRoot}/**/*.gen]');
       expect(
         getUltracacheReport(configurations, getUltracacheSettings(taskGraph))
           .used
@@ -2711,8 +3122,10 @@ describe('task planner', () => {
         expect.stringMatching(/^(parent|child):libs\//)
       );
       expect(plan).not.toContainEqual(expect.stringMatching(/TsConfig$/));
-      // Nothing read, so no file group at all, declared includeIgnored included.
-      expect(plan.filter((i) => i.startsWith('files:'))).toEqual([]);
+      // Nothing read, so the declared includeIgnored fileset is the only group.
+      expect(plan.filter((i) => i.startsWith('files:'))).toEqual([
+        'files:[libs/parent/generated]',
+      ]);
     });
 
     it('replaces dependency filesets on cyclic graphs too (non-memo traversal)', () => {
@@ -2724,12 +3137,15 @@ describe('task planner', () => {
           'parent:build': { inputs: ['libs/child/src/index.ts'] },
         })
       )['parent:build'];
-      expect(plan).toContain('files:[libs/child/src/index.ts]');
-      expect(plan).not.toContainEqual(expect.stringMatching(/^child:libs\//));
+      expect(plan).toContain('child:libs/child/src/index.ts');
+      expect(plan).not.toContain('child:libs/child/**/*');
     });
 
-    it("defers a task whose reads sit under a producer's declared outputs", () => {
+    it("defers a task that includes unstable files when its reads sit under a producer's declared outputs", () => {
       const { taskGraph } = fixture();
+      taskGraph.tasks['parent:build'].ultracache = {
+        includeUnstableFiles: true,
+      };
       const configurations = configurationsFor({
         'parent:build': { inputs: ['dist/libs/child/index.js'] },
       });
@@ -2782,6 +3198,7 @@ describe('task planner', () => {
         undefined,
         {}
       );
+      excludeUnstableFiles(taskGraph);
       const planner = new HashPlanner(
         {} as any,
         transferProjectGraph(toRustProjectGraph(projectGraph))
@@ -2813,9 +3230,9 @@ describe('task planner', () => {
         taskGraph,
         configurations
       )['parent:build'];
-      // Validated, then replaced by the reads like any declared fileset.
+      // Validated, and kept: the reads match tracked files only.
       expect(plan).toContainEqual(expect.stringMatching(/^io-snapshot:\d+$/));
-      expect(plan).not.toContain(
+      expect(plan).toContain(
         'files:[libs/parent/dist/**,!libs/parent/dist/**/*.map]'
       );
     });
