@@ -177,6 +177,11 @@ describe('readCallTrace', () => {
     expect(readCallTrace(markers(), 'a')).toBeNull();
   });
 
+  it('should distrust a call when the load was untraced', () => {
+    write(workerScript, '!untraced /usr/bin/sudo', '!begin a', '!end a');
+    expect(readCallTrace(markers(), 'a')).toBeNull();
+  });
+
   it('should keep trusting a call when another call was untraced', () => {
     write(
       workerScript,
