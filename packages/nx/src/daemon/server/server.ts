@@ -108,7 +108,7 @@ import { registerFileChangeListener } from './file-watching/file-change-events';
 import {
   hasRegisteredFileWatcherSockets,
   notifyFileWatcherSocketsOfError,
-  registeredFileWatcherSockets,
+  registerFileWatcherSocket,
   removeRegisteredFileWatcherSocket,
 } from './file-watching/file-watcher-sockets';
 import {
@@ -370,22 +370,55 @@ export async function handleMessage(socket: Socket, data: Buffer) {
       mode
     );
   } else if (payload.type === 'REGISTER_FILE_WATCHER') {
-    registeredFileWatcherSockets.push({ socket, config: payload.config });
-    // A client must not announce readiness until this socket is subscribed.
-    // Older clients do not request an acknowledgement and expect only changes.
-    if (payload.registrationId) {
-      await handleResult(
-        socket,
-        'REGISTER_FILE_WATCHER',
-        async () => ({
-          description: 'File watcher registered',
-          response: {
-            type: 'FILE_WATCHER_REGISTERED',
-            registrationId: payload.registrationId,
-          },
-        }),
-        mode
-      );
+    // Registration throws on an invalid include/exclude glob. That is the
+    // client's mistake, so report it to that client and keep the daemon alive
+    // for every other watcher.
+    try {
+      registerFileWatcherSocket({ socket, config: payload.config });
+      // A client must not announce readiness until this socket is subscribed.
+      // Older clients do not request an acknowledgement and expect only changes.
+      if (payload.registrationId) {
+        await handleResult(
+          socket,
+          'REGISTER_FILE_WATCHER',
+          async () => ({
+            description: 'File watcher registered',
+            response: {
+              type: 'FILE_WATCHER_REGISTERED',
+              registrationId: payload.registrationId,
+            },
+          }),
+          mode
+        );
+      }
+    } catch (error) {
+      const normalizedError =
+        error instanceof Error ? error : new Error(String(error));
+      if (payload.registrationId) {
+        serverLogger.requestLog(
+          `Rejecting file watcher registration.`,
+          normalizedError.message
+        );
+        await handleResult(
+          socket,
+          'REGISTER_FILE_WATCHER',
+          async () => ({
+            description: 'File watcher registration failed',
+            response: {
+              type: 'FILE_WATCHER_REGISTRATION_FAILED',
+              registrationId: payload.registrationId,
+              message: normalizedError.message,
+            },
+          }),
+          mode
+        );
+      } else {
+        await respondWithError(
+          socket,
+          '[REGISTER_FILE_WATCHER]',
+          normalizedError
+        );
+      }
     }
   } else if (isRegisterProjectGraphListenerMessage(payload)) {
     registeredProjectGraphListenerSockets.push(socket);

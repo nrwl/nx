@@ -264,6 +264,8 @@ export class DaemonClient {
       includeGlobalWorkspaceFiles?: boolean;
       includeDependencies?: boolean;
       allowPartialGraph?: boolean;
+      includeFiles?: string[];
+      excludeFiles?: string[];
     }
   > = new Map();
 
@@ -461,6 +463,8 @@ export class DaemonClient {
       includeGlobalWorkspaceFiles?: boolean;
       includeDependencies?: boolean;
       allowPartialGraph?: boolean;
+      includeFiles?: string[];
+      excludeFiles?: string[];
     },
     callback: (
       error: Error | null | 'reconnecting' | 'reconnected' | 'closed',
@@ -508,13 +512,7 @@ export class DaemonClient {
               if (this.handleFileWatcherRegistration(parsedMessage)) return;
               // A delivered message means the stream is healthy again.
               this.fileWatcherFramingFailures = 0;
-              if (parsedMessage?.watcherError) {
-                const error = new WatcherFailedError(
-                  parsedMessage.watcherError
-                );
-                for (const cb of this.fileWatcherCallbacks.values()) {
-                  cb(error, null);
-                }
+              if (this.handleFileWatcherSideChannelMessage(parsedMessage)) {
                 return;
               }
               // Notify all callbacks
@@ -622,15 +620,65 @@ export class DaemonClient {
   }
 
   private handleFileWatcherRegistration(message: any): boolean {
-    if (message?.type !== 'FILE_WATCHER_REGISTERED') return false;
-    this.fileWatcherRegistrations.get(message.registrationId)?.resolve();
-    return true;
+    if (message?.type === 'FILE_WATCHER_REGISTERED') {
+      this.fileWatcherRegistrations.get(message.registrationId)?.resolve();
+      return true;
+    }
+    if (message?.type === 'FILE_WATCHER_REGISTRATION_FAILED') {
+      this.fileWatcherRegistrations
+        .get(message.registrationId)
+        ?.reject(new Error(message.message));
+      return true;
+    }
+    return false;
   }
 
   private rejectFileWatcherRegistrations(error: Error) {
     for (const registration of [...this.fileWatcherRegistrations.values()]) {
       registration.reject(error);
     }
+  }
+
+  /**
+   * Handles the messages that can arrive on a watch socket without being a
+   * file-change notification, and reports whether the message was one of them.
+   *
+   * Besides registration acknowledgements, the watch socket carries three
+   * kinds of traffic: the FILE-WATCH-CHANGED notifications the callbacks exist
+   * for, log lines the daemon wants shown in this terminal (e.g. "your filter
+   * dropped every changed file"), and an error response when the daemon
+   * failed to handle a message. Only the first is a `data` payload — handing
+   * either of the others to the callbacks would have them read
+   * `changedProjects` off the wrong shape.
+   */
+  private handleFileWatcherSideChannelMessage(parsedMessage: any): boolean {
+    if (isEmitLogMessage(parsedMessage)) {
+      console[parsedMessage.level](parsedMessage.message);
+      return true;
+    }
+
+    if (parsedMessage?.watcherError) {
+      const error = new WatcherFailedError(parsedMessage.watcherError);
+      for (const cb of this.fileWatcherCallbacks.values()) {
+        cb(error, null);
+      }
+      return true;
+    }
+
+    if (parsedMessage?.error) {
+      const error =
+        parsedMessage.error instanceof Error
+          ? parsedMessage.error
+          : new Error(
+              parsedMessage.error.message ?? String(parsedMessage.error)
+            );
+      for (const cb of this.fileWatcherCallbacks.values()) {
+        cb(error, null);
+      }
+      return true;
+    }
+
+    return false;
   }
 
   private async reconnectFileWatcher() {
@@ -706,6 +754,9 @@ export class DaemonClient {
             if (this.handleFileWatcherRegistration(parsedMessage)) return;
             // A delivered message means the stream is healthy again.
             this.fileWatcherFramingFailures = 0;
+            if (this.handleFileWatcherSideChannelMessage(parsedMessage)) {
+              return;
+            }
             for (const cb of this.fileWatcherCallbacks.values()) {
               cb(null, parsedMessage);
             }
