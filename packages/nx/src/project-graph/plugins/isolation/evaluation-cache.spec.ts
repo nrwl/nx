@@ -406,6 +406,27 @@ describe('EvaluationCache', () => {
     expect(await cache.lookup(configFiles, context)).toBeNull();
   });
 
+  it('should keep keying on every variable after a call that started a child', async () => {
+    await cache.store(
+      configFiles,
+      context,
+      [...results],
+      { ...withEnv([]), spawned: true },
+      later(),
+      true
+    );
+    await cache.store(
+      configFiles,
+      context,
+      [...results],
+      withEnv([]),
+      later(),
+      false
+    );
+    process.env.EVAL_CACHE_UNREAD = 'changed';
+    expect(await cache.lookup(configFiles, context)).toBeNull();
+  });
+
   it('should ignore variables that never reach the daemon', async () => {
     process.env.TERM_SESSION_ID = 'one';
     await cache.store(
