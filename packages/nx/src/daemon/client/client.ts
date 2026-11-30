@@ -620,9 +620,17 @@ export class DaemonClient {
   }
 
   private handleFileWatcherRegistration(message: any): boolean {
-    if (message?.type !== 'FILE_WATCHER_REGISTERED') return false;
-    this.fileWatcherRegistrations.get(message.registrationId)?.resolve();
-    return true;
+    if (message?.type === 'FILE_WATCHER_REGISTERED') {
+      this.fileWatcherRegistrations.get(message.registrationId)?.resolve();
+      return true;
+    }
+    if (message?.type === 'FILE_WATCHER_REGISTRATION_FAILED') {
+      this.fileWatcherRegistrations
+        .get(message.registrationId)
+        ?.reject(new Error(message.message));
+      return true;
+    }
+    return false;
   }
 
   private rejectFileWatcherRegistrations(error: Error) {
@@ -638,10 +646,10 @@ export class DaemonClient {
    * Besides registration acknowledgements, the watch socket carries three
    * kinds of traffic: the FILE-WATCH-CHANGED notifications the callbacks exist
    * for, log lines the daemon wants shown in this terminal (e.g. "your filter
-   * dropped every changed file"), and an error response when registration
-   * itself failed. Only the first is a `data` payload — handing either of the
-   * others to the callbacks would have them read `changedProjects` off the
-   * wrong shape.
+   * dropped every changed file"), and an error response when the daemon
+   * failed to handle a message. Only the first is a `data` payload — handing
+   * either of the others to the callbacks would have them read
+   * `changedProjects` off the wrong shape.
    */
   private handleFileWatcherSideChannelMessage(parsedMessage: any): boolean {
     if (isEmitLogMessage(parsedMessage)) {

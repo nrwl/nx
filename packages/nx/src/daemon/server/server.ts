@@ -392,11 +392,33 @@ export async function handleMessage(socket: Socket, data: Buffer) {
         );
       }
     } catch (error) {
-      await respondWithError(
-        socket,
-        '[REGISTER_FILE_WATCHER]',
-        error instanceof Error ? error : new Error(String(error))
-      );
+      const normalizedError =
+        error instanceof Error ? error : new Error(String(error));
+      if (payload.registrationId) {
+        serverLogger.requestLog(
+          `Rejecting file watcher registration.`,
+          normalizedError.message
+        );
+        await handleResult(
+          socket,
+          'REGISTER_FILE_WATCHER',
+          async () => ({
+            description: 'File watcher registration failed',
+            response: {
+              type: 'FILE_WATCHER_REGISTRATION_FAILED',
+              registrationId: payload.registrationId,
+              message: normalizedError.message,
+            },
+          }),
+          mode
+        );
+      } else {
+        await respondWithError(
+          socket,
+          '[REGISTER_FILE_WATCHER]',
+          normalizedError
+        );
+      }
     }
   } else if (isRegisterProjectGraphListenerMessage(payload)) {
     registeredProjectGraphListenerSockets.push(socket);
