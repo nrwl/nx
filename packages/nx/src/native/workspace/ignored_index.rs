@@ -19,6 +19,7 @@ use crate::native::hasher::hash_file_path;
 use crate::native::walker::{
     DiskWalkIgnores, PathPredicate, disk_relative_path, read_directory, seed_walk,
 };
+use crate::native::workspace::files_hashing::GatheredHashes;
 
 /// Whether the watch delivers events for a workspace-relative directory.
 pub(crate) type DeliversUnder = Arc<dyn Fn(&str) -> bool + Send + Sync>;
@@ -60,6 +61,8 @@ pub struct IgnoredIndex {
     generation: AtomicU64,
     /// The walk's skip rules, so an event never lists what a walk leaves out.
     walk_ignores: OnceLock<Option<DiskWalkIgnores>>,
+    /// The hashes the workspace files were gathered with.
+    gathered: RwLock<Arc<GatheredHashes>>,
     /// Test seam: makes every walk fail to settle, which is otherwise only
     /// reachable by racing the disk against the walk.
     #[cfg(test)]
@@ -181,6 +184,7 @@ impl IgnoredIndex {
             canonical_root: OnceLock::new(),
             generation: AtomicU64::new(0),
             walk_ignores: OnceLock::new(),
+            gathered: RwLock::default(),
             #[cfg(test)]
             never_settles: std::sync::atomic::AtomicBool::new(false),
         }
@@ -188,6 +192,15 @@ impl IgnoredIndex {
 
     pub(crate) fn has_watch(&self) -> bool {
         self.watch.is_some()
+    }
+
+    pub(crate) fn set_gathered(&self, gathered: GatheredHashes) {
+        *self.gathered.write() = Arc::new(gathered);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn gathered_len(&self) -> usize {
+        self.gathered.read().len()
     }
 
     /// Whether a directory that has been walked holds `path`. Only then is
@@ -594,7 +607,11 @@ impl IgnoredIndex {
             && self.is_listed(path)
             && self.members.read().contains(path)
             && std::fs::symlink_metadata(&full_path).is_ok_and(|m| !m.file_type().is_symlink());
-        let stamp = stamp.or_else(|| std::fs::metadata(&full_path).ok().map(|m| stamp_of(&m)));
+        let metadata = stamp
+            .is_none()
+            .then(|| std::fs::metadata(&full_path).ok())
+            .flatten();
+        let stamp = stamp.or_else(|| metadata.as_ref().map(stamp_of));
         let keep = self.watch.is_none() || self.is_tracked(path);
         let unmoved = || self.generation.load(Ordering::Acquire) == generation;
         if let Some(stamp) = stamp
@@ -605,6 +622,12 @@ impl IgnoredIndex {
             trace!("content hash held for {path}");
             content.trusted = may_trust && unmoved();
             return Some(content.hash.clone());
+        }
+        // Once a task has run, callers stop trusting the file map and send
+        // tracked files here; those no task touched still match their gather.
+        if let Some(hash) = metadata.and_then(|m| self.gathered.read().hash(path, &m)) {
+            trace!("gathered hash held for {path}");
+            return Some(hash);
         }
         // Taken before the read: a same-size write between the read and a
         // later stamp is then inside the entry's own second, and too fresh.
@@ -1073,6 +1096,60 @@ mod tests {
         assert_ne!(
             too_fresh,
             index.hash_file(temp.path(), "dist/gen/a.js", None, RunStage::NothingRan)
+        );
+    }
+
+    /// A gather that read `path` as it is on disk now, hashing it as `hash`.
+    fn gathered(temp: &TempDir, path: &str, hash: &str, gathered_at: i64) -> GatheredHashes {
+        use crate::native::workspace::files_archive::{NxFileHashed, NxFileHashes};
+        let metadata = std::fs::metadata(temp.path().join(path)).unwrap();
+        let key = crate::native::utils::get_metadata_key(&metadata);
+        let hashes: NxFileHashes = [(path.to_string(), NxFileHashed(hash.to_string(), key))]
+            .into_iter()
+            .collect();
+        GatheredHashes::from_hashes(&hashes.with_gathered_at(gathered_at))
+    }
+
+    #[test]
+    fn after_a_task_an_unchanged_file_takes_its_gathered_hash() {
+        let temp = workspace();
+        let index = IgnoredIndex::new(None);
+        let file = temp.path().join("src/index.ts");
+        age(&file);
+        // Not the content's hash, so a read would show.
+        let now = crate::native::utils::gather_stamp();
+        index.set_gathered(gathered(&temp, "src/index.ts", "42", now));
+        let after_a_task = || {
+            index.hash_file(
+                temp.path(),
+                "src/index.ts",
+                None,
+                RunStage::ATaskMayHaveWritten,
+            )
+        };
+        assert_eq!(after_a_task().as_deref(), Some("42"));
+
+        temp.child("src/index.ts").write_str("rewritten").unwrap();
+        age(&file);
+        assert_eq!(after_a_task(), hash_file_path(&file));
+    }
+
+    #[test]
+    fn a_file_last_written_once_the_gather_began_is_read() {
+        let temp = workspace();
+        let index = IgnoredIndex::new(None);
+        let file = temp.path().join("src/index.ts");
+        age(&file);
+        let written = crate::native::utils::get_mod_time(&std::fs::metadata(&file).unwrap());
+        index.set_gathered(gathered(&temp, "src/index.ts", "42", written));
+        assert_eq!(
+            index.hash_file(
+                temp.path(),
+                "src/index.ts",
+                None,
+                RunStage::ATaskMayHaveWritten
+            ),
+            hash_file_path(&file)
         );
     }
 

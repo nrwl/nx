@@ -1,12 +1,61 @@
 use std::cmp;
+use std::fs::Metadata;
 use std::thread::available_parallelism;
 
 use rayon::prelude::*;
 use tracing::trace;
+use xxhash_rust::xxh3::xxh3_64;
 
 use crate::native::hasher::hash_file_path;
+use crate::native::utils::{get_metadata_key, get_mod_time};
 use crate::native::walker::NxFile;
 use crate::native::workspace::files_archive::{FilesArchive, NxFileHashed, NxFileHashes};
+
+/// Each file's hash as the gather that produced the files read it, kept so a
+/// later read can take it by `selective_files_hash`'s rule. Keyed by a digest
+/// of the path, as the files already hold the paths.
+#[derive(Default)]
+pub(crate) struct GatheredHashes {
+    gathered_at: i64,
+    files: hashbrown::HashMap<u64, (u64, u64)>,
+}
+
+impl GatheredHashes {
+    fn new<'a>(gathered_at: i64, files: impl Iterator<Item = (&'a str, &'a str, u64)>) -> Self {
+        let files = files
+            .filter_map(|(path, hash, key)| {
+                Some((xxh3_64(path.as_bytes()), (key, hash.parse().ok()?)))
+            })
+            .collect();
+        Self { gathered_at, files }
+    }
+
+    pub(crate) fn from_hashes(hashes: &NxFileHashes) -> Self {
+        Self::new(
+            hashes.gathered_at(),
+            hashes
+                .iter()
+                .map(|(path, NxFileHashed(hash, key))| (path.as_str(), hash.as_str(), *key)),
+        )
+    }
+
+    pub(crate) fn from_archive(archive: &FilesArchive) -> Self {
+        Self::new(archive.gathered_at(), archive.iter())
+    }
+
+    /// The gathered hash of `path`, while `metadata` shows the file as the
+    /// gather saw it, last written before the gather began.
+    pub(crate) fn hash(&self, path: &str, metadata: &Metadata) -> Option<String> {
+        let &(key, hash) = self.files.get(&xxh3_64(path.as_bytes()))?;
+        (key == get_metadata_key(metadata) && get_mod_time(metadata) < self.gathered_at)
+            .then(|| hash.to_string())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.files.len()
+    }
+}
 
 pub fn full_files_hash(files: Vec<NxFile>) -> NxFileHashes {
     trace!("Found {} files", files.len());

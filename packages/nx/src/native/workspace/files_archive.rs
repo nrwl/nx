@@ -130,12 +130,12 @@ impl FilesArchive {
         self.archived().gathered_at
     }
 
-    /// Every entry as (path, hash).
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+    /// Every entry as (path, hash, metadata key).
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str, u64)> {
         self.archived()
             .files
             .iter()
-            .map(|(path, hashed)| (path.as_str(), hashed.0.as_str()))
+            .map(|(path, hashed)| (path.as_str(), hashed.0.as_str(), hashed.1))
     }
 }
 
