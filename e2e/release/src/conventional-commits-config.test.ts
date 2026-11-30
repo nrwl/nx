@@ -102,7 +102,7 @@ describe('nx release conventional commits config', () => {
     await runCommandAsync(`git tag -a ${pkg5}@0.0.1 -m "${pkg5}@0.0.1"`);
     await runCommandAsync(`git tag -a ${pkg6}@0.0.1 -m "${pkg6}@0.0.1"`);
     baseline = recordGitBaseline();
-  });
+  }, 180_000);
 
   beforeEach(() => restoreGitBaseline(baseline));
 

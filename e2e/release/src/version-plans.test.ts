@@ -1,8 +1,4 @@
-import {
-  getDependencyVersionFromPackageJson,
-  NxJsonConfiguration,
-  workspaceRoot,
-} from '@nx/devkit';
+import { getDependencyVersionFromPackageJson, workspaceRoot } from '@nx/devkit';
 import {
   normalizePerformanceReport,
   cleanupProject,
@@ -14,10 +10,15 @@ import {
   runCommandAsync,
   tmpProjPath,
   uniq,
-  updateJson,
 } from '@nx/e2e-utils';
 import { ensureDir, readdirSync, writeFile } from 'fs-extra';
 import { join } from 'path';
+import { updateNxJson } from './update-nx-json';
+import {
+  type GitBaseline,
+  recordGitBaseline,
+  restoreGitBaseline,
+} from './utils';
 
 expect.addSnapshotSerializer({
   serialize(str: string) {
@@ -56,10 +57,10 @@ describe('nx release version plans', () => {
   let pkg3: string;
   let pkg4: string;
   let pkg5: string;
+  let baseline: GitBaseline;
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     newProject({
-      keepBackup: true,
       packages: ['@nx/js'],
     });
 
@@ -90,12 +91,15 @@ describe('nx release version plans', () => {
     await runCommandAsync(`git tag -a ${pkg3}@0.0.0 -m "${pkg3}@0.0.0"`);
     await runCommandAsync(`git tag -a ${pkg4}@0.0.0 -m "${pkg4}@0.0.0"`);
     await runCommandAsync(`git tag -a ${pkg5}@0.0.0 -m "${pkg5}@0.0.0"`);
-  });
+    baseline = recordGitBaseline();
+  }, 180_000);
 
-  afterEach(() => cleanupProject());
+  beforeEach(() => restoreGitBaseline(baseline));
+
+  afterAll(() => cleanupProject());
 
   it('should pick new versions based on version plans', async () => {
-    updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
+    updateNxJson(tmpProjPath('nx.json'), (nxJson) => {
       nxJson.release = {
         groups: {
           'fixed-group': {
@@ -416,7 +420,7 @@ Update packages in both groups with a mix #2
   });
 
   it('should pick new versions based on version plans using programmatic api', async () => {
-    updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
+    updateNxJson(tmpProjPath('nx.json'), (nxJson) => {
       nxJson.release = {
         groups: {
           'fixed-group': {
@@ -807,7 +811,7 @@ Update packages in both groups with a mix #2
   });
 
   it('should pick new versions based on version plans using subcommands', async () => {
-    updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
+    updateNxJson(tmpProjPath('nx.json'), (nxJson) => {
       nxJson.release = {
         projects: [pkg1, pkg2],
         releaseTag: { pattern: 'v{version}' },
@@ -882,7 +886,7 @@ Update packages in both groups with a mix #2
   });
 
   it('version command should bypass version plans when a specifier is passed', async () => {
-    updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
+    updateNxJson(tmpProjPath('nx.json'), (nxJson) => {
       nxJson.release = {
         groups: {
           'fixed-group': {
