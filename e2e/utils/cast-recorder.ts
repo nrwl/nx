@@ -44,6 +44,9 @@ let teeFileCount = 0;
 /**
  * `execSync`, recorded into the running test's recording with the output at
  * the times it was printed, by running the command through `cast-tee.cjs`.
+ * It runs in a pseudo-terminal, so the recording shows what a terminal would,
+ * unless `NX_E2E_RECORD_TTY=false`. The caller gets the final screen text, with
+ * stdout and stderr merged.
  */
 export function execSyncRecorded(
   command: string,
@@ -78,6 +81,7 @@ export function execSyncRecorded(
           ...(options.env ?? process.env),
           NX_E2E_TEE_COMMAND: command,
           NX_E2E_TEE_FILE: teeFile,
+          NX_E2E_TEE_TTY: String(process.env.NX_E2E_RECORD_TTY !== 'false'),
         },
       }
     );
