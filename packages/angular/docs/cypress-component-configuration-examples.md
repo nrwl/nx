@@ -1,7 +1,11 @@
 :::caution[Can I use component testing?]
-Angular component testing with Nx requires **Cypress version 10.7.0** and up.
+Angular component testing with Nx requires **Cypress 13.0.0** or higher. Some projects need a later one:
 
-You can migrate to v11 via the [migrate-to-cypress-11 generator](/nx-api/cypress/generators/migrate-to-cypress-11).
+- Projects without Zone.js need Cypress 15.8.0 or higher.
+- Angular 22.1 and higher need Cypress 15.20.1 or higher.
+- `@angular-devkit/build-angular` 22.2 and higher need Cypress 16.4.0 or higher.
+
+Cypress runs Angular component tests through `@angular-devkit/build-angular`, so the workspace needs it installed.
 
 This generator is for Cypress based component testing.
 :::
