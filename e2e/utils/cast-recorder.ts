@@ -1,4 +1,3 @@
-import { workspaceRoot } from '@nx/devkit';
 import { Terminal } from '@xterm/headless';
 import {
   execSync,
@@ -15,8 +14,6 @@ import {
 } from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
-
-export const e2eRecordingsDir = join(workspaceRoot, 'tmp', 'e2e-recordings');
 
 export function isE2ERecordingEnabled() {
   return process.env.NX_E2E_RECORD !== 'false';

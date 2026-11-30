@@ -3,28 +3,30 @@ import { rmSync } from 'fs';
 import NodeEnvironment from 'jest-environment-node';
 import { isCI } from 'nx/src/utils/is-ci';
 import { join, relative } from 'path';
-import { workspaceRoot } from '@nx/devkit';
-import {
-  CastRecorder,
-  e2eRecordingsDir,
-  isE2ERecordingEnabled,
-} from './cast-recorder';
+import { CastRecorder, isE2ERecordingEnabled } from './cast-recorder';
 import { embedCastForLog } from './cast-embed';
 
 /**
- * Records each test into `tmp/e2e-recordings/<test file>/<test name>.cast`
- * unless `NX_E2E_RECORD=false`. Keeps failing tests (with a report) and passing
- * tests slower than `NX_E2E_RECORD_SLOW_SECONDS` (default 120); on CI the kept
- * recording is also embedded in the log.
+ * Records each test into `<project>/dist/recordings/<test file>/<test name>.cast`
+ * unless `NX_E2E_RECORD=false`; the e2e-local targets list that folder as an
+ * output. Locally every recording is kept. On CI, failing tests and passing tests
+ * slower than `NX_E2E_RECORD_SLOW_SECONDS` (default 120) are kept and embedded in
+ * the log; failures also print a report in both places.
  */
 export default class RecordingEnvironment extends NodeEnvironment {
-  private readonly testFile: string;
+  private readonly recordingsDir: string;
 
   constructor(
     ...[config, context]: ConstructorParameters<typeof NodeEnvironment>
   ) {
     super(config, context);
-    this.testFile = relative(workspaceRoot, context.testPath);
+    const projectRoot = config.projectConfig.rootDir;
+    this.recordingsDir = join(
+      projectRoot,
+      'dist',
+      'recordings',
+      relative(projectRoot, context.testPath)
+    );
   }
 
   async handleTestEvent(event: Circus.Event) {
@@ -33,7 +35,7 @@ export default class RecordingEnvironment extends NodeEnvironment {
     if (event.name === 'test_start') {
       const name = fullTestName(event.test);
       this.global.__nxE2ERecorder = new CastRecorder(
-        join(e2eRecordingsDir, this.testFile, `${safeFileName(name)}.cast`),
+        join(this.recordingsDir, `${safeFileName(name)}.cast`),
         80,
         24,
         name
@@ -66,6 +68,7 @@ async function keepOrDiscard(
       summary = `━━━ e2e recording: ${name} ━━━\nCould not build the recording report: ${e}\nRecording: ${recorder.filePath}`;
     }
   } else {
+    if (!isCI()) return '';
     const seconds = recorder.elapsed();
     if (seconds < slowTestSeconds()) {
       rmSync(recorder.filePath, { force: true });

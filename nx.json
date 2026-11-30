@@ -224,6 +224,7 @@
     "e2e-local": {
       "cache": true,
       "inputs": ["e2eInputs", "^production"],
+      "outputs": ["{projectRoot}/dist/recordings"],
       "dependsOn": [
         "...",
         "@nx/nx-source:populate-local-registry-storage",
@@ -241,6 +242,7 @@
     "e2e-macos-local": {
       "cache": true,
       "inputs": ["e2eInputs", "^production"],
+      "outputs": ["{projectRoot}/dist/recordings"],
       "dependsOn": [
         "@nx/nx-source:populate-local-registry-storage",
         "@nx/nx-source:populate-e2e-base-workspace",
@@ -374,6 +376,10 @@
     },
     {
       "plugin": "./tools/workspace-plugin/src/plugins/e2e-browser-install-plugin.ts",
+      "exclude": ["e2e/detox/**/*", "e2e/react-native/**/*", "e2e/expo/**/*"]
+    },
+    {
+      "plugin": "./tools/workspace-plugin/src/plugins/e2e-recording-outputs-plugin.ts",
       "exclude": ["e2e/detox/**/*", "e2e/react-native/**/*", "e2e/expo/**/*"]
     },
     {
