@@ -1,414 +1,341 @@
-import { exec, execSync } from 'child_process';
+import { execFile } from 'node:child_process';
+import { promisify, stripVTControlCharacters } from 'node:util';
+import type { MatrixResult } from './process-result';
 
-const MAX_CONCURRENCY = 8;
+const execFileAsync = promisify(execFile);
+const slackSummaryBudget = 2700;
+// Entries are project names or exact matrix job names, e.g. "Linux/npm/22 e2e-plugin".
+const mutedFailures = new Set<string>();
 
-interface MatrixResult {
-  project: string;
-  codeowners: string;
-  node_version: number | string;
-  package_manager: string;
-  os: string;
-  os_name: string;
-  os_timeout: number;
-  is_golden?: boolean;
-  status: 'success' | 'failure' | 'cancelled';
-  duration: number;
+interface Job {
+  id: number;
+  name: string;
+  conclusion: string;
+  steps?: { name: string; conclusion: string | null }[];
 }
 
-const REPO = process.env.GITHUB_REPOSITORY || 'nrwl/nx';
-const RUN_ID = process.env.GITHUB_RUN_ID || '0';
+interface Evidence {
+  tasks?: string[];
+  detail?: string;
+}
 
-function gh(args: string): string {
+function slackText(text: string) {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
+function inlineCode(text: string) {
+  const excerpt = text.length > 180 ? text.slice(0, 177) + '...' : text;
+  return '`' + slackText(excerpt.replaceAll('`', "'")) + '`';
+}
+
+function graphStartupFailure(lines: string[], project: string): Evidence {
+  const command = lines.findIndex(
+    (line) =>
+      /^(?:\w+=\S+\s+)*pnpm nx run (\S+):e2e-(?:macos-)?local$/.exec(
+        line.trim()
+      )?.[1] === project
+  );
+  if (command < 0) return {};
+  const header = lines
+    .slice(0, command)
+    .findLast((line) => line.startsWith('##['));
+  if (!header?.startsWith('##[group]Run ')) return {};
+  const start = lines.indexOf('##[endgroup]', command);
+  if (start < 0) return {};
+  const end = lines.findIndex((line, i) => i > start && line.startsWith('##['));
+  if (lines[end] !== '##[error]Process completed with exit code 1.') return {};
+
+  const output = lines
+    .slice(start + 1, end)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  // Nested Nx commands can emit the same graph error after a test has started.
+  const first = output.findIndex((line) =>
+    /^(?:NX\s|> nx |FAIL\s|PASS\s)/.test(line)
+  );
+  if (
+    output[first] !== 'NX   Failed to process project graph.' ||
+    output.at(-1) !== 'Pass --verbose to see the stacktraces.'
+  )
+    return {};
+
+  const response = output
+    .slice(first + 1)
+    .join('\n')
+    .match(
+      /^> Could not (?:GET|HEAD) 'https?:\/\/([\w.-]+)(?::\d+)?\/[^'\n]*'\. Received status code (\d{3}) from server:/m
+    );
+  let detail = 'E2E tests did not start. Nx could not build the project graph.';
+  if (response) detail += ` ${response[1]} returned HTTP ${response[2]}.`;
+  return { detail };
+}
+
+function extractEvidence(raw: string, project: string): Evidence {
+  const lines = stripVTControlCharacters(raw)
+    .replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /gm, '')
+    .split(/\r?\n/);
+  const summary = lines.findLastIndex(
+    (line) =>
+      /^\s*NX\s+Running target e2e-(?:macos-)?local for project (\S+) (?:.* )?failed\s*$/.exec(
+        line
+      )?.[1] === project
+  );
+  if (summary < 0) return graphStartupFailure(lines, project);
+  let marker = summary + 1;
+  while (marker < lines.length && lines[marker] !== 'Failed tasks:') {
+    if (/^(?:##\[|\s*NX\s)/.test(lines[marker])) return {};
+    marker++;
+  }
+  let i = marker + 1;
+  while (i < lines.length && !lines[i].trim()) i++;
+  const tasks: string[] = [];
+  while (i < lines.length && /^- [^\s]+$/.test(lines[i].trim())) {
+    tasks.push(lines[i++].trim().slice(2));
+  }
+  if (tasks.length !== 1) return { tasks };
+  const task = tasks[0];
+  const start = lines.findLastIndex(
+    (line, index) =>
+      index < summary &&
+      line.replaceAll('"', '').trim() === `##[group]❌ > nx run ${task}`
+  );
+  if (start < 0) return { tasks };
+  const end = lines.indexOf('##[endgroup]', start);
+  const output = lines.slice(
+    start + 1,
+    end < 0 ? summary : Math.min(end, summary)
+  );
+  const jestFailure = output.findIndex(
+    (line) => /^\s*FAIL\s+(\S+)\s+/.exec(line)?.[1] === project
+  );
+  if (jestFailure >= 0) {
+    const file = /^\s*FAIL\s+\S+\s+(\S+)/.exec(output[jestFailure])?.[1];
+    const testOutput = output.slice(jestFailure + 1);
+    const nextFile = testOutput.findIndex((line) =>
+      /^\s*(?:FAIL|PASS)\s+/.test(line)
+    );
+    const block = nextFile < 0 ? testOutput : testOutput.slice(0, nextFile);
+    const test = block.findIndex((line) => /^\s*● /.test(line));
+    const reason =
+      test < 0
+        ? ''
+        : block
+            .slice(test + 1)
+            .find((line) => line.trim())
+            ?.trim();
+    if (file) return { tasks, detail: reason ? `${file}: ${reason}` : file };
+  }
+  const error =
+    output.find((line) => /\berror TS\d+:/.test(line)) ??
+    output.findLast((line) => /^Caused by:/.test(line.trimStart())) ??
+    output.find((line) =>
+      /^(?:Error:|\[ERROR\] Failed to execute goal )/.test(line.trimStart())
+    );
+  return { tasks, detail: error?.trim() };
+}
+
+function lookupFailureReason(error: unknown): string {
+  if (!(error instanceof Error)) return 'unexpected error';
+  if (error instanceof SyntaxError) return 'invalid JSON';
+  if (error.name === 'AbortError') return 'lookup deadline reached';
+  if ('code' in error && error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
+    return 'response exceeded the size limit';
+  if ('killed' in error && error.killed) return 'command timed out';
+  if ('stderr' in error && typeof error.stderr === 'string') {
+    const status = /(?:^gh: |\()HTTP (\d{3})\b/m.exec(error.stderr)?.[1];
+    if (status) return `HTTP ${status}`;
+  }
+  if ('code' in error && typeof error.code === 'number')
+    return `gh exited with code ${error.code}`;
+  return 'unexpected error';
+}
+
+async function getJobDetails(rows: MatrixResult[]) {
+  const jobs = new Map<string, Job>();
+  const evidence = new Map<string, Evidence>();
+  const { GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT } = process.env;
+  if (
+    !rows.length ||
+    !GITHUB_REPOSITORY ||
+    !GITHUB_RUN_ID ||
+    !GITHUB_RUN_ATTEMPT
+  )
+    return { jobs, evidence };
+
+  // Enrichment must leave time to deliver the result even when many jobs fail.
+  const signal = AbortSignal.timeout(90_000);
+  const api = async (args: string[]) =>
+    (
+      await execFileAsync('gh', ['api', ...args], {
+        signal,
+        timeout: 20_000,
+        maxBuffer: 10 * 1024 * 1024,
+      })
+    ).stdout;
   try {
-    return execSync(`gh ${args}`, {
-      encoding: 'utf-8',
-      timeout: 60_000,
-      maxBuffer: 10 * 1024 * 1024,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    }).trim();
-  } catch {
-    return '';
-  }
-}
-
-function ghAsync(args: string): Promise<string> {
-  return new Promise((resolve) => {
-    exec(
-      `gh ${args}`,
-      { encoding: 'utf-8', timeout: 60_000, maxBuffer: 10 * 1024 * 1024 },
-      (err, stdout) => resolve(err ? '' : (stdout || '').trim())
+    const data = await api([
+      `repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100`,
+      '--paginate',
+      '--slurp',
+    ]);
+    for (const page of JSON.parse(data) as { jobs: Job[] }[]) {
+      for (const job of page.jobs) jobs.set(job.name, job);
+    }
+  } catch (error) {
+    console.warn(
+      `Job details unavailable for this run attempt (${lookupFailureReason(error)}).`
     );
-  });
-}
+    return { jobs, evidence };
+  }
 
-async function ghParallel<T>(
-  items: T[],
-  fn: (item: T) => string,
-  concurrency = MAX_CONCURRENCY
-): Promise<Map<T, string>> {
-  const results = new Map<T, string>();
-  const queue = [...items];
-
+  const pending = rows.filter(
+    (row) =>
+      row.status === 'failure' &&
+      jobs.get(row.job_name)?.conclusion === 'failure'
+  );
   async function worker() {
-    while (queue.length > 0) {
-      const item = queue.shift()!;
-      results.set(item, await ghAsync(fn(item)));
-    }
-  }
-
-  await Promise.all(
-    Array.from({ length: Math.min(concurrency, items.length) }, () => worker())
-  );
-  return results;
-}
-
-function extractJestBlocks(raw: string): string {
-  const lines = raw
-    .replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z /gm, '')
-    .replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '')
-    .split('\n');
-
-  const blocks: string[] = [];
-  let capturing = false;
-  for (const line of lines) {
-    if (line.startsWith(' FAIL ')) capturing = true;
-    if (capturing) blocks.push(line);
-    if (line.startsWith('Ran all test suites')) capturing = false;
-  }
-  return blocks.slice(0, 50).join('\n');
-}
-
-function extractTestFiles(block: string): string[] {
-  const matches = block.match(/FAIL\s+\S+\s+(src\/[^\s]+\.test\.ts)/g) || [];
-  return [...new Set(matches.map((m) => m.replace(/FAIL\s+\S+\s+/, '')))];
-}
-
-// Extract a normalized error signature for a test file from a Jest block.
-// Used to distinguish different root causes for the same test file across runs.
-function extractErrorSignature(block: string, testFile: string): string {
-  const lines = block.split('\n');
-  let afterBullet = false;
-  let inFile = false;
-  for (const l of lines) {
-    if (l.includes('FAIL') && l.includes(testFile)) { inFile = true; continue; }
-    if (inFile && /●/.test(l)) { afterBullet = true; continue; }
-    if (!inFile || !afterBullet) continue;
-    const trimmed = l.trim();
-    if (!trimmed) continue;
-    // Skip generic "Command failed" and warnings — find the actual error
-    if (/^Command failed:|^warning /i.test(trimmed)) continue;
-    // Normalize dynamic parts
-    return trimmed
-      .replace(/\/tmp\/[^\s]+/g, '<tmpdir>')
-      .replace(/\/Users\/[^\s]+/g, '<path>')
-      .replace(/\/home\/[^\s]+/g, '<path>')
-      .replace(/[a-z]+\d{5,}/gi, '<id>')
-      .replace(/\d{4}-\d{2}-\d{2}T[\d:._Z-]+/g, '<ts>')
-      .replace(/\d+\.\d+\.\d+/g, '<ver>')
-      .trim();
-  }
-  return '';
-}
-
-// Extract signatures for all test files in a block
-function extractSignatures(
-  block: string,
-  testFiles: string[]
-): Map<string, string> {
-  const sigs = new Map<string, string>();
-  for (const tf of testFiles) {
-    sigs.set(tf, extractErrorSignature(block, tf));
-  }
-  return sigs;
-}
-
-function extractBlockForFile(fullBlock: string, testFile: string): string {
-  const lines = fullBlock.split('\n');
-  const result: string[] = [];
-  let capturing = false;
-  for (const line of lines) {
-    if (line.includes('FAIL') && line.includes(testFile)) capturing = true;
-    else if (capturing && line.match(/^ FAIL /)) capturing = false;
-    if (capturing) result.push(line);
-  }
-  return result.slice(0, 20).join('\n');
-}
-
-export interface JobLink {
-  combo: string;
-  url: string;
-}
-
-export interface FailureDetailsResult {
-  report: string;
-  goldenJobLinks: Map<string, JobLink[]>; // project -> [{combo, url}]
-}
-
-/**
- * Collects detailed failure information for golden projects.
- * Called by process-result.ts when golden failures exist.
- * Returns Slack mrkdwn report + job links for the summary section.
- */
-export async function collectFailureDetails(
-  combined: MatrixResult[],
-  failedGoldenProjectNames: string[]
-): Promise<FailureDetailsResult> {
-  const projectNames = failedGoldenProjectNames;
-  if (projectNames.length === 0) {
-    return { report: '', goldenJobLinks: new Map() };
-  }
-
-  // Group failures by project for combo info
-  const failuresByProject = new Map<string, MatrixResult[]>();
-  for (const r of combined) {
-    if (r.is_golden && (r.status === 'failure' || r.status === 'cancelled')) {
-      if (!failuresByProject.has(r.project))
-        failuresByProject.set(r.project, []);
-      failuresByProject.get(r.project)!.push(r);
-    }
-  }
-
-  // Step 1: Fetch failure logs (one per OS/PM combo per project)
-  const failedJobsRaw = gh(
-    `run view ${RUN_ID} --repo ${REPO} --json jobs --jq '[.jobs[] | select(.conclusion == "failure") | {id: .databaseId, name: .name, project: (.name | split(" ") | last), combo: (.name | split(" ")[0])}]'`
-  );
-  const failedJobs: Array<{
-    id: number;
-    name: string;
-    project: string;
-    combo: string;
-  }> = failedJobsRaw ? JSON.parse(failedJobsRaw) : [];
-
-  const jobsToFetch: Array<{ id: number; project: string }> = [];
-  for (const project of projectNames) {
-    const seen = new Set<string>();
-    for (const job of failedJobs.filter((j) => j.project === project)) {
-      const key = job.combo.split('/').slice(0, 2).join('/');
-      if (!seen.has(key)) {
-        seen.add(key);
-        jobsToFetch.push({ id: job.id, project: job.project });
-      }
-    }
-  }
-
-  const logResults = await ghParallel(
-    jobsToFetch,
-    (job) => `api repos/${REPO}/actions/jobs/${job.id}/logs`
-  );
-
-  // Keep per-combo logs separate AND a merged block per project
-  interface ComboLog {
-    combo: string;
-    block: string;
-    testFiles: string[];
-    signatures: Map<string, string>; // testFile -> error signature
-  }
-  const projectComboLogs = new Map<string, ComboLog[]>();
-  const projectLogs = new Map<string, string>(); // merged block for backwards compat
-
-  for (const [job, raw] of logResults) {
-    if (!raw) continue;
-    const cleaned = raw
-      .replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z /gm, '')
-      .replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
-    const block = extractJestBlocks(raw);
-    const testFiles = extractTestFiles(cleaned);
-    const sigs = extractSignatures(cleaned, testFiles);
-    const combo =
-      failedJobs.find((j) => j.id === job.id)?.combo || 'unknown';
-
-    if (!projectComboLogs.has(job.project))
-      projectComboLogs.set(job.project, []);
-    projectComboLogs.get(job.project)!.push({
-      combo,
-      block,
-      testFiles,
-      signatures: sigs,
-    });
-
-    projectLogs.set(
-      job.project,
-      (projectLogs.get(job.project) || '') + '\n' + block
-    );
-  }
-
-  // Step 2: Build distinct failures per project — each (testFile, signature, combos) is a "failure"
-  interface DistinctFailure {
-    testFile: string;
-    signature: string;
-    combos: string[];
-    block: string; // the Jest block from the first combo that has this signature
-  }
-
-  const projectDistinctFailures = new Map<string, DistinctFailure[]>();
-  for (const project of projectNames) {
-    const comboLogs = projectComboLogs.get(project) || [];
-    const seen = new Map<string, DistinctFailure>(); // "testFile|signature" -> failure
-
-    for (const cl of comboLogs) {
-      for (const tf of cl.testFiles) {
-        const sig = cl.signatures.get(tf) || '';
-        const key = `${tf}|${sig}`;
-        if (seen.has(key)) {
-          seen.get(key)!.combos.push(cl.combo);
-        } else {
-          seen.set(key, {
-            testFile: tf,
-            signature: sig,
-            combos: [cl.combo],
-            block: extractBlockForFile(cl.block, tf),
-          });
-        }
-      }
-    }
-    projectDistinctFailures.set(project, [...seen.values()]);
-  }
-
-  // Step 3: Format report
-  const lines: string[] = ['', '🔍 *Failure Details*', ''];
-
-  const sorted = [...projectNames].sort(
-    (a, b) =>
-      (failuresByProject.get(b)?.length || 0) -
-        (failuresByProject.get(a)?.length || 0) || a.localeCompare(b)
-  );
-
-  for (const project of sorted) {
-    const projResults = failuresByProject.get(project) || [];
-    const distinctFailures = projectDistinctFailures.get(project) || [];
-    const block = projectLogs.get(project) || '';
-
-    const pms = [...new Set(projResults.map((r) => r.package_manager))];
-    const pattern =
-      pms.length === 1
-        ? `${pms[0]}-only`
-        : pms.length >= 3
-          ? 'all PMs'
-          : pms.join('+');
-
-    const uniqueCombos = [
-      ...new Set(
-        failedJobs.filter((j) => j.project === project).map((j) => j.combo)
-      ),
-    ];
-
-    lines.push('———————————————————————————');
-    lines.push(`*${project}* — ${projResults.length} combos (${pattern})`);
-    lines.push('');
-
-    if (distinctFailures.length > 0) {
-      for (const failure of distinctFailures) {
-        const comboStr = failure.combos.join(', ');
-        lines.push(`📋 \`${failure.testFile}\` (${comboStr})`);
-
-        if (failure.block) {
-          lines.push('```');
-          lines.push(failure.block);
-          lines.push('```');
-        }
-      }
-
-      const summaryMatch = block.match(/^Test Suites:.*$/m);
-      if (summaryMatch) lines.push(`_${summaryMatch[0]}_`);
-    } else {
-      // No Jest blocks — find which step failed and extract its error output
-      const firstJob = failedJobs.find((j) => j.project === project);
-      if (firstJob) {
-        // Get the failed step name from the jobs API
-        const stepsRaw = gh(
-          `run view ${RUN_ID} --repo ${REPO} --json jobs --jq '[.jobs[] | select(.databaseId == ${firstJob.id})][0].steps[] | select(.conclusion == "failure") | .name'`
+    while (!signal.aborted && pending.length) {
+      const row = pending.shift()!;
+      const name = row.job_name;
+      const job = jobs.get(name)!;
+      try {
+        const raw = await api([
+          `repos/${GITHUB_REPOSITORY}/actions/jobs/${job.id}/logs`,
+          '--allow-escape-sequences',
+        ]);
+        evidence.set(name, extractEvidence(raw, row.project));
+      } catch (error) {
+        console.warn(
+          `Job log unavailable for ${name} (${lookupFailureReason(error)}).`
         );
-        const failedStep = stepsRaw || 'unknown step';
-
-        // Get the log and extract error lines
-        const raw = gh(`api repos/${REPO}/actions/jobs/${firstJob.id}/logs`);
-        const cleaned = raw
-          .split('\n')
-          .map((l) => l.replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z /, ''))
-          .map((l) => l.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, ''));
-
-        // Extract the failed Nx task output block (❌ > nx run <task> ... until next ##[group] or NX summary)
-        const failedTaskBlock: string[] = [];
-        let capturingTask = false;
-        for (const l of cleaned) {
-          if (/❌.*> nx run /i.test(l)) {
-            capturingTask = true;
-            failedTaskBlock.push(l);
-            continue;
-          }
-          if (capturingTask) {
-            if (/^##\[group\]|NX.*Running target/i.test(l) || failedTaskBlock.length >= 15) {
-              capturingTask = false;
-            } else {
-              failedTaskBlock.push(l);
-            }
-          }
-        }
-
-        // Extract the Nx failure summary block ("Running target...failed" + "Failed tasks:" + task list)
-        const nxFailureBlock: string[] = [];
-        let capturingNx = false;
-        for (const l of cleaned) {
-          if (/NX.*Running target.*failed/i.test(l)) capturingNx = true;
-          if (capturingNx) {
-            nxFailureBlock.push(l);
-            if (/^Hint:/i.test(l.trim()) || nxFailureBlock.length >= 10) {
-              capturingNx = false;
-            }
-          }
-        }
-
-        // Fallback: if no Nx blocks or task blocks found, extract generic error lines
-        let fallbackErrors: string[] = [];
-        if (nxFailureBlock.length === 0 && failedTaskBlock.length === 0) {
-          fallbackErrors = cleaned.filter((l) => {
-            const t = l.trim();
-            if (t.length < 10) return false;
-            if (/warning|warn\b|deprecated|orphan|Node\.js 20|FORCE_JAVASCRIPT|\* \[new branch\]|\* \[new tag\]/i.test(t)) return false;
-            return (
-              /error TS\d+:|^Error:|^\s*error\b[:\s]|ERR!|ERESOLVE|##\[error\]/i.test(t) ||
-              /Cannot find module|ENOENT|EACCES|permission denied/i.test(t) ||
-              /Segmentation fault|killed|OOM|out of memory/i.test(t) ||
-              /command not found|No such file or directory/i.test(t) ||
-              /Process completed with exit code [^0]/i.test(t)
-            );
-          }).slice(0, 5);
-        }
-
-        // Combine: Nx summary first, then task output, then fallback errors
-        const relevantErrors = [
-          ...nxFailureBlock,
-          ...(failedTaskBlock.length > 0 ? ['', ...failedTaskBlock] : []),
-          ...(fallbackErrors.length > 0 ? ['', ...fallbackErrors] : []),
-        ];
-
-        lines.push(`⚠️ Tests did not run — failed at step: *${failedStep}*`);
-        if (relevantErrors.length > 0) {
-          lines.push('```');
-          lines.push(relevantErrors.join('\n'));
-          lines.push('```');
-        }
-        lines.push(`Failing combos: ${uniqueCombos.join(', ')}`);
-      } else {
-        lines.push('⏱️ No job data available');
       }
     }
-    lines.push('');
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(4, pending.length) }, worker)
+  );
+  return { jobs, evidence };
+}
+
+function isMuted(row: MatrixResult) {
+  return (
+    row.status === 'failure' &&
+    (mutedFailures.has(row.project) || mutedFailures.has(row.job_name))
+  );
+}
+
+function count(n: number, singular: string) {
+  return `${n} ${singular}${n === 1 ? '' : 's'}`;
+}
+
+export async function formatFailureReport(
+  combined: MatrixResult[],
+  matrixOutcome?: string
+) {
+  const problems = combined
+    .filter((row) => row.status !== 'success')
+    .sort(
+      (a, b) =>
+        a.project.localeCompare(b.project) ||
+        a.job_name.localeCompare(b.job_name)
+    );
+  if (!problems.length) {
+    if (matrixOutcome && matrixOutcome !== 'success') {
+      return {
+        status: 'failure',
+        slack_message: `⚠️ Nightly incomplete. The E2E matrix ended with ${matrixOutcome} after all uploaded results reported success.`,
+        codeowners: '',
+      };
+    }
+    return {
+      status: 'success',
+      slack_message: `✅ All ${count(combined.length, 'job')} passed.`,
+      codeowners: '',
+    };
   }
 
-  // Build job links for the summary section
-  const runUrl = `https://github.com/${REPO}/actions/runs/${RUN_ID}`;
-  const goldenJobLinks = new Map<string, JobLink[]>();
-  for (const project of projectNames) {
-    const projectJobs = failedJobs.filter((j) => j.project === project);
-    goldenJobLinks.set(
-      project,
-      projectJobs.map((j) => ({
-        combo: j.combo,
-        url: `${runUrl}/job/${j.id}`,
-      }))
+  const failures = problems.filter((row) => row.status === 'failure');
+  const cancelled = problems.filter((row) => row.status === 'cancelled').length;
+  const missing = problems.filter((row) => row.status === 'missing').length;
+  const headline = [];
+  if (failures.length) {
+    const projects = new Set(failures.map((row) => row.project));
+    headline.push(
+      `❌ ${failures.length} of ${count(combined.length, 'job')} failed across ${count(projects.size, 'project')}.`
     );
   }
+  if (cancelled || missing) {
+    const reasons = [];
+    if (cancelled) reasons.push(`${count(cancelled, 'job')} cancelled`);
+    if (missing) reasons.push(`${count(missing, 'result')} missing`);
+    headline.push(`⚠️ Nightly incomplete. ${reasons.join(', ')}.`);
+  }
 
-  return { report: lines.join('\n'), goldenJobLinks };
+  const visible = problems.filter((row) => !isMuted(row));
+  const muted = problems.length - visible.length;
+  if (muted) {
+    headline.push(
+      `${count(muted, 'muted failure')}. See the workflow run for the jobs.`
+    );
+  }
+  const { jobs, evidence } = await getJobDetails(visible);
+  function failurePriority(row: MatrixResult): number {
+    if (row.status === 'failure') return 2;
+    const conclusion = jobs.get(row.job_name)?.conclusion;
+    return conclusion === 'failure' || conclusion === 'timed_out' ? 1 : 0;
+  }
+
+  // A timed-out job can appear cancelled. Alert the team that owns all the
+  // incomplete results even when GitHub gives no reason.
+  const incompleteOwners = new Set(
+    visible
+      .filter((row) => row.status !== 'failure')
+      .map((row) => row.codeowners)
+  );
+  const owners = new Set<string>();
+  for (const row of visible) {
+    if (failurePriority(row) > 0 || incompleteOwners.size === 1) {
+      owners.add(row.codeowners);
+    }
+  }
+  const runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+  let message = headline.join('\n');
+
+  visible.sort((a, b) => failurePriority(b) - failurePriority(a));
+  for (const row of visible) {
+    const name = row.job_name;
+    const job = jobs.get(name);
+    const failedStep = job?.steps?.find(
+      (step) => step.conclusion === 'failure'
+    );
+    const result = evidence.get(name);
+    const label = slackText(
+      `${row.project} (${row.os_name}/${row.package_manager}/${row.node_version})`
+    );
+    let entry = job ? `<${runUrl}/job/${job.id}|${label}>` : label;
+    if (row.status === 'missing') entry += ' (result missing)';
+    if (row.status === 'cancelled') entry += ' (cancelled)';
+
+    if (result?.tasks?.length) {
+      const label = result.tasks.length === 1 ? 'Failed task' : 'Failed tasks';
+      entry += `\n  ${label} ${inlineCode(result.tasks.join(', '))}`;
+    } else if (failedStep && !result?.detail) {
+      entry += `\n  Failed step ${inlineCode(failedStep.name)}`;
+    }
+    if (result?.detail) entry += `\n  ${inlineCode(result.detail)}`;
+
+    if (message.length + 2 + entry.length > slackSummaryBudget) {
+      message += '\nSee the workflow run for the remaining jobs.';
+      break;
+    }
+    message += '\n\n' + entry;
+  }
+  return {
+    status: 'failure',
+    slack_message: message,
+    codeowners: [...owners].join(','),
+  };
 }
