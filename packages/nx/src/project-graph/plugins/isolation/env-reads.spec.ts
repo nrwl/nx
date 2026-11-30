@@ -26,10 +26,11 @@ describe('recordEnvReads', () => {
     expect(recorder.stop().all).toBe(true);
   });
 
-  it("should leave the tracer's own variables out", () => {
+  it('should leave the variables the host sets for tracing out', () => {
     const recorder = recordEnvReads();
     process.env.FSTRACE_OUT;
     process.env.LD_PRELOAD;
+    process.env.NX_PLUGIN_WORKER_ANALYTICS_INPUTS;
     expect(recorder.stop().names).toEqual([]);
   });
 
