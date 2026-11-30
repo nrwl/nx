@@ -1,7 +1,4 @@
-import type { NxJsonConfiguration } from '../config/nx-json';
-import { readNxJson } from '../config/nx-json';
 import { valid } from 'semver';
-import { isAnalyticsEnabled } from '../utils/analytics-enabled';
 import { isCI } from '../utils/is-ci';
 import { getCurrentMachineId } from '../utils/machine-id-cache';
 import {
@@ -9,12 +6,12 @@ import {
   getPackageManagerVersion,
   type PackageManager,
 } from '../utils/package-manager';
-import { generateWorkspaceId } from '../utils/workspace-id';
-import { workspaceRoot } from '../utils/workspace-root';
 
-/** The analytics inputs that are read by starting a process. */
+/**
+ * The analytics inputs read by starting a process. None depends on nx.json, so
+ * the host can resolve them once for workers that read a newer nx.json.
+ */
 export interface AnalyticsInputs {
-  workspaceId: string;
   packageManager: { name: string; version: string };
   machineId: string | undefined;
 }
@@ -26,17 +23,9 @@ export interface AnalyticsInputs {
  */
 export const ANALYTICS_INPUTS_ENV = 'NX_PLUGIN_WORKER_ANALYTICS_INPUTS';
 
-/** `null` outside a git repository, where there is no telemetry. */
-export async function resolveAnalyticsInputs(
-  nxJson: NxJsonConfiguration | null
-): Promise<AnalyticsInputs | null> {
-  const workspaceId = generateWorkspaceId(workspaceRoot, nxJson);
-  if (!workspaceId) {
-    return null;
-  }
+export async function resolveAnalyticsInputs(): Promise<AnalyticsInputs> {
   const name = detectPackageManager();
   return {
-    workspaceId,
     packageManager: { name, version: packageManagerVersion(name) },
     machineId: isCI() ? undefined : await getCurrentMachineId(),
   };
@@ -57,33 +46,17 @@ function getInvokingPackageManagerVersion(
   return invoker === packageManager && valid(version) ? version : undefined;
 }
 
-/** What the worker should read, or `undefined` when analytics is off. */
-let forTracedWorker: Promise<string | undefined> | undefined;
-export function analyticsInputsForTracedWorker(): Promise<string | undefined> {
-  forTracedWorker ??= (async () => {
-    try {
-      const nxJson = readNxJson(workspaceRoot);
-      return isAnalyticsEnabled(nxJson)
-        ? JSON.stringify(await resolveAnalyticsInputs(nxJson))
-        : undefined;
-    } catch {
-      return undefined;
-    }
-  })();
-  return forTracedWorker;
-}
-
-/** The host's inputs in a traced worker, otherwise this process's own. */
-export async function analyticsInputs(
-  nxJson: NxJsonConfiguration | null
-): Promise<AnalyticsInputs | null> {
-  const fromHost = process.env.FSTRACE_OUT
-    ? process.env[ANALYTICS_INPUTS_ENV]
-    : undefined;
-  if (fromHost) {
-    try {
-      return JSON.parse(fromHost);
-    } catch {}
+/**
+ * In a traced worker, the host's inputs or none, because resolving them here
+ * starts processes. Elsewhere, this process's own.
+ */
+export async function analyticsInputs(): Promise<AnalyticsInputs | null> {
+  if (!process.env.FSTRACE_OUT) {
+    return resolveAnalyticsInputs();
   }
-  return resolveAnalyticsInputs(nxJson);
+  try {
+    return JSON.parse(process.env[ANALYTICS_INPUTS_ENV] ?? 'null');
+  } catch {
+    return null;
+  }
 }
