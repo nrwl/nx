@@ -40,6 +40,7 @@ const reads = (files: string[]) => ({
   reads: files,
   listings: [],
   writes: [],
+  spawned: false,
   env: noEnv,
 });
 
@@ -111,6 +112,7 @@ describe('readCallTrace', () => {
       reads: [workerScript, resolve('/ws/libs/a.js')],
       listings: [resolve('/ws/libs')],
       writes: [],
+      spawned: false,
     });
   });
 
@@ -126,7 +128,30 @@ describe('readCallTrace', () => {
       reads: [workerScript, resolve('/ws/tmp.mjs')],
       listings: [],
       writes: [resolve('/ws/tmp.mjs')],
+      spawned: false,
     });
+  });
+
+  it('should mark a call that started a child process', () => {
+    write(workerScript, '!begin a', '!exec /usr/bin/mvn', '!end a');
+    expect(readCallTrace(markers(), 'a')).toEqual({
+      reads: [workerScript],
+      listings: [],
+      writes: [],
+      spawned: true,
+    });
+  });
+
+  it('should leave children of other calls out', () => {
+    write(
+      workerScript,
+      '!begin a',
+      '!exec /usr/bin/mvn',
+      '!end a',
+      '!begin b',
+      '!end b'
+    );
+    expect(readCallTrace(markers(), 'b')?.spawned).toBe(false);
   });
 
   it("should leave out the daemon's own files", () => {
@@ -253,6 +278,14 @@ describe('LoadResultCache', () => {
     expect(cache.lookup()).toBeNull();
   });
 
+  it('should miss on any variable change when loading started a child', () => {
+    cache.store(result, { ...reads([pluginFile]), spawned: true }, later());
+    expect(cache.lookup()).toEqual(result);
+
+    process.env.LOAD_CACHE_TEST = 'changed';
+    expect(cache.lookup()).toBeNull();
+  });
+
   it('should leave plugin cache files out', () => {
     const pluginCache = join(dataDir, 'load-plugin.hash');
     writeFileSync(pluginCache, '{}');
@@ -277,6 +310,7 @@ describe('EvaluationCache', () => {
     reads,
     listings,
     writes,
+    spawned: false,
     env: noEnv,
   });
   let cache: EvaluationCache;
@@ -348,6 +382,21 @@ describe('EvaluationCache', () => {
       context,
       [...results],
       withEnv([], true),
+      later(),
+      true
+    );
+    expect(await cache.lookup(configFiles, context)).toEqual(results);
+
+    process.env.EVAL_CACHE_UNREAD = 'changed';
+    expect(await cache.lookup(configFiles, context)).toBeNull();
+  });
+
+  it('should miss on any variable change when the plugin started a child', async () => {
+    await cache.store(
+      configFiles,
+      context,
+      [...results],
+      { ...withEnv([]), spawned: true },
       later(),
       true
     );
