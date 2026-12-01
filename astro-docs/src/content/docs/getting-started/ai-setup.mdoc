@@ -54,7 +54,7 @@ Claude Code and Codex get both from the Nx agent plugins in [nrwl/nx-ai-agents-c
 | Claude Code | `.claude/settings.json` | `claude plugin install nx@nx-plugins --scope user` |
 | Codex       | `.codex/config.toml`    | `codex plugin add nx@nx-plugins`                   |
 
-The install is skipped in CI and outside an interactive terminal. In that case the command prints the commands to run yourself.
+The install is skipped in CI. If it fails, for example because an agent's sandbox blocks writes to its own config, the command prints the commands to run yourself from a regular terminal.
 
 For Cursor and OpenCode, the skills are copied into your workspace (`.agents/skills` and `.opencode/skills`), and the Nx MCP server comes from [Nx Console](/docs/getting-started/editor-setup) for Cursor and from `opencode.json` for OpenCode.
 

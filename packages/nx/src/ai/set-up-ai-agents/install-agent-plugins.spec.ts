@@ -24,14 +24,14 @@ function fakeCli(answers: Record<string, CliResult | undefined>) {
   return { runCli, calls };
 }
 
-const interactive = (
+const context = (
   runCli: InstallContext['runCli'],
   check = false
 ): InstallContext => ({
   check,
   runCli,
   isCI: () => false,
-  isInteractive: () => true,
+  isAgentShell: () => false,
 });
 
 const CLAUDE_MARKETPLACE_URL =
@@ -50,7 +50,7 @@ describe('installAgentPluginsForUser', () => {
       const results = await installAgentPluginsForUser(
         'claude',
         ['nx@nx-plugins', 'nx-cloud@nx-plugins'],
-        interactive(runCli)
+        context(runCli)
       );
 
       expect(calls).toEqual([
@@ -80,7 +80,7 @@ describe('installAgentPluginsForUser', () => {
       await installAgentPluginsForUser(
         'claude',
         ['nx@nx-plugins'],
-        interactive(runCli)
+        context(runCli)
       );
 
       expect(calls).toEqual([
@@ -100,7 +100,7 @@ describe('installAgentPluginsForUser', () => {
       const results = await installAgentPluginsForUser(
         'claude',
         ['nx@nx-plugins'],
-        interactive(runCli)
+        context(runCli)
       );
 
       expect(calls).toEqual(['claude plugin list --json']);
@@ -120,7 +120,7 @@ describe('installAgentPluginsForUser', () => {
       await installAgentPluginsForUser(
         'codex',
         ['nx@nx-plugins'],
-        interactive(runCli)
+        context(runCli)
       );
 
       expect(calls).toEqual([
@@ -140,7 +140,7 @@ describe('installAgentPluginsForUser', () => {
     const results = await installAgentPluginsForUser(
       'claude',
       ['nx@nx-plugins'],
-      interactive(runCli, true)
+      context(runCli, true)
     );
 
     expect(calls).toEqual(['claude plugin list --json']);
@@ -151,32 +151,6 @@ describe('installAgentPluginsForUser', () => {
     ]);
   });
 
-  it('prints the commands instead of running them without a terminal', async () => {
-    const { runCli, calls } = fakeCli({
-      'codex plugin list --json': ok({ installed: [] }),
-      'codex plugin marketplace list --json': ok({ marketplaces: [] }),
-    });
-
-    const results = await installAgentPluginsForUser(
-      'codex',
-      ['nx@nx-plugins'],
-      {
-        ...interactive(runCli),
-        isInteractive: () => false,
-      }
-    );
-
-    expect(calls).toEqual([
-      'codex plugin list --json',
-      'codex plugin marketplace list --json',
-    ]);
-    expect(results.messages[0].bodyLines).toEqual([
-      expect.any(String),
-      '  codex plugin marketplace add nrwl/nx-ai-agents-config',
-      '  codex plugin add nx@nx-plugins',
-    ]);
-  });
-
   it('does nothing in CI', async () => {
     const { runCli } = fakeCli({});
 
@@ -184,7 +158,7 @@ describe('installAgentPluginsForUser', () => {
       'claude',
       ['nx@nx-plugins'],
       {
-        ...interactive(runCli),
+        ...context(runCli),
         isCI: () => true,
       }
     );
@@ -199,7 +173,7 @@ describe('installAgentPluginsForUser', () => {
     const results = await installAgentPluginsForUser(
       'claude',
       ['nx@nx-plugins'],
-      interactive(runCli)
+      context(runCli)
     );
 
     expect(results).toEqual({ messages: [], errors: [] });
@@ -219,7 +193,7 @@ describe('installAgentPluginsForUser', () => {
     const results = await installAgentPluginsForUser(
       'claude',
       ['nx@nx-plugins'],
-      interactive(runCli)
+      context(runCli)
     );
 
     expect(results.messages).toEqual([]);
@@ -229,9 +203,39 @@ describe('installAgentPluginsForUser', () => {
           'Failed to install the Nx plugins for Claude Code. Please install them manually.',
         bodyLines: [
           '`claude plugin install nx@nx-plugins --scope user` exited with 1: network down',
+          'Run:',
+          `  claude plugin marketplace add ${CLAUDE_MARKETPLACE_URL}`,
           '  claude plugin install nx@nx-plugins --scope user',
         ],
       },
+    ]);
+  });
+
+  it('says to run the commands from a regular terminal inside an agent', async () => {
+    const { runCli } = fakeCli({
+      'codex plugin list --json': ok({ installed: [] }),
+      'codex plugin marketplace list --json': ok({ marketplaces: [] }),
+      'codex plugin marketplace add nrwl/nx-ai-agents-config': {
+        code: 1,
+        stdout: '',
+        stderr: 'EPERM: operation not permitted',
+      },
+    });
+
+    const results = await installAgentPluginsForUser(
+      'codex',
+      ['nx@nx-plugins'],
+      {
+        ...context(runCli),
+        isAgentShell: () => true,
+      }
+    );
+
+    expect(results.errors[0].bodyLines).toEqual([
+      '`codex plugin marketplace add nrwl/nx-ai-agents-config` exited with 1: EPERM: operation not permitted',
+      'Run these from a regular terminal, outside OpenAI Codex or any other agent:',
+      '  codex plugin marketplace add nrwl/nx-ai-agents-config',
+      '  codex plugin add nx@nx-plugins',
     ]);
   });
 
@@ -243,7 +247,7 @@ describe('installAgentPluginsForUser', () => {
     const results = await installAgentPluginsForUser(
       'claude',
       ['nx@nx-plugins'],
-      interactive(runCli)
+      context(runCli)
     );
 
     expect(results.errors[0].bodyLines[0]).toContain('too old');

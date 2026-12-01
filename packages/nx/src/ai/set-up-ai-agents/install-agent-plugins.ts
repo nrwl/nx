@@ -1,7 +1,9 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
+import { isAiAgent } from '../../native';
 import { isCI } from '../../utils/is-ci';
+import { isSandbox } from '../../utils/is-sandbox';
 import type {
   CLIErrorMessageConfig,
   CLINoteMessageConfig,
@@ -31,8 +33,9 @@ export type InstallContext = {
   /** Only report what is missing, change nothing. */
   check: boolean;
   runCli?: RunAgentCli;
-  isInteractive?: () => boolean;
   isCI?: () => boolean;
+  /** Whether this runs inside an agent or its sandbox rather than a terminal. */
+  isAgentShell?: () => boolean;
 };
 
 export type InstallResults = {
@@ -79,9 +82,11 @@ class AgentNotFound extends Error {}
  * the plugins: Claude Code does not install a plugin a project enables, and
  * Codex ignores marketplaces a project declares.
  *
- * Does nothing in CI or when the agent's CLI is not on the PATH. In check mode,
- * and where nobody can watch the install (no TTY), it only reports what is
- * missing. Failures become error messages; it never throws.
+ * Does nothing in CI or when the agent's CLI is not on the PATH. In check mode
+ * it only reports what is missing. The CLIs ask nothing, so it also installs
+ * without a TTY, e.g. when an agent runs `nx configure-ai-agents` itself.
+ * Failures become error messages with the commands to run by hand; it never
+ * throws.
  */
 export async function installAgentPluginsForUser(
   agent: PluginCliAgent,
@@ -151,19 +156,6 @@ export async function installAgentPluginsForUser(
         : [cli.addMarketplace]),
       ...missing.map((p) => cli.install(p)),
     ];
-    if (!(context.isInteractive ?? isInteractiveTerminal)()) {
-      results.messages.push({
-        title: `Install the Nx plugins for ${displayName} for your user`,
-        bodyLines: [
-          `The workspace enables ${missing.join(
-            ' and '
-          )}, but ${displayName} only loads plugins you have installed. Run:`,
-          ...steps.map((args) => `  ${agent} ${args.join(' ')}`),
-        ],
-      });
-      return results;
-    }
-
     for (const args of steps) {
       await step(args);
     }
@@ -176,11 +168,19 @@ export async function installAgentPluginsForUser(
     if (e instanceof AgentNotFound) {
       return results;
     }
+    // An agent's sandbox can block writes to the agent's own config dir, so
+    // the same commands may only work outside it.
+    const inAgentShell = (context.isAgentShell ?? isAgentShell)();
     results.errors.push({
       title: `Failed to install the Nx plugins for ${displayName}. Please install them manually.`,
       bodyLines: [
         (e as Error).message,
-        ...plugins.map((p) => `  ${agent} ${cli.install(p).join(' ')}`),
+        inAgentShell
+          ? `Run these from a regular terminal, outside ${displayName} or any other agent:`
+          : 'Run:',
+        ...[cli.addMarketplace, ...plugins.map((p) => cli.install(p))].map(
+          (args) => `  ${agent} ${args.join(' ')}`
+        ),
       ],
     });
   }
@@ -191,8 +191,8 @@ function asArray(value: unknown): any[] {
   return Array.isArray(value) ? value : [];
 }
 
-function isInteractiveTerminal(): boolean {
-  return !!process.stdin.isTTY && !!process.stdout.isTTY;
+function isAgentShell(): boolean {
+  return isSandbox() || isAiAgent();
 }
 
 // Adding the marketplace and installing a plugin each clone from GitHub.
