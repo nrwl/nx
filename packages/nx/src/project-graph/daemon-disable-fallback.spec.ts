@@ -6,6 +6,7 @@ vi.mock('../daemon/client/client', () => ({
     enabled: vi.fn(() => true),
     getProjectGraphAndSourceMaps: vi.fn(),
     reset: vi.fn(),
+    warnIfDisabledByMarker: vi.fn(),
   },
 }));
 vi.mock('../daemon/tmp-dir', () => ({
@@ -51,9 +52,9 @@ describe('daemon disable on an internal daemon error', () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  // `enabled()` memoizes on `_enabled`, and `isDaemonDisabled()` is only read
-  // while that is undefined. Without the reset, neither the in-memory disable
-  // nor the on-disk marker reaches the client that already answered, so every
+  // `enabled()` memoizes on `_enabled`, and both disables are only read while
+  // that is undefined. Without the reset, neither the in-memory disable nor
+  // the on-disk marker reaches the client that already answered, so every
   // later daemon consumer in this process starts the daemon again and waits out
   // the full connect budget under a warning saying it is off.
   it.each([true, false])(
@@ -79,13 +80,45 @@ describe('daemon disable on an internal daemon error', () => {
     expect(markDaemonAsDisabled).not.toHaveBeenCalled();
   });
 
-  it('still writes the marker outside a sandbox', async () => {
+  // The marker alone would not stop this process under NX_DAEMON=true, which
+  // overrides it.
+  it('writes the marker and disables this process outside a sandbox', async () => {
     mockIsSandbox.mockReturnValue(false);
 
     await buildAndIgnoreFallback();
 
     expect(markDaemonAsDisabled).toHaveBeenCalledWith('daemon blew up');
-    expect(disableDaemonForThisProcess).not.toHaveBeenCalled();
+    expect(disableDaemonForThisProcess).toHaveBeenCalledWith('daemon blew up');
+  });
+
+  it('leaves no on-disk marker for a transient failure', async () => {
+    mockIsSandbox.mockReturnValue(false);
+    mockGetGraph.mockRejectedValue(
+      Object.assign(internalDaemonError(), { transientDaemonError: true })
+    );
+    const warn = output.warn as MockedFunction<typeof output.warn>;
+
+    await buildAndIgnoreFallback();
+
+    expect(disableDaemonForThisProcess).toHaveBeenCalledWith('daemon blew up');
+    expect(markDaemonAsDisabled).not.toHaveBeenCalled();
+    expect(warn.mock.calls[0][0].bodyLines).toContain(
+      'Nx Daemon is disabled for this command.'
+    );
+  });
+});
+
+describe('a daemon that is already disabled', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('reports a disable that came from the on-disk marker', async () => {
+    vi.clearAllMocks();
+    (daemonClient.enabled as MockedFunction<any>).mockReturnValueOnce(false);
+
+    await buildAndIgnoreFallback();
+
+    expect(daemonClient.warnIfDisabledByMarker).toHaveBeenCalled();
+    expect(mockGetGraph).not.toHaveBeenCalled();
   });
 });
 

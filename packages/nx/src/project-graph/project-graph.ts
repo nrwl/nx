@@ -380,6 +380,7 @@ export async function createProjectGraphAndSourceMapsAsync(
   }
 
   if (!daemonClient.enabled()) {
+    daemonClient.warnIfDisabledByMarker();
     const lock = !IS_WASM
       ? new FileLock(join(workspaceDataDirectory, 'project-graph.lock'))
       : null;
@@ -532,6 +533,12 @@ export async function createProjectGraphAndSourceMapsAsync(
       ) {
         const errorLogFile = writeDaemonLogs(message);
         const sandboxed = isSandbox();
+        // A sandbox refusal describes the environment and a transient failure
+        // describes one moment. The on-disk marker would outlive both, since
+        // only `nx reset` clears it.
+        const forThisProcessOnly =
+          sandboxed ||
+          ('transientDaemonError' in e && e.transientDaemonError === true);
         output.warn({
           title: `Nx Daemon was not able to compute the project graph.`,
           bodyLines: [
@@ -542,25 +549,20 @@ export async function createProjectGraphAndSourceMapsAsync(
             // either way.
             ...(sandboxed ? sandboxSocketHint() : []),
             `Please file an issue at https://github.com/nrwl/nx`,
-            sandboxed
+            forThisProcessOnly
               ? 'Nx Daemon is disabled for this command.'
               : 'Nx Daemon is going to be disabled until you run "nx reset".',
           ],
         });
-        // A sandbox refusal describes the environment, not the workspace. The
-        // on-disk marker would follow the checkout into an ordinary terminal
-        // and survive the user fixing their allowlist, since only `nx reset`
-        // clears it.
-        if (sandboxed) {
-          disableDaemonForThisProcess(message);
-        } else {
+        // The marker alone does not stop this process: NX_DAEMON=true overrides it.
+        disableDaemonForThisProcess(message);
+        if (!forThisProcessOnly) {
           markDaemonAsDisabled(message);
         }
-        // Both writes are only read through `isDaemonDisabled()`, which
-        // `enabled()` consults once and then memoizes. Without clearing that,
-        // every later daemon consumer in this process — task hashing, workspace
-        // context, sync generators — starts the daemon again and waits out the
-        // full connect budget, under a warning saying it is off.
+        // `enabled()` memoizes its answer. Without clearing that, every later
+        // daemon consumer in this process — task hashing, workspace context,
+        // sync generators — starts the daemon again and waits out the full
+        // connect budget, under a warning saying it is off.
         daemonClient.reset();
         return buildProjectGraphAndSourceMapsWithoutDaemon();
       }
