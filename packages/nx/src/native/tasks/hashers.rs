@@ -33,4 +33,4 @@ pub use hash_task_output::*;
 pub use hash_tsconfig::*;
 pub use hash_workspace_files::*;
 pub(crate) use once_cache::OnceCache;
-pub(crate) use tracked_batch::{TrackedBatch, TrackedFileIndices};
+pub(crate) use tracked_batch::{TrackedBatch, TrackedScopes};

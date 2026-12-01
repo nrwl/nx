@@ -14,7 +14,7 @@ use crate::native::{
 };
 use crate::native::{
     project_graph::utils::ProjectRootMappings,
-    tasks::hashers::{TrackedFileIndices, hash_cwd, hash_env, hash_runtime},
+    tasks::hashers::{TrackedScopes, hash_cwd, hash_env, hash_runtime},
 };
 use crate::native::{
     tasks::hashers::{
@@ -303,7 +303,7 @@ pub struct TaskHasher {
     project_file_set_cache: ProjectFileSetCache,
     workspace_file_indices_cache: WorkspaceFileIndicesCache,
     project_file_indices_cache: ProjectFileIndicesCache,
-    tracked_file_indices: TrackedFileIndices,
+    tracked_scopes: TrackedScopes,
     // Tracked fileset hashes by pool id, reused by later calls on the same
     // pool. Like the caches above, they only fold the immutable snapshot.
     tracked_values: parking_lot::Mutex<(std::sync::Weak<InstructionPool>, Vec<Option<SharedStr>>)>,
@@ -351,7 +351,7 @@ impl TaskHasher {
             project_file_set_cache: ProjectFileSetCache::new(),
             workspace_file_indices_cache: WorkspaceFileIndicesCache::new(),
             project_file_indices_cache: ProjectFileIndicesCache::new(),
-            tracked_file_indices: TrackedFileIndices::default(),
+            tracked_scopes: TrackedScopes::default(),
             tracked_values: Default::default(),
             all_externals_hash: OnceCell::new(),
             workspace_file_index: WorkspaceFileIndex::new(Arc::clone(&all_workspace_files)),
@@ -828,7 +828,7 @@ impl TaskHasher {
             tracked: TrackedBatch::new(
                 &self.project_file_map,
                 &self.all_workspace_files,
-                &self.tracked_file_indices,
+                &self.tracked_scopes,
             ),
             disk,
             in_place,
@@ -1490,7 +1490,7 @@ mod tests {
             project_file_set_cache: ProjectFileSetCache::new(),
             workspace_file_indices_cache: WorkspaceFileIndicesCache::new(),
             project_file_indices_cache: ProjectFileIndicesCache::new(),
-            tracked_file_indices: TrackedFileIndices::default(),
+            tracked_scopes: TrackedScopes::default(),
             tracked_values: Default::default(),
             all_externals_hash: OnceCell::new(),
             workspace_file_index: WorkspaceFileIndex::new(all_workspace_files),
@@ -2425,7 +2425,7 @@ mod tests {
         paths.sort();
         let declared = run("declared")?;
         assert_eq!(declared.1, paths);
-        let (projects, workspace) = hasher.tracked_file_indices.indexed_scopes();
+        let (projects, workspace) = hasher.tracked_scopes.indexed_scopes();
         assert_eq!(projects, 0);
         let workspace = workspace.expect("the always-on workspace group built one index");
         assert_eq!(run("declared")?, declared);
@@ -2434,7 +2434,7 @@ mod tests {
         let indexed = run("indexed")?;
         assert_eq!(indexed.1, paths);
         assert_eq!(run("indexed")?, indexed);
-        let (projects, same_workspace) = hasher.tracked_file_indices.indexed_scopes();
+        let (projects, same_workspace) = hasher.tracked_scopes.indexed_scopes();
         assert_eq!(projects, 1);
         assert!(std::ptr::eq(workspace, same_workspace.unwrap()));
 

@@ -18,14 +18,14 @@ use std::sync::{Arc, OnceLock};
 /// it. They belong to one TaskHasher's immutable file map, so they last as
 /// long as it does, growing with the globs asked.
 #[derive(Default)]
-pub(crate) struct TrackedFileIndices {
+pub(crate) struct TrackedScopes {
     projects: OnceLock<DashMap<String, Arc<KeptScope>>>,
     workspace: Arc<KeptScope>,
     shapes: DashMap<(usize, String), RootRead>,
 }
 
 #[cfg(test)]
-impl TrackedFileIndices {
+impl TrackedScopes {
     pub(crate) fn indexed_scopes(&self) -> (usize, Option<&[u32]>) {
         (
             self.projects.get().map_or(0, DashMap::len),
@@ -246,19 +246,19 @@ struct Scope<'a> {
 pub(crate) struct TrackedBatch<'a> {
     projects: &'a HashMap<String, Vec<FileData>>,
     workspace: &'a [FileData],
-    indices: &'a TrackedFileIndices,
+    scopes: &'a TrackedScopes,
 }
 
 impl<'a> TrackedBatch<'a> {
     pub(crate) fn new(
         projects: &'a HashMap<String, Vec<FileData>>,
         workspace: &'a [FileData],
-        indices: &'a TrackedFileIndices,
+        scopes: &'a TrackedScopes,
     ) -> Self {
         Self {
             projects,
             workspace,
-            indices,
+            scopes,
         }
     }
 
@@ -270,11 +270,11 @@ impl<'a> TrackedBatch<'a> {
             },
             None => self.workspace,
         };
-        let projects = self.indices.projects.get_or_init(DashMap::new);
+        let projects = self.scopes.projects.get_or_init(DashMap::new);
         let kept = match project {
             Some(p) => projects.get(p).map(|kept| Arc::clone(&kept)),
-            None => (self.indices.workspace.order.get().is_some())
-                .then(|| Arc::clone(&self.indices.workspace)),
+            None => (self.scopes.workspace.order.get().is_some())
+                .then(|| Arc::clone(&self.scopes.workspace)),
         };
         if let Some(kept) = kept {
             return Ok(Some(Scope { files, kept }));
@@ -282,13 +282,13 @@ impl<'a> TrackedBatch<'a> {
         // A new scope only pays to sort its file map if the whole group can
         // use it. Existing scopes already memoize each pattern and its cost.
         if !visit_group(globs, project.is_none(), |_, text| {
-            Ok(Pattern::parse(text, &self.indices.shapes).map(|p| p.regex_cost))
+            Ok(Pattern::parse(text, &self.scopes.shapes).map(|p| p.regex_cost))
         })? {
             return Ok(None);
         }
         let kept = match project {
             Some(p) => projects.entry(p.to_owned()).or_default().clone(),
-            None => Arc::clone(&self.indices.workspace),
+            None => Arc::clone(&self.scopes.workspace),
         };
         Ok(Some(Scope { files, kept }))
     }
@@ -327,7 +327,7 @@ impl<'a> TrackedBatch<'a> {
         };
         let rules = FileMapRules {
             workspace: project.is_none(),
-            shapes: &self.indices.shapes,
+            shapes: &self.scopes.shapes,
         };
         let state = |root: &str| {
             Some(match exact(&paths, root) {
@@ -372,8 +372,8 @@ mod tests {
             hash: "a".into(),
         }];
         let projects = HashMap::from([("p".into(), files.clone())]);
-        let indices = TrackedFileIndices::default();
-        let batch = TrackedBatch::new(&projects, &files, &indices);
+        let scopes = TrackedScopes::default();
+        let batch = TrackedBatch::new(&projects, &files, &scopes);
         for group in [
             vec!["pkg/**/*"],
             vec!["pkg/a.ts", "!pkg/**/*"],
@@ -399,7 +399,7 @@ mod tests {
                 )?
                 .is_none()
         );
-        assert_eq!(indices.indexed_scopes(), (0, None));
+        assert_eq!(scopes.indexed_scopes(), (0, None));
         Ok(())
     }
 
@@ -413,7 +413,7 @@ mod tests {
             })
             .collect();
         let projects = HashMap::from([("project".to_owned(), files.clone())]);
-        let indices = TrackedFileIndices::default();
+        let scopes = TrackedScopes::default();
         let select = |batch: &TrackedBatch, project, group: &[&str]| -> Result<Vec<String>> {
             let globs: Vec<_> = group.iter().map(|g| g.to_string()).collect();
             Ok(batch
@@ -424,14 +424,14 @@ mod tests {
                 .collect())
         };
         let group = ["p/**/*.ts", "!p/b.ts"];
-        let first = TrackedBatch::new(&projects, &files, &indices);
+        let first = TrackedBatch::new(&projects, &files, &scopes);
         assert_eq!(select(&first, Some("project"), &group)?, ["p/a.ts"]);
-        assert_eq!(indices.kept_patterns(), 2);
+        assert_eq!(scopes.kept_patterns(), 2);
 
         // The next call's batch finds both patterns matched already.
-        let next = TrackedBatch::new(&projects, &files, &indices);
+        let next = TrackedBatch::new(&projects, &files, &scopes);
         assert_eq!(select(&next, Some("project"), &group)?, ["p/a.ts"]);
-        assert_eq!(indices.kept_patterns(), 2);
+        assert_eq!(scopes.kept_patterns(), 2);
         assert_eq!(
             select(&next, Some("project"), &["p/**/*.css"])?,
             ["p/c.css"]
@@ -440,7 +440,7 @@ mod tests {
             select(&next, None, &["{workspaceRoot}/p/**/*.ts"])?,
             ["p/a.ts", "p/b.ts"]
         );
-        assert_eq!(indices.kept_patterns(), 4);
+        assert_eq!(scopes.kept_patterns(), 4);
         Ok(())
     }
 
@@ -465,8 +465,8 @@ mod tests {
             })
             .collect();
         let projects = HashMap::from([("project".to_owned(), files)]);
-        let indices = TrackedFileIndices::default();
-        let batch = TrackedBatch::new(&projects, &[], &indices);
+        let scopes = TrackedScopes::default();
+        let batch = TrackedBatch::new(&projects, &[], &scopes);
         for i in 0..GROUPS {
             let group = [
                 "!pkg/generated".into(),
@@ -510,16 +510,16 @@ mod tests {
             .map(|i| format!("pkg/{root}{i}/**/*.{{abcdef,ghijkl,mnopqr}}"))
             .collect();
         let projects = HashMap::from([("p".to_owned(), Vec::new())]);
-        let indices = TrackedFileIndices::default();
+        let scopes = TrackedScopes::default();
         assert!(collect_project_files("p", &group, &projects)?.is_empty());
         assert!(
-            TrackedBatch::new(&projects, &[], &indices)
+            TrackedBatch::new(&projects, &[], &scopes)
                 .select(Some("p"), &group)?
                 .is_none()
         );
-        assert_eq!(indices.indexed_scopes(), (0, None));
+        assert_eq!(scopes.indexed_scopes(), (0, None));
         // Once a smaller group has indexed the scope, the budget still holds.
-        let batch = TrackedBatch::new(&projects, &[], &indices);
+        let batch = TrackedBatch::new(&projects, &[], &scopes);
         assert!(batch.select(Some("p"), &["pkg/a.ts".to_owned()])?.is_some());
         assert!(batch.select(Some("p"), &group)?.is_none());
         Ok(())
@@ -552,8 +552,8 @@ mod tests {
                 .cloned()
                 .collect(),
         )]);
-        let indices = TrackedFileIndices::default();
-        let batch = TrackedBatch::new(&projects, &files, &indices);
+        let scopes = TrackedScopes::default();
+        let batch = TrackedBatch::new(&projects, &files, &scopes);
         let workspace_index = WorkspaceFileIndex::new(Arc::new(files.clone()));
         for group in [
             vec!["p"],
