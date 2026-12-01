@@ -44,7 +44,7 @@ export const GET: APIRoute = async ({ site }) => {
     `- Nx MCP server (Model Context Protocol): run \`nx mcp\` to expose the workspace project graph, generators, and CI results as MCP tools. Reference at ${siteUrl}/docs/reference/nx-mcp.md`,
     `- Nx agent skills (Agent Skills Discovery index): ${siteUrl}/.well-known/agent-skills/index.json, task-scoped instructions for navigating a workspace, running tasks, scaffolding code, and monitoring CI`,
     `- Developer portal (all Nx documentation): ${siteUrl}/docs`,
-    `- [Set up AI agents](${siteUrl}/docs/getting-started/ai-setup.md): run \`nx configure-ai-agents\` to write agent rules, skills, and MCP config into a workspace`,
+    `- [Set up AI agents](${siteUrl}/docs/getting-started/ai-setup.md): run \`nx configure-ai-agents\` to enable the Nx agent plugins, or copy skills and write MCP config, for your coding agents`,
     '',
   ];
 
