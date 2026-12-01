@@ -1,16 +1,16 @@
 #### Switch AI agents to the Nx agent plugins
 
-`nx configure-ai-agents` now sets up Claude Code and Codex with the Nx agent plugins from the `nx-plugins` marketplace in [nrwl/nx-ai-agents-config](https://github.com/nrwl/nx-ai-agents-config): `nx@nx-plugins`, and `nx-cloud@nx-plugins` when the workspace is connected to Nx Cloud.
+`nx configure-ai-agents` now sets up Claude Code, Codex, and OpenCode with the Nx agent plugins from the `nx-plugins` marketplace in [nrwl/nx-ai-agents-config](https://github.com/nrwl/nx-ai-agents-config): `nx@nx-plugins`, and `nx-cloud@nx-plugins` when the workspace is connected to Nx Cloud.
 
 This migration updates the workspace files for the agents the command set up earlier:
 
 - **Claude Code** (`.claude/settings.json` enables `nx@nx-claude-plugins` or `nx@nx-plugins`): declares the `nx-plugins` marketplace and enables its plugins. Both plugins are named `nx`, so `nx@nx-claude-plugins` is set to `false`. The `nx-claude-plugins` marketplace entry is removed when it is the one Nx wrote. An `nx-plugins` marketplace you already declare is kept.
 - **Codex** (`.codex/config.toml` declares the `nx-mcp` server): enables the plugins and keeps the `nx-mcp` server, which runs the plugin's MCP server in the workspace.
-- **Cursor and OpenCode**: copies the skills from the plugins into `.agents/skills` (Cursor) and `.opencode/skills` (OpenCode).
+- **OpenCode** (an `opencode.json`, `opencode.jsonc`, or `.opencode/opencode.json(c)` that declares the `nx-mcp` server): adds the plugins to `plugins`, which OpenCode 2 downloads itself. The plugin provides the `nx-mcp` server, so the server entry is removed when it is exactly what Nx wrote. The file is edited in place, so comments in JSONC are kept.
 
-Files that earlier versions copied, such as `.codex/agents` or `.cursor/agents`, are left in place. Nx no longer configures GitHub Copilot and Gemini, and leaves their files as they are.
+Files that earlier versions copied, such as `.codex/agents`, `.cursor/agents`, or the skills in `.agents/skills` and `.opencode/skills`, are left in place. Delete the skills in `.opencode/skills`: OpenCode uses them in place of the up-to-date skills from the plugin. Nx no longer configures Cursor, GitHub Copilot, and Gemini, and leaves their files as they are.
 
-The workspace config only enables the plugins. Run `nx configure-ai-agents` once to install them for your user in Claude Code and Codex.
+The workspace config only enables the plugins. Run `nx configure-ai-agents` once to install them for your user in Claude Code and Codex. OpenCode 1 can't load the plugins; update to OpenCode 2.
 
 #### Sample code changes
 
@@ -33,6 +33,18 @@ The workspace config only enables the plugins. Run `nx configure-ai-agents` once
 [mcp_servers.nx-mcp]
 command = "npx"
 args = [ "nx", "mcp" ]
+```
+
+```json title="opencode.json"
+{
+  "mcp": {
+    "nx-mcp": {
+      "type": "local",
+      "command": ["npx", "nx", "mcp"],
+      "enabled": true
+    }
+  }
+}
 ```
 
 ##### After
@@ -62,4 +74,10 @@ args = [ "nx", "mcp" ]
 
 [plugins."nx@nx-plugins"]
 enabled = true
+```
+
+```json title="opencode.json"
+{
+  "plugins": ["github:nrwl/nx-ai-agents-config#main::path:plugins/nx"]
+}
 ```

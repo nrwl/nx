@@ -4,8 +4,9 @@ import {
   isCodexPluginEnabled,
   LEGACY_CLAUDE_NX_PLUGIN,
   NX_PLUGIN,
-  opencodeMcpPath,
+  OPENCODE_CONFIG_FILES,
 } from '../../ai/constants';
+import { hasOpencodeNxPlugin } from '../../ai/set-up-ai-agents/opencode-config';
 import { setupAiAgentsGeneratorImpl } from '../../ai/set-up-ai-agents/set-up-ai-agents';
 import type { Agent } from '../../ai/utils';
 import { Tree } from '../../generators/tree';
@@ -25,18 +26,23 @@ export default async function updateAiAgentsToPlugins(tree: Tree) {
     agents,
   });
 
-  const withUserInstall = agents.filter(
-    (agent) => agent === 'claude' || agent === 'codex'
-  );
-  return {
-    nextSteps:
-      withUserInstall.length > 0
-        ? [
-            'Run `nx configure-ai-agents` to install the Nx plugins for your user. The workspace config only enables them.',
-          ]
-        : [],
-    skipAgentic: true,
-  };
+  const nextSteps: string[] = [];
+  if (agents.includes('claude') || agents.includes('codex')) {
+    nextSteps.push(
+      'Run `nx configure-ai-agents` to install the Nx plugins for your user in Claude Code and Codex. The workspace config only enables them.'
+    );
+  }
+  if (agents.includes('opencode')) {
+    nextSteps.push(
+      'OpenCode now loads the Nx plugins from the workspace config, which needs OpenCode 2.'
+    );
+    if (tree.exists('.opencode/skills')) {
+      nextSteps.push(
+        'Delete the Nx skills earlier versions copied into .opencode/skills, such as nx-workspace. OpenCode uses them in place of the up-to-date skills from the plugin.'
+      );
+    }
+  }
+  return { nextSteps, skipAgentic: true };
 }
 
 /** The agents earlier versions of `nx configure-ai-agents` set up here. */
@@ -65,13 +71,12 @@ function configuredAgents(tree: Tree): Agent[] {
     }
   }
 
-  // Cursor's own setup is Nx Console; this subagent is the file Nx copied
-  // for it alongside the skills.
-  if (tree.exists('.cursor/agents/ci-monitor-subagent.md')) {
-    agents.push('cursor');
-  }
-
-  if (readJsonOrUndefined(tree, opencodeMcpPath('.'))?.mcp?.['nx-mcp']) {
+  if (
+    OPENCODE_CONFIG_FILES.some((file) => {
+      const config = readJsonOrUndefined(tree, file);
+      return hasOpencodeNxPlugin(config, NX_PLUGIN) || config?.mcp?.['nx-mcp'];
+    })
+  ) {
     agents.push('opencode');
   }
 

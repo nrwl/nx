@@ -1,7 +1,6 @@
 import { createTreeWithEmptyWorkspace } from '../../generators/testing-utils/create-tree-with-empty-workspace';
 import { Tree } from '../../generators/tree';
 import { readJson, updateJson } from '../../generators/utils/json';
-import * as cloneModule from '../../ai/clone-ai-config-repo';
 import * as installedNxVersionUtils from '../../utils/installed-nx-version';
 import update from './update-ai-agents-to-plugins';
 
@@ -13,9 +12,6 @@ describe('update-ai-agents-to-plugins migration', () => {
     vi.spyOn(installedNxVersionUtils, 'getInstalledNxVersion').mockReturnValue(
       '24.2.0'
     );
-    vi.spyOn(cloneModule, 'getAiConfigRepoPath').mockImplementation(() => {
-      throw new Error('no network in tests');
-    });
   });
 
   afterEach(() => {
@@ -78,6 +74,8 @@ args = ["nx", "mcp"]
   it('should not set up agents the workspace does not use', async () => {
     tree.write('opencode.json', JSON.stringify({ mcp: {} }));
     tree.write('.gemini/settings.json', '{"mcpServers":{"nx-mcp":{}}}');
+    tree.write('.cursor/agents/ci-monitor-subagent.md', '# CI monitor');
+    tree.write('.agents/skills/nx-workspace/SKILL.md', '# Workspace');
     const before = tree.listChanges().map((c) => c.path);
 
     const result = await update(tree);
@@ -111,7 +109,7 @@ args = ["nx", "mcp"]
     expect(result).toEqual({ skipAgentic: true });
   });
 
-  it('should not suggest a user install when only skills were updated', async () => {
+  it('should switch OpenCode from the nx-mcp server to the plugins', async () => {
     tree.write(
       'opencode.json',
       JSON.stringify({
@@ -124,9 +122,20 @@ args = ["nx", "mcp"]
         },
       })
     );
+    tree.write('.opencode/skills/nx-workspace/SKILL.md', '# Workspace');
 
     const result = await update(tree);
 
-    expect(result).toEqual({ nextSteps: [], skipAgentic: true });
+    expect(readJson(tree, 'opencode.json')).toEqual({
+      plugins: ['github:nrwl/nx-ai-agents-config#main::path:plugins/nx'],
+    });
+    expect(tree.exists('.opencode/skills/nx-workspace/SKILL.md')).toBe(true);
+    expect(result).toEqual({
+      nextSteps: [
+        expect.stringContaining('OpenCode 2'),
+        expect.stringContaining('.opencode/skills'),
+      ],
+      skipAgentic: true,
+    });
   });
 });
