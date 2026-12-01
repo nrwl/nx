@@ -3,7 +3,7 @@
 //   node tools/e2e-recordings/play-cast.mts --run <runId | Nx Cloud link> [--task <taskId>]   (fetches the task's outputs)
 //   node tools/e2e-recordings/play-cast.mts   (asks for an Nx Cloud link)
 // Options: --pick <n | part of the test name> (when there are several), --save <file.cast>, --speed <x>,
-//   --idle <seconds> (cap on pauses; 0 plays in real time, default from the recording)
+//   --idle <seconds> (shortens pauses longer than this; plays in real time by default)
 // Keys while playing: space pauses and resumes, ← → seek 1s, s/d slow down/speed up, q quits.
 import { execFileSync } from 'node:child_process';
 import {
@@ -219,8 +219,7 @@ async function play(cast: string, startSpeed: number) {
   let speed = startSpeed;
   const [headerLine, ...eventLines] = cast.split('\n').filter(Boolean);
   const header = JSON.parse(headerLine);
-  const idle =
-    values.idle === undefined ? header.idle_time_limit : Number(values.idle);
+  const idle = Number(values.idle);
   const idleLimit = idle > 0 ? idle : Infinity;
 
   // Each event at its playback time, i.e. with long pauses already shortened.
