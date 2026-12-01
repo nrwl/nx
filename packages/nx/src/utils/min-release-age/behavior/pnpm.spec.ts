@@ -1,5 +1,5 @@
-vi.mock('child_process');
-import { execSync as cpExecSync } from 'child_process';
+vi.mock('./run-config-command');
+import { runConfigCommand } from './run-config-command';
 
 import { MinReleaseAgeViolationError } from '../errors';
 import type { RegistryMetadata } from '../packument';
@@ -542,7 +542,7 @@ describe('pnpm min-release-age behavior', () => {
     // emits. An exclude array mirrors a yaml surface, a comma-joined string
     // mirrors .npmrc / env. pnpm itself decides which surface won.
     async function mockPnpmConfig(config: Record<string, unknown> | 'throw') {
-      vi.mocked(cpExecSync).mockImplementation(() => {
+      vi.mocked(runConfigCommand).mockImplementation(async () => {
         if (config === 'throw') {
           throw new Error('pnpm config list failed');
         }
@@ -886,7 +886,7 @@ describe('pnpm min-release-age behavior', () => {
 
     async function excludeFor(version: string, doc: Record<string, unknown>) {
       // pnpm reports a yaml-set exclude as a JSON array via `config list --json`.
-      vi.mocked(cpExecSync).mockReturnValue(
+      vi.mocked(runConfigCommand).mockResolvedValue(
         JSON.stringify({
           'minimum-release-age': doc.minimumReleaseAge,
           'minimum-release-age-exclude': doc.minimumReleaseAgeExclude,
