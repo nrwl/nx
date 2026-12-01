@@ -2630,30 +2630,25 @@ describe('TaskOrchestrator', () => {
       }
     );
 
-    it.each([
-      ['ready', 1],
-      ['absent', null],
-    ])(
-      'does not report a producer in another process whose row is %s',
-      async (_, row) => {
-        const { orchestrator, e2e } = createOrchestrator({ flat: true });
-        orchestrator.tuiEnabled = false;
-        orchestrator.runningTasksService.getTaskReadiness.mockReturnValue(row);
-        const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-        try {
-          await orchestrator.waitForReadyDependencies(e2e);
-          expect(log).not.toHaveBeenCalled();
-        } finally {
-          log.mockRestore();
-        }
+    it('does not report a producer in another process whose row is ready', async () => {
+      const { orchestrator, e2e } = createOrchestrator({ flat: true });
+      orchestrator.tuiEnabled = false;
+      orchestrator.runningTasksService.getTaskReadiness.mockReturnValue(1);
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        await orchestrator.waitForReadyDependencies(e2e);
+        expect(log).not.toHaveBeenCalled();
+      } finally {
+        log.mockRestore();
       }
-    );
+    });
 
-    it('keeps waiting when the producer row disappears and comes back', async () => {
+    it('keeps waiting when the owner is alive and its row comes back', async () => {
       const { orchestrator, e2e } = createOrchestrator({
         readyWhen: { logMatches: 'listening', timeout: 2000 },
         flat: true,
       });
+      orchestrator.runningTasksService.getRunningTasks = () => ['app:serve'];
       orchestrator.runningTasksService.getTaskReadiness
         .mockReturnValueOnce(0)
         .mockReturnValueOnce(null)
@@ -2663,17 +2658,45 @@ describe('TaskOrchestrator', () => {
       ).resolves.toBeUndefined();
     });
 
-    it('fails the waiter when the producer row stays gone for the readyWhen timeout', async () => {
+    it('fails the waiter when the owner stays up without becoming ready', async () => {
       const { orchestrator, e2e } = createOrchestrator({
         readyWhen: { logMatches: 'listening', timeout: 50 },
         flat: true,
       });
+      orchestrator.runningTasksService.getRunningTasks = () => ['app:serve'];
       orchestrator.runningTasksService.getTaskReadiness
         .mockReturnValueOnce(0)
         .mockReturnValue(null);
       await expect(orchestrator.waitForReadyDependencies(e2e)).rejects.toThrow(
         'Task "app:serve" did not become ready within'
       );
+    });
+
+    it('starts the producer when nobody holds its claim', async () => {
+      const { orchestrator, e2e, runningTask, emit } = createOrchestrator({
+        flat: true,
+      });
+      orchestrator.runningTasksService.getRunningTasks = () => [];
+      orchestrator.runningTasksService.addRunningTask = vi.fn();
+      orchestrator.runTask = vi.fn(async () => runningTask);
+      orchestrator.processedTasks.set('app:serve', Promise.resolve({}));
+      orchestrator.runningContinuousTasks = new Map();
+      orchestrator.tasksSchedule.markContinuousTaskStarted = vi.fn();
+      orchestrator.scheduleNextTasksAndReleaseThreads = vi.fn();
+      orchestrator.options.skipNxCache = false;
+
+      const waiting = orchestrator.waitForReadyDependencies(e2e);
+      await vi.waitFor(() =>
+        expect(orchestrator.runTask).toHaveBeenCalledWith(
+          expect.objectContaining({ id: 'app:serve' }),
+          expect.anything(),
+          expect.anything(),
+          expect.anything(),
+          expect.anything()
+        )
+      );
+      emit('listening');
+      await expect(waiting).resolves.toBeUndefined();
     });
 
     it('fails the waiter when the run is bailed during a row poll', async () => {
@@ -2770,6 +2793,46 @@ describe('TaskOrchestrator', () => {
       });
     });
 
+    it('starts the server again when the process that owns it exits before ready', async () => {
+      const { orchestrator, serve, e2e, runningTask, emit, settled } =
+        createOrchestrator();
+      orchestrator.runningTasksService.getRunningTasks = () => [];
+      orchestrator.runningTasksService.addRunningTask = vi.fn();
+      const exits: Array<(code: number) => void> = [];
+      let starts = 0;
+      orchestrator.runTask = vi.fn(async () => {
+        starts++;
+        if (starts === 1) {
+          return {
+            onExit: (cb: (code: number) => void) => {
+              exits.push(cb);
+            },
+            onOutput: () => {},
+            kill: () => {},
+          };
+        }
+        return Object.assign(runningTask, { onExit: vi.fn() });
+      });
+      orchestrator.processedTasks.set('app:serve', Promise.resolve({}));
+      orchestrator.options.skipNxCache = false;
+      orchestrator.runningContinuousTasks = new Map();
+      orchestrator.continuousTaskExitHandled = new Map();
+      orchestrator.tasksSchedule.markContinuousTaskStarted = vi.fn();
+      orchestrator.scheduleNextTasksAndReleaseThreads = vi.fn();
+
+      const waiting = orchestrator.waitForReadyDependencies(e2e);
+      await orchestrator.startContinuousTask(serve, 1);
+      await vi.waitFor(() => expect(exits.length).toBe(1));
+      exits[0](1);
+      await vi.waitFor(() =>
+        expect(orchestrator.runTask).toHaveBeenCalledTimes(2)
+      );
+      await expect(settled(waiting)).resolves.toBe('pending');
+      emit('listening');
+      await expect(waiting).resolves.toBeUndefined();
+      expect(orchestrator.complete).not.toHaveBeenCalled();
+    });
+
     it('starts the producer again when its owner and the replacement exit before ready', async () => {
       const { orchestrator, serve, e2e, runningTask, emit, settled } =
         createOrchestrator();
@@ -2814,13 +2877,6 @@ describe('TaskOrchestrator', () => {
       emit('listening');
       await expect(waiting).resolves.toBeUndefined();
       expect(orchestrator.complete).not.toHaveBeenCalled();
-    });
-
-    it('runs as today when no process owns the producer row', async () => {
-      const { orchestrator, e2e, settled } = createOrchestrator({ flat: true });
-      await expect(
-        settled(orchestrator.waitForReadyDependencies(e2e))
-      ).resolves.toBe('resolved');
     });
 
     it('waits on the row of a producer whose probe reads the env of the process running it', async () => {

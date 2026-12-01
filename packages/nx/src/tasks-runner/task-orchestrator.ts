@@ -2004,7 +2004,7 @@ export class TaskOrchestrator {
     groupId: number
   ): Promise<RunningTask | 'owned-elsewhere'> {
     this.ensureContinuousBookkeeping();
-    if (this.runningTasksService?.getRunningTasks([task.id])?.length) {
+    if (this.runningTasksService?.getRunningTasks?.([task.id])?.length) {
       return 'owned-elsewhere';
     }
 
@@ -2248,6 +2248,78 @@ export class TaskOrchestrator {
     );
     await this.publishContinuousStart(task);
     return handle;
+  }
+
+  // A waiter whose producer is outside this task graph. Start it here and
+  // settle the same readiness promise the takeover loop uses.
+  private async claimProducerForWaiter(
+    producer: Task,
+    readyWhen: ReadyWhenWait
+  ) {
+    this.ensureContinuousBookkeeping();
+    const state = this.armReadiness(producer.id);
+    await this.takeOverContinuousTask(
+      producer,
+      0,
+      readyWhen,
+      new SharedFollowHandle()
+    );
+    await state.promise;
+  }
+
+  private shouldRetryOwnedChild(task: Task, owned: boolean): boolean {
+    if (
+      !owned ||
+      this.stopRequested ||
+      this.cleanupPromise ||
+      this.bailed ||
+      this.continuousTakeovers?.has(task.id)
+    ) {
+      return false;
+    }
+    const state = this.readiness?.get(task.id);
+    if (!state || state.settled) return false;
+    // The probe is already failing the task. Retrying would start another
+    // child while that completion is still in flight.
+    if (this.readinessFailures?.has(task.id)) return false;
+    if (this.runningContinuousTasks?.get(task.id)?.stoppingReason) return false;
+    return !!this.readyWhenForRetry(task);
+  }
+
+  private readyWhenForRetry(task: Task): ReadyWhenWait | null {
+    try {
+      return this.getReadyWhenWait(task);
+    } catch {
+      return null;
+    }
+  }
+
+  // The child this process started exited before the ready signal. Drop the
+  // claim and start it again on the same readiness promise.
+  private retryOwnedContinuousTask(task: Task, groupId: number) {
+    const readyWhen = this.readyWhenForRetry(task);
+    const state = this.readiness.get(task.id);
+    if (!readyWhen || !state || state.settled) return;
+    this.ensureContinuousBookkeeping();
+    const previous = state.abort;
+    state.abort = new AbortController();
+    previous.abort();
+    this.runningContinuousTasks.delete(task.id);
+    this.runningTasksService?.removeRunningTask(task.id);
+    void this.takeOverContinuousTask(
+      task,
+      groupId,
+      readyWhen,
+      new SharedFollowHandle()
+    ).catch((e) => {
+      if (!state.settled) {
+        this.failTakeover(
+          task,
+          state,
+          e instanceof Error ? e : new Error(String(e))
+        );
+      }
+    });
   }
 
   private attachSharedContinuousTask(
@@ -2717,13 +2789,17 @@ export class TaskOrchestrator {
       if (this.taskGraph.tasks[producerId]) {
         await this.readinessOf(producerId).promise;
       } else {
-        await this.pollReadinessRow(producer, readyWhen, {
+        const ready = await this.pollReadinessRow(producer, readyWhen, {
           onPending: () => this.onReadinessHold(producerId),
-          // The owner may exit and start again inside this timeout.
-          // An invalid readyWhen is not retried, so that path still
-          // fails as soon as its row disappears.
+          // An invalid readyWhen is not retried, so that path still fails as
+          // soon as its row disappears.
           tolerateRestart: true,
         });
+        // Nobody holds the claim. The process that started the server has
+        // already left, so this waiter starts it.
+        if (!ready) {
+          await this.claimProducerForWaiter(producer, readyWhen);
+        }
       }
     }
   }
@@ -2747,12 +2823,11 @@ export class TaskOrchestrator {
     }
   }
 
-  // A row absent from the start means no Nx process this one can see owns the
-  // producer (resolves false). A row that disappears after a status was seen
-  // fails the waiter, unless it passed tolerateRestart: then the gap is another
-  // process starting the task again, and the waiter keeps its readyWhen budget.
-  // A caller following an owner starts the task itself once that owner has
-  // released the claim.
+  // A row absent from the start, or one that disappears while nobody is
+  // running the producer, resolves false so the caller can start it. A
+  // tolerateRestart waiter keeps polling only while some process still holds
+  // the claim. A caller following an owner starts the task itself once that
+  // owner has released the claim.
   private async pollReadinessRow(
     producer: Task,
     readyWhen: ReadyWhenWait,
@@ -2800,10 +2875,14 @@ export class TaskOrchestrator {
           } else {
             missedOwnerReads = 0;
           }
-        } else if (lastStatus === null || !tolerateRestart) {
-          if (lastStatus !== null) {
-            throw notReadyError(producer.id, 'exited');
-          }
+        } else if (
+          tolerateRestart &&
+          !!this.runningTasksService?.getRunningTasks?.([producer.id])?.length
+        ) {
+          // The owner is still alive and has not published a row yet.
+        } else if (lastStatus !== null && !tolerateRestart) {
+          throw notReadyError(producer.id, 'exited');
+        } else {
           return false;
         }
       } else {
@@ -3414,6 +3493,12 @@ export class TaskOrchestrator {
     groupId: number,
     ownsRunningTasksService: boolean
   ) {
+    // Before the readiness-failure wait: the probe rejects the shared promise
+    // when the child exits, and a retry has to keep that promise.
+    if (this.shouldRetryOwnedChild(task, ownsRunningTasksService)) {
+      this.retryOwnedContinuousTask(task, groupId);
+      return;
+    }
     await this.readinessFailures.get(task.id);
     // The child exited before ready. Drop the claim and let the takeover
     // start another one; rejecting here would fail every waiter immediately.
