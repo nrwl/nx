@@ -2753,24 +2753,50 @@ describe('TaskOrchestrator', () => {
       });
     });
 
-    it('fails the waiter when the shared producer exits before its first row read', async () => {
-      const { orchestrator, serve, e2e } = createOrchestrator();
-      orchestrator.runningTasksService.getRunningTasks = () => ['app:serve'];
-      orchestrator.options.lifeCycle.setTaskStatus = vi.fn();
+    it('starts the producer again when its owner and the replacement exit before ready', async () => {
+      const { orchestrator, serve, e2e, runningTask, emit, settled } =
+        createOrchestrator();
+      let lookups = 0;
+      orchestrator.runningTasksService.getRunningTasks = () =>
+        lookups++ === 0 ? ['app:serve'] : [];
+      orchestrator.runningTasksService.takeTaskDeparture = () => true;
+      const exits: Array<(code: number) => void> = [];
+      let starts = 0;
+      orchestrator.runTask = vi.fn(async () => {
+        starts++;
+        if (starts === 1) {
+          return {
+            onExit: (cb: (code: number) => void) => {
+              exits.push(cb);
+            },
+            onOutput: () => {},
+            kill: () => {},
+          };
+        }
+        return Object.assign(runningTask, { onExit: vi.fn() });
+      });
+      orchestrator.processedTasks.set('app:serve', Promise.resolve({}));
+      orchestrator.options.skipNxCache = false;
       orchestrator.runningContinuousTasks = new Map();
       orchestrator.continuousTaskExitHandled = new Map();
       orchestrator.tasksSchedule.markContinuousTaskStarted = vi.fn();
       orchestrator.scheduleNextTasksAndReleaseThreads = vi.fn();
-      orchestrator.handleContinuousTaskExit = vi.fn();
+      orchestrator.options.lifeCycle.setTaskStatus = vi.fn();
 
       const waiting = orchestrator.waitForReadyDependencies(e2e);
-      const runningTask = await orchestrator.startContinuousTask(serve, 1);
-      await expect(waiting).rejects.toThrow(
-        'Task "app:serve" exited before it became ready.'
-      );
-      // Its exit handler completes it
+      await orchestrator.startContinuousTask(serve, 1);
+      await vi.waitFor(() => expect(exits.length).toBe(1));
+      await expect(settled(waiting)).resolves.toBe('pending');
       expect(orchestrator.complete).not.toHaveBeenCalled();
-      runningTask.kill();
+
+      exits[0](1);
+      await vi.waitFor(() =>
+        expect(orchestrator.runTask).toHaveBeenCalledTimes(2)
+      );
+      await expect(settled(waiting)).resolves.toBe('pending');
+      emit('listening');
+      await expect(waiting).resolves.toBeUndefined();
+      expect(orchestrator.complete).not.toHaveBeenCalled();
     });
 
     it('runs as today when no process owns the producer row', async () => {

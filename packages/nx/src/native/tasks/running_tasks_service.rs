@@ -21,6 +21,14 @@ pub const READINESS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS running_task_read
     url TEXT
 );";
 
+// Written in the same transaction that releases a claim, so another process can
+// tell a deliberate exit from a pid that has not yet shown up. Cleared when a
+// process claims the task. Additive: old databases gain it on open, and a
+// process that does not know the table never reads it.
+pub const DEPARTURE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS running_task_departure (
+    task_id TEXT PRIMARY KEY NOT NULL
+);";
+
 /// Adds `url` to a db made before it, which keeps its file name since the
 /// column is additive. Older Nx processes sharing the db only touch `task_id`
 /// and `status`, and their `INSERT OR REPLACE` leaves `url` empty. Runs under
@@ -77,10 +85,17 @@ impl RunningTasksService {
             Arc<Mutex<NxDbConnection>>,
         >,
     ) -> anyhow::Result<Self> {
-        Ok(Self {
+        let service = Self {
             db: Arc::clone(db),
             added_tasks: Default::default(),
-        })
+        };
+        service.ensure_task_departure_table()?;
+        Ok(service)
+    }
+
+    fn ensure_task_departure_table(&self) -> anyhow::Result<()> {
+        self.db.lock().unwrap().execute_batch(DEPARTURE_SCHEMA)?;
+        Ok(())
     }
 
     #[napi]
@@ -161,11 +176,15 @@ impl RunningTasksService {
                 "INSERT OR REPLACE INTO running_tasks (task_id, pid, command, cwd) VALUES (?, ?, ?, ?)",
                 [&task_id, &pid.to_string(), &command_str, &cwd],
             )?;
-            conn.execute(
-                "INSERT OR REPLACE INTO running_task_readiness (task_id, status) VALUES (?, ?)",
-                (&task_id, TaskReadiness::Pending as i64),
-            )?;
-            Ok(())
+                conn.execute(
+                    "INSERT OR REPLACE INTO running_task_readiness (task_id, status) VALUES (?, ?)",
+                    (&task_id, TaskReadiness::Pending as i64),
+                )?;
+                conn.execute(
+                    "DELETE FROM running_task_departure WHERE task_id = ?",
+                    [&task_id],
+                )?;
+                Ok(())
         })?;
         debug!("Added {} to running tasks", &task_id);
         self.added_tasks.insert(task_id);
@@ -184,6 +203,10 @@ impl RunningTasksService {
             if released > 0 {
                 conn.execute(
                     "DELETE FROM running_task_readiness WHERE task_id = ?",
+                    [&task_id],
+                )?;
+                conn.execute(
+                    "INSERT OR REPLACE INTO running_task_departure (task_id) VALUES (?)",
                     [&task_id],
                 )?;
             }
@@ -239,6 +262,22 @@ impl RunningTasksService {
             |row| row.get::<_, i64>(0),
         )?;
         status.map(TaskReadiness::from_db).transpose()
+    }
+
+    /// Whether this task's owner released its claim and nobody has taken it.
+    /// Consumes the marker. False when the task is running, or when the owner
+    /// vanished without releasing the row (for example SIGKILL).
+    #[napi]
+    pub fn take_task_departure(&mut self, task_id: String) -> anyhow::Result<bool> {
+        if self.is_task_running(&task_id)? {
+            return Ok(false);
+        }
+        let db = self.db.lock().unwrap();
+        let deleted = db.execute(
+            "DELETE FROM running_task_departure WHERE task_id = ?",
+            [&task_id],
+        )?;
+        Ok(deleted > 0)
     }
 
     /// The address a running task reported with its readiness, if any.
@@ -453,6 +492,7 @@ mod tests {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA).unwrap();
         conn.execute_batch(READINESS_SCHEMA).unwrap();
+        conn.execute_batch(DEPARTURE_SCHEMA).unwrap();
         let mut service = RunningTasksService {
             db: Arc::new(Mutex::new(NxDbConnection::new(conn))),
             added_tasks: Default::default(),
@@ -503,9 +543,22 @@ mod tests {
         service.remove_running_task("app:serve".into()).unwrap();
         assert_eq!(claim_owner(&service), Some(other_pid));
         assert_eq!(readiness_row(&service), Some(TaskReadiness::Pending as i64));
+        // Releasing a claim we no longer hold is not a departure.
+        assert_eq!(
+            service.take_task_departure("app:serve".into()).unwrap(),
+            false
+        );
 
         service.add_running_task("app:serve".into()).unwrap();
         service.remove_running_task("app:serve".into()).unwrap();
         assert_eq!(claim_owner(&service), None);
+        assert_eq!(
+            service.take_task_departure("app:serve".into()).unwrap(),
+            true
+        );
+        assert_eq!(
+            service.take_task_departure("app:serve".into()).unwrap(),
+            false
+        );
     }
 }

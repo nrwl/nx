@@ -1,5 +1,6 @@
 use crate::native::db::connection::NxDbConnection;
 use crate::native::tasks::details::SCHEMA as TASK_DETAILS_SCHEMA;
+use crate::native::tasks::running_tasks_service::DEPARTURE_SCHEMA as RUNNING_TASK_DEPARTURE_SCHEMA;
 use crate::native::tasks::running_tasks_service::READINESS_SCHEMA as RUNNING_TASK_READINESS_SCHEMA;
 use crate::native::tasks::running_tasks_service::SCHEMA as RUNNING_TASKS_SCHEMA;
 use crate::native::tasks::running_tasks_service::add_readiness_url_column;
@@ -205,6 +206,7 @@ fn create_all_tables(c: &mut NxDbConnection) -> anyhow::Result<()> {
         conn.execute_batch(TASK_DETAILS_SCHEMA)?;
         conn.execute_batch(RUNNING_TASKS_SCHEMA)?;
         conn.execute_batch(RUNNING_TASK_READINESS_SCHEMA)?;
+        conn.execute_batch(RUNNING_TASK_DEPARTURE_SCHEMA)?;
         conn.execute_batch(TASK_INVOCATIONS_SCHEMA)?;
 
         // Metadata table (used by telemetry for session tracking)

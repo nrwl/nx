@@ -289,6 +289,12 @@ export declare class RunningTasksService {
   setTaskReadiness(taskId: string, status: TaskReadiness, url?: string | undefined | null): void
   /** `None` when the task is not running. */
   getTaskReadiness(taskId: string): TaskReadiness | null
+  /**
+   * True once when the process that owned `taskId` released that claim and no
+   * process is running it now. A pid that disappeared without releasing the
+   * row returns false.
+   */
+  takeTaskDeparture(taskId: string): boolean
   /** The address a running task reported with its readiness, if any. */
   getTaskReadyUrl(taskId: string): string | null
 }

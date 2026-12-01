@@ -295,6 +295,17 @@ export class TaskOrchestrator {
   >();
   private discreteTaskExitHandled = new Map<string, Promise<void>>();
   private continuousTaskExitHandled = new Map<string, Promise<void>>();
+  // Resolves the exit promise once the task is actually done. A takeover that
+  // is still retrying must not resolve it.
+  private continuousExitResolvers = new Map<string, () => void>();
+  // Ids whose preRunSteps already ran. A retry must not run them again.
+  private continuousPreludeDone = new Set<string>();
+  // Ids already handed to the scheduler as started.
+  private continuousStartPublished = new Set<string>();
+  // Ids this process is retrying because the shared owner left before ready.
+  private continuousTakeovers = new Set<string>();
+  // Resolved when the current takeover child exits before ready.
+  private continuousTakeoverAttempt = new Map<string, () => void>();
   // Keyed by producer id: a producer this process started or shares
   private readiness = new Map<string, ReadinessState>();
   // Producers that failed their check while still running: the exit must not
@@ -1976,70 +1987,25 @@ export class TaskOrchestrator {
     }
   }
 
-  async startContinuousTask(task: Task, groupId: number) {
-    if (
-      this.runningTasksService &&
-      this.runningTasksService.getRunningTasks([task.id]).length
-    ) {
-      // This branch never reads the hash, so a failure to compute it is dropped
-      void this.processedTasks.get(task.id)?.catch(() => {});
-      let readyWhen: ReadyWhenWait | null;
-      let uncheckedReason: string | undefined;
-      try {
-        ({ readyWhen, uncheckedReason } = this.getReadinessCheck(task, () =>
-          this.getReadyWhenWait(task)
-        ));
-      } catch (e) {
-        return this.failTaskBeforeStart(task, groupId, e);
-      }
-      await this.preRunSteps([task], { groupId });
+  async startContinuousTask(task: Task, groupId: number): Promise<RunningTask> {
+    this.ensureContinuousBookkeeping();
+    if (this.runningTasksService?.getRunningTasks([task.id])?.length) {
+      return this.followSharedContinuousTask(task, groupId);
+    }
+    const spawned = await this.spawnOwnedContinuousTask(task, groupId);
+    if (spawned === 'owned-elsewhere') {
+      return this.followSharedContinuousTask(task, groupId);
+    }
+    return spawned;
+  }
 
-      if (this.tuiEnabled) {
-        this.options.lifeCycle.setTaskStatus(task.id, NativeTaskStatus.Shared);
-      }
-
-      const runningTask = new SharedRunningTask(
-        this.runningTasksService,
-        task.id
-      );
-      if (uncheckedReason) {
-        this.warnUncheckedReadiness(task, uncheckedReason);
-      }
-      if (readyWhen) {
-        const state = this.armReadiness(task.id);
-        this.pollReadinessRow(task, readyWhen, {
-          signal: state.abort.signal,
-          ownerObserved: true,
-        }).then(
-          () => {
-            if (!state.abort.signal.aborted) state.resolve();
-          },
-          (e) => {
-            if (!state.abort.signal.aborted) this.failReadiness(task, state, e);
-          }
-        );
-      }
-
-      this.runningContinuousTasks.set(task.id, {
-        runningTask,
-        groupId,
-        ownsRunningTasksService: false,
-      });
-      this.continuousTaskExitHandled.set(
-        task.id,
-        new Promise<void>((resolve) => {
-          runningTask.onExit(async (code) => {
-            await this.handleContinuousTaskExit(code, task, groupId, false);
-            resolve();
-          });
-        })
-      );
-
-      // task is already running by another process, we schedule the next tasks
-      // and release the threads
-      this.tasksSchedule.markContinuousTaskStarted(task.id);
-      await this.scheduleNextTasksAndReleaseThreads();
-      return runningTask;
+  private async spawnOwnedContinuousTask(
+    task: Task,
+    groupId: number
+  ): Promise<RunningTask | 'owned-elsewhere'> {
+    this.ensureContinuousBookkeeping();
+    if (this.runningTasksService?.getRunningTasks([task.id])?.length) {
+      return 'owned-elsewhere';
     }
 
     // Claim the task before doing any of the work below. getRunningTasks()
@@ -2122,7 +2088,10 @@ export class TaskOrchestrator {
 
     let childProcess: RunningTask;
     try {
-      await this.preRunSteps([task], { groupId });
+      if (!this.continuousPreludeDone.has(task.id)) {
+        await this.preRunSteps([task], { groupId });
+        this.continuousPreludeDone.add(task.id);
+      }
 
       this.detectTaskInvocationLoop(task);
       childProcess = await this.runTask(
@@ -2132,7 +2101,6 @@ export class TaskOrchestrator {
         temporaryOutputPath,
         pipeOutput
       );
-      this.tasksSchedule.markContinuousTaskStarted(task.id);
       if (uncheckedReason) {
         this.warnUncheckedReadiness(task, uncheckedReason);
         // No probe settles the row, and a waiter in another process polls it
@@ -2160,24 +2128,454 @@ export class TaskOrchestrator {
       throw e;
     }
 
-    this.continuousTaskExitHandled.set(
-      task.id,
-      new Promise<void>((resolve) => {
-        childProcess.onExit(async (code) => {
-          await this.handleContinuousTaskExit(code, task, groupId, true);
-          // Registered after the runner's own exit handler, which is what
-          // wrote the file.
-          this.recordContinuousTerminalOutput(task);
-          resolve();
-        });
-      })
-    );
-    await this.scheduleNextTasksAndReleaseThreads();
+    this.watchContinuousChild(task, groupId, childProcess, true);
+    await this.publishContinuousStart(task);
 
     return childProcess;
   }
 
   // endregion Single Task
+
+  // Another process already owns the task. Wait on its row, and if that owner
+  // leaves before the ready signal, start the task in this process. The same
+  // readiness promise stays pending for the whole readyWhen timeout.
+  private async followSharedContinuousTask(
+    task: Task,
+    groupId: number
+  ): Promise<RunningTask> {
+    this.ensureContinuousBookkeeping();
+    if (this.continuousTakeovers.has(task.id)) {
+      return new NoopChildProcess({ code: 0, terminalOutput: '' });
+    }
+    // This branch never reads the hash, so a failure to compute it is dropped
+    void this.processedTasks.get(task.id)?.catch(() => {});
+    let readyWhen: ReadyWhenWait | null;
+    let uncheckedReason: string | undefined;
+    try {
+      ({ readyWhen, uncheckedReason } = this.getReadinessCheck(task, () =>
+        this.getReadyWhenWait(task)
+      ));
+    } catch (e) {
+      return this.failTaskBeforeStart(task, groupId, e);
+    }
+    if (!this.continuousPreludeDone.has(task.id)) {
+      await this.preRunSteps([task], { groupId });
+      this.continuousPreludeDone.add(task.id);
+    }
+    if (this.tuiEnabled) {
+      this.options.lifeCycle.setTaskStatus(task.id, NativeTaskStatus.Shared);
+    }
+    this.ensureContinuousExit(task.id);
+    if (!readyWhen) {
+      const runningTask = new SharedRunningTask(
+        this.runningTasksService,
+        task.id
+      );
+      if (uncheckedReason) {
+        this.warnUncheckedReadiness(task, uncheckedReason);
+      }
+      this.runningContinuousTasks.set(task.id, {
+        runningTask,
+        groupId,
+        ownsRunningTasksService: false,
+      });
+      this.watchContinuousChild(task, groupId, runningTask, false);
+      await this.publishContinuousStart(task);
+      return runningTask;
+    }
+
+    const handle = new SharedFollowHandle();
+    const state = this.armReadiness(task.id);
+    const signal = state.abort.signal;
+    void this.pollReadinessRow(task, readyWhen, {
+      signal,
+      ownerObserved: true,
+    }).then(
+      (ready) => {
+        if (state.settled || signal.aborted) return;
+        if (!ready) {
+          void this.takeOverContinuousTask(
+            task,
+            groupId,
+            readyWhen,
+            handle
+          ).catch((e) => {
+            if (!state.settled) {
+              this.failTakeover(
+                task,
+                state,
+                e instanceof Error ? e : new Error(String(e))
+              );
+            }
+          });
+          return;
+        }
+        this.attachSharedContinuousTask(task, groupId, handle);
+        state.resolve();
+      },
+      (e) => {
+        if (state.settled || signal.aborted) return;
+        if (this.shouldKeepTakingOver(e, Number.POSITIVE_INFINITY)) {
+          void this.takeOverContinuousTask(
+            task,
+            groupId,
+            readyWhen,
+            handle
+          ).catch((err) => {
+            if (!state.settled) {
+              this.failTakeover(
+                task,
+                state,
+                err instanceof Error ? err : new Error(String(err))
+              );
+            }
+          });
+          return;
+        }
+        // failReadiness reports the producer only when this run is tracking it.
+        if (!this.runningContinuousTasks.has(task.id)) {
+          this.runningContinuousTasks.set(task.id, {
+            runningTask: handle,
+            groupId,
+            ownsRunningTasksService: false,
+          });
+        }
+        void this.failReadiness(task, state, e).finally(() => {
+          // The placeholder above is not a process this run is waiting on.
+          this.finishContinuousExit(task.id);
+        });
+      }
+    );
+    await this.publishContinuousStart(task);
+    return handle;
+  }
+
+  private attachSharedContinuousTask(
+    task: Task,
+    groupId: number,
+    handle: SharedFollowHandle
+  ) {
+    const runningTask = new SharedRunningTask(
+      this.runningTasksService,
+      task.id
+    );
+    handle.bind(runningTask);
+    this.runningContinuousTasks.set(task.id, {
+      runningTask,
+      groupId,
+      ownsRunningTasksService: false,
+    });
+    this.watchContinuousChild(task, groupId, runningTask, false);
+  }
+
+  private async takeOverContinuousTask(
+    task: Task,
+    groupId: number,
+    readyWhen: ReadyWhenWait,
+    handle: SharedFollowHandle
+  ) {
+    const deadline = Date.now() + readyWhen.timeout;
+    const state = this.armReadiness(task.id);
+    this.continuousTakeovers.add(task.id);
+    try {
+      while (
+        !state.settled &&
+        !this.stopRequested &&
+        !this.bailed &&
+        !this.cleanupPromise
+      ) {
+        if (Date.now() >= deadline) {
+          this.failTakeover(
+            task,
+            state,
+            readinessTimeoutError(task.id, readyWhen)
+          );
+          return;
+        }
+        if (this.runningTasksService?.getRunningTasks([task.id])?.length) {
+          try {
+            const ready = await this.pollReadinessRow(
+              task,
+              { ...readyWhen, timeout: Math.max(0, deadline - Date.now()) },
+              { signal: state.abort.signal, ownerObserved: true }
+            );
+            if (state.settled || state.abort.signal.aborted) return;
+            if (ready) {
+              this.attachSharedContinuousTask(task, groupId, handle);
+              state.resolve();
+              return;
+            }
+          } catch (e) {
+            if (state.settled || state.abort.signal.aborted) return;
+            if (this.shouldKeepTakingOver(e, deadline)) {
+              await this.pauseTakeover(deadline);
+              continue;
+            }
+            this.failTakeover(
+              task,
+              state,
+              this.takeoverFailure(task.id, readyWhen, deadline, e)
+            );
+            return;
+          }
+          continue;
+        }
+
+        let spawned: RunningTask | 'owned-elsewhere';
+        try {
+          spawned = await this.spawnOwnedContinuousTask(task, groupId);
+        } catch (e) {
+          if (
+            Date.now() >= deadline ||
+            this.stopRequested ||
+            this.bailed ||
+            this.cleanupPromise
+          ) {
+            this.failTakeover(
+              task,
+              state,
+              e instanceof Error ? e : new Error(String(e))
+            );
+            return;
+          }
+          await this.pauseTakeover(deadline);
+          continue;
+        }
+        if (
+          state.settled ||
+          this.stopRequested ||
+          this.bailed ||
+          this.cleanupPromise
+        ) {
+          return;
+        }
+        if (this.completedTasks.has(task.id)) {
+          if (!state.settled) {
+            this.failTakeover(task, state, notReadyError(task.id, 'failed'));
+          }
+          return;
+        }
+        if (spawned === 'owned-elsewhere') continue;
+
+        const attempt = this.beginTakeoverAttempt(task.id);
+        const outcome = await this.raceTakeover(state, attempt, deadline);
+        if (outcome === 'ready' || state.settled) return;
+        if (outcome === 'failed') return;
+        if (
+          outcome === 'timeout' ||
+          outcome === 'stopped' ||
+          this.stopRequested ||
+          this.bailed ||
+          this.cleanupPromise
+        ) {
+          if (!state.settled) {
+            this.failTakeover(
+              task,
+              state,
+              outcome === 'stopped'
+                ? notReadyError(task.id, 'was stopped')
+                : readinessTimeoutError(task.id, readyWhen)
+            );
+          }
+          return;
+        }
+        await this.pauseTakeover(deadline);
+      }
+    } finally {
+      this.continuousTakeovers.delete(task.id);
+      this.continuousTakeoverAttempt.delete(task.id);
+      if (
+        !state.settled &&
+        (this.stopRequested || this.bailed || this.cleanupPromise)
+      ) {
+        const previous = state.abort;
+        state.abort = new AbortController();
+        previous.abort();
+        state.reject(notReadyError(task.id, 'was stopped'));
+      }
+      if (!this.runningContinuousTasks.has(task.id)) {
+        this.finishContinuousExit(task.id);
+      }
+    }
+  }
+
+  private shouldKeepTakingOver(e: unknown, deadline: number): boolean {
+    return (
+      e instanceof NotReadyError &&
+      e.message.includes('exited before it became ready') &&
+      Date.now() < deadline &&
+      !this.stopRequested &&
+      !this.bailed &&
+      !this.cleanupPromise
+    );
+  }
+
+  private takeoverFailure(
+    taskId: string,
+    readyWhen: ReadyWhenWait,
+    deadline: number,
+    e: unknown
+  ): Error {
+    if (
+      e instanceof NotReadyError &&
+      e.message.includes('was stopped before it became ready')
+    ) {
+      return e;
+    }
+    // The poll was given only the time still left. Report the configured timeout.
+    if (e instanceof NotReadyError || Date.now() >= deadline) {
+      return readinessTimeoutError(taskId, readyWhen);
+    }
+    return e instanceof Error ? e : new Error(String(e));
+  }
+
+  private failTakeover(task: Task, state: ReadinessState, error: Error) {
+    this.continuousTakeovers.delete(task.id);
+    if (state.settled) return;
+    const previous = state.abort;
+    state.abort = new AbortController();
+    previous.abort();
+    void this.failReadiness(task, state, error);
+  }
+
+  private beginTakeoverAttempt(taskId: string): Promise<void> {
+    let resolveAttempt: () => void = () => {};
+    const promise = new Promise<void>((resolve) => {
+      resolveAttempt = resolve;
+    });
+    this.continuousTakeoverAttempt.set(taskId, resolveAttempt);
+    return promise;
+  }
+
+  private abandonContinuousTakeoverAttempt(task: Task, owned: boolean) {
+    this.runningContinuousTasks.delete(task.id);
+    if (owned) {
+      this.runningTasksService?.removeRunningTask(task.id);
+    }
+    const state = this.readiness.get(task.id);
+    if (state && !state.settled) {
+      const previous = state.abort;
+      state.abort = new AbortController();
+      previous.abort();
+    }
+    this.continuousTakeoverAttempt.get(task.id)?.();
+  }
+
+  private shouldRetryContinuousTakeover(taskId: string): boolean {
+    if (
+      !this.continuousTakeovers?.has(taskId) ||
+      this.stopRequested ||
+      this.cleanupPromise ||
+      this.bailed
+    ) {
+      return false;
+    }
+    const state = this.readiness.get(taskId);
+    const entry = this.runningContinuousTasks.get(taskId);
+    return !!state && !state.settled && !entry?.stoppingReason;
+  }
+
+  private pauseTakeover(deadline: number): Promise<void> {
+    const until = Math.min(deadline, Date.now() + 200);
+    return new Promise((resolve) => {
+      const timer = setInterval(() => {
+        if (
+          this.stopRequested ||
+          this.bailed ||
+          this.cleanupPromise ||
+          Date.now() >= until
+        ) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, 50);
+    });
+  }
+
+  private raceTakeover(
+    state: ReadinessState,
+    attempt: Promise<void>,
+    deadline: number
+  ): Promise<'ready' | 'failed' | 'exited' | 'timeout' | 'stopped'> {
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (
+        outcome: 'ready' | 'failed' | 'exited' | 'timeout' | 'stopped'
+      ) => {
+        if (settled) return;
+        settled = true;
+        clearInterval(timer);
+        resolve(outcome);
+      };
+      const timer = setInterval(() => {
+        if (this.stopRequested || this.bailed || this.cleanupPromise) {
+          finish('stopped');
+        } else if (Date.now() >= deadline) {
+          finish('timeout');
+        }
+      }, 50);
+      state.promise.then(
+        () => finish('ready'),
+        () => finish('failed')
+      );
+      attempt.then(() => finish('exited'));
+    });
+  }
+
+  private ensureContinuousBookkeeping() {
+    this.continuousTaskExitHandled ??= new Map();
+    this.continuousExitResolvers ??= new Map();
+    this.continuousPreludeDone ??= new Set();
+    this.continuousStartPublished ??= new Set();
+    this.continuousTakeovers ??= new Set();
+    this.continuousTakeoverAttempt ??= new Map();
+    this.runningContinuousTasks ??= new Map();
+  }
+
+  private ensureContinuousExit(taskId: string) {
+    if (this.continuousTaskExitHandled.has(taskId)) return;
+    let resolveExit: () => void = () => {};
+    this.continuousTaskExitHandled.set(
+      taskId,
+      new Promise<void>((resolve) => {
+        resolveExit = resolve;
+      })
+    );
+    this.continuousExitResolvers.set(taskId, resolveExit);
+  }
+
+  private finishContinuousExit(taskId: string) {
+    const resolveExit = this.continuousExitResolvers.get(taskId);
+    this.continuousExitResolvers.delete(taskId);
+    resolveExit?.();
+  }
+
+  private watchContinuousChild(
+    task: Task,
+    groupId: number,
+    childProcess: RunningTask,
+    owned: boolean
+  ) {
+    this.ensureContinuousExit(task.id);
+    childProcess.onExit(async (code) => {
+      await this.handleContinuousTaskExit(code, task, groupId, owned);
+      if (
+        this.continuousTakeovers.has(task.id) &&
+        !this.readiness.get(task.id)?.settled
+      ) {
+        return;
+      }
+      this.recordContinuousTerminalOutput(task);
+      this.finishContinuousExit(task.id);
+    });
+  }
+
+  private async publishContinuousStart(task: Task) {
+    if (this.continuousStartPublished.has(task.id)) return;
+    this.continuousStartPublished.add(task.id);
+    this.tasksSchedule.markContinuousTaskStarted(task.id);
+    await this.scheduleNextTasksAndReleaseThreads();
+  }
 
   // region Readiness
   private getReadyWhen(
@@ -2346,8 +2744,9 @@ export class TaskOrchestrator {
   }
 
   // A row absent from the start means no Nx process this one can see owns the
-  // producer (resolves false), unless the caller already saw the owner: then it
-  // exited. A row that disappears mid-wait means the producer exited.
+  // producer (resolves false). A row that disappears mid-wait means the
+  // producer exited, unless the caller is following an owner: that owner may
+  // have released the claim, and the caller starts the task itself.
   private async pollReadinessRow(
     producer: Task,
     readyWhen: ReadyWhenWait,
@@ -2363,6 +2762,9 @@ export class TaskOrchestrator {
   ): Promise<boolean> {
     const deadline = Date.now() + readyWhen.timeout;
     let lastStatus: TaskReadiness | null = null;
+    // A pid can fail is_task_running for a moment without the owner having
+    // released the claim (sysinfo, or SIGKILL, which never writes a departure).
+    let missedOwnerReads = 0;
     while (true) {
       if (signal?.aborted) {
         throw notReadyError(producer.id, 'exited');
@@ -2373,21 +2775,41 @@ export class TaskOrchestrator {
       const status =
         this.runningTasksService?.getTaskReadiness(producer.id) ?? null;
       if (status === null) {
-        if (lastStatus !== null || ownerObserved) {
-          throw notReadyError(producer.id, 'exited');
+        if (!ownerObserved) {
+          if (lastStatus !== null) {
+            throw notReadyError(producer.id, 'exited');
+          }
+          return false;
         }
-        return false;
-      }
-      if (status !== lastStatus) {
-        lastStatus = status;
-        this.options.lifeCycle.setTaskReadiness?.(producer.id, status);
-      }
-      if (status === TaskReadiness.Ready) {
-        this.readReadyUrl(producer.id);
-        return true;
-      }
-      if (status === TaskReadiness.Failed) {
-        throw new ProducerFailedError(producer.id);
+        const stillRunning = !!this.runningTasksService?.getRunningTasks([
+          producer.id,
+        ])?.length;
+        if (!stillRunning) {
+          // The owner released the claim. Start the task now; a few empty
+          // reads only cover a pid that vanished without that marker.
+          if (this.runningTasksService?.takeTaskDeparture?.(producer.id)) {
+            return false;
+          }
+          if (missedOwnerReads >= 3) {
+            return false;
+          }
+          missedOwnerReads++;
+        } else {
+          missedOwnerReads = 0;
+        }
+      } else {
+        missedOwnerReads = 0;
+        if (status !== lastStatus) {
+          lastStatus = status;
+          this.options.lifeCycle.setTaskReadiness?.(producer.id, status);
+        }
+        if (status === TaskReadiness.Ready) {
+          this.readReadyUrl(producer.id);
+          return true;
+        }
+        if (status === TaskReadiness.Failed) {
+          throw new ProducerFailedError(producer.id);
+        }
       }
       if (Date.now() >= deadline) {
         throw readinessTimeoutError(producer.id, readyWhen);
@@ -2404,21 +2826,24 @@ export class TaskOrchestrator {
   ) {
     const state = this.armReadiness(task.id);
     this.options.lifeCycle.setTaskReadiness?.(task.id, TaskReadiness.Pending);
+    // Captured: a retry replaces state.abort, and reading it live would treat
+    // the abandoned attempt's abort as a failure of the next one.
+    const signal = state.abort.signal;
     const probe = waitForReadiness(readyWhen, {
       taskId: task.id,
       runningTask,
       cwd: workspaceRoot,
-      signal: state.abort.signal,
+      signal,
       readySignal: this.readySignal,
     }).then(
       ({ url }) => {
-        if (state.abort.signal.aborted) return;
+        if (signal.aborted) return;
         if (url) this.readyUrls.set(task.id, url);
         this.recordReadiness(task, TaskReadiness.Ready, url);
         state.resolve();
       },
       (e) => {
-        if (state.abort.signal.aborted) return;
+        if (signal.aborted) return;
         this.recordReadiness(task, TaskReadiness.Failed);
         this.failReadiness(task, state, e);
       }
@@ -2981,6 +3406,12 @@ export class TaskOrchestrator {
     ownsRunningTasksService: boolean
   ) {
     await this.readinessFailures.get(task.id);
+    // The child exited before ready. Drop the claim and let the takeover
+    // start another one; rejecting here would fail every waiter immediately.
+    if (this.shouldRetryContinuousTakeover(task.id)) {
+      this.abandonContinuousTakeoverAttempt(task, ownsRunningTasksService);
+      return;
+    }
     // Completed by cleanup, or failed its readiness check while still running
     if (this.completedTasks.has(task.id)) {
       if (
@@ -3273,6 +3704,48 @@ export class TaskOrchestrator {
       }
     }
   }
+}
+
+// Returned while a shared owner is still being followed, so the caller can
+// detach the SharedRunningTask once one is attached.
+class SharedFollowHandle extends RunningTask {
+  private shared?: SharedRunningTask;
+  private killed = false;
+  private exitCallbacks: Array<(code: number) => void> = [];
+
+  bind(shared: SharedRunningTask) {
+    this.shared = shared;
+    for (const cb of this.exitCallbacks) {
+      shared.onExit(cb);
+    }
+    this.exitCallbacks = [];
+    if (this.killed) {
+      shared.kill();
+    }
+  }
+
+  getResults(): Promise<{ code: number; terminalOutput: string }> {
+    return Promise.reject(
+      new Error('Results cannot be retrieved from a shared task')
+    );
+  }
+
+  kill(): void {
+    this.killed = true;
+    this.shared?.kill();
+  }
+
+  onExit(cb: (code: number) => void): void {
+    if (this.shared) {
+      this.shared.onExit(cb);
+    } else {
+      this.exitCallbacks.push(cb);
+    }
+  }
+
+  onOutput(): void {}
+
+  send(): void {}
 }
 
 export function getThreadPoolSize(
