@@ -43,6 +43,7 @@ To try [Nx Cloud CI](#run-ci-on-nx-cloud), [join the private beta](https://nx.de
 
 Nx Cloud CI runs your whole pipeline on Nx Cloud from a `.nx/pipelines/ci.yaml` file, so you don't need a separate CI provider.
 A push or pull request on GitHub starts the jobs in that file, and the results show up on Nx Cloud and as a status on the pull request.
+Merge groups also start the jobs, so you can [run Nx Cloud CI on a GitHub merge queue](/docs/kb/nx-cloud-ci-merge-queues).
 Remote caching and self-healing CI work without extra steps, and workers take one line in the file.
 
 {% aside type="note" title="Private beta" %}
