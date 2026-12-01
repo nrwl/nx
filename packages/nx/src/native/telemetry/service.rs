@@ -3,6 +3,7 @@ use napi::bindgen_prelude::*;
 use parking_lot::Mutex;
 use reqwest::{Client, ClientBuilder};
 use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use super::constants::*;
@@ -49,7 +50,13 @@ pub(crate) type DbConnection =
 pub struct TelemetryService {
     event_tx: Mutex<Option<Sender<EventData>>>,
     page_view_tx: Mutex<Option<Sender<PageViewData>>>,
-    flush_tx: Sender<Sender<Result<()>>>,
+    flush_tx: Sender<Sender<FlushReply>>,
+    /// Built on the main thread by the first event that can be sent. `None`
+    /// inside means the build failed.
+    client: Arc<OnceLock<Option<Client>>>,
+    /// The session the main thread last heard of, for deciding whether an
+    /// event can be sent.
+    session_id: Mutex<String>,
     /// Receives new session IDs from the background thread when it
     /// refreshes a stale session. The main thread drains this and
     /// persists to the DB.
@@ -61,25 +68,6 @@ pub struct TelemetryService {
 
 impl TelemetryService {
     pub fn new(opts: TelemetryOptions) -> Result<Self> {
-        // Resolve DNS in-process rather than through getaddrinfo(). reqwest's
-        // default resolver runs getaddrinfo on a tokio blocking thread, and
-        // getaddrinfo reads env vars (LOCALDOMAIN, RES_OPTIONS, ...) via
-        // glibc's getenv(), which takes no lock. Meanwhile the JS main thread
-        // mutates `environ` through process.env -- plugin preTasksExecution
-        // hooks, the daemon's env sync, CLI arg handling. A reader walking an
-        // environ array that setenv has just reallocated and freed segfaults;
-        // that is the intermittent CI SIGSEGV (exit 139), captured as a core
-        // dump with getenv() as frame #0.
-        //
-        // hickory speaks DNS directly and still honours /etc/hosts
-        // (ResolveHosts::Auto), so blocking this endpoint with a hosts entry
-        // keeps working. Set explicitly rather than leaning on the cargo
-        // feature default, which applies to every reqwest client in the crate.
-        let client = ClientBuilder::new()
-            .hickory_dns(true)
-            .build()
-            .map_err(|e| Error::from_reason(format!("Failed to create HTTP client: {}", e)))?;
-
         // Detect AI agent from environment variables
         let is_ai_agent = crate::native::utils::ai::is_ai_agent();
 
@@ -159,12 +147,16 @@ impl TelemetryService {
         let (flush_tx, flush_rx) = crossbeam_channel::unbounded();
         let (session_refresh_tx, session_refresh_rx) = crossbeam_channel::unbounded();
 
+        let client = Arc::new(OnceLock::new());
+
         // Spawn background sender thread
         let common_params = common_request_parameters.clone();
         let user_params = user_parameters.clone();
+        let session_id = Mutex::new(opts.session_id.clone());
+        let sender_client = client.clone();
         std::thread::spawn(move || {
             background_sender(
-                client,
+                sender_client,
                 common_params,
                 user_params,
                 opts.session_id,
@@ -179,9 +171,45 @@ impl TelemetryService {
             event_tx: Mutex::new(Some(event_tx)),
             page_view_tx: Mutex::new(Some(page_view_tx)),
             flush_tx,
+            client,
+            session_id,
             session_refresh_rx,
             db_connection: opts.db_connection,
         })
+    }
+
+    /// Builds the client for an event the session's sampling lets through.
+    fn ensure_sendable(&self, parameters: &ParameterMap) {
+        if is_sampled_in(&self.session_id.lock(), parameters) {
+            self.ensure_client();
+        }
+    }
+
+    /// Main JS thread only: the build reads proxy and certificate env vars.
+    /// It also loads the system root certificates, over 100ms on macOS, so a
+    /// process with nothing to send never pays for it.
+    pub(crate) fn ensure_client(&self) {
+        self.client.get_or_init(|| {
+            // Resolve DNS in-process rather than through getaddrinfo(). reqwest's
+            // default resolver runs getaddrinfo on a tokio blocking thread, and
+            // getaddrinfo reads env vars (LOCALDOMAIN, RES_OPTIONS, ...) via
+            // glibc's getenv(), which takes no lock. Meanwhile the JS main thread
+            // mutates `environ` through process.env -- plugin preTasksExecution
+            // hooks, the daemon's env sync, CLI arg handling. A reader walking an
+            // environ array that setenv has just reallocated and freed segfaults;
+            // that is the intermittent CI SIGSEGV (exit 139), captured as a core
+            // dump with getenv() as frame #0.
+            //
+            // hickory speaks DNS directly and still honours /etc/hosts
+            // (ResolveHosts::Auto), so blocking this endpoint with a hosts entry
+            // keeps working. Set explicitly rather than leaning on the cargo
+            // feature default, which applies to every reqwest client in the crate.
+            ClientBuilder::new()
+                .hickory_dns(true)
+                .build()
+                .inspect_err(|e| tracing::debug!("Failed to create HTTP client: {}", e))
+                .ok()
+        });
     }
 
     /// Drain any session refreshes from the background thread, persist
@@ -193,6 +221,7 @@ impl TelemetryService {
             latest = Some(session_id);
         }
         if let Some(ref new_session_id) = latest {
+            *self.session_id.lock() = new_session_id.clone();
             // SAFETY: Called from Node's main JS thread during flush.
             // No concurrent env access — Node is single-threaded for JS
             // and our Rust background thread doesn't read env vars.
@@ -217,6 +246,7 @@ impl TelemetryService {
         if read_debug_mode() {
             parameters.insert(request_param::DEBUG_VIEW.to_string(), "1".to_string());
         }
+        self.ensure_sendable(&parameters);
         let event = EventData {
             name: event_name,
             parameters,
@@ -240,6 +270,7 @@ impl TelemetryService {
         if read_debug_mode() {
             parameters.insert(request_param::DEBUG_VIEW.to_string(), "1".to_string());
         }
+        self.ensure_client();
         let page_view = PageViewData {
             title: page_title,
             location: page_location,
@@ -258,21 +289,40 @@ impl TelemetryService {
         // 1. Send flush request FIRST (before closing channels, to avoid race
         //    where the background thread sees closed channels and exits before
         //    processing the flush).
-        let (tx, rx) = crossbeam_channel::bounded(0); // Rendezvous channel
-        self.flush_tx
-            .send(tx)
-            .map_err(|_| Error::from_reason("Telemetry channel closed"))?;
+        let mut reply = self.request_flush()?;
+        if matches!(reply, FlushReply::NeedsClient) {
+            // The background thread refreshed the session after an event was
+            // judged against the old one, and now has something to send.
+            self.ensure_client();
+            reply = self.request_flush()?;
+        }
 
         // 2. Close event channels (stop accepting new events)
         self.event_tx.lock().take();
         self.page_view_tx.lock().take();
 
-        // 3. Wait for flush to complete (synchronously)
-        match rx.recv() {
-            Ok(result) => result,
-            Err(_) => Err(Error::from_reason("Flush reply channel closed")),
+        match reply {
+            FlushReply::Done(result) => result,
+            FlushReply::NeedsClient => Ok(()),
         }
     }
+
+    /// Asks the background thread to send what it holds and waits for it.
+    fn request_flush(&self) -> Result<FlushReply> {
+        let (tx, rx) = crossbeam_channel::bounded(0); // Rendezvous channel
+        self.flush_tx
+            .send(tx)
+            .map_err(|_| Error::from_reason("Telemetry channel closed"))?;
+        rx.recv()
+            .map_err(|_| Error::from_reason("Flush reply channel closed"))
+    }
+}
+
+/// What the background thread did with a flush request.
+enum FlushReply {
+    Done(Result<()>),
+    /// It holds events and the main thread has not built the client.
+    NeedsClient,
 }
 
 // =============================================================================
@@ -344,6 +394,10 @@ fn is_sampled_in(session_id: &str, parameters: &ParameterMap) -> bool {
     else {
         return true;
     };
+    is_session_within_rate(session_id, rate)
+}
+
+pub(crate) fn is_session_within_rate(session_id: &str, rate: f64) -> bool {
     session_id
         .get(..8)
         .and_then(|prefix| u32::from_str_radix(prefix, 16).ok())
@@ -379,13 +433,13 @@ fn drain_channels(
 
 /// Background thread that receives events and sends them in batches
 fn background_sender(
-    client: Client,
+    client: Arc<OnceLock<Option<Client>>>,
     common_params: ParameterMap,
     user_params: ParameterMap,
     initial_session_id: String,
     event_rx: Receiver<EventData>,
     page_view_rx: Receiver<PageViewData>,
-    flush_rx: Receiver<Sender<Result<()>>>,
+    flush_rx: Receiver<Sender<FlushReply>>,
     session_refresh_tx: Sender<String>,
 ) {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -410,12 +464,13 @@ fn background_sender(
         let should_send = last_send.elapsed() >= Duration::from_millis(BATCH_INTERVAL_MS);
 
         if should_send && (!event_queue.is_empty() || !page_view_queue.is_empty()) {
-            let _ = rt.block_on(send_batches(
+            let _ = send_queued(
+                &rt,
                 &client,
                 &common_params,
                 &mut event_queue,
                 &mut page_view_queue,
-            ));
+            );
             last_send = std::time::Instant::now();
         }
 
@@ -451,13 +506,14 @@ fn background_sender(
                 match msg {
                     Ok(reply) => {
                         drain_channels(&session.session_id, &event_rx, &page_view_rx, &user_params, &mut current_page_title, &mut event_queue, &mut page_view_queue);
-                        let result = rt.block_on(send_batches(
+                        let sent = send_queued(
+                            &rt,
                             &client,
                             &common_params,
                             &mut event_queue,
                             &mut page_view_queue,
-                        ));
-                        let _ = reply.send(result);
+                        );
+                        let _ = reply.send(sent.map_or(FlushReply::NeedsClient, FlushReply::Done));
                         last_send = std::time::Instant::now();
                     }
                     Err(_) => break,
@@ -465,23 +521,53 @@ fn background_sender(
             }
             default(timeout) => {
                 drain_channels(&session.session_id, &event_rx, &page_view_rx, &user_params, &mut current_page_title, &mut event_queue, &mut page_view_queue);
-                let _ = rt.block_on(send_batches(
+                let _ = send_queued(
+                    &rt,
                     &client,
                     &common_params,
                     &mut event_queue,
                     &mut page_view_queue,
-                ));
+                );
             }
         }
     }
 
     // Final flush before exit
-    let _ = rt.block_on(send_batches(
+    let _ = send_queued(
+        &rt,
         &client,
         &common_params,
         &mut event_queue,
         &mut page_view_queue,
-    ));
+    );
+}
+
+/// Sends what is queued. `None` when there is something to send and the main
+/// thread has not built the client yet; the queues are kept until it has.
+fn send_queued(
+    rt: &tokio::runtime::Runtime,
+    client: &OnceLock<Option<Client>>,
+    common_params: &ParameterMap,
+    event_queue: &mut Vec<ParameterMap>,
+    page_view_queue: &mut Vec<ParameterMap>,
+) -> Option<Result<()>> {
+    if event_queue.is_empty() && page_view_queue.is_empty() {
+        return Some(Ok(()));
+    }
+    match client.get()? {
+        Some(client) => Some(rt.block_on(send_batches(
+            client,
+            common_params,
+            event_queue,
+            page_view_queue,
+        ))),
+        // The client could not be built, so these can never be sent.
+        None => {
+            event_queue.clear();
+            page_view_queue.clear();
+            Some(Ok(()))
+        }
+    }
 }
 
 /// Write a session ID and activity timestamp to the metadata table
@@ -753,6 +839,48 @@ mod tests {
 
     fn params_with_rate(rate: &str) -> ParameterMap {
         HashMap::from([(event_dimension::SAMPLE_RATE.to_string(), rate.to_string())])
+    }
+
+    fn service(session_id: &str) -> TelemetryService {
+        TelemetryService::new(TelemetryOptions {
+            session_id: session_id.to_string(),
+            workspace_id: "workspace".to_string(),
+            user_id: None,
+            nx_version: "0.0.0".to_string(),
+            package_manager_name: "npm".to_string(),
+            package_manager_version: None,
+            node_version: "24.0.0".to_string(),
+            os_arch: "arm64".to_string(),
+            os_platform: "darwin".to_string(),
+            os_release: "25".to_string(),
+            is_ci: false,
+            is_nx_cloud: false,
+            db_connection: None,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_sampled_out_session_never_builds_the_client() {
+        let service = service("ffffffff-0000-4000-8000-000000000000");
+
+        service
+            .track_event_impl("span".to_string(), Some(params_with_rate("0.1")))
+            .unwrap();
+        service.flush().unwrap();
+
+        assert!(service.client.get().is_none());
+    }
+
+    #[test]
+    fn an_event_that_can_be_sent_builds_the_client() {
+        let sampled_in = service("00000000-0000-4000-8000-000000000000");
+        sampled_in.ensure_sendable(&params_with_rate("0.1"));
+        assert!(sampled_in.client.get().is_some());
+
+        let unsampled = service("ffffffff-0000-4000-8000-000000000000");
+        unsampled.ensure_sendable(&HashMap::new());
+        assert!(unsampled.client.get().is_some());
     }
 
     #[test]

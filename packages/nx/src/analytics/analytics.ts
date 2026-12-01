@@ -117,7 +117,11 @@ export async function startAnalytics() {
 
     if (sessionId) {
       // Plugin worker path — reuse session ID from parent, no DB needed
-      initializeTelemetryWithSessionId(sessionId, ...commonArgs);
+      initializeTelemetryWithSessionId(
+        sessionId,
+        ...commonArgs,
+        PERF_SPAN_SAMPLE_RATE
+      );
     } else {
       // CLI/daemon path — get session from DB, set env var for children
       const dbConnection = getDbConnection();
