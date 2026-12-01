@@ -4,7 +4,7 @@
 //   node tools/e2e-recordings/play-cast.mts   (asks for an Nx Cloud link)
 // Options: --pick <n | part of the test name> (when there are several), --save <file.cast>, --speed <x>,
 //   --idle <seconds> (cap on pauses; 0 plays in real time, default from the recording)
-// Keys while playing: space pauses and resumes, ← → seek 1s, q quits.
+// Keys while playing: space pauses and resumes, ← → seek 1s, s/d slow down/speed up, q quits.
 import { execFileSync } from 'node:child_process';
 import {
   mkdtempSync,
@@ -187,7 +187,8 @@ async function pickCast(casts: string[]): Promise<string> {
   return casts[matches[0]];
 }
 
-async function play(cast: string, speed: number) {
+async function play(cast: string, startSpeed: number) {
+  let speed = startSpeed;
   const [headerLine, ...eventLines] = cast.split('\n').filter(Boolean);
   const header = JSON.parse(headerLine);
   const idle =
@@ -230,11 +231,11 @@ async function play(cast: string, speed: number) {
   const statusBar = rows >= 2;
   if (statusBar) process.stdout.write(`\x1b[1;${rows - 1}r`);
   const showTime = () => {
-    const status = `${paused ? '⏸ paused' : '▶ playing'}  ${clockTime(clock)} / ${clockTime(end)}`;
+    const status = `${paused ? '⏸ paused' : '▶ playing'}  ${clockTime(clock)} / ${clockTime(end)}  ${speed}×`;
     if (process.stdout.isTTY) process.stdout.write(`\x1b]0;${status}\x07`);
     if (statusBar) {
       process.stdout.write(
-        `\x1b7\x1b[${rows};1H\x1b[0m\x1b[2K\x1b[7m ${status} \x1b[0m\x1b[2m  space pause · ← → seek 1s · q quit\x1b[0m\x1b8`
+        `\x1b7\x1b[${rows};1H\x1b[0m\x1b[2K\x1b[7m ${status} \x1b[0m\x1b[2m  space pause · ← → seek 1s · s/d speed · q quit\x1b[0m\x1b8`
       );
     }
   };
@@ -245,6 +246,9 @@ async function play(cast: string, speed: number) {
   };
   const stopKeys = listenForKeys({
     togglePause: () => (paused = !paused),
+    changeSpeed: (step) => {
+      speed = Math.min(Math.max(speed + step, 0.25), 16);
+    },
     seek: (seconds) => {
       const target = Math.min(Math.max(clock + seconds, 0), end);
       // A terminal can't undo output, so going back replays from the start.
@@ -280,6 +284,7 @@ async function play(cast: string, speed: number) {
 
 function listenForKeys(handlers: {
   togglePause: () => void;
+  changeSpeed: (step: number) => void;
   seek: (seconds: number) => void;
   quit: () => void;
 }): () => void {
@@ -296,6 +301,8 @@ function listenForKeys(handlers: {
     // Keys pressed quickly can arrive together in one chunk.
     for (const [k] of chunk.toString().matchAll(/\x1b\[[A-D]|[^]/g)) {
       if (k === ' ') handlers.togglePause();
+      else if (k === 's' || k === 'S') handlers.changeSpeed(-0.25);
+      else if (k === 'd' || k === 'D') handlers.changeSpeed(0.25);
       else if (k === '\x1b[C') handlers.seek(1);
       else if (k === '\x1b[D') handlers.seek(-1);
       else if (k === 'q' || k === '\x03') {
