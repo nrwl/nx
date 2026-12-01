@@ -14,6 +14,11 @@ import {
 } from '@nx/e2e-utils';
 import { execSync } from 'node:child_process';
 import { join } from 'node:path';
+import {
+  type GitBaseline,
+  recordGitBaseline,
+  restoreGitBaseline,
+} from './utils';
 
 expect.addSnapshotSerializer({
   serialize(str: string) {
@@ -78,15 +83,12 @@ describe('nx release preserve local dependency protocols', () => {
     execSync('npm config set loglevel error');
   });
 
-  afterEach(() => cleanupProject());
-
   afterAll(() => {
     process.env.SELECTED_PM = previousPackageManager;
   });
 
   /**
-   * Initialize each test with a fresh workspace using the specified
-   * package manager.
+   * Initialize a fresh workspace using the specified package manager.
    */
   const initializeProject = async (packageManager: 'pnpm' | 'bun') => {
     process.env.SELECTED_PM = packageManager;
@@ -129,145 +131,168 @@ describe('nx release preserve local dependency protocols', () => {
     return { workspacePath: tmpProjPath(), pkg1, pkg2 };
   };
 
-  it('should replace local dependency protocols with the actual version number when version.preserveLocalDependencyProtocols is set to false', async () => {
-    // The package manager currently does not matter for the versioning behavior, it's imperatively controlled by the user
-    const { workspacePath } = await initializeProject('pnpm');
+  describe('pnpm', () => {
+    let workspace: Awaited<ReturnType<typeof initializeProject>>;
+    let baseline: GitBaseline;
 
-    updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
-      nxJson.release = {
-        version: {
-          preserveLocalDependencyProtocols: false,
-          adjustSemverBumpsForZeroMajorVersion: false,
-        },
-      };
-      return nxJson;
+    beforeAll(async () => {
+      // The package manager currently does not matter for the versioning behavior, it's imperatively controlled by the user
+      workspace = await initializeProject('pnpm');
+      await runCommandAsync(
+        `git config user.email "test@users.noreply.github.com"`
+      );
+      await runCommandAsync(`git config user.name "Test"`);
+      await runCommandAsync(`git add .`);
+      await runCommandAsync(`git commit -m "chore: initial commit"`);
+      baseline = recordGitBaseline();
+    }, 300_000);
+
+    beforeEach(() => {
+      restoreGitBaseline(baseline);
+      // workaround for NXC-143
+      runCLI('reset --only-daemon');
     });
 
-    // Show the dependency being updated
-    expect(runCLI(`release version minor -d --verbose`, { cwd: workspacePath }))
-      .toMatchInlineSnapshot(`
-      NX   Running release version for project: {project-name}
-      {project-name} 📄 Resolved the current version as 0.0.0 from manifest: {project-name}/package.json
-      {project-name} ❓ Applied semver relative bump "minor", from the given specifier, to get new version 0.1.0
-      {project-name} ✍️  New version 0.1.0 written to manifest: {project-name}/package.json
-      {project-name} ✍️  Updated 1 dependency in manifest: {project-name}/package.json
-      NX   Running release version for project: {project-name}
-      {project-name} 📄 Resolved the current version as 0.0.0 from manifest: {project-name}/package.json
-      {project-name} ❓ Applied version 0.1.0 directly, because the project is a member of a fixed release group containing {project-name}
-      {project-name} ✍️  New version 0.1.0 written to manifest: {project-name}/package.json
-      "name": "@proj/{project-name}",
-      -   "version": "0.0.0",
-      +   "version": "0.1.0",
-      "exports": {
-      "name": "@proj/{project-name}",
-      -   "version": "0.0.0",
-      +   "version": "0.1.0",
-      "exports": {
-      "dependencies": {
-      -     "@proj/{project-name}": "workspace:*"
-      +     "@proj/{project-name}": "0.1.0"
-      }
-      NX   Updating PM lock file
-      Would update pnpm-lock.yaml with the following command, but --dry-run was set:
-      pnpm install --lockfile-only
-      NX   Staging changed files with git
-      Would stage files in git with the following command, but --dry-run was set:
-      git add {project-name}/package.json {project-name}/package.json
-    `);
-  });
+    afterAll(() => cleanupProject());
 
-  it('should replace the workspace protocol with the current version when the dependency group is excluded from the release', async () => {
-    const {
-      workspacePath,
-      pkg1: releasedProject,
-      pkg2: excludedDependency,
-    } = await initializeProject('pnpm');
+    it('should replace local dependency protocols with the actual version number when version.preserveLocalDependencyProtocols is set to false', async () => {
+      const { workspacePath } = workspace;
 
-    updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
-      nxJson.release = {
-        groups: {
-          released: {
-            projects: [releasedProject],
-            projectsRelationship: 'independent',
+      updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
+        nxJson.release = {
+          version: {
+            preserveLocalDependencyProtocols: false,
+            adjustSemverBumpsForZeroMajorVersion: false,
           },
-          excluded: {
-            projects: [excludedDependency],
-            projectsRelationship: 'independent',
+        };
+        return nxJson;
+      });
+
+      // Show the dependency being updated
+      expect(
+        runCLI(`release version minor -d --verbose`, { cwd: workspacePath })
+      ).toMatchInlineSnapshot(`
+        NX   Running release version for project: {project-name}
+        {project-name} 📄 Resolved the current version as 0.0.0 from manifest: {project-name}/package.json
+        {project-name} ❓ Applied semver relative bump "minor", from the given specifier, to get new version 0.1.0
+        {project-name} ✍️  New version 0.1.0 written to manifest: {project-name}/package.json
+        {project-name} ✍️  Updated 1 dependency in manifest: {project-name}/package.json
+        NX   Running release version for project: {project-name}
+        {project-name} 📄 Resolved the current version as 0.0.0 from manifest: {project-name}/package.json
+        {project-name} ❓ Applied version 0.1.0 directly, because the project is a member of a fixed release group containing {project-name}
+        {project-name} ✍️  New version 0.1.0 written to manifest: {project-name}/package.json
+        "name": "@proj/{project-name}",
+        -   "version": "0.0.0",
+        +   "version": "0.1.0",
+        "exports": {
+        "name": "@proj/{project-name}",
+        -   "version": "0.0.0",
+        +   "version": "0.1.0",
+        "exports": {
+        "dependencies": {
+        -     "@proj/{project-name}": "workspace:*"
+        +     "@proj/{project-name}": "0.1.0"
+        }
+        NX   Updating PM lock file
+        Would update pnpm-lock.yaml with the following command, but --dry-run was set:
+        pnpm install --lockfile-only
+        NX   Staging changed files with git
+        Would stage files in git with the following command, but --dry-run was set:
+        git add {project-name}/package.json {project-name}/package.json
+      `);
+    });
+
+    it('should replace the workspace protocol with the current version when the dependency group is excluded from the release', async () => {
+      const {
+        workspacePath,
+        pkg1: releasedProject,
+        pkg2: excludedDependency,
+      } = workspace;
+
+      updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
+        nxJson.release = {
+          groups: {
+            released: {
+              projects: [releasedProject],
+              projectsRelationship: 'independent',
+            },
+            excluded: {
+              projects: [excludedDependency],
+              projectsRelationship: 'independent',
+            },
           },
-        },
-        version: {
-          currentVersionResolver: 'git-tag',
-          preserveLocalDependencyProtocols: false,
-          adjustSemverBumpsForZeroMajorVersion: false,
-        },
-      };
-      return nxJson;
+          version: {
+            currentVersionResolver: 'git-tag',
+            preserveLocalDependencyProtocols: false,
+            adjustSemverBumpsForZeroMajorVersion: false,
+          },
+        };
+        return nxJson;
+      });
+
+      await runCommandAsync(`git tag ${releasedProject}@1.0.0`);
+      await runCommandAsync(`git tag ${excludedDependency}@4.2.0`);
+
+      // Release only the dependent project. Its dependency remains outside the release set.
+      const output = runCLI(
+        `release version minor --projects ${releasedProject} --dry-run --verbose`,
+        { cwd: workspacePath }
+      );
+
+      expect(output).toContain(
+        `-     "@proj/${excludedDependency}": "workspace:*"`
+      );
+      expect(output).toContain(`+     "@proj/${excludedDependency}": "4.2.0"`);
+      expect(output).toContain(
+        `${excludedDependency} 🏷️  Resolved the current version as 4.2.0`
+      );
+      expect(output).not.toContain(`${excludedDependency} ❓ Applied`);
+      expect(output).not.toContain(`${excludedDependency} ✍️  New version`);
     });
 
-    await runCommandAsync(`git tag ${releasedProject}@1.0.0`);
-    await runCommandAsync(`git tag ${excludedDependency}@4.2.0`);
+    it('should preserve local dependency protocols when version.preserveLocalDependencyProtocols is not set to false', async () => {
+      const { workspacePath } = workspace;
 
-    // Release only the dependent project. Its dependency remains outside the release set.
-    const output = runCLI(
-      `release version minor --projects ${releasedProject} --dry-run --verbose`,
-      { cwd: workspacePath }
-    );
+      updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
+        nxJson.release = {
+          version: {
+            adjustSemverBumpsForZeroMajorVersion: false,
+          },
+        };
+        return nxJson;
+      });
 
-    expect(output).toContain(
-      `-     "@proj/${excludedDependency}": "workspace:*"`
-    );
-    expect(output).toContain(`+     "@proj/${excludedDependency}": "4.2.0"`);
-    expect(output).toContain(
-      `${excludedDependency} 🏷️  Resolved the current version as 4.2.0`
-    );
-    expect(output).not.toContain(`${excludedDependency} ❓ Applied`);
-    expect(output).not.toContain(`${excludedDependency} ✍️  New version`);
-  });
-
-  it('should preserve local dependency protocols when version.preserveLocalDependencyProtocols is not set to false', async () => {
-    // The package manager currently does not matter for the versioning behavior, it's imperatively controlled by the user
-    const { workspacePath } = await initializeProject('pnpm');
-
-    updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
-      nxJson.release = {
-        version: {
-          adjustSemverBumpsForZeroMajorVersion: false,
-        },
-      };
-      return nxJson;
+      // Show that the dependency has not been updated
+      expect(
+        runCLI(`release version minor -d --verbose`, { cwd: workspacePath })
+      ).toMatchInlineSnapshot(`
+        NX   Running release version for project: {project-name}
+        {project-name} 📄 Resolved the current version as 0.0.0 from manifest: {project-name}/package.json
+        {project-name} ❓ Applied semver relative bump "minor", from the given specifier, to get new version 0.1.0
+        {project-name} ✍️  New version 0.1.0 written to manifest: {project-name}/package.json
+        NX   Running release version for project: {project-name}
+        {project-name} 📄 Resolved the current version as 0.0.0 from manifest: {project-name}/package.json
+        {project-name} ❓ Applied version 0.1.0 directly, because the project is a member of a fixed release group containing {project-name}
+        {project-name} ✍️  New version 0.1.0 written to manifest: {project-name}/package.json
+        "name": "@proj/{project-name}",
+        -   "version": "0.0.0",
+        +   "version": "0.1.0",
+        "exports": {
+        "name": "@proj/{project-name}",
+        -   "version": "0.0.0",
+        +   "version": "0.1.0",
+        "exports": {
+        NX   Updating PM lock file
+        Would update pnpm-lock.yaml with the following command, but --dry-run was set:
+        pnpm install --lockfile-only
+        NX   Staging changed files with git
+        Would stage files in git with the following command, but --dry-run was set:
+        git add {project-name}/package.json {project-name}/package.json
+      `);
     });
 
-    // Show that the dependency has not been updated
-    expect(runCLI(`release version minor -d --verbose`, { cwd: workspacePath }))
-      .toMatchInlineSnapshot(`
-      NX   Running release version for project: {project-name}
-      {project-name} 📄 Resolved the current version as 0.0.0 from manifest: {project-name}/package.json
-      {project-name} ❓ Applied semver relative bump "minor", from the given specifier, to get new version 0.1.0
-      {project-name} ✍️  New version 0.1.0 written to manifest: {project-name}/package.json
-      NX   Running release version for project: {project-name}
-      {project-name} 📄 Resolved the current version as 0.0.0 from manifest: {project-name}/package.json
-      {project-name} ❓ Applied version 0.1.0 directly, because the project is a member of a fixed release group containing {project-name}
-      {project-name} ✍️  New version 0.1.0 written to manifest: {project-name}/package.json
-      "name": "@proj/{project-name}",
-      -   "version": "0.0.0",
-      +   "version": "0.1.0",
-      "exports": {
-      "name": "@proj/{project-name}",
-      -   "version": "0.0.0",
-      +   "version": "0.1.0",
-      "exports": {
-      NX   Updating PM lock file
-      Would update pnpm-lock.yaml with the following command, but --dry-run was set:
-      pnpm install --lockfile-only
-      NX   Staging changed files with git
-      Would stage files in git with the following command, but --dry-run was set:
-      git add {project-name}/package.json {project-name}/package.json
-    `);
-  });
-
-  describe('pnpm publish', () => {
     it('should replace local dependency protocols dynamically during publishing', async () => {
-      const { workspacePath, pkg1 } = await initializeProject('pnpm');
+      const { workspacePath, pkg1 } = workspace;
 
       // Prove that the local dependency protocol is present in the pkg1 package.json
       expect(readJson(join(workspacePath, pkg1, 'package.json')))
@@ -343,8 +368,16 @@ describe('nx release preserve local dependency protocols', () => {
   });
 
   describe('bun publish', () => {
+    let workspace: Awaited<ReturnType<typeof initializeProject>>;
+
+    beforeAll(async () => {
+      workspace = await initializeProject('bun');
+    }, 240_000);
+
+    afterAll(() => cleanupProject());
+
     it('should replace local dependency protocols dynamically during publishing', async () => {
-      const { workspacePath, pkg1 } = await initializeProject('bun');
+      const { workspacePath, pkg1 } = workspace;
 
       // Prove that the local dependency protocol is present in the pkg1 package.json
       expect(readJson(join(workspacePath, pkg1, 'package.json')))
