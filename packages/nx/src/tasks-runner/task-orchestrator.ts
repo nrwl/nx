@@ -1,6 +1,6 @@
 import { defaultMaxListeners } from 'events';
 import type { OutputStyle } from '../command-line/yargs-utils/shared-options';
-import { appendFileSync, statSync, writeFileSync } from 'fs';
+import { appendFileSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { relative } from 'path';
 import { performance } from 'perf_hooks';
 import * as pc from 'picocolors';
@@ -2397,17 +2397,18 @@ export class TaskOrchestrator {
         try {
           spawned = await this.spawnOwnedContinuousTask(task, groupId);
         } catch (e) {
+          const error = e instanceof Error ? e : new Error(String(e));
+          // A build that cannot run fails the same way on every attempt.
+          // Retrying it spends the whole readyWhen budget.
           if (
             Date.now() >= deadline ||
             this.stopRequested ||
             this.bailed ||
-            this.cleanupPromise
+            this.cleanupPromise ||
+            this.continuousStartupFailed(task) ||
+            error.message.includes('Build target failed')
           ) {
-            this.failTakeover(
-              task,
-              state,
-              e instanceof Error ? e : new Error(String(e))
-            );
+            this.failTakeover(task, state, error);
             return;
           }
           await this.pauseTakeover(deadline);
@@ -2531,6 +2532,16 @@ export class TaskOrchestrator {
       previous.abort();
     }
     this.continuousTakeoverAttempt.get(task.id)?.();
+  }
+
+  private continuousStartupFailed(task: Task): boolean {
+    const outputPath = this.cache?.temporaryOutputPath?.(task);
+    if (!outputPath) return false;
+    try {
+      return readFileSync(outputPath, 'utf8').includes('Build target failed');
+    } catch {
+      return false;
+    }
   }
 
   private shouldRetryContinuousTakeover(taskId: string): boolean {
@@ -3493,6 +3504,26 @@ export class TaskOrchestrator {
     groupId: number,
     ownsRunningTasksService: boolean
   ) {
+    // file-server runs its buildTarget through the package manager. A missing
+    // manager fails the same way on every attempt, so settle now instead of
+    // starting the task again until the readyWhen timeout.
+    if (this.continuousStartupFailed(task)) {
+      this.continuousTakeovers?.delete(task.id);
+      const state = this.readiness?.get(task.id);
+      if (state && !state.settled) {
+        state.reject(new Error('Build target failed'));
+      }
+      console.error(
+        `Task "${task.id}" is continuous but exited with code ${code}`
+      );
+      await this.completeContinuousTask(
+        task,
+        groupId,
+        ownsRunningTasksService,
+        'crashed'
+      );
+      return;
+    }
     // Before the readiness-failure wait: the probe rejects the shared promise
     // when the child exits, and a retry has to keep that promise.
     if (this.shouldRetryOwnedChild(task, ownsRunningTasksService)) {

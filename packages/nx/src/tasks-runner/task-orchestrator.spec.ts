@@ -2699,6 +2699,40 @@ describe('TaskOrchestrator', () => {
       await expect(waiting).resolves.toBeUndefined();
     });
 
+    it('does not start the producer again when its build cannot run', async () => {
+      const { orchestrator, e2e, outputPath } = createOrchestrator({
+        flat: true,
+      });
+      orchestrator.runningTasksService.getRunningTasks = () => [];
+      orchestrator.runningTasksService.addRunningTask = vi.fn();
+      const exits: Array<(code: number) => void> = [];
+      orchestrator.runTask = vi.fn(async () => ({
+        onExit: (cb: (code: number) => void) => {
+          exits.push(cb);
+        },
+        onOutput: () => {},
+        kill: () => {},
+      }));
+      orchestrator.processedTasks.set('app:serve', Promise.resolve({}));
+      orchestrator.runningContinuousTasks = new Map();
+      orchestrator.continuousTaskExitHandled = new Map();
+      orchestrator.tasksSchedule.markContinuousTaskStarted = vi.fn();
+      orchestrator.scheduleNextTasksAndReleaseThreads = vi.fn();
+      orchestrator.options.skipNxCache = false;
+
+      const waiting = orchestrator.waitForReadyDependencies(e2e);
+      await vi.waitFor(() => expect(exits.length).toBe(1));
+      writeFileSync(
+        outputPath,
+        'Build target failed: build\n/bin/sh: 1: pnpm: not found\n'
+      );
+      exits[0](1);
+
+      await expect(waiting).rejects.toThrow('Build target failed');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(orchestrator.runTask).toHaveBeenCalledTimes(1);
+    });
+
     it('fails the waiter when the run is bailed during a row poll', async () => {
       const { orchestrator, e2e } = createOrchestrator({ flat: true });
       orchestrator.runningTasksService.getTaskReadiness.mockReturnValue(0);
