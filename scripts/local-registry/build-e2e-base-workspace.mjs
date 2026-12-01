@@ -182,6 +182,8 @@ function registryEnv(cacheRoot) {
     pnpm_config_registry: registry,
     [`pnpm_config_//${listenAddress}:${port}/:_authToken`]: authToken,
     pnpm_config_minimum_release_age: '0',
+    // Skips re-checking every lockfile entry against registry metadata.
+    pnpm_config_trust_lockfile: 'true',
     // yarn and bun ignore the npm_config_ registry; mirrors global-setup.ts.
     YARN_REGISTRY: registry,
     YARN_NPM_REGISTRY_SERVER: registry,
