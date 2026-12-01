@@ -2719,6 +2719,10 @@ export class TaskOrchestrator {
       } else {
         await this.pollReadinessRow(producer, readyWhen, {
           onPending: () => this.onReadinessHold(producerId),
+          // The owner may exit and start again inside this timeout.
+          // An invalid readyWhen is not retried, so that path still
+          // fails as soon as its row disappears.
+          tolerateRestart: true,
         });
       }
     }
@@ -2744,9 +2748,11 @@ export class TaskOrchestrator {
   }
 
   // A row absent from the start means no Nx process this one can see owns the
-  // producer (resolves false). A row that disappears mid-wait means the
-  // producer exited, unless the caller is following an owner: that owner may
-  // have released the claim, and the caller starts the task itself.
+  // producer (resolves false). A row that disappears after a status was seen
+  // fails the waiter, unless it passed tolerateRestart: then the gap is another
+  // process starting the task again, and the waiter keeps its readyWhen budget.
+  // A caller following an owner starts the task itself once that owner has
+  // released the claim.
   private async pollReadinessRow(
     producer: Task,
     readyWhen: ReadyWhenWait,
@@ -2754,10 +2760,12 @@ export class TaskOrchestrator {
       signal,
       ownerObserved = false,
       onPending,
+      tolerateRestart = false,
     }: {
       signal?: AbortSignal;
       ownerObserved?: boolean;
       onPending?: () => void;
+      tolerateRestart?: boolean;
     } = {}
   ): Promise<boolean> {
     const deadline = Date.now() + readyWhen.timeout;
@@ -2775,27 +2783,28 @@ export class TaskOrchestrator {
       const status =
         this.runningTasksService?.getTaskReadiness(producer.id) ?? null;
       if (status === null) {
-        if (!ownerObserved) {
+        if (ownerObserved) {
+          const stillRunning = !!this.runningTasksService?.getRunningTasks([
+            producer.id,
+          ])?.length;
+          if (!stillRunning) {
+            // The owner released the claim. Start the task now; a few empty
+            // reads only cover a pid that vanished without that marker.
+            if (this.runningTasksService?.takeTaskDeparture?.(producer.id)) {
+              return false;
+            }
+            if (missedOwnerReads >= 3) {
+              return false;
+            }
+            missedOwnerReads++;
+          } else {
+            missedOwnerReads = 0;
+          }
+        } else if (lastStatus === null || !tolerateRestart) {
           if (lastStatus !== null) {
             throw notReadyError(producer.id, 'exited');
           }
           return false;
-        }
-        const stillRunning = !!this.runningTasksService?.getRunningTasks([
-          producer.id,
-        ])?.length;
-        if (!stillRunning) {
-          // The owner released the claim. Start the task now; a few empty
-          // reads only cover a pid that vanished without that marker.
-          if (this.runningTasksService?.takeTaskDeparture?.(producer.id)) {
-            return false;
-          }
-          if (missedOwnerReads >= 3) {
-            return false;
-          }
-          missedOwnerReads++;
-        } else {
-          missedOwnerReads = 0;
         }
       } else {
         missedOwnerReads = 0;

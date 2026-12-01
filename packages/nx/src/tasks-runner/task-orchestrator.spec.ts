@@ -2649,13 +2649,30 @@ describe('TaskOrchestrator', () => {
       }
     );
 
-    it('fails the waiter when the producer row disappears mid-wait', async () => {
-      const { orchestrator, e2e } = createOrchestrator({ flat: true });
+    it('keeps waiting when the producer row disappears and comes back', async () => {
+      const { orchestrator, e2e } = createOrchestrator({
+        readyWhen: { logMatches: 'listening', timeout: 2000 },
+        flat: true,
+      });
+      orchestrator.runningTasksService.getTaskReadiness
+        .mockReturnValueOnce(0)
+        .mockReturnValueOnce(null)
+        .mockReturnValue(1);
+      await expect(
+        orchestrator.waitForReadyDependencies(e2e)
+      ).resolves.toBeUndefined();
+    });
+
+    it('fails the waiter when the producer row stays gone for the readyWhen timeout', async () => {
+      const { orchestrator, e2e } = createOrchestrator({
+        readyWhen: { logMatches: 'listening', timeout: 50 },
+        flat: true,
+      });
       orchestrator.runningTasksService.getTaskReadiness
         .mockReturnValueOnce(0)
         .mockReturnValue(null);
       await expect(orchestrator.waitForReadyDependencies(e2e)).rejects.toThrow(
-        'Task "app:serve" exited before it became ready.'
+        'Task "app:serve" did not become ready within'
       );
     });
 
