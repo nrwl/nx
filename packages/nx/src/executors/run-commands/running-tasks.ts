@@ -1,6 +1,6 @@
 import * as pc from 'picocolors';
 import { ChildProcess, spawn, Serializable } from 'child_process';
-import npmRunPath from 'npm-run-path';
+import { env as appendLocalEnv } from 'npm-run-path';
 import { isAbsolute, join } from 'path';
 import { ExecutorContext } from '../../config/misc-interfaces';
 import {
@@ -841,17 +841,6 @@ export function calculateCwd(
   return join(context.root, cwd);
 }
 
-// Matches `path-key`, which npm-run-path's `env()` picks its key with: `PATH`
-// off Windows whatever else the env holds, the last case-insensitive match on it.
-function getPathKey(env: NodeJS.ProcessEnv): string {
-  if (process.platform !== 'win32') return 'PATH';
-  return (
-    Object.keys(env)
-      .reverse()
-      .find((key) => key.toUpperCase() === 'PATH') ?? 'Path'
-  );
-}
-
 /**
  * Env variables are processed in the following order:
  * - env option from executor options
@@ -865,15 +854,9 @@ export function processEnv(
   envFile?: string,
   baseEnv: NodeJS.ProcessEnv = process.env
 ) {
-  const localEnv: NodeJS.ProcessEnv = { ...baseEnv };
-  // npm-run-path's `env()` spreads the whole env it is given, which doubled
-  // the process.env copy per task; ask it for the PATH alone and write it back
-  // under the key `env()` would have used.
-  const pathKey = getPathKey(localEnv);
-  localEnv[pathKey] = npmRunPath({
-    cwd: cwd ?? process.cwd(),
-    path: localEnv[pathKey],
-  });
+  // `env()` already returns a copy of `baseEnv`. Spreading that again doubles
+  // the env copy made per task.
+  const localEnv = appendLocalEnv({ cwd: cwd ?? process.cwd(), env: baseEnv });
 
   if (readEnv(baseEnv, 'NX_LOAD_DOT_ENV_FILES') !== 'false' && envFile) {
     loadEnvVarsFile(envFile, localEnv);
