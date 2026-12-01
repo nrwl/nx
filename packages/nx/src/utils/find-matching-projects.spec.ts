@@ -184,6 +184,14 @@ describe('findMatchingProjects', () => {
     expect(findMatchingProjects(['a', 'b'], projectGraph)).toEqual(['a', 'b']);
   });
 
+  it('should resolve exact project names without listing every project', () => {
+    const ownKeys = vi.fn(Reflect.ownKeys);
+    const projects = new Proxy(projectGraph, { ownKeys });
+
+    expect(findMatchingProjects(['a', 'b'], projects)).toEqual(['a', 'b']);
+    expect(ownKeys).not.toHaveBeenCalled();
+  });
+
   it('should expand "*" for tags', () => {
     expect(findMatchingProjects(['tag:*'], projectGraph)).toEqual([
       'test-project',

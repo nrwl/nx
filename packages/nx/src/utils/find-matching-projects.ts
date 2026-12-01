@@ -43,7 +43,7 @@ export function findMatchingProjects(
     return []; // Short circuit if called with no patterns
   }
 
-  const projectNames = Object.keys(projects);
+  let projectNames: string[];
 
   const matchedProjects: Set<string> = new Set();
 
@@ -62,6 +62,14 @@ export function findMatchingProjects(
     if (!stringPattern.length || stringPattern.startsWith('nx-cloud:')) {
       continue;
     }
+
+    // An exact project name needs no scan of the other projects. Implicit
+    // dependencies are resolved once per project, so that scan is quadratic.
+    if (!isExcludePattern(stringPattern) && projects[stringPattern]) {
+      matchedProjects.add(stringPattern);
+      continue;
+    }
+    projectNames ??= Object.keys(projects);
 
     const pattern = parseStringPattern(stringPattern, projects);
 
