@@ -1,4 +1,4 @@
-import { copySync, ensureDirSync, moveSync, removeSync } from 'fs-extra';
+import { ensureDirSync, moveSync, removeSync } from 'fs-extra';
 import * as isCI from 'is-ci';
 import {
   createFile,
@@ -32,6 +32,9 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { performance, PerformanceMeasure } from 'node:perf_hooks';
+// Nx's cache-restore copy: copies a folder's entries in parallel and keeps
+// symlinks as written, several times faster than fs-extra's copySync for a workspace.
+import { copy as copyWorkspace } from 'nx/src/native';
 import { resetWorkspaceContext } from 'nx/src/utils/workspace-context';
 import {
   getPackageManagerCommand,
@@ -337,7 +340,7 @@ export function newProject({
 
       if (keepBackup || builtOnce.has(packageManager)) {
         recordStep('save a copy of the workspace for later tests', () =>
-          copySync(stagingDirectory, backupPath)
+          copyWorkspace(stagingDirectory, backupPath)
         );
       } else {
         builtOnce.add(packageManager);
@@ -355,7 +358,7 @@ export function newProject({
       }
     } else {
       recordStep('copy the saved workspace', () =>
-        copySync(backupPath, projectDirectory)
+        copyWorkspace(backupPath, projectDirectory)
       );
     }
 
@@ -756,7 +759,7 @@ export function runNgNew(
     // those links, so always start from a clean restore target.
     recordStep('copy the saved Angular CLI workspace', () => {
       removeSync(tmpProjPath());
-      copySync(tmpBackupNgCliProjPath(), tmpProjPath());
+      copyWorkspace(tmpBackupNgCliProjPath(), tmpProjPath());
     });
 
     if (isVerboseE2ERun()) {
@@ -813,7 +816,7 @@ export function runNgNew(
   );
 
   recordStep('save a copy of the Angular CLI workspace for later tests', () =>
-    copySync(tmpProjPath(), tmpBackupNgCliProjPath())
+    copyWorkspace(tmpProjPath(), tmpBackupNgCliProjPath())
   );
 
   if (isVerboseE2ERun()) {
