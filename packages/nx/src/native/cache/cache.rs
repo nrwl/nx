@@ -1711,6 +1711,28 @@ mod test {
 
     #[test]
     #[cfg(unix)]
+    fn remote_result_is_discarded_when_a_link_leaves_the_workspace_below_an_output_with_parent_segments()
+     {
+        use std::os::unix::fs::symlink;
+
+        let temp = TempDir::new().unwrap();
+        let cache = cache_in(&temp);
+        let result = remote_artifact(&cache, "1", |app: &Path| {
+            create_dir_all(app.with_file_name("sub")).unwrap();
+            symlink("../../../other", app.join("out")).unwrap();
+        });
+
+        assert!(!apply_remote_with_output(
+            &cache,
+            "1",
+            result,
+            "dist/sub/../app"
+        ));
+        assert_discarded(&cache, "parent segments");
+    }
+
+    #[test]
+    #[cfg(unix)]
     fn remote_result_is_discarded_when_an_output_with_a_trailing_slash_is_a_link() {
         use std::os::unix::fs::symlink;
 

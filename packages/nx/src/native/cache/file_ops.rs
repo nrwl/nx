@@ -318,10 +318,14 @@ pub(crate) fn find_link_leaving_workspace(
         roots.push(String::new());
     }
     for root in roots {
-        let depth = Path::new(&root)
-            .components()
-            .filter(|component| matches!(component, Component::Normal(_)))
-            .count();
+        let depth =
+            Path::new(&root)
+                .components()
+                .fold(0usize, |depth, component| match component {
+                    Component::Normal(_) => depth + 1,
+                    Component::ParentDir => depth.saturating_sub(1),
+                    _ => depth,
+                });
         let root: PathBuf = outputs_path.join(root).components().collect();
         match fs::symlink_metadata(&root) {
             Ok(meta) if meta.file_type().is_symlink() => return Ok(Some(root)),
