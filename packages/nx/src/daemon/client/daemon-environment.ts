@@ -57,6 +57,9 @@ const DAEMON_ENV_VARS_EXCLUSIONS = new Set([
   // Read when the daemon resolves its cache directories at startup. Pinned at
   // spawn instead, so one client's opt-out never reaches later clients.
   'NX_ALLOW_INSECURE_DIRECTORIES',
+  // Analytics dimension only. Differs between a run launched through a
+  // package manager and one launched from the bin. Pinned at spawn instead.
+  'NX_ANALYTICS_PACKAGE_MANAGER_VERSION',
 
   // Nx UI/logging vars (don't affect graph structure)
   'NX_TUI',
@@ -356,6 +359,8 @@ export function getDaemonClientEnvGeneration(): number {
  * - NX_MAX_MESSAGE_SIZE and NX_ALLOW_INSECURE_DIRECTORIES: excluded from
  *   reflection (see above), so the value here holds for the daemon's whole
  *   lifetime. Changing either therefore needs a daemon restart (`nx reset`).
+ * - NX_ANALYTICS_PACKAGE_MANAGER_VERSION: without it, the daemon resolves
+ *   the version itself at startup, which can spawn the package manager.
  * - TMPDIR: without it, os.tmpdir() in the daemon and every process it
  *   starts falls back to the shared /tmp instead of the user's own.
  * - NX_PERF_LOGGING, when it names a report directory: the daemon defaults to
@@ -378,6 +383,10 @@ export function getDaemonSpawnEnv() {
   if (process.env.NX_ALLOW_INSECURE_DIRECTORIES !== undefined) {
     env.NX_ALLOW_INSECURE_DIRECTORIES =
       process.env.NX_ALLOW_INSECURE_DIRECTORIES;
+  }
+  if (process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION !== undefined) {
+    env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION =
+      process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION;
   }
   const { reportDir } = readPerfLoggingMode();
   if (reportDir) {
