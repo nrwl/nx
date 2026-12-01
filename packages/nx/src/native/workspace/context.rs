@@ -28,7 +28,9 @@ use crate::native::workspace::files_archive::archive_modified_at;
 use crate::native::workspace::files_archive::{
     FilesArchive, NxFileHashes, read_files_archive, write_files_archive,
 };
-use crate::native::workspace::files_hashing::{full_files_hash, selective_files_hash};
+use crate::native::workspace::files_hashing::{
+    GatheredHashes, full_files_hash, selective_files_hash,
+};
 use crate::native::workspace::glob_hashing::{hash_glob_groups, needs_scan};
 use crate::native::workspace::ignored_index::{IgnoredIndex, IgnoredIndexReader};
 use crate::native::workspace::outputs_tracking::{OutputRecords, TaskOutputs};
@@ -188,24 +190,33 @@ fn hashes_to_files(hashes: NxFileHashes) -> Files {
 struct GatheredFiles {
     files: Files,
     ignore_files: Option<Vec<PathBuf>>,
+    gathered: GatheredHashes,
 }
 
+#[cfg(test)]
 impl From<Files> for GatheredFiles {
     fn from(files: Files) -> Self {
         GatheredFiles {
             files,
             ignore_files: None,
+            gathered: GatheredHashes::default(),
         }
     }
 }
 
-fn archive_to_files(archive: FilesArchive) -> Files {
-    let mut files: Vec<(PathBuf, String)> = archive
-        .iter()
-        .map(|(path, hash)| (PathBuf::from(path), hash.to_owned()))
-        .collect();
-    files.par_sort();
-    files.into_iter().collect()
+impl From<FilesArchive> for GatheredFiles {
+    fn from(archive: FilesArchive) -> Self {
+        let mut files: Vec<(PathBuf, String)> = archive
+            .iter()
+            .map(|(path, hash, _)| (PathBuf::from(path), hash.to_owned()))
+            .collect();
+        files.par_sort();
+        GatheredFiles {
+            files: files.into_iter().collect(),
+            ignore_files: None,
+            gathered: GatheredHashes::from_archive(&archive),
+        }
+    }
 }
 
 /// Produces this process's view of the workspace files while letting the
@@ -274,7 +285,7 @@ fn acquire_files(
                     "loaded {} files from the archive without walking",
                     archive.len()
                 );
-                return archive_to_files(archive).into();
+                return archive.into();
             }
         }
 
@@ -311,7 +322,7 @@ fn acquire_files(
                         "loaded {} files from the archive another process wrote",
                         archive.len()
                     );
-                    return archive_to_files(archive).into();
+                    return archive.into();
                 }
                 trace!("the other walk left no fresh archive, trying for the lock again");
                 if remaining().is_zero() {
@@ -477,6 +488,7 @@ fn gather_and_hash_files(
 
     write_files_archive(&cache_dir, &file_hashes);
 
+    let gathered = GatheredHashes::from_hashes(&file_hashes);
     // Drain the map rather than clone it: the path and hash strings move into
     // the map, so the list is never held twice.
     let files = hashes_to_files(file_hashes);
@@ -485,6 +497,7 @@ fn gather_and_hash_files(
     GatheredFiles {
         files,
         ignore_files,
+        gathered,
     }
 }
 
@@ -618,7 +631,7 @@ impl FileState {
             .then(|| read_files_archive(&cache_dir))
             .flatten()
         {
-            Some(archive) => archive_to_files(archive).into(),
+            Some(archive) => archive.into(),
             None => gather_and_hash_files(workspace_root, cache_dir.clone(), false),
         };
         trace!("{} files retrieved", files.files.len());
@@ -696,6 +709,7 @@ impl FileState {
                 outcomes.extend(diff_files(&state.files, &fresh.files));
             }
             state.files = fresh.files;
+            state.ignored.set_gathered(fresh.gathered);
             #[cfg(not(target_arch = "wasm32"))]
             if policy.is_some() {
                 state.policy = policy;
@@ -3158,6 +3172,25 @@ mod tests {
         files.finish_walk(&root, &cache, gathered, true);
 
         assert_eq!(names_held_by(&files), vec![".gitignore", "a.ts"]);
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_walk_hands_the_hashes_it_gathered_to_the_index() {
+        let temp = workspace_with(&["a.ts", "b.ts"]);
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let cache_dir = TempDir::new().unwrap();
+        let cache = as_string(&cache_dir);
+        let ignored = Arc::new(IgnoredIndex::new(None));
+        let files = FileState::new(&root, false, Arc::clone(&ignored));
+
+        let gathered = gather_and_hash_files(&root, cache.clone(), false);
+        files.finish_walk(&root, &cache, gathered, true);
+        assert_eq!(ignored.gathered_len(), 2);
+
+        let archived = acquire_files(&root, &cache, true, Duration::from_secs(1), false);
+        assert!(archived.ignore_files.is_none(), "loaded from the archive");
+        assert_eq!(archived.gathered.len(), 2);
     }
 
     #[test]
