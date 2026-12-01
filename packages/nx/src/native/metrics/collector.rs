@@ -972,7 +972,8 @@ impl ProcessMetricsCollector {
         // Use targeted refresh instead of new_all() to avoid loading unnecessary data
         // (disks, networks, components, users). Processes are not loaded here: that
         // enumeration costs ~10ms, and a CLI that only registers pids never collects.
-        // `start_collection` establishes the CPU baseline before the first cycle.
+        // Registering a pid queues it for a baseline, which the collection thread
+        // takes before its first cycle.
         let sys = System::new_with_specifics(
             RefreshKind::nothing()
                 .with_cpu(CpuRefreshKind::nothing())
@@ -1019,13 +1020,6 @@ impl ProcessMetricsCollector {
         }
 
         self.should_collect.store(true, Ordering::Release);
-
-        // Establish the CPU baseline so the first collection cycle has accurate data.
-        self.system.lock().refresh_processes_specifics(
-            sysinfo::ProcessesToUpdate::All,
-            false,
-            ProcessRefreshKind::nothing().with_cpu().with_memory(),
-        );
 
         // Create unbounded channel for metrics communication
         // Unbounded ensures collection never blocks on sending metrics
