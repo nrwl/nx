@@ -7,6 +7,13 @@ auth:
 
 max_body_size: 20mb
 
+# Loads the middleware below from ./plugins/verdaccio-<name>
+plugins: ./plugins
+
+middlewares:
+  e2e-public-redirect:
+    enabled: true
+
 # a list of other known repositories we can talk to
 uplinks:
   npmjs:
