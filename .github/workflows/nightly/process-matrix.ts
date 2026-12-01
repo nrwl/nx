@@ -1,3 +1,5 @@
+import { lowestNodeLTS } from './matrix-config.ts';
+
 type MatrixDataProject = {
   name: string;
   codeowners: string;
@@ -16,7 +18,6 @@ type MatrixDataOS = {
 type MatrixData = {
   coreProjects: MatrixDataProject[];
   projects: MatrixDataProject[];
-  lowestNodeLTS: number;
   setup: MatrixDataOS[];
 };
 
@@ -77,9 +78,6 @@ const matrixData: MatrixData = {
     { name: 'e2e-nuxt', codeowners: 'S04SJ6PL98X' },
     { name: 'e2e-oxlint', codeowners: 'S04SYJGKSCT' },
   ],
-  // Non-core plugins only run on the lowest LTS. Plugin-level changes are
-  // less Node-version-sensitive than core, so single-version coverage is enough.
-  lowestNodeLTS: 22,
   setup: [
     {
       os: 'ubuntu-latest',
@@ -160,9 +158,10 @@ function processProject(project: MatrixDataProject, nodeVersion?: number) {
 for (let p = 0; p < matrixData.coreProjects.length; p++) {
   processProject(matrixData.coreProjects[p]);
 }
-// process other projects
+// Plugin-level changes are less Node-version-sensitive than core, so
+// non-core projects only run on the lowest LTS.
 for (let p = 0; p < matrixData.projects.length; p++) {
-  processProject(matrixData.projects[p], matrixData.lowestNodeLTS);
+  processProject(matrixData.projects[p], lowestNodeLTS);
 }
 
 if (matrix.length > 256) {
