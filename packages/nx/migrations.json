@@ -216,6 +216,12 @@
       "description": "Removes the Nx guidelines block that earlier versions of nx configure-ai-agents wrote into AGENTS.md, CLAUDE.md and GEMINI.md. The command no longer writes these guidelines.",
       "implementation": "./dist/src/migrations/update-24-1-0/remove-nx-rules-from-agent-files",
       "documentation": "./dist/src/migrations/update-24-1-0/remove-nx-rules-from-agent-files.md"
+    },
+    "24-2-0-update-ai-agents-to-plugins": {
+      "version": "24.2.0-beta.0",
+      "description": "Switches the Claude Code and Codex setup that nx configure-ai-agents wrote to the Nx agent plugins (nx@nx-plugins, plus nx-cloud@nx-plugins in workspaces connected to Nx Cloud), and refreshes the skills copied for Cursor and OpenCode from those plugins.",
+      "implementation": "./dist/src/migrations/update-24-2-0/update-ai-agents-to-plugins",
+      "documentation": "./dist/src/migrations/update-24-2-0/update-ai-agents-to-plugins.md"
     }
   }
 }
