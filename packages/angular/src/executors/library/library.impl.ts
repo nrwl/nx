@@ -113,7 +113,7 @@ function assertLibraryBuilderIsAvailable(): void {
   const { version } = getInstalledPackageVersionInfo('@angular/build');
   if (lt(version, '22.3.0')) {
     throw new Error(
-      `The "library" executor requires "@angular/build" version 22.3.0 or greater. You are currently using version ${version}.`
+      `The "library" executor is only available for Angular versions >= 22.3.0. You are currently using version ${version}.`
     );
   }
 }

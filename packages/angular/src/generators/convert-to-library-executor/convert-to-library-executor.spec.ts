@@ -1022,7 +1022,7 @@ describe('convert-to-library-executor generator', () => {
       });
 
       await expect(convertToLibraryExecutor(tree, {})).rejects.toThrow(
-        /requires version 22.3.0 or later/
+        'The library builder is only supported for Angular versions >= 22.3.0. Update Angular before converting libraries.'
       );
     }
   );

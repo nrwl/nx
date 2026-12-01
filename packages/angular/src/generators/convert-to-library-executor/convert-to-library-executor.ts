@@ -113,7 +113,7 @@ export async function convertToLibraryExecutor(
   assertSupportedAngularVersion(tree);
   if (!supportsLibraryBuilder(tree, {})) {
     throw new Error(
-      'The library builder requires version 22.3.0 or later of "@angular/core" and "@angular/build". ' +
+      'The library builder is only supported for Angular versions >= 22.3.0. ' +
         'Update Angular before converting libraries.'
     );
   }
