@@ -21,7 +21,10 @@ pub(crate) struct GatheredHashes {
 }
 
 impl GatheredHashes {
-    fn new<'a>(gathered_at: i64, files: impl Iterator<Item = (&'a str, &'a str, u64)>) -> Self {
+    fn new<'a>(
+        gathered_at: i64,
+        files: impl ParallelIterator<Item = (&'a str, &'a str, u64)>,
+    ) -> Self {
         let files = files
             .filter_map(|(path, hash, key)| {
                 Some((xxh3_64(path.as_bytes()), (key, hash.parse().ok()?)))
@@ -34,13 +37,14 @@ impl GatheredHashes {
         Self::new(
             hashes.gathered_at(),
             hashes
-                .iter()
+                .par_iter()
                 .map(|(path, NxFileHashed(hash, key))| (path.as_str(), hash.as_str(), *key)),
         )
     }
 
     pub(crate) fn from_archive(archive: &FilesArchive) -> Self {
-        Self::new(archive.gathered_at(), archive.iter())
+        let entries: Vec<_> = archive.iter().collect();
+        Self::new(archive.gathered_at(), entries.into_par_iter())
     }
 
     /// The gathered hash of `path`, while `metadata` shows the file as the
