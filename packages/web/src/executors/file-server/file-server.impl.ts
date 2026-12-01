@@ -129,10 +129,6 @@ const ADDRESS_IN_USE_EXIT_CODE = 75;
 // N servers starting on the same port at once can cost one of them N - 1 retries
 const MAX_PORT_RETRIES = 50;
 
-/**
- * Resolves once the child's server listens, or with the child's exit code
- * once it closes without listening.
- */
 function waitForListening(
   serve: ChildProcess
 ): Promise<{ listening: true } | { exitCode: number | null }> {
