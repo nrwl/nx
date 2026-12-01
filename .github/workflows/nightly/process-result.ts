@@ -219,10 +219,15 @@ async function main() {
     ? process.argv[2]
     : fs.readFileSync(0, 'utf-8').trim();
 
-  const setupProblems = [
+  const runProblems = [
     ['Matrix preparation', process.env.PREPARE_MATRIX_RESULT],
     ['Dependency setup', process.env.PREINSTALL_RESULT],
-  ].filter(([, result]) => result && result !== 'success');
+  ]
+    .filter(([, result]) => result && result !== 'success')
+    .map(([job, result]) =>
+      result === 'failure' ? `${job} failed.` : `${job} was ${result}.`
+    );
+  const matrixOutcome = process.env.E2E_RESULT;
 
   const combined =
     process.env.PREPARE_MATRIX_RESULT &&
@@ -232,13 +237,19 @@ async function main() {
           JSON.parse(process.env.EXPECTED_MATRIX ?? 'null'),
           JSON.parse(combinedInput)
         );
-  const report = setupProblems.length
+  if (
+    matrixOutcome === 'skipped' &&
+    combined.every((job) => job.status === 'missing')
+  ) {
+    runProblems.push('No E2E jobs ran.');
+  }
+  const report = runProblems.length
     ? {
         status: 'failure',
-        slack_message: `⚠️ Nightly incomplete. ${setupProblems.map(([job, result]) => `${job} ended with ${result}.`).join(' ')}`,
+        slack_message: `⚠️ Nightly incomplete. ${runProblems.join(' ')}`,
         codeowners: '',
       }
-    : await formatFailureReport(combined, process.env.E2E_RESULT);
+    : await formatFailureReport(combined, matrixOutcome);
   const results = { ...durationReports(combined), ...report };
 
   Object.entries(results).forEach(([key, value]) => {
