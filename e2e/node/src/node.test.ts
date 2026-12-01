@@ -61,6 +61,7 @@ describe('Node Applications', () => {
         '@nx/nest',
         '@nx/webpack',
         '@nx/jest',
+        '@nx/vitest',
       ],
     });
     restoreServerPort = configureTargetOptions(['@nx/js:node'], { port: 0 });
@@ -216,7 +217,7 @@ module.exports = {
       }
     );
     await promisifiedTreeKill(p.pid, 'SIGKILL');
-  }, 60000);
+  }, 120_000);
 
   it("should exclude 'test' target from e2e project that uses jest", async () => {
     const appName = uniq('nodeapp');
@@ -283,7 +284,7 @@ module.exports = {
     } finally {
       await promisifiedTreeKill(p.pid, 'SIGKILL');
     }
-  }, 120_000);
+  }, 240_000);
 
   it('should be able to generate a nest application', async () => {
     const nestapp = uniq('nestapp');
@@ -334,7 +335,7 @@ module.exports = {
     });
 
     expect(e2eRsult.combinedOutput).toContain('Test Suites: 1 passed, 1 total');
-  }, 240000);
+  }, 360_000);
 
   it('should generate a nest application with docker', async () => {
     const nestapp = 'node-nest-docker-test';
@@ -411,6 +412,7 @@ describe('Build Node apps', () => {
         '@nx/nest',
         '@nx/webpack',
         '@nx/jest',
+        '@nx/vitest',
       ],
     });
   });

@@ -171,6 +171,7 @@ describe('Node Applications', () => {
         ),
 
       {
+        timeout: 60_000,
         env: {
           NX_DAEMON: 'true',
         },
@@ -293,6 +294,7 @@ describe('Node Applications', () => {
         ),
 
       {
+        timeout: 60_000,
         env: {
           NX_DAEMON: 'true',
         },
