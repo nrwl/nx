@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { lowestNodeLTS } from './matrix-config.ts';
 import type { MatrixItem } from './process-matrix';
 import { formatFailureReport } from './analyze-failures.ts';
 
@@ -121,20 +122,10 @@ function durationReports(combined: MatrixResult[]) {
     string,
     { min: number; max: number; minEnv: string; maxEnv: string }
   > = {};
-  const pmReport = { npm: 0, yarn: 0, pnpm: 0 };
   const macosProjects = ['e2e-detox', 'e2e-expo', 'e2e-react-native'];
 
   combined.forEach((matrix) => {
     if (matrix.test_started === false) return;
-    const nodeVersion = parseInt(matrix.node_version.toString());
-    if (
-      matrix.os_name === 'Linux' &&
-      nodeVersion === 20 &&
-      matrix.package_manager in pmReport
-    ) {
-      pmReport[matrix.package_manager as keyof typeof pmReport] +=
-        matrix.duration;
-    }
     if (matrix.os_name === 'Linux' || macosProjects.includes(matrix.project)) {
       if (timeReport[matrix.project]) {
         if (matrix.duration > timeReport[matrix.project].max) {
@@ -181,14 +172,30 @@ function durationReports(combined: MatrixResult[]) {
   });
   resultPkg += `\`\`\``;
 
-  let resultPm = `
-    \`\`\`
-    | PM   | Total time  |
-    |------|-------------|`;
-  Object.keys(pmReport).forEach((pm) => {
-    resultPm += `\n| ${pm.padEnd(4)} | ${humanizeDuration(pmReport[pm as keyof typeof pmReport]).padEnd(11)} |`;
-  });
-  resultPm += `\`\`\``;
+  const baselineJobs = combined.filter(
+    (job) =>
+      job.os_name === 'Linux' &&
+      parseInt(String(job.node_version), 10) === lowestNodeLTS
+  );
+  const pmRows: string[] = [];
+  for (const pm of new Set(baselineJobs.map((job) => job.package_manager))) {
+    const jobs = baselineJobs.filter((job) => job.package_manager === pm);
+    const timed = jobs.filter((job) => job.test_started !== false);
+    const total = timed.reduce((sum, job) => sum + job.duration, 0);
+    const time = timed.length ? humanizeDuration(total) || '0s' : 'No data';
+    const count = `${timed.length}/${jobs.length}`;
+    pmRows.push(
+      `| ${pm.padEnd(4)} | ${count.padEnd(10)} | ${time.padEnd(11)} |`
+    );
+  }
+  const resultPm = pmRows.length
+    ? `Linux jobs on Node ${lowestNodeLTS}
+       \`\`\`
+       | PM   | Timed jobs | Total time  |
+       |------|------------|-------------|
+       ${pmRows.join('\n')}
+       \`\`\``
+    : `No Linux jobs on Node ${lowestNodeLTS} in the matrix.`;
 
   return {
     slack_proj_duration: trimSpace(resultPkg),
