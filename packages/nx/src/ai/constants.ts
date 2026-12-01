@@ -1,21 +1,6 @@
 import { join } from 'path';
-import { major } from 'semver';
 import TOML from 'smol-toml';
-import { readJsonFile } from '../utils/fileutils';
 import { NX_TMP_DIR_POSIX } from '../utils/nx-tmp-dir';
-
-export function parseGeminiSettings(root: string): any | undefined {
-  const settingsPath = geminiSettingsPath(root);
-  try {
-    return readJsonFile(settingsPath);
-  } catch {
-    return undefined;
-  }
-}
-
-export function geminiSettingsPath(root: string): string {
-  return join(root, '.gemini', 'settings.json');
-}
 
 export function claudeMcpJsonPath(root: string): string {
   return join(root, '.mcp.json');
@@ -53,19 +38,19 @@ export function hasNxMcpTomlServer(tomlContents: string): boolean {
   }
 }
 
-/**
- * Get the MCP TOML configuration based on the Nx version.
- * For Nx 22+, uses 'nx mcp'
- * For Nx < 22, uses 'nx-mcp'
- */
-export function getNxMcpTomlConfig(nxVersion: string): string {
-  const majorVersion = major(nxVersion);
-  const args = majorVersion >= 22 ? '["nx", "mcp"]' : '["nx-mcp"]';
-  return `${nxMcpTomlHeader}
-type = "stdio"
-command = "npx"
-args = ${args}
-`;
+/** Whether a Codex config.toml enables the given plugin. */
+export function isCodexPluginEnabled(
+  tomlContents: string,
+  plugin: string
+): boolean {
+  try {
+    const config = TOML.parse(tomlContents) as {
+      plugins?: Record<string, { enabled?: unknown }>;
+    };
+    return config.plugins?.[plugin]?.enabled === true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -83,3 +68,29 @@ args = ${args}
  * no sandbox to configure, so the POSIX root is the one that belongs here.
  */
 export const NX_ALLOWLIST_ROOTS = [NX_TMP_DIR_POSIX, '~/.nx'] as const;
+
+/** The repository that holds the Nx agent plugins and their marketplaces. */
+export const AI_AGENTS_CONFIG_REPO = 'nrwl/nx-ai-agents-config';
+
+/** The marketplace that lists the Nx agent plugins, for Claude Code and Codex. */
+export const NX_PLUGINS_MARKETPLACE = 'nx-plugins';
+
+/** Where Claude Code finds the marketplace inside {@link AI_AGENTS_CONFIG_REPO}. */
+export const CLAUDE_MARKETPLACE_PATH =
+  'plugins/.claude-plugin/marketplace.json';
+
+/**
+ * The same marketplace by URL. `claude plugin marketplace add` cannot take a
+ * path inside a repository, so the user-level install adds it this way.
+ */
+export const CLAUDE_MARKETPLACE_URL = `https://raw.githubusercontent.com/${AI_AGENTS_CONFIG_REPO}/main/${CLAUDE_MARKETPLACE_PATH}`;
+
+export const NX_PLUGIN = `nx@${NX_PLUGINS_MARKETPLACE}`;
+export const NX_CLOUD_PLUGIN = `nx-cloud@${NX_PLUGINS_MARKETPLACE}`;
+
+/**
+ * The Claude Code plugin earlier versions of `nx configure-ai-agents` enabled.
+ * It is also named `nx`, so it must be off wherever {@link NX_PLUGIN} is on.
+ */
+export const LEGACY_CLAUDE_MARKETPLACE = 'nx-claude-plugins';
+export const LEGACY_CLAUDE_NX_PLUGIN = `nx@${LEGACY_CLAUDE_MARKETPLACE}`;

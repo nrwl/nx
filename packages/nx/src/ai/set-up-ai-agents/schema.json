@@ -20,9 +20,9 @@
       "description": "The agents to setup Nx configuration for.",
       "items": {
         "type": "string",
-        "enum": ["claude", "gemini", "codex", "cursor", "copilot", "opencode"]
+        "enum": ["claude", "codex", "cursor", "opencode"]
       },
-      "default": ["claude", "gemini", "codex", "cursor", "copilot", "opencode"]
+      "default": ["claude", "codex", "cursor", "opencode"]
     }
   },
   "required": ["directory"]

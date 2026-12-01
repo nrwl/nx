@@ -20,30 +20,44 @@ function makeClaudeOutdated() {
   });
 }
 
-function makeGeminiOutdated() {
-  updateFile('.gemini/settings.json', (content: string) => {
+function makeOpencodeOutdated() {
+  updateFile('opencode.json', (content: string) => {
     const settings = JSON.parse(content);
-    settings.mcpServers['nx-mcp'].command = 'outdated';
+    settings.mcp['nx-mcp'].command = ['outdated'];
     return JSON.stringify(settings, null, 2);
   });
 }
 
 describe('configure-ai-agents', () => {
+  const previousCI = process.env.CI;
   beforeAll(() => {
     process.env.NX_USE_LOCAL = 'true';
+    // Outside CI the command checks and installs the Nx plugins in the
+    // user's own Claude Code and Codex, which these tests must not touch.
+    process.env.CI = 'true';
     newProject({ packages: ['@nx/web', '@nx/js', '@nx/react'] });
   });
   afterAll(() => {
     delete process.env.NX_USE_LOCAL;
+    if (previousCI === undefined) {
+      delete process.env.CI;
+    } else {
+      process.env.CI = previousCI;
+    }
     cleanupProject();
   });
 
   it('should generate local configuration', () => {
     runCLI(`configure-ai-agents --agents claude --no-interactive`);
 
-    // Claude uses plugin from marketplace (MCP is included in plugin)
-    expect(readFile('.claude/settings.json')).toContain('nx-claude-plugins');
-    expect(readFile('.claude/settings.json')).toContain('nx@nx-claude-plugins');
+    // Claude uses the Nx plugin from the nx-plugins marketplace
+    const settings = JSON.parse(readFile('.claude/settings.json'));
+    expect(settings.extraKnownMarketplaces['nx-plugins'].source).toEqual({
+      source: 'github',
+      repo: 'nrwl/nx-ai-agents-config',
+      path: 'plugins/.claude-plugin/marketplace.json',
+    });
+    expect(settings.enabledPlugins['nx@nx-plugins']).toBe(true);
     expect(fileExists(tmpProjPath('CLAUDE.md'))).toBeFalsy();
     expect(fileExists(tmpProjPath('AGENTS.md'))).toBeFalsy();
   });
@@ -178,34 +192,16 @@ describe('configure-ai-agents', () => {
   });
 
   describe('codex agent', () => {
-    it('should create config.toml with MCP config, features, and agents', () => {
+    it('should enable the Nx plugin and declare the nx-mcp server', () => {
       runCLI(`configure-ai-agents --agents codex --no-interactive`);
 
       const configToml = readFile('.codex/config.toml');
-      // MCP server configured
-      expect(configToml).toContain('nx-mcp');
-      expect(configToml).toContain('npx');
-      // Multi-agent feature enabled
-      expect(configToml).toContain('multi_agent');
-      // Agent definitions present
-      expect(configToml).toContain('ci-monitor-subagent');
-    });
-
-    it('should copy agent TOML files and skills', () => {
-      // Agent TOML files
-      const agentFiles = listFiles('.codex/agents');
-      expect(agentFiles.length).toBeGreaterThan(0);
-      expect(agentFiles.some((f) => f.includes('ci-monitor-subagent'))).toBe(
-        true
-      );
-
-      // Skills
-      const skillsContents = listFiles('.agents/skills');
-      expect(skillsContents.length).toBeGreaterThan(0);
+      expect(configToml).toContain('[plugins."nx@nx-plugins"]');
+      expect(configToml).toContain('[mcp_servers.nx-mcp]');
+      expect(fileExists(tmpProjPath('.codex/agents'))).toBeFalsy();
     });
 
     it('should preserve existing user config on re-run', () => {
-      // Add custom user content to config.toml
       updateFile('.codex/config.toml', (content: string) => {
         return (
           content +
@@ -216,56 +212,69 @@ describe('configure-ai-agents', () => {
       runCLI(`configure-ai-agents --agents codex --no-interactive`);
 
       const configToml = readFile('.codex/config.toml');
-      // Nx config still present
       expect(configToml).toContain('nx-mcp');
-      // User's custom config preserved
       expect(configToml).toContain('my-custom-server');
     });
 
-    it('should respect multi_agent = false set by user', () => {
-      // User explicitly disables multi-agent
-      updateFile('.codex/config.toml', (content: string) =>
-        content.replace(/multi_agent\s*=\s*true/, 'multi_agent = false')
+    it('should count a config with only the nx-mcp server as outdated', () => {
+      createFile(
+        '.codex/config.toml',
+        '[mcp_servers."nx-mcp"]\ncommand = "npx"\nargs = ["nx", "mcp"]\n'
       );
 
-      runCLI(`configure-ai-agents --agents codex --no-interactive`);
+      expect(() =>
+        runCLI('configure-ai-agents --agents codex --check')
+      ).toThrow();
 
-      const configToml = readFile('.codex/config.toml');
-      expect(configToml).toMatch(/multi_agent\s*=\s*false/);
+      runCLI('configure-ai-agents --agents codex --no-interactive');
+      expect(readFile('.codex/config.toml')).toContain(
+        '[plugins."nx@nx-plugins"]'
+      );
     });
   });
 
-  describe('gemini legacy .gemini/skills cleanup', () => {
-    it('should remove .gemini/skills that also exist in .agents/skills', () => {
-      // Ensure gemini is configured so .agents/skills exists
-      runCLI('configure-ai-agents --agents gemini --no-interactive');
-      expect(listFiles('.agents/skills').length).toBeGreaterThan(0);
-
-      // Simulate legacy .gemini/skills with a skill that matches one in .agents/skills
-      const sharedSkill = listFiles('.agents/skills')[0];
-      createFile(`.gemini/skills/${sharedSkill}/skill.md`, '# Legacy skill');
-
-      // Also create a user-owned custom skill
+  describe('legacy Claude Code plugin', () => {
+    it('should switch to the nx plugin and turn the legacy one off', () => {
       createFile(
-        '.gemini/skills/my-custom-skill/skill.md',
-        '# My Custom Skill'
+        '.claude/settings.json',
+        JSON.stringify({
+          extraKnownMarketplaces: {
+            'nx-claude-plugins': {
+              source: { source: 'github', repo: 'nrwl/nx-ai-agents-config' },
+            },
+          },
+          enabledPlugins: { 'nx@nx-claude-plugins': true },
+        })
       );
 
-      // Make gemini outdated so re-running triggers the generator
-      makeGeminiOutdated();
+      expect(() =>
+        runCLI('configure-ai-agents --agents claude --check')
+      ).toThrow();
 
-      // Re-run configure to trigger cleanup
-      runCLI('configure-ai-agents --agents gemini --no-interactive');
+      runCLI('configure-ai-agents --agents claude --no-interactive');
 
-      // The shared skill should be removed from .gemini/skills
-      expect(
-        fileExists(tmpProjPath(`.gemini/skills/${sharedSkill}/skill.md`))
-      ).toBeFalsy();
+      const settings = JSON.parse(readFile('.claude/settings.json'));
+      expect(settings.extraKnownMarketplaces['nx-claude-plugins']).toBe(
+        undefined
+      );
+      expect(settings.enabledPlugins).toMatchObject({
+        'nx@nx-claude-plugins': false,
+        'nx@nx-plugins': true,
+      });
+    });
+  });
 
-      // The user's custom skill should be preserved
-      expect(
-        fileExists(tmpProjPath('.gemini/skills/my-custom-skill/skill.md'))
-      ).toBeTruthy();
+  describe('agents nx no longer configures', () => {
+    it('should warn about copilot and gemini and configure the others', () => {
+      const output = runCLI(
+        'configure-ai-agents --agents claude copilot gemini --no-interactive',
+        { redirectStderr: true }
+      );
+
+      expect(output).toContain(
+        'Nx no longer configures GitHub Copilot and Gemini'
+      );
+      expect(fileExists(tmpProjPath('.gemini/settings.json'))).toBeFalsy();
     });
   });
 
@@ -276,7 +285,6 @@ describe('configure-ai-agents', () => {
     beforeAll(() => {
       // Start clean: remove all agent configs
       removeFile('.claude');
-      removeFile('.gemini');
       removeFile('opencode.json');
       removeFile('.opencode');
       removeFile('.codex');
@@ -328,7 +336,7 @@ describe('configure-ai-agents', () => {
     beforeAll(() => {
       // Start clean: remove all agent configs
       removeFile('.claude');
-      removeFile('.gemini');
+      removeFile('opencode.json');
     });
 
     it('should configure the detected agent without prompting on a clean workspace', () => {
@@ -338,7 +346,7 @@ describe('configure-ai-agents', () => {
       });
 
       // Should have configured claude (the detected agent)
-      expect(readFile('.claude/settings.json')).toContain('nx-claude-plugins');
+      expect(readFile('.claude/settings.json')).toContain('nx@nx-plugins');
 
       // Should mention other unconfigured agents with a command to configure them
       expect(output).toContain('not yet configured');
@@ -369,51 +377,50 @@ describe('configure-ai-agents', () => {
     });
 
     it('should update other outdated agents alongside the detected agent', () => {
-      // Configure gemini fully first
-      runCLI('configure-ai-agents --agents gemini --no-interactive');
+      // Configure opencode fully first
+      runCLI('configure-ai-agents --agents opencode --no-interactive');
 
-      // Make gemini outdated
-      makeGeminiOutdated();
+      // Make opencode outdated
+      makeOpencodeOutdated();
 
-      // Run from detected claude agent — should also update outdated gemini
+      // Run from detected claude agent — should also update outdated opencode
       const output = runCLI('configure-ai-agents', {
         env: claudeEnv,
       });
 
-      // Gemini should have been updated because it was outdated
-      expect(readFile('.gemini/settings.json')).not.toContain('outdated');
+      // OpenCode should have been updated because it was outdated
+      expect(readFile('opencode.json')).not.toContain('outdated');
       expect(output).toContain('configured successfully');
     });
 
     it('should list non-configured agents with a suggested command', () => {
-      // Remove gemini config to make it non-configured
-      // Note: .gemini removal is sufficient — without settings.json, gemini is non-configured
-      removeFile('.gemini');
+      // Without opencode.json, opencode is non-configured
+      removeFile('opencode.json');
 
       const output = runCLI('configure-ai-agents', {
         env: claudeEnv,
       });
 
-      // Claude is up-to-date, gemini is non-configured
-      // Should suggest running configure-ai-agents for gemini
+      // Claude is up-to-date, opencode is non-configured
+      // Should suggest running configure-ai-agents for opencode
       expect(output).toContain('not yet configured');
-      expect(output).toContain('gemini');
+      expect(output).toContain('opencode');
       expect(output).toContain('configure-ai-agents --agents');
     });
 
     it('should ignore the detected agent when --agents is explicitly passed', () => {
       // Clean up both agents
       removeFile('.claude');
-      removeFile('.gemini');
+      removeFile('opencode.json');
 
-      // Explicitly pass --agents gemini — should ONLY configure gemini,
+      // Explicitly pass --agents opencode — should ONLY configure opencode,
       // ignoring the detected claude agent entirely
-      runCLI('configure-ai-agents --agents gemini --no-interactive', {
+      runCLI('configure-ai-agents --agents opencode --no-interactive', {
         env: claudeEnv,
       });
 
-      // Gemini should be configured because it was explicitly requested
-      expect(readFile('.gemini/settings.json')).toContain('nx-mcp');
+      // OpenCode should be configured because it was explicitly requested
+      expect(readFile('opencode.json')).toContain('nx-mcp');
 
       // Claude should NOT be configured — --agents overrides detection
       expect(() => readFile('.claude/settings.json')).toThrow();
@@ -440,11 +447,11 @@ describe('configure-ai-agents', () => {
     });
 
     it('should throw with --check when a non-detected agent is outdated', () => {
-      // Configure gemini fully
-      runCLI('configure-ai-agents --agents gemini --no-interactive');
+      // Configure opencode fully
+      runCLI('configure-ai-agents --agents opencode --no-interactive');
 
-      // Make gemini outdated while claude stays up-to-date
-      makeGeminiOutdated();
+      // Make opencode outdated while claude stays up-to-date
+      makeOpencodeOutdated();
 
       let didThrow = false;
       try {
@@ -457,15 +464,15 @@ describe('configure-ai-agents', () => {
       expect(didThrow).toBe(true);
 
       // Restore
-      runCLI('configure-ai-agents --agents gemini --no-interactive');
+      runCLI('configure-ai-agents --agents opencode --no-interactive');
     });
 
     it('should not throw with --check when --agents scopes to up-to-date agents only', () => {
       makeClaudeOutdated();
 
-      // --agents gemini --check should only check gemini, ignoring
+      // --agents opencode --check should only check opencode, ignoring
       // the detected (and outdated) claude entirely
-      const output = runCLI('configure-ai-agents --agents gemini --check', {
+      const output = runCLI('configure-ai-agents --agents opencode --check', {
         env: claudeEnv,
       });
       expect(output).toContain('up to date');

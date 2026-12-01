@@ -15,6 +15,13 @@ import * as packageJsonUtils from '../../utils/package-json';
 import * as fs from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { installAgentPluginsForUser } from './install-agent-plugins';
+
+vi.mock('./install-agent-plugins', () => ({
+  installAgentPluginsForUser: vi
+    .fn()
+    .mockResolvedValue({ messages: [], errors: [] }),
+}));
 
 vi.mock('fs', async () => {
   const actual = await vi.importActual('fs');
@@ -31,6 +38,10 @@ vi.mock('fs', async () => {
 
 function setAnalytics(tree: Tree, analytics: boolean) {
   updateJson(tree, 'nx.json', (json) => ({ ...json, analytics }));
+}
+
+function connectToNxCloud(tree: Tree) {
+  updateJson(tree, 'nx.json', (json) => ({ ...json, nxCloudId: 'abc123' }));
 }
 
 describe('setup-ai-agents generator', () => {
@@ -66,7 +77,7 @@ describe('setup-ai-agents generator', () => {
     await setupAiAgentsGenerator(tree, options);
 
     expect(tree.exists('custom-dir/.claude/settings.json')).toBe(true);
-    expect(tree.exists('custom-dir/.gemini/settings.json')).toBe(true);
+    expect(tree.exists('custom-dir/.codex/config.toml')).toBe(true);
   });
 
   it('installs the exact version whose provenance was verified', async () => {
@@ -138,7 +149,7 @@ describe('setup-ai-agents generator', () => {
       it('should NOT generate claude files when claude is not in agents array', async () => {
         const options: SetupAiAgentsGeneratorSchema = {
           directory: '.',
-          agents: ['gemini'],
+          agents: ['codex'],
         };
 
         await setupAiAgentsGenerator(tree, options);
@@ -158,13 +169,16 @@ describe('setup-ai-agents generator', () => {
         const config = JSON.parse(
           tree.read('.claude/settings.json')?.toString() ?? '{}'
         );
-        expect(config.extraKnownMarketplaces['nx-claude-plugins']).toEqual({
-          source: {
-            source: 'github',
-            repo: 'nrwl/nx-ai-agents-config',
+        expect(config.extraKnownMarketplaces).toEqual({
+          'nx-plugins': {
+            source: {
+              source: 'github',
+              repo: 'nrwl/nx-ai-agents-config',
+              path: 'plugins/.claude-plugin/marketplace.json',
+            },
           },
         });
-        expect(config.enabledPlugins['nx@nx-claude-plugins']).toBe(true);
+        expect(config.enabledPlugins).toEqual({ 'nx@nx-plugins': true });
       });
 
       it('should add plugin configuration to existing .claude/settings.json', async () => {
@@ -185,13 +199,16 @@ describe('setup-ai-agents generator', () => {
           tree.read('.claude/settings.json')?.toString() ?? '{}'
         );
         expect(config.someOtherConfig).toBe('value');
-        expect(config.extraKnownMarketplaces['nx-claude-plugins']).toEqual({
-          source: {
-            source: 'github',
-            repo: 'nrwl/nx-ai-agents-config',
+        expect(config.extraKnownMarketplaces).toEqual({
+          'nx-plugins': {
+            source: {
+              source: 'github',
+              repo: 'nrwl/nx-ai-agents-config',
+              path: 'plugins/.claude-plugin/marketplace.json',
+            },
           },
         });
-        expect(config.enabledPlugins['nx@nx-claude-plugins']).toBe(true);
+        expect(config.enabledPlugins).toEqual({ 'nx@nx-plugins': true });
       });
 
       it('should put every sandbox grant in the committed settings file', async () => {
@@ -484,13 +501,7 @@ describe('setup-ai-agents generator', () => {
         ]);
       });
 
-      it('should preserve existing ref in nx-claude-plugins source', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-          agents: ['claude'],
-        };
-
-        // Create existing config with a custom ref
+      it('should switch from the legacy plugin Nx wrote', async () => {
         tree.write(
           '.claude/settings.json',
           JSON.stringify({
@@ -499,27 +510,118 @@ describe('setup-ai-agents generator', () => {
                 source: {
                   source: 'github',
                   repo: 'nrwl/nx-ai-agents-config',
-                  ref: 'experimental',
                 },
               },
+              other: { source: { source: 'github', repo: 'acme/plugins' } },
             },
             enabledPlugins: {
               'nx@nx-claude-plugins': true,
+              'tool@other': true,
             },
           })
         );
 
-        await setupAiAgentsGenerator(tree, options);
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['claude'],
+        });
 
-        const config = JSON.parse(
-          tree.read('.claude/settings.json')?.toString() ?? '{}'
-        );
-        expect(config.extraKnownMarketplaces['nx-claude-plugins']).toEqual({
+        const config = readJson(tree, '.claude/settings.json');
+        expect(Object.keys(config.extraKnownMarketplaces)).toEqual([
+          'other',
+          'nx-plugins',
+        ]);
+        expect(config.enabledPlugins).toEqual({
+          'nx@nx-claude-plugins': false,
+          'tool@other': true,
+          'nx@nx-plugins': true,
+        });
+      });
+
+      it('should keep a legacy marketplace entry Nx did not write as is', async () => {
+        const legacy = {
           source: {
             source: 'github',
             repo: 'nrwl/nx-ai-agents-config',
             ref: 'experimental',
           },
+        };
+        tree.write(
+          '.claude/settings.json',
+          JSON.stringify({
+            extraKnownMarketplaces: { 'nx-claude-plugins': legacy },
+            enabledPlugins: { 'nx@nx-claude-plugins': true },
+          })
+        );
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['claude'],
+        });
+
+        const config = readJson(tree, '.claude/settings.json');
+        expect(config.extraKnownMarketplaces['nx-claude-plugins']).toEqual(
+          legacy
+        );
+        expect(config.enabledPlugins['nx@nx-claude-plugins']).toBe(false);
+      });
+
+      it('should keep an nx-plugins marketplace the workspace already declares', async () => {
+        const marketplace = {
+          source: {
+            source: 'url',
+            url: 'https://raw.githubusercontent.com/nrwl/nx-ai-agents-config/main/plugins/.claude-plugin/marketplace.json',
+          },
+        };
+        tree.write(
+          '.claude/settings.json',
+          JSON.stringify({
+            extraKnownMarketplaces: { 'nx-plugins': marketplace },
+          })
+        );
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['claude'],
+        });
+
+        const config = readJson(tree, '.claude/settings.json');
+        expect(config.extraKnownMarketplaces).toEqual({
+          'nx-plugins': marketplace,
+        });
+        expect(config.enabledPlugins).toEqual({ 'nx@nx-plugins': true });
+      });
+
+      it('should enable the nx-cloud plugin when connected to Nx Cloud', async () => {
+        connectToNxCloud(tree);
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['claude'],
+        });
+
+        expect(readJson(tree, '.claude/settings.json').enabledPlugins).toEqual({
+          'nx@nx-plugins': true,
+          'nx-cloud@nx-plugins': true,
+        });
+      });
+
+      it('should leave an existing nx-cloud plugin entry alone when not connected to Nx Cloud', async () => {
+        tree.write(
+          '.claude/settings.json',
+          JSON.stringify({
+            enabledPlugins: { 'nx-cloud@nx-plugins': false },
+          })
+        );
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['claude'],
+        });
+
+        expect(readJson(tree, '.claude/settings.json').enabledPlugins).toEqual({
+          'nx-cloud@nx-plugins': false,
+          'nx@nx-plugins': true,
         });
       });
 
@@ -535,244 +637,321 @@ describe('setup-ai-agents generator', () => {
       });
     });
 
-    describe('gemini', () => {
-      it('should generate .gemini/settings.json when gemini is specified', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
+    describe('codex', () => {
+      it('should enable the nx plugin and declare the nx-mcp server', async () => {
+        await setupAiAgentsGenerator(tree, {
           directory: '.',
-          agents: ['gemini'],
-        };
-
-        await setupAiAgentsGenerator(tree, options);
-
-        expect(tree.exists('.gemini/settings.json')).toBe(true);
-        // Should NOT generate claude files when only gemini is specified
-        expect(tree.exists('.claude/settings.json')).toBe(false);
-        expect(tree.exists('.mcp.json')).toBe(false);
-      });
-
-      it('should NOT generate .gemini/settings.json when gemini is not in agents array', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-          agents: ['claude'],
-        };
-
-        await setupAiAgentsGenerator(tree, options);
-
-        expect(tree.exists('.gemini/settings.json')).toBe(false);
-      });
-
-      it('should create .gemini/settings.json with nx-mcp server when file does not exist', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-        };
-
-        await setupAiAgentsGenerator(tree, options);
-
-        expect(tree.exists('.gemini/settings.json')).toBe(true);
-        const config = JSON.parse(
-          tree.read('.gemini/settings.json')?.toString() ?? '{}'
-        );
-        expect(config.mcpServers['nx-mcp']).toEqual({
-          type: 'stdio',
-          command: 'npx',
-          args: ['nx', 'mcp'],
+          agents: ['codex'],
         });
+
+        expect(tree.read('.codex/config.toml', 'utf-8')).toMatchInlineSnapshot(`
+          "[plugins."nx@nx-plugins"]
+          enabled = true
+
+          [mcp_servers.nx-mcp]
+          command = "npx"
+          args = [ "nx", "mcp" ]
+          "
+        `);
       });
 
-      it('should add nx-mcp server to existing .gemini/settings.json', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
+      it('should use "nx-mcp" for Nx < 22', async () => {
+        getInstalledNxVersionSpy.mockReturnValue('21.0.0');
+
+        await setupAiAgentsGenerator(tree, {
           directory: '.',
-        };
-
-        // Create existing config
-        tree.write(
-          '.gemini/settings.json',
-          JSON.stringify(
-            {
-              someConfig: 'value',
-              mcpServers: {
-                'existing-server': {
-                  type: 'stdio',
-                  command: 'existing',
-                  args: ['args'],
-                },
-              },
-            },
-            null,
-            2
-          )
-        );
-
-        await setupAiAgentsGenerator(tree, options);
-
-        const config = JSON.parse(
-          tree.read('.gemini/settings.json')?.toString() ?? '{}'
-        );
-        expect(config.someConfig).toBe('value');
-        expect(config.mcpServers['existing-server']).toBeDefined();
-        expect(config.mcpServers['nx-mcp']).toEqual({
-          type: 'stdio',
-          command: 'npx',
-          args: ['nx', 'mcp'],
+          agents: ['codex'],
         });
+
+        expect(tree.read('.codex/config.toml', 'utf-8')).toContain(
+          'args = [ "nx-mcp" ]'
+        );
       });
 
-      it('should preserve an existing contextFileName', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
+      it('should enable the nx-cloud plugin when connected to Nx Cloud', async () => {
+        connectToNxCloud(tree);
+
+        await setupAiAgentsGenerator(tree, {
           directory: '.',
-        };
-
-        // Create existing GEMINI.md file
-        tree.write('GEMINI.md', '# Existing Gemini configuration');
-
-        // Create existing .gemini/settings.json with custom contextFileName
-        tree.write(
-          '.gemini/settings.json',
-          JSON.stringify(
-            {
-              contextFileName: 'GEMINI.md',
-              mcpServers: {
-                'existing-server': {
-                  type: 'stdio',
-                  command: 'existing',
-                  args: ['args'],
-                },
-              },
-            },
-            null,
-            2
-          )
-        );
-
-        await setupAiAgentsGenerator(tree, options);
-
-        const config = JSON.parse(
-          tree.read('.gemini/settings.json')?.toString() ?? '{}'
-        );
-        // Should preserve the existing contextFileName
-        expect(config.contextFileName).toBe('GEMINI.md');
-        // Should still add nx-mcp server
-        expect(config.mcpServers['nx-mcp']).toEqual({
-          type: 'stdio',
-          command: 'npx',
-          args: ['nx', 'mcp'],
+          agents: ['codex'],
         });
+
+        expect(tree.read('.codex/config.toml', 'utf-8')).toContain(
+          '[plugins."nx-cloud@nx-plugins"]\nenabled = true'
+        );
       });
 
-      it('should not set contextFileName', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-        };
+      it('should keep user config and extra nx-mcp args when updating a legacy setup', async () => {
+        tree.write(
+          '.codex/config.toml',
+          `model = "gpt-5"
 
-        await setupAiAgentsGenerator(tree, options);
+[features]
+multi_agent = true
 
-        const config = JSON.parse(
-          tree.read('.gemini/settings.json')?.toString() ?? '{}'
+[agents.ci-monitor-subagent]
+config_file = ".codex/agents/ci-monitor-subagent.toml"
+
+[mcp_servers."nx-mcp"]
+type = "stdio"
+command = "npx"
+args = ["nx-mcp@latest", "--experimental-polygraph"]
+`
         );
-        expect(config.contextFileName).toBeUndefined();
-        expect(config.mcpServers['nx-mcp']).toEqual({
-          type: 'stdio',
-          command: 'npx',
-          args: ['nx', 'mcp'],
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['codex'],
         });
+
+        expect(tree.read('.codex/config.toml', 'utf-8')).toMatchInlineSnapshot(`
+          "model = "gpt-5"
+
+          [features]
+          multi_agent = true
+
+          [agents.ci-monitor-subagent]
+          config_file = ".codex/agents/ci-monitor-subagent.toml"
+
+          [mcp_servers.nx-mcp]
+          type = "stdio"
+          command = "npx"
+          args = [ "nx", "mcp", "--experimental-polygraph" ]
+
+          [plugins."nx@nx-plugins"]
+          enabled = true
+          "
+        `);
       });
 
-      it('should delete .gemini/skills that also exist in .agents/skills', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
+      it('should not rewrite a config that is already up to date', async () => {
+        const existing = `# Managed by hand
+[plugins."nx@nx-plugins"]
+enabled = true
+
+[mcp_servers.nx-mcp]
+command = "npx"
+args = ["nx", "mcp"]
+`;
+        tree.write('.codex/config.toml', existing);
+
+        await setupAiAgentsGenerator(tree, {
           directory: '.',
-          agents: ['gemini'],
-        };
+          agents: ['codex'],
+        });
 
-        // Simulate shared .agents/skills (the new location)
-        tree.write(
-          '.agents/skills/nx-workspace/SKILL.md',
-          '# Nx Workspace Skill'
-        );
-        tree.write(
-          '.agents/skills/nx-generate/SKILL.md',
-          '# Nx Generate Skill'
-        );
-
-        // Simulate legacy .gemini/skills with matching + user-created skills
-        tree.write(
-          '.gemini/skills/nx-workspace/skill.md',
-          '# Legacy Nx Workspace'
-        );
-        tree.write(
-          '.gemini/skills/nx-generate/skill.md',
-          '# Legacy Nx Generate'
-        );
-        tree.write(
-          '.gemini/skills/my-custom-skill/skill.md',
-          '# My Custom Skill'
-        );
-
-        await setupAiAgentsGenerator(tree, options);
-
-        // Migrated skills should be deleted
-        expect(tree.exists('.gemini/skills/nx-workspace')).toBe(false);
-        expect(tree.exists('.gemini/skills/nx-generate')).toBe(false);
-        // User-created skill should be preserved
-        expect(tree.exists('.gemini/skills/my-custom-skill/skill.md')).toBe(
-          true
-        );
-        // Other .gemini files should still exist
-        expect(tree.exists('.gemini/settings.json')).toBe(true);
+        expect(tree.read('.codex/config.toml', 'utf-8')).toEqual(existing);
       });
 
-      it('should not delete .gemini/skills when .agents/skills does not exist', async () => {
-        // Mock getAiConfigRepoPath to fail so .agents/skills is not created
-        const spy = vi
-          .spyOn(cloneModule, 'getAiConfigRepoPath')
-          .mockImplementation(() => {
-            throw new Error('no network');
-          });
+      it('should leave an unparseable config alone and warn', async () => {
+        const existing = 'this is = = not toml';
+        tree.write('.codex/config.toml', existing);
+        const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
 
-        const options: SetupAiAgentsGeneratorSchema = {
+        await setupAiAgentsGenerator(tree, {
           directory: '.',
-          agents: ['gemini'],
-        };
+          agents: ['codex'],
+        });
 
-        // Only legacy skills, no shared .agents/skills
-        tree.write(
-          '.gemini/skills/nx-workspace/skill.md',
-          '# Legacy Nx Workspace'
+        expect(tree.read('.codex/config.toml', 'utf-8')).toEqual(existing);
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining('.codex/config.toml')
         );
-
-        await setupAiAgentsGenerator(tree, options);
-
-        // Should be preserved since there's no .agents/skills to compare against
-        expect(tree.exists('.gemini/skills/nx-workspace/skill.md')).toBe(true);
-
-        spy.mockRestore();
+        warn.mockRestore();
       });
 
-      it('should not error when .gemini/skills does not exist', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
+      it('should not copy skills or need the ai-config repo', async () => {
+        const repoSpy = vi.spyOn(cloneModule, 'getAiConfigRepoPath');
+
+        await setupAiAgentsGenerator(tree, {
           directory: '.',
-          agents: ['gemini'],
-        };
+          agents: ['codex'],
+        });
 
-        await setupAiAgentsGenerator(tree, options);
-
-        expect(tree.exists('.gemini/skills')).toBe(false);
-        expect(tree.exists('.gemini/settings.json')).toBe(true);
+        expect(repoSpy).not.toHaveBeenCalled();
+        expect(tree.exists('.agents')).toBe(false);
+        expect(tree.exists('.codex/agents')).toBe(false);
+        repoSpy.mockRestore();
       });
     });
 
-    describe('multiple agents', () => {
-      it('should generate files for both claude and gemini when both are specified', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
+    describe('skills for agents without a plugin', () => {
+      let repoDir: string;
+      let getAiConfigRepoPathSpy: MockInstance;
+
+      function writeSkill(plugin: string, skill: string, content: string) {
+        const dir = join(repoDir, 'plugins', plugin, 'skills', skill);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(join(dir, 'SKILL.md'), content);
+      }
+
+      beforeEach(() => {
+        repoDir = fs.mkdtempSync(join(tmpdir(), 'nx-ai-config-spec-'));
+        writeSkill('nx', 'nx-workspace', '# Workspace\n<%= 1 + 1 %>\n');
+        writeSkill('nx-cloud', 'monitor-ci', '# Monitor CI\n');
+        fs.mkdirSync(join(repoDir, 'generated/.opencode/commands'), {
+          recursive: true,
+        });
+        fs.writeFileSync(
+          join(repoDir, 'generated/.opencode/commands/old.md'),
+          'old'
+        );
+        getAiConfigRepoPathSpy = vi
+          .spyOn(cloneModule, 'getAiConfigRepoPath')
+          .mockReturnValue(repoDir);
+      });
+
+      afterEach(() => {
+        getAiConfigRepoPathSpy.mockRestore();
+        fs.rmSync(repoDir, { recursive: true, force: true });
+      });
+
+      it('should copy the nx plugin skills verbatim for cursor and opencode', async () => {
+        await setupAiAgentsGenerator(tree, {
           directory: '.',
-          agents: ['claude', 'gemini'],
-        };
+          agents: ['cursor', 'opencode'],
+        });
 
-        await setupAiAgentsGenerator(tree, options);
+        for (const dir of ['.agents/skills', '.opencode/skills']) {
+          expect(tree.read(`${dir}/nx-workspace/SKILL.md`, 'utf-8')).toEqual(
+            '# Workspace\n<%= 1 + 1 %>\n'
+          );
+          expect(tree.exists(`${dir}/monitor-ci`)).toBe(false);
+        }
+        expect(tree.exists('.opencode/commands')).toBe(false);
+      });
 
-        expect(tree.exists('.claude/settings.json')).toBe(true);
-        expect(tree.exists('.gemini/settings.json')).toBe(true);
-        // .mcp.json should NOT be created - Claude uses plugin, Gemini uses .gemini/settings.json
-        expect(tree.exists('.mcp.json')).toBe(false);
+      it('should also copy the nx-cloud plugin skills when connected to Nx Cloud', async () => {
+        connectToNxCloud(tree);
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['cursor'],
+        });
+
+        expect(tree.exists('.agents/skills/nx-workspace/SKILL.md')).toBe(true);
+        expect(tree.exists('.agents/skills/monitor-ci/SKILL.md')).toBe(true);
+      });
+
+      it('should keep skills copied earlier', async () => {
+        tree.write('.agents/skills/old-skill/SKILL.md', 'old');
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['cursor'],
+        });
+
+        expect(tree.read('.agents/skills/old-skill/SKILL.md', 'utf-8')).toBe(
+          'old'
+        );
+      });
+
+      it('warns when the repo cache directory is refused', async () => {
+        getAiConfigRepoPathSpy.mockImplementation(() => {
+          throw new DirectoryRefusedError({
+            kind: 'foreign-owner',
+            dir: '/tmp/.nx',
+            uid: 1234,
+          });
+        });
+        const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['cursor'],
+        });
+
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('/tmp/.nx'));
+        warn.mockRestore();
+      });
+
+      it('does not warn when the repo is unreachable', async () => {
+        getAiConfigRepoPathSpy.mockImplementation(() => {
+          throw new Error('Network error');
+        });
+        const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['opencode'],
+        });
+
+        expect(warn).not.toHaveBeenCalled();
+        warn.mockRestore();
+      });
+    });
+
+    describe('user-level plugin installs', () => {
+      const installMock = vi.mocked(installAgentPluginsForUser);
+
+      beforeEach(() => {
+        installMock.mockClear();
+      });
+
+      it('should not install anything while generating', async () => {
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['claude', 'codex'],
+        });
+
+        expect(installMock).not.toHaveBeenCalled();
+      });
+
+      it('should install the plugins for claude and codex from the callback', async () => {
+        connectToNxCloud(tree);
+        const callback = await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['claude', 'codex', 'opencode'],
+        });
+
+        await callback(true);
+
+        expect(installMock.mock.calls).toEqual([
+          ['claude', ['nx@nx-plugins', 'nx-cloud@nx-plugins'], { check: true }],
+          ['codex', ['nx@nx-plugins', 'nx-cloud@nx-plugins'], { check: true }],
+        ]);
+      });
+
+      it('should report what the installs report', async () => {
+        installMock.mockResolvedValueOnce({
+          messages: [{ title: 'installed' }],
+          errors: [{ title: 'failed' }],
+        });
+        const callback = await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['claude'],
+        });
+
+        const results = await callback();
+
+        expect(results.messages).toContainEqual({ title: 'installed' });
+        expect(results.errors).toContainEqual({ title: 'failed' });
+      });
+    });
+
+    describe('agents nx no longer configures', () => {
+      it('should ignore copilot and gemini', async () => {
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['copilot', 'gemini'] as any,
+        });
+
+        expect(tree.exists('.github')).toBe(false);
+        expect(tree.exists('.gemini')).toBe(false);
+      });
+
+      it('should leave their existing files alone', async () => {
+        tree.write('.gemini/settings.json', '{"mcpServers":{}}');
+        tree.write('.github/skills/nx-workspace/SKILL.md', 'skill');
+
+        await setupAiAgentsGenerator(tree, { directory: '.' });
+
+        expect(tree.read('.gemini/settings.json', 'utf-8')).toBe(
+          '{"mcpServers":{}}'
+        );
+        expect(tree.read('.github/skills/nx-workspace/SKILL.md', 'utf-8')).toBe(
+          'skill'
+        );
       });
     });
 
@@ -932,150 +1111,12 @@ describe('setup-ai-agents generator', () => {
         expect(tree.exists('AGENTS.md')).toBe(false);
         expect(tree.exists('CLAUDE.md')).toBe(false);
         expect(tree.exists('.mcp.json')).toBe(false);
-        expect(tree.exists('.gemini/settings.json')).toBe(false);
+        expect(tree.exists('.claude/settings.json')).toBe(false);
+        expect(tree.exists('.codex/config.toml')).toBe(false);
       });
     });
 
     describe('MCP config extra args preservation', () => {
-      it('should preserve extra args in gemini MCP config', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-          agents: ['gemini'],
-        };
-
-        tree.write(
-          '.gemini/settings.json',
-          JSON.stringify({
-            mcpServers: {
-              'nx-mcp': {
-                type: 'stdio',
-                command: 'npx',
-                args: ['nx', 'mcp', '--transport', 'http'],
-              },
-            },
-          })
-        );
-
-        await setupAiAgentsGenerator(tree, options);
-
-        const config = JSON.parse(
-          tree.read('.gemini/settings.json')?.toString() ?? '{}'
-        );
-        expect(config.mcpServers['nx-mcp'].args).toEqual([
-          'nx',
-          'mcp',
-          '--transport',
-          'http',
-        ]);
-      });
-
-      it('should preserve multiple extra args in gemini MCP config', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-          agents: ['gemini'],
-        };
-
-        tree.write(
-          '.gemini/settings.json',
-          JSON.stringify({
-            mcpServers: {
-              'nx-mcp': {
-                type: 'stdio',
-                command: 'npx',
-                args: [
-                  'nx',
-                  'mcp',
-                  '--experimental-polygraph',
-                  '--transport',
-                  'http',
-                ],
-              },
-            },
-          })
-        );
-
-        await setupAiAgentsGenerator(tree, options);
-
-        const config = JSON.parse(
-          tree.read('.gemini/settings.json')?.toString() ?? '{}'
-        );
-        expect(config.mcpServers['nx-mcp'].args).toEqual([
-          'nx',
-          'mcp',
-          '--experimental-polygraph',
-          '--transport',
-          'http',
-        ]);
-      });
-
-      it('should preserve extra args when upgrading from Nx 21 to 22 (gemini)', async () => {
-        getInstalledNxVersionSpy.mockReturnValue('22.0.0');
-
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-          agents: ['gemini'],
-        };
-
-        // Simulate old Nx 21 config with extra args
-        tree.write(
-          '.gemini/settings.json',
-          JSON.stringify({
-            mcpServers: {
-              'nx-mcp': {
-                type: 'stdio',
-                command: 'npx',
-                args: ['nx-mcp', '--minimal', '--transport', 'http'],
-              },
-            },
-          })
-        );
-
-        await setupAiAgentsGenerator(tree, options);
-
-        const config = JSON.parse(
-          tree.read('.gemini/settings.json')?.toString() ?? '{}'
-        );
-        // Should update base args to v22 format but preserve extras
-        expect(config.mcpServers['nx-mcp'].args).toEqual([
-          'nx',
-          'mcp',
-          '--minimal',
-          '--transport',
-          'http',
-        ]);
-      });
-
-      it('should preserve extra args from versioned nx-mcp base command (gemini)', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-          agents: ['gemini'],
-        };
-
-        tree.write(
-          '.gemini/settings.json',
-          JSON.stringify({
-            mcpServers: {
-              'nx-mcp': {
-                type: 'stdio',
-                command: 'npx',
-                args: ['nx-mcp@latest', '--experimental-polygraph'],
-              },
-            },
-          })
-        );
-
-        await setupAiAgentsGenerator(tree, options);
-
-        const config = JSON.parse(
-          tree.read('.gemini/settings.json')?.toString() ?? '{}'
-        );
-        expect(config.mcpServers['nx-mcp'].args).toEqual([
-          'nx',
-          'mcp',
-          '--experimental-polygraph',
-        ]);
-      });
-
       it('should preserve extra args in opencode MCP command', async () => {
         const options: SetupAiAgentsGeneratorSchema = {
           directory: '.',
@@ -1115,464 +1156,6 @@ describe('setup-ai-agents generator', () => {
           '--transport',
           'http',
         ]);
-      });
-
-      it('should not add extra args when none exist in existing config', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-          agents: ['gemini'],
-        };
-
-        tree.write(
-          '.gemini/settings.json',
-          JSON.stringify({
-            mcpServers: {
-              'nx-mcp': {
-                type: 'stdio',
-                command: 'npx',
-                args: ['nx', 'mcp'],
-              },
-            },
-          })
-        );
-
-        await setupAiAgentsGenerator(tree, options);
-
-        const config = JSON.parse(
-          tree.read('.gemini/settings.json')?.toString() ?? '{}'
-        );
-        expect(config.mcpServers['nx-mcp'].args).toEqual(['nx', 'mcp']);
-      });
-    });
-
-    describe('codex config from generated template', () => {
-      let getAiConfigRepoPathSpy: MockInstance;
-      let existsSyncSpy: MockInstance;
-      let readFileSyncSpy: MockInstance;
-
-      const generatedConfig = `[mcp_servers."nx-mcp"]
-command = "npx"
-args = ["nx-mcp@latest", "--minimal"]
-
-[features]
-multi_agent = true
-
-[agents.ci-monitor-subagent]
-description = "Polls Nx Cloud CI pipeline."
-config_file = ".codex/agents/ci-monitor-subagent.toml"
-`;
-
-      beforeEach(() => {
-        getAiConfigRepoPathSpy = vi
-          .spyOn(cloneModule, 'getAiConfigRepoPath')
-          .mockReturnValue('/fake/repo');
-
-        const originalExistsSync = fs.existsSync;
-        existsSyncSpy = vi
-          .spyOn(fs, 'existsSync')
-          .mockImplementation((path: any) => {
-            if (
-              typeof path === 'string' &&
-              path.includes('/fake/repo/generated/.codex/config.toml')
-            ) {
-              return true;
-            }
-            if (
-              typeof path === 'string' &&
-              path.includes('/fake/repo/generated/.codex/agents')
-            ) {
-              return false; // No agent files to copy for simplicity
-            }
-            if (
-              typeof path === 'string' &&
-              path.includes('/fake/repo/generated/')
-            ) {
-              return false; // No other generated dirs
-            }
-            return originalExistsSync(path);
-          });
-
-        const originalReadFileSync = fs.readFileSync;
-        readFileSyncSpy = vi
-          .spyOn(fs, 'readFileSync')
-          .mockImplementation((path: any, ...args: any[]) => {
-            if (
-              typeof path === 'string' &&
-              path.includes('/fake/repo/generated/.codex/config.toml')
-            ) {
-              return generatedConfig;
-            }
-            return originalReadFileSync(path, ...args);
-          });
-      });
-
-      afterEach(() => {
-        getAiConfigRepoPathSpy.mockRestore();
-        existsSyncSpy.mockRestore();
-        readFileSyncSpy.mockRestore();
-      });
-
-      it('should write generated config.toml with adjusted MCP args for Nx 22+', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-          agents: ['codex'],
-        };
-
-        await setupAiAgentsGenerator(tree, options);
-
-        const content = tree.read('.codex/config.toml')?.toString();
-        expect(content).toContain('[agents.ci-monitor-subagent]');
-        expect(content).toContain('multi_agent = true');
-        // MCP args should be adjusted to Nx 22+ format
-        expect(content).toMatch(/"nx"/);
-        expect(content).toMatch(/"mcp"/);
-        // Should NOT contain the original nx-mcp@latest args
-        expect(content).not.toContain('nx-mcp@latest');
-      });
-
-      it('should write generated config.toml with adjusted MCP args for Nx < 22', async () => {
-        getInstalledNxVersionSpy.mockReturnValue('21.0.0');
-
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-          agents: ['codex'],
-        };
-
-        await setupAiAgentsGenerator(tree, options);
-
-        const content = tree.read('.codex/config.toml')?.toString();
-        expect(content).toMatch(/"nx-mcp"/);
-        expect(content).toContain('[agents.ci-monitor-subagent]');
-      });
-
-      it('should update existing sections and preserve user content', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-          agents: ['codex'],
-        };
-
-        // Pre-existing config with user content and old MCP config
-        tree.write(
-          '.codex/config.toml',
-          `sandbox_mode = "read-only"
-
-[mcp_servers."nx-mcp"]
-command = "npx"
-args = ["nx-mcp"]
-`
-        );
-
-        await setupAiAgentsGenerator(tree, options);
-
-        const content = tree.read('.codex/config.toml')?.toString();
-        // User content preserved
-        expect(content).toContain('sandbox_mode');
-        expect(content).toContain('read-only');
-        // MCP args updated to Nx 22+ format
-        expect(content).toMatch(/"nx"/);
-        expect(content).toMatch(/"mcp"/);
-        // New sections added
-        expect(content).toContain('[agents.ci-monitor-subagent]');
-        expect(content).toContain('multi_agent = true');
-      });
-
-      it('should preserve extra MCP args from existing config', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-          agents: ['codex'],
-        };
-
-        tree.write(
-          '.codex/config.toml',
-          `[mcp_servers."nx-mcp"]
-command = "npx"
-args = ["nx", "mcp", "--experimental-polygraph", "--transport", "http"]
-`
-        );
-
-        await setupAiAgentsGenerator(tree, options);
-
-        const content = tree.read('.codex/config.toml')?.toString();
-        expect(content).toContain('--experimental-polygraph');
-        expect(content).toContain('--transport');
-        expect(content).toContain('http');
-      });
-
-      it('should not set multi_agent when user explicitly set it to false', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-          agents: ['codex'],
-        };
-
-        tree.write(
-          '.codex/config.toml',
-          `[features]
-multi_agent = false
-`
-        );
-
-        await setupAiAgentsGenerator(tree, options);
-
-        const content = tree.read('.codex/config.toml')?.toString();
-        // User's explicit false should be preserved
-        expect(content).toContain('multi_agent = false');
-        expect(content).not.toContain('multi_agent = true');
-        // Agent definitions should still be added
-        expect(content).toContain('[agents.ci-monitor-subagent]');
-      });
-
-      it('should append config to file with unrelated user content', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-          agents: ['codex'],
-        };
-
-        // User config with no nx content
-        tree.write(
-          '.codex/config.toml',
-          `model = "gpt-5-codex"
-sandbox_mode = "read-only"
-`
-        );
-
-        await setupAiAgentsGenerator(tree, options);
-
-        const content = tree.read('.codex/config.toml')?.toString();
-        // User content preserved
-        expect(content).toContain('gpt-5-codex');
-        expect(content).toContain('read-only');
-        // Nx config added
-        expect(content).toContain('[agents.ci-monitor-subagent]');
-        expect(content).toContain('nx-mcp');
-      });
-
-      it('should fall back to hardcoded config when repo is unavailable', async () => {
-        getAiConfigRepoPathSpy.mockImplementation(() => {
-          throw new Error('Network error');
-        });
-
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-          agents: ['codex'],
-        };
-
-        await setupAiAgentsGenerator(tree, options);
-
-        const content = tree.read('.codex/config.toml')?.toString();
-        // Should have basic MCP config (hardcoded fallback uses double quotes)
-        expect(content).toContain('[mcp_servers."nx-mcp"]');
-        expect(content).toContain('args = ["nx", "mcp"]');
-        // Should NOT have agents (fallback doesn't include them)
-        expect(content).not.toContain('[agents');
-      });
-
-      it('should not duplicate an unquoted nx-mcp table when repo is unavailable', async () => {
-        getAiConfigRepoPathSpy.mockImplementation(() => {
-          throw new Error('Network error');
-        });
-
-        const existingConfig = `[mcp_servers.nx-mcp]
-command = "npx"
-args = ["nx", "mcp"]
-`;
-        tree.write('.codex/config.toml', existingConfig);
-
-        await setupAiAgentsGenerator(tree, {
-          directory: '.',
-          agents: ['codex'],
-        });
-
-        expect(tree.read('.codex/config.toml')?.toString()).toEqual(
-          existingConfig
-        );
-      });
-
-      it('warns when the repo cache directory is refused', async () => {
-        getAiConfigRepoPathSpy.mockImplementation(() => {
-          throw new DirectoryRefusedError({
-            kind: 'foreign-owner',
-            dir: '/tmp/.nx',
-            uid: 1234,
-          });
-        });
-        const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
-
-        await setupAiAgentsGenerator(tree, {
-          directory: '.',
-          agents: ['codex'],
-        });
-
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining('/tmp/.nx'));
-        warn.mockRestore();
-      });
-
-      it('does not warn when the repo is unreachable', async () => {
-        getAiConfigRepoPathSpy.mockImplementation(() => {
-          throw new Error('Network error');
-        });
-        const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
-
-        await setupAiAgentsGenerator(tree, {
-          directory: '.',
-          agents: ['codex'],
-        });
-
-        expect(warn).not.toHaveBeenCalled();
-        warn.mockRestore();
-      });
-    });
-
-    describe('ai-config repo artifacts', () => {
-      let repoDir: string;
-      let getAiConfigRepoPathSpy: MockInstance;
-      let previousExistsSync: typeof fs.existsSync | undefined;
-      let previousReadFileSync: typeof fs.readFileSync | undefined;
-
-      beforeEach(async () => {
-        const actualFs = await vi.importActual<typeof fs>('fs');
-        previousExistsSync = vi.mocked(fs.existsSync).getMockImplementation();
-        previousReadFileSync = vi
-          .mocked(fs.readFileSync)
-          .getMockImplementation() as typeof fs.readFileSync | undefined;
-        vi.mocked(fs.existsSync).mockImplementation(actualFs.existsSync);
-        vi.mocked(fs.readFileSync).mockImplementation(actualFs.readFileSync);
-        repoDir = fs.mkdtempSync(join(tmpdir(), 'nx-ai-config-spec-'));
-        const skillDir = join(repoDir, 'generated/.agents/skills/demo');
-        fs.mkdirSync(skillDir, { recursive: true });
-        fs.writeFileSync(
-          join(skillDir, 'SKILL.md'),
-          '# Demo\n<% globalThis.__nxAiConfigRendered = true %>\n<%= 1 + 1 %>\n'
-        );
-        const opencodeDir = join(repoDir, 'generated/.opencode/commands');
-        fs.mkdirSync(opencodeDir, { recursive: true });
-        fs.writeFileSync(join(opencodeDir, 'demo.md'), 'Run <%= name %>\n');
-
-        getAiConfigRepoPathSpy = vi
-          .spyOn(cloneModule, 'getAiConfigRepoPath')
-          .mockReturnValue(repoDir);
-      });
-
-      afterEach(() => {
-        getAiConfigRepoPathSpy.mockRestore();
-        vi.mocked(fs.existsSync).mockImplementation(previousExistsSync);
-        vi.mocked(fs.readFileSync).mockImplementation(previousReadFileSync);
-        fs.rmSync(repoDir, { recursive: true, force: true });
-        delete (globalThis as any).__nxAiConfigRendered;
-      });
-
-      it('should copy files verbatim without evaluating template tags', async () => {
-        await setupAiAgentsGenerator(tree, {
-          directory: '.',
-          agents: ['cursor', 'opencode'],
-        });
-
-        expect((globalThis as any).__nxAiConfigRendered).toBeUndefined();
-        expect(tree.read('.agents/skills/demo/SKILL.md', 'utf-8')).toEqual(
-          '# Demo\n<% globalThis.__nxAiConfigRendered = true %>\n<%= 1 + 1 %>\n'
-        );
-        expect(tree.read('.opencode/commands/demo.md', 'utf-8')).toEqual(
-          'Run <%= name %>\n'
-        );
-      });
-    });
-
-    describe('Nx version-specific MCP configuration', () => {
-      it('should use "nx mcp" for Nx 22+ (gemini)', async () => {
-        getInstalledNxVersionSpy.mockReturnValue('22.0.0');
-
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-          agents: ['gemini'],
-        };
-
-        await setupAiAgentsGenerator(tree, options);
-
-        const config = JSON.parse(
-          tree.read('.gemini/settings.json')?.toString() ?? '{}'
-        );
-        expect(config.mcpServers['nx-mcp']).toEqual({
-          type: 'stdio',
-          command: 'npx',
-          args: ['nx', 'mcp'],
-        });
-      });
-
-      it('should use "nx-mcp" for Nx < 22 (gemini)', async () => {
-        getInstalledNxVersionSpy.mockReturnValue('21.0.0');
-
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-          agents: ['gemini'],
-        };
-
-        await setupAiAgentsGenerator(tree, options);
-
-        const config = JSON.parse(
-          tree.read('.gemini/settings.json')?.toString() ?? '{}'
-        );
-        expect(config.mcpServers['nx-mcp']).toEqual({
-          type: 'stdio',
-          command: 'npx',
-          args: ['nx-mcp'],
-        });
-      });
-
-      it('should use "nx mcp" as fallback when version cannot be determined (gemini)', async () => {
-        getInstalledNxVersionSpy.mockReturnValue(null);
-
-        // Mock readFileSync to fail only for package.json so it falls back to default version
-        // but allow other file reads (needed for generateFiles)
-        const originalReadFileSync = fs.readFileSync;
-        const readFileSyncSpy = vi
-          .spyOn(fs, 'readFileSync')
-          .mockImplementation((path: any, ...args: any[]) => {
-            if (
-              typeof path === 'string' &&
-              path.endsWith('package.json') &&
-              !path.includes('node_modules')
-            ) {
-              throw new Error('File not found');
-            }
-            return originalReadFileSync(path, ...args);
-          });
-
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-          agents: ['gemini'],
-        };
-
-        await setupAiAgentsGenerator(tree, options);
-
-        const config = JSON.parse(
-          tree.read('.gemini/settings.json')?.toString() ?? '{}'
-        );
-        expect(config.mcpServers['nx-mcp']).toEqual({
-          type: 'stdio',
-          command: 'npx',
-          args: ['nx', 'mcp'],
-        });
-
-        readFileSyncSpy.mockRestore();
-      });
-
-      it('should use "nx mcp" for Nx 23+ (gemini)', async () => {
-        getInstalledNxVersionSpy.mockReturnValue('23.1.0');
-
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-          agents: ['gemini'],
-        };
-
-        await setupAiAgentsGenerator(tree, options);
-
-        const config = JSON.parse(
-          tree.read('.gemini/settings.json')?.toString() ?? '{}'
-        );
-        expect(config.mcpServers['nx-mcp']).toEqual({
-          type: 'stdio',
-          command: 'npx',
-          args: ['nx', 'mcp'],
-        });
       });
     });
   });

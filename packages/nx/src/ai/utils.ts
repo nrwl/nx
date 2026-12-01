@@ -12,10 +12,11 @@ import { isSandbox } from '../utils/is-sandbox';
 import { output } from '../utils/output';
 import {
   codexConfigTomlPath,
-  geminiSettingsPath,
   hasNxMcpTomlServer,
+  isCodexPluginEnabled,
+  LEGACY_CLAUDE_NX_PLUGIN,
+  NX_PLUGIN,
   opencodeMcpPath,
-  parseGeminiSettings,
 } from './constants';
 import setupAiAgentsGenerator from './set-up-ai-agents/set-up-ai-agents';
 
@@ -24,20 +25,47 @@ import setupAiAgentsGenerator from './set-up-ai-agents/set-up-ai-agents';
 export const supportedAgents = [
   'claude',
   'codex',
-  'copilot',
   'cursor',
-  'gemini',
   'opencode',
 ] as const;
 export type Agent = (typeof supportedAgents)[number];
 export const agentDisplayMap: Record<Agent, string> = {
   claude: 'Claude Code',
-  gemini: 'Gemini',
   codex: 'OpenAI Codex',
-  copilot: 'GitHub Copilot for VSCode',
   cursor: 'Cursor',
   opencode: 'OpenCode',
 };
+
+/**
+ * Agents earlier versions configured, which have no Nx plugin. They are still
+ * accepted on the command line, but only produce a warning.
+ */
+export const removedAgents = ['copilot', 'gemini'] as const;
+const removedAgentDisplayMap: Record<(typeof removedAgents)[number], string> = {
+  copilot: 'GitHub Copilot',
+  gemini: 'Gemini',
+};
+
+/**
+ * Keeps the supported agents from a requested list, warning about agents Nx
+ * no longer configures.
+ */
+export function filterSupportedAgents(agents: readonly string[]): Agent[] {
+  const removed = removedAgents.filter((agent) => agents.includes(agent));
+  if (removed.length > 0) {
+    output.warn({
+      title: `Nx no longer configures ${removed
+        .map((agent) => removedAgentDisplayMap[agent])
+        .join(' and ')}`,
+      bodyLines: [
+        'Nx configures agents through its agent plugins, which these agents do not support. Continuing with the other agents.',
+      ],
+    });
+  }
+  return agents.filter((agent): agent is Agent =>
+    supportedAgents.includes(agent as Agent)
+  );
+}
 
 export type AgentConfiguration = {
   name: Agent;
@@ -93,7 +121,8 @@ async function getAgentConfiguration(
   >;
   switch (agent) {
     case 'claude': {
-      // Claude uses a plugin from marketplace which includes the MCP server
+      // The Nx plugin includes the MCP server. A workspace that only enables
+      // the legacy plugin counts as configured; the generator then updates it.
       const claudeSettingsPath = resolve(
         workspaceRoot,
         '.claude',
@@ -101,47 +130,17 @@ async function getAgentConfiguration(
       );
       let pluginConfigured: boolean;
       try {
-        const settingsContents = readJsonFile(claudeSettingsPath);
+        const enabledPlugins =
+          readJsonFile(claudeSettingsPath)?.['enabledPlugins'];
         pluginConfigured =
-          !!settingsContents?.['enabledPlugins']?.['nx@nx-claude-plugins'];
+          !!enabledPlugins?.[NX_PLUGIN] ||
+          !!enabledPlugins?.[LEGACY_CLAUDE_NX_PLUGIN];
       } catch {
         pluginConfigured = false;
       }
       agentConfiguration = {
         configured: pluginConfigured,
         configPath: claudeSettingsPath,
-      };
-      break;
-    }
-    case 'gemini': {
-      const geminiSettings = parseGeminiSettings(workspaceRoot);
-
-      agentConfiguration = {
-        configured: !!geminiSettings?.['mcpServers']?.['nx-mcp'],
-        configPath: geminiSettingsPath(workspaceRoot),
-      };
-      break;
-    }
-    case 'copilot': {
-      const hasInstalledVSCode = await isEditorInstalled(
-        SupportedEditor.VSCode
-      );
-      const hasInstalledVSCodeInsiders = await isEditorInstalled(
-        SupportedEditor.VSCodeInsiders
-      );
-      const hasInstalledNxConsoleForVSCode =
-        hasInstalledVSCode &&
-        !(await canInstallNxConsoleForEditor(SupportedEditor.VSCode));
-      const hasInstalledNxConsoleForVSCodeInsiders =
-        hasInstalledVSCodeInsiders &&
-        !(await canInstallNxConsoleForEditor(SupportedEditor.VSCodeInsiders));
-
-      agentConfiguration = {
-        configured:
-          hasInstalledNxConsoleForVSCode ||
-          hasInstalledNxConsoleForVSCodeInsiders,
-        configPath: null,
-        disabled: !hasInstalledVSCode && !hasInstalledVSCodeInsiders,
       };
       break;
     }
@@ -161,18 +160,20 @@ async function getAgentConfiguration(
       break;
     }
     case 'codex': {
-      const mcpPath = codexConfigTomlPath(workspaceRoot);
-      let mcpConfigured: boolean;
-      if (existsSync(mcpPath)) {
-        const tomlContents = readFileSync(mcpPath, 'utf-8');
-        mcpConfigured = hasNxMcpTomlServer(tomlContents);
-      } else {
-        mcpConfigured = false;
+      // A workspace with only the nx-mcp server that earlier versions wrote
+      // counts as configured; the generator then enables the plugin.
+      const configPath = codexConfigTomlPath(workspaceRoot);
+      let configured = false;
+      if (existsSync(configPath)) {
+        const tomlContents = readFileSync(configPath, 'utf-8');
+        configured =
+          isCodexPluginEnabled(tomlContents, NX_PLUGIN) ||
+          hasNxMcpTomlServer(tomlContents);
       }
 
       agentConfiguration = {
-        configured: mcpConfigured,
-        configPath: mcpPath,
+        configured,
+        configPath,
       };
       break;
     }

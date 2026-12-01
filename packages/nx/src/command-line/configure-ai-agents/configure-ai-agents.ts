@@ -10,6 +10,7 @@ import {
   agentDisplayMap,
   AgentConfiguration,
   configureAgents,
+  filterSupportedAgents,
   getAgentConfigurations,
   supportedAgents,
 } from '../../ai/utils';
@@ -100,11 +101,9 @@ export async function configureAiAgentsHandlerImpl(
     await getAgentConfigurations(normalizedOptions.agents, workspaceRoot);
 
   if (disabledAgents.length > 0) {
-    const commandNames = disabledAgents.map((a) => {
-      if (a.name === 'cursor') return '"cursor"';
-      if (a.name === 'copilot') return '"code"/"code-insiders"';
-      return a;
-    });
+    const commandNames = disabledAgents.map((a) =>
+      a.name === 'cursor' ? '"cursor"' : a.name
+    );
 
     const title =
       commandNames.length === 1
@@ -399,7 +398,7 @@ type AgentPromptChoice = {
 function getAgentFooterDescription(agent: AgentConfiguration): string {
   switch (agent.name) {
     case 'claude': {
-      let description = `Installs Nx plugin (MCP + skills + agents).`;
+      let description = `Enables the Nx plugin (MCP + skills) for this workspace and installs it for your user.`;
       // Check if .mcp.json exists with nx-mcp - if so, mention cleanup
       const mcpJsonPath = claudeMcpJsonPath(workspaceRoot);
       if (existsSync(mcpJsonPath)) {
@@ -418,13 +417,11 @@ function getAgentFooterDescription(agent: AgentConfiguration): string {
       return description;
     }
     case 'cursor':
-    case 'copilot':
-      return `Installs Nx Console (MCP). Adds skills and agents.`;
-    case 'gemini':
+      return `Installs Nx Console (MCP). Adds skills.`;
     case 'opencode':
-      return `Configures MCP server. Adds skills and agents.`;
-    case 'codex':
       return `Configures MCP server. Adds skills.`;
+    case 'codex':
+      return `Enables the Nx plugin (MCP + skills) for this workspace and installs it for your user.`;
     default:
       return '';
   }
@@ -437,13 +434,11 @@ function getAgentFooterDescription(agent: AgentConfiguration): string {
 function getAgentConfiguredDescription(agent: AgentConfiguration): string {
   switch (agent.name) {
     case 'claude':
-      return `Nx plugin (MCP + skills + agents)`;
-    case 'cursor':
-    case 'copilot':
-      return `Nx Console (MCP) + skills`;
-    case 'gemini':
-    case 'opencode':
     case 'codex':
+      return `Nx plugin (MCP + skills)`;
+    case 'cursor':
+      return `Nx Console (MCP) + skills`;
+    case 'opencode':
       return `MCP + skills`;
     default:
       return '';
@@ -469,9 +464,9 @@ type NormalizedAiAgentSetupOptions = Omit<
 function normalizeOptions(
   options: ConfigureAiAgentsOptions
 ): NormalizedAiAgentSetupOptions {
-  const agents = (options.agents ?? supportedAgents).filter((a) =>
-    supportedAgents.includes(a as Agent)
-  ) as Agent[];
+  const agents = options.agents
+    ? filterSupportedAgents(options.agents)
+    : [...supportedAgents];
   // it used to be just --check which was implicitly 'outdated'
   const check = (options.check === true ? 'outdated' : options.check) ?? false;
   return {
