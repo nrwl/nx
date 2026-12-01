@@ -63,6 +63,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'fs';
 import { join, resolve } from 'path';
@@ -389,6 +390,19 @@ async function runNxWithProfiling(
     if (mayDie) sArgs.push('-mayDie');
     const proc = spawn('sample', sArgs, { stdio: 'ignore' });
     samplerRegistry.push({ proc, path, pid, knownRole, mayDie });
+  }
+
+  // NODE_OPTIONS names this scenario's cpu-prof dir, and the daemon recomputes
+  // the graph when a client's env changes. Prime with this scenario's env so the
+  // measured run sees a daemon that is warm for it.
+  if (def.warm) {
+    spawnSync(process.execPath, [nxBin, ...nxArgs], {
+      env: scenarioEnv,
+      stdio: 'ignore',
+      cwd: benchmarksDir,
+    });
+    rmSync(scenarioRunDir, { recursive: true, force: true });
+    mkdirSync(detailDir, { recursive: true });
   }
 
   // ── Spawn nx ─────────────────────────────────────────────────────────────────
