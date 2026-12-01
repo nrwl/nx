@@ -230,7 +230,7 @@ export class ForkedProcessTaskRunner {
         NX_FORKED_TASK_EXECUTOR: 'true',
       },
       quiet: !streamOutput,
-      commandLabel: `nx run ${task.id}`,
+      commandLabel: `nx ${getPrintableCommandArgsForTask(task).join(' ')}`,
     });
 
     // Register forked process for metrics collection
