@@ -24,6 +24,24 @@ export function getE2ERecorder(): CastRecorder | undefined {
   return globalThis.__nxE2ERecorder;
 }
 
+/**
+ * Runs `fn`, shown in the running test's recording as a named step, so setup
+ * work that prints nothing (copying a workspace) doesn't play as a silent gap.
+ */
+export function recordStep<T>(label: string, fn: () => T): T {
+  const recorder = getE2ERecorder();
+  if (!recorder) return fn();
+  const entry = recorder.startCommand(label, { step: true });
+  try {
+    const result = fn();
+    recorder.endCommand(entry, 0);
+    return result;
+  } catch (e) {
+    recorder.endCommand(entry, 1);
+    throw e;
+  }
+}
+
 /** Records a piped (non-PTY) command into the running test's recording, if any. */
 export function recordCommand(command: string) {
   const recorder = getE2ERecorder();
@@ -110,6 +128,7 @@ export function execSyncRecorded(
 
 interface RecordedCommand {
   command: string;
+  step?: boolean;
   startEvent: number;
   startSeconds: number;
   exitCode?: number | string;
@@ -165,15 +184,16 @@ export class CastRecorder {
   }
 
   /** Echoes `$ command` as a prompt line, with a marker to seek to it. */
-  startCommand(command: string): RecordedCommand {
+  startCommand(command: string, { step = false } = {}): RecordedCommand {
     const entry: RecordedCommand = {
       command,
+      step,
       startEvent: this.outputs.length,
       startSeconds: this.elapsed(),
     };
     this.commands.push(entry);
     this.marker(command);
-    this.output(`\x1b[1m$ ${command}\x1b[0m\r\n`);
+    this.output(`\x1b[1m${step ? '▸' : '$'} ${command}\x1b[0m\r\n`);
     return entry;
   }
 
@@ -187,7 +207,7 @@ export class CastRecorder {
     // Kept out of `outputs`, so the failure report's last screen shows only the command.
     this.write(
       'o',
-      `${lineBreak}\x1b[2m${symbol} ${describeExit(exitCode)} after ${entry.durationSeconds.toFixed(1)}s\x1b[0m\r\n`
+      `${lineBreak}\x1b[2m${symbol} ${describeExit(exitCode, entry.step)} after ${entry.durationSeconds.toFixed(1)}s\x1b[0m\r\n`
     );
   }
 
@@ -214,8 +234,8 @@ export class CastRecorder {
       const status =
         c.exitCode === undefined
           ? 'still running'
-          : `${describeExit(c.exitCode)}, ${c.durationSeconds.toFixed(1)}s`;
-      return `  ${c.startSeconds.toFixed(1).padStart(6)}s  $ ${c.command}  (${status})`;
+          : `${describeExit(c.exitCode, c.step)}, ${c.durationSeconds.toFixed(1)}s`;
+      return `  ${c.startSeconds.toFixed(1).padStart(6)}s  ${c.step ? '▸' : '$'} ${c.command}  (${status})`;
     });
     return [
       'Commands run by this test:',
@@ -245,7 +265,8 @@ export class CastRecorder {
   }
 }
 
-function describeExit(exitCode: number | string): string {
+function describeExit(exitCode: number | string, step = false): string {
+  if (step) return exitCode === 0 ? 'done' : 'failed';
   if (typeof exitCode === 'number') return `exit ${exitCode}`;
   return exitCode === 'timeout' ? 'timed out' : exitCode;
 }

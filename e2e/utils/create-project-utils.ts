@@ -39,7 +39,7 @@ import {
   RunCmdOpts,
   runCommand,
 } from './command-utils';
-import { execSyncRecorded } from './cast-recorder';
+import { execSyncRecorded, recordStep } from './cast-recorder';
 import { logError, logInfo } from './log-utils';
 
 let projName: string;
@@ -241,21 +241,23 @@ export function newProject({
         removeSync(stagingDirectory);
         ensureDirSync(stagingDirectory);
         // Its own process because newProject() is synchronous and tar-stream is not.
-        execFileSync(
-          process.execPath,
-          [
-            join(
-              __dirname,
-              '..',
-              '..',
-              'scripts',
-              'local-registry',
-              'extract-e2e-base-workspace.mjs'
-            ),
-            sharedBase,
-            stagingDirectory,
-          ],
-          { stdio: 'pipe' }
+        recordStep('extract the shared base workspace', () =>
+          execFileSync(
+            process.execPath,
+            [
+              join(
+                __dirname,
+                '..',
+                '..',
+                'scripts',
+                'local-registry',
+                'extract-e2e-base-workspace.mjs'
+              ),
+              sharedBase,
+              stagingDirectory,
+            ],
+            { stdio: 'pipe' }
+          )
         );
         if (packageManager === 'pnpm') {
           alignPnpmStoreDir(stagingDirectory);
@@ -324,14 +326,19 @@ export function newProject({
         console.info('No packages to install');
       }
       // stop the daemon
-      execSync(`${getPackageManagerCommand({ packageManager }).runNx} reset`, {
-        cwd: stagingDirectory,
-        stdio: isVerbose() ? 'inherit' : 'pipe',
-        env: getStrippedEnvironmentVariables(stagingDirectory),
-      });
+      execSyncRecorded(
+        `${getPackageManagerCommand({ packageManager }).runNx} reset`,
+        {
+          cwd: stagingDirectory,
+          stdio: isVerbose() ? 'inherit' : 'pipe',
+          env: getStrippedEnvironmentVariables(stagingDirectory),
+        }
+      );
 
       if (keepBackup || builtOnce.has(packageManager)) {
-        copySync(stagingDirectory, backupPath);
+        recordStep('save a copy of the workspace for later tests', () =>
+          copySync(stagingDirectory, backupPath)
+        );
       } else {
         builtOnce.add(packageManager);
       }
@@ -347,7 +354,9 @@ export function newProject({
         moveSync(stagingDirectory, projectDirectory);
       }
     } else {
-      copySync(backupPath, projectDirectory);
+      recordStep('copy the saved workspace', () =>
+        copySync(backupPath, projectDirectory)
+      );
     }
 
     const dependencies = readJsonFile(
@@ -745,8 +754,10 @@ export function runNgNew(
     // The cached Angular CLI workspace includes symlinked node_modules/.bin entries.
     // If cleanup left the destination behind, fs-extra will fail while overwriting
     // those links, so always start from a clean restore target.
-    removeSync(tmpProjPath());
-    copySync(tmpBackupNgCliProjPath(), tmpProjPath());
+    recordStep('copy the saved Angular CLI workspace', () => {
+      removeSync(tmpProjPath());
+      copySync(tmpBackupNgCliProjPath(), tmpProjPath());
+    });
 
     if (isVerboseE2ERun()) {
       logInfo(
@@ -801,7 +812,9 @@ export function runNgNew(
     { tty: true }
   );
 
-  copySync(tmpProjPath(), tmpBackupNgCliProjPath());
+  recordStep('save a copy of the Angular CLI workspace for later tests', () =>
+    copySync(tmpProjPath(), tmpBackupNgCliProjPath())
+  );
 
   if (isVerboseE2ERun()) {
     logInfo(`NX`, `E2E created an Angular CLI project: ${tmpProjPath()}`);
