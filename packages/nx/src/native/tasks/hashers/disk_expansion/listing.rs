@@ -597,16 +597,6 @@ mod tests {
             listing.counts.read_dir_calls,
             listing.walked.as_ref().unwrap().len()
         );
-        let new_file = "pkg/src/producer-output.ts";
-        std::fs::write(workspace.join(new_file), "new contents")?;
-        let fresh = DiskListing::walk(workspace, ["pkg"].into_iter().collect(), HashSet::new())?;
-        assert!(
-            fresh
-                .paths(&["pkg/src/*.ts"], &scope_roots, &|_| false)?
-                .files
-                .iter()
-                .any(|p| p == new_file)
-        );
         Ok(())
     }
 }

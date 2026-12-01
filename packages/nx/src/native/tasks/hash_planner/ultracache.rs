@@ -47,7 +47,7 @@ impl AlwaysIds {
 /// instruction (conservative).
 pub(super) struct UltracacheContext<'a> {
     entry: &'a UltracacheTask,
-    /// Construct the original combined matcher only when an exact recorded path
+    /// Construct the combined matcher only when an exact recorded path
     /// cannot answer the query. Errors conservatively keep class-mapped inputs.
     observed: OnceLock<Result<Option<NxGlobSet>, ()>>,
 }
@@ -96,18 +96,13 @@ impl<'a> UltracacheContext<'a> {
 }
 
 impl HashPlanner {
-    /// Observed reads minus natively covered files, one group per owning
-    /// project and one for the reads no project owns, plus the entry digest.
-    /// A group is disk-backed, and unowned reads join the `.` project's group,
-    /// else the task's. With `includeUnstableFiles: false` it is an ordinary
-    /// fileset instead. Declared filesets, negations included, never shape
-    /// the groups.
-    /// Replaces the declared filesets in `ids` (self, deps, `{input, projects}`)
-    /// with `task`'s observed reads; TsConfiguration and JSON inputs survive
-    /// only if read. `always` is kept, and added where the configuration path never
-    /// gathered it (the task's own filesets). With `includeUnstableFiles: false`
-    /// the reads are ordinary filesets of tracked files, so declared
-    /// `includeIgnored` filesets are kept too.
+    /// Builds `plan` with its declared filesets (self, deps, `{input, projects}`)
+    /// replaced by `task`'s observed reads; TsConfiguration and JSON inputs
+    /// survive only if read. Disk-backed reads no project owns join the `.`
+    /// project's group, else the task's. `always` is kept, and added where the
+    /// configuration path never gathered it (the task's own filesets). With
+    /// `includeUnstableFiles: false` the reads are ordinary filesets of tracked
+    /// files, so declared `includeIgnored` filesets are kept too.
     pub(super) fn replace_with_configuration(
         &self,
         task: &Task,
@@ -991,6 +986,25 @@ mod always_tests {
             assert!(!plan(false).iter().any(kept));
             assert!(plan(true).iter().any(kept));
         }
+    }
+
+    #[test]
+    fn a_declared_json_input_survives_a_recording_only_where_read() {
+        let json = Either9::I(JsonInput {
+            json: "{projectRoot}/package.json".into(),
+            fields: None,
+            exclude_fields: None,
+            always: Some(false),
+        });
+        let planner = planner(vec![("e2e:e2e", vec![json])], &[]);
+        let keeps_json = |reads: &[&str]| {
+            recorded_e2e_plan_reading(&planner, reads)
+                .iter()
+                .any(|instruction| matches!(instruction, HashInstruction::JsonFileSet(_)))
+        };
+        assert!(keeps_json(&["libs/e2e/package.json"]));
+        assert!(keeps_json(&["libs/e2e/src/app.spec.ts", "libs/e2e/*.json"]));
+        assert!(!keeps_json(&["libs/e2e/src/app.spec.ts"]));
     }
 
     /// The subtree memo is shared across tasks and keyed without `always`.

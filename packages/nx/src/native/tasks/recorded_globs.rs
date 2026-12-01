@@ -297,6 +297,11 @@ impl<'a> RecordedGlobs<'a> {
         (bytes < GLOBSET_LIMIT).then_some(false)
     }
 
+    /// `task`'s observed reads minus natively covered files, one group per
+    /// owning project, plus the entry digest. With `disk` the groups are
+    /// disk-backed and reads no project owns join `unowned`'s group; without
+    /// it they are ordinary filesets and unowned reads form their own group.
+    /// Declared filesets, negations included, never shape the groups.
     pub(super) fn instructions(
         &self,
         pool: &InstructionPool,
