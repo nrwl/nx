@@ -63,8 +63,11 @@ args = ["nx", "mcp"]
 `
     );
 
+    tree.write('.agents/skills/nx-workspace/SKILL.md', '# Workspace');
+
     await update(tree);
 
+    expect(tree.exists('.agents/skills/nx-workspace')).toBe(false);
     const toml = tree.read('.codex/config.toml', 'utf-8');
     expect(toml).toContain('[plugins."nx@nx-plugins"]\nenabled = true');
     expect(toml).toContain('[plugins."nx-cloud@nx-plugins"]\nenabled = true');
@@ -129,12 +132,9 @@ args = ["nx", "mcp"]
     expect(readJson(tree, 'opencode.json')).toEqual({
       plugins: ['github:nrwl/nx-ai-agents-config#main::path:plugins/nx'],
     });
-    expect(tree.exists('.opencode/skills/nx-workspace/SKILL.md')).toBe(true);
+    expect(tree.exists('.opencode/skills/nx-workspace')).toBe(false);
     expect(result).toEqual({
-      nextSteps: [
-        expect.stringContaining('OpenCode 2'),
-        expect.stringContaining('.opencode/skills'),
-      ],
+      nextSteps: [expect.stringContaining('OpenCode 2')],
       skipAgentic: true,
     });
   });

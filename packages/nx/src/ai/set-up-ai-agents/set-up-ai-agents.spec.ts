@@ -754,6 +754,34 @@ args = ["nx", "mcp"]
         );
         warn.mockRestore();
       });
+
+      it('should remove the Nx skills copied into .agents/skills by earlier versions', async () => {
+        tree.write('.agents/skills/nx-workspace/SKILL.md', 'old');
+        tree.write('.agents/skills/my-skill/SKILL.md', 'mine');
+        tree.write('.codex/agents/ci-monitor-subagent.toml', 'agent');
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['codex'],
+        });
+
+        expect(tree.exists('.agents/skills/nx-workspace')).toBe(false);
+        expect(tree.exists('.agents/skills/my-skill/SKILL.md')).toBe(true);
+        expect(tree.exists('.codex/agents/ci-monitor-subagent.toml')).toBe(
+          true
+        );
+      });
+
+      it('should leave .agents/skills alone without Codex', async () => {
+        tree.write('.agents/skills/nx-workspace/SKILL.md', 'old');
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['claude'],
+        });
+
+        expect(tree.exists('.agents/skills/nx-workspace/SKILL.md')).toBe(true);
+      });
     });
 
     describe('opencode', () => {
@@ -929,32 +957,29 @@ args = ["nx", "mcp"]
         warn.mockRestore();
       });
 
-      it('should keep skills copied by earlier versions', async () => {
+      it('should remove the Nx skills copied by earlier versions', async () => {
         tree.write('.opencode/skills/nx-workspace/SKILL.md', 'old');
-
-        await setupAiAgentsGenerator(tree, {
-          directory: '.',
-          agents: ['opencode'],
-        });
-
-        expect(
-          tree.read('.opencode/skills/nx-workspace/SKILL.md', 'utf-8')
-        ).toBe('old');
-      });
-
-      it('should say to delete skills copied by earlier versions, outside check mode', async () => {
-        tree.write('.opencode/skills/nx-workspace/SKILL.md', 'old');
+        tree.write('.opencode/skills/ci-monitor/SKILL.md', 'old');
+        tree.write('.opencode/skills/polygraph/SKILL.md', 'other plugin');
+        tree.write('.opencode/skills/my-skill/SKILL.md', 'mine');
+        tree.write('.opencode/agents/ci-monitor-subagent.md', 'agent');
 
         const callback = await setupAiAgentsGenerator(tree, {
           directory: '.',
           agents: ['opencode'],
         });
 
-        expect((await callback()).messages).toContainEqual(
-          expect.objectContaining({
-            title: 'Delete the Nx skills copied into .opencode/skills',
-          })
+        expect(tree.exists('.opencode/skills/nx-workspace')).toBe(false);
+        expect(tree.exists('.opencode/skills/ci-monitor')).toBe(false);
+        expect(tree.exists('.opencode/skills/polygraph/SKILL.md')).toBe(true);
+        expect(tree.exists('.opencode/skills/my-skill/SKILL.md')).toBe(true);
+        expect(tree.exists('.opencode/agents/ci-monitor-subagent.md')).toBe(
+          true
         );
+        expect((await callback()).messages).toContainEqual({
+          title:
+            'Removed the Nx skills earlier versions copied into .opencode/skills. The Nx plugins provide them now.',
+        });
         expect((await callback(true)).messages).toEqual([]);
       });
     });
@@ -1023,7 +1048,6 @@ args = ["nx", "mcp"]
       it('should leave their existing files alone', async () => {
         tree.write('.gemini/settings.json', '{"mcpServers":{}}');
         tree.write('.github/skills/nx-workspace/SKILL.md', 'skill');
-        tree.write('.agents/skills/nx-workspace/SKILL.md', 'skill');
 
         await setupAiAgentsGenerator(tree, { directory: '.' });
 
@@ -1031,9 +1055,6 @@ args = ["nx", "mcp"]
           '{"mcpServers":{}}'
         );
         expect(tree.read('.github/skills/nx-workspace/SKILL.md', 'utf-8')).toBe(
-          'skill'
-        );
-        expect(tree.read('.agents/skills/nx-workspace/SKILL.md', 'utf-8')).toBe(
           'skill'
         );
       });

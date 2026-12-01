@@ -103,6 +103,26 @@ export const LEGACY_CLAUDE_MARKETPLACE = 'nx-claude-plugins';
 export const LEGACY_CLAUDE_NX_PLUGIN = `nx@${LEGACY_CLAUDE_MARKETPLACE}`;
 
 /**
+ * The skills earlier versions of `nx configure-ai-agents` copied into
+ * `.agents/skills` and `.opencode/skills`. Agents prefer those copies over the
+ * skills of the same name in the Nx plugins.
+ */
+export const COPIED_NX_SKILLS = [
+  'ci-monitor',
+  'ci-optimization',
+  'link-workspace-packages',
+  'monitor-ci',
+  'nx-cloud-api',
+  'nx-cloud-cache-investigator',
+  'nx-cloud-ci-failure-review',
+  'nx-generate',
+  'nx-import',
+  'nx-plugins',
+  'nx-run-tasks',
+  'nx-workspace',
+] as const;
+
+/**
  * The OpenCode 2 package spec of an Nx plugin: a directory of
  * {@link AI_AGENTS_CONFIG_REPO}, following its `main` branch.
  */

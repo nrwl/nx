@@ -36,11 +36,6 @@ export default async function updateAiAgentsToPlugins(tree: Tree) {
     nextSteps.push(
       'OpenCode now loads the Nx plugins from the workspace config, which needs OpenCode 2.'
     );
-    if (tree.exists('.opencode/skills')) {
-      nextSteps.push(
-        'Delete the Nx skills earlier versions copied into .opencode/skills, such as nx-workspace. OpenCode uses them in place of the up-to-date skills from the plugin.'
-      );
-    }
   }
   return { nextSteps, skipAgentic: true };
 }

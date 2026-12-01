@@ -24,6 +24,7 @@ import {
   analyticsDomain,
   CLAUDE_MARKETPLACE_PATH,
   claudeMcpJsonPath,
+  COPIED_NX_SKILLS,
   LEGACY_CLAUDE_MARKETPLACE,
   LEGACY_CLAUDE_NX_PLUGIN,
   NX_ALLOWLIST_ROOTS,
@@ -247,19 +248,19 @@ export async function setupAiAgentsGeneratorImpl(
     writeCodexConfig(tree, codexTomlPath, nxVersion, plugins);
   }
 
-  // Earlier versions copied the Nx skills here. OpenCode prefers them over
-  // the plugin's, so they would shadow its up-to-date skills.
-  const copiedOpencodeSkills = join(
-    options.directory,
-    '.opencode',
-    'skills',
-    'nx-workspace'
-  );
-  const hasCopiedOpencodeSkills =
-    hasAgent('opencode') && tree.exists(copiedOpencodeSkills);
   if (hasAgent('opencode')) {
     writeOpencodeConfig(tree, options.directory, plugins);
   }
+
+  // Codex reads `.agents/skills`, OpenCode `.opencode/skills`.
+  const skillDirsCleaned = [
+    ...(hasAgent('codex')
+      ? [join(options.directory, '.agents', 'skills')]
+      : []),
+    ...(hasAgent('opencode')
+      ? [join(options.directory, '.opencode', 'skills')]
+      : []),
+  ].filter((dir) => removeCopiedSkills(tree, dir));
 
   addEntryToGitIgnore(
     tree,
@@ -285,12 +286,9 @@ export async function setupAiAgentsGeneratorImpl(
   return async (check: boolean = false) => {
     const messages: CLINoteMessageConfig[] = [];
     const errors: CLIErrorMessageConfig[] = [];
-    if (hasCopiedOpencodeSkills && !check) {
+    if (skillDirsCleaned.length > 0 && !check) {
       messages.push({
-        title: 'Delete the Nx skills copied into .opencode/skills',
-        bodyLines: [
-          'Earlier versions of Nx copied skills such as nx-workspace there. OpenCode uses them in place of the up-to-date skills from the Nx plugin.',
-        ],
+        title: `Removed the Nx skills earlier versions copied into ${new Intl.ListFormat('en').format(skillDirsCleaned)}. The Nx plugins provide them now.`,
       });
     }
     if (addedAnalyticsDomain) {
@@ -319,6 +317,22 @@ export async function setupAiAgentsGeneratorImpl(
       errors,
     };
   };
+}
+
+/**
+ * Deletes the Nx skills earlier versions copied into `skillsDir`, and returns
+ * whether there were any.
+ */
+function removeCopiedSkills(tree: Tree, skillsDir: string): boolean {
+  let removed = false;
+  for (const skill of COPIED_NX_SKILLS) {
+    const dir = join(skillsDir, skill);
+    if (tree.exists(dir)) {
+      tree.delete(dir);
+      removed = true;
+    }
+  }
+  return removed;
 }
 
 /**

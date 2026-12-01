@@ -8,7 +8,9 @@ This migration updates the workspace files for the agents the command set up ear
 - **Codex** (`.codex/config.toml` declares the `nx-mcp` server): enables the plugins and keeps the `nx-mcp` server, which runs the plugin's MCP server in the workspace.
 - **OpenCode** (an `opencode.json`, `opencode.jsonc`, or `.opencode/opencode.json(c)` that declares the `nx-mcp` server): adds the plugins to `plugins`, which OpenCode 2 downloads itself. The plugin provides the `nx-mcp` server, so the server entry is removed when it is exactly what Nx wrote. The file is edited in place, so comments in JSONC are kept.
 
-Files that earlier versions copied, such as `.codex/agents`, `.cursor/agents`, or the skills in `.agents/skills` and `.opencode/skills`, are left in place. Delete the skills in `.opencode/skills`: OpenCode uses them in place of the up-to-date skills from the plugin. Nx no longer configures Cursor, GitHub Copilot, and Gemini, and leaves their files as they are.
+Earlier versions also copied the Nx skills into `.agents/skills` and `.opencode/skills`. Codex and OpenCode use those copies in place of the up-to-date skills from the plugins, so the migration deletes the folders named after Nx skills, such as `nx-workspace`, when the workspace uses Codex (`.agents/skills`) or OpenCode (`.opencode/skills`). Other skills in those folders stay.
+
+Other files that earlier versions copied, such as `.codex/agents` or `.cursor/agents`, are left in place. Nx no longer configures Cursor, GitHub Copilot, and Gemini, and leaves their files as they are.
 
 The workspace config only enables the plugins. Run `nx configure-ai-agents` once to install them for your user in Claude Code and Codex. OpenCode 1 can't load the plugins; update to OpenCode 2.
 

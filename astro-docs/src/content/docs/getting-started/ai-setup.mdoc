@@ -56,7 +56,9 @@ OpenCode downloads the plugins it finds in its project config. Claude Code and C
 
 The install is skipped in CI. If it fails, for example because an agent's sandbox blocks writes to its own config, the command prints the commands to run yourself from a regular terminal.
 
-OpenCode needs version 2 to load the plugins. If the workspace already has an `opencode.jsonc` or a `.opencode/opencode.json`, the command adds the plugins there instead of creating `opencode.json`. Earlier versions of Nx copied the skills into `.opencode/skills`. Delete those copies, because OpenCode uses them in place of the skills from the plugin.
+OpenCode needs version 2 to load the plugins. If the workspace already has an `opencode.jsonc` or a `.opencode/opencode.json`, the command adds the plugins there instead of creating `opencode.json`.
+
+Earlier versions of Nx copied the skills into `.agents/skills` and `.opencode/skills`. Codex and OpenCode use those copies in place of the skills from the plugins, so the command deletes the Nx skills there. Other skills in those folders stay.
 
 Nx no longer configures Cursor, GitHub Copilot, and Gemini, because it can't install its plugins for them. Files that earlier versions wrote for them stay in place, and you can remove them yourself.
 
