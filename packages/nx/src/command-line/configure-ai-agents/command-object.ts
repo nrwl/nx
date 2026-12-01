@@ -38,8 +38,8 @@ function withConfigureAiAgentsOptions(yargs: Argv) {
       type: 'array',
       string: true,
       description: 'List of AI agents to set up.',
-      // copilot and gemini are no longer configured; they are accepted so the
-      // command can warn about them instead of failing.
+      // copilot, cursor and gemini are no longer configured; they are accepted
+      // so the command can warn about them instead of failing.
       choices: ['claude', 'codex', 'cursor', 'opencode', 'copilot', 'gemini'],
     })
     .option('interactive', {

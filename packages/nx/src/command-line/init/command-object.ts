@@ -60,8 +60,8 @@ async function withInitOptions(yargs: Argv) {
         type: 'array',
         string: true,
         description: 'List of AI agents to set up. Use "none" to skip.',
-        // copilot and gemini are no longer configured; they are accepted so
-        // init can warn about them instead of failing.
+        // copilot, cursor and gemini are no longer configured; they are
+        // accepted so init can warn about them instead of failing.
         choices: [
           'claude',
           'codex',

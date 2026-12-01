@@ -74,18 +74,20 @@ export interface CreateWorkspaceOptions {
   trustThirdPartyPreset?: boolean;
 }
 
-export const supportedAgents = [
-  'claude',
-  'codex',
-  'cursor',
-  'opencode',
-] as const;
+export const supportedAgents = ['claude', 'codex', 'opencode'] as const;
 export type Agent = (typeof supportedAgents)[number];
 export const agentDisplayMap: Record<Agent, string> = {
   claude: 'Claude Code',
   codex: 'OpenAI Codex',
-  cursor: 'Cursor',
   opencode: 'OpenCode',
 };
 /** No longer configured; accepted on the command line only to warn about them. */
-export const removedAgents = ['copilot', 'gemini'] as const;
+export const removedAgents = ['copilot', 'cursor', 'gemini'] as const;
+export const removedAgentDisplayMap: Record<
+  (typeof removedAgents)[number],
+  string
+> = {
+  copilot: 'GitHub Copilot',
+  cursor: 'Cursor',
+  gemini: 'Gemini',
+};

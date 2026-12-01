@@ -2,7 +2,6 @@ import {
   cleanupProject,
   createFile,
   fileExists,
-  listFiles,
   newProject,
   readFile,
   removeFile,
@@ -20,12 +19,24 @@ function makeClaudeOutdated() {
   });
 }
 
+// The nx-mcp server earlier versions wrote, which the Nx plugin replaces.
 function makeOpencodeOutdated() {
-  updateFile('opencode.json', (content: string) => {
-    const settings = JSON.parse(content);
-    settings.mcp['nx-mcp'].command = ['outdated'];
-    return JSON.stringify(settings, null, 2);
-  });
+  updateFile(
+    'opencode.json',
+    JSON.stringify(
+      {
+        mcp: {
+          'nx-mcp': {
+            type: 'local',
+            command: ['npx', 'nx', 'mcp'],
+            enabled: true,
+          },
+        },
+      },
+      null,
+      2
+    )
+  );
 }
 
 describe('configure-ai-agents', () => {
@@ -179,15 +190,28 @@ describe('configure-ai-agents', () => {
   });
 
   describe('opencode agent', () => {
-    it('should create opencode.json and .opencode/skills directory', () => {
+    it('should enable the Nx plugin in opencode.json without copying skills', () => {
       runCLI(`configure-ai-agents --agents opencode --no-interactive`);
 
-      // Verify opencode.json exists and contains nx-mcp config
-      expect(readFile('opencode.json')).toContain('nx-mcp');
+      expect(JSON.parse(readFile('opencode.json')).plugins).toContain(
+        'github:nrwl/nx-ai-agents-config#main::path:plugins/nx'
+      );
+      expect(fileExists(tmpProjPath('.opencode/skills'))).toBeFalsy();
+    });
 
-      // Verify .opencode/skills is a directory with content
-      const skillsContents = listFiles('.opencode/skills');
-      expect(skillsContents.length).toBeGreaterThan(0);
+    it('should replace the nx-mcp server earlier versions wrote', () => {
+      makeOpencodeOutdated();
+      expect(() =>
+        runCLI('configure-ai-agents --agents opencode --check')
+      ).toThrow();
+
+      runCLI('configure-ai-agents --agents opencode --no-interactive');
+
+      const config = JSON.parse(readFile('opencode.json'));
+      expect(config.mcp).toBeUndefined();
+      expect(config.plugins).toContain(
+        'github:nrwl/nx-ai-agents-config#main::path:plugins/nx'
+      );
     });
   });
 
@@ -265,15 +289,16 @@ describe('configure-ai-agents', () => {
   });
 
   describe('agents nx no longer configures', () => {
-    it('should warn about copilot and gemini and configure the others', () => {
+    it('should warn about copilot, cursor and gemini and configure the others', () => {
       const output = runCLI(
-        'configure-ai-agents --agents claude copilot gemini --no-interactive',
+        'configure-ai-agents --agents claude copilot cursor gemini --no-interactive',
         { redirectStderr: true }
       );
 
       expect(output).toContain(
-        'Nx no longer configures GitHub Copilot and Gemini'
+        'Nx no longer configures GitHub Copilot, Cursor, and Gemini'
       );
+      expect(fileExists(tmpProjPath('.agents/skills'))).toBeFalsy();
       expect(fileExists(tmpProjPath('.gemini/settings.json'))).toBeFalsy();
     });
   });
@@ -389,7 +414,7 @@ describe('configure-ai-agents', () => {
       });
 
       // OpenCode should have been updated because it was outdated
-      expect(readFile('opencode.json')).not.toContain('outdated');
+      expect(readFile('opencode.json')).toContain('path:plugins/nx');
       expect(output).toContain('configured successfully');
     });
 
@@ -420,7 +445,7 @@ describe('configure-ai-agents', () => {
       });
 
       // OpenCode should be configured because it was explicitly requested
-      expect(readFile('opencode.json')).toContain('nx-mcp');
+      expect(readFile('opencode.json')).toContain('path:plugins/nx');
 
       // Claude should NOT be configured — --agents overrides detection
       expect(() => readFile('.claude/settings.json')).toThrow();

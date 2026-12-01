@@ -6,9 +6,16 @@ export function claudeMcpJsonPath(root: string): string {
   return join(root, '.mcp.json');
 }
 
-export function opencodeMcpPath(root: string): string {
-  return join(root, 'opencode.json');
-}
+/**
+ * The workspace files OpenCode 2 reads its project config from, in the order
+ * Nx picks the one to update. Earlier versions of Nx wrote `opencode.json`.
+ */
+export const OPENCODE_CONFIG_FILES = [
+  'opencode.jsonc',
+  'opencode.json',
+  '.opencode/opencode.jsonc',
+  '.opencode/opencode.json',
+] as const;
 
 export function codexConfigTomlPath(root: string): string {
   return join(root, '.codex', 'config.toml');
@@ -94,3 +101,39 @@ export const NX_CLOUD_PLUGIN = `nx-cloud@${NX_PLUGINS_MARKETPLACE}`;
  */
 export const LEGACY_CLAUDE_MARKETPLACE = 'nx-claude-plugins';
 export const LEGACY_CLAUDE_NX_PLUGIN = `nx@${LEGACY_CLAUDE_MARKETPLACE}`;
+
+/**
+ * The OpenCode 2 package spec of an Nx plugin: a directory of
+ * {@link AI_AGENTS_CONFIG_REPO}, following its `main` branch.
+ */
+export function opencodePluginSpec(plugin: string): string {
+  return `github:${AI_AGENTS_CONFIG_REPO}#main::path:plugins/${pluginName(
+    plugin
+  )}`;
+}
+
+/**
+ * Whether an OpenCode `plugins` entry loads the given Nx plugin, from any
+ * branch or commit of {@link AI_AGENTS_CONFIG_REPO}.
+ */
+export function isOpencodeNxPluginEntry(
+  entry: unknown,
+  plugin: string
+): boolean {
+  const spec =
+    typeof entry === 'string'
+      ? entry
+      : (entry as { package?: unknown } | null)?.package;
+  if (typeof spec !== 'string') {
+    return false;
+  }
+  const match = /^github:([^#:]+)(?:#[^:]*)?::path:(.+?)\/?$/.exec(spec);
+  return (
+    match?.[1] === AI_AGENTS_CONFIG_REPO &&
+    match[2] === `plugins/${pluginName(plugin)}`
+  );
+}
+
+function pluginName(plugin: string): string {
+  return plugin.split('@')[0];
+}

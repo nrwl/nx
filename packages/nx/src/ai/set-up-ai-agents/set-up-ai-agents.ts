@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'fs';
+import { readFileSync } from 'fs';
 import { join } from 'path';
 import { major } from 'semver';
 import { isDeepStrictEqual } from 'util';
@@ -9,12 +9,6 @@ import { readJson, updateJson, writeJson } from '../../generators/utils/json';
 import { readNxJson } from '../../generators/utils/nx-json';
 import { isAnalyticsEnabled } from '../../utils/analytics-enabled';
 import { isNxCloudConfigured } from '../../utils/nx-cloud-utils';
-import {
-  canInstallNxConsoleForEditor,
-  installNxConsoleForEditor,
-  isEditorInstalled,
-  SupportedEditor,
-} from '../../native';
 import {
   CLIErrorMessageConfig,
   CLINoteMessageConfig,
@@ -36,16 +30,14 @@ import {
   NX_CLOUD_PLUGIN,
   NX_PLUGIN,
   NX_PLUGINS_MARKETPLACE,
-  opencodeMcpPath,
 } from '../constants';
-import { getAiConfigRepoPath } from '../clone-ai-config-repo';
 import { logger } from '../../utils/logger';
-import { DirectoryRefusedError } from '../../utils/owned-private-dir';
 import { Agent, supportedAgents } from '../utils';
 import {
   installAgentPluginsForUser,
   InstallContext,
 } from './install-agent-plugins';
+import { writeOpencodeConfig } from './opencode-config';
 import { removeNxRulesBlocks } from './remove-nx-rules-blocks';
 import {
   NormalizedSetupAiAgentsGeneratorSchema,
@@ -134,24 +126,11 @@ function normalizeOptions(
     directory: options.directory,
     packageVersion: options.packageVersion ?? 'latest',
     // Older Nx versions run this implementation from the latest release and
-    // may still pass agents it no longer configures, such as copilot or gemini.
+    // may still pass agents it no longer configures, such as cursor or gemini.
     agents: (options.agents ?? [...supportedAgents]).filter((a) =>
       supportedAgents.includes(a)
     ),
   };
-}
-
-function copyFilesVerbatim(tree: Tree, srcDir: string, destDir: string) {
-  for (const entry of readdirSync(srcDir)) {
-    const srcPath = join(srcDir, entry);
-    const destPath = join(destDir, entry);
-    const stats = lstatSync(srcPath);
-    if (stats.isDirectory()) {
-      copyFilesVerbatim(tree, srcPath, destPath);
-    } else if (stats.isFile()) {
-      tree.write(destPath, readFileSync(srcPath));
-    }
-  }
 }
 
 export async function setupAiAgentsGeneratorImpl(
@@ -263,51 +242,23 @@ export async function setupAiAgentsGeneratorImpl(
     }
   }
 
-  if (hasAgent('opencode')) {
-    const opencodeMcpJsonPath = opencodeMcpPath(options.directory);
-    if (!tree.exists(opencodeMcpJsonPath)) {
-      writeJson(tree, opencodeMcpJsonPath, {});
-    }
-    updateJson(tree, opencodeMcpJsonPath, (json) =>
-      opencodeMcpConfigUpdater(json, nxVersion)
-    );
-  }
-
-  // Agents without a plugin get the plugins' skills copied into the workspace
-  const needsAiConfigRepo = hasAgent('opencode') || hasAgent('cursor');
-  let aiConfigRepoPath: string | undefined;
-  if (needsAiConfigRepo) {
-    try {
-      aiConfigRepoPath = getAiConfigRepoPath();
-    } catch (e) {
-      // Individual consumers handle a missing repo; a refused cache dir is the
-      // one failure the user can fix, so say why skills were skipped.
-      if (e instanceof DirectoryRefusedError) {
-        logger.warn(`Skipping Nx skills for AI agents: ${e.message}`);
-      }
-    }
-  }
-
   if (hasAgent('codex')) {
     const codexTomlPath = join(options.directory, '.codex', 'config.toml');
     writeCodexConfig(tree, codexTomlPath, nxVersion, plugins);
   }
 
-  if (aiConfigRepoPath) {
-    const skillSources = plugins
-      .map((plugin) =>
-        join(aiConfigRepoPath, 'plugins', plugin.split('@')[0], 'skills')
-      )
-      .filter((dir) => existsSync(dir));
-    const skillDestinations = [
-      ...(hasAgent('cursor') ? [join('.agents', 'skills')] : []),
-      ...(hasAgent('opencode') ? [join('.opencode', 'skills')] : []),
-    ];
-    for (const dest of skillDestinations) {
-      for (const src of skillSources) {
-        copyFilesVerbatim(tree, src, join(options.directory, dest));
-      }
-    }
+  // Earlier versions copied the Nx skills here. OpenCode prefers them over
+  // the plugin's, so they would shadow its up-to-date skills.
+  const copiedOpencodeSkills = join(
+    options.directory,
+    '.opencode',
+    'skills',
+    'nx-workspace'
+  );
+  const hasCopiedOpencodeSkills =
+    hasAgent('opencode') && tree.exists(copiedOpencodeSkills);
+  if (hasAgent('opencode')) {
+    writeOpencodeConfig(tree, options.directory, plugins);
   }
 
   addEntryToGitIgnore(
@@ -334,6 +285,14 @@ export async function setupAiAgentsGeneratorImpl(
   return async (check: boolean = false) => {
     const messages: CLINoteMessageConfig[] = [];
     const errors: CLIErrorMessageConfig[] = [];
+    if (hasCopiedOpencodeSkills && !check) {
+      messages.push({
+        title: 'Delete the Nx skills copied into .opencode/skills',
+        bodyLines: [
+          'Earlier versions of Nx copied skills such as nx-workspace there. OpenCode uses them in place of the up-to-date skills from the Nx plugin.',
+        ],
+      });
+    }
     if (addedAnalyticsDomain) {
       messages.push({
         title: `Allowed ${analyticsDomain} through Claude Code's sandbox network filter`,
@@ -342,26 +301,6 @@ export async function setupAiAgentsGeneratorImpl(
           `Set it to false to opt out, then remove the domain from .claude/settings.json.`,
         ],
       });
-    }
-    if (hasAgent('cursor')) {
-      try {
-        if (
-          (await isEditorInstalled(SupportedEditor.Cursor)) &&
-          (await canInstallNxConsoleForEditor(SupportedEditor.Cursor))
-        ) {
-          if (!check) {
-            await installNxConsoleForEditor(SupportedEditor.Cursor);
-          }
-          messages.push({
-            title: `Installed Nx Console for Cursor`,
-          });
-        }
-      } catch (e) {
-        errors.push({
-          title: `Failed to install Nx Console for Cursor. Please install it manually.`,
-          bodyLines: [(e as Error).message],
-        });
-      }
     }
     const installContext: InstallContext = { check };
     for (const agent of ['claude', 'codex'] as const) {
@@ -515,71 +454,6 @@ function stripKnownMcpBaseArgs(args: string[]): string[] {
   }
 
   return [];
-}
-
-/**
- * Extract user-added extra args/flags from an existing MCP config args array
- * by stripping the known base command prefix.
- *
- * Known base patterns (matched in order, first wins):
- *   ['nx', 'mcp']  or  ['nx-mcp'] (possibly with @version suffix like nx-mcp@latest)
- *   For opencode the caller prepends 'npx' to these patterns.
- */
-function getExtraMcpArgs(
-  existingArgs: string[] | undefined,
-  knownBasePatterns: string[][]
-): string[] {
-  if (!Array.isArray(existingArgs) || existingArgs.length === 0) return [];
-
-  for (const pattern of knownBasePatterns) {
-    if (existingArgs.length < pattern.length) continue;
-
-    const matches = pattern.every((baseArg, i) => {
-      if (baseArg === 'nx-mcp') {
-        // Also match versioned variants like nx-mcp@latest
-        return (
-          existingArgs[i] === 'nx-mcp' || existingArgs[i].startsWith('nx-mcp@')
-        );
-      }
-      return existingArgs[i] === baseArg;
-    });
-
-    if (matches) {
-      return existingArgs.slice(pattern.length);
-    }
-  }
-
-  return [];
-}
-
-function opencodeMcpConfigUpdater(existing: any, nxVersion: string): any {
-  const majorVersion = major(nxVersion);
-  const mcpCommand =
-    majorVersion >= 22 ? ['npx', 'nx', 'mcp'] : ['npx', 'nx-mcp'];
-
-  // Preserve any extra args (e.g. --experimental-polygraph, --transport http) from existing config
-  const extraArgs = getExtraMcpArgs(existing.mcp?.['nx-mcp']?.command, [
-    ['npx', 'nx', 'mcp'],
-    ['npx', 'nx-mcp'],
-  ]);
-  mcpCommand.push(...extraArgs);
-
-  if (existing.mcp) {
-    existing.mcp['nx-mcp'] = {
-      type: 'local',
-      command: mcpCommand,
-      enabled: true,
-    };
-  } else {
-    existing.mcp = {
-      'nx-mcp': {
-        type: 'local',
-        command: mcpCommand,
-        enabled: true,
-      },
-    };
-  }
-  return existing;
 }
 
 export default setupAiAgentsGenerator;

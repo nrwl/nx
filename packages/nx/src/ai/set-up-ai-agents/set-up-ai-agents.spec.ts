@@ -7,14 +7,9 @@ import { SetupAiAgentsGeneratorSchema } from './schema';
 import { readJson, updateJson } from '../../generators/utils/json';
 import { NX_ALLOWLIST_ROOTS } from '../constants';
 import * as installedNxVersionUtils from '../../utils/installed-nx-version';
-import * as cloneModule from '../clone-ai-config-repo';
 import { logger } from '../../utils/logger';
-import { DirectoryRefusedError } from '../../utils/owned-private-dir';
 import * as provenance from '../../utils/provenance';
 import * as packageJsonUtils from '../../utils/package-json';
-import * as fs from 'fs';
-import { tmpdir } from 'os';
-import { join } from 'path';
 import { installAgentPluginsForUser } from './install-agent-plugins';
 
 vi.mock('./install-agent-plugins', () => ({
@@ -759,116 +754,167 @@ args = ["nx", "mcp"]
         );
         warn.mockRestore();
       });
-
-      it('should not copy skills or need the ai-config repo', async () => {
-        const repoSpy = vi.spyOn(cloneModule, 'getAiConfigRepoPath');
-
-        await setupAiAgentsGenerator(tree, {
-          directory: '.',
-          agents: ['codex'],
-        });
-
-        expect(repoSpy).not.toHaveBeenCalled();
-        expect(tree.exists('.agents')).toBe(false);
-        expect(tree.exists('.codex/agents')).toBe(false);
-        repoSpy.mockRestore();
-      });
     });
 
-    describe('skills for agents without a plugin', () => {
-      let repoDir: string;
-      let getAiConfigRepoPathSpy: MockInstance;
+    describe('opencode', () => {
+      const nxSpec = 'github:nrwl/nx-ai-agents-config#main::path:plugins/nx';
+      const nxCloudSpec =
+        'github:nrwl/nx-ai-agents-config#main::path:plugins/nx-cloud';
+      const nxWrittenServer = {
+        type: 'local',
+        command: ['npx', 'nx', 'mcp'],
+        enabled: true,
+      };
 
-      function writeSkill(plugin: string, skill: string, content: string) {
-        const dir = join(repoDir, 'plugins', plugin, 'skills', skill);
-        fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(join(dir, 'SKILL.md'), content);
-      }
-
-      beforeEach(() => {
-        repoDir = fs.mkdtempSync(join(tmpdir(), 'nx-ai-config-spec-'));
-        writeSkill('nx', 'nx-workspace', '# Workspace\n<%= 1 + 1 %>\n');
-        writeSkill('nx-cloud', 'monitor-ci', '# Monitor CI\n');
-        fs.mkdirSync(join(repoDir, 'generated/.opencode/commands'), {
-          recursive: true,
-        });
-        fs.writeFileSync(
-          join(repoDir, 'generated/.opencode/commands/old.md'),
-          'old'
-        );
-        getAiConfigRepoPathSpy = vi
-          .spyOn(cloneModule, 'getAiConfigRepoPath')
-          .mockReturnValue(repoDir);
-      });
-
-      afterEach(() => {
-        getAiConfigRepoPathSpy.mockRestore();
-        fs.rmSync(repoDir, { recursive: true, force: true });
-      });
-
-      it('should copy the nx plugin skills verbatim for cursor and opencode', async () => {
+      it('should create opencode.json with the nx plugin', async () => {
         await setupAiAgentsGenerator(tree, {
           directory: '.',
-          agents: ['cursor', 'opencode'],
+          agents: ['opencode'],
         });
 
-        for (const dir of ['.agents/skills', '.opencode/skills']) {
-          expect(tree.read(`${dir}/nx-workspace/SKILL.md`, 'utf-8')).toEqual(
-            '# Workspace\n<%= 1 + 1 %>\n'
-          );
-          expect(tree.exists(`${dir}/monitor-ci`)).toBe(false);
-        }
-        expect(tree.exists('.opencode/commands')).toBe(false);
+        expect(readJson(tree, 'opencode.json')).toEqual({
+          $schema: 'https://opencode.ai/config.json',
+          plugins: [nxSpec],
+        });
+        expect(tree.exists('.opencode')).toBe(false);
       });
 
-      it('should also copy the nx-cloud plugin skills when connected to Nx Cloud', async () => {
+      it('should add the nx-cloud plugin when connected to Nx Cloud', async () => {
         connectToNxCloud(tree);
 
         await setupAiAgentsGenerator(tree, {
           directory: '.',
-          agents: ['cursor'],
+          agents: ['opencode'],
         });
 
-        expect(tree.exists('.agents/skills/nx-workspace/SKILL.md')).toBe(true);
-        expect(tree.exists('.agents/skills/monitor-ci/SKILL.md')).toBe(true);
+        expect(readJson(tree, 'opencode.json').plugins).toEqual([
+          nxSpec,
+          nxCloudSpec,
+        ]);
       });
 
-      it('should keep skills copied earlier', async () => {
-        tree.write('.agents/skills/old-skill/SKILL.md', 'old');
-
-        await setupAiAgentsGenerator(tree, {
-          directory: '.',
-          agents: ['cursor'],
-        });
-
-        expect(tree.read('.agents/skills/old-skill/SKILL.md', 'utf-8')).toBe(
-          'old'
+      it('should replace the nx-mcp server Nx wrote and keep the rest', async () => {
+        tree.write(
+          'opencode.json',
+          JSON.stringify({
+            model: 'anthropic/claude-sonnet-5-5',
+            plugins: ['opencode-acme-plugin'],
+            mcp: {
+              'nx-mcp': nxWrittenServer,
+              playwright: { type: 'local', command: ['npx', 'playwright'] },
+            },
+          })
         );
-      });
-
-      it('warns when the repo cache directory is refused', async () => {
-        getAiConfigRepoPathSpy.mockImplementation(() => {
-          throw new DirectoryRefusedError({
-            kind: 'foreign-owner',
-            dir: '/tmp/.nx',
-            uid: 1234,
-          });
-        });
-        const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
 
         await setupAiAgentsGenerator(tree, {
           directory: '.',
-          agents: ['cursor'],
+          agents: ['opencode'],
         });
 
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining('/tmp/.nx'));
-        warn.mockRestore();
+        expect(readJson(tree, 'opencode.json')).toEqual({
+          model: 'anthropic/claude-sonnet-5-5',
+          plugins: ['opencode-acme-plugin', nxSpec],
+          mcp: {
+            playwright: { type: 'local', command: ['npx', 'playwright'] },
+          },
+        });
       });
 
-      it('does not warn when the repo is unreachable', async () => {
-        getAiConfigRepoPathSpy.mockImplementation(() => {
-          throw new Error('Network error');
+      it('should remove the mcp key when it only held the server Nx wrote', async () => {
+        tree.write(
+          'opencode.json',
+          JSON.stringify({ mcp: { 'nx-mcp': nxWrittenServer } })
+        );
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['opencode'],
         });
+
+        expect(readJson(tree, 'opencode.json')).toEqual({ plugins: [nxSpec] });
+      });
+
+      it('should keep an nx-mcp server with extra args', async () => {
+        const server = {
+          type: 'local',
+          command: ['npx', 'nx', 'mcp', '--experimental-polygraph'],
+          enabled: true,
+        };
+        tree.write(
+          'opencode.json',
+          JSON.stringify({ mcp: { 'nx-mcp': server } })
+        );
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['opencode'],
+        });
+
+        expect(readJson(tree, 'opencode.json').mcp).toEqual({
+          'nx-mcp': server,
+        });
+      });
+
+      it('should update an existing opencode.jsonc and keep its comments', async () => {
+        tree.write(
+          'opencode.jsonc',
+          `{
+  // The default model.
+  "model": "anthropic/claude-sonnet-5-5",
+  "mcp": {
+    "nx-mcp": { "type": "local", "command": ["npx", "nx-mcp@latest"], "enabled": true },
+  },
+}
+`
+        );
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['opencode'],
+        });
+
+        const text = tree.read('opencode.jsonc', 'utf-8');
+        expect(text).toContain('// The default model.');
+        expect(text).not.toContain('nx-mcp');
+        expect(readJson(tree, 'opencode.jsonc')).toEqual({
+          model: 'anthropic/claude-sonnet-5-5',
+          plugins: [nxSpec],
+        });
+        expect(tree.exists('opencode.json')).toBe(false);
+      });
+
+      it('should remove the server Nx wrote from opencode.json when the plugins go into opencode.jsonc', async () => {
+        tree.write('opencode.jsonc', '{}');
+        tree.write(
+          'opencode.json',
+          JSON.stringify({ mcp: { 'nx-mcp': nxWrittenServer } })
+        );
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['opencode'],
+        });
+
+        expect(readJson(tree, 'opencode.jsonc')).toEqual({ plugins: [nxSpec] });
+        expect(readJson(tree, 'opencode.json')).toEqual({});
+      });
+
+      it('should keep an nx plugin entry that follows another branch', async () => {
+        const branchSpec =
+          'github:nrwl/nx-ai-agents-config#some-branch::path:plugins/nx';
+        tree.write('opencode.json', JSON.stringify({ plugins: [branchSpec] }));
+        const before = tree.read('opencode.json', 'utf-8');
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['opencode'],
+        });
+
+        expect(tree.read('opencode.json', 'utf-8')).toEqual(before);
+      });
+
+      it('should leave an unparseable config alone and warn', async () => {
+        tree.write('opencode.json', '{ not json');
         const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
 
         await setupAiAgentsGenerator(tree, {
@@ -876,8 +922,40 @@ args = ["nx", "mcp"]
           agents: ['opencode'],
         });
 
-        expect(warn).not.toHaveBeenCalled();
+        expect(tree.read('opencode.json', 'utf-8')).toEqual('{ not json');
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining('opencode.json')
+        );
         warn.mockRestore();
+      });
+
+      it('should keep skills copied by earlier versions', async () => {
+        tree.write('.opencode/skills/nx-workspace/SKILL.md', 'old');
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['opencode'],
+        });
+
+        expect(
+          tree.read('.opencode/skills/nx-workspace/SKILL.md', 'utf-8')
+        ).toBe('old');
+      });
+
+      it('should say to delete skills copied by earlier versions, outside check mode', async () => {
+        tree.write('.opencode/skills/nx-workspace/SKILL.md', 'old');
+
+        const callback = await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['opencode'],
+        });
+
+        expect((await callback()).messages).toContainEqual(
+          expect.objectContaining({
+            title: 'Delete the Nx skills copied into .opencode/skills',
+          })
+        );
+        expect((await callback(true)).messages).toEqual([]);
       });
     });
 
@@ -930,19 +1008,22 @@ args = ["nx", "mcp"]
     });
 
     describe('agents nx no longer configures', () => {
-      it('should ignore copilot and gemini', async () => {
+      it('should ignore copilot, cursor and gemini', async () => {
         await setupAiAgentsGenerator(tree, {
           directory: '.',
-          agents: ['copilot', 'gemini'] as any,
+          agents: ['copilot', 'cursor', 'gemini'] as any,
         });
 
         expect(tree.exists('.github')).toBe(false);
         expect(tree.exists('.gemini')).toBe(false);
+        expect(tree.exists('.cursor')).toBe(false);
+        expect(tree.exists('.agents')).toBe(false);
       });
 
       it('should leave their existing files alone', async () => {
         tree.write('.gemini/settings.json', '{"mcpServers":{}}');
         tree.write('.github/skills/nx-workspace/SKILL.md', 'skill');
+        tree.write('.agents/skills/nx-workspace/SKILL.md', 'skill');
 
         await setupAiAgentsGenerator(tree, { directory: '.' });
 
@@ -950,6 +1031,9 @@ args = ["nx", "mcp"]
           '{"mcpServers":{}}'
         );
         expect(tree.read('.github/skills/nx-workspace/SKILL.md', 'utf-8')).toBe(
+          'skill'
+        );
+        expect(tree.read('.agents/skills/nx-workspace/SKILL.md', 'utf-8')).toBe(
           'skill'
         );
       });
@@ -1113,49 +1197,6 @@ args = ["nx", "mcp"]
         expect(tree.exists('.mcp.json')).toBe(false);
         expect(tree.exists('.claude/settings.json')).toBe(false);
         expect(tree.exists('.codex/config.toml')).toBe(false);
-      });
-    });
-
-    describe('MCP config extra args preservation', () => {
-      it('should preserve extra args in opencode MCP command', async () => {
-        const options: SetupAiAgentsGeneratorSchema = {
-          directory: '.',
-          agents: ['opencode'],
-        };
-
-        tree.write(
-          'opencode.json',
-          JSON.stringify({
-            mcp: {
-              'nx-mcp': {
-                type: 'local',
-                command: [
-                  'npx',
-                  'nx',
-                  'mcp',
-                  '--experimental-polygraph',
-                  '--transport',
-                  'http',
-                ],
-                enabled: true,
-              },
-            },
-          })
-        );
-
-        await setupAiAgentsGenerator(tree, options);
-
-        const config = JSON.parse(
-          tree.read('opencode.json')?.toString() ?? '{}'
-        );
-        expect(config.mcp['nx-mcp'].command).toEqual([
-          'npx',
-          'nx',
-          'mcp',
-          '--experimental-polygraph',
-          '--transport',
-          'http',
-        ]);
       });
     });
   });

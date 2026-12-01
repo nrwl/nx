@@ -14,6 +14,7 @@ import { isCI } from '../utils/ci/is-ci';
 import {
   Agent,
   agentDisplayMap,
+  removedAgentDisplayMap,
   removedAgents,
   supportedAgents,
 } from '../create-workspace-options';
@@ -147,10 +148,10 @@ export async function determineAiAgents(
       parsedArgs.aiAgents.includes(a)
     );
     if (removed.length > 0) {
+      const names = removed.map((a) => removedAgentDisplayMap[a]);
+      const list = new Intl.ListFormat('en').format(names);
       output.warn({
-        title: `Nx no longer configures ${removed
-          .map((a) => (a === 'copilot' ? 'GitHub Copilot' : 'Gemini'))
-          .join(' and ')}. Continuing with the other agents.`,
+        title: `Nx no longer configures ${list}. Continuing with the other agents.`,
       });
     }
     return parsedArgs.aiAgents.filter((a): a is Agent =>
