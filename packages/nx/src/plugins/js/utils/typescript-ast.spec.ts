@@ -330,7 +330,8 @@ describe('getTypescriptAst', () => {
       const { printNode } = await import('./typescript-ast');
       const build = ({
         factory: f,
-      }: Pick<TypescriptAst, 'factory'>): ts.Node[] => [
+        SyntaxKind: K,
+      }: Pick<TypescriptAst, 'factory' | 'SyntaxKind'>): ts.Node[] => [
         f.createStringLiteral('plain'),
         f.createStringLiteral('single', true),
         f.createStringLiteral('\u00fcn\u00ef \u{1F600}'),
@@ -377,6 +378,75 @@ describe('getTypescriptAst', () => {
         f.createArrayLiteralExpression(
           [f.createStringLiteral('a'), f.createFalse()],
           true
+        ),
+        f.createArrayLiteralExpression(f.createNodeArray([f.createNull()])),
+        f.createArrowFunction(
+          undefined,
+          undefined,
+          [f.createParameterDeclaration(undefined, undefined, 'c')],
+          undefined,
+          undefined,
+          f.createObjectLiteralExpression()
+        ),
+        f.createVariableStatement(undefined, [
+          f.createVariableDeclaration(
+            f.createObjectBindingPattern([
+              f.createBindingElement(undefined, undefined, 'p'),
+            ]),
+            undefined,
+            undefined,
+            f.createIdentifier('o')
+          ),
+        ]),
+        f.createImportDeclaration(
+          undefined,
+          f.createImportClause(true, f.createIdentifier('a'), undefined),
+          f.createStringLiteral('m')
+        ),
+        f.createImportDeclaration(
+          undefined,
+          f.createImportClause(
+            false,
+            undefined,
+            f.createNamedImports([
+              f.createImportSpecifier(
+                false,
+                undefined,
+                f.createIdentifier('b')
+              ),
+            ])
+          ),
+          f.createStringLiteral('m')
+        ),
+        f.createExportAssignment(undefined, undefined, f.createIdentifier('a')),
+        f.createExpressionStatement(
+          f.createPropertyAccessChain(
+            f.createElementAccessChain(
+              f.createIdentifier('o'),
+              f.createToken(K.QuestionDotToken),
+              0
+            ),
+            f.createToken(K.QuestionDotToken),
+            'p'
+          )
+        ),
+        f.createBinaryExpression(
+          f.createBinaryExpression(
+            f.createIdentifier('a'),
+            K.BarBarToken,
+            f.createIdentifier('b')
+          ),
+          K.QuestionQuestionToken,
+          f.createIdentifier('c')
+        ),
+        f.createBinaryExpression(
+          f.createBinaryExpression(
+            f.createIdentifier('a'),
+            K.QuestionQuestionToken,
+            f.createIdentifier('b')
+          ),
+          K.BarBarToken,
+          f.createIdentifier('c')
         ),
       ];
 

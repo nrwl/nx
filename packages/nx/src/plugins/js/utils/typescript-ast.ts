@@ -48,6 +48,12 @@ type AbsentSyntaxKind =
   | 'JSDocUnknownType'
   | 'ShebangTrivia';
 
+// An enum without the members TypeScript 7.1 lacks. `Omit` drops the number to
+// name lookup. `K` is not `keyof E` because TypeScript 5.9 lacks some members.
+type EnumWithout<E, K extends PropertyKey> = Omit<E, K> & {
+  readonly [value: number]: string;
+};
+
 // The node builders both versions have, with TypeScript 6's signatures.
 type TypescriptFactory = Pick<
   ts.NodeFactory,
@@ -138,8 +144,6 @@ export type TypescriptAst = Pick<
   | 'getModifiers'
   | 'getTrailingCommentRanges'
   | 'LanguageVariant'
-  | 'ScriptKind'
-  | 'ScriptTarget'
   | RenamedNodeGuard
   | Exclude<
       Extract<keyof typeof ts & keyof TypescriptAstGuardsModule, `is${string}`>,
@@ -158,8 +162,13 @@ export type TypescriptAst = Pick<
   ): TypescriptScanner;
   factory: TypescriptFactory;
   NodeFlags: Pick<typeof ts.NodeFlags, 'BlockScoped' | 'Const'>;
+  ScriptKind: EnumWithout<typeof ts.ScriptKind, 'Deferred' | 'External'>;
+  ScriptTarget: EnumWithout<
+    typeof ts.ScriptTarget,
+    'ES3' | 'ES5' | 'LatestStandard'
+  >;
   SymbolFlags: Pick<typeof ts.SymbolFlags, 'Alias' | 'Value'>;
-  SyntaxKind: Omit<typeof ts.SyntaxKind, AbsentSyntaxKind>;
+  SyntaxKind: EnumWithout<typeof ts.SyntaxKind, AbsentSyntaxKind>;
 };
 
 // The scanner members TypeScript 7.1 also has.
@@ -625,6 +634,29 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
     (typeof index === 'number'
       ? f.createNumericLiteral(String(index), TokenFlags.None)
       : index) as never;
+  // TypeScript 6 parenthesizes `&&` or `||` mixed with `??`, which is a syntax
+  // error without parentheses.
+  const logicalOperators = new Set<number>([
+    SyntaxKind.AmpersandAmpersandToken,
+    SyntaxKind.BarBarToken,
+  ]);
+  const withMixedOperatorParentheses = (
+    operator: number,
+    operand: { kind: number; operatorToken?: { kind: number } }
+  ) => {
+    const operandOperator =
+      operand.kind === SyntaxKind.BinaryExpression
+        ? operand.operatorToken.kind
+        : undefined;
+    const mixed =
+      operator === SyntaxKind.QuestionQuestionToken
+        ? logicalOperators.has(operandOperator)
+        : operandOperator === SyntaxKind.QuestionQuestionToken &&
+          logicalOperators.has(operator);
+    return (
+      mixed ? f.createParenthesizedExpression(operand as never) : operand
+    ) as never;
+  };
   const recordingOrigin =
     <A extends unknown[]>(update: (node: never, ...args: A) => unknown) =>
     (node: never, ...args: A) => {
@@ -635,18 +667,38 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
   const factory = {
     createArrayLiteralExpression: (elements?: never[], multiLine?: boolean) =>
       f.createArrayLiteralExpression(elements ?? [], multiLine),
-    createArrowFunction: f.createArrowFunction,
-    createAwaitExpression: f.createAwaitExpression,
-    createBinaryExpression: (left: never, operator: unknown, right: never) =>
-      f.createBinaryExpression(
-        undefined,
-        left,
-        undefined,
-        (typeof operator === 'number'
-          ? f.createToken(operator as never)
-          : operator) as never,
-        right
+    createArrowFunction: (
+      modifiers: never,
+      typeParameters: never,
+      parameters: never,
+      type: never,
+      equalsGreaterThanToken: never,
+      body: never
+    ) =>
+      f.createArrowFunction(
+        modifiers,
+        typeParameters,
+        parameters,
+        type,
+        equalsGreaterThanToken ??
+          f.createToken(SyntaxKind.EqualsGreaterThanToken),
+        body
       ),
+    createAwaitExpression: f.createAwaitExpression,
+    createBinaryExpression: (left: never, operator: unknown, right: never) => {
+      const operatorToken = (
+        typeof operator === 'number'
+          ? f.createToken(operator as never)
+          : operator
+      ) as { kind: number };
+      return f.createBinaryExpression(
+        undefined,
+        withMixedOperatorParentheses(operatorToken.kind, left),
+        undefined,
+        operatorToken as never,
+        withMixedOperatorParentheses(operatorToken.kind, right)
+      );
+    },
     createBindingElement: (
       dotDotDotToken: never,
       propertyName: unknown,
@@ -703,7 +755,20 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
     createExpressionStatement: f.createExpressionStatement,
     createFalse: () => f.createKeywordExpression(SyntaxKind.FalseKeyword),
     createIdentifier: f.createIdentifier,
-    createImportClause: f.createImportClause,
+    createImportClause: (
+      phaseModifier: unknown,
+      name: never,
+      namedBindings: never
+    ) =>
+      f.createImportClause(
+        (typeof phaseModifier === 'boolean'
+          ? phaseModifier
+            ? SyntaxKind.TypeKeyword
+            : undefined
+          : phaseModifier) as never,
+        name,
+        namedBindings
+      ),
     createImportDeclaration: f.createImportDeclaration,
     createImportSpecifier: f.createImportSpecifier,
     createMetaProperty: f.createMetaProperty,
@@ -787,7 +852,13 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
         declarations,
         (flags ?? NodeFlags.None) as never
       ),
-    createVariableStatement: f.createVariableStatement,
+    createVariableStatement: (modifiers: never, declarationList: unknown) =>
+      f.createVariableStatement(
+        modifiers,
+        (Array.isArray(declarationList)
+          ? f.createVariableDeclarationList(declarationList, NodeFlags.None)
+          : declarationList) as never
+      ),
     updateArrayLiteralExpression: recordingOrigin(
       f.updateArrayLiteralExpression
     ),
@@ -812,7 +883,7 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
     updateObjectLiteralExpression: recordingOrigin(
       f.updateObjectLiteralExpression
     ),
-  };
+  } satisfies Record<keyof TypescriptFactory, unknown>;
 
   // 7.1 nodes have TypeScript 6's shape for what Nx reads, but not its
   // declared types.
@@ -846,10 +917,10 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
       ),
     createSourceFile,
     forEachChild: (
-      node: { forEachChild: (...args: unknown[]) => unknown },
+      node: { forEachChild: (...args: unknown[]) => unknown } | undefined,
       cbNode: unknown,
       cbNodes?: unknown
-    ) => node.forEachChild(cbNode, cbNodes),
+    ) => node?.forEachChild(cbNode, cbNodes),
     getModifiers: (node: {
       kind: number;
       modifiers?: readonly { kind: number }[];
@@ -872,7 +943,10 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
     ScriptTarget: ast.ScriptTarget,
     SymbolFlags: backend.sync.SymbolFlags,
     SyntaxKind: { ...SyntaxKind, EndOfFileToken: SyntaxKind.EndOfFile },
-  } as unknown as TypescriptAst;
+  } satisfies Record<
+    Exclude<keyof TypescriptAst, keyof TypescriptAstGuardsModule>,
+    unknown
+  > as unknown as TypescriptAst;
 }
 
 /**

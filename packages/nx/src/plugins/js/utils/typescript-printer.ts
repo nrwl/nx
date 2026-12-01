@@ -15,7 +15,8 @@ type TypescriptAstVisitorModule = typeof import('typescript/ast/visitor');
 
 /** What the printer needs from the adapter in `typescript-ast.ts`. */
 export interface TypescriptPrinterHost {
-  ast: Pick<typeof ts, 'createSourceFile' | 'forEachChild' | 'ScriptTarget'> & {
+  ast: Pick<typeof ts, 'createSourceFile' | 'forEachChild'> & {
+    ScriptTarget: Pick<typeof ts.ScriptTarget, 'Latest'>;
     SyntaxKind: Record<string, number | string>;
   };
   hasParseErrors(sourceFile: ts.SourceFile): boolean;
