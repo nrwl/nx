@@ -18,13 +18,13 @@ use crate::native::{
 };
 use crate::native::{
     tasks::hashers::{
-        DiskBatch, FilesExpansion, FilesExpansionCache, JsonHashResult, MemberBatch,
-        ProjectFileIndicesCache, ProjectFileSetCache, Source, TrackedBatch, WorkspaceFileIndex,
-        WorkspaceFileIndicesCache, WorkspaceFileSetCache, collect_project_file_paths_cached,
-        collect_project_files, collect_workspace_file_paths_cached, expand_cached, expand_globs,
-        expand_task_outputs, file_hashes, fold_file_hashes, hash_all_externals, hash_external,
-        hash_files, hash_json_files, hash_project_config, hash_project_files_cached,
-        hash_task_output, hash_tsconfig_selectively, hash_workspace_files_cached, output_prefixes,
+        DiskBatch, FilesExpansion, FilesExpansionCache, JsonHashResult, ProjectFileIndicesCache,
+        ProjectFileSetCache, Source, TrackedBatch, WorkspaceFileIndex, WorkspaceFileIndicesCache,
+        WorkspaceFileSetCache, collect_project_file_paths_cached, collect_project_files,
+        collect_workspace_file_paths_cached, expand_cached, expand_globs, expand_task_outputs,
+        file_hashes, fold_file_hashes, hash_all_externals, hash_external, hash_files,
+        hash_json_files, hash_project_config, hash_project_files_cached, hash_task_output,
+        hash_tsconfig_selectively, hash_workspace_files_cached, output_prefixes,
     },
     types::FileData,
     walker::{PathPredicate, is_normalized_disk_root},
@@ -444,13 +444,6 @@ impl TaskHasher {
         };
         let tracked_file = |path: &str| run_stage.nothing_ran() && self.workspace_tracks_file(path);
         expand_cached(&format!("files#{id}"), files_expansion_cache, || {
-            if let Some(expansion) = batch
-                .members
-                .as_ref()
-                .and_then(|members| members.expand(globs, project_roots, &tracked_file))
-            {
-                return Ok(expansion);
-            }
             expand_globs(
                 globs,
                 project_roots,
@@ -525,10 +518,11 @@ impl TaskHasher {
                         project_roots,
                         ..
                     } => {
-                        if let Some(disk) = batch.disk_for_group(id) {
-                            disk.file_hashes(&globs, &project_roots, &tracked, read)?
-                        } else {
-                            file_hashes(
+                        match batch.disk.as_ref().and_then(|disk| {
+                            disk.file_hashes(&globs, &project_roots, &tracked, read)
+                        }) {
+                            Some(files) => files,
+                            None => file_hashes(
                                 workspace_root,
                                 &*self.expand_ignored_files(
                                     id,
@@ -541,7 +535,7 @@ impl TaskHasher {
                                 |path| self.known_file_hash(path, run_stage),
                                 self.ignored_index.index(),
                                 run_stage,
-                            )
+                            ),
                         }
                     }
                     _ => unreachable!("filtered to the plan's groups"),
@@ -572,20 +566,21 @@ impl TaskHasher {
                         globs,
                         project_roots,
                         ..
-                    } => {
-                        if let Some(disk) = batch.disk_for_group(id) {
-                            Arc::new(disk.paths(&globs, &project_roots, &tracked)?)
-                        } else {
-                            self.expand_ignored_files(
-                                id,
-                                &globs,
-                                &project_roots,
-                                files_expansion_cache,
-                                run_stage,
-                                batch,
-                            )?
-                        }
-                    }
+                    } => match batch
+                        .disk
+                        .as_ref()
+                        .and_then(|disk| disk.paths(&globs, &project_roots, &tracked))
+                    {
+                        Some(paths) => Arc::new(paths),
+                        None => self.expand_ignored_files(
+                            id,
+                            &globs,
+                            &project_roots,
+                            files_expansion_cache,
+                            run_stage,
+                            batch,
+                        )?,
+                    },
                     _ => unreachable!("filtered to covering instructions"),
                 };
                 let files: Arc<HashSet<String>> =
@@ -814,17 +809,20 @@ impl TaskHasher {
             self.ignored_index.catch_up();
         }
         let in_place = dashmap::DashMap::new();
+        let workspace_root = Path::new(&self.workspace_root);
+        let index = self.ignored_index.index();
         // While the watch keeps the index's listings current, groups resolve
-        // from the listing it keeps across calls.
-        let members = if run_stage.nothing_ran() && self.ignored_index.index().has_watch() {
-            MemberBatch::for_plans(
-                Path::new(&self.workspace_root),
-                hash_plans,
-                self.ignored_index.index(),
-                &in_place,
-            )
+        // from the listing it keeps across calls. Without it, or once a task
+        // may have written, they resolve from a walk of the disk now.
+        let disk = if run_stage.nothing_ran() && index.has_watch() {
+            DiskBatch::kept(workspace_root, hash_plans, index, &in_place)
         } else {
-            None
+            DiskBatch::walked(
+                workspace_root,
+                hash_plans,
+                &|p| run_stage.nothing_ran() && self.workspace_tracks_file(p),
+                index,
+            )?
         };
         let batch = FileSetBatch {
             tracked: TrackedBatch::for_plans(
@@ -833,19 +831,7 @@ impl TaskHasher {
                 &self.all_workspace_files,
                 &self.tracked_file_indices,
             ),
-            // Up-front daemon reads can seed or reuse watch-maintained
-            // listings. After tasks run, expansion must observe the disk.
-            disk: if run_stage.nothing_ran() && self.ignored_index.index().has_watch() {
-                None
-            } else {
-                DiskBatch::for_plans(
-                    Path::new(&self.workspace_root),
-                    hash_plans,
-                    &|p| run_stage.nothing_ran() && self.workspace_tracks_file(p),
-                    self.ignored_index.index(),
-                )?
-            },
-            members,
+            disk,
             in_place,
         };
         // Id-indexed snapshots so the hot loop reads a plain Vec instead of
@@ -1153,14 +1139,15 @@ impl TaskHasher {
                 project_roots,
                 ..
             } => {
-                if let Some(disk) = batch.disk_for_group(id) {
-                    let (hash, files) = disk.hash(
+                if let Some((hash, files)) = batch.disk.as_ref().and_then(|disk| {
+                    disk.hash(
                         globs,
                         project_roots,
                         &|p| run_stage.nothing_ran() && self.workspace_tracks_file(p),
                         |p| self.disk_file_hash(p, run_stage),
                         collect_inputs,
-                    )?;
+                    )
+                }) {
                     return Ok((
                         hash,
                         HashInputsBuilder {
@@ -1420,17 +1407,12 @@ struct RecordedCaches {
 
 struct FileSetBatch<'snapshot> {
     disk: Option<DiskBatch>,
-    members: Option<MemberBatch>,
     tracked: Option<TrackedBatch<'snapshot>>,
     /// Per-call answers to `IgnoredIndex::files_under_in`'s resolve check.
     in_place: dashmap::DashMap<String, bool>,
 }
 
 impl<'a> FileSetBatch<'a> {
-    fn disk_for_group(&self, id: u32) -> Option<&DiskBatch> {
-        self.disk.as_ref()?.for_group(id)
-    }
-
     fn select_tracked(
         &self,
         project: Option<&str>,

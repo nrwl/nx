@@ -12,8 +12,7 @@
 //!   resolves a group against it, for disk listings and tracked scopes alike.
 //! - `listing` is the files under many roots in one walk, or the ignored
 //!   index's listed files, with the glob matches found in them.
-//!   `disk_batch` (walked) and `member_batch` (kept) resolve a call's groups
-//!   from one.
+//!   `disk_batch` resolves a call's groups from one, walked or kept.
 
 mod disk_batch;
 mod entries;
@@ -21,7 +20,6 @@ mod expansion;
 mod file_map;
 mod glob_matches;
 mod listing;
-mod member_batch;
 mod scope;
 
 pub(crate) use disk_batch::DiskBatch;
@@ -39,7 +37,6 @@ pub(crate) use glob_matches::{
     SortedPaths, below, exact,
 };
 pub(crate) use listing::DiskListing;
-pub(crate) use member_batch::MemberBatch;
 pub(crate) use scope::{ProjectScope, ScopedMatcher, scope_roots};
 
 #[cfg(test)]

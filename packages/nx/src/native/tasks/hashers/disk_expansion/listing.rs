@@ -305,11 +305,6 @@ impl DiskListing {
         })
     }
 
-    /// Whether the walk left out an entry with an odd name.
-    pub(super) fn has_odd_names(&self) -> bool {
-        !self.odd_under.is_empty()
-    }
-
     /// The files a group matches, see `GlobMatches::resolve`.
     pub(super) fn resolve(
         &self,

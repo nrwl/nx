@@ -1,11 +1,12 @@
-//! One hash call's disk-backed groups that resolve from a single listing the
-//! ignored index walks, each listed file read at most once for the call.
+//! One hash call's disk-backed groups resolved from a single listing: walked
+//! by the ignored index for the call, or kept by it while its watch runs.
+//! Each listed file is read at most once for the call.
 use super::super::MIN_BATCH_GROUPS;
 use super::entries::{Negation, Positive};
-use super::glob_matches::{CallMatches, Resolved, SortedPaths, ordered};
+use super::glob_matches::{CallMatches, Resolved, RootState, SortedPaths, ordered};
 use super::listing::{DiskListing, MIN_DISK_CHUNK_SIZE, MIN_PARALLEL_DISK_OPS};
-use super::{FilesExpansion, ProjectScope, parse_group};
-use anyhow::{Context, Result};
+use super::{FilesExpansion, parse_group};
+use anyhow::Result;
 use dashmap::{DashMap, mapref::entry::Entry};
 use hashbrown::{HashMap, HashSet};
 use once_cell::sync::OnceCell;
@@ -29,124 +30,117 @@ struct Read {
 type DirectoryListings = DashMap<(String, Vec<String>), Arc<OnceCell<Vec<String>>>>;
 
 pub(crate) struct DiskBatch {
-    groups: HashSet<u32>,
     listing: Arc<DiskListing>,
+    /// What each root the listing answers for is. A group reading from any
+    /// other root expands the ordinary way.
+    roots: HashMap<String, RootState>,
     // One per listed file, by id.
     reads: Vec<Read>,
     pruned_listings: DirectoryListings,
     call: CallMatches,
 }
 
+/// The distinct disk-backed groups `plans` hash.
+fn disk_groups(plans: &HashPlans) -> Vec<u32> {
+    use crate::native::tasks::plan::{Plan, kind};
+    let disk: Vec<_> = plans
+        .plans
+        .values()
+        .filter(|p| p.has(kind::DISK))
+        .map(|p| p.only(kind::DISK))
+        .collect();
+    Plan::union_ids(&disk)
+}
+
 impl DiskBatch {
-    pub(crate) fn for_plans(
+    /// The plans' groups resolved from one walk of their roots. A group whose
+    /// `!` glob would prune that walk keeps its own pruned walk, unless another
+    /// group's walk already covers its roots.
+    pub(crate) fn walked(
         workspace: &Path,
         plans: &HashPlans,
         is_tracked: PathPredicate,
         index: &IgnoredIndex,
     ) -> Result<Option<Self>> {
         let timer = std::time::Instant::now();
-        use crate::native::tasks::plan::{Plan, kind};
-        let disk: Vec<_> = plans
-            .plans
-            .values()
-            .filter(|p| p.has(kind::DISK))
-            .map(|p| p.only(kind::DISK))
-            .collect();
-        let ids = Plan::union_ids(&disk);
+        let ids = disk_groups(plans);
         // For a few distinct instructions retain the index's ordinary
         // pruned expansion. Older plans in the same pool do not affect this choice.
         if ids.len() < MIN_BATCH_GROUPS {
             return Ok(None);
         }
         let ignores = DiskWalkIgnores::new()?;
-        let mut groups = HashSet::new();
-        let mut positives_by_glob = HashMap::<Arc<str>, Vec<Positive>>::new();
-        let mut noncanonical = HashSet::new();
+        // `None` for a glob the ordinary expansion must handle: it reports a
+        // malformed one, and keeps a noncanonical root's original spelling.
+        let mut positives_by_glob = HashMap::<Arc<str>, Option<Vec<Positive>>>::new();
         let mut skip_roots_by_glob = HashMap::<Arc<str>, Vec<String>>::new();
         let mut skip_is_dir = HashMap::new();
         let mut group_globs = HashSet::new();
+        let mut groups = 0;
         for id in ids {
             let instruction = plans.pool.get(id);
-            if let HashInstruction::IgnoredFileSet {
-                globs,
-                project_roots,
-                ..
-            } = instruction.value()
-            {
-                let positives = globs.iter().filter(|glob| !glob.starts_with('!'));
-                for glob in positives.clone() {
-                    if !positives_by_glob.contains_key(glob.as_ref()) {
-                        // Let the ordinary expansion report malformed entries in their group order.
-                        let Ok((entries, _)) = parse_group(&[glob]) else {
-                            return Ok(None);
-                        };
-                        if entries
+            let HashInstruction::IgnoredFileSet { globs, .. } = instruction.value() else {
+                continue;
+            };
+            let positives = globs.iter().filter(|glob| !glob.starts_with('!'));
+            let unparsed = positives.clone().any(|glob| {
+                positives_by_glob
+                    .entry(glob.clone())
+                    .or_insert_with(|| {
+                        let (entries, _) = parse_group(&[glob]).ok()?;
+                        entries
                             .iter()
-                            .any(|entry| !is_normalized_disk_root(&entry.root))
-                        {
-                            noncanonical.insert(glob.clone());
-                        }
-                        positives_by_glob.insert(glob.clone(), entries);
-                    }
-                }
-                // The ordinary walker may return noncanonical paths with their original spelling.
-                if !noncanonical.is_empty()
-                    && positives.clone().any(|g| noncanonical.contains(g.as_ref()))
-                {
-                    continue;
-                }
-                let entries = positives.clone().flat_map(|glob| &positives_by_glob[glob]);
-                // A nested boundary requires both the owner and a distinct project below it.
-                if project_roots.len() > 1 {
-                    let scope = ProjectScope::new(project_roots);
-                    if entries
-                        .clone()
-                        .any(|entry| scope.nested_roots(&entry.root).next().is_some())
-                    {
-                        continue;
-                    }
-                }
-                let walk_roots = std::cell::OnceCell::new();
-                if globs
-                    .iter()
-                    .filter(|glob| glob.starts_with('!'))
-                    .any(|glob| {
-                        let dirs = skip_roots_by_glob.entry(glob.clone()).or_insert_with(|| {
-                            expand_literal_braces(glob)
-                                .iter()
-                                .filter_map(|expanded| Negation::possible_skip_root(expanded))
-                                .collect()
-                        });
-                        // An excluded file cannot prune a traversal. Drop it from
-                        // further group checks once a relevant walk has probed it.
-                        dirs.retain(|dir| skip_is_dir.get(dir) != Some(&false));
-                        dirs.iter().any(|dir| {
-                            let roots: &HashSet<_> = walk_roots
-                                .get_or_init(|| entries.clone().map(|e| e.root.as_str()).collect());
-                            (roots.contains("") || parent_dirs(dir).any(|p| roots.contains(p)))
-                                && *skip_is_dir.entry(dir.clone()).or_insert_with(|| {
-                                    let path = workspace.join(dir);
-                                    !escapes_workspace(Path::new(dir))
-                                        && !ignores.skips(&path)
-                                        && std::fs::symlink_metadata(path)
-                                            .is_ok_and(|meta| meta.is_dir())
-                                })
-                        })
+                            .all(|entry| is_normalized_disk_root(&entry.root))
+                            .then_some(entries)
                     })
-                {
-                    continue;
-                }
-                groups.insert(id);
-                group_globs.extend(positives.cloned());
+                    .is_none()
+            });
+            if unparsed {
+                continue;
             }
+            let entries = positives
+                .clone()
+                .flat_map(|glob| positives_by_glob[glob].iter().flatten());
+            let walk_roots = std::cell::OnceCell::new();
+            if globs
+                .iter()
+                .filter(|glob| glob.starts_with('!'))
+                .any(|glob| {
+                    let dirs = skip_roots_by_glob.entry(glob.clone()).or_insert_with(|| {
+                        expand_literal_braces(glob)
+                            .iter()
+                            .filter_map(|expanded| Negation::possible_skip_root(expanded))
+                            .collect()
+                    });
+                    // An excluded file cannot prune a traversal. Drop it from
+                    // further group checks once a relevant walk has probed it.
+                    dirs.retain(|dir| skip_is_dir.get(dir) != Some(&false));
+                    dirs.iter().any(|dir| {
+                        let roots: &HashSet<_> = walk_roots
+                            .get_or_init(|| entries.clone().map(|e| e.root.as_str()).collect());
+                        (roots.contains("") || parent_dirs(dir).any(|p| roots.contains(p)))
+                            && *skip_is_dir.entry(dir.clone()).or_insert_with(|| {
+                                let path = workspace.join(dir);
+                                !escapes_workspace(Path::new(dir))
+                                    && !ignores.skips(&path)
+                                    && std::fs::symlink_metadata(path)
+                                        .is_ok_and(|meta| meta.is_dir())
+                            })
+                    })
+                })
+            {
+                continue;
+            }
+            groups += 1;
+            group_globs.extend(positives.cloned());
         }
-        if groups.len() < MIN_BATCH_GROUPS {
+        if groups < MIN_BATCH_GROUPS {
             return Ok(None);
         }
         let mut roots = HashSet::new();
         let mut tracked_literals = HashSet::new();
-        for glob in group_globs {
-            for positive in &positives_by_glob[&glob] {
+        for glob in &group_globs {
+            for positive in positives_by_glob[glob].iter().flatten() {
                 // An upfront exact tracked file already has a workspace hash.
                 if positive.below.is_pattern() || !is_tracked(&positive.root) {
                     roots.insert(positive.root.as_str());
@@ -157,38 +151,57 @@ impl DiskBatch {
         }
 
         let preparation = timer.elapsed().as_secs_f64();
-        let listing = index.listing(workspace, roots, tracked_literals)?;
-        if listing.has_odd_names() {
-            // A group reading where the walk met an odd name expands the
-            // ordinary way, which lists that name.
-            groups.retain(|&id| {
-                let instruction = plans.pool.get(id);
-                let HashInstruction::IgnoredFileSet { globs, .. } = instruction.value() else {
-                    return false;
-                };
-                globs
-                    .iter()
-                    .filter(|glob| !glob.starts_with('!'))
-                    .flat_map(|glob| &positives_by_glob[glob])
-                    .all(|entry| listing.walked_state(&entry.root).is_some())
-            });
-        }
+        let listing = index.listing(workspace, roots.clone(), tracked_literals)?;
         let counts = &listing.counts;
         tracing::debug!(target: "nx::native::tasks::task_hasher",
             "disk listing: {} roots, {} directory reads, {} files in {:.3}s (+ {:.3}s setup)",
             counts.requested_roots, counts.read_dir_calls, counts.files,
             counts.scan_seconds, preparation);
-        Ok(Some(Self {
-            groups,
-            reads: (0..listing.len()).map(|_| Read::default()).collect(),
-            listing,
-            pruned_listings: DirectoryListings::new(),
-            call: CallMatches::default(),
-        }))
+        let roots = roots
+            .into_iter()
+            .filter_map(|root| Some((root.to_owned(), listing.walked_state(root)?)))
+            .collect();
+        Ok(Some(Self::over(listing, roots)))
     }
 
-    pub(crate) fn for_group(&self, id: u32) -> Option<&Self> {
-        self.groups.contains(&id).then_some(self)
+    /// The plans' groups resolved from the listing the ignored index keeps
+    /// while its watch runs, as `expand_globs` over its listings would.
+    pub(crate) fn kept(
+        workspace_root: &Path,
+        plans: &HashPlans,
+        index: &IgnoredIndex,
+        in_place: &DashMap<String, bool>,
+    ) -> Option<Self> {
+        let mut seen = HashSet::new();
+        let mut roots = HashSet::new();
+        for id in disk_groups(plans) {
+            if let HashInstruction::IgnoredFileSet { globs, .. } = plans.pool.get(id).value() {
+                for glob in globs.iter().filter(|glob| !glob.starts_with('!')) {
+                    if seen.insert(glob.clone()) {
+                        roots.extend(
+                            expand_literal_braces(glob)
+                                .iter()
+                                .map(|e| Positive::root_of(e)),
+                        );
+                    }
+                }
+            }
+        }
+        if roots.is_empty() {
+            return None;
+        }
+        let roots = kept_roots(workspace_root, roots, index, in_place);
+        Some(Self::over(index.member_listing(), roots))
+    }
+
+    fn over(listing: Arc<DiskListing>, roots: HashMap<String, RootState>) -> Self {
+        Self {
+            reads: (0..listing.len()).map(|_| Read::default()).collect(),
+            listing,
+            roots,
+            pruned_listings: DirectoryListings::new(),
+            call: CallMatches::default(),
+        }
     }
 
     /// Keep a single filtered walk cheap. If other groups request the same
@@ -268,16 +281,19 @@ impl DiskBatch {
             });
     }
 
+    /// The files a group matches. `None` sends the group the ordinary way: it
+    /// reads from a root the batch does not answer for, or a glob does not
+    /// parse.
     fn resolve(
         &self,
         globs: &[impl AsRef<str>],
-        roots: &[String],
+        project_roots: &[String],
         tracked: PathPredicate,
-    ) -> Result<Resolved> {
-        let state = |root: &str| self.listing.walked_state(root);
+    ) -> Option<Resolved> {
+        let state = |root: &str| self.roots.get(root).copied();
         self.listing
-            .resolve(globs, roots, tracked, &state, &self.call)?
-            .context("a walked listing answers for every root")
+            .resolve(globs, project_roots, tracked, &state, &self.call)
+            .ok()?
     }
 
     /// Each file's hash, from this call's read of it when the listing holds it.
@@ -302,25 +318,26 @@ impl DiskBatch {
     pub(crate) fn file_hashes(
         &self,
         globs: &[impl AsRef<str>],
-        roots: &[String],
+        project_roots: &[String],
         tracked: PathPredicate,
         read: impl Fn(&str) -> Option<String> + Sync,
-    ) -> Result<Vec<(String, String)>> {
-        let resolved = self.resolve(globs, roots, tracked)?;
-        Ok(self
-            .hashed(&resolved, tracked, &read)
-            .filter_map(|(path, hash)| Some((path.to_owned(), hash?.into_owned())))
-            .collect())
+    ) -> Option<Vec<(String, String)>> {
+        let resolved = self.resolve(globs, project_roots, tracked)?;
+        Some(
+            self.hashed(&resolved, tracked, &read)
+                .filter_map(|(path, hash)| Some((path.to_owned(), hash?.into_owned())))
+                .collect(),
+        )
     }
 
     pub(crate) fn paths(
         &self,
         globs: &[impl AsRef<str>],
-        roots: &[String],
+        project_roots: &[String],
         tracked: PathPredicate,
-    ) -> Result<FilesExpansion> {
-        let resolved = self.resolve(globs, roots, tracked)?;
-        Ok(FilesExpansion {
+    ) -> Option<FilesExpansion> {
+        let resolved = self.resolve(globs, project_roots, tracked)?;
+        Some(FilesExpansion {
             files: ordered(&*self.listing, &resolved)
                 .into_iter()
                 .map(|(path, _)| path.to_owned())
@@ -331,12 +348,12 @@ impl DiskBatch {
     pub(crate) fn hash(
         &self,
         globs: &[impl AsRef<str>],
-        roots: &[String],
+        project_roots: &[String],
         tracked: PathPredicate,
         read: impl Fn(&str) -> Option<String> + Sync,
         collect_inputs: bool,
-    ) -> Result<(String, Vec<String>)> {
-        let resolved = self.resolve(globs, roots, tracked)?;
+    ) -> Option<(String, Vec<String>)> {
+        let resolved = self.resolve(globs, project_roots, tracked)?;
         let mut hash = xxhash_rust::xxh3::Xxh3::new();
         let mut inputs = Vec::new();
         for (path, value) in self.hashed(&resolved, tracked, &read) {
@@ -348,24 +365,81 @@ impl DiskBatch {
                 hash.update(value.as_bytes());
             }
         }
-        Ok((hash.digest().to_string(), inputs))
+        Some((hash.digest().to_string(), inputs))
     }
+}
+
+/// Classes each root once: missing, a file, or a directory the index's
+/// listing answers for once it is listed. The rest are unlisted.
+fn kept_roots(
+    workspace_root: &Path,
+    roots: HashSet<String>,
+    index: &IgnoredIndex,
+    in_place: &DashMap<String, bool>,
+) -> HashMap<String, RootState> {
+    let class = |root: &str| match std::fs::metadata(workspace_root.join(root)) {
+        Err(_) => RootState::Missing,
+        Ok(meta) if meta.is_file() => RootState::File,
+        Ok(_)
+            if is_normalized_disk_root(root)
+                && index.can_list(workspace_root, root, Some(in_place)) =>
+        {
+            RootState::Listed
+        }
+        Ok(_) => RootState::Unlisted,
+    };
+    let mut roots: HashMap<String, RootState> = roots
+        .into_par_iter()
+        .map(|root| {
+            let state = class(&root);
+            (root, state)
+        })
+        .collect();
+    // Walk the widest first: a directory inside another is listed by its walk.
+    let unsettled: Vec<String> = {
+        let wanted: HashSet<&str> = roots
+            .iter()
+            .filter(|(_, state)| **state == RootState::Listed)
+            .map(|(root, _)| root.as_str())
+            .collect();
+        let (inner, outer): (Vec<&str>, Vec<&str>) = wanted.iter().partition(|root| {
+            parent_dirs(root)
+                .chain((!root.is_empty()).then_some(""))
+                .any(|dir| wanted.contains(dir))
+        });
+        [outer, inner]
+            .into_iter()
+            .flat_map(|level| {
+                level
+                    .into_par_iter()
+                    .filter(|root| !index.ensure_listed(workspace_root, root))
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    for root in unsettled {
+        roots.insert(root, RootState::Unlisted);
+    }
+    roots
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::Source;
+    use super::super::{Source, expand_globs};
     use super::*;
+    use crate::native::workspace::ignored_index::Watch;
     use assert_fs::TempDir;
 
-    fn over(listing: DiskListing) -> DiskBatch {
-        DiskBatch {
-            groups: HashSet::new(),
-            reads: (0..listing.len()).map(|_| Read::default()).collect(),
-            listing: Arc::new(listing),
-            pruned_listings: DirectoryListings::new(),
-            call: CallMatches::default(),
-        }
+    /// A batch over one walk of `roots`, answering for each of them.
+    fn walked(workspace: &Path, roots: &[&str]) -> Result<DiskBatch> {
+        let listing =
+            DiskListing::walk(workspace, roots.iter().copied().collect(), HashSet::new())?;
+        let states = roots
+            .iter()
+            .filter_map(|root| Some((root.to_string(), listing.walked_state(root)?)))
+            .collect();
+        Ok(DiskBatch::over(Arc::new(listing), states))
     }
 
     #[test]
@@ -416,12 +490,10 @@ mod tests {
             let tracked = &|_: &str| known;
             let index = IgnoredIndex::new(None);
             let batch = pool
-                .install(|| DiskBatch::for_plans(workspace, &plans, tracked, &index))?
+                .install(|| DiskBatch::walked(workspace, &plans, tracked, &index))?
                 .unwrap();
             assert!(batch.listing.walked_from("deferred").is_none());
-            let primary_batch = batch
-                .for_group(plans.pool.intern(instruction(&primary)))
-                .unwrap();
+            assert!(batch.paths(&["deferred/**"], &[], tracked).is_none());
             let workers = AtomicUsize::new(0);
             let calls = [const { AtomicUsize::new(0) }; 128];
             let read = |path: &str| {
@@ -437,7 +509,7 @@ mod tests {
                 }
                 (idx != 0).then(|| "content-hash".to_owned())
             };
-            let hash = || primary_batch.hash(&primary, &[], tracked, read, true);
+            let hash = || batch.hash(&primary, &[], tracked, read, true);
             let recorded = || batch.file_hashes(&overlap, &[], tracked, read);
             let (hashed, recorded) = pool.install(|| {
                 if overlap_reads {
@@ -447,10 +519,10 @@ mod tests {
                     (hashed, recorded())
                 }
             });
-            let (digest, inputs) = hashed?;
+            let (digest, inputs) = hashed.unwrap();
             assert_eq!(digest, expected_hash);
             assert_eq!(inputs, paths[..127]);
-            assert_eq!(recorded?, expected[..125]);
+            assert_eq!(recorded.unwrap(), expected[..125]);
             assert!(calls[..127].iter().all(|count| count.load(Relaxed) == 1));
             assert_eq!(calls[127].load(Relaxed), 0);
             if !overlap_reads {
@@ -480,7 +552,7 @@ mod tests {
             paths.sort();
             paths
         };
-        let batch = over(DiskListing::walk(root, HashSet::new(), HashSet::new())?);
+        let batch = walked(root, &[])?;
         let skip = ["pkg/nested".to_string()];
         assert_eq!(list(&batch, &skip, ".js"), ["pkg/a.js"]);
         assert_eq!(list(&batch, &skip, ".ts"), ["pkg/b.ts"]);
@@ -489,13 +561,9 @@ mod tests {
         assert_eq!(list(&batch, &[], ".js"), ["pkg/a.js", "pkg/nested/c.js"]);
         assert_eq!(walks.get(), 3);
         std::fs::write(root.join("pkg/new.js"), "")?;
-        let next = over(DiskListing::walk(root, HashSet::new(), HashSet::new())?);
+        let next = walked(root, &[])?;
         assert_eq!(list(&next, &skip, ".js"), ["pkg/a.js", "pkg/new.js"]);
-        let shared = over(DiskListing::walk(
-            root,
-            ["pkg"].into_iter().collect(),
-            HashSet::new(),
-        )?);
+        let shared = walked(root, &["pkg"])?;
         assert_eq!(list(&shared, &[], ".ts"), ["pkg/b.ts"]);
         assert_eq!(walks.get(), 4);
         Ok(())
@@ -515,20 +583,17 @@ mod tests {
             "explicitly requested",
         )?;
         std::fs::write(workspace.join("plain/file.js"), "excluded file")?;
-        let negative_subtree = HashInstruction::ignored_files(vec![
-            "pkg/**/*".into(),
-            "!pkg/{excluded,absent}/**".into(),
-        ]);
-        let nested_project = HashInstruction::IgnoredFileSet {
-            globs: Arc::from([Arc::from("apps/**/*")]),
-            project_roots: vec!["apps".into(), "apps/nested".into()],
-            from_ultracache: false,
+        std::fs::write(workspace.join("apps/main.js"), "owner")?;
+        std::fs::write(workspace.join("apps/nested/inner.js"), "nested project")?;
+        let negative_subtree = ["pkg/**/*", "!pkg/{excluded,absent}/**"];
+        let nested_project = ["apps/**/*"];
+        let nested_roots = ["apps".to_string(), "apps/nested".to_string()];
+        let negative_file = ["plain/**", "!plain/file.js"];
+        let unrelated = ["plain/**", "!pkg/excluded/**"];
+        let explicit = ["pkg/excluded/**"];
+        let instruction = |globs: &[&str]| {
+            HashInstruction::ignored_files(globs.iter().map(|g| g.to_string()).collect())
         };
-        let negative_file =
-            HashInstruction::ignored_files(vec!["plain/**".into(), "!plain/file.js".into()]);
-        let unrelated =
-            HashInstruction::ignored_files(vec!["plain/**".into(), "!pkg/excluded/**".into()]);
-        let explicit = HashInstruction::ignored_files(vec!["pkg/excluded/**".into()]);
         let names: Vec<_> = (0..MIN_BATCH_GROUPS).map(|i| format!("task-{i}")).collect();
         let mut plans: Vec<_> = names
             .iter()
@@ -544,36 +609,44 @@ mod tests {
         plans.push((
             "sample",
             vec![
-                negative_subtree.clone(),
-                nested_project.clone(),
-                negative_file.clone(),
-                unrelated.clone(),
-                explicit.clone(),
+                instruction(&negative_subtree),
+                HashInstruction::IgnoredFileSet {
+                    globs: Arc::from([Arc::from(nested_project[0])]),
+                    project_roots: nested_roots.to_vec(),
+                    from_ultracache: false,
+                },
+                instruction(&negative_file),
+                instruction(&unrelated),
+                instruction(&explicit),
             ],
         ));
         let plans = hash_plans(&plans);
         let index = IgnoredIndex::new(None);
-        let batch = DiskBatch::for_plans(workspace, &plans, &|_| false, &index)?.unwrap();
-        assert!(
-            batch
-                .for_group(plans.pool.intern(negative_subtree))
-                .is_none()
-        );
-        assert!(batch.for_group(plans.pool.intern(nested_project)).is_none());
-        assert!(batch.for_group(plans.pool.intern(negative_file)).is_some());
-        assert!(batch.for_group(plans.pool.intern(unrelated)).is_some());
-        assert!(batch.for_group(plans.pool.intern(explicit)).is_some());
-        assert_eq!(batch.listing.counts.read_dir_calls, 2);
+        let batch = DiskBatch::walked(workspace, &plans, &|_| false, &index)?.unwrap();
+        let paths = |globs: &[&str], roots: &[String]| {
+            batch.paths(globs, roots, &|_| false).map(|e| e.files)
+        };
+        assert_eq!(paths(&negative_subtree, &[]), None);
+        assert_eq!(paths(&negative_file, &[]), Some(vec![]));
         assert_eq!(
-            batch.paths(&["pkg/excluded/**"], &[], &|_| false)?.files,
-            ["pkg/excluded/index.js"]
+            paths(&unrelated, &[]),
+            Some(vec!["plain/file.js".to_string()])
         );
+        assert_eq!(
+            paths(&explicit, &[]),
+            Some(vec!["pkg/excluded/index.js".to_string()])
+        );
+        // The nested project's files stay its own, as in the ordinary expansion.
+        let source = Source::fileset_from_disk(workspace);
+        let ordinary = expand_globs(&nested_project, &nested_roots, &source)?.files;
+        assert_eq!(ordinary, ["apps/main.js"]);
+        assert_eq!(paths(&nested_project, &nested_roots), Some(ordinary));
+        assert_eq!(batch.listing.counts.read_dir_calls, 4);
         Ok(())
     }
 
     #[test]
     fn shared_ids_match_independent_hash_and_paths_for_learned_and_declared_groups() -> Result<()> {
-        use super::super::expand_globs;
         use crate::native::tasks::hashers::hash_files;
         use crate::native::workspace::ignored_index::RunStage;
         let temp = TempDir::new()?;
@@ -591,13 +664,10 @@ mod tests {
         }
         let source = Source::fileset_from_disk(root);
         let reference = IgnoredIndex::new(None);
-        let batch = over(DiskListing::walk(
-            root,
-            ["p"].into_iter().collect(),
-            HashSet::new(),
-        )?);
+        let batch = walked(root, &["p", "p/a.spec.ts", "p/missing.ts"])?;
         let known = |p: &str| std::fs::read_to_string(root.join(p)).ok();
-        {
+        let nested = ["p".to_string(), "p/nested".to_string()];
+        for scope in [&[][..], &nested[..]] {
             for neg in [
                 "!p/**/*.ts",
                 "!p/**/*.{spec.ts,d.ts}",
@@ -607,14 +677,159 @@ mod tests {
             ] {
                 for positive in ["p/**/*", "p/**/*.{ts,css}", "p/a.spec.ts", "p/missing.ts"] {
                     let group = [positive.to_string(), neg.to_string()];
-                    let old = expand_globs(&group, &[], &source)?;
+                    let old = expand_globs(&group, scope, &source)?;
                     let expected =
                         hash_files(root, &old, known, &reference, RunStage::ATaskMayHaveWritten);
-                    let (actual, paths) = batch.hash(&group, &[], &|_| false, known, true)?;
-                    assert_eq!((actual, paths), (expected, old.files), "{group:?}");
+                    let actual = batch.hash(&group, scope, &|_| false, known, true);
+                    assert_eq!(actual, Some((expected, old.files)), "{group:?} {scope:?}");
                 }
             }
         }
+        Ok(())
+    }
+
+    fn workspace() -> Result<TempDir> {
+        let temp = TempDir::new()?;
+        for file in [
+            "pkg/a.js",
+            "pkg/a.ts",
+            "pkg/b.css",
+            "pkg/nested/c.js",
+            "pkg/nested/proj/d.js",
+            "pkg/node_modules/x/e.js",
+            "pkg-tests/f.js",
+            "dist/out.js",
+            "unwatched/g.js",
+            "lone.txt",
+        ] {
+            let path = temp.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap())?;
+            std::fs::write(path, file)?;
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(temp.path().join("pkg"), temp.path().join("linked"))?;
+        Ok(temp)
+    }
+
+    // Like the daemon's, the watch hears nothing the walk skips.
+    fn watched() -> IgnoredIndex {
+        IgnoredIndex::new(Some(Watch {
+            delivers_under: Arc::new(|dir| {
+                !dir.starts_with("unwatched") && !dir.contains("node_modules")
+            }),
+        }))
+    }
+
+    /// `kept` for bare groups: tracks each root, as `register_prefixes`
+    /// does, and classes it.
+    fn kept(root: &Path, index: &IgnoredIndex, groups: &[&[&str]]) -> DiskBatch {
+        let roots: HashSet<String> = groups
+            .iter()
+            .flat_map(|group| group.iter())
+            .filter(|glob| !glob.starts_with('!'))
+            .flat_map(|glob| expand_literal_braces(glob))
+            .map(|entry| Positive::root_of(&entry))
+            .collect();
+        for dir in &roots {
+            index.track(root, dir);
+        }
+        let roots = kept_roots(root, roots, index, &DashMap::new());
+        DiskBatch::over(index.member_listing(), roots)
+    }
+
+    #[test]
+    fn kept_groups_resolve_as_the_ordinary_expansion_over_the_same_listings() -> Result<()> {
+        let temp = workspace()?;
+        let root = temp.path();
+        let index = watched();
+        let tracked_file = |path: &str| path == "vouched.txt";
+        let nested = vec!["pkg".to_owned(), "pkg/nested/proj".to_owned()];
+        let cases: Vec<(&[&str], &[String])> = vec![
+            (&["pkg/**/*.js"], &[]),
+            (&["pkg/**/*.js"], &nested),
+            (&["pkg/**/*", "!pkg/nested/**"], &[]),
+            (&["pkg/**/*.{js,css}", "!pkg/a.js"], &[]),
+            (&["{pkg,dist}/**/*.js"], &[]),
+            (&["pkg"], &nested),
+            (&["lone.txt"], &[]),
+            (&["lone.txt", "!lone.txt"], &[]),
+            (&["lone.txt/**/*"], &[]),
+            (&["vouched.txt"], &[]),
+            (&["vouched.txt", "!*.txt"], &[]),
+            (&["missing/**/*.js", "missing.txt"], &[]),
+            (&["**/*.css"], &[]),
+        ];
+        let groups: Vec<&[&str]> = cases.iter().map(|(group, _)| *group).collect();
+        let batch = kept(root, &index, &groups);
+        let source = Source::fileset(root, &tracked_file, |dir, accept, skip| {
+            index.files_under_in(root, dir, is_normalized_disk_root(dir), accept, skip, None)
+        });
+        for (group, scope) in cases {
+            let expected = expand_globs(group, scope, &source)?.files;
+            let actual = batch.paths(group, scope, &tracked_file);
+            assert_eq!(
+                actual.map(|e| e.files),
+                Some(expected),
+                "{group:?} {scope:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_root_no_kept_listing_answers_for_sends_its_group_the_ordinary_way() -> Result<()> {
+        let temp = workspace()?;
+        let root = temp.path();
+        let index = watched();
+        let mut groups: Vec<&[&str]> = vec![
+            &["pkg/**/*.js"],
+            &["unwatched/**/*.js"],
+            &["pkg/node_modules/x/**/*.js"],
+        ];
+        if cfg!(unix) {
+            groups.push(&["linked/**/*.js"]);
+        }
+        let batch = kept(root, &index, &groups);
+        assert!(batch.paths(groups[0], &[], &|_| false).is_some());
+        for group in &groups[1..] {
+            assert!(batch.paths(group, &[], &|_| false).is_none(), "{group:?}");
+        }
+        // A malformed glob is the ordinary expansion's to report.
+        assert!(batch.paths(&["pkg/[z-a]"], &[], &|_| false).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn the_kept_listing_and_its_matches_last_until_a_file_joins_or_leaves() -> Result<()> {
+        let temp = workspace()?;
+        let root = temp.path();
+        let index = watched();
+        let group: &[&str] = &["pkg/**/*.js", "!pkg/nested/**"];
+        let files = |batch: &DiskBatch| batch.paths(group, &[], &|_| false).unwrap().files;
+
+        let first = kept(root, &index, &[group]);
+        assert_eq!(files(&first), ["pkg/a.js"]);
+        let cached = first.listing.cached_globs();
+
+        // A rewrite keeps the membership, so the next call keeps the listing.
+        std::fs::write(root.join("pkg/a.js"), "rewritten")?;
+        index.note_written(root, "pkg/a.js");
+        let second = kept(root, &index, &[group]);
+        assert!(Arc::ptr_eq(&first.listing, &second.listing));
+        assert_eq!(files(&second), ["pkg/a.js"]);
+        assert_eq!(second.listing.cached_globs(), cached);
+
+        std::fs::write(root.join("pkg/new.js"), "new")?;
+        index.note_written(root, "pkg/new.js");
+        let third = kept(root, &index, &[group]);
+        assert!(!Arc::ptr_eq(&second.listing, &third.listing));
+        assert_eq!(files(&third), ["pkg/a.js", "pkg/new.js"]);
+
+        std::fs::remove_file(root.join("pkg/a.js"))?;
+        index.note_deleted_all(&["pkg/a.js"]);
+        let fourth = kept(root, &index, &[group]);
+        assert!(!Arc::ptr_eq(&third.listing, &fourth.listing));
+        assert_eq!(files(&fourth), ["pkg/new.js"]);
         Ok(())
     }
 }
