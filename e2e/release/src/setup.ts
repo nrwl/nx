@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync, readSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 // Release snapshots assert CLI output, not GitHub's workflow-command wrappers.
@@ -13,7 +13,8 @@ process.env.NX_VERBOSE_LOGGING = 'false';
 // Temporary CI probe, never merge: the Node processes the suite starts with its
 // env (nx clients, daemon, plugin workers, pnpm) append records to a file in a
 // private directory, printed between NXPROBE markers after the file's tests.
-// Nothing reaches command output, and any probe failure leaves it switched off.
+// Command output stays the same apart from the one exception the probe names,
+// and any probe failure leaves it switched off.
 let probeFile: string | undefined;
 try {
   // Global setup creates it on CI only, and teardown removes it.
@@ -44,13 +45,38 @@ afterAll(() => {
     return;
   }
   try {
-    const records = readFileSync(probeFile, 'utf-8');
-    const truncated = records.length > MAX_PRINTED_CHARS;
-    // GitHub's runner acts on `##[command]` anywhere in a line. In these JSON
-    // lines '#' only occurs inside strings, where its unicode escape decodes back.
-    const printed = records
-      .slice(0, MAX_PRINTED_CHARS)
-      .replaceAll('#', '\\u0023');
+    const buffer = Buffer.alloc(MAX_PRINTED_CHARS + 1);
+    const fd = openSync(probeFile, 'r');
+    let length: number;
+    try {
+      length = readSync(fd, buffer, 0, buffer.length, 0);
+    } finally {
+      closeSync(fd);
+    }
+    const truncated = length > MAX_PRINTED_CHARS;
+    // Any process with the suite's env can write to the file. GitHub's runner
+    // acts on `::command` at a line start and `##[command]` anywhere, and nx can
+    // split a long line with stderr output. Re-serialized JSON has '#' and '::'
+    // only inside strings, where their unicode escapes decode back.
+    const printed = buffer
+      .subarray(0, Math.min(length, MAX_PRINTED_CHARS))
+      .toString('utf-8')
+      .split('\n')
+      .flatMap((line) => {
+        try {
+          const record = JSON.parse(line);
+          return record && typeof record === 'object' && !Array.isArray(record)
+            ? [
+                JSON.stringify(record).replace(/"(?:[^"\\]|\\.)*"/g, (text) =>
+                  text.replaceAll('#', '\\u0023').replaceAll(':', '\\u003a')
+                ),
+              ]
+            : [];
+        } catch {
+          return [];
+        }
+      })
+      .join('\n');
     const testFile = basename(expect.getState().testPath ?? '').replace(
       /[^\w.-]/g,
       '_'
