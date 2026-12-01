@@ -76,9 +76,10 @@ impl<'a> VisitedTracker<'a> {
 }
 
 impl HashPlanner {
-    /// A closure is safe to memoize only if no project in it reaches a cycle.
-    /// This also prevents recursive OnceCell waits. Other projects retain the
-    /// visited-scoped traversal even when they share acyclic dependencies.
+    /// A closure is safe to memoize only if no project in it reaches a cycle:
+    /// `memoized_dep_subtree` keeps no visited set, so a cycle would never finish
+    /// building. Other projects retain the visited-scoped traversal even when
+    /// they share acyclic dependencies.
     pub(super) fn dependency_memo_enabled(&self, project: &str) -> bool {
         self.acyclic_dependency_projects
             .get_or_init(|| self.find_acyclic_dependency_projects())
@@ -656,7 +657,7 @@ mod tests {
         use crate::native::types::{DepsOutputsInput, JsInputs};
         use napi::bindgen_prelude::Either9;
         let edges = [
-            ("app", vec!["cycle-a", "branch", "leaf"]),
+            ("app", vec!["cycle-a", "cycle-b", "branch", "leaf"]),
             ("cycle-a", vec!["cycle-b", "branch"]),
             ("cycle-b", vec!["cycle-a", "leaf"]),
             ("branch", vec!["leaf", "leaf"]),
@@ -1019,7 +1020,7 @@ mod tests {
     }
 
     #[test]
-    fn overlapping_project_closures_retain_only_unique_instruction_capacity() {
+    fn overlapping_project_closures_store_each_instruction_once() {
         let branches: Vec<String> = (0..20).map(|i| format!("branch-{i}")).collect();
         let leaves: Vec<String> = (0..30).map(|i| format!("leaf-{i}")).collect();
         let names: Vec<String> = std::iter::once("app".to_string())
@@ -1078,12 +1079,7 @@ mod tests {
             .count();
         assert_eq!(projects, names.len());
         assert!(ids.windows(2).all(|ids| ids[0] < ids[1]));
-        assert!(
-            ids.capacity() <= ids.len() * 2,
-            "{} unique instructions retained {} slots",
-            ids.len(),
-            ids.capacity()
-        );
+        assert_eq!(subtree.ids.stored_ids(), ids.len());
     }
 
     #[test]
@@ -1111,7 +1107,7 @@ mod tests {
     }
 
     #[test]
-    fn overlapping_external_closures_retain_capacity_proportional_to_unique_inputs() {
+    fn overlapping_external_closures_store_each_external_once() {
         let direct_count = 50;
         let shared_count = 100;
         let direct: Vec<String> = (0..direct_count)
@@ -1171,13 +1167,6 @@ mod tests {
                 .count(),
             direct_count + shared_count
         );
-        // Vec::dedup alone leaves storage for all 5,050 external occurrences.
-        // Bound retained storage without depending on exact allocator growth.
-        assert!(
-            plan.capacity() <= plan.len() * 2,
-            "{} unique instructions retained {} slots",
-            plan.len(),
-            plan.capacity()
-        );
+        assert_eq!(plans.plans["app:build"].stored_ids(), plan.len());
     }
 }

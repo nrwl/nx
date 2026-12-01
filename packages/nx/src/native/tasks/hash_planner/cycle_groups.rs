@@ -70,7 +70,13 @@ impl HashPlanner {
                     let mut ids = PlanBuilder::default();
                     ids.ids(local.ids.iter().copied());
                     let mut externals = hashbrown::HashSet::new();
-                    for dep in &self.project_graph.dependencies[name] {
+                    for dep in self
+                        .project_graph
+                        .dependencies
+                        .get(name)
+                        .into_iter()
+                        .flatten()
+                    {
                         if let Some(&i) = index.get(dep) {
                             next.push(i);
                         } else if let Some(mapped) = external_deps_mapped.get(dep) {

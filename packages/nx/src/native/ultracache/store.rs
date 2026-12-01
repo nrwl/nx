@@ -325,7 +325,7 @@ impl UltracacheConfigurationStore {
                     .extend(rows.into_iter().map(|(id, glob)| (id, glob.into())));
             }
             // Sort each newly requested artifact independently. Small or repeated
-            // requests never revisit the glob dictionary already held by the handle.
+            // requests never rebuild the glob dictionary already held by the handle.
             let lists: Vec<_> = artifacts
                 .into_par_iter()
                 .map(|(id, ids)| {

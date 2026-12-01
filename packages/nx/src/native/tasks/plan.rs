@@ -95,6 +95,21 @@ impl Plan {
         builder.finish(pool)
     }
 
+    /// Ids stored across the distinct nodes this plan reaches.
+    #[cfg(test)]
+    pub(crate) fn stored_ids(&self) -> usize {
+        let mut seen = hashbrown::HashSet::new();
+        let mut stack: Vec<&Node> = self.node.as_deref().into_iter().collect();
+        let mut stored = 0;
+        while let Some(node) = stack.pop() {
+            if seen.insert(node as *const Node) {
+                stored += node.local.len();
+                stack.extend(node.children.iter().filter_map(|p| p.node.as_deref()));
+            }
+        }
+        stored
+    }
+
     pub(crate) fn has(&self, kinds: u8) -> bool {
         self.kinds & kinds != 0
     }
@@ -284,6 +299,16 @@ mod tests {
             words <= 2 * WORDS_PER_PAGE * projects,
             "{words} bitmap words for {projects} tasks"
         );
+    }
+
+    #[test]
+    fn a_node_stores_each_repeated_id_once() {
+        let pool = InstructionPool::new();
+        let [a, b, c] =
+            ["A", "B", "C"].map(|v| pool.intern(HashInstruction::Environment(v.into())));
+        let plan = Plan::from_ids([c, a, c, b, a, c], &pool);
+        assert_eq!(plan.stored_ids(), 3);
+        assert_eq!(plan.ids().as_ref(), [a, b, c]);
     }
 
     #[test]
