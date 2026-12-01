@@ -172,6 +172,19 @@ describe('daemonProcessException', () => {
     expect(error.message).not.toContain('Messages from the log');
     expect((error as any).internalDaemonError).toBe(true);
   });
+
+  it('should tag a transient failure without dropping the internal tag', () => {
+    const error = daemonProcessException('Daemon failed', { transient: true });
+
+    expect((error as any).internalDaemonError).toBe(true);
+    expect((error as any).transientDaemonError).toBe(true);
+  });
+
+  it('should not tag a failure as transient by default', () => {
+    const error = daemonProcessException('Daemon failed');
+
+    expect((error as any).transientDaemonError).toBeUndefined();
+  });
 });
 
 describe('daemonPermissionException', () => {
@@ -777,6 +790,64 @@ describe('DaemonClient state machine', () => {
       // tells the user to report a bug they did not hit.
       expect(error.message).not.toContain('Please report this issue');
       expect(startInBackground).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a connection lost with a message in flight', () => {
+    let socket: FakeSocket;
+
+    beforeEach(async () => {
+      socket = createFakeSocket();
+      (connect as Mock).mockReturnValue(socket);
+      (readDaemonProcessJsonCache as Mock).mockReturnValue({
+        socketPath: join(dirname(logFile), 'd.sock'),
+      });
+      vi.spyOn(client, 'probeServer').mockResolvedValue({ available: true });
+      vi.spyOn(client, 'waitForServerToBeAvailable').mockResolvedValue({
+        available: false,
+      });
+
+      await client.startDaemonIfNecessary();
+    });
+
+    afterEach(async () => {
+      const actual = await vi.importActual<typeof import('net')>('net');
+      (connect as Mock).mockImplementation(actual.connect);
+    });
+
+    const failInFlightMessage = async (fail: () => void) => {
+      const inFlight = daemon.requestShutdown().catch((e) => e);
+      await tick();
+      fail();
+      return inFlight;
+    };
+
+    it.each(['read ECONNRESET', 'connect ECONNREFUSED /tmp/d.sock'])(
+      'tags "%s" as transient',
+      async (message) => {
+        const error = await failInFlightMessage(() =>
+          socket.emit('error', new Error(message))
+        );
+
+        expect(error.internalDaemonError).toBe(true);
+        expect(error.transientDaemonError).toBe(true);
+      }
+    );
+
+    it('tags a closed connection as transient', async () => {
+      const error = await failInFlightMessage(() => socket.emit('close'));
+
+      expect(error.message).toContain('closed the connection');
+      expect(error.transientDaemonError).toBe(true);
+    });
+
+    it('does not tag an unrecognized socket error as transient', async () => {
+      const error = await failInFlightMessage(() =>
+        socket.emit('error', new Error('write EPIPE'))
+      );
+
+      expect(error.internalDaemonError).toBe(true);
+      expect(error.transientDaemonError).toBeUndefined();
     });
   });
 
