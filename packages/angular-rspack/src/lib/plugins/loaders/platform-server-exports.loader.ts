@@ -12,7 +12,7 @@ type LoaderSourceMap = Parameters<LoaderDefinitionFunction>[1];
 
 export interface PlatformServerExportsLoaderOptions {
   angularSSRInstalled: boolean;
-  usesZoneJs: boolean;
+  zoneJsImport?: 'zone.js' | 'zone.js/node';
   /**
    * Wiring for the `@angular/ssr` application engine APIs. When set, the SSR
    * entry registers the app and engine manifests and re-exports the engine
@@ -29,7 +29,7 @@ export default function loader(
   content: string,
   map: LoaderSourceMap
 ) {
-  const { angularSSRInstalled, usesZoneJs, engineWiring } = this.getOptions();
+  const { angularSSRInstalled, zoneJsImport, engineWiring } = this.getOptions();
 
   let prologue: string | undefined;
   let epilogue = `
@@ -62,7 +62,10 @@ export default function loader(
     `;
   }
 
-  const prefix = [usesZoneJs ? `import 'zone.js/node';` : undefined, prologue]
+  const prefix = [
+    zoneJsImport ? `import '${zoneJsImport}';` : undefined,
+    prologue,
+  ]
     .filter((section) => section !== undefined)
     .map((section) => `${section}\n`)
     .join('');

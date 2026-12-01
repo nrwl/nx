@@ -196,7 +196,6 @@ describe('normalizeOptions', () => {
     [undefined, true],
     [[], true],
     [['zone.js'], false],
-    [['zone.js/node'], false],
   ])(
     'should normalize polyfills %j to zoneless=%s',
     async (polyfills, zoneless) => {

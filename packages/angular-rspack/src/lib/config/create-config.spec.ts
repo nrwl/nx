@@ -365,13 +365,13 @@ describe('createConfig', () => {
       });
 
       const serverExportsRule = findServerExportsRule(configs[1]);
-      expect(serverExportsRule.options.usesZoneJs).toBe(false);
+      expect(serverExportsRule.options.zoneJsImport).toBeUndefined();
     } finally {
       await rm(root, { recursive: true, force: true });
     }
   }, 10000);
 
-  it.each(['zone.js', 'zone.js/node'])(
+  it.each(['zone.js'])(
     'should enable zone.js when %s is configured as a polyfill',
     async (polyfill) => {
       const root = await createSsrProjectRoot('22.0.0', '2.0.0', true);
@@ -385,7 +385,7 @@ describe('createConfig', () => {
         });
 
         const serverExportsRule = findServerExportsRule(configs[1]);
-        expect(serverExportsRule.options.usesZoneJs).toBe(true);
+        expect(serverExportsRule.options.zoneJsImport).toBe('zone.js/node');
       } finally {
         await rm(root, { recursive: true, force: true });
       }
