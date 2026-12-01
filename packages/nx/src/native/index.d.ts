@@ -163,7 +163,7 @@ export declare class NxCache {
   /**
    * Restores and records a result fetched from a remote cache, returning
    * its terminal output as stored for replay. Returns `None`, discarding
-   * the artifact, when it holds a link that leaves the output it sits in.
+   * the artifact, when its outputs hold a link that leaves the workspace.
    */
   applyRemoteCacheResults(hash: string, result: CachedResult, outputs?: Array<string> | undefined | null): string | null
   /**

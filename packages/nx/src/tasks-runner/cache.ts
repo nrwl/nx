@@ -294,7 +294,7 @@ export class DbCache {
       output.warn({
         title: `Ignoring the remote cache result for ${task.id}`,
         bodyLines: [
-          'Its outputs contain a symlink that points outside the output it is in.',
+          'Its outputs contain a symlink that points outside the workspace.',
         ],
       });
     }

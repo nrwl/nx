@@ -16,7 +16,7 @@ use crate::native::cache::expand_outputs::{
     outputs_below_a_link,
 };
 use crate::native::cache::file_ops::{
-    copy_and_list, copy_outputs_into_workspace, find_link_leaving_output, outputs_to_copy,
+    copy_and_list, copy_outputs_into_workspace, find_link_leaving_workspace, outputs_to_copy,
 };
 use crate::native::db::connection::NxDbConnection;
 use crate::native::pseudo_terminal::strip_queries::strip_queries;
@@ -489,7 +489,7 @@ impl NxCache {
 
     /// Restores and records a result fetched from a remote cache, returning
     /// its terminal output as stored for replay. Returns `None`, discarding
-    /// the artifact, when it holds a link that leaves the output it sits in.
+    /// the artifact, when its outputs hold a link that leaves the workspace.
     #[napi]
     pub fn apply_remote_cache_results(
         &self,
@@ -509,7 +509,7 @@ impl NxCache {
         if let Some(outputs) = outputs.filter(|outputs| !outputs.is_empty()) {
             let outputs_path = Path::new(&result.outputs_path);
             let normalized = normalize_outputs(&self.workspace_root, outputs.clone())?;
-            if let Some(link) = find_link_leaving_output(outputs_path, &normalized)? {
+            if let Some(link) = find_link_leaving_workspace(outputs_path, &normalized)? {
                 debug!("Discarding remote cache artifact {}: {:?}", &hash, link);
                 remove_items(&[self.cache_path.join(&hash)])?;
                 return Ok(None);
@@ -1598,20 +1598,56 @@ mod test {
 
     #[test]
     #[cfg(unix)]
-    fn remote_result_is_discarded_when_a_link_leaves_a_glob_output_root() {
+    fn remote_result_with_links_leaving_its_output_for_the_workspace_is_applied() {
+        use std::os::unix::fs::symlink;
+
+        for outputs in REMOTE_OUTPUTS {
+            let temp = TempDir::new().unwrap();
+            let cache = cache_in(&temp);
+            let dep = cache.workspace_root.join("node_modules/dep");
+            create_dir_all(&dep).unwrap();
+            std::fs::write(dep.join("index.js"), b"installed").unwrap();
+            let result = remote_artifact(&cache, "1", |app| {
+                create_dir_all(app.join("externals")).unwrap();
+                symlink(
+                    "../../../node_modules/dep/index.js",
+                    app.join("externals/dep-ebe9eae7.js"),
+                )
+                .unwrap();
+            });
+
+            assert!(
+                apply_remote_with_outputs(&cache, "1", result, outputs),
+                "{outputs:?}"
+            );
+            let link = cache
+                .workspace_root
+                .join("dist/app/externals/dep-ebe9eae7.js");
+            assert_eq!(
+                std::fs::read(link).ok().as_deref(),
+                Some(b"installed".as_slice()),
+                "{outputs:?}"
+            );
+            assert!(record_for(&cache, "1").is_some(), "{outputs:?}");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn remote_result_is_discarded_when_a_link_below_a_glob_root_leaves_the_workspace() {
         use std::os::unix::fs::symlink;
 
         let cases: [(&[&str], fn(&Path)); 3] = [
             (&["dist/app/**"], |app| {
                 create_dir_all(app.join("sub")).unwrap();
-                symlink("../../other.js", app.join("sub/out.js")).unwrap();
+                symlink("../../../../other.js", app.join("sub/out.js")).unwrap();
             }),
             (&["dist/app/**", "!dist/app/cache/**"], |app| {
                 create_dir_all(app.join("sub")).unwrap();
-                symlink("../../other.js", app.join("sub/out.js")).unwrap();
+                symlink("../../../../other.js", app.join("sub/out.js")).unwrap();
             }),
             (&["dist/**/*.js"], |app| {
-                symlink("../../other.js", app.join("out.js")).unwrap();
+                symlink("../../../other.js", app.join("out.js")).unwrap();
             }),
         ];
 
@@ -1631,7 +1667,7 @@ mod test {
 
     #[test]
     #[cfg(unix)]
-    fn remote_result_is_discarded_when_a_link_leaves_its_output() {
+    fn remote_result_is_discarded_when_a_link_leaves_the_workspace() {
         use std::os::unix::fs::symlink;
 
         let cases: [(&str, fn(&Path)); 5] = [
@@ -1640,12 +1676,12 @@ mod test {
                 symlink("../..", app).unwrap();
             }),
             ("absolute", |app| symlink("/tmp", app.join("abs")).unwrap()),
-            ("to the output root", |app| {
-                symlink(".", app.join("self")).unwrap()
+            ("to the workspace root", |app| {
+                symlink("../..", app.join("root")).unwrap()
             }),
             ("nested parent", |app| {
                 create_dir_all(app.join("a/b")).unwrap();
-                symlink("../../../other", app.join("a/b/up")).unwrap();
+                symlink("../../../../../other", app.join("a/b/up")).unwrap();
             }),
             ("through another link", |app| {
                 create_dir_all(app.join("a/b/c")).unwrap();
