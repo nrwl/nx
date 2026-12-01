@@ -12,11 +12,11 @@ filter: 'type:Features'
 Set up this Nx workspace to work with AI coding agents.
 
 1. Confirm the workspace has an `nx.json` and `nx` in `package.json`. If Nx is missing, stop and ask me before running `npx nx@latest init`.
-2. Ask me which agents to configure. The supported values are `claude`, `codex`, `cursor`, and `opencode`. Do not guess from what happens to be installed on my machine.
+2. Ask me which agents to configure. The supported values are `claude`, `codex`, and `opencode`. Do not guess from what happens to be installed on my machine.
 3. Run `npx nx configure-ai-agents --agents <agents> --no-interactive` with the values I gave you.
 4. Verify with `npx nx configure-ai-agents --check=all` and show me the output.
 
-The command enables the Nx agent plugins in each agent's project config, or writes MCP server config and the Nx agent skills for agents without plugin support. Show me the diff and let me review it. Do not commit on my behalf.
+The command enables the Nx agent plugins in each agent's project config and installs them for my user in Claude Code and Codex. Show me the diff and let me review it. Do not commit on my behalf.
 
 If a step fails, surface the error rather than retrying. For what the integration provides and how to configure agents by hand, follow {pageUrl}.
 
@@ -44,21 +44,21 @@ npx nx configure-ai-agents
 
 This will prompt you for which AI agents/assistants to configure and set up the [Nx MCP server](/docs/reference/nx-mcp) and agent skills (for workspace exploration, code generation, and task execution).
 
-Claude Code and Codex get both from the Nx agent plugins in [nrwl/nx-ai-agents-config](https://github.com/nrwl/nx-ai-agents-config): `nx`, plus `nx-cloud` when the workspace is connected to Nx Cloud. The command does two things for each of them:
+Claude Code, Codex, and OpenCode get both from the Nx agent plugins in [nrwl/nx-ai-agents-config](https://github.com/nrwl/nx-ai-agents-config): `nx`, plus `nx-cloud` when the workspace is connected to Nx Cloud. The command enables the plugins in each agent's project config, which you commit so everyone in the workspace gets them.
 
-- It enables the plugins in the agent's project config, which you commit so everyone in the workspace gets them.
-- It installs the plugins for your user. Your agent only loads plugins you've installed, so everyone on the team runs `nx configure-ai-agents` once.
+OpenCode downloads the plugins it finds in its project config. Claude Code and Codex only load plugins you've installed, so for them the command also installs the plugins for your user, and everyone on the team runs `nx configure-ai-agents` once.
 
 | Agent       | Project config          | Install for your user                              |
 | ----------- | ----------------------- | -------------------------------------------------- |
 | Claude Code | `.claude/settings.json` | `claude plugin install nx@nx-plugins --scope user` |
 | Codex       | `.codex/config.toml`    | `codex plugin add nx@nx-plugins`                   |
+| OpenCode    | `opencode.json`         | Not needed                                         |
 
 The install is skipped in CI. If it fails, for example because an agent's sandbox blocks writes to its own config, the command prints the commands to run yourself from a regular terminal.
 
-For Cursor and OpenCode, the skills are copied into your workspace (`.agents/skills` and `.opencode/skills`), and the Nx MCP server comes from [Nx Console](/docs/getting-started/editor-setup) for Cursor and from `opencode.json` for OpenCode.
+OpenCode needs version 2 to load the plugins. If the workspace already has an `opencode.jsonc` or a `.opencode/opencode.json`, the command adds the plugins there instead of creating `opencode.json`. Earlier versions of Nx copied the skills into `.opencode/skills`. Delete those copies, because OpenCode uses them in place of the skills from the plugin.
 
-Nx no longer configures GitHub Copilot and Gemini. Files that earlier versions wrote for them stay in place, and you can remove them yourself.
+Nx no longer configures Cursor, GitHub Copilot, and Gemini, because it can't install its plugins for them. Files that earlier versions wrote for them stay in place, and you can remove them yourself.
 
 Alternatively, you can install just the skills via:
 
