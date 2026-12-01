@@ -22,9 +22,9 @@ struct ReadGlob<'a> {
     package: bool,
 }
 
-// globset 0.4.18 uses a 10 MiB regex-automata Thompson NFA budget. Only
-// literal paths and the simple rooted extension patterns below take a fast
-// path. All other shapes use the same task-wide compiler as stock.
+// Must match `nfa_size_limit` in globset's `new_regex_set` (src/lib.rs; 10 MiB
+// through 0.4.22). Only literal paths and simple rooted extension patterns take
+// a fast path; other shapes use the same task-wide compiler as stock.
 pub(super) const GLOBSET_LIMIT: usize = 10 << 20;
 #[derive(Clone, Copy)]
 pub(super) enum RootRead {
