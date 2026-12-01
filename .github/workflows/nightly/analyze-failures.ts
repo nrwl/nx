@@ -4,6 +4,13 @@ import type { MatrixResult } from './process-result';
 
 const execFileAsync = promisify(execFile);
 const slackSummaryBudget = 2700;
+const missingJobConclusions = new Map([
+  ['success', 'GitHub job passed.'],
+  ['failure', 'GitHub job failed.'],
+  ['cancelled', 'GitHub job was cancelled.'],
+  ['timed_out', 'GitHub job timed out.'],
+  ['skipped', 'GitHub job was skipped.'],
+]);
 // Entries are project names or exact matrix job names, e.g. "Linux/npm/22 e2e-plugin".
 const mutedFailures = new Set<string>();
 
@@ -11,7 +18,8 @@ interface Job {
   id: number;
   name: string;
   conclusion: string;
-  steps?: { name: string; conclusion: string | null }[];
+  check_run_url?: string;
+  steps?: { name: string; status: string; conclusion: string | null }[];
 }
 
 interface Evidence {
@@ -140,7 +148,8 @@ function extractEvidence(raw: string, project: string): Evidence {
 function lookupFailureReason(error: unknown): string {
   if (!(error instanceof Error)) return 'unexpected error';
   if (error instanceof SyntaxError) return 'invalid JSON';
-  if (error.name === 'AbortError') return 'lookup deadline reached';
+  if (error.name === 'AbortError' || error.name === 'TimeoutError')
+    return 'lookup deadline reached';
   if ('code' in error && error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
     return 'response exceeded the size limit';
   if ('killed' in error && error.killed) return 'command timed out';
@@ -151,6 +160,66 @@ function lookupFailureReason(error: unknown): string {
   if ('code' in error && typeof error.code === 'number')
     return `gh exited with code ${error.code}`;
   return 'unexpected error';
+}
+
+function findFailedStep(job?: Job) {
+  return job?.steps?.find((step) => step.conclusion === 'failure');
+}
+
+async function runnerFailureDetail(
+  job: Job,
+  repository: string,
+  signal: AbortSignal
+) {
+  const checkRunId = /\/check-runs\/(\d+)$/.exec(job.check_run_url ?? '')?.[1];
+  if (!checkRunId) return;
+
+  // Read public annotations anonymously to avoid granting the workflow checks: read.
+  const response = await fetch(
+    `https://api.github.com/repos/${repository}/check-runs/${checkRunId}/annotations`,
+    {
+      redirect: 'error',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]),
+    }
+  );
+  if (!response.ok) {
+    console.warn(
+      `Check annotations unavailable for ${job.name} (HTTP ${response.status}).`
+    );
+    await response.body?.cancel();
+    return;
+  }
+  const annotations: unknown = await response.json();
+  if (!Array.isArray(annotations)) return;
+
+  for (const annotation of annotations) {
+    if (
+      annotation?.annotation_level !== 'failure' ||
+      annotation.path !== '.github' ||
+      typeof annotation.message !== 'string'
+    ) {
+      continue;
+    }
+
+    if (
+      annotation.message.startsWith(
+        'The hosted runner lost communication with the server.'
+      )
+    ) {
+      const step = job.steps?.find((step) => step.status === 'in_progress');
+      return step
+        ? `Hosted runner lost communication. Active step was ${step.name}.`
+        : 'Hosted runner lost communication.';
+    }
+
+    if (
+      /^(?:Unhandled exception\. )?System\.IO\.IOException: No space left on device : '[^'\r\n]+\/_diag\/Worker_/m.test(
+        annotation.message
+      )
+    ) {
+      return 'Hosted runner ran out of disk space.';
+    }
+  }
 }
 
 async function getJobDetails(rows: MatrixResult[]) {
@@ -196,24 +265,45 @@ async function getJobDetails(rows: MatrixResult[]) {
       row.status === 'failure' &&
       jobs.get(row.job_name)?.conclusion === 'failure'
   );
-  async function worker() {
+  const missingWithoutFailedStep = rows.filter((row) => {
+    if (row.status !== 'missing') return false;
+    const job = jobs.get(row.job_name);
+    return (
+      job?.conclusion === 'failure' &&
+      !!job.check_run_url &&
+      !findFailedStep(job)
+    );
+  });
+  pending.push(...missingWithoutFailedStep.slice(0, 4));
+  const worker = async () => {
     while (!signal.aborted && pending.length) {
       const row = pending.shift()!;
       const name = row.job_name;
       const job = jobs.get(name)!;
       try {
-        const raw = await api([
-          `repos/${GITHUB_REPOSITORY}/actions/jobs/${job.id}/logs`,
-          '--allow-escape-sequences',
-        ]);
-        evidence.set(name, extractEvidence(raw, row.project));
+        if (row.status === 'missing') {
+          const detail = await runnerFailureDetail(
+            job,
+            GITHUB_REPOSITORY,
+            signal
+          );
+          if (detail) evidence.set(name, { detail });
+        } else {
+          const raw = await api([
+            `repos/${GITHUB_REPOSITORY}/actions/jobs/${job.id}/logs`,
+            '--allow-escape-sequences',
+          ]);
+          evidence.set(name, extractEvidence(raw, row.project));
+        }
       } catch (error) {
+        const source =
+          row.status === 'missing' ? 'Check annotations' : 'Job log';
         console.warn(
-          `Job log unavailable for ${name} (${lookupFailureReason(error)}).`
+          `${source} unavailable for ${name} (${lookupFailureReason(error)}).`
         );
       }
     }
-  }
+  };
   await Promise.all(
     Array.from({ length: Math.min(4, pending.length) }, worker)
   );
@@ -242,17 +332,20 @@ export async function formatFailureReport(
         a.project.localeCompare(b.project) ||
         a.job_name.localeCompare(b.job_name)
     );
+  const totalJobs = count(combined.length, 'job');
+  const passed = combined.length - problems.length;
   if (!problems.length) {
     if (matrixOutcome && matrixOutcome !== 'success') {
+      const outcome = matrixOutcome === 'failure' ? 'failed' : matrixOutcome;
       return {
         status: 'failure',
-        slack_message: `⚠️ Nightly incomplete. The E2E matrix ended with ${matrixOutcome} after all uploaded results reported success.`,
+        slack_message: `⚠️ ${passed === 1 ? '' : 'All '}${count(passed, 'E2E job')} reported success. GitHub marked the matrix as ${outcome}.`,
         codeowners: '',
       };
     }
     return {
       status: 'success',
-      slack_message: `✅ All ${count(combined.length, 'job')} passed.`,
+      slack_message: `✅ ${passed === 1 ? '' : 'All '}${totalJobs} passed.`,
       codeowners: '',
     };
   }
@@ -260,25 +353,38 @@ export async function formatFailureReport(
   const failures = problems.filter((row) => row.status === 'failure');
   const cancelled = problems.filter((row) => row.status === 'cancelled').length;
   const missing = problems.filter((row) => row.status === 'missing').length;
-  const headline = [];
-  if (failures.length) {
-    const projects = new Set(failures.map((row) => row.project));
+  const incomplete = cancelled > 0 || missing > 0;
+  const outcomes = [`${passed} passed`];
+  if (failures.length) outcomes.push(`${failures.length} failed`);
+  if (cancelled) {
+    outcomes.push(`${cancelled} ${cancelled === 1 ? 'was' : 'were'} cancelled`);
+  }
+  const breakdown = new Intl.ListFormat('en-US').format(outcomes);
+  const scheduledJobs = count(combined.length, 'scheduled job');
+  const headline = [
+    incomplete ? '⚠️ Nightly incomplete.' : '❌',
+    missing === combined.length
+      ? `No results were available for ${scheduledJobs}.`
+      : `Of ${incomplete ? scheduledJobs : totalJobs}, ${breakdown}.`,
+  ];
+  if (missing > 0 && missing < combined.length) {
     headline.push(
-      `❌ ${failures.length} of ${count(combined.length, 'job')} failed across ${count(projects.size, 'project')}.`
+      `${count(missing, 'result')} ${missing === 1 ? 'is' : 'are'} missing.`
     );
   }
-  if (cancelled || missing) {
-    const reasons = [];
-    if (cancelled) reasons.push(`${count(cancelled, 'job')} cancelled`);
-    if (missing) reasons.push(`${count(missing, 'result')} missing`);
-    headline.push(`⚠️ Nightly incomplete. ${reasons.join(', ')}.`);
+  if (failures.length > 1) {
+    const projects = new Set(failures.map((row) => row.project));
+    headline.push(`Failures affected ${count(projects.size, 'project')}.`);
+  }
+  if (matrixOutcome === 'success') {
+    headline.push('GitHub marked the matrix as successful.');
   }
 
   const visible = problems.filter((row) => !isMuted(row));
   const muted = problems.length - visible.length;
   if (muted) {
     headline.push(
-      `${count(muted, 'muted failure')}. See the workflow run for the jobs.`
+      `${count(muted, 'failure')} ${muted === 1 ? 'is' : 'are'} muted. See the workflow run for details.`
     );
   }
   const { jobs, evidence } = await getJobDetails(visible);
@@ -302,15 +408,13 @@ export async function formatFailureReport(
     }
   }
   const runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
-  let message = headline.join('\n');
+  let message = headline.join(' ');
 
   visible.sort((a, b) => failurePriority(b) - failurePriority(a));
-  for (const row of visible) {
+  for (const [index, row] of visible.entries()) {
     const name = row.job_name;
     const job = jobs.get(name);
-    const failedStep = job?.steps?.find(
-      (step) => step.conclusion === 'failure'
-    );
+    const failedStep = findFailedStep(job);
     const result = evidence.get(name);
     const label = slackText(
       `${row.project} (${row.os_name}/${row.package_manager}/${row.node_version})`
@@ -326,9 +430,13 @@ export async function formatFailureReport(
       entry += `\n  Failed step ${inlineCode(failedStep.name)}`;
     }
     if (result?.detail) entry += `\n  ${inlineCode(result.detail)}`;
+    else if (row.status === 'missing' && job && !failedStep) {
+      const conclusion = missingJobConclusions.get(job.conclusion);
+      if (conclusion) entry += `\n  ${conclusion}`;
+    }
 
     if (message.length + 2 + entry.length > slackSummaryBudget) {
-      message += '\nSee the workflow run for the remaining jobs.';
+      message += `\nSee the workflow run for ${count(visible.length - index, 'more job')}.`;
       break;
     }
     message += '\n\n' + entry;
