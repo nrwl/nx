@@ -51,14 +51,15 @@ pub struct HashPlanner {
     /// `dependency_memo_enabled`.
     subtree_memo: dashmap::DashMap<String, SubtreeResult>,
     /// Own-project instructions can be reused even when a cyclic closure must
-    /// still be traversed for each task. Initialized only on that fallback.
+    /// still be traversed. Filled by that per-task fallback and by `cycle_groups`.
     local_inputs_memo: OnceLock<OnceCache<LocalDependencyInputs>>,
     acyclic_dependency_projects: OnceLock<hashbrown::HashSet<String>>,
     /// Per propagated input, the dependency graph's cycles condensed into
     /// shared plans (see `cycle_rooted_inputs`).
     cycle_groups: dashmap::DashMap<String, Arc<CycleGroupsSlot>>,
-    /// Project name by root, for attributing observed reads to their owner.
+    /// The project rooted at ".", owner of reads no other project root holds.
     workspace_root_project: OnceLock<Option<String>>,
+    /// Project name by root, for attributing observed reads to their owner.
     project_by_root: OnceLock<HashMap<String, String>>,
     /// `project_by_root`'s keys, sorted.
     project_roots: OnceLock<BTreeSet<String>>,

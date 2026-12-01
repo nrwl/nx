@@ -535,7 +535,11 @@ mod tests {
             }
             let expected =
                 original.map_or(true, |s| ROOT_TSCONFIG_FILES.iter().any(|p| s.is_match(p)));
-            if let Some(projected) = index.reads_root_tsconfig(&task) {
+            let projected = index.reads_root_tsconfig(&task);
+            if n <= 8 {
+                assert!(projected.is_some(), "{n}");
+            }
+            if let Some(projected) = projected {
                 assert_eq!(projected, expected, "{n}");
             }
         }

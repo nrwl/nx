@@ -346,9 +346,10 @@ impl IgnoredIndex {
         false
     }
 
-    /// The files under `dir`, sorted, when a tracked directory holds it. The
-    /// first ask walks; after that the watch keeps the answer current. `None`
-    /// when nothing tracks `dir`, or the walk could not settle.
+    /// The files under `dir`, sorted, when a tracked directory holds it.
+    /// Unwatched, every ask walks; watched, the first ask walks and the watch
+    /// keeps the answer current. `None` when nothing tracks `dir`, or the walk
+    /// could not settle.
     pub(crate) fn list(&self, workspace_root: &Path, dir: &str) -> Option<Vec<String>> {
         if !self.is_tracked(dir) {
             return None;
@@ -370,8 +371,9 @@ impl IgnoredIndex {
         Some(members_under(&self.members.read(), dir))
     }
 
-    /// Whether a listing may answer for `dir`: something tracks it, and a
-    /// watch behind the index reports everything under it where it stands.
+    /// Whether a listing may answer for `dir`: something tracks it, and either
+    /// nothing watches (every listing is a fresh walk) or the watch reports
+    /// everything under it where it stands.
     pub(crate) fn can_list(
         &self,
         workspace_root: &Path,
