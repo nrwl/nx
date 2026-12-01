@@ -149,8 +149,9 @@ const watchStatusMessages = {
 
 // TypeScript 6 waits this long after the last file change to rebuild.
 const watchUpdateDelay = 250;
-// TypeScript 6 polls at this interval where fs.watch fails.
-const watchPollingInterval = 500;
+// TypeScript 6's polling intervals where fs.watch fails.
+const sourceFilePollingInterval = 250;
+const directoryPollingInterval = 500;
 
 // Reproduces TypeScript 6's watch program with its default reporters: a fresh
 // program per file change, built from the same root files and options.
@@ -227,7 +228,10 @@ function runApiTypeCheckWatch(
         scheduleUpdate();
       }
     };
-    watchFile(watchedPath, { interval: watchPollingInterval }, listener);
+    const interval = unresolvedImportDirectories.has(watchedPath)
+      ? directoryPollingInterval
+      : sourceFilePollingInterval;
+    watchFile(watchedPath, { interval }, listener);
     watchers.set(watchedPath, {
       close: () => unwatchFile(watchedPath, listener),
     });

@@ -147,13 +147,19 @@ describe.each(typescriptInstalls)(
       }
     );
 
-    it('should report watch statuses and rebuild when a file changes', async () => {
+    it('should report watch statuses in plain text and rebuild when a file changes', async () => {
+      // TypeScript 6's watch output ignores `pretty`.
+      const config = JSON.parse(readFileSync(tsConfig, 'utf-8'));
+      config.compilerOptions.pretty = true;
+      writeFileSync(tsConfig, JSON.stringify(config));
       writeFileSync(
         join(projectRoot, 'src/index.ts'),
         `export const value: number = 'one';`
       );
       const statuses: [number, unknown, number | undefined][] = [];
-      vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      const write = vi
+        .spyOn(process.stdout, 'write')
+        .mockImplementation(() => true);
       let watcher: { close(): void };
       try {
         watcher = compileTypeScriptWatcher(
@@ -204,6 +210,9 @@ describe.each(typescriptInstalls)(
         ],
         [6194, 'Found 0 errors. Watching for file changes.', 0],
       ]);
+      expect(
+        write.mock.calls.map(([chunk]) => String(chunk)).join('')
+      ).toContain(' - Starting compilation in watch mode...');
       expect(readFileSync(join(outputPath, 'src/index.js'), 'utf-8')).toMatch(
         'export const value = 1;'
       );

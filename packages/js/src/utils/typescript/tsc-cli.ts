@@ -18,7 +18,7 @@ export function stripTscErrorSummary(output: string): string {
 }
 
 const watchStatusPattern =
-  /^(?:\[[^\]]+\]|\S.* -) (Starting compilation in watch mode\.\.\.|File change detected\. Starting incremental compilation\.\.\.|Found (\d+) errors?\. Watching for file changes\.)\r?$/;
+  /^\S.* - (Starting compilation in watch mode\.\.\.|File change detected\. Starting incremental compilation\.\.\.|Found (\d+) errors?\. Watching for file changes\.)\r?$/;
 
 /**
  * Parses a `tsc --watch` status line into the diagnostic code TypeScript 6

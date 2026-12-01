@@ -279,12 +279,10 @@ function watchWithTscCli(
     getTscCliPath(backend),
     ...getTscCliArgs(tsConfigPath, tsConfig.options),
     '--watch',
+    // TypeScript 6's watch host prints plain text whatever `pretty` is set to.
+    '--pretty',
+    'false',
   ];
-  // TypeScript 6 picks the pretty reporter for a terminal, and `tsc` would
-  // only see the pipe.
-  if (tsConfig.options.pretty === undefined && process.stdout.isTTY) {
-    args.push('--pretty');
-  }
   const child = spawn(process.execPath, args, {
     stdio: ['ignore', 'pipe', 'inherit'],
     windowsHide: true,
