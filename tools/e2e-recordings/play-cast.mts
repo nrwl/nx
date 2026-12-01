@@ -224,9 +224,10 @@ async function play(cast: string, speed: number) {
     next = 0;
   };
   // A status line on the bottom row, kept out of the recording's way with a
-  // scroll region. Needs a row below the recording's own height.
+  // scroll region. A terminal no taller than the recording can let a full-screen
+  // TUI recording draw over it until the next redraw.
   const rows = process.stdout.isTTY ? process.stdout.rows : 0;
-  const statusBar = rows > header.height;
+  const statusBar = rows >= 2;
   if (statusBar) process.stdout.write(`\x1b[1;${rows - 1}r`);
   const showTime = () => {
     const status = `${paused ? '⏸ paused' : '▶ playing'}  ${clockTime(clock)} / ${clockTime(end)}`;
@@ -289,6 +290,8 @@ function listenForKeys(handlers: {
   };
   if (!process.stdin.isTTY) return stop;
   process.stdin.setRawMode(true);
+  // The prompts' readline pauses stdin when it closes; a 'data' listener alone doesn't resume it.
+  process.stdin.resume();
   process.stdin.on('data', (chunk) => {
     // Keys pressed quickly can arrive together in one chunk.
     for (const [k] of chunk.toString().matchAll(/\x1b\[[A-D]|[^]/g)) {
