@@ -3,6 +3,7 @@ import { rmSync } from 'fs';
 import NodeEnvironment from 'jest-environment-node';
 import { isCI } from 'nx/src/utils/is-ci';
 import { join, relative } from 'path';
+import { workspaceRoot } from '@nx/devkit';
 import { CastRecorder, isE2ERecordingEnabled } from './cast-recorder';
 
 /**
@@ -70,7 +71,10 @@ async function keepOrDiscard(
   } catch (e) {
     report = `Could not build the recording report: ${e}\nRecording: ${recorder.filePath}`;
   }
-  return `\n━━━ e2e recording: ${name} ━━━\n${report}${isCI() ? playFromCloudHint(name) : ''}\n\n`;
+  const hint = isCI()
+    ? playFromCloudHint(name)
+    : `\nPlay it: node tools/e2e-recordings/play-cast.mts ${JSON.stringify(relative(workspaceRoot, recorder.filePath))}`;
+  return `\n━━━ e2e recording: ${name} ━━━\n${report}${hint}\n\n`;
 }
 
 // The recording is one of the task's outputs, which Nx Agents upload for failed tasks too.
