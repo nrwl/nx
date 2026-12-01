@@ -1,4 +1,4 @@
-import { CreateDependencies, logger } from '@nx/devkit';
+import { CreateDependencies, logger, normalizePath } from '@nx/devkit';
 import { getCurrentMavenData } from './maven-data-cache';
 import { createProjectRootMappingsFromProjectConfigurations } from '@nx/devkit/internal';
 
@@ -31,17 +31,22 @@ export const createDependencies: CreateDependencies = async (
     context.projects
   );
 
-  // Extract and transform dependencies from the mavenData
+  // The Maven cache key omits the plugin version, so a cache from an older
+  // plugin can still hold Windows-separated paths after an upgrade.
   const transformedDependencies = mavenData.createDependenciesResults.map(
     (dep) => ({
       ...dep,
       source: dep.source.startsWith('maven:')
         ? dep.source
-        : rootToProjectMap.get(dep.source),
+        : rootToProjectMap.get(normalizePath(dep.source)),
       // External deps use maven: prefix — pass through as-is
       target: dep.target.startsWith('maven:')
         ? dep.target
-        : rootToProjectMap.get(dep.target),
+        : rootToProjectMap.get(normalizePath(dep.target)),
+      // ImplicitDependency has no sourceFile; only normalize when present.
+      ...('sourceFile' in dep && dep.sourceFile != null
+        ? { sourceFile: normalizePath(dep.sourceFile) }
+        : null),
     })
   );
 
