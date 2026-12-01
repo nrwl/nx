@@ -8,12 +8,21 @@
 //!   context or an index wherever it can, and walking where it cannot.
 //! - `scope` keeps an entry to its project's files, out of nested projects.
 //! - `file_map` is the source a regular fileset expands from.
+//! - `glob_matches` keeps each glob's matches over a sorted list and
+//!   resolves a group against it, for disk listings and tracked scopes alike.
+//! - `listing` is the files under many roots in one walk, or the ignored
+//!   index's listed files, with the glob matches found in them.
+//!   `disk_batch` resolves a call's groups from one, walked or kept.
 
+mod disk_batch;
 mod entries;
 mod expansion;
 mod file_map;
+mod glob_matches;
+mod listing;
 mod scope;
 
+pub(crate) use disk_batch::DiskBatch;
 pub(crate) use entries::{FileSet, Negation, Positive};
 pub use expansion::FilesExpansion;
 #[cfg(test)]
@@ -23,6 +32,11 @@ pub(crate) use expansion::{
 };
 pub(crate) use expansion::{parse_group, validate_files_glob, validate_files_globs};
 pub(crate) use file_map::{PathIndex, fold_files, match_file_map};
+pub(crate) use glob_matches::{
+    CallMatches, EntryMatches, Excluded, GlobEntries, GlobMatches, GlobRules, RootState,
+    SortedPaths, below, exact,
+};
+pub(crate) use listing::DiskListing;
 pub(crate) use scope::{ProjectScope, ScopedMatcher, scope_roots};
 
 #[cfg(test)]
