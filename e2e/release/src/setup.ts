@@ -1,4 +1,11 @@
-import { closeSync, mkdtempSync, openSync, readSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  mkdtempSync,
+  openSync,
+  readSync,
+} from 'node:fs';
 import { basename, join } from 'node:path';
 
 // Release snapshots assert CLI output, not GitHub's workflow-command wrappers.
@@ -39,51 +46,88 @@ try {
   probeFile = undefined;
 }
 
+const MAX_READ_BYTES = 4_000_000;
 const MAX_PRINTED_CHARS = 1_000_000;
+// Process, exit and watch records hold the exit-tail evidence, so they are
+// printed before samples, marks and measures when not everything fits.
+const FIRST_EVENTS: ReadonlySet<unknown> = new Set([
+  'copy',
+  'dlopen',
+  'exit',
+  'exited',
+  'reparented',
+  'start',
+  'watch',
+]);
 afterAll(() => {
   if (!probeFile) {
     return;
   }
   try {
-    const buffer = Buffer.alloc(MAX_PRINTED_CHARS + 1);
-    const fd = openSync(probeFile, 'r');
+    const buffer = Buffer.alloc(MAX_READ_BYTES + 1);
+    // A FIFO or symlink put in the file's place can't hang or redirect the read.
+    const fd = openSync(
+      probeFile,
+      constants.O_RDONLY |
+        (constants.O_NONBLOCK ?? 0) |
+        (constants.O_NOFOLLOW ?? 0)
+    );
     let length: number;
     try {
-      length = readSync(fd, buffer, 0, buffer.length, 0);
+      length = fstatSync(fd).isFile()
+        ? readSync(fd, buffer, 0, buffer.length, 0)
+        : 0;
     } finally {
       closeSync(fd);
     }
-    const truncated = length > MAX_PRINTED_CHARS;
     // Any process with the suite's env can write to the file. GitHub's runner
     // acts on `::command` at a line start and `##[command]` anywhere, and nx can
     // split a long line with stderr output. Re-serialized JSON has '#' and '::'
-    // only inside strings, where their unicode escapes decode back.
-    const printed = buffer
-      .subarray(0, Math.min(length, MAX_PRINTED_CHARS))
+    // only inside strings, and every printed character is printable ASCII:
+    // escapes inside strings decode back to the original text.
+    const first: string[] = [];
+    const rest: string[] = [];
+    for (const line of buffer
+      .subarray(0, Math.min(length, MAX_READ_BYTES))
       .toString('utf-8')
-      .split('\n')
-      .flatMap((line) => {
-        try {
-          const record = JSON.parse(line);
-          return record && typeof record === 'object' && !Array.isArray(record)
-            ? [
-                JSON.stringify(record).replace(/"(?:[^"\\]|\\.)*"/g, (text) =>
-                  text.replaceAll('#', '\\u0023').replaceAll(':', '\\u003a')
-                ),
-              ]
-            : [];
-        } catch {
-          return [];
+      .split('\n')) {
+      try {
+        const record = JSON.parse(line);
+        if (!record || typeof record !== 'object' || Array.isArray(record)) {
+          continue;
         }
-      })
-      .join('\n');
+        const text = JSON.stringify(record)
+          .replace(/"(?:[^"\\]|\\.)*"/g, (value) =>
+            value.replaceAll('#', '\\u0023').replaceAll(':', '\\u003a')
+          )
+          .replace(
+            /[^\x20-\x7e]/g,
+            (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
+          );
+        (FIRST_EVENTS.has(record.event) ? first : rest).push(text);
+      } catch {}
+    }
+    const printed: string[] = [];
+    let size = 0;
+    let dropped = 0;
+    for (const text of [...first, ...rest]) {
+      if (size + text.length + 1 > MAX_PRINTED_CHARS) {
+        dropped++;
+        continue;
+      }
+      printed.push(text);
+      size += text.length + 1;
+    }
+    const unread = length > MAX_READ_BYTES;
     const testFile = basename(expect.getState().testPath ?? '').replace(
       /[^\w.-]/g,
       '_'
     );
     process.stdout.write(
-      `\nNXPROBE-BEGIN ${testFile}\n${printed}${
-        truncated ? '\nNXPROBE-TRUNCATED' : ''
+      `\nNXPROBE-BEGIN ${testFile}\n${printed.join('\n')}${
+        dropped > 0 || unread
+          ? `\nNXPROBE-TRUNCATED dropped=${dropped}${unread ? ' unread' : ''}`
+          : ''
       }\nNXPROBE-END\n`
     );
   } catch {}

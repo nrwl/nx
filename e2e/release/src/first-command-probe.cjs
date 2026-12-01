@@ -4,7 +4,7 @@
 // after each test file. It must not change a process's behavior or output. The
 // one visible trace is a probe frame in the stack of an error thrown through
 // process.emit, fs.copyFileSync or process.dlopen. Records hold only numbers,
-// file and directory names, and words from the fixed sets below.
+// file, directory and device names, and words from the fixed sets below.
 const fs = require('fs');
 const os = require('os');
 const { basename, dirname } = require('path');
@@ -26,6 +26,14 @@ const {
   statSync,
   writeSync,
 } = fs;
+// Another process with the suite's env could put a FIFO or a symlink in the
+// records file's place: opening fails instead of blocking or following it.
+const APPEND_FLAGS =
+  fs.constants.O_WRONLY |
+  fs.constants.O_APPEND |
+  fs.constants.O_CREAT |
+  (fs.constants.O_NONBLOCK ?? 0) |
+  (fs.constants.O_NOFOLLOW ?? 0);
 
 const MAX_RECORDS = 400;
 const MAX_SAMPLES = 120;
@@ -34,6 +42,10 @@ const MIN_MEASURE_MS = 10;
 const SAMPLE_MS = 500;
 const WATCH_MS = 50;
 const WATCH_LIMIT_MS = 120_000;
+const MAX_RUNS = 200;
+const MAX_BOUNDARIES = 40;
+const MAX_SCANS = 80;
+const SCAN_EVERY_MS = 250;
 // Recorded in place of a process's first argument only when it is one of these.
 const KNOWN_COMMANDS = new Set([
   'add',
@@ -180,6 +192,172 @@ const EXIT_LISTENERS = new Set([
   'removeDbConnections',
   'removeTempInstallDirectories',
 ]);
+// Kernel functions a blocked task commonly waits in, as /proc/<pid>/wchan names
+// them: lock and sleep primitives are skipped, so the caller shows. Any other
+// name is recorded as '?' and the 32-bit FNV-1a hash of the name, which the
+// kernel release in the daemon's start record lets us resolve.
+const WCHANS = new Set([
+  '__alloc_pages_slowpath',
+  '__bread_gfp',
+  '__filemap_fdatawait_range',
+  '__filemap_get_folio',
+  '__folio_lock',
+  '__fput',
+  '__lock_page',
+  '__percpu_down_read',
+  '__vm_munmap',
+  '__wait_on_buffer',
+  'add_transaction_credits',
+  'balance_dirty_pages',
+  'balance_dirty_pages_ratelimited_flags',
+  'blk_mq_get_tag',
+  'blkcg_maybe_throttle_current',
+  'do_epoll_wait',
+  'do_exit',
+  'do_fsync',
+  'do_futex',
+  'do_group_exit',
+  'do_nanosleep',
+  'do_renameat2',
+  'do_select',
+  'do_sys_poll',
+  'do_truncate',
+  'do_unlinkat',
+  'do_user_addr_fault',
+  'do_vmi_munmap',
+  'do_wait',
+  'ep_poll',
+  'evict',
+  'exit_files',
+  'exit_mm',
+  'exit_mmap',
+  'ext4_alloc_da_blocks',
+  'ext4_da_write_begin',
+  'ext4_evict_inode',
+  'ext4_rename',
+  'ext4_sync_file',
+  'ext4_truncate',
+  'ext4_unlink',
+  'ext4_writepages',
+  'file_write_and_wait_range',
+  'filemap_fault',
+  'filemap_fdatawait_range',
+  'filemap_get_pages',
+  'filemap_write_and_wait_range',
+  'filename_create',
+  'folio_wait_bit',
+  'folio_wait_bit_common',
+  'folio_wait_writeback',
+  'futex_do_wait',
+  'futex_wait',
+  'futex_wait_queue',
+  'futex_wait_queue_me',
+  'generic_perform_write',
+  'hrtimer_nanosleep',
+  'iterate_dir',
+  'jbd2__journal_start',
+  'jbd2_complete_transaction',
+  'jbd2_journal_stop',
+  'jbd2_log_wait_commit',
+  'kernel_clone',
+  'kernel_wait4',
+  'lock_mm_and_find_vma',
+  'lock_rename',
+  'lookup_slow',
+  'mem_cgroup_handle_over_high',
+  'mmap_region',
+  'mmput',
+  'open_last_lookups',
+  'ovl_copy_up_flags',
+  'ovl_copy_up_one',
+  'path_openat',
+  'percpu_rwsem_wait',
+  'pipe_read',
+  'pipe_write',
+  'rq_qos_wait',
+  'shrink_folio_list',
+  'start_this_handle',
+  'submit_bio_wait',
+  'synchronize_rcu',
+  'task_work_run',
+  'throttle_direct_reclaim',
+  'truncate_inode_pages_final',
+  'truncate_inode_pages_range',
+  'try_to_free_mem_cgroup_pages',
+  'unix_stream_read_generic',
+  'unmap_vmas',
+  'vfs_fsync_range',
+  'vfs_rename',
+  'vfs_unlink',
+  'vm_mmap_pgoff',
+  'wait_on_page_bit_common',
+  'wait_task_inactive',
+  'wait_transaction_locked',
+  'wait_woken',
+  'walk_component',
+  'wbt_wait',
+  'writeback_single_inode',
+  'xfs_ilock',
+  'xfs_log_force_seq',
+  'xfs_trans_alloc',
+  'xlog_grant_head_wait',
+]);
+// Mount options that say how a filesystem syncs and journals. A number after
+// '=' is kept; every other option is dropped.
+const MOUNT_OPTIONS = new Set([
+  'auto_da_alloc',
+  'barrier',
+  'barrier=N',
+  'commit=N',
+  'data=journal',
+  'data=ordered',
+  'data=writeback',
+  'delalloc',
+  'dioread_nolock',
+  'discard',
+  'journal_async_commit',
+  'journal_checksum',
+  'lazytime',
+  'noatime',
+  'noauto_da_alloc',
+  'nobarrier',
+  'nodelalloc',
+  'nodiscard',
+  'relatime',
+  'ro',
+  'rw',
+  'sync',
+  'volatile',
+]);
+// FUSE adds a subtype the mounting program picks, so it is recorded as 'fuse'.
+const FS_TYPES = new Set([
+  '9p',
+  'btrfs',
+  'ext2',
+  'ext3',
+  'ext4',
+  'f2fs',
+  'fuse',
+  'fuseblk',
+  'nfs',
+  'nfs4',
+  'overlay',
+  'ramfs',
+  'tmpfs',
+  'virtiofs',
+  'xfs',
+  'zfs',
+]);
+const MAX_DEVICES = 8;
+const MAX_THREAD_KEYS = 120;
+const KERNEL_FLAVORS = new Set([
+  'aws',
+  'azure',
+  'cloud',
+  'gcp',
+  'generic',
+  'kvm',
+]);
 const EVAL_FLAG = /^(-[a-z]*[ep]|--eval|--print)(=|$)/;
 
 try {
@@ -262,13 +440,16 @@ function procStat(pid) {
     return {
       state: letter(fields[0]),
       ppid: integer(fields[1]),
+      // PF_EXITING (0x4) is set once the kernel has begun tearing it down.
+      flags: integer(fields[6]),
+      minflt: integer(fields[7]),
+      majflt: integer(fields[9]),
       utime: integer(fields[11]),
       stime: integer(fields[12]),
       cutime: integer(fields[13]),
       cstime: integer(fields[14]),
       threads: integer(fields[17]),
       starttime: integer(fields[19]),
-      blkioTicks: integer(fields[39]),
     };
   } catch (error) {
     return error?.code === 'ENOENT' || error?.code === 'ESRCH'
@@ -314,34 +495,106 @@ function schedstatOfAllThreads() {
   return total;
 }
 
-// One [kind, state, syscall number] per thread: what each thread waits in.
+function fnv1a(text) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+// Reading wchan takes a spinlock only. /proc/<pid>/syscall is not read: for a
+// task still on a run queue the kernel puts the reader to sleep until it leaves.
+function wchan(path) {
+  try {
+    const raw = readFileSync(path, 'utf8').trim();
+    if (raw === '' || raw === '0') {
+      return undefined;
+    }
+    const name = raw.replace(
+      /\.(?:isra|constprop|part|cold|llvm)(?:\.\d+)?/g,
+      ''
+    );
+    if (WCHANS.has(name)) {
+      return name;
+    }
+    return /^[A-Za-z_][\w.]{0,127}$/.test(name) ? `?${fnv1a(name)}` : '<other>';
+  } catch {
+    return undefined;
+  }
+}
+
+function threadKind(tid, pid, statText) {
+  if (Number(tid) === pid) {
+    return 'main';
+  }
+  const name = statText.slice(
+    statText.indexOf('(') + 1,
+    statText.lastIndexOf(')')
+  );
+  return THREAD_KINDS.has(name) ? name : '<other>';
+}
+
+// One [kind, state, wait site] per thread of this process.
 function threadSnapshot() {
   const threads = [];
   for (const tid of taskIds()) {
     let kind;
     let state;
-    let call;
     try {
       const text = readFileSync(`/proc/self/task/${tid}/stat`, 'utf8');
-      const close = text.lastIndexOf(')');
-      const name = text.slice(text.indexOf('(') + 1, close);
-      kind =
-        Number(tid) === process.pid
-          ? 'main'
-          : THREAD_KINDS.has(name)
-            ? name
-            : '<other>';
-      state = letter(text.slice(close + 2, close + 3));
+      kind = threadKind(tid, process.pid, text);
+      state = letter(text.slice(text.lastIndexOf(')') + 2).slice(0, 1));
     } catch {}
-    try {
-      const first = readFileSync(`/proc/self/task/${tid}/syscall`, 'utf8')
-        .split(' ', 1)[0]
-        .trim();
-      call = first === 'running' ? first : integer(first);
-    } catch {}
-    threads.push([kind, state, call]);
+    threads.push([kind, state, wchan(`/proc/self/task/${tid}/wchan`)]);
   }
   return threads.length > 0 ? threads : undefined;
+}
+
+// What every thread of another process is doing, as counts of
+// 'kind|state|wait site'. `budget.keys` bounds new keys across all scans.
+function scanThreads(pid, counts, budget) {
+  let tids = [];
+  try {
+    tids = readdirSync(`/proc/${pid}/task`)
+      .filter((tid) => /^\d+$/.test(tid))
+      .slice(0, MAX_THREADS);
+  } catch {}
+  for (const tid of tids) {
+    try {
+      const text = readFileSync(`/proc/${pid}/task/${tid}/stat`, 'utf8');
+      const key = `${threadKind(tid, pid, text)}|${letter(
+        text.slice(text.lastIndexOf(')') + 2).slice(0, 1)
+      )}|${wchan(`/proc/${pid}/task/${tid}/wchan`) ?? '-'}`;
+      if (key in counts) {
+        counts[key]++;
+      } else if (budget.keys > 0) {
+        budget.keys--;
+        counts[key] = 1;
+      }
+    } catch {}
+  }
+}
+
+// Bytes this process caused to be read and written, by syscalls and on disk.
+function procIo(pid) {
+  try {
+    const text = readFileSync(`/proc/${pid}/io`, 'utf8');
+    const value = (key) => {
+      const match = new RegExp(`^${key}: (\\d+)$`, 'm').exec(text);
+      return match ? Number(match[1]) : undefined;
+    };
+    return [
+      value('rchar'),
+      value('wchar'),
+      value('read_bytes'),
+      value('write_bytes'),
+      value('cancelled_write_bytes'),
+    ];
+  } catch {
+    return undefined;
+  }
 }
 
 // [some, full] stall totals in ms.
@@ -407,6 +660,165 @@ function systemSnapshot() {
   };
 }
 
+function firstNumber(text, regex) {
+  const match = regex.exec(text);
+  return match ? Number(match[1]) : undefined;
+}
+
+// Where the disk backs up: per device, [I/Os in flight, ms busy, weighted ms
+// queued, sectors written]; per ext4 journal, [transactions, then average ms
+// waiting for, locked in, flushing ordered data for and logging a transaction,
+// then average commit us]; dirty and writeback pages host-wide and in the
+// container; and the container's bytes and I/Os per device.
+function diskSnapshot() {
+  const result = {};
+  try {
+    const devices = {};
+    for (const line of readFileSync('/proc/diskstats', 'utf8').split('\n')) {
+      const fields = line.trim().split(/\s+/);
+      const name = fields[2];
+      if (
+        !name ||
+        !/^[a-z0-9-]{1,32}$/.test(name) ||
+        /^(loop|ram|zram|sr)/.test(name) ||
+        !(integer(fields[3]) + integer(fields[7]))
+      ) {
+        continue;
+      }
+      devices[name] = [
+        integer(fields[11]),
+        integer(fields[12]),
+        integer(fields[13]),
+        integer(fields[9]),
+      ];
+      if (Object.keys(devices).length >= MAX_DEVICES) break;
+    }
+    result.devices = devices;
+  } catch {}
+  try {
+    const journals = {};
+    for (const name of readdirSync('/proc/fs/jbd2').slice(0, MAX_DEVICES)) {
+      if (!/^[a-z0-9-]{1,40}$/.test(name)) continue;
+      try {
+        const text = readFileSync(`/proc/fs/jbd2/${name}/info`, 'utf8');
+        journals[name] = [
+          firstNumber(text, /^(\d+) transactions/m),
+          firstNumber(text, /(\d+)ms waiting for transaction/),
+          firstNumber(text, /(\d+)ms transaction was being locked/),
+          firstNumber(text, /(\d+)ms flushing data/),
+          firstNumber(text, /(\d+)ms logging transaction/),
+          firstNumber(text, /(\d+)us average transaction commit time/),
+        ];
+      } catch {}
+    }
+    result.journals = journals;
+  } catch {}
+  try {
+    const text = readFileSync('/proc/vmstat', 'utf8');
+    result.hostDirtyPages = [
+      firstNumber(text, /^nr_dirty (\d+)$/m),
+      firstNumber(text, /^nr_writeback (\d+)$/m),
+    ];
+  } catch {}
+  try {
+    const text = readFileSync('/sys/fs/cgroup/memory.stat', 'utf8');
+    result.cgroupDirtyBytes = [
+      firstNumber(text, /^file_dirty (\d+)$/m),
+      firstNumber(text, /^file_writeback (\d+)$/m),
+    ];
+  } catch {}
+  try {
+    const io = {};
+    for (const line of readFileSync('/sys/fs/cgroup/io.stat', 'utf8')
+      .split('\n')
+      .slice(0, MAX_DEVICES)) {
+      const match =
+        /^(\d+:\d+) rbytes=(\d+) wbytes=(\d+) rios=(\d+) wios=(\d+)/.exec(line);
+      if (match) {
+        io[match[1]] = match.slice(2).map(Number);
+      }
+    }
+    result.cgroupIo = io;
+  } catch {}
+  return result;
+}
+
+// Type and sync-related options of the filesystem holding a path.
+function mountFacts(path) {
+  try {
+    const real = realpathSync(path);
+    let best;
+    for (const line of readFileSync('/proc/self/mountinfo', 'utf8').split(
+      '\n'
+    )) {
+      const separator = line.indexOf(' - ');
+      if (separator < 0) continue;
+      const left = line.slice(0, separator).split(' ');
+      const right = line.slice(separator + 3).split(' ');
+      // mountinfo writes space, tab, newline and backslash as octal escapes.
+      const mountPoint = (left[4] ?? '').replace(/\\([0-7]{3})/g, (_, code) =>
+        String.fromCharCode(parseInt(code, 8))
+      );
+      const contains =
+        mountPoint === '/' ||
+        real === mountPoint ||
+        real.startsWith(mountPoint + '/');
+      if (mountPoint && contains && mountPoint.length >= (best?.length ?? 0)) {
+        best = {
+          length: mountPoint.length,
+          type: right[0],
+          options: `${left[5] ?? ''},${right[2] ?? ''}`.split(','),
+        };
+      }
+    }
+    if (!best) {
+      return undefined;
+    }
+    return {
+      type: FS_TYPES.has(best.type)
+        ? best.type
+        : best.type?.startsWith('fuse.')
+          ? 'fuse'
+          : '<other>',
+      options: [
+        ...new Set(
+          best.options.filter(
+            (option) =>
+              /^[a-z_]{1,24}(=[a-z0-9_-]{1,24})?$/.test(option) &&
+              MOUNT_OPTIONS.has(option.replace(/=\d+$/, '=N'))
+          )
+        ),
+      ],
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+// The kernel release as numbers and a known flavor, the container's CPU limit
+// as [quota us or 'max', period us], and Yama's ptrace scope.
+function hostFacts() {
+  const facts = {};
+  try {
+    const release = os.release();
+    facts.kernel = (release.match(/\d+/g) ?? []).slice(0, 6).map(Number);
+    const flavor = release.split('-').pop();
+    facts.kernelFlavor = KERNEL_FLAVORS.has(flavor) ? flavor : '<other>';
+  } catch {}
+  try {
+    const [quota, period] = readFileSync('/sys/fs/cgroup/cpu.max', 'utf8')
+      .trim()
+      .split(' ');
+    facts.cpuMax = [quota === 'max' ? 'max' : integer(quota), integer(period)];
+  } catch {}
+  try {
+    facts.yama = integer(
+      readFileSync('/proc/sys/kernel/yama/ptrace_scope', 'utf8').trim()
+    );
+  } catch {}
+  return facts;
+}
+
 // rawListeners reads no property of a listener, unlike listeners(), and only
 // own data properties of non-Proxy functions are read, so no listener code runs.
 function ownValue(target, key) {
@@ -451,17 +863,26 @@ function install(file) {
   const isDaemon = isNx && NX_DAEMON.test(script);
   const isDetailed = isClient || isDaemon;
   let records = 0;
+  // A tenth of a unit is enough for any value here, and it keeps each test
+  // file's records under the printed limit.
+  const round = (key, value) =>
+    typeof value === 'number' && !Number.isInteger(value)
+      ? Math.round(value * 10) / 10
+      : value;
   const write = (event, getData, uncapped = false) => {
     if (!uncapped && records++ >= MAX_RECORDS) return;
     try {
       const line =
-        JSON.stringify({
-          pid: process.pid,
-          event,
-          at: dateNow(),
-          ...getData(),
-        }) + '\n';
-      const fd = openSync(file, 'a');
+        JSON.stringify(
+          {
+            pid: process.pid,
+            event,
+            at: dateNow(),
+            ...getData(),
+          },
+          round
+        ) + '\n';
+      const fd = openSync(file, APPEND_FLAGS, 0o600);
       try {
         writeSync(fd, line);
       } finally {
@@ -489,6 +910,9 @@ function install(file) {
           ? generator
           : undefined,
       ...systemSnapshot(),
+      disk: isDaemon ? diskSnapshot() : undefined,
+      host: isDaemon ? hostFacts() : undefined,
+      cwdFs: isDaemon ? mountFacts('.') : undefined,
     };
   });
 
@@ -556,6 +980,18 @@ function install(file) {
     }
   };
 
+  // The inode at the binding's path at load and at exit: a different inode or
+  // none at exit means this process maps a file that was renamed over or
+  // deleted, which the kernel frees only when the last mapping goes away.
+  let bindingPath;
+  const bindingStat = () => {
+    try {
+      const stat = statSync(bindingPath);
+      return [stat.ino, stat.nlink];
+    } catch (error) {
+      return error?.code === 'ENOENT' ? 'gone' : undefined;
+    }
+  };
   const dlopen = process.dlopen;
   process.dlopen = function (module, filename) {
     const t = clock();
@@ -565,10 +1001,23 @@ function install(file) {
       ok = true;
       return result;
     } finally {
+      let first = false;
+      try {
+        first =
+          ok &&
+          bindingPath === undefined &&
+          typeof filename === 'string' &&
+          filename.endsWith('.node');
+        if (first) {
+          bindingPath = filename;
+        }
+      } catch {}
       write('dlopen', () => ({
         file: typeof filename === 'string' ? basename(filename) : undefined,
         ok,
         ms: clock() - t,
+        inode: first ? bindingStat() : undefined,
+        fs: first && isDetailed ? mountFacts(dirname(filename)) : undefined,
       }));
     }
   };
@@ -610,9 +1059,14 @@ function install(file) {
   }
 
   // The daemon's parent is the nx client that spawned it, and its grandparent
-  // runs that client (native pnpm for `pnpm exec nx`). Their states, one
-  // letter per 50 ms run-length encoded, and the moment each one dies place the
-  // time between a client's 'exit' event and its parent's exit.
+  // runs that client (native pnpm for `pnpm exec nx`). Each run of one state
+  // letter keeps when it was first and last seen, in ms after `since`: a
+  // CPU-starved daemon ticks late, so a change lies between two runs. Around
+  // each uninterruptible (D) run the watcher reads the target's scheduler,
+  // fault and I/O counters and the container's throttling and I/O stall, and
+  // during it, where the target and each of its threads wait. A stat read
+  // holds a reference to the target's memory, and the reader frees that memory
+  // if the target let go of it meanwhile: the slowest read and scan show that.
   let flushWatch = () => {};
   if (isDaemon) {
     try {
@@ -630,10 +1084,18 @@ function install(file) {
         },
       ].filter((target) => target.stat?.starttime !== undefined);
       for (const target of targets) {
-        target.history = '';
-        target.run = { state: undefined, count: 0 };
+        target.runs = [];
+        target.droppedRuns = 0;
+        target.boundaries = 0;
+        target.diskSnapshots = 0;
+        target.scans = 0;
+        target.lastScanAt = -Infinity;
+        target.threadKeys = { keys: MAX_THREAD_KEYS };
+        target.maxReadMs = 0;
+        target.maxScanMs = 0;
       }
       const startedAt = clock();
+      const since = Math.round(origin + startedAt);
       let lastTick = startedAt;
       let maxLateMs = 0;
       let reparentedAt;
@@ -645,25 +1107,102 @@ function install(file) {
           write('reparented', () => ({ reparentedAt }), true);
         }
       };
+      const counters = (target, stat) => {
+        if (target.boundaries >= MAX_BOUNDARIES) return undefined;
+        target.boundaries++;
+        const cpu = cgroupCpu();
+        return {
+          sched: schedstat(`/proc/${target.pid}/schedstat`),
+          io: procIo(target.pid),
+          faults: [stat.minflt, stat.majflt],
+          throttled: cpu ? [cpu.throttledPeriods, cpu.throttledMs] : undefined,
+          ioStall: pressure('/sys/fs/cgroup/io.pressure'),
+        };
+      };
       const close = (target) => {
-        if (target.run.count > 0) {
-          target.history += `${target.run.state ?? '?'}${target.run.count}`;
-          target.run = { state: undefined, count: 0 };
+        if (!target.run) return;
+        if (target.runs.length < MAX_RUNS) {
+          target.runs.push(target.run);
+        } else {
+          target.droppedRuns++;
+        }
+        target.run = undefined;
+      };
+      const observe = (target, stat, now) => {
+        const at = Math.round(now - startedAt);
+        let run = target.run;
+        if (run && run.s === stat.state) {
+          run.l = at;
+          run.n++;
+          run.tmin = Math.min(run.tmin, stat.threads);
+          run.tmax = Math.max(run.tmax, stat.threads);
+        } else {
+          const boundary =
+            stat.state === 'D' || stat.state === 'Z' || run?.s === 'D';
+          close(target);
+          run = target.run = {
+            s: stat.state,
+            f: at,
+            l: at,
+            n: 1,
+            tmin: stat.threads,
+            tmax: stat.threads,
+            counters: boundary ? counters(target, stat) : undefined,
+          };
+          if (stat.state === 'D' && target.diskSnapshots < 8) {
+            target.diskSnapshots++;
+            run.disk = diskSnapshot();
+          }
+        }
+        if (stat.state !== 'D') return;
+        const site = wchan(`/proc/${target.pid}/wchan`) ?? '-';
+        run.wchan ??= {};
+        if (site in run.wchan || Object.keys(run.wchan).length < 6) {
+          run.wchan[site] = (run.wchan[site] ?? 0) + 1;
+        }
+        if (
+          run.n >= 2 &&
+          target.scans < MAX_SCANS &&
+          now - target.lastScanAt >= SCAN_EVERY_MS
+        ) {
+          target.scans++;
+          target.lastScanAt = now;
+          run.threads ??= {};
+          const scanStart = clock();
+          scanThreads(target.pid, run.threads, target.threadKeys);
+          target.maxScanMs = Math.max(target.maxScanMs, clock() - scanStart);
+          run.scans = (run.scans ?? 0) + 1;
         }
       };
       const report = (target) => {
         if (target.reported) return;
         target.reported = true;
         close(target);
+        const cpu = target.deadAt === undefined ? undefined : cgroupCpu();
         write(
           'watch',
           () => ({
             who: target.who,
-            history: target.history.slice(0, 2000),
+            since,
+            runs: target.runs,
+            droppedRuns: target.droppedRuns,
+            lastAliveAt: target.lastAliveAt,
             deadAt: target.deadAt,
             goneAt: target.goneAt,
             last: target.last,
             maxLateMs,
+            maxReadMs: target.maxReadMs,
+            maxScanMs: target.maxScanMs,
+            end:
+              target.deadAt === undefined
+                ? undefined
+                : {
+                    throttled: cpu
+                      ? [cpu.throttledPeriods, cpu.throttledMs]
+                      : undefined,
+                    ioStall: pressure('/sys/fs/cgroup/io.pressure'),
+                    disk: diskSnapshot(),
+                  },
           }),
           true
         );
@@ -686,7 +1225,9 @@ function install(file) {
           }
           for (const target of targets) {
             if (target.reported) continue;
+            const readStart = clock();
             const stat = procStat(target.pid);
+            target.maxReadMs = Math.max(target.maxReadMs, clock() - readStart);
             if (stat === undefined) {
               continue;
             }
@@ -699,20 +1240,18 @@ function install(file) {
             if (stat.state === 'Z' || stat.state === 'X') {
               target.deadAt ??= origin + now;
             } else {
+              target.lastAliveAt = origin + now;
               target.last = {
                 state: stat.state,
                 threads: stat.threads,
                 utime: stat.utime,
                 stime: stat.stime,
-                blkioTicks: stat.blkioTicks,
+                flags: stat.flags,
+                minflt: stat.minflt,
+                majflt: stat.majflt,
               };
             }
-            if (stat.state === target.run.state) {
-              target.run.count++;
-            } else {
-              close(target);
-              target.run = { state: stat.state, count: 1 };
-            }
+            observe(target, stat, now);
           }
           if (
             (reparentWritten && targets.every((target) => target.reported)) ||
@@ -763,7 +1302,7 @@ function install(file) {
           self: procStat('self'),
           mainSched: schedstat('/proc/self/schedstat'),
           resources: activeResources(),
-          threads: isDetailed ? threadSnapshot() : undefined,
+          binding: bindingPath === undefined ? undefined : bindingStat(),
           ...systemSnapshot(),
         };
       },
