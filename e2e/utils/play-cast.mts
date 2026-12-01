@@ -1,7 +1,6 @@
 // Replays an e2e recording in this terminal.
 //   node e2e/utils/play-cast.mts <file.cast>
-//   node e2e/utils/play-cast.mts --from-log <saved task log>
-//   node e2e/utils/play-cast.mts --run <runId> --task <taskId>   (fetches the task's outputs, or its log, from Nx Cloud)
+//   node e2e/utils/play-cast.mts --run <runId> --task <taskId>   (fetches the task's outputs from Nx Cloud)
 // Options: --pick <n | part of the test name> (when there are several), --save <file.cast>, --speed <x>,
 //   --idle <seconds> (cap on pauses; 0 plays in real time, default from the recording)
 // Keys while playing: space pauses and resumes, ← → seek 1s, q quits.
@@ -15,13 +14,11 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gunzipSync } from 'node:zlib';
 import { parseArgs } from 'node:util';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    'from-log': { type: 'string' },
     run: { type: 'string' },
     task: { type: 'string' },
     pick: { type: 'string' },
@@ -41,13 +38,7 @@ if (values.save) {
 
 function loadCast(): string {
   if (positionals[0]) return readFileSync(positionals[0], 'utf-8');
-  if (values['from-log']) {
-    return pickCast(castsFromLog(readFileSync(values['from-log'], 'utf-8')));
-  }
-  if (values.run && values.task) {
-    const casts = castsFromArtifact();
-    return pickCast(casts.length ? casts : castsFromLog(fetchTaskLog()));
-  }
+  if (values.run && values.task) return pickCast(castsFromArtifact());
   console.error(
     readFileSync(new URL(import.meta.url), 'utf-8')
       .split('\n')
@@ -55,25 +46,6 @@ function loadCast(): string {
       .join('\n')
   );
   process.exit(1);
-}
-
-function fetchTaskLog(): string {
-  const query = `task=${encodeURIComponent(`${values.run}:${values.task}`)}`;
-  const response = execFileSync(
-    'pnpm',
-    ['nx-cloud', 'api', `/nx-cloud/data/batch/v0/task-logs?${query}`],
-    { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'inherit'] }
-  );
-  const item = JSON.parse(response.slice(response.indexOf('{'))).items[0];
-  if (!item?.url) {
-    console.error(`No log for ${values.task}: ${item?.error?.message}`);
-    console.error('A run is only available once it finishes.');
-    process.exit(1);
-  }
-  return execFileSync('sh', ['-c', 'curl -sf "$0" | tar -xzO', item.url], {
-    encoding: 'utf-8',
-    maxBuffer: 512 * 1024 * 1024,
-  });
 }
 
 // The task's outputs hold its recordings (e2e-recording-outputs-plugin.ts);
@@ -110,23 +82,11 @@ function castsFromArtifact(): string[] {
   }
 }
 
-// Matches the block written by embedCastForLog in cast-embed.ts.
-function castsFromLog(log: string): string[] {
-  const text = log.replace(/\x1b\[[0-9;]*m/g, '');
-  return [
-    ...text.matchAll(
-      /^----- BEGIN NX E2E RECORDING[^\n]*\n([A-Za-z0-9+/=\s]+?)\n----- END NX E2E RECORDING -----/gm
-    ),
-  ].map((m) =>
-    gunzipSync(Buffer.from(m[1].replace(/\s+/g, ''), 'base64')).toString(
-      'utf-8'
-    )
-  );
-}
-
 function pickCast(blocks: string[]): string {
   if (blocks.length === 0) {
-    console.error('No e2e recordings found.');
+    console.error(
+      'No e2e recordings found. A run is only available once it finishes.'
+    );
     process.exit(1);
   }
   const titles = blocks.map((b) => JSON.parse(b.split('\n')[0]).title ?? '');

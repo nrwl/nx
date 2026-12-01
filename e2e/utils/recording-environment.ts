@@ -4,14 +4,12 @@ import NodeEnvironment from 'jest-environment-node';
 import { isCI } from 'nx/src/utils/is-ci';
 import { join, relative } from 'path';
 import { CastRecorder, isE2ERecordingEnabled } from './cast-recorder';
-import { embedCastForLog } from './cast-embed';
 
 /**
  * Records each test into `<project>/dist/recordings/<test file>/<test name>.cast`
- * unless `NX_E2E_RECORD=false`; the e2e-local targets list that folder as an
- * output. Locally every recording is kept. On CI, failing tests and passing tests
- * slower than `NX_E2E_RECORD_SLOW_SECONDS` (default 120) are kept and embedded in
- * the log; failures also print a report in both places.
+ * unless `NX_E2E_RECORD=false`; the e2e tasks list it as an output. Locally every
+ * recording is kept. On CI, failing tests and passing tests slower than
+ * `NX_E2E_RECORD_SLOW_SECONDS` (default 120) are kept. Failures print a report.
  */
 export default class RecordingEnvironment extends NodeEnvironment {
   private readonly recordingsDir: string;
@@ -58,26 +56,27 @@ async function keepOrDiscard(
   recorder: CastRecorder,
   test: Circus.TestEntry
 ): Promise<string> {
-  const name = fullTestName(test);
-  let summary: string;
-  if (test.errors.length > 0) {
-    // Runs after the test already failed; a recorder error must not hide that failure.
-    try {
-      summary = `━━━ e2e recording: ${name} ━━━\n${await recorder.failureReport()}`;
-    } catch (e) {
-      summary = `━━━ e2e recording: ${name} ━━━\nCould not build the recording report: ${e}\nRecording: ${recorder.filePath}`;
-    }
-  } else {
-    if (!isCI()) return '';
-    const seconds = recorder.elapsed();
-    if (seconds < slowTestSeconds()) {
+  if (test.errors.length === 0) {
+    if (isCI() && recorder.elapsed() < slowTestSeconds()) {
       rmSync(recorder.filePath, { force: true });
-      return '';
     }
-    summary = `━━━ e2e recording kept: ${name} took ${Math.round(seconds)}s ━━━\nRecording: ${recorder.filePath}`;
+    return '';
   }
-  const embedded = isCI() ? `\n${embedCastForLog(recorder.filePath)}` : '';
-  return `\n${summary}${embedded}\n\n`;
+  const name = fullTestName(test);
+  let report: string;
+  // Runs after the test already failed; a recorder error must not hide that failure.
+  try {
+    report = await recorder.failureReport();
+  } catch (e) {
+    report = `Could not build the recording report: ${e}\nRecording: ${recorder.filePath}`;
+  }
+  return `\n━━━ e2e recording: ${name} ━━━\n${report}${isCI() ? playFromCloudHint(name) : ''}\n\n`;
+}
+
+// The recording is one of the task's outputs, which Nx Agents upload for failed tasks too.
+function playFromCloudHint(testName: string): string {
+  const task = `${process.env.NX_TASK_TARGET_PROJECT}:${process.env.NX_TASK_TARGET_TARGET}`;
+  return `\nPlay it: node e2e/utils/play-cast.mts --run <run id> --task "${task}" --pick ${JSON.stringify(testName)}`;
 }
 
 function slowTestSeconds(): number {
