@@ -7,38 +7,71 @@ import {
 import type { IntervalHistogram } from 'perf_hooks';
 
 import type { TrackedDetail } from './perf-hooks';
+import type { NativeSpan } from './perf-report';
+import { getProcessRole, readPerfLoggingMode } from './perf-logging-mode';
 
 // ── Profile collection ────────────────────────────────────────────────────────
-// When NX_PROFILE_OUT is set, every performance measure is captured in memory
-// and flushed to <runDir>/<pid>_<role>.json on process exit.
-// NX_PROFILE_OUT can be any path; dirname(NX_PROFILE_OUT) is used as the run
-// directory where per-PID JSON files are written.
-const PROFILE_OUT = process.env['NX_PROFILE_OUT'];
+// When NX_PERF_LOGGING is a directory, every performance measure and native
+// span is also kept in memory and flushed to <dir>/<pid>_<role>.json on exit.
+const { reportDir } = readPerfLoggingMode();
+const REPORT_DIR = reportDir
+  ? (require('path') as typeof import('path')).resolve(reportDir)
+  : undefined;
+if (REPORT_DIR) {
+  // Child processes run from other directories, so hand them an absolute path.
+  process.env.NX_PERF_LOGGING = REPORT_DIR;
+}
 const profileEntries: Array<{
   name: string;
   duration: number;
   startTime: number;
 }> = [];
+const nativeProfileEntries: NativeSpan[] = [];
 
-// GC stats and event-loop-delay monitor — only populated when PROFILE_OUT is set
+// GC stats and event-loop-delay monitor — only populated when REPORT_DIR is set
 let gcStats: { totalMs: number; majorMs: number; count: number } | null = null;
 let eldMonitor: IntervalHistogram | null = null;
 
-/** Determine the role of the current process for profile labelling. */
-function getProcessRole(): import('./perf-report').ProcessRole {
-  // Lazy-require to keep the analytics/daemon-free fast path for `nx --version`.
-  const { isOnDaemon } =
-    require('../daemon/is-on-daemon') as typeof import('../daemon/is-on-daemon');
-  if (isOnDaemon()) return 'daemon';
-  if (process.env['NX_TASK_HASH']) return 'task-worker';
-  // The socket argument is a named pipe on Windows, so go by the entry script.
-  if (/[\\/]plugin-worker\.[jt]s$/.test(process.argv[1] ?? '')) {
-    return 'plugin-worker';
+// Takes the spans out of the native store, which holds them until asked.
+function drainNativeSpans(): NativeSpan[] {
+  try {
+    const native = require('../native') as {
+      getNativeTimings?: () => string | null;
+    };
+    const json = native.getNativeTimings?.();
+    return json ? (JSON.parse(json) as NativeSpan[]) : [];
+  } catch {
+    // native module not built / function not yet exposed — skip
+    return [];
   }
-  return 'main';
 }
 
-if (PROFILE_OUT) {
+function logPerf(lines: string[]) {
+  if (lines.length === 0) return;
+  const { isOnDaemon } =
+    require('../daemon/is-on-daemon') as typeof import('../daemon/is-on-daemon');
+  if (isOnDaemon()) {
+    const { serverLogger } =
+      require('../daemon/logger') as typeof import('../daemon/logger');
+    for (const line of lines) serverLogger.log(line);
+  } else {
+    const { logger } = require('./logger') as typeof import('./logger');
+    for (const line of lines) logger.warn(line);
+  }
+}
+
+function logNativeSpans() {
+  const spans = drainNativeSpans();
+  if (REPORT_DIR) nativeProfileEntries.push(...spans);
+  logPerf(spans.map((s) => `Time taken for '${s.name}' ${s.durationMs}ms`));
+}
+
+// Native spans recorded after the last measure would otherwise never print.
+if (readPerfLoggingMode().enabled) {
+  process.on('exit', logNativeSpans);
+}
+
+if (REPORT_DIR) {
   // ── GC tracking ────────────────────────────────────────────────────────────
   gcStats = { totalMs: 0, majorMs: 0, count: 0 };
   const gcObs = new PerformanceObserver((list) => {
@@ -66,36 +99,30 @@ if (PROFILE_OUT) {
 
   let flushed = false;
   const flushProfile = () => {
-    // `getNativeTimings()` drains the native store, so flushing twice (SIGTERM
-    // then 'exit') would emit a second, native-less report over the first.
+    // A SIGTERM flush is followed by 'exit', which must not write a second
+    // report over the first.
     if (flushed) return;
     try {
-      let nativeJson: string | null = null;
-      try {
-        const native = require('../native') as {
-          getNativeTimings?: () => string | null;
-        };
-        nativeJson = native.getNativeTimings?.() ?? null;
-      } catch {
-        // native module not built / function not yet exposed — skip
-      }
+      nativeProfileEntries.push(...drainNativeSpans());
 
       // A process can have native timings and no JS measures (e.g. a
       // cache-restore-heavy task worker), so both have to be empty before we
       // skip the report — otherwise the missing file is indistinguishable from
       // "that process never ran".
-      if (profileEntries.length === 0 && !nativeJson) return;
+      if (profileEntries.length === 0 && nativeProfileEntries.length === 0) {
+        return;
+      }
       flushed = true;
 
       // Required lazily so invocations that never flush a profile skip it.
       const { buildReport, writePidReport } =
         require('./perf-report') as typeof import('./perf-report');
-      const { dirname } = require('path') as typeof import('path');
+      const { isOnDaemon } =
+        require('../daemon/is-on-daemon') as typeof import('../daemon/is-on-daemon');
 
-      const role = getProcessRole();
       const report = buildReport(
         profileEntries,
-        nativeJson,
+        nativeProfileEntries,
         process.argv.slice(2).join(' '),
         {
           gc: gcStats ?? undefined,
@@ -107,11 +134,10 @@ if (PROFILE_OUT) {
               }
             : undefined,
           pid: process.pid,
-          role,
+          role: getProcessRole(isOnDaemon()),
         }
       );
-      // Write to <runDir>/<pid>_<role>.json — each process gets its own file.
-      writePidReport(report, dirname(PROFILE_OUT));
+      writePidReport(report, REPORT_DIR);
     } catch (e) {
       process.stderr.write(`[profile] failed to write report: ${e}\n`);
     }
@@ -157,11 +183,11 @@ function isTrackedDetail(detail: unknown): detail is TrackedDetail {
 new PerformanceObserver((list) => {
   // observer is configured for 'measure' entries only (see .observe call below)
   const entries = list.getEntries() as PerformanceMeasure[];
-  const logEnabled = process.env.NX_PERF_LOGGING === 'true';
+  const logEnabled = readPerfLoggingMode().enabled;
   const tracked = entries.filter((e) => isTrackedDetail(e.detail));
 
   // Capture every measure for the profile report before any short-circuit.
-  if (PROFILE_OUT) {
+  if (REPORT_DIR) {
     for (const entry of entries) {
       profileEntries.push({
         name: entry.name,
@@ -176,17 +202,8 @@ new PerformanceObserver((list) => {
   if (!logEnabled && tracked.length === 0) return;
 
   if (logEnabled) {
-    const { isOnDaemon } =
-      require('../daemon/is-on-daemon') as typeof import('../daemon/is-on-daemon');
-    const { serverLogger } =
-      require('../daemon/logger') as typeof import('../daemon/logger');
-    const { logger } = require('./logger') as typeof import('./logger');
-    const log = isOnDaemon()
-      ? (msg: string) => serverLogger.log(msg)
-      : (msg: string) => logger.warn(msg);
-    for (const entry of entries) {
-      log(`Time taken for '${entry.name}' ${entry.duration}ms`);
-    }
+    logPerf(entries.map((e) => `Time taken for '${e.name}' ${e.duration}ms`));
+    logNativeSpans();
   }
 
   if (tracked.length === 0) return;

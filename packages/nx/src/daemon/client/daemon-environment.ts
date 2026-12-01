@@ -2,6 +2,7 @@ import { lstatSync } from 'node:fs';
 import { basename, delimiter } from 'node:path';
 import { hashObject } from '../../hasher/file-hasher';
 import { isOwnedRealDirectory } from '../../utils/owned-private-dir';
+import { readPerfLoggingMode } from '../../utils/perf-logging-mode';
 
 const DAEMON_ENV_REQUIRED_SETTINGS = {
   NX_PROJECT_GLOB_CACHE: 'false',
@@ -357,6 +358,8 @@ export function getDaemonClientEnvGeneration(): number {
  *   lifetime. Changing either therefore needs a daemon restart (`nx reset`).
  * - TMPDIR: without it, os.tmpdir() in the daemon and every process it
  *   starts falls back to the shared /tmp instead of the user's own.
+ * - NX_PERF_LOGGING, when it names a report directory: the daemon defaults to
+ *   `true`, which logs and writes no report.
  */
 export function getDaemonSpawnEnv() {
   const env = withoutBerryBinFoldersOnPath(getDaemonEnv());
@@ -375,6 +378,10 @@ export function getDaemonSpawnEnv() {
   if (process.env.NX_ALLOW_INSECURE_DIRECTORIES !== undefined) {
     env.NX_ALLOW_INSECURE_DIRECTORIES =
       process.env.NX_ALLOW_INSECURE_DIRECTORIES;
+  }
+  const { reportDir } = readPerfLoggingMode();
+  if (reportDir) {
+    env.NX_PERF_LOGGING = reportDir;
   }
   return env;
 }

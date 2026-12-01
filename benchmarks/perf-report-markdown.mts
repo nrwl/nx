@@ -1,6 +1,6 @@
 /**
  * Markdown report builders for the per-process profiles that nx writes when
- * `NX_PROFILE_OUT` is set. `profile-run.mts` reads every `<pid>_<role>.json`
+ * `NX_PERF_LOGGING` is a directory. `profile-run.mts` reads every `<pid>_<role>.json`
  * in a run directory and renders them with these.
  */
 import * as md from 'markdown-factory';
@@ -26,8 +26,8 @@ function pct(part: number, total: number): string {
 function shortCommand(role: ProcessRole, command: string): string {
   if (role === 'plugin-worker') {
     // command is "<socket> <plugin-name> <workspace-root> <plugin-path> <0|1>"
-    // (see the spawn in isolated-plugin.ts). The name comes before any path
-    // that could hold a space.
+    // (see the spawn in isolated-plugin.ts). A space in the socket path, from
+    // NX_SOCKET_DIR, shifts the name off [1].
     return command.trim().split(/\s+/)[1] ?? command;
   }
   return command;
@@ -282,17 +282,17 @@ export function buildScenarioIndexMarkdown(
       {
         source: md.code('native'),
         what: `Timing spans from Nx's Rust core (file hashing, cache restore).`,
-        when: md.code('NX_NATIVE_PROFILE=1'),
+        when: `${md.code('NX_PERF_LOGGING')} set`,
       },
       {
         source: md.code('gc'),
         what: `V8 GC pause time. High values ⇒ aggressive allocation.`,
-        when: `${md.code('NX_PROFILE_OUT')} set`,
+        when: `${md.code('NX_PERF_LOGGING')} is a directory`,
       },
       {
         source: md.code('ELD'),
         what: `Event-loop delay p50/p99/max — how long the JS thread was blocked.`,
-        when: `${md.code('NX_PROFILE_OUT')} set`,
+        when: `${md.code('NX_PERF_LOGGING')} is a directory`,
       },
     ],
     [

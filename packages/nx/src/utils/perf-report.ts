@@ -5,12 +5,18 @@
  * writes a single JSON file named `<pid>_<role>.json` into the run directory.
  * `benchmarks/profile-run.mts` renders them as markdown.
  *
- * Activated by the perf-logging observer when `NX_PROFILE_OUT` is set.
+ * Activated by the perf-logging observer when `NX_PERF_LOGGING` is a directory.
  */
 import { writeFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
+import type { ProcessRole } from './perf-logging-mode';
 
-export type ProcessRole = 'main' | 'plugin-worker' | 'task-worker' | 'daemon';
+export type { ProcessRole };
+
+export interface NativeSpan {
+  name: string;
+  durationMs: number;
+}
 
 export interface ProfileEntry {
   name: string;
@@ -90,7 +96,7 @@ export function computeWallClockMs(
 
 export function buildReport(
   jsEntries: Array<{ name: string; duration: number; startTime: number }>,
-  nativeJson: string | null | undefined,
+  nativeSpans: NativeSpan[],
   command: string,
   extras?: {
     gc?: GcStats;
@@ -99,24 +105,11 @@ export function buildReport(
     role?: ProcessRole;
   }
 ): ProfileReport {
-  const nativeEntries: ProfileEntry[] = [];
-  if (nativeJson) {
-    try {
-      const parsed = JSON.parse(nativeJson) as Array<{
-        name: string;
-        durationMs: number;
-      }>;
-      for (const e of parsed) {
-        nativeEntries.push({
-          name: e.name,
-          durationMs: e.durationMs,
-          source: 'native',
-        });
-      }
-    } catch {
-      // malformed native JSON — skip gracefully
-    }
-  }
+  const nativeEntries = nativeSpans.map((e): ProfileEntry => ({
+    name: e.name,
+    durationMs: e.durationMs,
+    source: 'native',
+  }));
 
   const entries: ProfileEntry[] = [
     ...jsEntries.map((e) => ({

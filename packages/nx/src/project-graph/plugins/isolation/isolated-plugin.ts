@@ -716,7 +716,7 @@ async function startPluginWorker(
       // connect. The plugin's configuration is deliberately NOT passed here:
       // `PluginConfiguration.options` is arbitrary user JSON from nx.json, and
       // a command line is readable by any local user via `ps -ww` (and would be
-      // recorded verbatim into the NX_PROFILE_OUT report). It stays on the
+      // recorded verbatim into the NX_PERF_LOGGING report). It stays on the
       // socket, in the `load` message.
       pluginPath,
       shouldRegisterTSTranspiler ? '1' : '0',

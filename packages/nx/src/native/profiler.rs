@@ -1,8 +1,8 @@
 //! Lightweight timing collection for native code paths.
 //!
-//! When `NX_NATIVE_PROFILE=1` is set, key operations record their wall-clock
-//! duration into a global list. The JS layer retrieves the list via
-//! `getNativeTimings()` and includes it in the combined profile report.
+//! When `NX_PERF_LOGGING` is on, key operations record their wall-clock
+//! duration into a global list. The JS layer takes the list with
+//! `getNativeTimings()`, logs it, and includes it in the profile report.
 //!
 //! Design goals:
 //!   - Zero overhead when disabled: call-sites open spans with `start()`, which
@@ -18,6 +18,10 @@ use std::time::Instant;
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
+/// The daemon always runs with `NX_PERF_LOGGING` on, so the list is bounded for
+/// a process that records and never drains.
+const MAX_EVENTS: usize = 1 << 16;
+
 struct Event {
     name: String,
     duration_ms: f64,
@@ -25,15 +29,17 @@ struct Event {
 
 static EVENTS: Lazy<Mutex<Vec<Event>>> = Lazy::new(|| Mutex::new(Vec::new()));
 
-/// Call once at process start (or first use). Reads `NX_NATIVE_PROFILE` env var.
-///
-/// The variable is a boolean: only `1` and `true` enable profiling. Presence
-/// alone is not enough, so `NX_NATIVE_PROFILE=0` and `=false` turn it off as a
-/// user would expect.
+/// Call once at process start (or first use). Reads `NX_PERF_LOGGING`.
 pub fn init() {
-    if std::env::var("NX_NATIVE_PROFILE").is_ok_and(|v| v == "1" || v == "true") {
+    if enabled_by(std::env::var("NX_PERF_LOGGING").ok().as_deref()) {
         ENABLED.store(true, Ordering::Relaxed);
     }
+}
+
+/// `true` and a report directory both turn it on, matching `readPerfLoggingMode`
+/// in `utils/perf-logging-mode.ts`.
+fn enabled_by(value: Option<&str>) -> bool {
+    !matches!(value, None | Some("" | "false" | "0"))
 }
 
 /// Returns `true` if profiling is active. Used by call-sites to skip work.
@@ -65,15 +71,17 @@ pub fn record_ms(name: &str, duration_ms: f64) {
         return;
     }
     if let Ok(mut events) = EVENTS.lock() {
-        events.push(Event {
-            name: name.to_string(),
-            duration_ms,
-        });
+        if events.len() < MAX_EVENTS {
+            events.push(Event {
+                name: name.to_string(),
+                duration_ms,
+            });
+        }
     }
 }
 
 /// Returns a JSON array of `{ name, durationMs }` objects, or `null` if
-/// profiling was not enabled. Called from the JS layer on process exit.
+/// profiling was not enabled. Called from the JS layer as it logs, and on exit.
 ///
 /// Draining: the returned spans are removed from the store, so a second call
 /// reports only what was recorded since the first. This keeps a long-lived
@@ -114,4 +122,34 @@ pub fn get_native_timings() -> Option<String> {
     }
     buf.push(']');
     Some(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn perf_logging_values_decide_whether_spans_are_recorded() {
+        for off in [None, Some(""), Some("false"), Some("0")] {
+            assert!(!enabled_by(off), "{off:?} should leave the store off");
+        }
+        for on in [Some("true"), Some("1"), Some("/tmp/profile-out")] {
+            assert!(enabled_by(on), "{on:?} should turn the store on");
+        }
+    }
+
+    #[test]
+    fn the_store_stops_growing_at_its_cap_and_drains() {
+        ENABLED.store(true, Ordering::Relaxed);
+        for _ in 0..MAX_EVENTS + 10 {
+            record_ms("span", 1.0);
+        }
+        assert_eq!(EVENTS.lock().unwrap().len(), MAX_EVENTS);
+
+        // Other tests record spans while this one has the store on, so the
+        // drained store is checked against the cap, not for being empty.
+        get_native_timings().expect("enabled");
+        assert!(EVENTS.lock().unwrap().len() < MAX_EVENTS);
+        ENABLED.store(false, Ordering::Relaxed);
+    }
 }

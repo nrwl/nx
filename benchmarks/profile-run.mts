@@ -66,6 +66,7 @@ import {
   writeFileSync,
 } from 'fs';
 import { join, resolve } from 'path';
+import { createInterface } from 'readline';
 import { fileURLToPath } from 'url';
 import {
   parseCpuProfile,
@@ -350,19 +351,17 @@ async function runNxWithProfiling(
     ? `--cpu-prof --cpu-prof-dir=${scenarioRunDir}`
     : '';
 
-  // NX_PROFILE_OUT points to index.md — its dirname is used as the runDir for
-  // per-process JSON files.
   const indexPath = join(scenarioRunDir, 'index.md');
 
   const scenarioEnv: NodeJS.ProcessEnv = {
     ...process.env,
     NX_NO_CLOUD: 'true',
-    NX_PROFILE_OUT: indexPath,
-    NX_NATIVE_PROFILE: '1',
+    // A directory value writes the per-process JSON reports there. It also
+    // logs every measure to stderr as it completes.
+    NX_PERF_LOGGING: scenarioRunDir,
     NODE_OPTIONS: [existingNodeOptions, workerCpuProfOptions]
       .filter(Boolean)
       .join(' '),
-    ...(verbose ? { NX_PERF_LOGGING: 'true' } : {}),
     ...(def.daemon ? {} : { NX_DAEMON: 'false' }),
   };
 
@@ -395,9 +394,15 @@ async function runNxWithProfiling(
   // ── Spawn nx ─────────────────────────────────────────────────────────────────
   const nxProc = spawn(process.execPath, [...nodeArgs, nxBin, ...nxArgs], {
     env: scenarioEnv,
-    stdio: 'inherit',
+    stdio: ['inherit', 'inherit', verbose ? 'inherit' : 'pipe'],
     cwd: benchmarksDir,
   });
+  if (nxProc.stderr) {
+    // The report directory turns live logging on, so drop its lines here.
+    createInterface({ input: nxProc.stderr }).on('line', (line) => {
+      if (!line.includes("Time taken for '")) process.stderr.write(`${line}\n`);
+    });
+  }
 
   // ── Start samplers ────────────────────────────────────────────────────────────
   if (hasSample) {
