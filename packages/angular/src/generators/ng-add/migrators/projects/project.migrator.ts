@@ -1,6 +1,7 @@
 import type { Tree } from '@nx/devkit';
 import { joinPathFragments, normalizePath } from '@nx/devkit';
 import { relative } from 'node:path';
+import { isOutsideDirectory } from '../../../utils/path';
 import type { GeneratorOptions } from '../../schema';
 import type {
   MigrationProjectConfiguration,
@@ -343,7 +344,7 @@ function getNewSourceRoot(
 ): string {
   if (oldRoot !== '') {
     const sourceRootInProject = normalizePath(relative(oldRoot, oldSourceRoot));
-    if (!sourceRootInProject.startsWith('..')) {
+    if (!isOutsideDirectory(sourceRootInProject)) {
       return joinPathFragments(newRoot, sourceRootInProject);
     }
   }

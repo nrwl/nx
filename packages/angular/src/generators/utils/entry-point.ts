@@ -6,6 +6,7 @@ import {
 } from '@nx/js/internal';
 import * as posix from 'node:path/posix';
 import { dirname, parse } from 'path';
+import { isOutsideDirectory } from './path';
 
 export interface LibraryBuilderEntryPoint {
   // "." for the primary entry point, otherwise "./<name>".
@@ -25,22 +26,9 @@ export function readLibraryBuilderEntryPoints(
   }
 
   const { exports } = readJson(tree, packageJsonPath);
-  if (
-    !exports ||
-    (typeof exports !== 'string' && typeof exports !== 'object')
-  ) {
-    return [];
-  }
-  const exportsRecord: Record<string, unknown> =
-    typeof exports === 'string' ||
-    Array.isArray(exports) ||
-    !Object.keys(exports).some((key) => key.startsWith('.'))
-      ? { '.': exports }
-      : exports;
-
   const rootDir = joinPathFragments(projectRoot);
   const entryPoints: LibraryBuilderEntryPoint[] = [];
-  for (const [key, value] of Object.entries(exportsRecord)) {
+  for (const [key, value] of Object.entries(toSubpathExports(exports))) {
     const target = resolveExportTarget(value);
     // Targets follow the host's path rules, as in the builder. A target with a
     // root or drive is skipped, even one the builder resolves inside the project.
@@ -169,6 +157,18 @@ function readNgPackageEntryFile(tree: Tree, directory: string): string | null {
   return entryFile ? joinPathFragments(directory, entryFile) : null;
 }
 
-function isOutsideDirectory(relativePath: string): boolean {
-  return relativePath === '..' || relativePath.startsWith('../');
+// A string, an array or a conditions object is the primary entry point.
+export function toSubpathExports(exports: unknown): Record<string, unknown> {
+  if (typeof exports === 'string' || Array.isArray(exports)) {
+    return { '.': exports };
+  }
+  if (!exports || typeof exports !== 'object') {
+    return {};
+  }
+
+  const keys = Object.keys(exports);
+  if (keys.some((key) => key.startsWith('.'))) {
+    return { ...exports };
+  }
+  return keys.length > 0 ? { '.': exports } : {};
 }

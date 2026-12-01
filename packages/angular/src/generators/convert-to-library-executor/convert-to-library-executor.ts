@@ -46,6 +46,7 @@ import {
   acknowledgeAngularBuildScripts,
   acknowledgeLessBuildScripts,
 } from '../utils/acknowledge-build-scripts';
+import { toSubpathExports } from '../utils/entry-point';
 import {
   findWorkspaceNgPackagrTargets,
   isSameRoot,
@@ -1183,15 +1184,7 @@ function mergeEntryPointExports(
   exports: unknown,
   entryPointExports: Record<string, string>
 ): Record<string, unknown> {
-  let merged: Record<string, unknown> = {};
-  if (isJsonObject(exports)) {
-    const keys = Object.keys(exports);
-    if (keys.some((key) => key.startsWith('.'))) {
-      merged = { ...exports };
-    } else if (keys.length > 0) {
-      merged = { '.': exports };
-    }
-  }
+  const merged = toSubpathExports(exports);
   for (const [subpath, entryFile] of Object.entries(entryPointExports)) {
     merged[subpath] = isJsonObject(merged[subpath])
       ? { ...merged[subpath], default: entryFile }

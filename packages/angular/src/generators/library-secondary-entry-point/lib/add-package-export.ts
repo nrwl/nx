@@ -5,6 +5,7 @@ import {
   type Tree,
 } from '@nx/devkit';
 import { relative } from 'node:path';
+import { toSubpathExports } from '../../utils/entry-point';
 import type { NormalizedGeneratorOptions } from '../schema';
 
 export function addPackageExport(
@@ -34,20 +35,4 @@ export function addPackageExport(
     };
     return json;
   });
-}
-
-// A string, an array or a conditions object is the primary entry point.
-function toSubpathExports(exports: unknown): Record<string, unknown> {
-  if (typeof exports === 'string' || Array.isArray(exports)) {
-    return { '.': exports };
-  }
-  if (!exports || typeof exports !== 'object') {
-    return {};
-  }
-
-  const keys = Object.keys(exports);
-  if (keys.some((key) => key.startsWith('.'))) {
-    return { ...exports };
-  }
-  return keys.length > 0 ? { '.': exports } : {};
 }
