@@ -312,7 +312,7 @@ async function addFiles(
   );
   // A pre-existing config may be user-authored, so we AST-merge our e2e block
   // into it below. A fresh one is generated complete by base-setup, so it never
-  // needs AST parsing - loading tsquery crashes under TypeScript 7.
+  // needs AST parsing.
   const cypressConfigExists = tree.exists(cyFile);
 
   let webServerCommands: Record<string, string> | undefined;
