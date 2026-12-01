@@ -854,11 +854,9 @@ export function processEnv(
   envFile?: string,
   baseEnv: NodeJS.ProcessEnv = process.env
 ) {
-  let localEnv = appendLocalEnv({ cwd: cwd ?? process.cwd(), env: baseEnv });
-  localEnv = {
-    ...baseEnv,
-    ...localEnv,
-  };
+  // `env()` already returns a copy of `baseEnv`. Spreading that again doubles
+  // the env copy made per task.
+  const localEnv = appendLocalEnv({ cwd: cwd ?? process.cwd(), env: baseEnv });
 
   if (readEnv(baseEnv, 'NX_LOAD_DOT_ENV_FILES') !== 'false' && envFile) {
     loadEnvVarsFile(envFile, localEnv);

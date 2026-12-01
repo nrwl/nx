@@ -1,3 +1,4 @@
+import { readPerfLoggingMode } from '../utils/perf-logging-mode';
 import { selectPrompt } from '../utils/prompt-helpers';
 import { stripVTControlCharacters } from 'node:util';
 
@@ -1215,7 +1216,7 @@ export function constructLifeCycles(
   const lifeCycles = [] as LifeCycle[];
   lifeCycles.push(new StoreRunInformationLifeCycle());
   lifeCycles.push(lifeCycle);
-  if (process.env.NX_PERF_LOGGING === 'true') {
+  if (readPerfLoggingMode().enabled) {
     lifeCycles.push(new TaskTimingsLifeCycle());
   }
   if (process.env.NX_PROFILE) {
