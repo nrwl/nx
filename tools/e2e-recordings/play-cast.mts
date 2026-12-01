@@ -1,6 +1,6 @@
 // Replays an e2e recording in this terminal.
-//   node e2e/utils/play-cast.mts <file.cast>
-//   node e2e/utils/play-cast.mts --run <runId> --task <taskId>   (fetches the task's outputs from Nx Cloud)
+//   node tools/e2e-recordings/play-cast.mts <file.cast>
+//   node tools/e2e-recordings/play-cast.mts --run <runId> --task <taskId>   (fetches the task's outputs from Nx Cloud)
 // Options: --pick <n | part of the test name> (when there are several), --save <file.cast>, --speed <x>,
 //   --idle <seconds> (cap on pauses; 0 plays in real time, default from the recording)
 // Keys while playing: space pauses and resumes, ← → seek 1s, q quits.

@@ -76,7 +76,7 @@ async function keepOrDiscard(
 // The recording is one of the task's outputs, which Nx Agents upload for failed tasks too.
 function playFromCloudHint(testName: string): string {
   const task = `${process.env.NX_TASK_TARGET_PROJECT}:${process.env.NX_TASK_TARGET_TARGET}`;
-  return `\nPlay it: node e2e/utils/play-cast.mts --run <run id> --task "${task}" --pick ${JSON.stringify(testName)}`;
+  return `\nPlay it: node tools/e2e-recordings/play-cast.mts --run <run id> --task "${task}" --pick ${JSON.stringify(testName)}`;
 }
 
 function slowTestSeconds(): number {
