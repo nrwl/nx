@@ -193,8 +193,8 @@ export function generatePreset(host: Tree, opts: NormalizedSchema) {
 }
 
 // `typescript` is pinned here rather than left to `@nx/js:init` so it lands in
-// package.json before the first install. Otherwise npm resolves tsquery's
-// `typescript: >3.0.0` peer to 7.x, whose entry point dropped the compiler API.
+// package.json before the first install. Otherwise npm resolves the unbounded
+// `typescript` peer of tools like ts-loader to a version Nx doesn't support.
 export function getPresetDependencies({
   preset,
   presetVersion,
@@ -204,8 +204,8 @@ export function getPresetDependencies({
 }: NormalizedSchema) {
   switch (preset) {
     // Generates no project, but a plugin installed later (`npm i -D
-    // @nx/react`) pulls tsquery in and hoists typescript 7 unless the pin is
-    // already in package.json.
+    // @nx/webpack`) brings such a peer and hoists that typescript unless the
+    // pin is already in package.json.
     case Preset.Apps:
       return {
         dependencies: {},

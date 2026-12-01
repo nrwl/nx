@@ -19,8 +19,8 @@ import { isFileSystemCaseSensitive } from './file-system-case';
 
 /**
  * Reads a tsconfig with its `extends` chain applied. When the workspace's
- * `typescript` is 7.1, `sys` supplies only the file reads and existence checks,
- * and the source-file scan reads the disk.
+ * `typescript` is 7.1, `sys` supplies only the file reads, the existence checks
+ * and the current directory, and the source-file scan reads the disk.
  */
 export function readTsConfig(
   tsConfigPath: string,
@@ -86,8 +86,8 @@ export function readTsConfigFromTree(
 /**
  * The members `createTreeParseConfigHost` overrides: the file system ones are
  * backed by the `Tree`, `realpath`/`getCurrentDirectory` are anchored to
- * `tree.root`, and `useCaseSensitiveFileNames` is platform-derived from
- * `ts.sys`. The returned object still spreads `ts.sys` (TypeScript duck-types
+ * `tree.root`, and `useCaseSensitiveFileNames` is platform-derived. With
+ * TypeScript 6 the returned object also spreads `ts.sys` (TypeScript duck-types
  * the host and reads members this type does not name), so the narrow type is a
  * compile-time guard on Nx callers: everything outside it is disk-backed and
  * escapes the tree.
@@ -131,7 +131,9 @@ export type TreeParseConfigHost = Required<
  * read only the merged `options`, never the file list. A config that resolves
  * its inputs through `include` (or the default glob) then reports a TS18003
  * unless it also carries `files` or `references`, so `errors.length > 0` is not
- * a usable signal; match specific codes (TS5083/TS6053) instead.
+ * a usable signal; match specific codes (TS5083/TS6053) instead. TypeScript 7.1
+ * never calls `readDirectory`: `readTsConfig` scans the disk, and
+ * `readTsConfigWithoutFiles` skips the scan.
  */
 export function createTreeParseConfigHost(tree: Tree): TreeParseConfigHost {
   // Installs a temporary TypeScript when the workspace has none.
@@ -182,8 +184,8 @@ export function createTreeParseConfigHost(tree: Tree): TreeParseConfigHost {
     readDirectory: () => [],
     getCurrentDirectory: () => tree.root,
     // A relative path anchored to the workspace instead of `process.cwd()`; an
-    // absolute one still goes through `ts.sys` so a symlinked in-root
-    // `node_modules` entry resolves to its real (out-of-root) target.
+    // absolute one resolves on disk so a symlinked in-root `node_modules` entry
+    // resolves to its real (out-of-root) target.
     realpath: (path) => {
       const absolutePath = isAbsolute(path) ? path : join(tree.root, path);
       return sys?.realpath?.(absolutePath) ?? realpathOnDisk(absolutePath);
@@ -224,7 +226,8 @@ function getClassicSys(): ts.System | undefined {
   }
 }
 
-// `ts.sys.realpath` of TypeScript 6.
+// `ts.sys.realpath` of TypeScript 6, without its fallback for long Windows
+// paths.
 function realpathOnDisk(path: string): string {
   try {
     return realpathSync.native(path);

@@ -315,12 +315,8 @@ export function newProject({
       if (packagesToInstall.length) {
         const packageInstallStart = performance.mark('packageInstall:start');
         packageInstall(packagesToInstall.join(` `), projScope);
-        // npm auto-installs @phenomnomnominal/tsquery's unbounded
-        // `typescript: >3.0.0` peer, landing TS 7 (which dropped the CJS
-        // `SyntaxKind` tsquery reads at load time) in the single hoisted slot.
-        // Installing typescript directly reclaims that slot. pnpm/yarn resolve
-        // peers per dependent, so they are unaffected.
-        // TODO: remove once tsquery bounds its peer or nx stops depending on it.
+        // npm hoists the latest TypeScript for the unbounded `typescript` peer
+        // of tools such as ts-loader. Installing it directly reclaims the slot.
         if (packageManager === 'npm') {
           packageInstall('typescript', projScope, defaultTypescriptVersion);
         }

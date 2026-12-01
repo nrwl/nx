@@ -80,8 +80,9 @@ function toInlineJson(value: unknown): string {
   return JSON.stringify(value, null, 1).replace(/\n */g, ' ');
 }
 
-// Inserts the text before the property. A comment keeps covering the same
-// code unless a multi-line text has to split the line it covers.
+// Inserts the text before the property. Comments keep covering the same
+// code, except that a multi-line text moves the property off a line it
+// shares, and out from under a comment that follows code on the line above.
 function insertBeforeProperty(
   content: string,
   property: Node,

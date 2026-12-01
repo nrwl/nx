@@ -613,7 +613,9 @@ const nodeSupportsNativeTypescript: boolean = !!(process as any).features
  * Some constructs (enum, runtime namespace, legacy decorators,
  * import = require, parameter properties, etc.) aren't supported by native
  * type stripping. `loadTsFile` catches these failures and falls back to
- * registering swc/ts-node + tsconfig-paths automatically.
+ * registering swc/ts-node + tsconfig-paths automatically. With TypeScript
+ * >= 7.1 it throws instead, since swc-node and ts-node load only with the
+ * TypeScript 6 API.
  *
  * Setting NX_PREFER_TS_NODE=true also opts out, since that flag explicitly
  * requests ts-node for transpilation.
@@ -649,6 +651,7 @@ export function isNativeStripPreferred(): boolean {
 
 /**
  * This function registers either ts-node or swc-node to transpile TypeScript files on the fly.
+ * With TypeScript >= 7.1 it registers neither, since they load only with the TypeScript 6 API.
  * It also registers tsconfig-paths to handle path mapping based on the provided tsconfig.
  *
  * The TypeScript transpiler registration is done regardless of NX_PREFER_NODE_STRIP_TYPES.
@@ -671,7 +674,7 @@ export function registerTsProject(tsConfigPath: string): () => void {
 
   // Best-effort ESM loader registration so dynamic import() of .ts/.mts
   // files goes through a transpiler. No-op if no ESM loader package is
-  // installed.
+  // installed, or with TypeScript >= 7.1.
   ensureEsmLoaderRegistered({ required: false });
   // CJS-side fallback so NodeNext `.js` specifiers in `.ts` sources resolve
   // to the matching `.ts` file when require()'d.
@@ -1030,8 +1033,10 @@ const STRIP_TYPES_OPT_OUT_HINT = `Set NX_PREFER_NODE_STRIP_TYPES=false to opt ou
  * `NX_PREFER_NODE_STRIP_TYPES=false`, the file loads directly with no
  * swc/ts-node and no tsconfig-paths registration. If Node throws on an
  * unsupported construct (enum, runtime namespace, legacy decorators, etc.),
- * this registers swc/ts-node + tsconfig-paths and retries - matching the
- * pre-v23 registration. Set `NX_DISABLE_TSCONFIG_PATHS=true` to skip
+ * this registers swc/ts-node + tsconfig-paths and retries, matching the
+ * pre-v23 registration. With TypeScript >= 7.1 it throws instead, since
+ * swc-node and ts-node load only with the TypeScript 6 API. Set
+ * `NX_DISABLE_TSCONFIG_PATHS=true` to skip
  * tsconfig-paths even on fallback (useful when relying on package manager
  * workspaces). Set `NX_VERBOSE_LOGGING=true` to log when fallback triggers.
  *
@@ -1093,7 +1098,8 @@ export function loadTsFile<T = any>(
   //     to swc/ts-node which handles `.ts` extension resolution.
   //   - ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX -> register swc/ts-node + tsconfig-paths
   // Each registration kind runs at most once, so a file recovers in at
-  // most three attempts.
+  // most three attempts. The swc/ts-node step throws when neither is
+  // installed or TypeScript is >= 7.1.
   let pathsRegistered = false;
   let transpilerRegistered = false;
   const cleanups: Array<() => void> = [];
@@ -1280,7 +1286,8 @@ function logFallback(filePath: string, err: unknown, summary: string): void {
 }
 
 /**
- * Register ts-node or swc-node given a set of compiler options.
+ * Register ts-node or swc-node given a set of compiler options. Registers
+ * nothing when neither is installed, or with TypeScript >= 7.1.
  *
  * Note: Several options require enums from typescript. To avoid importing typescript,
  * use import type + raw values

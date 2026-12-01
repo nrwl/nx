@@ -25,7 +25,8 @@ describe('TypeScript 7.1', () => {
       packages: ['@nx/js', '@nx/vitest', '@nx/oxlint'],
       typescriptVersion,
     });
-    // The suite also passes on TypeScript 6, so check which one is installed.
+    // The library test also passes on TypeScript 6, so check which one is
+    // installed.
     expect(readJson('node_modules/typescript/package.json').version).toBe(
       typescriptVersion
     );

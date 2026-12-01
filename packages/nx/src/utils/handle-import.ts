@@ -18,7 +18,8 @@ const STRIP_TYPES_DOCS_URL =
  * throw ERR_REQUIRE_ESM. When loading a workspace plugin's `.ts` entry
  * under native TypeScript stripping, also falls back to swc/ts-node if
  * the file uses constructs Node can't strip (enum, runtime namespace,
- * legacy decorators, etc.).
+ * legacy decorators, etc.). With TypeScript >= 7.1 that fallback skips
+ * swc-node and ts-node, which load only with the TypeScript 6 API.
  *
  * @param modulePath - The module specifier (relative, absolute, or package name)
  * @param relativeTo - The directory to resolve relative paths against.

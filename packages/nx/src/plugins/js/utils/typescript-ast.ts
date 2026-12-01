@@ -20,7 +20,9 @@ type ApiDiagnostic = import('typescript/sync').Diagnostic;
 /** @ts-ignore resolves only when `typescript` is >= 7.1 */
 type ApiProgram = import('typescript/sync').Program;
 
-// TypeScript 6 guards that TypeScript 7.1 exports under another name.
+// TypeScript 6 guards that TypeScript 7.1 exports under another name, and
+// `isFunctionLike`, which the adapter builds from `isFunctionLikeDeclaration`
+// and the signature kinds.
 type RenamedNodeGuard =
   | 'isFunctionLike'
   | 'isMethodSignature'
@@ -100,7 +102,7 @@ type TypescriptFactory = Pick<
 > & {
   // TypeScript 7.1 takes positions after the elements, not a trailing comma.
   createNodeArray<T extends ts.Node>(elements?: readonly T[]): ts.NodeArray<T>;
-  // TypeScript 7.1's token flags have other values.
+  // The adapter drops TypeScript 6's `numericLiteralFlags` argument.
   createNumericLiteral(value: string | number): ts.NumericLiteral;
 };
 

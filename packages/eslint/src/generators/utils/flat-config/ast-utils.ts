@@ -996,7 +996,8 @@ function isPropertyKeyOrMemberName(node: Identifier): boolean {
 }
 
 /**
- * Injects new ts.expression to the end of the module.exports or export default array.
+ * Adds the config to the module.exports or export default array, at the end,
+ * at the start or before `...baseConfig`, depending on `options`.
  */
 export function addBlockToFlatConfigExport(
   content: string,
