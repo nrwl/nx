@@ -376,6 +376,9 @@ export async function formatFailureReport(
     const projects = new Set(failures.map((row) => row.project));
     headline.push(`Failures affected ${count(projects.size, 'project')}.`);
   }
+  if (matrixOutcome === 'success') {
+    headline.push('GitHub marked the matrix as successful.');
+  }
 
   const visible = problems.filter((row) => !isMuted(row));
   const muted = problems.length - visible.length;
