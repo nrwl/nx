@@ -297,7 +297,7 @@ A `launch-templates` file can also keep a top-level `launch-templates:` key, so 
 ## `on`
 
 Named triggers that start the jobs.
-Each trigger needs an `event` of `PR` or `PUSH`.
+Each trigger needs an `event` of `PR`, `PUSH`, or `MERGE_GROUP`.
 
 ```yaml
 # .nx/pipelines/ci.yaml
@@ -309,10 +309,15 @@ on:
   main-pushes:
     event: PUSH
     branches: [main]
+  merge-queue:
+    event: MERGE_GROUP
+    branches: [main]
 ```
 
 Triggers can also filter with `branches-ignore` and `paths`, `PUSH` triggers with `tags` and `tags-ignore`, and `PR` triggers with `types`.
 A positive filter can't be combined with its `-ignore` counterpart.
+`MERGE_GROUP` triggers accept only `branches` and `branches-ignore`, matched against the base branch of the merge group.
+To set one up, see [run Nx Cloud CI on a GitHub merge queue](/docs/kb/nx-cloud-ci-merge-queues).
 One event starts at most 50 jobs across all pipeline files.
 For more information, see [jobs per event](#jobs-per-event).
 
@@ -418,17 +423,17 @@ Nx Cloud CI evaluates `${{ <expression> }}` in these keys:
 Launch templates also evaluate `${{ }}` in their `env`.
 Other keys, such as `runs-on` and `workers`, take their value as written.
 
-| Context   | Holds                                                                                                                                                                            |
-| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `nxcloud` | `event_name`, `sha`, `ref`, `ref_name`, `repository`, `repository_owner`, `workspace`, `server_url`, `api_url`, and `is_fork`. `github` reads the same values.                   |
-| `env`     | The `env` of the file and the job.                                                                                                                                               |
-| `job`     | `status`, which is `success` or `failure`.                                                                                                                                       |
-| `steps`   | `<id>.outcome`, `<id>.conclusion`, and `<id>.outputs` of each finished step.                                                                                                     |
-| `needs`   | `<job>.result` of each job in `needs`.                                                                                                                                           |
-| `runner`  | `os`, `arch`, `temp`, `tool_cache`, and `name`.                                                                                                                                  |
-| `secrets` | Stored variables marked secret, and `GITHUB_TOKEN`, a repository token from the GitHub App. `NX_CLOUD_VCS_TOKEN` is the same token. See [keep secrets safe](#keep-secrets-safe). |
-| `vars`    | The other stored variables.                                                                                                                                                      |
-| `inputs`  | The inputs of a step template, inside that template.                                                                                                                             |
+| Context   | Holds                                                                                                                                                                                                     |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `nxcloud` | `event_name` (`push`, `pull_request`, or `merge_group`), `sha`, `ref`, `ref_name`, `repository`, `repository_owner`, `workspace`, `server_url`, `api_url`, and `is_fork`. `github` reads the same values. |
+| `env`     | The `env` of the file and the job.                                                                                                                                                                        |
+| `job`     | `status`, which is `success` or `failure`.                                                                                                                                                                |
+| `steps`   | `<id>.outcome`, `<id>.conclusion`, and `<id>.outputs` of each finished step.                                                                                                                              |
+| `needs`   | `<job>.result` of each job in `needs`.                                                                                                                                                                    |
+| `runner`  | `os`, `arch`, `temp`, `tool_cache`, and `name`.                                                                                                                                                           |
+| `secrets` | Stored variables marked secret, and `GITHUB_TOKEN`, a repository token from the GitHub App. `NX_CLOUD_VCS_TOKEN` is the same token. See [keep secrets safe](#keep-secrets-safe).                          |
+| `vars`    | The other stored variables.                                                                                                                                                                               |
+| `inputs`  | The inputs of a step template, inside that template.                                                                                                                                                      |
 
 The functions are `contains`, `startsWith`, `endsWith`, `format`, `join`, `toJSON`, `fromJSON`, `hashFiles`, and the status functions `success()`, `failure()`, and `always()`.
 `cancelled()` isn't supported.
@@ -476,6 +481,11 @@ jobs:
       - name: Publish
         if: nxcloud.event_name == 'push' && nxcloud.ref_name == 'main'
         run: npx nx release publish --version ${{ steps.version.outputs.value }}
+
+      # Only in the merge queue
+      - name: E2E
+        if: nxcloud.event_name == 'merge_group'
+        run: npx nx affected -t e2e
 
       # A leading ! needs ${{ }} or quotes, because YAML reads a bare ! as a tag
       - name: Upload coverage
@@ -584,6 +594,7 @@ On your own CI provider, [`start-workers --forward-secrets`](/docs/reference/nx-
 ## Checks on GitHub
 
 Nx Cloud CI posts one `Nx Cloud: <name>` status for each pipeline file, and you can't turn it off while Nx Cloud CI is on.
+It also posts the status on the head commit of a merge group, so the same required check gates pull requests and the merge queue.
 Checks for each job, named `<name> / <job>`, are off by default.
 Turn on **Show check runs for individual Nx Cloud CI jobs** in the VCS integration settings of your workspace to get them.
 The **Re-run** button and step summaries both live on these per-job checks.
@@ -634,7 +645,7 @@ Step summaries work differently from GitHub Actions in these ways:
 
 Nx Cloud CI doesn't support these yet:
 
-- Events other than push and pull request, including `schedule`, `workflow_dispatch`, and merge queues.
+- Events other than push, pull request, and merge group, including `schedule` and `workflow_dispatch`.
 - `strategy.matrix`, `concurrency`, `services`, and job `outputs`.
 - Actions from the GitHub Marketplace and `action.yml` files, including `actions/cache` and `actions/upload-artifact`. `uses` runs Nx Cloud step templates.
 - OIDC identity tokens for cloud providers. Use secrets for now.
@@ -645,7 +656,7 @@ A job runs for at most 60 minutes, and that is also the default for `timeout-min
 
 ### Jobs per event
 
-Nx Cloud CI starts at most 50 jobs for one push or pull request event, counted across every pipeline file whose triggers match it.
+Nx Cloud CI starts at most 50 jobs for one push, pull request, or merge group event, counted across every pipeline file whose triggers match it.
 It takes pipeline files whole, in file name order, so a file never starts only some of its jobs.
 The file that would take the total past 50, and every file after it, start no jobs.
 Each of those files gets a failed `<file> / configuration` check on GitHub and a configuration error on the pipeline page:
