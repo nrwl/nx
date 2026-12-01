@@ -1,7 +1,9 @@
 import type { ExecutorContext } from '@nx/devkit';
 import type { ChildProcess } from 'child_process';
+import { lookup } from 'dns/promises';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
-import { createServer, type AddressInfo, type Server } from 'net';
+import { createServer as createHttpServer, get } from 'http';
+import { createServer, isIPv6, type AddressInfo, type Server } from 'net';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { waitForPortOpen } from '../../utils/wait-for-port-open';
@@ -9,6 +11,19 @@ import fileServerExecutor from './file-server.impl';
 import type { Schema } from './schema';
 
 const children = vi.hoisted(() => [] as ChildProcess[]);
+const portChecks = vi.hoisted(() => [] as number[]);
+
+// A queued result stands in for a check that ran just before another server
+// took the port, or for a port the test reserved
+vi.mock('detect-port', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('detect-port')>();
+  return {
+    default: (port: number) =>
+      portChecks.length
+        ? Promise.resolve(portChecks.shift())
+        : actual.default(port),
+  };
+});
 
 // The executor resolves http-server from `module.paths`, which vitest leaves empty
 vi.mock('@nx/devkit/internal', async (importOriginal) => {
@@ -39,6 +54,18 @@ function listen(port: number, host: string): Promise<Server> {
       .listen(port, host, () => resolve(server));
   });
 }
+
+// fetch refuses some ports a CI reservation can return, such as 10080
+const getText = (url: string) =>
+  new Promise<string>((resolve, reject) =>
+    get(url, (res) => {
+      let body = '';
+      res
+        .setEncoding('utf8')
+        .on('data', (chunk) => (body += chunk))
+        .on('end', () => resolve(body));
+    }).on('error', reject)
+  );
 
 const close = (server: Server) =>
   new Promise<void>((resolve) => server.close(() => resolve()));
@@ -76,6 +103,7 @@ describe('fileServerExecutor', () => {
 
   afterEach(() => {
     children.splice(0).forEach((child) => child.kill());
+    portChecks.length = 0;
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -125,4 +153,68 @@ describe('fileServerExecutor', () => {
       value: { success: false },
     });
   });
+
+  it('ends without a url when the server process fails to start', async () => {
+    const executor = fileServerExecutor(
+      {
+        staticFilePath: root,
+        spa: false,
+        parallel: false,
+        withDeps: false,
+        cacheSeconds: -1,
+        port: await getFreePort(),
+      },
+      // The missing cwd fails the fork itself
+      { root: join(root, 'missing') } as ExecutorContext
+    );
+
+    expect(await executor.next()).toEqual({
+      done: true,
+      value: { success: false },
+    });
+  });
+
+  it.for([
+    ['the address localhost resolves to', (first: string) => first],
+    [
+      'the other loopback',
+      (first: string) => (first === '::1' ? '127.0.0.1' : '::1'),
+    ],
+  ] as const)(
+    'moves to a free port when another server takes the port on %s',
+    async ([, pickHost], { skip }) => {
+      const port = await getFreePort();
+      const otherHost = pickHost((await lookup('localhost')).address);
+      const other = createHttpServer((_, res) => res.end('other server'));
+      try {
+        await new Promise<void>((resolve, reject) =>
+          other.once('error', reject).listen(port, otherHost, resolve)
+        );
+      } catch (e) {
+        if (e.code === 'EADDRNOTAVAIL') skip();
+        throw e;
+      }
+
+      try {
+        // Taken after the other server binds, so it can't be the same port
+        const retryPort = await getFreePort();
+        portChecks.push(port, retryPort);
+        const executor = serve({ host: 'localhost', port });
+
+        expect((await executor.next()).value).toEqual({
+          success: true,
+          baseUrl: `http://localhost:${retryPort}/`,
+        });
+        const otherHostUrl = isIPv6(otherHost) ? `[${otherHost}]` : otherHost;
+        for (const url of [
+          `http://localhost:${retryPort}/`,
+          `http://${otherHostUrl}:${retryPort}/`,
+        ]) {
+          expect(await getText(url)).toBe('<html></html>');
+        }
+      } finally {
+        await close(other);
+      }
+    }
+  );
 });
