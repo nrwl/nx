@@ -1,9 +1,7 @@
 import { Tree } from '@nx/devkit';
 import {
   ensureTypescript,
-  ast,
-  query,
-  replace,
+  tsquery,
   type TypescriptAst,
 } from '@nx/devkit/internal';
 import type { CallExpression, Identifier, Node, NodeArray } from 'typescript';
@@ -15,17 +13,23 @@ export function extractWebpackOptions(tree: Tree, webpackConfigPath: string) {
   if (source === null) {
     throw new Error(`Cannot read ${webpackConfigPath}`);
   }
-  const sourceFile = ast(source);
+  const sourceFile = tsquery.ast(source);
 
   const withNxQuery = 'CallExpression:has(Identifier[name="withNx"])';
   const withReactQuery = 'CallExpression:has(Identifier[name="withReact"])';
   const withWebQuery = 'CallExpression:has(Identifier[name="withWeb"])';
 
-  const withNxCall = query(sourceFile, withNxQuery) as CallExpression[];
+  const withNxCall = tsquery.query(sourceFile, withNxQuery) as CallExpression[];
 
-  const withReactCall = query(sourceFile, withReactQuery) as CallExpression[];
+  const withReactCall = tsquery.query(
+    sourceFile,
+    withReactQuery
+  ) as CallExpression[];
 
-  const withWebCall = query(sourceFile, withWebQuery) as CallExpression[];
+  const withWebCall = tsquery.query(
+    sourceFile,
+    withWebQuery
+  ) as CallExpression[];
 
   // If the config is empty set to empty string to avoid undefined. Undefined is used to check if the withNx exists inside of the config file.
   let withNxConfig: Node | '' | undefined,
@@ -96,7 +100,8 @@ const REMOVED_HELPERS = new Set([
 ]);
 
 function findHelperReferences(source: string): string[] {
-  const names = query<Identifier>(ast(source), 'Identifier')
+  const names = tsquery
+    .query<Identifier>(tsquery.ast(source), 'Identifier')
     .map((node) => node.text)
     .filter((name) => REMOVED_HELPERS.has(name));
   return [...new Set(names)];
@@ -106,7 +111,7 @@ function findHelperReferences(source: string): string[] {
 // remaining callbacks with a local copy.
 function inlineComposePlugins(source: string): string {
   let found = false;
-  const updatedSource = replace(
+  const updatedSource = tsquery.replace(
     source,
     'CallExpression > Identifier[name="composePlugins"]',
     (node) => {
@@ -141,7 +146,7 @@ function removeCallExpressions(
 
     let callExpression: CallExpression | undefined;
     while (
-      (callExpression = query<CallExpression>(
+      (callExpression = tsquery.query<CallExpression>(
         modifiedSource,
         callExpressionQuery
       )[0])
@@ -181,7 +186,7 @@ function findImportDeclarationRange(
   moduleName: string
 ): [number, number] | undefined {
   ts ??= ensureTypescript();
-  for (const statement of ast(source).statements) {
+  for (const statement of tsquery.ast(source).statements) {
     if (!ts.isVariableStatement(statement)) continue;
 
     const { declarations } = statement.declarationList;

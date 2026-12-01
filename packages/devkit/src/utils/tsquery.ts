@@ -132,8 +132,6 @@ export function replace(
   return result;
 }
 
-export const tsquery = { ast, query, replace };
-
 const kindsBySyntaxKind = new WeakMap<object, Kinds>();
 
 function getKinds(ts: TypescriptAst): Kinds {

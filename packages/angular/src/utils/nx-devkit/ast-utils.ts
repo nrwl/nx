@@ -725,14 +725,14 @@ export function isNgStandaloneApp(tree: Tree, projectName: string) {
   }
 
   ensureTypescript();
-  const { ast, query } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internal');
 
   const mainFileContents = tree.read(mainFile, 'utf-8');
 
   const BOOTSTRAP_APPLICATION_SELECTOR =
     'CallExpression:has(Identifier[name=bootstrapApplication])';
-  const sourceFile = ast(mainFileContents);
-  const nodes = query(sourceFile, BOOTSTRAP_APPLICATION_SELECTOR);
+  const sourceFile = tsquery.ast(mainFileContents);
+  const nodes = tsquery.query(sourceFile, BOOTSTRAP_APPLICATION_SELECTOR);
   return nodes.length > 0;
 }
 
@@ -748,7 +748,7 @@ export function addProviderToBootstrapApplication(
   providerToAdd: string
 ) {
   ensureTypescript();
-  const { ast, query } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internal');
   const PROVIDERS_ARRAY_SELECTOR =
     'CallExpression:has(Identifier[name=bootstrapApplication]) ObjectLiteralExpression > PropertyAssignment:has(Identifier[name=providers]) > ArrayLiteralExpression';
 
@@ -756,8 +756,8 @@ export function addProviderToBootstrapApplication(
   if (fileContents === null) {
     throw new Error(`Cannot find the file '${filePath}'.`);
   }
-  const sourceFile = ast(fileContents);
-  const providersArrayNodes = query(sourceFile, PROVIDERS_ARRAY_SELECTOR);
+  const sourceFile = tsquery.ast(fileContents);
+  const providersArrayNodes = tsquery.query(sourceFile, PROVIDERS_ARRAY_SELECTOR);
   if (providersArrayNodes.length === 0) {
     throw new Error(
       `Providers does not exist in the bootstrapApplication call within ${filePath}.`
@@ -790,7 +790,7 @@ export function addProviderToAppConfig(
   providerToAdd: string
 ) {
   ensureTypescript();
-  const { ast, query } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internal');
   const PROVIDERS_ARRAY_SELECTOR =
     'VariableDeclaration:has(TypeReference > Identifier[name=ApplicationConfig]) > ObjectLiteralExpression  PropertyAssignment:has(Identifier[name=providers]) > ArrayLiteralExpression';
 
@@ -798,8 +798,8 @@ export function addProviderToAppConfig(
   if (fileContents === null) {
     throw new Error(`Cannot find the file '${filePath}'.`);
   }
-  const sourceFile = ast(fileContents);
-  const providersArrayNodes = query(sourceFile, PROVIDERS_ARRAY_SELECTOR);
+  const sourceFile = tsquery.ast(fileContents);
+  const providersArrayNodes = tsquery.query(sourceFile, PROVIDERS_ARRAY_SELECTOR);
   if (providersArrayNodes.length === 0) {
     throw new Error(
       `'providers' does not exist in the application configuration at '${filePath}'.`

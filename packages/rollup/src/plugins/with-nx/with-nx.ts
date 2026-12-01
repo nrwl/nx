@@ -41,7 +41,7 @@ const json = require('@rollup/plugin-json');
 
 // Use our inlined postcss plugin instead of external rollup-plugin-postcss
 import { postcss } from '../postcss';
-import { ModuleKind, PackageJson } from '@nx/devkit/internal';
+import { tsEnums, PackageJson } from '@nx/devkit/internal';
 
 const fileExtensions = ['.js', '.jsx', '.ts', '.tsx'];
 
@@ -386,7 +386,7 @@ function createTsCompilerOptions(
     declaration: true,
     paths: compilerOptionPaths,
   };
-  if (config.options.module === ModuleKind.CommonJS) {
+  if (config.options.module === tsEnums.ModuleKind.CommonJS) {
     compilerOptions['module'] = 'ESNext';
   }
   if (options.compiler === 'swc') {
@@ -399,9 +399,9 @@ function readCompatibleFormats(
   config: ReturnType<typeof ts.parseJsonConfigFileContent>
 ): ('cjs' | 'esm')[] {
   switch (config.options.module) {
-    case ModuleKind.CommonJS:
-    case ModuleKind.UMD:
-    case ModuleKind.AMD:
+    case tsEnums.ModuleKind.CommonJS:
+    case tsEnums.ModuleKind.UMD:
+    case tsEnums.ModuleKind.AMD:
       return ['cjs'];
     default:
       return ['esm'];

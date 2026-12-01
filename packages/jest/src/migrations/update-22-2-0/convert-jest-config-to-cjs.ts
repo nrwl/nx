@@ -28,7 +28,7 @@ import { dirname } from 'path';
  * as they use ESM semantics and don't need the CJS conversion.
  */
 export default async function convertJestConfigToCjs(tree: Tree) {
-  const { ast: parseAst, query } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internal');
 
   const jestConfigPaths = await globAsync(tree, ['**/jest.config.ts']);
   const projectsWithEsmOnlyFeatures: string[] = [];
@@ -69,18 +69,22 @@ export default async function convertJestConfigToCjs(tree: Tree) {
 
     // Check for ESM-only features that can't be converted
     const hasImportMeta =
-      query(content, 'MetaProperty').length > 0 ||
+      tsquery.query(content, 'MetaProperty').length > 0 ||
       content.includes('import.meta');
-    const hasTopLevelAwait = checkForTopLevelAwait(content, parseAst, query);
+    const hasTopLevelAwait = checkForTopLevelAwait(
+      content,
+      tsquery.ast,
+      tsquery.query
+    );
 
     if (hasImportMeta || hasTopLevelAwait) {
       projectsWithEsmOnlyFeatures.push(configPath);
       continue;
     }
 
-    content = convertImportsToRequire(content, parseAst, query);
+    content = convertImportsToRequire(content, tsquery.ast, tsquery.query);
 
-    content = convertExportDefaultToModuleExports(content, query);
+    content = convertExportDefaultToModuleExports(content, tsquery.query);
 
     tree.write(configPath, content);
     modifiedFiles.push(configPath);

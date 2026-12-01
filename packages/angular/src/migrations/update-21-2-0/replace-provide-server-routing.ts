@@ -1,9 +1,8 @@
 import { formatFiles, visitNotIgnoredFiles, type Tree } from '@nx/devkit';
 import {
   ensureTypescript,
-  ast,
+  tsquery,
   printNodeUpdate,
-  query,
   type TypescriptAst,
 } from '@nx/devkit/internal';
 import type {
@@ -54,9 +53,9 @@ function processFile(tree: Tree, filePath: string): void {
   }
 
   ts ??= ensureTypescript();
-  const sourceFile = ast(content);
+  const sourceFile = tsquery.ast(content);
 
-  const providersArray = query<ArrayLiteralExpression>(
+  const providersArray = tsquery.query<ArrayLiteralExpression>(
     sourceFile,
     'PropertyAssignment:has(Identifier[name=providers]) > ArrayLiteralExpression'
   )[0];

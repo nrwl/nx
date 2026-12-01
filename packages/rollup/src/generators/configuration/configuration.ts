@@ -1,4 +1,4 @@
-import { ModuleKind, type PackageJson } from '@nx/devkit/internal';
+import { tsEnums, type PackageJson } from '@nx/devkit/internal';
 import {
   formatFiles,
   GeneratorCallback,
@@ -191,7 +191,7 @@ function updateTsConfig(tree: Tree, options: RollupProjectSchema): void {
   );
 
   updateJson(tree, tsconfigPath, (json) => {
-    if (parsedTsConfig.options.module === ModuleKind.NodeNext) {
+    if (parsedTsConfig.options.module === tsEnums.ModuleKind.NodeNext) {
       json.compilerOptions ??= {};
       json.compilerOptions.module = 'esnext';
       json.compilerOptions.moduleResolution = 'bundler';

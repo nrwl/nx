@@ -17,7 +17,7 @@ import {
   resolvePrompt,
   resolveSchema,
   SchemaResolutionError,
-  query,
+  tsquery,
 } from '@nx/devkit/internal';
 import * as path from 'path';
 import { valid } from 'semver';
@@ -668,7 +668,7 @@ export function checkIfIdentifierIsFunction(
       true
     );
 
-    const exportedFunctions = query(
+    const exportedFunctions = tsquery.query(
       sourceFile,
       `
       FunctionDeclaration[name.text="${identifier}"][modifiers],

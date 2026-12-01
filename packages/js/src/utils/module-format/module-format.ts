@@ -1,4 +1,4 @@
-import { ModuleKind } from '@nx/devkit/internal';
+import { tsEnums } from '@nx/devkit/internal';
 import type * as ts from 'typescript';
 
 export type ModuleFormat = 'cjs' | 'esm';
@@ -28,12 +28,13 @@ export function getTsConfigModuleFormat(
 ): ModuleFormat | null {
   const m = compilerOptions?.module;
   if (m === undefined) return null;
-  if (m === ModuleKind.NodeNext || m === ModuleKind.Node16) return null;
+  if (m === tsEnums.ModuleKind.NodeNext || m === tsEnums.ModuleKind.Node16)
+    return null;
   if (
-    m === ModuleKind.ES2015 ||
-    m === ModuleKind.ES2020 ||
-    m === ModuleKind.ES2022 ||
-    m === ModuleKind.ESNext
+    m === tsEnums.ModuleKind.ES2015 ||
+    m === tsEnums.ModuleKind.ES2020 ||
+    m === tsEnums.ModuleKind.ES2022 ||
+    m === tsEnums.ModuleKind.ESNext
   ) {
     return 'esm';
   }

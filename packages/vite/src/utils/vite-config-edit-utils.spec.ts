@@ -1,6 +1,6 @@
 import { Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { ast, query } from '@nx/devkit/internal';
+import { tsquery } from '@nx/devkit/internal';
 import {
   buildOption,
   buildOptionObject,
@@ -99,8 +99,8 @@ export default defineConfig({ notAnOption: true, root: '.' });
       { build: false, test: true, serve: false }
     );
     const appFileContent = tree.read('apps/my-app/vite.config.ts', 'utf-8');
-    const file = ast(appFileContent);
-    const buildNode = query(
+    const file = tsquery.ast(appFileContent);
+    const buildNode = tsquery.query(
       file,
       'PropertyAssignment:has(Identifier[name="build"])'
     );
@@ -159,8 +159,8 @@ export default defineConfig({ notAnOption: true, root: '.' });
       { build: false, test: true, serve: false }
     );
     const appFileContent = tree.read('apps/my-app/vite.config.ts', 'utf-8');
-    const file = ast(appFileContent);
-    const buildNode = query(
+    const file = tsquery.ast(appFileContent);
+    const buildNode = tsquery.query(
       file,
       'PropertyAssignment:has(Identifier[name="build"])'
     );
@@ -213,8 +213,8 @@ export default defineConfig({ notAnOption: true, root: '.' });
       { build: false, test: false, serve: false }
     );
     const appFileContent = tree.read('apps/my-app/vite.config.ts', 'utf-8');
-    const file = ast(appFileContent);
-    const buildNode = query(
+    const file = tsquery.ast(appFileContent);
+    const buildNode = tsquery.query(
       file,
       'PropertyAssignment:has(Identifier[name="build"])'
     );
@@ -271,8 +271,8 @@ export default defineConfig({ notAnOption: true, root: '.' });
       { build: false, test: false, serve: false }
     );
     const appFileContent = tree.read('apps/my-app/vite.config.ts', 'utf-8');
-    const file = ast(appFileContent);
-    const buildNode = query(
+    const file = tsquery.ast(appFileContent);
+    const buildNode = tsquery.query(
       file,
       'PropertyAssignment:has(Identifier[name="build"])'
     );
@@ -295,8 +295,8 @@ export default defineConfig({ notAnOption: true, root: '.' });
       { build: false, test: false, serve: false }
     );
     const appFileContent = tree.read('apps/my-app/vite.config.ts', 'utf-8');
-    const file = ast(appFileContent);
-    const buildNode = query(
+    const file = tsquery.ast(appFileContent);
+    const buildNode = tsquery.query(
       file,
       'PropertyAssignment:has(Identifier[name="build"])'
     );

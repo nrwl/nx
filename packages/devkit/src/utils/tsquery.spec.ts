@@ -23,7 +23,7 @@ describe.each([
   ['TypeScript 7.1', '@typescript/native', 'api'],
 ])('tsquery on %s', (_, packageName, backendKind) => {
   let fs: TempFs;
-  let tsquery: typeof import('./tsquery').tsquery;
+  let tsquery: typeof import('./tsquery');
 
   beforeAll(async () => {
     fs = new TempFs('tsquery');
@@ -37,7 +37,7 @@ describe.each([
     (await import('nx/src/utils/workspace-root')).setWorkspaceRoot(fs.tempDir);
     const { getTypescriptBackend } = await import('nx/src/devkit-internals');
     expect(getTypescriptBackend().kind).toBe(backendKind);
-    ({ tsquery } = await import('./tsquery'));
+    tsquery = await import('./tsquery');
   });
 
   afterAll(() => {

@@ -153,7 +153,7 @@ export {
   ensureClassicTypescript,
   ensureTypescript,
 } from './src/utils/ensure-typescript';
-export { ast, query, replace, tsquery } from './src/utils/tsquery';
+export * as tsquery from './src/utils/tsquery';
 export { hasIgnoreServerInputsDirective } from './src/utils/ignore-server-inputs-directive';
 export { logShowProjectCommand } from './src/utils/log-show-project-command';
 export { eachValueFrom } from './src/utils/rxjs-for-await';
@@ -201,8 +201,6 @@ export {
   LARGE_BUFFER,
   type LifeCycle,
   LockFileChange,
-  ModuleKind,
-  ModuleResolutionKind,
   NX_PREFIX,
   type NormalizedTargetDependencyConfig,
   type NxCloudOnBoardingStatus,
@@ -214,7 +212,6 @@ export {
   type ProjectRootMappings,
   RemoteCacheV2,
   type RunCommandsOptions,
-  ScriptTarget,
   SyncError,
   type SyncGeneratorResult,
   TEN_MEGABYTES,
@@ -381,6 +378,7 @@ export {
   toNewFormat,
   toOldFormat,
   transformLegacyOutputs,
+  tsEnums,
   textPrompt,
   unparse,
   hasTextBunLockfile,

@@ -2,8 +2,7 @@ import { Tree } from '@nx/devkit';
 import {
   AggregatedLog,
   ensureTypescript,
-  ast,
-  query,
+  tsquery,
   printNodeUpdate,
   type TypescriptAst,
 } from '@nx/devkit/internal';
@@ -30,7 +29,7 @@ export function updateNextConfig(
     return;
   }
 
-  let sourceFile = ast(nextConfigContents);
+  let sourceFile = tsquery.ast(nextConfigContents);
 
   const reservedVarQuery = `
   VariableStatement VariableDeclarationList > VariableDeclaration:has(Identifier[name=configValues]),
@@ -38,7 +37,7 @@ export function updateNextConfig(
   VariableStatement VariableDeclarationList > VariableDeclaration:has(Identifier[name=options])
   `;
 
-  const matches = query(sourceFile, reservedVarQuery);
+  const matches = tsquery.query(sourceFile, reservedVarQuery);
   if (matches.length > 0) {
     migrationLogs.addLog({
       project: project.projectName,
@@ -50,7 +49,7 @@ export function updateNextConfig(
 
   // Query to check for composePlugins in module.exports
   const composePluginsQuery = `ExpressionStatement > BinaryExpression > CallExpression > CallExpression:has(Identifier[name=composePlugins])`;
-  const composePluginNode = query(sourceFile, composePluginsQuery)[0];
+  const composePluginNode = tsquery.query(sourceFile, composePluginsQuery)[0];
 
   if (!composePluginNode) {
     migrationLogs.addLog({
@@ -94,15 +93,15 @@ export function updateNextConfig(
     ? rest.replace(/^\n(?=[ \t]*\n)/, '')
     : `\n${rest}`;
   let updatedCode = `${nextConfigContents.slice(0, insertAt)}\n\n${updatedConfigFileContents}\n${rest}`;
-  sourceFile = ast(updatedCode);
+  sourceFile = tsquery.ast(updatedCode);
 
-  const nextConfigNode = query(
+  const nextConfigNode = tsquery.query(
     sourceFile,
     'VariableDeclaration:has(Identifier[name=nextConfig]) ObjectLiteralExpression'
   )[0];
 
   if (nextConfigNode) {
-    const nxNode = query<ObjectLiteralExpression>(
+    const nxNode = tsquery.query<ObjectLiteralExpression>(
       nextConfigNode,
       'PropertyAssignment:has(Identifier[name=nx]) ObjectLiteralExpression'
     )[0];

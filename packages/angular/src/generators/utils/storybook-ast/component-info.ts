@@ -14,8 +14,8 @@ import { getModuleDeclarations } from './module-info';
 import type { TypescriptAst } from '@nx/devkit/internal';
 
 let tsModule: TypescriptAst;
-let tsqueryAst: typeof import('@nx/devkit/internal').ast;
-let tsqueryQuery: typeof import('@nx/devkit/internal').query;
+let tsqueryAst: typeof import('@nx/devkit/internal').tsquery.ast;
+let tsqueryQuery: typeof import('@nx/devkit/internal').tsquery.query;
 
 export interface ComponentInfo {
   componentFileName: string;
@@ -116,8 +116,8 @@ function getStandaloneComponents(tree: Tree, filePath: string): string[] {
   if (!tsqueryAst) {
     ensureTypescript();
     const tsqueryModule = require('@nx/devkit/internal');
-    tsqueryAst = tsqueryModule.ast;
-    tsqueryQuery = tsqueryModule.query;
+    tsqueryAst = tsqueryModule.tsquery.ast;
+    tsqueryQuery = tsqueryModule.tsquery.query;
   }
   const fileContent = tree.read(filePath, 'utf-8');
   if (fileContent === null) {
@@ -198,8 +198,8 @@ function tryGetComponentInfo(
     if (!tsqueryQuery) {
       ensureTypescript();
       const tsqueryModule = require('@nx/devkit/internal');
-      tsqueryAst = tsqueryModule.ast;
-      tsqueryQuery = tsqueryModule.query;
+      tsqueryAst = tsqueryModule.tsquery.ast;
+      tsqueryQuery = tsqueryModule.tsquery.query;
     }
 
     const moduleFolderPath = dirname(moduleFilePath);

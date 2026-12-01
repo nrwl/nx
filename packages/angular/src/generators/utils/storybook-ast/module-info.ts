@@ -84,13 +84,13 @@ export function getModuleFilePaths(
 
 function hasNgModule(tree: Tree, filePath: string): boolean {
   ensureTypescript();
-  const { ast, query } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internal');
   const fileContent = tree.read(filePath, 'utf-8');
   if (fileContent === null) {
     throw new Error(`Cannot find the file '${filePath}'.`);
   }
-  const sourceFile = ast(fileContent);
-  const ngModule = query(
+  const sourceFile = tsquery.ast(fileContent);
+  const ngModule = tsquery.query(
     sourceFile,
     'ClassDeclaration > Decorator > CallExpression > Identifier[name=NgModule]'
   );

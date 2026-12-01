@@ -4,11 +4,7 @@ import {
   type Tree,
   updateJson,
 } from '@nx/devkit';
-import {
-  ModuleKind,
-  ModuleResolutionKind,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+import { tsEnums, type TypescriptAst } from '@nx/devkit/internal';
 import { ensureTypescript } from '@nx/js/internal';
 import { readCompilerOptionsFromTsConfig } from '../../generators/utils/tsconfig-utils';
 import { FileChangeRecorder } from '../../utils/file-change-recorder';
@@ -103,8 +99,8 @@ function updateTsConfigServer(tree: Tree, tsConfigPath: string): boolean {
   const compilerOptions = readCompilerOptionsFromTsConfig(tree, tsConfigPath);
 
   if (
-    compilerOptions.module === ModuleKind.Preserve &&
-    compilerOptions.moduleResolution === ModuleResolutionKind.Bundler
+    compilerOptions.module === tsEnums.ModuleKind.Preserve &&
+    compilerOptions.moduleResolution === tsEnums.ModuleResolutionKind.Bundler
   ) {
     // Already configured correctly, skip
     return false;

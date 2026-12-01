@@ -5,7 +5,7 @@ import {
   output,
   readJsonFile,
 } from '@nx/devkit';
-import { ModuleKind } from '@nx/devkit/internal';
+import { tsEnums } from '@nx/devkit/internal';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import type { TypeScriptCompilationOptions } from '../../utils/typescript/compilation';
@@ -33,7 +33,7 @@ export function determineModuleFormatFromTsConfig(
   // NodeNext is context-dependent - check package.json type field
   // NodeNext outputs ESM only when package.json has "type": "module"
   // Otherwise it outputs CJS (when "type": "commonjs" or no type field)
-  if (tsConfig.options.module === ModuleKind.NodeNext) {
+  if (tsConfig.options.module === tsEnums.ModuleKind.NodeNext) {
     if (projectRoot && workspaceRoot) {
       const packageJsonPath = join(workspaceRoot, projectRoot, 'package.json');
       if (existsSync(packageJsonPath)) {
@@ -52,10 +52,10 @@ export function determineModuleFormatFromTsConfig(
   }
 
   if (
-    tsConfig.options.module === ModuleKind.ES2015 ||
-    tsConfig.options.module === ModuleKind.ES2020 ||
-    tsConfig.options.module === ModuleKind.ES2022 ||
-    tsConfig.options.module === ModuleKind.ESNext
+    tsConfig.options.module === tsEnums.ModuleKind.ES2015 ||
+    tsConfig.options.module === tsEnums.ModuleKind.ES2020 ||
+    tsConfig.options.module === tsEnums.ModuleKind.ES2022 ||
+    tsConfig.options.module === tsEnums.ModuleKind.ESNext
   ) {
     return 'esm';
   } else {

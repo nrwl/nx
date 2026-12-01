@@ -27,7 +27,7 @@ export function addRoute(
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
-  const { ast, query } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internal');
 
   if (!lazy) {
     if (!routesConst || !importPath) {
@@ -53,12 +53,12 @@ export function addRoute(
     routesFileContents = readRoutesFile(tree, routesFile);
   }
 
-  const sourceFile = ast(routesFileContents);
+  const sourceFile = tsquery.ast(routesFileContents);
 
   const ROUTES_ARRAY_SELECTOR =
     'VariableDeclaration:has(ArrayType > TypeReference > Identifier[name=Route], Identifier[name=Routes]) > ArrayLiteralExpression';
 
-  const routesArrayNodes = query(sourceFile, ROUTES_ARRAY_SELECTOR);
+  const routesArrayNodes = tsquery.query(sourceFile, ROUTES_ARRAY_SELECTOR);
   const isRoutesArray = routesArrayNodes.length > 0;
 
   if (!isRoutesArray) {
@@ -104,14 +104,14 @@ export function addProviderToRoute(
   let routesFileContents = readRoutesFile(tree, routesFile);
 
   ensureTypescript();
-  const { ast, query } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internal');
 
-  const sourceFile = ast(routesFileContents);
+  const sourceFile = tsquery.ast(routesFileContents);
 
   const ROUTES_ARRAY_SELECTOR =
     'VariableDeclaration:has(ArrayType > TypeReference > Identifier[name=Route], Identifier[name=Routes]) > ArrayLiteralExpression';
 
-  const routesArrayNodes = query(sourceFile, ROUTES_ARRAY_SELECTOR);
+  const routesArrayNodes = tsquery.query(sourceFile, ROUTES_ARRAY_SELECTOR);
   const isRoutesArray = routesArrayNodes.length > 0;
 
   if (!isRoutesArray) {
@@ -124,7 +124,7 @@ export function addProviderToRoute(
   const ROUTE_PATH_PROVIDERS_SELECTOR =
     'ObjectLiteralExpression > PropertyAssignment:has(Identifier[name=providers])';
 
-  const selectedRouteNodes = query(routesArrayNodes[0], ROUTE_SELECTOR);
+  const selectedRouteNodes = tsquery.query(routesArrayNodes[0], ROUTE_SELECTOR);
   if (selectedRouteNodes.length === 0) {
     throw new Error(
       `Could not find '${routeToAddProviderTo}' in routes definition.`
@@ -132,7 +132,7 @@ export function addProviderToRoute(
   }
 
   for (const selectedRouteNode of selectedRouteNodes) {
-    const routeProivdersNodes = query(
+    const routeProivdersNodes = tsquery.query(
       selectedRouteNode,
       ROUTE_PATH_PROVIDERS_SELECTOR
     );

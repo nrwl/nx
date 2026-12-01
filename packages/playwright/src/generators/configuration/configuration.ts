@@ -2,7 +2,7 @@ import {
   resolveImportPath,
   isInteractive,
   textPrompt,
-  ModuleKind,
+  tsEnums,
   PackageJson,
 } from '@nx/devkit/internal';
 import {
@@ -220,7 +220,7 @@ export async function configurationGeneratorInternal(
   );
 
   if (options.js) {
-    toJS(tree, { extension: '.mjs', module: ModuleKind.ESNext });
+    toJS(tree, { extension: '.mjs', module: tsEnums.ModuleKind.ESNext });
   }
 
   recommendVsCodeExtensions(tree);

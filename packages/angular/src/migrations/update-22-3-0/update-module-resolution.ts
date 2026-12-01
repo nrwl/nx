@@ -4,7 +4,7 @@ import {
   type Tree,
   updateJson,
 } from '@nx/devkit';
-import { ModuleKind, ModuleResolutionKind } from '@nx/devkit/internal';
+import { tsEnums } from '@nx/devkit/internal';
 import { readCompilerOptionsFromTsConfig } from '../../generators/utils/tsconfig-utils';
 import { allProjectTargets, allTargetOptions } from '../../utils/targets';
 import { getProjectsFilteredByDependencies } from '../utils/projects';
@@ -75,8 +75,8 @@ function updateModuleAndModuleResolution(
 
   // Check if both module and moduleResolution are already set correctly
   if (
-    compilerOptions.module === ModuleKind.Preserve &&
-    compilerOptions.moduleResolution === ModuleResolutionKind.Bundler
+    compilerOptions.module === tsEnums.ModuleKind.Preserve &&
+    compilerOptions.moduleResolution === tsEnums.ModuleResolutionKind.Bundler
   ) {
     return;
   }

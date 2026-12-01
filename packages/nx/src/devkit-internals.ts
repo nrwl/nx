@@ -124,11 +124,7 @@ export {
   readTsConfigWithoutFiles,
   transpileTypescript,
 } from './plugins/js/utils/typescript';
-export {
-  ModuleKind,
-  ModuleResolutionKind,
-  ScriptTarget,
-} from './plugins/js/utils/typescript-enums';
+export * as tsEnums from './plugins/js/utils/typescript-enums';
 export type { TsConfigHost } from './plugins/js/utils/typescript';
 export { interpolate } from './tasks-runner/utils';
 export {

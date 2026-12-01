@@ -7,7 +7,7 @@
  * to be the original tsconfig file.
  */
 
-import { ScriptTarget } from '@nx/devkit/internal';
+import { tsEnums } from '@nx/devkit/internal';
 import { resolve } from 'path';
 import type * as ts from 'typescript';
 import { loadEsmModule } from './module-loader';
@@ -15,7 +15,7 @@ import { loadEsmModule } from './module-loader';
 async function readDefaultTsConfig(fileName: string) {
   // these options are mandatory
   const extraOptions: ts.CompilerOptions = {
-    target: ScriptTarget.ES2022,
+    target: tsEnums.ScriptTarget.ES2022,
 
     composite: false,
     // sourcemaps

@@ -2,7 +2,7 @@ import {
   addBuildTargetDefaults,
   readTargetDefaultsForTarget,
   mergeTargetConfigurations,
-  ModuleKind,
+  tsEnums,
   type PackageJson,
 } from '@nx/devkit/internal';
 import {
@@ -270,7 +270,7 @@ function updatePackageJsonForTsc(
     }
   }
 
-  const module = Object.entries(ModuleKind).find(
+  const module = Object.entries(tsEnums.ModuleKind).find(
     ([, kind]) => kind === tsconfig.options.module
   )?.[0];
   if (!module) {

@@ -6,7 +6,7 @@ import {
   selectPrompt,
   addBuildTargetDefaults,
   logShowProjectCommand,
-  ModuleResolutionKind,
+  tsEnums,
   type PackageJson,
 } from '@nx/devkit/internal';
 import {
@@ -559,8 +559,10 @@ function createFiles(tree: Tree, options: NormalizedLibraryGeneratorOptions) {
       join(options.projectRoot, 'tsconfig.lib.json')
     );
     if (
-      tsConfig.options.moduleResolution === ModuleResolutionKind.Node16 ||
-      tsConfig.options.moduleResolution === ModuleResolutionKind.NodeNext
+      tsConfig.options.moduleResolution ===
+        tsEnums.ModuleResolutionKind.Node16 ||
+      tsConfig.options.moduleResolution ===
+        tsEnums.ModuleResolutionKind.NodeNext
     ) {
       // Node16 and NodeNext require explicit file extensions for relative
       // import paths. Since we generate the file with the `.ts` extension,
