@@ -572,6 +572,7 @@
           "ignore": [
             "NX_ANALYTICS_SESSION_ID",
             "NX_ANALYTICS_PACKAGE_MANAGER_VERSION",
+            "NX_WORKSPACE_REPO_KEY",
             "NX_FORKED_TASK_EXECUTOR",
             "NX_RUN_COMMANDS_DIRECTLY",
             "NX_DAEMON_PROCESS",

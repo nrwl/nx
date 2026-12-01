@@ -674,6 +674,11 @@ export function getGitRootRelativePath(directory: string): string | null {
 
 /** A shallow clone's truncated history has no stable root commit. */
 export function isShallowRepository(directory?: string): boolean {
+  // Git answers this from the `shallow` file, so there is no need to ask it.
+  const located = locateGitDir(directory ?? process.cwd());
+  if (located) {
+    return fs.existsSync(join(located.commonDir, 'shallow'));
+  }
   try {
     return (
       execFileSync('git', ['rev-parse', '--is-shallow-repository'], {
