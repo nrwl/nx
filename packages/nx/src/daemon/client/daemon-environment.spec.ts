@@ -326,6 +326,14 @@ describe('daemon environment', () => {
       expect(env.ELECTRON_NO_ASAR).toBeUndefined();
     });
 
+    it('should pass a perf logging report directory on, and nothing else', () => {
+      process.env.NX_PERF_LOGGING = '/tmp/profile-out';
+      expect(getDaemonSpawnEnv().NX_PERF_LOGGING).toBe('/tmp/profile-out');
+
+      process.env.NX_PERF_LOGGING = 'false';
+      expect(getDaemonSpawnEnv().NX_PERF_LOGGING).toBe('true');
+    });
+
     it('should not add ELECTRON_RUN_AS_NODE when the client does not have it', () => {
       delete process.env.ELECTRON_RUN_AS_NODE;
 
