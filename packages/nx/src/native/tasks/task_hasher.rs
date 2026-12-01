@@ -1648,32 +1648,30 @@ mod tests {
             )
         };
         let source = Source::fileset_from_disk(root);
-        let ordinary_paths = cases
+        let ordinary = cases
             .iter()
             .map(|(_, glob, expected)| {
                 let ordinary = expand_globs(&[glob], &[], &source)?;
                 assert_eq!(ordinary.files, *expected, "{glob}");
-                Ok(ordinary.files)
+                Ok(ordinary)
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
         for stage in [RunStage::ATaskMayHaveWritten, RunStage::NothingRan] {
             let batch = run(&plans, stage)?;
-            let batch_paths: Vec<_> = cases
-                .iter()
-                .map(|(task, _, _)| batch.0.get(*task).unwrap().inputs.files.clone())
-                .collect();
-            assert_eq!(batch_paths, ordinary_paths);
-            for (task, glob, _) in cases {
-                let actual = batch.0.get(task).unwrap();
-                let small = run(
-                    &hash_plans(&[(
-                        task,
-                        vec![HashInstruction::ignored_files(vec![glob.into()])],
-                    )]),
-                    stage,
-                )?;
-                let expected = small.0.get(task).unwrap();
-                assert_eq!(actual.value, expected.value, "{glob}");
+            // The ordinary expansion and hash, with a fresh index.
+            let index = IgnoredIndex::new(None);
+            for ((task, glob, _), ordinary) in cases.iter().zip(&ordinary) {
+                let actual = batch.0.get(*task).unwrap();
+                assert_eq!(actual.inputs.files, ordinary.files, "{glob}");
+                let id = plans
+                    .pool
+                    .intern(HashInstruction::ignored_files(vec![(*glob).into()]));
+                let expected = hash_files(root, ordinary, |_| None, &index, stage);
+                assert_eq!(
+                    actual.details.get(&plans.pool.label(id)),
+                    Some(expected.as_str()),
+                    "{glob}"
+                );
             }
         }
         Ok(())
@@ -1790,7 +1788,9 @@ mod tests {
 
     #[test]
     fn batched_hashes_and_inputs_observe_each_runs_file_policy() -> anyhow::Result<()> {
+        use crate::native::tasks::hashers::{hash_project_files, hash_workspace_files};
         use crate::native::test_utils::hash_plans;
+        use std::collections::BTreeSet;
         let temp = assert_fs::TempDir::new()?;
         let root = temp.path();
         let tracked = [
@@ -1807,9 +1807,9 @@ mod tests {
         let hasher = hasher_tracking(root, index, &tracked);
         let names: Vec<_> = (0..12).map(|i| format!("task-{i}")).collect();
         let env = HashMap::new();
-        let run = |entries: &[(&str, Vec<HashInstruction>)], stage| {
+        let run = |plans: &HashPlans, stage| {
             hasher.hash_plans_impl(
-                &hash_plans(entries),
+                plans,
                 root.to_string_lossy().into_owned(),
                 Some(true),
                 stage,
@@ -1866,17 +1866,105 @@ mod tests {
                     1 => std::fs::write(&ignored, "producer has changed this file")?,
                     _ => std::fs::remove_file(&ignored)?,
                 }
-                let hashed = run(&entries, stage)?;
-                for i in 0..6 {
-                    let small = run(&entries[i..i + 1], stage)?;
-                    let task = entries[i].0;
-                    let got = hashed.0.get(task).unwrap();
-                    let reference = small.0.get(task).unwrap();
-                    assert_eq!(got.value, reference.value, "{disk} {mutation} {task}");
-                    assert_eq!(
-                        got.inputs.files, reference.inputs.files,
-                        "{disk} {mutation} {task}"
-                    );
+                let plans = hash_plans(&entries);
+                let hashed = run(&plans, stage)?;
+                // Each task against the ordinary expansion and hashers.
+                let index = IgnoredIndex::new(None);
+                let tracked = |p: &str| stage.nothing_ran() && hasher.workspace_tracks_file(p);
+                let source = Source::fileset_reading_disk(&tracked, root);
+                let label = |instruction: &HashInstruction| {
+                    plans.pool.label(plans.pool.intern(instruction.clone()))
+                };
+                let config = label(&HashInstruction::UltracacheConfiguration(
+                    "recording".into(),
+                ));
+                let config_value = hashed
+                    .0
+                    .get(entries[1].0)
+                    .unwrap()
+                    .details
+                    .get(&config)
+                    .map(str::to_owned);
+                for (i, (task, plan)) in entries.iter().enumerate().take(6) {
+                    let got = hashed.0.get(*task).unwrap();
+                    let (files, value): (Vec<(String, String)>, String) = match &plan[0] {
+                        HashInstruction::IgnoredFileSet {
+                            globs,
+                            project_roots,
+                            ..
+                        } => {
+                            let expansion = expand_globs(globs, project_roots, &source)?;
+                            let files = file_hashes(
+                                root,
+                                &expansion,
+                                |p| hasher.known_file_hash(p, stage),
+                                &index,
+                                stage,
+                            );
+                            let value = fold_file_hashes(files.iter().map(|(f, h)| (f, h)));
+                            (files, value)
+                        }
+                        HashInstruction::ProjectFileSet(project, globs) => (
+                            collect_project_files(project, globs, &hasher.project_file_map)?
+                                .into_iter()
+                                .map(|f| (f.file.clone(), f.hash.clone()))
+                                .collect(),
+                            hash_project_files(project, globs, &hasher.project_file_map)?,
+                        ),
+                        HashInstruction::WorkspaceFileSet(globs) => (
+                            collect_workspace_file_paths_cached(
+                                globs,
+                                &hasher.workspace_file_index,
+                                &WorkspaceFileIndicesCache::new(),
+                                None,
+                            )?
+                            .into_iter()
+                            .map(|f| {
+                                let hash = hasher.workspace_file_hash(&f).unwrap();
+                                (f, hash)
+                            })
+                            .collect(),
+                            hash_workspace_files(globs, &hasher.workspace_file_index)?,
+                        ),
+                        _ => unreachable!("each plan starts with its read"),
+                    };
+                    let expected_files: BTreeSet<String> = if i % 3 == 0 {
+                        // Folded into the configuration entry.
+                        let declared = expand_globs(&["libs/app/a.ts"], &[], &source)?.files;
+                        let outputs = expand_task_outputs(
+                            root,
+                            "**/a.ts",
+                            &["libs/app/a.ts".into()],
+                            &FilesExpansionCache::new(),
+                        )?
+                        .files;
+                        let lists = (
+                            vec![Arc::new(files)],
+                            vec![
+                                Arc::new(declared.iter().cloned().collect()),
+                                Arc::new(outputs.iter().cloned().collect()),
+                            ],
+                        );
+                        let (recorded, kept) = fold_recorded_files(&lists, true);
+                        let folded = hash(
+                            format!("{}{recorded}", config_value.as_deref().unwrap()).as_bytes(),
+                        );
+                        assert_eq!(
+                            got.details.get(&config),
+                            Some(folded.as_str()),
+                            "{disk} {mutation} {task}"
+                        );
+                        declared.into_iter().chain(outputs).chain(kept).collect()
+                    } else {
+                        assert_eq!(
+                            got.details.get(&label(&plan[0])),
+                            Some(value.as_str()),
+                            "{disk} {mutation} {task}"
+                        );
+                        files.into_iter().map(|(f, _)| f).collect()
+                    };
+                    let got_files: BTreeSet<String> = got.inputs.files.iter().cloned().collect();
+                    assert_eq!(got_files, expected_files, "{disk} {mutation} {task}");
                 }
                 let regular = hashed.0.get(entries[1].0).unwrap();
                 assert_eq!(
