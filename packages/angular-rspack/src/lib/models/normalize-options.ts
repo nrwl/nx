@@ -351,7 +351,9 @@ export async function normalizeOptions(
       }));
 
   const zoneless = options.polyfills
-    ? !options.polyfills.includes('zone.js')
+    ? !options.polyfills.some(
+        (polyfill) => polyfill === 'zone.js' || polyfill === 'zone.js/node'
+      )
     : true;
 
   const stylePreprocessorOptions = options.stylePreprocessorOptions ?? {};

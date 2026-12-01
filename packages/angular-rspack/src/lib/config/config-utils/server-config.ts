@@ -122,7 +122,7 @@ export async function getServerConfig(
   const platformServerExportsLoaderOptions: PlatformServerExportsLoaderOptions =
     {
       angularSSRInstalled,
-      isZoneJsInstalled: isPackageInstalled(root, 'zone.js'),
+      usesZoneJs: !normalizedOptions.zoneless,
       ...(engineWiring ? { engineWiring } : {}),
     };
 
