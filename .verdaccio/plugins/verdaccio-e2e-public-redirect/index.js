@@ -21,7 +21,8 @@ module.exports = function e2ePublicRedirect() {
           enabled &&
           name &&
           !local.has(name) &&
-          (req.method === 'GET' || req.method === 'HEAD')
+          (req.method === 'GET' || req.method === 'HEAD') &&
+          followsRedirects(req)
         ) {
           res.redirect(302, publicRegistry + req.url);
           return;
@@ -31,6 +32,15 @@ module.exports = function e2ePublicRedirect() {
     },
   };
 };
+
+// A test workspace's own Verdaccio uses this one as its uplink (as "npm (…)",
+// with x-forwarded-for) and treats a redirect as a missing package.
+function followsRedirects(req) {
+  return (
+    /^(npm|pnpm|yarn|bun)\//i.test(req.headers['user-agent'] ?? '') &&
+    !req.headers['x-forwarded-for']
+  );
+}
 
 /** `@scope/name` or `name` from a registry path; undefined for `/-/…` routes. */
 function packageName(url) {
