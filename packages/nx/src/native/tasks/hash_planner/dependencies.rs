@@ -1079,7 +1079,11 @@ mod tests {
             .count();
         assert_eq!(projects, names.len());
         assert!(ids.windows(2).all(|ids| ids[0] < ids[1]));
-        assert_eq!(subtree.ids.stored_ids(), ids.len());
+        // Every memoized subtree, not just app's, so flattening a child's
+        // closure into its parents fails too.
+        let memoized: Vec<_> = planner.subtree_memo.iter().map(|e| e.ids.clone()).collect();
+        assert_eq!(memoized.len(), names.len());
+        assert_eq!(Plan::stored_ids(&memoized), ids.len());
     }
 
     #[test]
@@ -1167,6 +1171,6 @@ mod tests {
                 .count(),
             direct_count + shared_count
         );
-        assert_eq!(plans.plans["app:build"].stored_ids(), plan.len());
+        assert_eq!(Plan::stored_ids([&plans.plans["app:build"]]), plan.len());
     }
 }

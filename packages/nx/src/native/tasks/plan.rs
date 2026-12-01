@@ -95,11 +95,14 @@ impl Plan {
         builder.finish(pool)
     }
 
-    /// Ids stored across the distinct nodes this plan reaches.
+    /// Ids stored across the distinct nodes these plans reach.
     #[cfg(test)]
-    pub(crate) fn stored_ids(&self) -> usize {
+    pub(crate) fn stored_ids<'a>(plans: impl IntoIterator<Item = &'a Plan>) -> usize {
         let mut seen = hashbrown::HashSet::new();
-        let mut stack: Vec<&Node> = self.node.as_deref().into_iter().collect();
+        let mut stack: Vec<&Node> = plans
+            .into_iter()
+            .filter_map(|p| p.node.as_deref())
+            .collect();
         let mut stored = 0;
         while let Some(node) = stack.pop() {
             if seen.insert(node as *const Node) {
@@ -307,7 +310,7 @@ mod tests {
         let [a, b, c] =
             ["A", "B", "C"].map(|v| pool.intern(HashInstruction::Environment(v.into())));
         let plan = Plan::from_ids([c, a, c, b, a, c], &pool);
-        assert_eq!(plan.stored_ids(), 3);
+        assert_eq!(Plan::stored_ids([&plan]), 3);
         assert_eq!(plan.ids().as_ref(), [a, b, c]);
     }
 
