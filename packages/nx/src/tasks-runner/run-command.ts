@@ -738,7 +738,7 @@ async function ensureWorkspaceIsInSyncAndGetGraphs(
   }
 
   const syncGenerators = Array.from(uniqueSyncGenerators);
-  const results = await getSyncGeneratorChanges(syncGenerators);
+  const results = await getSyncGeneratorChanges(syncGenerators, projectGraph);
   if (!results.length) {
     // There are no changes to sync, workspace is up to date
     return { projectGraph, taskGraph };

@@ -271,6 +271,25 @@ async function readCachedGraphAndHydrateFileMap(minimumComputedAt?: number) {
   return graph;
 }
 
+let projectGraphToReuse: ProjectGraph | undefined;
+
+/**
+ * Makes `createProjectGraphAsync` return `projectGraph` while `fn` runs. Only
+ * for a caller that knows the workspace cannot change under `fn`.
+ */
+export async function reuseProjectGraphWhile<T>(
+  projectGraph: ProjectGraph,
+  fn: () => Promise<T>
+): Promise<T> {
+  const previous = projectGraphToReuse;
+  projectGraphToReuse = projectGraph;
+  try {
+    return await fn();
+  } finally {
+    projectGraphToReuse = previous;
+  }
+}
+
 /**
  * Computes and returns a ProjectGraph.
  *
@@ -298,6 +317,10 @@ export async function createProjectGraphAsync(
     resetDaemonClient: false,
   }
 ): Promise<ProjectGraph> {
+  if (projectGraphToReuse) {
+    return projectGraphToReuse;
+  }
+
   if (process.env.NX_FORCE_REUSE_CACHED_GRAPH === 'true') {
     try {
       // If no cached graph is found, we will fall through to the normal flow
