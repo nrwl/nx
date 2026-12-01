@@ -8,7 +8,6 @@ pub(crate) mod kind {
     use super::flag;
 
     pub const OTHER: u8 = flag::OTHER as u8;
-    pub const TRACKED: u8 = flag::TRACKED as u8;
     pub const TS: u8 = flag::TS as u8;
     pub const JSON: u8 = flag::JSON as u8;
     pub const OUTPUT: u8 = flag::OUTPUT as u8;
@@ -333,14 +332,15 @@ mod tests {
         let env = pool.intern(HashInstruction::Environment("B".into()));
         let ts = pool.intern(HashInstruction::TsConfiguration("p".into()));
         let leaf = Plan::from_ids([tracked, env, ts], &pool);
+        const TRACKED: u8 = flag::TRACKED as u8;
         let mut a = PlanBuilder::default();
-        a.include(leaf.only(kind::TRACKED));
+        a.include(leaf.only(TRACKED));
         a.include(leaf.only(kind::OTHER));
         let left = a.finish(&pool);
         let mut both = PlanBuilder::default();
-        both.include(left.only(kind::TRACKED));
+        both.include(left.only(TRACKED));
         both.include(leaf.only(kind::TS));
-        both.include(leaf.only(kind::TRACKED));
+        both.include(leaf.only(TRACKED));
         assert_eq!(&*both.finish(&pool).ids(), &[tracked, ts]);
     }
 

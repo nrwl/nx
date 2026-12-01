@@ -2,7 +2,6 @@
 //! core (`GlobMatches`): each scope's files in path order, each glob's
 //! matches kept for the life of the file map, then each group's union in path
 //! order, like the ordinary file-map expansion.
-use super::MIN_BATCH_GROUPS;
 use super::disk_expansion::{
     CallMatches, EntryMatches, Excluded, GlobEntries, GlobMatches, GlobRules, Negation, RootState,
     SortedPaths, below, exact,
@@ -251,7 +250,7 @@ pub(crate) struct TrackedBatch<'a> {
 }
 
 impl<'a> TrackedBatch<'a> {
-    fn new(
+    pub(crate) fn new(
         projects: &'a HashMap<String, Vec<FileData>>,
         workspace: &'a [FileData],
         indices: &'a TrackedFileIndices,
@@ -261,26 +260,6 @@ impl<'a> TrackedBatch<'a> {
             workspace,
             indices,
         }
-    }
-
-    pub(crate) fn for_plans(
-        plans: &crate::native::tasks::types::HashPlans,
-        projects: &'a HashMap<String, Vec<FileData>>,
-        workspace: &'a [FileData],
-        indices: &'a TrackedFileIndices,
-    ) -> Option<Self> {
-        use crate::native::tasks::plan::{Plan, kind};
-        if plans.pool.len() < MIN_BATCH_GROUPS {
-            return None;
-        }
-        let groups: Vec<_> = plans
-            .plans
-            .values()
-            .filter(|p| p.has(kind::TRACKED))
-            .map(|p| p.only(kind::TRACKED))
-            .collect();
-        (Plan::union_ids(&groups).len() >= MIN_BATCH_GROUPS)
-            .then(|| Self::new(projects, workspace, indices))
     }
 
     fn scope(&self, project: Option<&str>, globs: &[String]) -> Result<Option<Scope<'a>>> {

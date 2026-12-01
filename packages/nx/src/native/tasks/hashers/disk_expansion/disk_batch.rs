@@ -1,7 +1,6 @@
 //! One hash call's disk-backed groups resolved from a single listing: walked
 //! by the ignored index for the call, or kept by it while its watch runs.
 //! Each listed file is read at most once for the call.
-use super::super::MIN_BATCH_GROUPS;
 use super::entries::{Negation, Positive};
 use super::glob_matches::{CallMatches, Resolved, RootState, SortedPaths, ordered};
 use super::listing::{DiskListing, MIN_DISK_CHUNK_SIZE, MIN_PARALLEL_DISK_OPS};
@@ -63,12 +62,6 @@ impl DiskBatch {
         index: &IgnoredIndex,
     ) -> Result<Option<Self>> {
         let timer = std::time::Instant::now();
-        let ids = disk_groups(plans);
-        // For a few distinct instructions retain the index's ordinary
-        // pruned expansion. Older plans in the same pool do not affect this choice.
-        if ids.len() < MIN_BATCH_GROUPS {
-            return Ok(None);
-        }
         let ignores = DiskWalkIgnores::new()?;
         // `None` for a glob the ordinary expansion must handle: it reports a
         // malformed one, and keeps a noncanonical root's original spelling.
@@ -76,8 +69,7 @@ impl DiskBatch {
         let mut skip_roots_by_glob = HashMap::<Arc<str>, Vec<String>>::new();
         let mut skip_is_dir = HashMap::new();
         let mut group_globs = HashSet::new();
-        let mut groups = 0;
-        for id in ids {
+        for id in disk_groups(plans) {
             let instruction = plans.pool.get(id);
             let HashInstruction::IgnoredFileSet { globs, .. } = instruction.value() else {
                 continue;
@@ -131,10 +123,9 @@ impl DiskBatch {
             {
                 continue;
             }
-            groups += 1;
             group_globs.extend(positives.cloned());
         }
-        if groups < MIN_BATCH_GROUPS {
+        if group_globs.is_empty() {
             return Ok(None);
         }
         let mut roots = HashSet::new();
@@ -461,21 +452,10 @@ mod tests {
         let instruction = |group: &[&str]| {
             HashInstruction::ignored_files(group.iter().map(|glob| glob.to_string()).collect())
         };
-        let names: Vec<_> = (0..MIN_BATCH_GROUPS - 1)
-            .map(|i| format!("task-{i}"))
-            .collect();
-        let mut tasks: Vec<_> = names
-            .iter()
-            .map(|name| {
-                (
-                    name.as_str(),
-                    vec![HashInstruction::ignored_files(vec![format!("out/{name}")])],
-                )
-            })
-            .collect();
-        tasks.push(("primary", vec![instruction(&primary)]));
-        tasks.push(("overlap", vec![instruction(&overlap)]));
-        let plans = hash_plans(&tasks);
+        let plans = hash_plans(&[
+            ("primary", vec![instruction(&primary)]),
+            ("overlap", vec![instruction(&overlap)]),
+        ]);
         plans.pool.intern(instruction(&["deferred/**"]));
         std::fs::create_dir(workspace.join("deferred"))?;
         std::fs::write(workspace.join("deferred/output"), "producer output")?;
@@ -594,19 +574,7 @@ mod tests {
         let instruction = |globs: &[&str]| {
             HashInstruction::ignored_files(globs.iter().map(|g| g.to_string()).collect())
         };
-        let names: Vec<_> = (0..MIN_BATCH_GROUPS).map(|i| format!("task-{i}")).collect();
-        let mut plans: Vec<_> = names
-            .iter()
-            .map(|name| {
-                (
-                    name.as_str(),
-                    vec![HashInstruction::ignored_files(vec![format!(
-                        "dist/{name}/**"
-                    )])],
-                )
-            })
-            .collect();
-        plans.push((
+        let plans = hash_plans(&[(
             "sample",
             vec![
                 instruction(&negative_subtree),
@@ -619,8 +587,7 @@ mod tests {
                 instruction(&unrelated),
                 instruction(&explicit),
             ],
-        ));
-        let plans = hash_plans(&plans);
+        )]);
         let index = IgnoredIndex::new(None);
         let batch = DiskBatch::walked(workspace, &plans, &|_| false, &index)?.unwrap();
         let paths = |globs: &[&str], roots: &[String]| {

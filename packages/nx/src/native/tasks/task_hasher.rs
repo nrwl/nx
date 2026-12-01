@@ -479,7 +479,7 @@ impl TaskHasher {
                 }
                 let hashed = Arc::new(match pool.get(id).value().clone() {
                     HashInstruction::ProjectFileSet(project, file_sets) => {
-                        let files = match batch.select_tracked(Some(&project), &file_sets)? {
+                        let files = match batch.tracked.select(Some(&project), &file_sets)? {
                             Some(files) => files,
                             None => {
                                 collect_project_files(&project, &file_sets, &self.project_file_map)?
@@ -491,7 +491,7 @@ impl TaskHasher {
                             .collect()
                     }
                     HashInstruction::WorkspaceFileSet(file_sets) => {
-                        if let Some(files) = batch.select_tracked(None, &file_sets)? {
+                        if let Some(files) = batch.tracked.select(None, &file_sets)? {
                             files
                                 .into_iter()
                                 .map(|f| (f.file.clone(), f.hash.clone()))
@@ -825,8 +825,7 @@ impl TaskHasher {
             )?
         };
         let batch = FileSetBatch {
-            tracked: TrackedBatch::for_plans(
-                hash_plans,
+            tracked: TrackedBatch::new(
                 &self.project_file_map,
                 &self.all_workspace_files,
                 &self.tracked_file_indices,
@@ -1071,17 +1070,16 @@ impl TaskHasher {
         // Hash-only values persist by id in `tracked_values`, so they skip the
         // string-keyed caches; collected inputs still fill those from the batch.
         if !collect_inputs
-            && let Some(tracked) = &batch.tracked
             && let Some((project, globs)) = match instruction {
                 HashInstruction::ProjectFileSet(p, globs) => Some((Some(p.as_str()), globs)),
                 HashInstruction::WorkspaceFileSet(globs) => Some((None, globs)),
                 _ => None,
             }
-            && let Some(files) = tracked.select(project, globs)?
+            && let Some(files) = batch.tracked.select(project, globs)?
         {
             return Ok((super::hashers::fold_files(files.iter().copied()), empty));
         }
-        let fill = batch.tracked.as_ref().filter(|_| collect_inputs);
+        let fill = collect_inputs.then_some(&batch.tracked);
         let (hash, inputs) = match instruction {
             HashInstruction::WorkspaceFileSet(workspace_file_set) => {
                 let hashed = hash_workspace_files_cached(
@@ -1407,22 +1405,9 @@ struct RecordedCaches {
 
 struct FileSetBatch<'snapshot> {
     disk: Option<DiskBatch>,
-    tracked: Option<TrackedBatch<'snapshot>>,
+    tracked: TrackedBatch<'snapshot>,
     /// Per-call answers to `IgnoredIndex::files_under_in`'s resolve check.
     in_place: dashmap::DashMap<String, bool>,
-}
-
-impl<'a> FileSetBatch<'a> {
-    fn select_tracked(
-        &self,
-        project: Option<&str>,
-        globs: &[String],
-    ) -> anyhow::Result<Option<Vec<&'a FileData>>> {
-        match &self.tracked {
-            Some(batch) => batch.select(project, globs),
-            None => Ok(None),
-        }
-    }
 }
 
 struct HashInstructionArgs<'a, 'snapshot> {
@@ -1627,7 +1612,6 @@ mod tests {
 
     #[test]
     fn batched_disk_hashing_preserves_noncanonical_root_spelling() -> anyhow::Result<()> {
-        use crate::native::tasks::hashers::MIN_BATCH_GROUPS;
         use crate::native::test_utils::hash_plans;
 
         let temp = assert_fs::TempDir::new()?;
@@ -1641,22 +1625,15 @@ mod tests {
             ("dist-dot", "dist/.", &["dist/./index.js"][..]),
             ("dist", "dist", &["dist/index.js"][..]),
         ];
-        let names: Vec<_> = (0..MIN_BATCH_GROUPS).map(|i| format!("task-{i}")).collect();
-        let mut tasks: Vec<_> = names
+        let tasks: Vec<_> = cases
             .iter()
-            .map(|name| {
+            .map(|(task, glob, _)| {
                 (
-                    name.as_str(),
-                    vec![HashInstruction::ignored_files(vec![format!("out/{name}")])],
+                    *task,
+                    vec![HashInstruction::ignored_files(vec![(*glob).into()])],
                 )
             })
             .collect();
-        for (task, glob, _) in cases {
-            tasks.push((
-                task,
-                vec![HashInstruction::ignored_files(vec![glob.into()])],
-            ));
-        }
         let plans = hash_plans(&tasks);
         let hasher = hasher(root, IgnoredIndexReader::unwatched());
         hasher.register_prefixes(&plans);
@@ -1703,9 +1680,8 @@ mod tests {
     }
 
     #[test]
-    fn watched_ignored_subdirectory_matches_across_the_disk_batch_threshold() -> anyhow::Result<()>
+    fn a_watched_listing_does_not_answer_for_a_subdirectory_its_walk_skipped() -> anyhow::Result<()>
     {
-        use crate::native::tasks::hashers::MIN_BATCH_GROUPS;
         use crate::native::test_utils::hash_plans;
         use crate::native::workspace::ignored_index::Watch;
 
@@ -1724,50 +1700,31 @@ mod tests {
         assert!(!index.track(root, dir));
         let reader = IgnoredIndexReader::new(index, Arc::new(|| {}));
         let hasher = hasher(root, reader);
-        let names: Vec<_> = (0..MIN_BATCH_GROUPS).map(|i| format!("task-{i}")).collect();
-        let tasks: Vec<_> = names
-            .iter()
-            .map(|name| {
-                (
-                    name.as_str(),
-                    vec![HashInstruction::ignored_files(vec![
-                        format!("{dir}/*.js"),
-                        format!("!{dir}/{name}.js"),
-                    ])],
-                )
-            })
-            .collect();
+        let plans = hash_plans(&[(
+            "task",
+            vec![HashInstruction::ignored_files(vec![format!("{dir}/*.js")])],
+        )]);
         let env = HashMap::new();
+        let mut values = Vec::new();
         for stage in [RunStage::NothingRan, RunStage::ATaskMayHaveWritten] {
-            let mut results = Vec::new();
-            for count in [MIN_BATCH_GROUPS - 1, MIN_BATCH_GROUPS] {
-                let plans = hash_plans(&tasks[..count]);
-                let hashes = hasher.hash_plans_impl(
-                    &plans,
-                    root.to_string_lossy().into_owned(),
-                    Some(true),
-                    stage,
-                    |_| &env,
-                )?;
-                let details = hashes.0.get(&names[0]).unwrap();
-                results.push((details.inputs.files.clone(), details.value.clone()));
-            }
-            assert_eq!(
-                results
-                    .iter()
-                    .map(|result| result.0.clone())
-                    .collect::<Vec<_>>(),
-                [vec![path], vec![path]],
-            );
-            assert_eq!(results[0].1, results[1].1);
+            let hashes = hasher.hash_plans_impl(
+                &plans,
+                root.to_string_lossy().into_owned(),
+                Some(true),
+                stage,
+                |_| &env,
+            )?;
+            let details = hashes.0.get("task").unwrap();
+            assert_eq!(details.inputs.files, [path]);
+            values.push(details.value.clone());
         }
+        assert_eq!(values[0], values[1]);
         Ok(())
     }
 
     #[test]
     fn watched_batches_reuse_listings_up_front_and_read_live_disk_after_tasks() -> anyhow::Result<()>
     {
-        use crate::native::tasks::hashers::MIN_BATCH_GROUPS;
         use crate::native::test_utils::hash_plans;
         use crate::native::workspace::ignored_index::Watch;
 
@@ -1780,7 +1737,7 @@ mod tests {
         })));
         let reader = IgnoredIndexReader::new(Arc::clone(&index), Arc::new(|| {}));
         let hasher = hasher(root, reader);
-        let names: Vec<_> = (0..MIN_BATCH_GROUPS).map(|i| format!("task-{i}")).collect();
+        let names: Vec<_> = (0..2).map(|i| format!("task-{i}")).collect();
         let tasks: Vec<_> = names
             .iter()
             .map(|name| {
@@ -1846,7 +1803,7 @@ mod tests {
         std::fs::write(&ignored, "before")?;
         let index = IgnoredIndexReader::new(Arc::new(IgnoredIndex::new(None)), Arc::new(|| {}));
         let hasher = hasher_tracking(root, index, &tracked);
-        let names: Vec<_> = (0..132).map(|i| format!("task-{i}")).collect();
+        let names: Vec<_> = (0..12).map(|i| format!("task-{i}")).collect();
         let env = HashMap::new();
         let run = |entries: &[(&str, Vec<HashInstruction>)], stage| {
             hasher.hash_plans_impl(
@@ -1857,8 +1814,8 @@ mod tests {
                 |_| &env,
             )
         };
-        // Every policy has >128 different groups sharing the same real inputs.
-        // Some tasks also fold reads covered by declared files or task outputs.
+        // Each task's group differs but reads the same real inputs. Some tasks
+        // also fold reads covered by declared files or task outputs.
         for disk in [false, true] {
             let entries: Vec<_> = names
                 .iter()
@@ -2332,14 +2289,14 @@ mod tests {
 
     #[test]
     fn repeated_hash_plans_for_reuses_only_needed_tracked_indices() -> anyhow::Result<()> {
-        use crate::native::tasks::hashers::{MIN_BATCH_GROUPS, hash_project_files};
+        use crate::native::tasks::hashers::hash_project_files;
         use crate::native::test_utils::hash_plans;
 
         let temp = assert_fs::TempDir::new()?;
         let reader = IgnoredIndexReader::new(Arc::new(IgnoredIndex::new(None)), Arc::new(|| {}));
         let mut paths = vec!["nx.json".to_owned(), "libs/p0/extra.css".to_owned()];
         let mut declared = Vec::new();
-        for i in 0..MIN_BATCH_GROUPS {
+        for i in 0..3 {
             paths.push(format!("libs/p{i}/a.ts"));
             declared.push(HashInstruction::ProjectFileSet(
                 format!("p{i}"),
@@ -2401,15 +2358,12 @@ mod tests {
 
     #[test]
     fn repeated_hash_plans_reuse_tracked_values_by_pool_id() -> anyhow::Result<()> {
-        use crate::native::tasks::hashers::MIN_BATCH_GROUPS;
         use crate::native::test_utils::hash_plans;
 
         let temp = assert_fs::TempDir::new()?;
         let reader = IgnoredIndexReader::new(Arc::new(IgnoredIndex::new(None)), Arc::new(|| {}));
-        let paths: Vec<_> = (0..MIN_BATCH_GROUPS)
-            .map(|i| format!("libs/p{i}/a.ts"))
-            .collect();
-        let plan = (0..MIN_BATCH_GROUPS)
+        let paths: Vec<_> = (0..3).map(|i| format!("libs/p{i}/a.ts")).collect();
+        let plan = (0..3)
             .map(|i| {
                 HashInstruction::ProjectFileSet(format!("p{i}"), vec![format!("libs/p{i}/**/*.ts")])
             })
@@ -2432,7 +2386,7 @@ mod tests {
         // A planted value shows the next call reads the stored one instead of rehashing.
         {
             let mut known = hasher.tracked_values.lock();
-            assert_eq!(known.1.iter().flatten().count(), MIN_BATCH_GROUPS);
+            assert_eq!(known.1.iter().flatten().count(), 3);
             *known.1.iter_mut().flatten().next().unwrap() = SharedStr::from("planted".to_string());
         }
         assert_ne!(run()?, first);
