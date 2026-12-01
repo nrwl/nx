@@ -238,7 +238,7 @@ export class CastRecorder {
       return `  ${c.startSeconds.toFixed(1).padStart(6)}s  ${c.step ? '▸' : '$'} ${c.command}  (${status})`;
     });
     return [
-      'Commands run by this test:',
+      'Commands run:',
       ...(commandLines.length ? commandLines : ['  (none recorded)']),
       '',
       'Last screen of the last command with content:',
