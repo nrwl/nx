@@ -88,16 +88,8 @@ async function askForTask(run: string): Promise<string> {
   } catch {
     // An unfinished or unknown run; castsFromArtifact reports it.
   }
-  if (failed.length) {
-    console.log('Failed e2e tasks in this run:');
-    failed.forEach((id, i) => console.log(`  ${i + 1}. ${id}`));
-  }
-  const answer = await ask(
-    failed.length
-      ? 'Task (number or task id): '
-      : 'Task id (e.g. e2e-nx:e2e-ci--src/misc.test.ts): '
-  );
-  return failed[Number(answer) - 1] ?? answer;
+  if (failed.length) return failed[await select('Failed e2e task', failed)];
+  return ask('Task id (e.g. e2e-nx:e2e-ci--src/misc.test.ts): ');
 }
 
 function cloudApi(path: string) {
@@ -106,6 +98,49 @@ function cloudApi(path: string) {
     stdio: ['ignore', 'pipe', 'ignore'],
   });
   return JSON.parse(out.slice(out.indexOf('{')));
+}
+
+/** Arrow-key list; returns the chosen index. */
+async function select(question: string, items: string[]): Promise<number> {
+  const out = process.stdout;
+  const width = (out.columns || 80) - 3;
+  const visible = Math.min(items.length, Math.max(3, (out.rows || 24) - 2));
+  let index = 0;
+  let top = 0;
+  const render = (first: boolean) => {
+    top = Math.min(Math.max(top, index - visible + 1), index);
+    let text = first ? '' : `\r\x1b[${visible + 1}A`;
+    text += `\x1b[2K${question} \x1b[2m(↑ ↓, enter)\x1b[0m\r\n`;
+    for (let i = top; i < top + visible; i++) {
+      // The start is often a shared describe block; the end tells items apart.
+      const label =
+        items[i].length > width ? `…${items[i].slice(-(width - 1))}` : items[i];
+      text += `\x1b[2K${i === index ? `\x1b[36m❯ ${label}\x1b[0m` : `  ${label}`}\r\n`;
+    }
+    out.write(text);
+  };
+  render(true);
+  process.stdin.setRawMode(true);
+  process.stdin.resume();
+  return new Promise((resolve) => {
+    const onData = (chunk: Buffer) => {
+      for (const [k] of chunk.toString().matchAll(/\x1b\[[A-D]|[^]/g)) {
+        if (k === '\x1b[A' || k === 'k') index = Math.max(index - 1, 0);
+        else if (k === '\x1b[B' || k === 'j')
+          index = Math.min(index + 1, items.length - 1);
+        else if (k === '\r' || k === '\n') {
+          process.stdin.off('data', onData);
+          process.stdin.setRawMode(false);
+          return resolve(index);
+        } else if (k === '\x03' || k === 'q') {
+          process.stdin.setRawMode(false);
+          process.exit(130);
+        }
+      }
+      render(false);
+    };
+    process.stdin.on('data', onData);
+  });
 }
 
 async function ask(question: string): Promise<string> {
@@ -165,26 +200,19 @@ async function pickCast(casts: string[]): Promise<string> {
       : titles.flatMap((title, i) =>
           title.toLowerCase().includes(query.toLowerCase()) ? [i] : []
         );
-  const list = (indexes: number[]) =>
-    indexes.forEach((i) => console.log(`  ${i + 1}. ${titles[i]}`));
-
-  let query = values.pick;
-  let matches = query ? matching(query) : titles.map((_, i) => i);
-  while (matches.length !== 1) {
-    console.log(
-      query && matches.length === 0
-        ? `No recording matches "${query}". Recordings:`
-        : 'Recordings:'
-    );
-    list(matches.length ? matches : titles.map((_, i) => i));
-    if (!interactive) {
-      console.log('Choose one with --pick <n or part of the test name>.');
-      process.exit(query ? 1 : 0);
-    }
-    query = await ask('Recording (number or part of the test name): ');
-    matches = matching(query);
+  const query = values.pick;
+  const matches = query ? matching(query) : titles.map((_, i) => i);
+  if (matches.length === 1) return casts[matches[0]];
+  if (query && matches.length === 0) {
+    console.log(`No recording matches "${query}".`);
   }
-  return casts[matches[0]];
+  if (interactive) return casts[await select('Recording', titles)];
+  console.log('Recordings:');
+  (matches.length ? matches : titles.map((_, i) => i)).forEach((i) =>
+    console.log(`  ${i + 1}. ${titles[i]}`)
+  );
+  console.log('Choose one with --pick <n or part of the test name>.');
+  process.exit(query ? 1 : 0);
 }
 
 async function play(cast: string, startSpeed: number) {
@@ -231,11 +259,16 @@ async function play(cast: string, startSpeed: number) {
   const statusBar = rows >= 2;
   if (statusBar) process.stdout.write(`\x1b[1;${rows - 1}r`);
   const showTime = () => {
-    const status = `${paused ? '⏸ paused' : '▶ playing'}  ${clockTime(clock)} / ${clockTime(end)}  ${speed}×`;
-    if (process.stdout.isTTY) process.stdout.write(`\x1b]0;${status}\x07`);
+    const icon = paused ? '⏸' : '▶';
+    const time = `${clockTime(clock)} / ${clockTime(end)}`;
+    if (process.stdout.isTTY) {
+      process.stdout.write(`\x1b]0;${icon} ${time} (${speed}×)\x07`);
+    }
     if (statusBar) {
+      const dim = (text: string) => `\x1b[2m${text}\x1b[22m`;
+      const bar = `${icon} ${dim('←')} ${time} ${dim('→')} (${speed}×) ${dim('s/d')}   ${dim('q: quit')}`;
       process.stdout.write(
-        `\x1b7\x1b[${rows};1H\x1b[0m\x1b[2K\x1b[7m ${status} \x1b[0m\x1b[2m  space pause · ← → seek 1s · s/d speed · q quit\x1b[0m\x1b8`
+        `\x1b7\x1b[${rows};1H\x1b[0m\x1b[2K${bar}\x1b[0m\x1b8`
       );
     }
   };
