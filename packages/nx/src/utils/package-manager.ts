@@ -514,7 +514,10 @@ export function getPackageManagerVersion(
   if (!version) {
     try {
       const probe = getVersionProbe(packageManager, cwd);
-      version = execSync(probe.command, probe.options).trim();
+      version = execSync(probe.command, {
+        ...probe.options,
+        windowsHide: true,
+      }).trim();
     } catch {}
   }
   if (!version) {
