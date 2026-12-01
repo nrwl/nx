@@ -493,9 +493,10 @@ impl IgnoredIndex {
             self.forget(path);
             return;
         }
+        // Under the name a walk lists it by, so an odd name matches a re-walk.
         if listed
-            && disk_relative_path(workspace_root, &full_path).is_some()
-            && self.members.write().insert(path.to_string())
+            && let Some((name, _)) = disk_relative_path(workspace_root, &full_path)
+            && self.members.write().insert(name.into_owned())
         {
             self.membership.fetch_add(1, Ordering::AcqRel);
         }
@@ -964,6 +965,32 @@ mod tests {
         // Outside every prefix, events are not the index's business.
         index.note_written(temp.path(), "src/other.ts");
         assert!(index.list(temp.path(), "src").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_odd_name_is_a_member_under_the_name_a_walk_lists() {
+        let temp = workspace();
+        let index = watched();
+        index.track(temp.path(), "dist/other");
+        temp.child(r"dist/other/x\seeded.js")
+            .write_str("x")
+            .unwrap();
+        let listed = || index.list(temp.path(), "dist/other").unwrap();
+        assert_eq!(listed(), ["dist/other/c.js", "dist/other/x/seeded.js"]);
+        temp.child(r"dist/other/y\event.js").write_str("y").unwrap();
+        index.note_written(temp.path(), r"dist/other/y\event.js");
+        let mut walked = seed_walk(temp.path(), "dist/other").unwrap();
+        walked.sort_unstable();
+        assert_eq!(listed(), walked);
+        assert_eq!(
+            walked,
+            [
+                "dist/other/c.js",
+                "dist/other/x/seeded.js",
+                "dist/other/y/event.js"
+            ]
+        );
     }
 
     // A walk that cannot settle used to leave the caller with nothing, which

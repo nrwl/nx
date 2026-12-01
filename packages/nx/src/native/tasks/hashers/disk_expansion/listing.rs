@@ -16,7 +16,7 @@ use std::fs::Metadata;
 use std::path::Path;
 
 use crate::native::utils::path::parent_dirs;
-use crate::native::walker::{DiskWalkIgnores, PathPredicate, walk_disk};
+use crate::native::walker::{DiskWalkIgnores, PathPredicate, disk_relative_path, walk_disk};
 
 pub(super) const MIN_PARALLEL_DISK_OPS: usize = 64;
 pub(super) const MIN_DISK_CHUNK_SIZE: usize = 16;
@@ -91,6 +91,10 @@ pub(crate) struct DiskListing {
     files: Vec<ListedFile>,
     /// The directories the walk read: `None` for a kept listing.
     walked: Option<HashSet<String>>,
+    /// Every directory above an entry the walk met whose listed name is not
+    /// its own (see `disk_relative_path`). The listing leaves such entries
+    /// out, so it does not answer for these directories.
+    odd_under: HashSet<String>,
     pub(super) counts: ListingCounts,
     matches: GlobMatches,
 }
@@ -150,6 +154,7 @@ impl DiskListing {
                 .map(|path| ListedFile::new(path, 0))
                 .collect(),
             walked: None,
+            odd_under: HashSet::new(),
             counts: ListingCounts::default(),
             matches: GlobMatches::default(),
         }
@@ -169,6 +174,7 @@ impl DiskListing {
         let skipped = |dir: &str| ignores.skips(&workspace_root.join(dir));
         let mut directory_roots = HashSet::new();
         let mut files = Vec::new();
+        let odd = Mutex::new(Vec::new());
         let mut pending = roots;
         while !pending.is_empty() {
             // A root an ancestor's walk should reach waits to see whether it does.
@@ -216,6 +222,12 @@ impl DiskListing {
                 &[],
                 rayon::current_num_threads(),
                 |entry| {
+                    if !entry.exact {
+                        // Its name could pass for a real path, such as a raw `\`
+                        // for a directory, so it must not be matched or reached.
+                        odd.lock().push(entry.full.to_path_buf());
+                        return None;
+                    }
                     if let Some(&root) = awaiting.get(&*entry.path) {
                         reached.lock().push(root);
                     }
@@ -244,11 +256,21 @@ impl DiskListing {
             }
         }
         files.par_sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        let mut odd_under = HashSet::new();
+        for full in odd.into_inner() {
+            odd_under.extend(
+                full.ancestors()
+                    .skip(1)
+                    .map_while(|dir| disk_relative_path(workspace_root, dir))
+                    .filter_map(|(dir, exact)| exact.then(|| dir.into_owned())),
+            );
+        }
         counts.files = files.len();
         counts.scan_seconds = timer.elapsed().as_secs_f64();
         Ok(Self {
             files,
             walked: Some(directory_roots),
+            odd_under,
             counts,
             matches: GlobMatches::default(),
         })
@@ -256,7 +278,8 @@ impl DiskListing {
 
     /// What a walk from `dir` saw, when this listing walked it.
     pub(super) fn walked_from<'a>(&'a self, dir: &'a str) -> Option<impl Iterator<Item = &'a str>> {
-        self.walked.as_ref()?.contains(dir).then(|| {
+        let answers = self.walked.as_ref()?.contains(dir) && !self.odd_under.contains(dir);
+        answers.then(|| {
             self.files[below(self, dir)]
                 .iter()
                 .filter(move |file| file.visible_from <= dir.len())
@@ -264,9 +287,13 @@ impl DiskListing {
         })
     }
 
-    /// What a walked listing found at `root`. A kept listing cannot say.
+    /// What a walked listing found at `root`. A kept listing cannot say, nor
+    /// can a walked one for a directory holding an odd name.
     pub(super) fn walked_state(&self, root: &str) -> Option<RootState> {
         let walked = self.walked.as_ref()?;
+        if self.odd_under.contains(root) {
+            return None;
+        }
         let found_file =
             exact(self, root).is_some_and(|id| self.files[id].visible_from != usize::MAX);
         Some(if found_file {
@@ -276,6 +303,11 @@ impl DiskListing {
         } else {
             RootState::Missing
         })
+    }
+
+    /// Whether the walk left out an entry with an odd name.
+    pub(super) fn has_odd_names(&self) -> bool {
+        !self.odd_under.is_empty()
     }
 
     /// The files a group matches, see `GlobMatches::resolve`.
@@ -332,7 +364,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_raw_backslash_cannot_alias_a_directory_root() -> Result<()> {
+    fn a_raw_backslash_is_listed_by_the_ordinary_expansion_and_aliases_no_root() -> Result<()> {
         let temp = TempDir::new()?;
         let workspace = temp.path();
         std::fs::create_dir_all(workspace.join("pkg/a/b"))?;
@@ -344,28 +376,79 @@ mod tests {
             HashSet::new(),
         )?;
         let source = Source::fileset_from_disk(workspace);
-        for glob in ["pkg/a/b/*.js", "pkg/a/b", "pkg/**/*"] {
+        // The raw name lists as "pkg/a/b", so it must not count as a file
+        // at the directory root of that name.
+        for glob in ["pkg/a/b/*.js", "pkg/a/b"] {
             let expected = vec!["pkg/a/b/x.js"];
             assert_eq!(listing.paths(&[glob], &[], &|_| false)?.files, expected);
             assert_eq!(expand_globs(&[glob], &[], &source)?.files, expected);
         }
+        assert_eq!(
+            expand_globs(&["pkg/**/*"], &[], &source)?.files,
+            ["pkg/a/b", "pkg/a/b/x.js"]
+        );
+        assert_eq!(listing.walked_state("pkg"), None);
+        assert!(listing.walked_from("pkg").is_none());
         Ok(())
     }
 
-    #[cfg(unix)]
+    // macOS refuses a name that is not UTF-8.
+    #[cfg(target_os = "linux")]
     #[test]
-    fn a_non_utf8_path_has_no_lossy_listing_key() {
+    fn a_non_utf8_name_is_listed_lossily_by_the_ordinary_expansion() -> Result<()> {
         use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
 
-        let root = Path::new("workspace");
-        let invalid = root.join(OsStr::from_bytes(b"pkg/name-\xff"));
-        assert!(disk_relative_path(root, &invalid).is_none());
-        let valid = root.join("pkg/name-\u{fffd}");
+        let temp = TempDir::new()?;
+        let workspace = temp.path();
+        std::fs::create_dir_all(workspace.join("pkg"))?;
+        std::fs::create_dir_all(workspace.join("other"))?;
+        std::fs::write(workspace.join("pkg/ok.js"), "ok")?;
+        std::fs::write(
+            workspace.join(OsStr::from_bytes(b"pkg/name-\xff.js")),
+            "odd",
+        )?;
+        std::fs::write(workspace.join("other/y.js"), "y")?;
+        let listing = DiskListing::walk(
+            workspace,
+            ["pkg", "other"].into_iter().collect(),
+            HashSet::new(),
+        )?;
+        let source = Source::fileset_from_disk(workspace);
         assert_eq!(
-            disk_relative_path(root, &valid).as_deref(),
-            Some("pkg/name-\u{fffd}")
+            expand_globs(&["pkg/**/*.js"], &[], &source)?.files,
+            ["pkg/name-\u{fffd}.js", "pkg/ok.js"]
         );
+        assert_eq!(listing.walked_state("pkg"), None);
+        assert_eq!(listing.walked_state(""), None);
+        assert_eq!(
+            listing.paths(&["other/**/*.js"], &[], &|_| false)?.files,
+            expand_globs(&["other/**/*.js"], &[], &source)?.files
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_walk_names_an_entry_lossily_with_slashes_and_says_when_it_is_not_its_own() {
+        let root = Path::new("workspace");
+        let name = |path: &Path| {
+            disk_relative_path(root, path).map(|(name, exact)| (name.into_owned(), exact))
+        };
+        let valid = root.join("pkg/name-\u{fffd}");
+        assert_eq!(name(&valid), Some(("pkg/name-\u{fffd}".into(), true)));
+        #[cfg(unix)]
+        {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+
+            let invalid = root.join(OsStr::from_bytes(b"pkg/name-\xff"));
+            assert_eq!(name(&invalid), Some(("pkg/name-\u{fffd}".into(), false)));
+            assert_eq!(
+                name(&root.join(r"pkg/a\b")),
+                Some(("pkg/a/b".into(), false))
+            );
+        }
+        assert_eq!(name(Path::new("elsewhere/x")), None);
     }
 
     #[test]

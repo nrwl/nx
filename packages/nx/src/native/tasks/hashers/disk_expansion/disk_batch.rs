@@ -158,6 +158,21 @@ impl DiskBatch {
 
         let preparation = timer.elapsed().as_secs_f64();
         let listing = index.listing(workspace, roots, tracked_literals)?;
+        if listing.has_odd_names() {
+            // A group reading where the walk met an odd name expands the
+            // ordinary way, which lists that name.
+            groups.retain(|&id| {
+                let instruction = plans.pool.get(id);
+                let HashInstruction::IgnoredFileSet { globs, .. } = instruction.value() else {
+                    return false;
+                };
+                globs
+                    .iter()
+                    .filter(|glob| !glob.starts_with('!'))
+                    .flat_map(|glob| &positives_by_glob[glob])
+                    .all(|entry| listing.walked_state(&entry.root).is_some())
+            });
+        }
         let counts = &listing.counts;
         tracing::debug!(target: "nx::native::tasks::task_hasher",
             "disk listing: {} roots, {} directory reads, {} files in {:.3}s (+ {:.3}s setup)",

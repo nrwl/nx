@@ -431,24 +431,29 @@ pub(crate) fn is_normalized_disk_root(root: &str) -> bool {
             && root.split('/').all(|part| !matches!(part, "" | "." | "..")))
 }
 
-/// The slash-separated path must still identify this exact entry when rejoined.
+/// The name a disk walk lists `path` under: workspace-relative, lossy UTF-8,
+/// with `\` read as `/`. The flag says whether the name rejoins to this
+/// entry, which a non-UTF-8 byte or, on Unix, a raw `\` prevents.
 pub(crate) fn disk_relative_path<'a>(
     workspace_root: &Path,
     path: &'a Path,
-) -> Option<std::borrow::Cow<'a, str>> {
-    let relative = path.strip_prefix(workspace_root).ok()?.to_str()?;
-    if cfg!(windows) {
-        Some(relative.replace('\\', "/").into())
-    } else if relative.contains('\\') {
-        None
+) -> Option<(std::borrow::Cow<'a, str>, bool)> {
+    let relative = path.strip_prefix(workspace_root).ok()?.to_string_lossy();
+    let exact = matches!(relative, std::borrow::Cow::Borrowed(_))
+        && (cfg!(windows) || !relative.contains('\\'));
+    if relative.contains('\\') {
+        Some((relative.replace('\\', "/").into(), exact))
     } else {
-        Some(relative.into())
+        Some((relative, exact))
     }
 }
 
 /// A file or directory a disk walk reached, and how far below its start.
 pub(crate) struct DiskEntry<'a> {
     pub(crate) path: std::borrow::Cow<'a, str>,
+    /// Whether `path` rejoins to `full`, see `disk_relative_path`.
+    pub(crate) exact: bool,
+    pub(crate) full: &'a Path,
     pub(crate) depth: usize,
     pub(crate) is_dir: bool,
 }
@@ -493,13 +498,15 @@ pub(crate) fn walk_disk<T: Send>(
 
 fn disk_entry<'a>(entry: &'a ignore::DirEntry, workspace_root: &Path) -> Option<DiskEntry<'a>> {
     let file_type = entry.file_type()?;
-    let path = disk_relative_path(workspace_root, entry.path())?;
+    let (path, exact) = disk_relative_path(workspace_root, entry.path())?;
     let is_dir = file_type.is_dir();
     let is_file = file_type.is_file()
         || (file_type.is_symlink()
             && std::fs::metadata(entry.path()).is_ok_and(|target| !target.is_dir()));
     (is_dir || is_file).then_some(DiskEntry {
         path,
+        exact,
+        full: entry.path(),
         depth: entry.depth(),
         is_dir,
     })
