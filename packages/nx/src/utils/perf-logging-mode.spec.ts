@@ -24,16 +24,16 @@ describe('getProcessRole', () => {
     expect(
       getProcessRole(
         true,
-        { NX_TASK_HASH: 'abc' },
+        { NX_TASK_TARGET_PROJECT: 'app' },
         `${worker}/plugin-worker.js`
       )
     ).toBe('daemon');
   });
 
-  it('reads a task process off NX_TASK_HASH', () => {
-    expect(getProcessRole(false, { NX_TASK_HASH: 'abc' }, '/ws/run.js')).toBe(
-      'task-worker'
-    );
+  it('reads a task process off NX_TASK_TARGET_PROJECT', () => {
+    expect(
+      getProcessRole(false, { NX_TASK_TARGET_PROJECT: 'app' }, '/ws/run.js')
+    ).toBe('task-worker');
   });
 
   it.each([

@@ -26,7 +26,7 @@ export function getProcessRole(
   entryScript: string | undefined = process.argv[1]
 ): ProcessRole {
   if (onDaemon) return 'daemon';
-  if (env.NX_TASK_HASH) return 'task-worker';
+  if (env.NX_TASK_TARGET_PROJECT) return 'task-worker';
   // The worker's socket argument is a named pipe on Windows, so go by its
   // entry script.
   if (/[\\/]plugin-worker\.[jt]s$/.test(entryScript ?? '')) {
