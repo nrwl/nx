@@ -4122,6 +4122,8 @@ importers:
         specifier: workspace:*
         version: link:../nx
 
+  tools/e2e-recordings: {}
+
   tools/workspace-plugin:
     dependencies:
       '@nx/conformance':
