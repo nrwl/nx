@@ -1,19 +1,22 @@
-import { logger, updateJson, type Tree } from '@nx/devkit';
-import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import * as angularVersionUtils from '../angular-version-utils';
+import { logger } from '@nx/devkit';
+import { TempFs } from '@nx/devkit/internal-testing-utils';
+import { join } from 'path';
 import { warnOnDeprecatedNgPackagrExecutor } from './deprecation';
 
 describe('warnOnDeprecatedNgPackagrExecutor', () => {
   const originalPlatform = process.platform;
-  let tree: Tree;
+  let tempFs: TempFs;
 
   beforeEach(() => {
-    tree = createTreeWithEmptyWorkspace();
+    // Keeps the process's workspace root elsewhere, so reading it instead of
+    // the given root fails the cases that warn.
+    tempFs = new TempFs('ng-packagr-deprecation', false);
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
     setPlatform(originalPlatform);
+    tempFs.cleanup();
   });
 
   it('should warn when the Angular versions support the library executor', () => {
@@ -39,6 +42,24 @@ describe('warnOnDeprecatedNgPackagrExecutor', () => {
     'should not warn when @angular/core is $core ($installed installed) and @angular/build is $build',
     ({ core, build, installed }) => {
       expect(run({ core, build, installed })).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each`
+    location             | calls
+    ${'node_modules'}    | ${1}
+    ${'../node_modules'} | ${0}
+  `(
+    'should count an installed @angular/build 22.3.1 within a declared ^22.0.0 only from the workspace node_modules ($location)',
+    ({ location, calls }) => {
+      const warn = run({
+        core: '~22.3.0',
+        build: '^22.0.0',
+        installed: '22.3.0',
+        installedBuild: { version: '22.3.1', location },
+      });
+
+      expect(warn).toHaveBeenCalledTimes(calls);
     }
   );
 
@@ -82,27 +103,45 @@ describe('warnOnDeprecatedNgPackagrExecutor', () => {
     core,
     build,
     installed,
+    installedBuild,
     projectName = 'ui',
   }: {
     core: string;
     build: string;
     installed: string;
+    installedBuild?: { version: string; location: string };
     projectName?: string;
   }) {
-    updateJson(tree, 'package.json', (json) => {
-      json.dependencies = { ...json.dependencies, '@angular/core': core };
-      json.devDependencies = {
-        ...json.devDependencies,
-        '@angular/build': build,
-      };
-      return json;
-    });
-    vi.spyOn(
-      angularVersionUtils,
-      'getInstalledAngularVersionInfo'
-    ).mockReturnValue({ major: 22, version: installed });
+    tempFs.createFileSync(
+      'workspace/package.json',
+      JSON.stringify({
+        dependencies: { '@angular/core': core },
+        devDependencies: { '@angular/build': build },
+      })
+    );
+    tempFs.createFileSync(
+      'workspace/node_modules/@angular/core/package.json',
+      JSON.stringify({ name: '@angular/core', version: installed })
+    );
+    if (installedBuild) {
+      tempFs.createFileSync(
+        join(
+          'workspace',
+          installedBuild.location,
+          '@angular/build/package.json'
+        ),
+        JSON.stringify({
+          name: '@angular/build',
+          version: installedBuild.version,
+        })
+      );
+    }
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
-    warnOnDeprecatedNgPackagrExecutor('@nx/angular:package', projectName, tree);
+    warnOnDeprecatedNgPackagrExecutor(
+      '@nx/angular:package',
+      projectName,
+      join(tempFs.tempDir, 'workspace')
+    );
     return warn;
   }
 

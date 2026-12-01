@@ -1,5 +1,5 @@
 import type { ExecutorContext } from '@nx/devkit';
-import { eachValueFrom, FsTree } from '@nx/devkit/internal';
+import { eachValueFrom } from '@nx/devkit/internal';
 import {
   calculateProjectBuildableDependencies,
   createTmpTsConfig,
@@ -22,7 +22,7 @@ async function initializeNgPackagr(
   warnOnDeprecatedNgPackagrExecutor(
     '@nx/angular:package',
     context.projectName,
-    new FsTree(context.root, false)
+    context.root
   );
   const ngPackagr = await getNgPackagrInstance();
   ngPackagr.forProject(resolve(context.root, options.project));

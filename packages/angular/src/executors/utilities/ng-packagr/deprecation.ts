@@ -1,19 +1,20 @@
-import { logger, type Tree } from '@nx/devkit';
-import { quoteShellArg } from '@nx/devkit/internal';
+import { logger } from '@nx/devkit';
+import { getInstalledPackageVersion, quoteShellArg } from '@nx/devkit/internal';
 import { lt } from 'semver';
 import { supportsLibraryBuilder } from '../../../generators/utils/version-utils';
-import { getInstalledAngularVersionInfo } from '../angular-version-utils';
 
 export function warnOnDeprecatedNgPackagrExecutor(
   executor: string,
   projectName: string,
-  tree: Tree
+  workspaceRoot: string
 ): void {
-  const installedAngularVersion = getInstalledAngularVersionInfo()?.version;
+  const installedAngularVersion = getInstalledPackageVersion('@angular/core', [
+    workspaceRoot,
+  ]);
   if (
     !installedAngularVersion ||
     lt(installedAngularVersion, '22.3.0') ||
-    !supportsLibraryBuilder(tree, {})
+    !supportsLibraryBuilder(workspaceRoot, {})
   ) {
     return;
   }
