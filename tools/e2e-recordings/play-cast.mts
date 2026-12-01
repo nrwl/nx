@@ -7,6 +7,7 @@
 // Keys while playing: space pauses and resumes, ← → seek 1s, s/d slow down/speed up, q quits.
 import { execFileSync } from 'node:child_process';
 import {
+  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -48,7 +49,7 @@ async function loadCast(): Promise<string> {
     run = link.run;
     task ??= link.task;
   }
-  if (run && !task && interactive) task = await askForTask(run);
+  if (run && !task && interactive) return chooseFailedTask(run);
   if (!run || !task) {
     const usage = readFileSync(new URL(import.meta.url), 'utf-8').split('\n');
     console.error(
@@ -61,7 +62,50 @@ async function loadCast(): Promise<string> {
     );
     process.exit(1);
   }
-  return pickCast(castsFromArtifact(run, task));
+  const casts = castsFromArtifact(run, task);
+  if (!casts?.length) {
+    console.error(noRecordings(run, task, casts));
+    process.exit(1);
+  }
+  return pickCast(casts);
+}
+
+function noRecordings(run: string, task: string, casts?: string[]): string {
+  return casts
+    ? `${task} has no recordings. Passing tests keep theirs on CI only when slower than 2 minutes.`
+    : `Could not download the outputs of ${task} from run ${run}. A run is only available once it finishes.`;
+}
+
+// Failed e2e tasks are the usual reason to open a run.
+async function chooseFailedTask(run: string): Promise<string> {
+  let failed: string[] = [];
+  try {
+    failed = cloudApi(
+      `/nx-cloud/data/v1/runs/${encodeURIComponent(run)}/tasks?limit=500&statuses=FAILED`
+    )
+      .items.map((item: { id: string }) => item.id)
+      .filter((id: string) => id.includes(':e2e-ci--'));
+  } catch {
+    // An unfinished or unknown run; the download below reports it.
+  }
+  if (!failed.length) {
+    const task = await ask('Task id (e.g. e2e-nx:e2e-ci--src/misc.test.ts): ');
+    const casts = castsFromArtifact(run, task);
+    if (!casts?.length) {
+      console.error(noRecordings(run, task, casts));
+      process.exit(1);
+    }
+    return pickCast(casts);
+  }
+  while (failed.length) {
+    const task = failed[await select('Failed e2e task', failed)];
+    const casts = castsFromArtifact(run, task);
+    if (casts?.length) return pickCast(casts);
+    console.log(noRecordings(run, task, casts));
+    failed = failed.filter((t) => t !== task);
+  }
+  console.error('None of the failed e2e tasks have recordings.');
+  process.exit(1);
 }
 
 /** A run id, or the run (and task) in a link such as https://nx.app/runs/<id>?taskId=<task>. */
@@ -74,22 +118,6 @@ function parseCloudLink(value: string): { run: string; task?: string } {
     process.exit(1);
   }
   return { run, task: url.searchParams.get('taskId') ?? undefined };
-}
-
-// Failed e2e tasks are the usual reason to open a run.
-async function askForTask(run: string): Promise<string> {
-  let failed: string[] = [];
-  try {
-    failed = cloudApi(
-      `/nx-cloud/data/v1/runs/${encodeURIComponent(run)}/tasks?limit=500&statuses=FAILED`
-    )
-      .items.map((item: { id: string }) => item.id)
-      .filter((id: string) => id.includes(':e2e-ci--'));
-  } catch {
-    // An unfinished or unknown run; castsFromArtifact reports it.
-  }
-  if (failed.length) return failed[await select('Failed e2e task', failed)];
-  return ask('Task id (e.g. e2e-nx:e2e-ci--src/misc.test.ts): ');
 }
 
 function cloudApi(path: string) {
@@ -153,44 +181,39 @@ async function ask(question: string): Promise<string> {
 }
 
 // The task's outputs hold its recordings (e2e-recording-outputs-plugin.ts);
-// Nx Agents upload them for failed tasks too. Empty when there are none.
-function castsFromArtifact(run: string, task: string): string[] {
+// Nx Agents upload them for failed tasks too. Undefined when the download fails.
+function castsFromArtifact(run: string, task: string): string[] | undefined {
   const dir = mkdtempSync(join(tmpdir(), 'nx-e2e-artifact-'));
   try {
     const path = [run, task].map(encodeURIComponent).join('/tasks/');
-    execFileSync(
-      'pnpm',
-      [
-        'nx-cloud',
-        'api',
-        `/nx-cloud/data/v1/runs/${path}/assets/artifact`,
-        '-o',
-        join(dir, 'artifact.tar.gz'),
-      ],
-      { stdio: 'ignore' }
-    );
-    execFileSync('tar', ['-xzf', join(dir, 'artifact.tar.gz'), '-C', dir]);
-    return readdirSync(join(dir, 'outputs'), {
-      recursive: true,
-      encoding: 'utf-8',
-    })
+    try {
+      execFileSync(
+        'pnpm',
+        [
+          'nx-cloud',
+          'api',
+          `/nx-cloud/data/v1/runs/${path}/assets/artifact`,
+          '-o',
+          join(dir, 'artifact.tar.gz'),
+        ],
+        { stdio: 'ignore' }
+      );
+      execFileSync('tar', ['-xzf', join(dir, 'artifact.tar.gz'), '-C', dir]);
+    } catch {
+      return undefined;
+    }
+    const outputs = join(dir, 'outputs');
+    if (!existsSync(outputs)) return [];
+    return readdirSync(outputs, { recursive: true, encoding: 'utf-8' })
       .filter((f) => f.endsWith('.cast'))
       .sort()
-      .map((f) => readFileSync(join(dir, 'outputs', f), 'utf-8'));
-  } catch {
-    return [];
+      .map((f) => readFileSync(join(outputs, f), 'utf-8'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
 async function pickCast(casts: string[]): Promise<string> {
-  if (casts.length === 0) {
-    console.error(
-      'No e2e recordings found. A run is only available once it finishes.'
-    );
-    process.exit(1);
-  }
   const titles = casts.map((c) => JSON.parse(c.split('\n')[0]).title ?? '');
   const matching = (query: string) =>
     /^\d+$/.test(query)
