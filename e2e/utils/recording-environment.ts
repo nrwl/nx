@@ -4,13 +4,15 @@ import NodeEnvironment from 'jest-environment-node';
 import { isCI } from 'nx/src/utils/is-ci';
 import { join, relative } from 'path';
 import { workspaceRoot } from '@nx/devkit';
+import { embedCastForLog } from './cast-embed';
 import { CastRecorder, isE2ERecordingEnabled } from './cast-recorder';
 
 /**
  * Records each test into `<project>/dist/recordings/<test file>/<test name>.cast`
  * unless `NX_E2E_RECORD=false`; the e2e tasks list it as an output. Locally every
  * recording is kept. On CI, failing tests and passing tests slower than
- * `NX_E2E_RECORD_SLOW_SECONDS` (default 120) are kept. Failures print a report.
+ * `NX_E2E_RECORD_SLOW_SECONDS` (default 120) are kept and noted in the log.
+ * Failures print a report; on CI it embeds the recording (see cast-embed.ts).
  */
 export default class RecordingEnvironment extends NodeEnvironment {
   private readonly recordingsDir: string;
@@ -58,10 +60,14 @@ async function keepOrDiscard(
   test: Circus.TestEntry
 ): Promise<string> {
   if (test.errors.length === 0) {
-    if (isCI() && recorder.elapsed() < slowTestSeconds()) {
+    if (!isCI()) return '';
+    const seconds = recorder.elapsed();
+    if (seconds < slowTestSeconds()) {
       rmSync(recorder.filePath, { force: true });
+      return '';
     }
-    return '';
+    const name = fullTestName(test);
+    return `\n━━━ e2e recording kept: ${name} took ${Math.round(seconds)}s ━━━${playFromCloudHint(name)}\n\n`;
   }
   const name = fullTestName(test);
   let report: string;
@@ -74,7 +80,8 @@ async function keepOrDiscard(
   const hint = isCI()
     ? playFromCloudHint(name)
     : `\nPlay it: node tools/e2e-recordings/play-cast.mts ${JSON.stringify(relative(workspaceRoot, recorder.filePath))}`;
-  return `\n━━━ e2e recording: ${name} ━━━\n${report}${hint}\n\n`;
+  const embedded = isCI() ? `\n${embedCastForLog(recorder.filePath)}` : '';
+  return `\n━━━ e2e recording: ${name} ━━━\n${report}${hint}${embedded}\n\n`;
 }
 
 // The recording is one of the task's outputs, which Nx Agents upload for failed tasks too.
