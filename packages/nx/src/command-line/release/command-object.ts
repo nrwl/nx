@@ -88,7 +88,9 @@ export type ChangelogOptions = NxReleaseArgs &
   };
 
 export type PublishOptions = NxReleaseArgs &
-  Omit<Partial<RunManyOptions>, 'parallel'> & { outputStyle?: OutputStyle } & FirstReleaseArgs & {
+  Omit<Partial<RunManyOptions>, 'parallel'> & {
+    outputStyle?: OutputStyle;
+  } & FirstReleaseArgs & {
     registry?: string;
     tag?: string;
     access?: string;
