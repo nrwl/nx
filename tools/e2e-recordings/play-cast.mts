@@ -1,6 +1,7 @@
 // Replays an e2e recording in this terminal.
 //   node tools/e2e-recordings/play-cast.mts <file.cast>
-//   node tools/e2e-recordings/play-cast.mts --run <runId> --task <taskId>   (fetches the task's outputs from Nx Cloud)
+//   node tools/e2e-recordings/play-cast.mts --run <runId | Nx Cloud link> [--task <taskId>]   (fetches the task's outputs)
+//   node tools/e2e-recordings/play-cast.mts   (asks for an Nx Cloud link)
 // Options: --pick <n | part of the test name> (when there are several), --save <file.cast>, --speed <x>,
 //   --idle <seconds> (cap on pauses; 0 plays in real time, default from the recording)
 // Keys while playing: space pauses and resumes, ← → seek 1s, q quits.
@@ -14,6 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 
 const { values, positionals } = parseArgs({
@@ -28,7 +30,8 @@ const { values, positionals } = parseArgs({
   },
 });
 
-const cast = loadCast();
+const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+const cast = await loadCast();
 if (values.save) {
   writeFileSync(values.save, cast);
   console.log(`Saved ${values.save}`);
@@ -36,26 +39,90 @@ if (values.save) {
   await play(cast, Number(values.speed) || 1);
 }
 
-function loadCast(): string {
+async function loadCast(): Promise<string> {
   if (positionals[0]) return readFileSync(positionals[0], 'utf-8');
-  if (values.run && values.task) return pickCast(castsFromArtifact());
-  console.error(
-    readFileSync(new URL(import.meta.url), 'utf-8')
-      .split('\n')
-      .slice(0, 6)
-      .join('\n')
+  let { run, task } = values;
+  if (!run && interactive) run = await ask('Nx Cloud run or task link: ');
+  if (run) {
+    const link = parseCloudLink(run);
+    run = link.run;
+    task ??= link.task;
+  }
+  if (run && !task && interactive) task = await askForTask(run);
+  if (!run || !task) {
+    const usage = readFileSync(new URL(import.meta.url), 'utf-8').split('\n');
+    console.error(
+      usage
+        .slice(
+          0,
+          usage.findIndex((l) => !l.startsWith('//'))
+        )
+        .join('\n')
+    );
+    process.exit(1);
+  }
+  return pickCast(castsFromArtifact(run, task));
+}
+
+/** A run id, or the run (and task) in a link such as https://nx.app/runs/<id>?taskId=<task>. */
+function parseCloudLink(value: string): { run: string; task?: string } {
+  if (!/^https?:\/\//.test(value)) return { run: value };
+  const url = new URL(value);
+  const run = url.pathname.match(/\/runs\/([^/]+)/)?.[1];
+  if (!run) {
+    console.error(`No run id in ${value}`);
+    process.exit(1);
+  }
+  return { run, task: url.searchParams.get('taskId') ?? undefined };
+}
+
+// Failed e2e tasks are the usual reason to open a run.
+async function askForTask(run: string): Promise<string> {
+  let failed: string[] = [];
+  try {
+    failed = cloudApi(
+      `/nx-cloud/data/v1/runs/${encodeURIComponent(run)}/tasks?limit=500&statuses=FAILED`
+    )
+      .items.map((item: { id: string }) => item.id)
+      .filter((id: string) => id.includes(':e2e-ci--'));
+  } catch {
+    // An unfinished or unknown run; castsFromArtifact reports it.
+  }
+  if (failed.length) {
+    console.log('Failed e2e tasks in this run:');
+    failed.forEach((id, i) => console.log(`  ${i + 1}. ${id}`));
+  }
+  const answer = await ask(
+    failed.length
+      ? 'Task (number or task id): '
+      : 'Task id (e.g. e2e-nx:e2e-ci--src/misc.test.ts): '
   );
-  process.exit(1);
+  return failed[Number(answer) - 1] ?? answer;
+}
+
+function cloudApi(path: string) {
+  const out = execFileSync('pnpm', ['nx-cloud', 'api', path], {
+    encoding: 'utf-8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  return JSON.parse(out.slice(out.indexOf('{')));
+}
+
+async function ask(question: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return (await rl.question(question)).trim();
+  } finally {
+    rl.close();
+  }
 }
 
 // The task's outputs hold its recordings (e2e-recording-outputs-plugin.ts);
 // Nx Agents upload them for failed tasks too. Empty when there are none.
-function castsFromArtifact(): string[] {
+function castsFromArtifact(run: string, task: string): string[] {
   const dir = mkdtempSync(join(tmpdir(), 'nx-e2e-artifact-'));
   try {
-    const path = [values.run, values.task]
-      .map(encodeURIComponent)
-      .join('/tasks/');
+    const path = [run, task].map(encodeURIComponent).join('/tasks/');
     execFileSync(
       'pnpm',
       [
@@ -82,35 +149,42 @@ function castsFromArtifact(): string[] {
   }
 }
 
-function pickCast(blocks: string[]): string {
-  if (blocks.length === 0) {
+async function pickCast(casts: string[]): Promise<string> {
+  if (casts.length === 0) {
     console.error(
       'No e2e recordings found. A run is only available once it finishes.'
     );
     process.exit(1);
   }
-  const titles = blocks.map((b) => JSON.parse(b.split('\n')[0]).title ?? '');
-  const query = values.pick;
-  let matches = blocks.map((_, i) => i);
-  if (query && /^\d+$/.test(query)) {
-    matches = blocks[Number(query) - 1] ? [Number(query) - 1] : [];
-  } else if (query) {
-    matches = matches.filter((i) =>
-      titles[i].toLowerCase().includes(query.toLowerCase())
-    );
-  }
-  if (matches.length !== 1) {
+  const titles = casts.map((c) => JSON.parse(c.split('\n')[0]).title ?? '');
+  const matching = (query: string) =>
+    /^\d+$/.test(query)
+      ? casts[Number(query) - 1]
+        ? [Number(query) - 1]
+        : []
+      : titles.flatMap((title, i) =>
+          title.toLowerCase().includes(query.toLowerCase()) ? [i] : []
+        );
+  const list = (indexes: number[]) =>
+    indexes.forEach((i) => console.log(`  ${i + 1}. ${titles[i]}`));
+
+  let query = values.pick;
+  let matches = query ? matching(query) : titles.map((_, i) => i);
+  while (matches.length !== 1) {
     console.log(
       query && matches.length === 0
         ? `No recording matches "${query}". Recordings:`
-        : 'Recordings (choose one with --pick <n or part of the test name>):'
+        : 'Recordings:'
     );
-    (matches.length ? matches : blocks.map((_, i) => i)).forEach((i) =>
-      console.log(`  ${i + 1}. ${titles[i]}`)
-    );
-    process.exit(query ? 1 : 0);
+    list(matches.length ? matches : titles.map((_, i) => i));
+    if (!interactive) {
+      console.log('Choose one with --pick <n or part of the test name>.');
+      process.exit(query ? 1 : 0);
+    }
+    query = await ask('Recording (number or part of the test name): ');
+    matches = matching(query);
   }
-  return blocks[matches[0]];
+  return casts[matches[0]];
 }
 
 async function play(cast: string, speed: number) {
