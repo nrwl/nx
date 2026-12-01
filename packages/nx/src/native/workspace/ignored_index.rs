@@ -17,9 +17,7 @@ use tracing::{debug, trace};
 
 use crate::native::hasher::hash_file_path;
 use crate::native::tasks::hashers::DiskListing;
-use crate::native::walker::{
-    DiskWalkIgnores, PathPredicate, disk_relative_path, read_directory, seed_walk,
-};
+use crate::native::walker::{DiskWalkIgnores, PathPredicate, read_directory, seed_walk};
 use crate::native::workspace::files_hashing::GatheredHashes;
 
 /// Whether the watch delivers events for a workspace-relative directory.
@@ -493,11 +491,8 @@ impl IgnoredIndex {
             self.forget(path);
             return;
         }
-        // Under the name a walk lists it by, so an odd name matches a re-walk.
-        if listed
-            && let Some((name, _)) = disk_relative_path(workspace_root, &full_path)
-            && self.members.write().insert(name.into_owned())
-        {
+        // Under its own path, so the delete event for it finds it.
+        if listed && self.members.write().insert(path.to_string()) {
             self.membership.fetch_add(1, Ordering::AcqRel);
         }
     }
@@ -969,7 +964,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn an_odd_name_is_a_member_under_the_name_a_walk_lists() {
+    fn an_odd_name_from_an_event_is_a_member_under_its_own_path_until_deleted() {
         let temp = workspace();
         let index = watched();
         index.track(temp.path(), "dist/other");
@@ -977,20 +972,17 @@ mod tests {
             .write_str("x")
             .unwrap();
         let listed = || index.list(temp.path(), "dist/other").unwrap();
+        // A walk lists it lossily, with `\` read as `/`.
         assert_eq!(listed(), ["dist/other/c.js", "dist/other/x/seeded.js"]);
-        temp.child(r"dist/other/y\event.js").write_str("y").unwrap();
-        index.note_written(temp.path(), r"dist/other/y\event.js");
-        let mut walked = seed_walk(temp.path(), "dist/other").unwrap();
-        walked.sort_unstable();
-        assert_eq!(listed(), walked);
-        assert_eq!(
-            walked,
-            [
-                "dist/other/c.js",
-                "dist/other/x/seeded.js",
-                "dist/other/y/event.js"
-            ]
-        );
+        let raw = r"dist/other/y\event.js";
+        temp.child(raw).write_str("y").unwrap();
+        index.note_written(temp.path(), raw);
+        assert_eq!(listed(), ["dist/other/c.js", "dist/other/x/seeded.js", raw]);
+        let membership = index.membership.load(Ordering::Acquire);
+        std::fs::remove_file(temp.path().join(raw)).unwrap();
+        index.note_deleted_all(&[raw]);
+        assert_eq!(listed(), ["dist/other/c.js", "dist/other/x/seeded.js"]);
+        assert!(index.membership.load(Ordering::Acquire) > membership);
     }
 
     // A walk that cannot settle used to leave the caller with nothing, which

@@ -1766,23 +1766,25 @@ mod tests {
         };
         assert_eq!(paths(RunStage::NothingRan)?, ["pkg/first.js"]);
         assert!(index.is_listed("pkg"));
-        let mut known = vec!["pkg/first.js"];
+        // An event keeps an odd name under its own path; a walk lists it lossily.
+        let (mut kept, mut walked) = (vec!["pkg/first.js"], vec!["pkg/first.js"]);
         #[cfg(unix)]
         {
             let raw = r"pkg/a\b.js";
             std::fs::write(root.join(raw), "raw filename")?;
             index.note_written(root, raw);
-            // Under the name a fresh walk gives it.
-            known.insert(0, "pkg/a/b.js");
+            kept.insert(0, raw);
+            walked.insert(0, "pkg/a/b.js");
         }
         std::fs::write(root.join("pkg/later.js"), "later")?;
         // No watch event yet. A warm up-front listing performs no walk,
         // whereas a late hash reads the output even with the watch behind.
-        assert_eq!(paths(RunStage::NothingRan)?, known);
-        known.push("pkg/later.js");
-        assert_eq!(paths(RunStage::ATaskMayHaveWritten)?, known);
+        assert_eq!(paths(RunStage::NothingRan)?, kept);
+        walked.push("pkg/later.js");
+        assert_eq!(paths(RunStage::ATaskMayHaveWritten)?, walked);
         index.note_written(root, "pkg/later.js");
-        assert_eq!(paths(RunStage::NothingRan)?, known);
+        kept.push("pkg/later.js");
+        assert_eq!(paths(RunStage::NothingRan)?, kept);
         Ok(())
     }
 
