@@ -2,6 +2,7 @@ import {
   checkFilesDoNotExist,
   checkFilesExist,
   cleanupProject,
+  getPublishedVersion,
   getSelectedPackageManager,
   packageInstall,
   readJson,
@@ -65,9 +66,10 @@ describe('convert Angular CLI workspace to an Nx workspace', () => {
     packageManager = getSelectedPackageManager();
     // TODO: solve issues with pnpm and remove this fallback
     packageManager = packageManager === 'pnpm' ? 'yarn' : packageManager;
-    project = runNgNew(packageManager);
-    packageInstall('nx', null, 'latest');
-    packageInstall('@nx/angular', null, 'latest');
+    project = runNgNew(packageManager, undefined, {
+      nx: getPublishedVersion(),
+      '@nx/angular': getPublishedVersion(),
+    });
   });
 
   afterEach(() => {
