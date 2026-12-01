@@ -43,10 +43,12 @@ Configure a webhook and give it a secret:
 Configure permissions **before** subscribing to events. GitHub only shows event subscriptions for the permissions you've granted, so the "Organization" event won't appear until you've enabled the corresponding organization permission.
 
 See the [GitHub App Permissions](/docs/kb/github-app-permissions) reference for the full list of required permissions and a detailed breakdown of what each one is used for.
+To run Nx Cloud CI on merge queues, also set the **Merge queues** repository permission to **Read-only**.
 
 ## Subscribe to webhook events
 
-Once permissions are set, subscribe to the "Organization" events:
+Once permissions are set, subscribe to the "Organization" events.
+For merge queues, also subscribe to the "Merge group" event, which appears only after you grant the **Merge queues** permission.
 
 ![Step 5.1](../../../../assets/enterprise/single-tenant/webhook_events.png)
 
