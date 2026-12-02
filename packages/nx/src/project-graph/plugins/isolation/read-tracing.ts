@@ -29,6 +29,7 @@ import {
   type PackageManager,
 } from '../../../utils/package-manager';
 import { NX_USER_TMP_DIR } from '../../../utils/nx-tmp-dir';
+import { isErrnoException } from '../../../utils/is-errno-exception';
 import {
   ensureOwnedPrivateDir,
   ensureSafeSharedRoot,
@@ -201,10 +202,10 @@ export function traceWorkerCommand(
   worker: WorkerCommand,
   id: string
 ): TracedWorkerCommand | null {
-  if (!isReadTracingEnabled()) {
+  const tracer = isReadTracingEnabled() ? findTracer() : null;
+  if (!tracer) {
     return null;
   }
-  const tracer = findTracer();
   mkdirSync(READ_LOG_DIR, { recursive: true });
   removeStaleReadLogs();
   const logPath = join(READ_LOG_DIR, `${id}.log`);
@@ -255,7 +256,7 @@ function isAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (e) {
-    return e?.code === 'EPERM';
+    return isErrnoException(e) && e.code === 'EPERM';
   }
 }
 
