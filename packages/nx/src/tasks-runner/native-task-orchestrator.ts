@@ -1,4 +1,4 @@
-import { writeFileSync } from 'fs';
+import { appendFileSync, statSync, writeFileSync } from 'fs';
 import { defaultMaxListeners } from 'events';
 import { performance } from 'perf_hooks';
 import type { OutputStyle } from '../command-line/yargs-utils/shared-options';
@@ -18,6 +18,8 @@ import {
   type OutputFile,
   TaskStatus as NativeTaskStatus,
   parseTaskStatus,
+  type NativeProducerWait,
+  TaskReadiness,
   type TaskOutputs,
 } from '../native';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
@@ -25,6 +27,7 @@ import type { NxArgs } from '../utils/command-line-utils';
 import { getLocalDbConnection } from '../utils/db-connection';
 import { signalToCode } from '../utils/exit-codes';
 import { output, printsTaskOutput } from '../utils/output';
+import { workspaceRoot } from '../utils/workspace-root';
 import {
   type Cache,
   type CachedResult,
@@ -42,11 +45,27 @@ import {
   toBatch,
   toOrchestratorTaskGraph,
 } from './native-tasks-schedule';
+import { waitForReadiness } from './readiness/probes';
+import { READY_URL_ENV } from './readiness/ready-signal';
+import { ReadySignalServer } from './readiness/ready-signal-server';
 import {
+  DEFAULT_READY_TIMEOUT,
   getReadyDependencies,
+  getReadyProducerIds,
+  getReadyWhen,
   getReadyWhenConfig,
+  getReadyWhenInputs,
+  getReadyWhenWait,
+  InvalidReadyWhenError,
+  mayReportReadyUrl,
+  type NormalizedReadyWhen,
+  NotReadyError,
+  readinessTimeoutError,
+  type ReadyWhenInputs,
 } from './readiness/ready-when';
+import { NoopChildProcess } from './running-tasks/noop-child-process';
 import type { RunningTask } from './running-tasks/running-task';
+import { SharedRunningTask } from './running-tasks/shared-running-task';
 import {
   getEnvVariablesForBatchProcess,
   getInvocationAncestorPids,
@@ -58,7 +77,10 @@ import {
   launchTask,
   type TaskLaunchContext,
 } from './task-launch';
-import { getThreadPoolSize } from './task-orchestrator';
+import {
+  getProcessRunningTasksService,
+  getThreadPoolSize,
+} from './task-orchestrator';
 import type { TaskStatus } from './tasks-runner';
 import type { Batch } from './tasks-schedule';
 import { runBatch } from './batch-run';
@@ -105,6 +127,26 @@ export class NativeTaskOrchestrator {
   private runningTasks = new Map<string, RunningTask>();
   private runningRunCommandsTasks = new Map<string, RunningTask>();
   private waitingLogged = new Set<string>();
+  private readonly runningTasksService = getProcessRunningTasksService();
+  private readonly waitedProducers: Set<string>;
+  private pendingLaunches = new Map<
+    string,
+    {
+      env: NodeJS.ProcessEnv;
+      pipeOutput: boolean;
+      temporaryOutputPath: string;
+      streamOutput: boolean;
+      readyWhenInputs: ReadyWhenInputs;
+      readyWhen?: NormalizedReadyWhen | null;
+    }
+  >();
+  private readySignal: ReadySignalServer | undefined;
+  private readinessProbes = new Set<Promise<void>>();
+  private probeAborts = new Map<string, AbortController>();
+  private readinessFailureReasons = new Map<string, string>();
+  // Continuous tasks this process started and claimed a row for
+  private ownedContinuousTasks = new Set<string>();
+  private continuousTaskExitHandled = new Map<string, Promise<void>>();
   private signalHandlers: Array<[NodeJS.Signals, () => void]> = [];
   private stopRequested = false;
   private running = false;
@@ -128,6 +170,21 @@ export class NativeTaskOrchestrator {
     const statics = graph.tasks.map(({ id }) =>
       this.readTaskStatic(taskGraph.tasks[id])
     );
+    const readyProducers: Record<string, string[]> = {};
+    for (const task of Object.values(taskGraph.tasks)) {
+      const producerIds = getReadyProducerIds(task, fullTaskGraph);
+      if (producerIds.length > 0) readyProducers[task.id] = producerIds;
+    }
+    const producerWaits: Record<string, NativeProducerWait> = {};
+    for (const producerId of new Set(Object.values(readyProducers).flat())) {
+      producerWaits[producerId] = this.readProducerWait(producerId);
+    }
+    // On an agent the waiter may run in another process, outside this graph
+    this.waitedProducers = new Set(
+      Object.values(fullTaskGraph.tasks).flatMap((task) =>
+        getReadyProducerIds(task, fullTaskGraph)
+      )
+    );
     const initiatingTaskIds = expandInitiatingTasksThroughNoop(
       initiatingTasks,
       taskGraph,
@@ -148,6 +205,9 @@ export class NativeTaskOrchestrator {
         initiatingTaskIds: [...initiatingTaskIds],
         hashingDeferredTaskIds: [...(hashingDeferredTaskIds ?? [])],
         probedProducers: getReadyDependencies(fullTaskGraph, projectGraph),
+        readyProducers,
+        producerWaits,
+        waitedProducers: [...this.waitedProducers],
         invocationRootPid: IS_WASM ? undefined : getInvocationRootPid(),
         invocationAncestorPids: IS_WASM ? [] : getInvocationAncestorPids(),
       },
@@ -183,6 +243,38 @@ export class NativeTaskOrchestrator {
       result.batchInfoError = errorMessage(e);
     }
     return result;
+  }
+
+  // Only the process that runs a producer knows the env its probe reads
+  private readProducerWait(producerId: string): NativeProducerWait {
+    const producer = this.fullTaskGraph.tasks[producerId];
+    try {
+      const wait = getReadyWhenWait(
+        producer,
+        this.projectGraph,
+        this.projects,
+        workspaceRoot
+      );
+      return wait
+        ? {
+            kind: 'wait',
+            timeoutMs: wait.timeout,
+            timeoutMessage: readinessTimeoutError(producerId, wait).message,
+          }
+        : { kind: 'none' };
+    } catch (e) {
+      const rowWait = {
+        timeout: DEFAULT_READY_TIMEOUT,
+        description: 'invalid',
+      };
+      return {
+        kind: 'invalid',
+        message: errorMessage(e),
+        invalidReadyWhen: e instanceof InvalidReadyWhenError,
+        timeoutMs: rowWait.timeout,
+        timeoutMessage: readinessTimeoutError(producerId, rowWait).message,
+      };
+    }
   }
 
   async init() {
@@ -275,6 +367,21 @@ export class NativeTaskOrchestrator {
     );
   }
 
+  async startContinuousTask(task: Task, groupId: number): Promise<RunningTask> {
+    const { started, terminalOutput } = await this.native.startContinuousTask(
+      task.id,
+      groupId
+    );
+    return started
+      ? this.runningTasks.get(task.id)!
+      : new NoopChildProcess({ code: 1, terminalOutput });
+  }
+
+  // Registered at child creation, so it cannot miss an exit that already happened
+  waitForContinuousTaskExit(taskId: string): Promise<void> {
+    return this.continuousTaskExitHandled.get(taskId) ?? Promise.resolve();
+  }
+
   async dispose() {
     try {
       await this.forkedProcessTaskRunner.cleanup();
@@ -304,6 +411,12 @@ export class NativeTaskOrchestrator {
     const handleSignal = (signal: NodeJS.Signals) => {
       if (this.stopRequested) return;
       this.stopRequested = true;
+      if (!this.tuiEnabled) {
+        // Before the async cleanup, so new nx processes do not wait on them
+        for (const taskId of this.ownedContinuousTasks) {
+          this.runningTasksService?.removeRunningTask(taskId);
+        }
+      }
       if (signal === 'SIGINT' && !this.tuiEnabled) {
         // A wrapper like pnpm may return the prompt before cleanup finishes
         const noop = (
@@ -349,6 +462,115 @@ export class NativeTaskOrchestrator {
     this.options.skipNxCache,
     this.options.captureStderr
   );
+
+  // An invalid readyWhen fails the task before it starts only when something
+  // in this run waits for it; otherwise the task runs without a check
+  private getReadinessCheck<T>(
+    task: Task,
+    resolve: () => T | null
+  ): { readyWhen: T | null; uncheckedReason?: string; readyOnStart?: boolean } {
+    try {
+      const readyWhen = resolve();
+      return {
+        readyWhen,
+        // A readyWhen resolves to no check when the server picks its port
+        readyOnStart:
+          readyWhen === null &&
+          getReadyWhenConfig(task, this.projectGraph) != null,
+      };
+    } catch (e) {
+      if (
+        !(e instanceof InvalidReadyWhenError) ||
+        this.waitedProducers.has(task.id)
+      ) {
+        throw e;
+      }
+      return { readyWhen: null, uncheckedReason: e.message };
+    }
+  }
+
+  // NX_READY_URL is known only after the wait, so fail now only when the
+  // check fails without it and, if a producer may report one, with a URL too
+  private checkReadyWhenBeforeWait(
+    task: Task,
+    env: NodeJS.ProcessEnv,
+    inputs: ReadyWhenInputs
+  ) {
+    const producerIds = getReadyProducerIds(task, this.fullTaskGraph);
+    if (!inputs || !producerIds.length) {
+      return;
+    }
+    const envs = [env];
+    if (
+      producerIds.some((id) =>
+        mayReportReadyUrl(this.fullTaskGraph.tasks[id], this.projectGraph)
+      )
+    ) {
+      envs.push({ ...env, [READY_URL_ENV]: 'http://localhost/' });
+    }
+    const errors = envs.map((checkEnv) => {
+      try {
+        getReadyWhen(
+          task,
+          this.projectGraph,
+          this.projects,
+          workspaceRoot,
+          checkEnv,
+          inputs
+        );
+        return null;
+      } catch (e) {
+        return e;
+      }
+    });
+    if (errors.every(Boolean)) {
+      this.getReadinessCheck(task, () => {
+        throw errors[errors.length - 1];
+      });
+    }
+  }
+
+  private recordContinuousTerminalOutput(task: Task) {
+    if (!task.hash) return;
+    try {
+      const outputPath = this.cache.temporaryOutputPath(task);
+      // The runner's exit handler wrote the child's transcript alone
+      const reason = this.readinessFailureReasons.get(task.id);
+      if (reason) {
+        appendFileSync(outputPath, `\n${reason}\n`);
+      }
+      const { size } = statSync(outputPath);
+      this.cache.recordTerminalOutputs([{ hash: task.hash, size }]);
+    } catch {
+      // Exit handler: a throw here would be an unhandled rejection
+    }
+  }
+
+  // Hands the exit to the loop, then lets waitForContinuousTaskExit resolve
+  private trackContinuousExit(
+    task: Task,
+    runningTask: RunningTask,
+    owned: boolean
+  ) {
+    this.continuousTaskExitHandled.set(
+      task.id,
+      new Promise<void>((resolve) => {
+        runningTask.onExit(async (code) => {
+          try {
+            await this.native.continuousTaskExited(task.id, code);
+          } catch (e) {
+            console.error(`Failed to handle the exit of ${task.id}:`, e);
+          }
+          if (owned) {
+            this.ownedContinuousTasks.delete(task.id);
+            // After the runner's own exit handler, which wrote the file
+            this.recordContinuousTerminalOutput(task);
+          }
+          resolve();
+        });
+      })
+    );
+  }
 
   private task(taskId: string): Task {
     return this.taskGraph.tasks[taskId];
@@ -804,17 +1026,278 @@ export class NativeTaskOrchestrator {
       );
     },
 
-    cleanupProcesses: async () => {
+    cleanupProcesses: async ({
+      exceptTaskIds,
+    }: {
+      exceptTaskIds: string[];
+    }) => {
+      const except = new Set(exceptTaskIds);
       await Promise.all([
         this.forkedProcessTaskRunner.cleanup(),
-        ...Array.from(this.runningRunCommandsTasks).map(async ([taskId, t]) => {
-          try {
-            await t.kill();
-          } catch (e) {
-            console.error(`Unable to terminate ${taskId}\nError:`, e);
-          }
-        }),
+        ...Array.from(this.runningRunCommandsTasks)
+          .filter(([taskId]) => !except.has(taskId))
+          .map(async ([taskId, t]) => {
+            try {
+              await t.kill();
+            } catch (e) {
+              console.error(`Unable to terminate ${taskId}\nError:`, e);
+            }
+          }),
       ]);
+    },
+
+    serviceGetRunningTasks: async ({ taskIds }: { taskIds: string[] }) =>
+      this.runningTasksService?.getRunningTasks(taskIds) ?? [],
+
+    serviceAddRunningTask: async ({ taskId }: { taskId: string }) => {
+      this.runningTasksService?.addRunningTask(taskId);
+    },
+
+    serviceRemoveRunningTask: async ({ taskId }: { taskId: string }) => {
+      this.runningTasksService?.removeRunningTask(taskId);
+    },
+
+    serviceGetTaskReadiness: async ({ taskId }: { taskId: string }) =>
+      this.runningTasksService?.getTaskReadiness(taskId) ?? null,
+
+    // Only other processes read the row, so a failed write must not fail this one
+    servicePublishReadiness: async ({
+      taskId,
+      status,
+      url,
+    }: {
+      taskId: string;
+      status: TaskReadiness;
+      url: string | null;
+    }) => {
+      try {
+        this.runningTasksService?.setTaskReadiness(taskId, status, url ?? null);
+      } catch (e) {
+        if (process.env.NX_VERBOSE_LOGGING === 'true') {
+          console.error(`Failed to record readiness of "${taskId}":`, e);
+        }
+      }
+    },
+
+    readReadyUrl: async ({ taskId }: { taskId: string }) => {
+      try {
+        return this.runningTasksService?.getTaskReadyUrl(taskId) ?? null;
+      } catch (e) {
+        if (process.env.NX_VERBOSE_LOGGING === 'true') {
+          console.error(`Failed to read the url of "${taskId}":`, e);
+        }
+        return null;
+      }
+    },
+
+    setTaskReadiness: async ({
+      taskId,
+      status,
+    }: {
+      taskId: string;
+      status: TaskReadiness;
+    }) => {
+      this.options.lifeCycle.setTaskReadiness?.(taskId, status);
+    },
+
+    prepareContinuousTask: async ({ taskId }: { taskId: string }) => {
+      const task = this.task(taskId);
+      const settings = await getTaskLaunchSettings(
+        {
+          ...this.launchContext(),
+          specifiedOutputStyle: this.specifiedOutputStyle,
+          resolvedOutputStyle: this.resolvedOutputStyle,
+          temporaryOutputPath: (t) => this.cache.temporaryOutputPath(t),
+        },
+        task,
+        this.taskSpecificEnvs.get(taskId) ?? {},
+        true
+      );
+      const readyWhenInputs = getReadyWhenInputs(
+        task,
+        this.projectGraph,
+        this.projects,
+        workspaceRoot
+      );
+      this.checkReadyWhenBeforeWait(task, settings.env, readyWhenInputs);
+      this.pendingLaunches.set(taskId, { ...settings, readyWhenInputs });
+    },
+
+    resolveContinuousLaunch: async ({
+      taskId,
+      readyUrlEnv,
+    }: {
+      taskId: string;
+      readyUrlEnv: Record<string, string>;
+    }) => {
+      const task = this.task(taskId);
+      const launch = this.pendingLaunches.get(taskId)!;
+      Object.assign(launch.env, readyUrlEnv);
+      const { readyWhen, uncheckedReason, readyOnStart } =
+        this.getReadinessCheck(task, () =>
+          getReadyWhen(
+            task,
+            this.projectGraph,
+            this.projects,
+            workspaceRoot,
+            launch.env,
+            launch.readyWhenInputs
+          )
+        );
+      if (readyWhen?.kind === 'signal') {
+        this.readySignal ??= new ReadySignalServer();
+        Object.assign(launch.env, await this.readySignal.env(taskId));
+      }
+      launch.readyWhen = readyWhen;
+      return {
+        probe: !!readyWhen,
+        uncheckedReason: uncheckedReason ?? null,
+        readyOnStart: !!readyOnStart,
+      };
+    },
+
+    startContinuous: async ({
+      taskId,
+      isLastTask,
+    }: {
+      taskId: string;
+      isLastTask: boolean;
+    }) => {
+      const task = this.task(taskId);
+      const launch = this.pendingLaunches.get(taskId)!;
+      const runningTask = await launchTask(
+        this.launchContext(),
+        task,
+        launch.streamOutput,
+        launch.env,
+        launch.temporaryOutputPath,
+        launch.pipeOutput,
+        () => isLastTask
+      );
+      this.runningTasks.set(taskId, runningTask);
+      this.ownedContinuousTasks.add(taskId);
+      this.trackContinuousExit(task, runningTask, true);
+    },
+
+    startSharedTask: async ({ taskId }: { taskId: string }) => {
+      const runningTask = new SharedRunningTask(
+        this.runningTasksService!,
+        taskId
+      );
+      this.runningTasks.set(taskId, runningTask);
+      this.trackContinuousExit(this.task(taskId), runningTask, false);
+    },
+
+    sharedReadinessCheck: async ({ taskId }: { taskId: string }) => {
+      const task = this.task(taskId);
+      const { readyWhen, uncheckedReason } = this.getReadinessCheck(task, () =>
+        getReadyWhenWait(task, this.projectGraph, this.projects, workspaceRoot)
+      );
+      return {
+        waitTimeoutMs: readyWhen?.timeout ?? null,
+        waitTimeoutMessage: readyWhen
+          ? readinessTimeoutError(taskId, readyWhen).message
+          : null,
+        uncheckedReason: uncheckedReason ?? null,
+      };
+    },
+
+    // Called after the start: the TUI replaces the task's terminal when it
+    // starts, dropping output appended before
+    warnUncheckedReadiness: async ({
+      taskId,
+      reason,
+    }: {
+      taskId: string;
+      reason: string;
+    }) => {
+      const message = `${reason} Nothing in this run waits for it to be ready, so it runs without a readiness check.`;
+      if (this.tuiEnabled) {
+        this.options.lifeCycle.appendTaskOutput?.(
+          taskId,
+          `\r\n${message}\r\n`,
+          false
+        );
+      } else {
+        console.warn(message);
+      }
+    },
+
+    startReadinessProbe: async ({ taskId }: { taskId: string }) => {
+      const readyWhen = this.pendingLaunches.get(taskId)!.readyWhen!;
+      const abort = new AbortController();
+      this.probeAborts.set(taskId, abort);
+      this.options.lifeCycle.setTaskReadiness?.(taskId, TaskReadiness.Pending);
+      const probe = waitForReadiness(readyWhen, {
+        taskId,
+        runningTask: this.runningTasks.get(taskId)!,
+        cwd: workspaceRoot,
+        signal: abort.signal,
+        readySignal: this.readySignal,
+      })
+        .then(
+          ({ url }) =>
+            abort.signal.aborted
+              ? undefined
+              : this.native.readinessVerdict(taskId, { ready: true, url }),
+          (e) =>
+            abort.signal.aborted
+              ? undefined
+              : this.native.readinessVerdict(taskId, {
+                  ready: false,
+                  message: e?.message ?? String(e),
+                  notReady: e instanceof NotReadyError,
+                })
+        )
+        .catch((e) => {
+          console.error(`Failed to report the readiness of ${taskId}:`, e);
+        });
+      this.readinessProbes.add(probe);
+      probe.finally(() => this.readinessProbes.delete(probe));
+    },
+
+    abortReadinessProbe: async ({ taskId }: { taskId: string }) => {
+      this.probeAborts.get(taskId)?.abort();
+    },
+
+    stopReadinessProbes: async () => {
+      for (const abort of this.probeAborts.values()) {
+        abort.abort();
+      }
+      const stopped = Promise.allSettled(this.readinessProbes);
+      this.readySignal?.close();
+      await stopped;
+    },
+
+    reportReadinessFailure: async ({
+      taskId,
+      message,
+    }: {
+      taskId: string;
+      message: string;
+    }) => {
+      if (this.tuiEnabled) {
+        this.options.lifeCycle.appendTaskOutput?.(
+          taskId,
+          `\r\n${message}\r\n`,
+          false
+        );
+      } else {
+        console.error(message);
+      }
+      this.readinessFailureReasons.set(taskId, message);
+    },
+
+    setEndTime: async ({ taskId }: { taskId: string }) => {
+      this.task(taskId).endTime = Date.now();
+    },
+
+    log: async ({ message, error }: { message: string; error: boolean }) => {
+      if (error) {
+        console.error(message);
+      } else {
+        console.log(message);
+      }
     },
 
     reportInvocationLoop: async ({

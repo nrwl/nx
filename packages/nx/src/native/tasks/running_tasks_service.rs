@@ -64,7 +64,7 @@ impl TaskReadiness {
 }
 
 #[napi]
-struct RunningTasksService {
+pub(crate) struct RunningTasksService {
     db: Arc<Mutex<NxDbConnection>>,
     added_tasks: HashSet<String>,
 }
