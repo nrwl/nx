@@ -229,7 +229,7 @@ describe('Nx Running Tests', () => {
       updateJson(`libs/${mylib}/project.json`, (c) => original);
     }, 1000000);
 
-    it('should forward args with shell metacharacters to npm scripts unchanged', () => {
+    it('should forward JSON, glob, quote and backslash args to npm scripts', () => {
       // runCLI goes through a shell, and cmd.exe has no single quotes
       if (isWindows()) {
         return;
@@ -250,7 +250,7 @@ describe('Nx Running Tests', () => {
       );
 
       const output = runCLI(
-        `print-args ${mylib} -- --data '{"slug":"test","displayName":"Test"}' '--glob=*' "it's"`
+        `print-args ${mylib} -- --data '{"slug":"test","displayName":"Test"}' '--glob=*' "it's" 'dir\\'`
       );
 
       expect(output).toContain(
@@ -259,6 +259,7 @@ describe('Nx Running Tests', () => {
           '{"slug":"test","displayName":"Test"}',
           '--glob=*',
           "it's",
+          'dir\\',
         ])}`
       );
     });

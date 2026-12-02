@@ -1,4 +1,8 @@
-import { needsShellQuoting, quoteShellArg } from './shell-quoting';
+import {
+  needsShellQuoting,
+  quoteShellArg,
+  wrapArgIntoQuotesIfNeeded,
+} from './shell-quoting';
 
 describe('needsShellQuoting', () => {
   it.each([
@@ -132,5 +136,24 @@ describe('quoteShellArg', () => {
   it('treats a caret as ordinary text on POSIX, where it has no meaning', () => {
     setPlatform('linux');
     expect(quoteShellArg('a^b')).toBe('a^b');
+  });
+});
+
+describe('wrapArgIntoQuotesIfNeeded', () => {
+  it.each([
+    ['JSON', '{"a":"b c"}', String.raw`"{\"a\":\"b c\"}"`],
+    ['a trailing backslash', 'dir\\', String.raw`"dir\\"`],
+    [
+      'a --key= value with a trailing backslash',
+      '--p=dir\\',
+      String.raw`--p="dir\\"`,
+    ],
+    [
+      'JSON with an escaped quote',
+      String.raw`{"msg":"say \"hi\""}`,
+      String.raw`"{\"msg\":\"say \\\"hi\\\"\"}"`,
+    ],
+  ])('quotes %s: %j', (_, value, expected) => {
+    expect(wrapArgIntoQuotesIfNeeded(value)).toBe(expected);
   });
 });

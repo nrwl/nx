@@ -101,16 +101,19 @@ export function wrapArgIntoQuotesIfNeeded(arg: string): string {
       needsShellQuoting(value) &&
       !isAlreadyQuoted(value)
     ) {
-      // Escape any existing double quotes in the value before wrapping
-      const escaped = value.replace(/"/g, '\\"');
-      return `${key}="${escaped}"`;
+      return `${key}=${wrapInDoubleQuotes(value)}`;
     }
     return arg;
   } else if (needsShellQuoting(arg) && !isAlreadyQuoted(arg)) {
-    // Escape any existing double quotes in the value before wrapping
-    const escaped = arg.replace(/"/g, '\\"');
-    return `"${escaped}"`;
+    return wrapInDoubleQuotes(arg);
   } else {
     return arg;
   }
+}
+
+function wrapInDoubleQuotes(value: string): string {
+  // Backslashes before a quote or the closing quote would escape it, so
+  // double them to keep them literal.
+  const escaped = value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1');
+  return `"${escaped}"`;
 }
