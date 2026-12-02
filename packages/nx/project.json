@@ -19,7 +19,7 @@
     },
     "build-native-wasm": {
       "cache": true,
-      "inputs": ["native"],
+      "inputs": ["native", { "env": "CARGO_PROFILE_RELEASE_LTO" }],
       "outputs": [
         "{projectRoot}/src/native/*.wasm",
         "{projectRoot}/src/native/!(index|browser).js",
