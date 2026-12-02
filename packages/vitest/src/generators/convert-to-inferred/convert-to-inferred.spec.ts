@@ -277,6 +277,36 @@ describe('@nx/vitest:convert-to-inferred', () => {
         },
       });
     });
+
+    it('converts @nrwl/vitest:test targets', async () => {
+      createTestProject(tree);
+      tree.write('myapp/vitest.config.e2e.mts', writeE2eConfig('myapp'));
+      const project = readProjectConfiguration(tree, 'myapp');
+      project.targets.test.executor = '@nrwl/vitest:test';
+      project.targets['e2e-test'] = {
+        executor: '@nrwl/vitest:test',
+        options: { configFile: 'myapp/vitest.config.e2e.mts' },
+      };
+      updateProjectConfiguration(tree, 'myapp', project);
+      fs.createFileSync('myapp/project.json', JSON.stringify(project));
+
+      await convertToInferred(tree, { skipFormat: true });
+
+      expect(readNxJson(tree).plugins).toEqual([
+        {
+          plugin: '@nx/vitest',
+          options: {
+            testTargetName: 'test',
+            testMode: 'run',
+            cwd: 'workspaceRoot',
+            configFiles: { 'vitest.config.e2e.mts': 'e2e-test' },
+          },
+        },
+      ]);
+      expect(readProjectConfiguration(tree, 'myapp').targets).toEqual({
+        test: { options: { config: './vite.config.ts' } },
+      });
+    });
   });
 
   describe('--project', () => {

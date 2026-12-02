@@ -42,7 +42,7 @@ export async function convertToInferred(tree: Tree, options: Schema) {
           { testTargetName: 'test' },
           [
             {
-              executors: ['@nx/vitest:test'],
+              executors: vitestConfigRewrite.executors,
               postTargetTransformer: testPostTargetTransformer,
               // The executor ran once unless asked to watch, from the
               // workspace root. Set per target, not as a default, so a
