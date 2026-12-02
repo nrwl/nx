@@ -16,7 +16,7 @@ The calling skill provides:
 
 - `PR_NUMBER` — the PR number in `nrwl/nx`
 - `SANDBOX` — the sandbox id holding both checkouts. Reach it only through the `sandbox` CLI below.
-- `DIFF` — host-side file holding the complete PR diff. Read it with `Read`. **This is the only diff you may use.**
+- `DIFF` — host-side file holding the complete PR diff. Read it with `Read`. Read all of it: `Read` returns 2,000 lines per call by default, so page with `offset` until you reach the end. **This is the only diff you may use.**
 - `HEAD_SHA` — the PR's head commit
 - `BASE_REF` — usually `master`
 - `RUN_LEVEL_2` (optional, default `false`) — when `true`, opt in to the expensive Level 2 external-repo reproduction (~10-15 min per run, hence off by default).
