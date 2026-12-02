@@ -1322,7 +1322,7 @@ describe('task planner', () => {
   });
 
   it.each(['explicit', 'executor', 'all'])(
-    'should deduplicate overlapping external closures for %s inputs without losing sibling project inputs',
+    'should hash overlapping external closures once for %s inputs without losing sibling project inputs',
     (mode) => {
       const builder = new ProjectGraphBuilder();
       builder.addNode({
@@ -1394,7 +1394,11 @@ describe('task planner', () => {
       const plan = planner.getPlans(['app:build'], tasks)['app:build'];
       expect(
         plan.filter((instruction) => instruction.startsWith('npm:'))
-      ).toEqual(['npm:@nx/left', 'npm:leaf', 'npm:right', 'npm:shared']);
+      ).toEqual(
+        mode === 'all'
+          ? []
+          : ['npm:@nx/left', 'npm:leaf', 'npm:right', 'npm:shared']
+      );
       expect(plan).toContain('child:libs/child/prod.ts');
       expect(plan).toContain('child:libs/child/test.ts');
       expect(plan.includes('AllExternalDependencies')).toBe(mode === 'all');
@@ -2084,7 +2088,7 @@ describe('task planner', () => {
       );
 
       const plan = planner.getPlans(['parent:test'], taskGraph)['parent:test'];
-      expect(plan).toContain('npm:cypress');
+      expect(plan).not.toContain('npm:cypress');
       expect(plan).toContain('AllExternalDependencies');
     });
 
