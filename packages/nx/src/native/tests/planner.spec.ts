@@ -128,6 +128,7 @@ describe('task planner', () => {
             "parent:TsConfig",
             "tagged:TsConfig",
             "unrelated:TsConfig",
+            "npm:nx",
             "AllExternalDependencies",
           ],
         }
@@ -1218,6 +1219,65 @@ describe('task planner', () => {
     expect(plans['proj:build']).not.toContain('AllExternalDependencies');
   });
 
+  describe('nx version', () => {
+    function planLint(withNx: boolean) {
+      const builder = new ProjectGraphBuilder(undefined, {
+        proj: [{ file: '/file.ts', hash: 'file.hash' }],
+      });
+      builder.addNode({
+        name: 'proj',
+        type: 'lib',
+        data: {
+          root: 'libs/proj',
+          targets: {
+            lint: {
+              executor: 'nx:run-commands',
+              inputs: ['default', { externalDependencies: ['eslint'] }],
+            },
+          },
+        },
+      });
+      builder.addExternalNode({
+        name: 'npm:eslint',
+        type: 'npm',
+        data: { version: '9.0.0', packageName: 'eslint' },
+      });
+      if (withNx) {
+        builder.addExternalNode({
+          name: 'npm:nx',
+          type: 'npm',
+          data: { version: '23.0.0', packageName: 'nx' },
+        });
+      }
+      const projectGraph = builder.getUpdatedProjectGraph();
+      const taskGraph = createTaskGraph(
+        projectGraph,
+        {},
+        ['proj'],
+        ['lint'],
+        undefined,
+        {}
+      );
+      const planner = new HashPlanner(
+        {} as any,
+        transferProjectGraph(toRustProjectGraph(projectGraph))
+      );
+      return planner.getPlans(['proj:lint'], taskGraph)['proj:lint'];
+    }
+
+    it('is hashed for a target that declares its external dependencies', () => {
+      expect(planLint(true)).toEqual(
+        expect.arrayContaining(['npm:eslint', 'npm:nx'])
+      );
+    });
+
+    it('is hashed when the workspace has no nx package', () => {
+      expect(planLint(false)).toEqual(
+        expect.arrayContaining(['npm:eslint', 'npm:nx'])
+      );
+    });
+  });
+
   it('should include npm projects', async () => {
     let projectFileMap = {
       app: [{ file: '/filea.ts', hash: 'a.hash' }],
@@ -1330,7 +1390,13 @@ describe('task planner', () => {
       const plan = planner.getPlans(['app:build'], tasks)['app:build'];
       expect(
         plan.filter((instruction) => instruction.startsWith('npm:'))
-      ).toEqual(['npm:@nx/left', 'npm:leaf', 'npm:right', 'npm:shared']);
+      ).toEqual([
+        'npm:@nx/left',
+        'npm:leaf',
+        'npm:nx',
+        'npm:right',
+        'npm:shared',
+      ]);
       expect(plan).toContain('child:libs/child/prod.ts');
       expect(plan).toContain('child:libs/child/test.ts');
       expect(plan.includes('AllExternalDependencies')).toBe(mode === 'all');
@@ -1578,7 +1644,7 @@ describe('task planner', () => {
       expect(
         plan.filter(
           (instruction) =>
-            instruction.startsWith('npm:') ||
+            (instruction.startsWith('npm:') && instruction !== 'npm:nx') ||
             instruction === 'AllExternalDependencies' ||
             (!instruction.startsWith('app:') && instruction.includes(':libs/'))
         )

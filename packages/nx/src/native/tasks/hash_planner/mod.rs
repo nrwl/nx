@@ -31,6 +31,7 @@ use deferral::deferred_tasks;
 pub(super) use deferral::overlaps_any;
 pub(crate) use deferral::walk_root;
 use dependencies::{LocalDependencyInputs, SubtreeResult, VisitedTracker};
+use inputs::find_external_dependency_node_names;
 use ultracache::{AlwaysIds, UltracacheContext, drop_ultracache_duplicates};
 
 pub(super) const ROOT_TSCONFIG_FILES: [&str; 2] = ["tsconfig.base.json", "tsconfig.json"];
@@ -173,6 +174,15 @@ impl HashPlanner {
         trace!("External deps setup completed in {:?}", setup_duration);
 
         let pool = &self.instruction_pool;
+        // Every hash carries the nx version: hashing changes between releases.
+        let nx_version_ids: Vec<u32> = find_external_dependency_node_names(
+            "nx",
+            &self.project_graph,
+            &self.external_node_names,
+        )
+        .into_iter()
+        .map(|node| pool.intern(HashInstruction::External(node.clone())))
+        .collect();
         let parallel_start = std::time::Instant::now();
         let result: anyhow::Result<HashMap<String, Plan>> = to_plan
             .par_iter()
@@ -205,7 +215,8 @@ impl HashPlanner {
                             "NX_CLOUD_ENCRYPTION_KEY".into(),
                         )])
                         .map(|instruction| pool.intern(instruction))
-                        .chain([always_on_id]),
+                        .chain([always_on_id])
+                        .chain(nx_version_ids.iter().copied()),
                 );
 
                 let context = ultracache_tasks

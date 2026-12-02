@@ -571,10 +571,11 @@ describe('computeAffectedTasks', () => {
 
     // Neither target declares externalDependencies, so each plan hashes every
     // external and the lockfile reaches both directly: no seed, no dependency
-    // edge to report.
+    // edge to report. The always-hashed npm:nx moved with the whole ecosystem.
     const byLockfile = await explain(['pnpm-lock.yaml']);
     for (const task of ['lib:test', 'app:test']) {
       expect(byLockfile[task]).toEqual([
+        { kind: 'moved-ecosystem', ecosystem: 'npm', file: 'pnpm-lock.yaml' },
         { kind: 'external-dependencies', file: 'pnpm-lock.yaml' },
       ]);
     }
