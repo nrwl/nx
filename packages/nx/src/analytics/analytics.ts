@@ -16,7 +16,7 @@ import {
   getPackageManagerVersion,
   detectPackageManager,
 } from '../utils/package-manager';
-import { parse } from 'semver';
+import { parse, valid } from 'semver';
 import * as os from 'os';
 import { createHash } from 'crypto';
 import { getCurrentMachineId } from '../utils/machine-id-cache';
@@ -276,11 +276,20 @@ export function flushAnalytics() {
 }
 
 function getPackageManagerInfo() {
-  const pm = detectPackageManager();
-  return {
-    name: pm,
-    version: getPackageManagerVersion(pm),
-  };
+  const name = detectPackageManager();
+  // `<pm> --version` is a process spawn. The package manager that launched nx
+  // already reported its version, and child nx processes inherit ours.
+  const version = (process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION ??=
+    getInvokingPackageManagerVersion(name) ?? getPackageManagerVersion(name));
+  return { name, version };
+}
+
+function getInvokingPackageManagerVersion(
+  packageManager: string
+): string | undefined {
+  const [invoker, version] =
+    process.env.npm_config_user_agent?.split(' ')[0].split('/') ?? [];
+  return invoker === packageManager && valid(version) ? version : undefined;
 }
 
 // Mix workspace id in: shared Docker images (Gitpod, Cypress, etc.) bake

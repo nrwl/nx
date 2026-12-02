@@ -396,6 +396,28 @@ describe('daemon environment', () => {
         false
       );
     });
+
+    it('should keep NX_ANALYTICS_PACKAGE_MANAGER_VERSION in the spawn env but not reflect it', () => {
+      delete process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION;
+      const base = hashDaemonClientEnv();
+      process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION = '10.0.0';
+
+      expect(getDaemonSpawnEnv().NX_ANALYTICS_PACKAGE_MANAGER_VERSION).toBe(
+        '10.0.0'
+      );
+      expect(
+        getDaemonEnv().NX_ANALYTICS_PACKAGE_MANAGER_VERSION
+      ).toBeUndefined();
+      expect(hashDaemonClientEnv()).toEqual(base);
+    });
+
+    it('should not add NX_ANALYTICS_PACKAGE_MANAGER_VERSION when the client does not have it', () => {
+      delete process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION;
+
+      expect(
+        'NX_ANALYTICS_PACKAGE_MANAGER_VERSION' in getDaemonSpawnEnv()
+      ).toBe(false);
+    });
   });
 
   describe('applyDaemonEnvFromClient', () => {
