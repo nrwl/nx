@@ -1,4 +1,5 @@
 import { execSync } from 'child_process';
+import { minimatch } from 'minimatch';
 import { homedir } from 'os';
 import { join } from 'path';
 import { gte, rcompare, satisfies } from 'semver';
@@ -21,6 +22,7 @@ import type {
 
 interface NpmEffectiveConfig {
   'min-release-age'?: unknown;
+  'min-release-age-exclude'?: unknown;
   before?: unknown;
 }
 
@@ -64,6 +66,10 @@ export async function readNpmPolicy(
   const beforeRaw = config['before'];
   const hasMra = mraRaw !== undefined && mraRaw !== null;
   const hasBefore = beforeRaw !== undefined && beforeRaw !== null;
+  const isExcluded = buildExcludeMatcher(
+    config['min-release-age-exclude'],
+    pmVersion
+  );
 
   if (hasMra && hasBefore) {
     // 11.10-11.14 has no per-source guard and npm itself can TypeError when a
@@ -77,18 +83,48 @@ export async function readNpmPolicy(
     }
     // 11.15+ resolves the two keys by emulating npm's per-source flatten
     // (before wins within a source; normal precedence wins across sources).
-    return resolveBothKeys(mraRaw, beforeRaw, pmVersion, root, env);
+    return resolveBothKeys(mraRaw, beforeRaw, pmVersion, root, env, isExcluded);
   }
 
   if (hasBefore) {
-    return buildPolicyFromBefore(beforeRaw, pmVersion);
+    return buildPolicyFromBefore(beforeRaw, pmVersion, isExcluded);
   }
 
   if (hasMra) {
-    return buildPolicyFromMinReleaseAge(mraRaw, pmVersion);
+    return buildPolicyFromMinReleaseAge(mraRaw, pmVersion, isExcluded);
   }
 
   return { outcome: 'inactive' };
+}
+
+function buildExcludeMatcher(
+  raw: unknown,
+  pmVersion: string
+): (name: string) => boolean {
+  if (!Array.isArray(raw) || !gte(pmVersion, '11.17.0')) {
+    return () => false;
+  }
+  const patterns = new Set(
+    raw
+      .flatMap((entry) => String(entry).split(','))
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+  );
+  return (name) => {
+    for (const pattern of patterns) {
+      if (
+        name === pattern ||
+        minimatch(name, pattern, {
+          nonegate: true,
+          nocomment: true,
+          noext: true,
+        })
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
 }
 
 /**
@@ -104,7 +140,8 @@ function resolveBothKeys(
   beforeRaw: unknown,
   pmVersion: string,
   root: string,
-  env: NodeJS.ProcessEnv
+  env: NodeJS.ProcessEnv,
+  isExcluded: (name: string) => boolean
 ): MinReleaseAgePolicyReadResult {
   const surfaces = detectSurfaces(root, env);
 
@@ -118,9 +155,9 @@ function resolveBothKeys(
   // is the last writer; otherwise min-release-age overwrites a lower-ranked
   // before.
   if (beforeRank >= mraRank) {
-    return buildPolicyFromBefore(beforeRaw, pmVersion);
+    return buildPolicyFromBefore(beforeRaw, pmVersion, isExcluded);
   }
-  return buildPolicyFromMinReleaseAge(mraRaw, pmVersion);
+  return buildPolicyFromMinReleaseAge(mraRaw, pmVersion, isExcluded);
 }
 
 interface DetectedSurfaces {
@@ -217,7 +254,8 @@ function readEnvKey(
 
 function buildPolicyFromMinReleaseAge(
   mraRaw: unknown,
-  pmVersion: string
+  pmVersion: string,
+  isExcluded: (name: string) => boolean
 ): MinReleaseAgePolicyReadResult {
   const days = typeof mraRaw === 'number' ? mraRaw : Number(mraRaw);
   if (!Number.isFinite(days)) {
@@ -243,13 +281,15 @@ function buildPolicyFromMinReleaseAge(
       sourceDescription: `npm min-release-age (${days} day${
         days === 1 ? '' : 's'
       })`,
+      isExcluded,
     }),
   };
 }
 
 function buildPolicyFromBefore(
   beforeRaw: unknown,
-  pmVersion: string
+  pmVersion: string,
+  isExcluded: (name: string) => boolean
 ): MinReleaseAgePolicyReadResult {
   const cutoffMs = Date.parse(String(beforeRaw));
   if (Number.isNaN(cutoffMs)) {
@@ -270,6 +310,7 @@ function buildPolicyFromBefore(
       cutoffMs,
       windowMs,
       sourceDescription: `npm before (${new Date(cutoffMs).toISOString()})`,
+      isExcluded,
     }),
   };
 }
@@ -279,14 +320,14 @@ function createNpmPolicy(opts: {
   cutoffMs: number;
   windowMs: number;
   sourceDescription: string;
+  isExcluded: (name: string) => boolean;
 }): MinReleaseAgePolicy {
   return {
     packageManagerVersion: opts.pmVersion,
     cutoffMs: opts.cutoffMs,
     windowMs: opts.windowMs,
     sourceDescription: opts.sourceDescription,
-    // npm has no excludes surface.
-    isExcluded: () => false,
+    isExcluded: opts.isExcluded,
     behavior: { packageManager: 'npm' },
   };
 }
