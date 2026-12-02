@@ -1,4 +1,5 @@
-import { TasksSchedule } from './tasks-schedule';
+import { TasksSchedule as JsTasksSchedule } from './tasks-schedule';
+import { NativeTasksSchedule } from './native-tasks-schedule';
 import { removeTasksFromTaskGraph } from './utils';
 import { Task, TaskGraph } from '../config/task-graph';
 import { DependencyType, ProjectGraph } from '../config/project-graph';
@@ -29,7 +30,15 @@ function createMockTask(
   };
 }
 
-describe('TasksSchedule', () => {
+type TasksSchedule = JsTasksSchedule;
+
+describe.each([
+  ['TasksSchedule', JsTasksSchedule],
+  [
+    'NativeTasksSchedule',
+    NativeTasksSchedule as unknown as typeof JsTasksSchedule,
+  ],
+])('%s', (_, TasksSchedule) => {
   let taskHistory: any;
   let lifeCycle: LifeCycle;
 
