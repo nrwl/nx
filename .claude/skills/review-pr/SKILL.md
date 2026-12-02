@@ -61,11 +61,11 @@ tools/review-sandbox/sandbox doctor
 # Observed: an image predating the pnpm-store warming went unnoticed for two weeks and cost
 # ~25 min of package downloads on every review.
 #
-# Just build. Docker's layer cache makes this the right default rather than an expensive one:
-#   - nothing changed        -> ~0.6 s, every layer cached (measured)
+# Just run it. The script builds from master, whichever worktree you are in, and decides:
+#   - nothing due            -> returns at once
 #   - Dockerfile/mise.toml   -> rebuilds from the changed instruction
-#   - pnpm-lock.yaml moved   -> re-runs `pnpm fetch`, which is the point: it keeps the warm
-#                               store matching the lockfile reviews actually install from
+#   - pnpm-lock.yaml moved   -> re-runs `pnpm fetch` once master is a week past the image,
+#                               keeping the warm store close to what reviews install from
 # Concurrent runs are safe with no lock of our own — review-prs drives up to five parallel
 # `/review-pr` panes, and BuildKit deduplicates identical concurrent builds (measured: a 20 s
 # step ran ONCE across 5 simultaneous builds, all finishing in ~21 s rather than 100 s).
