@@ -15,3 +15,10 @@ lto = true
 # via CARGO_INCREMENTAL=0 (.nx/workflows/agents.yaml and the GitHub workflows) so
 # published binaries are never built incrementally.
 incremental = true
+
+# Backtraces keep file:line; full debuginfo nearly doubles dist/target/debug.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
