@@ -12,9 +12,10 @@ use tokio::sync::{mpsc, oneshot};
 use crate::native::db::connection::NxDbConnection;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 
-use super::core::{Orchestrator, OrchestratorConfig, TaskStatic};
+use super::core::{BatchGraph, Orchestrator, OrchestratorConfig, TaskStatic};
 use super::graph::{IndexedTaskGraph, OrchestratorTaskGraph};
 use super::host::{Host, TaskResult};
+use super::schedule_napi::NativeScheduledBatch;
 
 #[napi(object)]
 pub struct HostCall {
@@ -138,6 +139,44 @@ impl NativeTaskOrchestrator {
             .map_err(|_| Error::from_reason("The task orchestrator has stopped"))?
             .map_err(|e| Error::from_reason(format!("{:#}", e)))
     }
+}
+
+impl NativeTaskOrchestrator {
+    /// For calls JS makes synchronously. Only for jobs that never call the
+    /// host: the JS thread is blocked until the job finishes.
+    fn run_job_blocking<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(Rc<Orchestrator>) -> T + Send + 'static,
+    ) -> Result<T> {
+        let (tx, rx) = oneshot::channel();
+        let job: Job = Box::new(move |o| {
+            let _ = tx.send(f(o));
+            async {}.boxed_local()
+        });
+        self.jobs
+            .as_ref()
+            .ok_or_else(|| Error::from_reason("The task orchestrator was disposed"))?
+            .send(job)
+            .map_err(|_| Error::from_reason("The task orchestrator has stopped"))?;
+        rx.blocking_recv()
+            .map_err(|_| Error::from_reason("The task orchestrator has stopped"))
+    }
+}
+
+fn to_batch_graph(o: &Orchestrator, batch: NativeScheduledBatch) -> anyhow::Result<BatchGraph> {
+    let idxs = |ids: &[String]| {
+        ids.iter()
+            .map(|id| o.task_idx(id))
+            .collect::<anyhow::Result<Vec<_>>>()
+    };
+    Ok(BatchGraph {
+        tasks: idxs(&batch.task_ids)?,
+        roots: idxs(&batch.roots)?,
+        id: batch.id,
+        executor_name: batch.executor_name,
+        dependencies: batch.dependencies,
+        continuous_dependencies: batch.continuous_dependencies,
+    })
 }
 
 #[napi]
@@ -331,6 +370,32 @@ impl NativeTaskOrchestrator {
                     .run_task_directly(do_not_skip_cache, idx, group_id as usize)
                     .await?;
                 Ok(to_native_result(result))
+            }
+            .boxed_local()
+        })
+        .await
+    }
+
+    /// The next batch the schedule holds, if any
+    #[napi]
+    pub fn next_batch(&self) -> Result<Option<NativeScheduledBatch>> {
+        self.run_job_blocking(|o| o.next_batch().map(|b| o.to_native_batch(&b)))
+    }
+
+    #[napi]
+    pub async fn apply_from_cache_or_run_batch(
+        &self,
+        do_not_skip_cache: bool,
+        batch: NativeScheduledBatch,
+        group_id: u32,
+    ) -> Result<Vec<NativeTaskResult>> {
+        self.run_job(move |o| {
+            async move {
+                let batch = to_batch_graph(&o, batch)?;
+                let results = o
+                    .apply_from_cache_or_run_batch(do_not_skip_cache, batch, group_id as usize)
+                    .await?;
+                Ok(results.into_iter().map(to_native_result).collect())
             }
             .boxed_local()
         })

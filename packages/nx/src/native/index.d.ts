@@ -225,6 +225,9 @@ export declare class NativeTaskOrchestrator {
   processTasks(taskIds: Array<string>): Promise<void>
   resolveCachedTasks(doNotSkipCache: boolean, taskIds: Array<string>, groupId: number): Promise<Array<NativeTaskResult>>
   runTaskDirectly(doNotSkipCache: boolean, taskId: string, groupId: number): Promise<NativeTaskResult>
+  /** The next batch the schedule holds, if any */
+  nextBatch(): NativeScheduledBatch | null
+  applyFromCacheOrRunBatch(doNotSkipCache: boolean, batch: NativeScheduledBatch, groupId: number): Promise<Array<NativeTaskResult>>
   /** Ends the orchestrator thread once queued calls finish */
   dispose(): void
 }
