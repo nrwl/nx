@@ -149,7 +149,7 @@
       ]
     },
     "build-native": {
-      "inputs": ["native"],
+      "inputs": ["native", { "env": "CARGO_PROFILE_RELEASE_LTO" }],
       "cache": true
     },
     "build-base": {
