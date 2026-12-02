@@ -7,6 +7,7 @@ import { startAnalytics } from '../../analytics';
 import { coerceToError } from '../../project-graph/error-types';
 import { hashArray } from '../../hasher/file-hasher';
 import { hashFile } from '../../native';
+import { fileSignature } from '../../utils/file-signature';
 import {
   consumeMessagesFromSocket,
   describeMessage,
@@ -709,14 +710,24 @@ function daemonIsOutdated(): string | null {
   return null;
 }
 
+const lockFiles = [
+  'package-lock.json',
+  'yarn.lock',
+  'pnpm-lock.yaml',
+  'bun.lockb',
+  'bun.lock',
+].map((file) => join(workspaceRoot, file));
+
+let existingLockSignature: string | undefined;
+
 function lockFileHashChanged(): boolean {
-  const lockFiles = [
-    join(workspaceRoot, 'package-lock.json'),
-    join(workspaceRoot, 'yarn.lock'),
-    join(workspaceRoot, 'pnpm-lock.yaml'),
-    join(workspaceRoot, 'bun.lockb'),
-    join(workspaceRoot, 'bun.lock'),
-  ];
+  // This runs every 20ms, so the lock files are hashed again only when the
+  // stat data of one of them changes.
+  const signature = lockFiles.map(fileSignature).join('|');
+  if (signature === existingLockSignature) {
+    return false;
+  }
+  existingLockSignature = signature;
 
   const existingFiles = lockFiles.filter((file) => existsSync(file));
   const lockHashes = existingFiles.map((file) => hashFile(file));
