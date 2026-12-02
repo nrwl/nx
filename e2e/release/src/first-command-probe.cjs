@@ -207,8 +207,7 @@ const EXIT_LISTENERS = new Set([
 ]);
 // Kernel functions a blocked task commonly waits in, as /proc/<pid>/wchan names
 // them: lock and sleep primitives are skipped, so the caller shows. Any other
-// name is recorded as '?' and the 32-bit FNV-1a hash of the name, which the
-// kernel release in the daemon's start record lets us resolve.
+// name is recorded as '?' and the 32-bit FNV-1a hash of the name.
 const WCHANS = new Set([
   '__alloc_pages_slowpath',
   '__bread_gfp',
@@ -315,61 +314,7 @@ const WCHANS = new Set([
   'xfs_trans_alloc',
   'xlog_grant_head_wait',
 ]);
-// Mount options that say how a filesystem syncs and journals. A number after
-// '=' is kept; every other option is dropped.
-const MOUNT_OPTIONS = new Set([
-  'auto_da_alloc',
-  'barrier',
-  'barrier=N',
-  'commit=N',
-  'data=journal',
-  'data=ordered',
-  'data=writeback',
-  'delalloc',
-  'dioread_nolock',
-  'discard',
-  'journal_async_commit',
-  'journal_checksum',
-  'lazytime',
-  'noatime',
-  'noauto_da_alloc',
-  'nobarrier',
-  'nodelalloc',
-  'nodiscard',
-  'relatime',
-  'ro',
-  'rw',
-  'sync',
-  'volatile',
-]);
-// FUSE adds a subtype the mounting program picks, so it is recorded as 'fuse'.
-const FS_TYPES = new Set([
-  '9p',
-  'btrfs',
-  'ext2',
-  'ext3',
-  'ext4',
-  'f2fs',
-  'fuse',
-  'fuseblk',
-  'nfs',
-  'nfs4',
-  'overlay',
-  'ramfs',
-  'tmpfs',
-  'virtiofs',
-  'xfs',
-  'zfs',
-]);
 const MAX_DEVICES = 8;
-const KERNEL_FLAVORS = new Set([
-  'aws',
-  'azure',
-  'cloud',
-  'gcp',
-  'generic',
-  'kvm',
-]);
 const EVAL_FLAG = /^(-[a-z]*[ep]|--eval|--print)(=|$)/;
 
 try {
@@ -730,82 +675,6 @@ function diskSnapshot() {
   return result;
 }
 
-// Type and sync-related options of the filesystem holding a path.
-function mountFacts(path) {
-  try {
-    const real = realpathSync(path);
-    let best;
-    for (const line of readFileSync('/proc/self/mountinfo', 'utf8').split(
-      '\n'
-    )) {
-      const separator = line.indexOf(' - ');
-      if (separator < 0) continue;
-      const left = line.slice(0, separator).split(' ');
-      const right = line.slice(separator + 3).split(' ');
-      // mountinfo writes space, tab, newline and backslash as octal escapes.
-      const mountPoint = (left[4] ?? '').replace(/\\([0-7]{3})/g, (_, code) =>
-        String.fromCharCode(parseInt(code, 8))
-      );
-      const contains =
-        mountPoint === '/' ||
-        real === mountPoint ||
-        real.startsWith(mountPoint + '/');
-      if (mountPoint && contains && mountPoint.length >= (best?.length ?? 0)) {
-        best = {
-          length: mountPoint.length,
-          type: right[0],
-          options: `${left[5] ?? ''},${right[2] ?? ''}`.split(','),
-        };
-      }
-    }
-    if (!best) {
-      return undefined;
-    }
-    return {
-      type: FS_TYPES.has(best.type)
-        ? best.type
-        : best.type?.startsWith('fuse.')
-          ? 'fuse'
-          : '<other>',
-      options: [
-        ...new Set(
-          best.options.filter(
-            (option) =>
-              /^[a-z_]{1,24}(=[a-z0-9_-]{1,24})?$/.test(option) &&
-              MOUNT_OPTIONS.has(option.replace(/=\d+$/, '=N'))
-          )
-        ),
-      ],
-    };
-  } catch {
-    return undefined;
-  }
-}
-
-// The kernel release as numbers and a known flavor, the container's CPU limit
-// as [quota us or 'max', period us], and Yama's ptrace scope.
-function hostFacts() {
-  const facts = {};
-  try {
-    const release = os.release();
-    facts.kernel = (release.match(/\d+/g) ?? []).slice(0, 6).map(Number);
-    const flavor = release.split('-').pop();
-    facts.kernelFlavor = KERNEL_FLAVORS.has(flavor) ? flavor : '<other>';
-  } catch {}
-  try {
-    const [quota, period] = readFileSync('/sys/fs/cgroup/cpu.max', 'utf8')
-      .trim()
-      .split(' ');
-    facts.cpuMax = [quota === 'max' ? 'max' : integer(quota), integer(period)];
-  } catch {}
-  try {
-    facts.yama = integer(
-      readFileSync('/proc/sys/kernel/yama/ptrace_scope', 'utf8').trim()
-    );
-  } catch {}
-  return facts;
-}
-
 // rawListeners reads no property of a listener, unlike listeners(), and only
 // own data properties of non-Proxy functions are read, so no listener code runs.
 function ownValue(target, key) {
@@ -936,8 +805,6 @@ function install(file) {
       arm,
       cacheStatus,
       disk: isDaemon ? diskSnapshot() : undefined,
-      host: isDaemon ? hostFacts() : undefined,
-      cwdFs: isDaemon ? mountFacts('.') : undefined,
       // Whether the private cache directory shares a filesystem with nx's.
       sameFs: isDaemon ? sameDevice(dirname(file), NX_TMP_DIR) : undefined,
     };
@@ -1044,7 +911,6 @@ function install(file) {
         ok,
         ms: clock() - t,
         inode: first ? bindingStat() : undefined,
-        fs: first && isDetailed ? mountFacts(dirname(filename)) : undefined,
       }));
     }
   };
