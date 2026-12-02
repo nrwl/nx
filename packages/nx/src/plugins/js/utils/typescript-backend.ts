@@ -61,7 +61,6 @@ export class TypescriptSetupError extends Error {
   }
 }
 
-/** The `default` of a switch that handles every {@link TypescriptBackend}. */
 export function unhandledTypescriptBackend(backend: never): never {
   throw new Error(
     `Unhandled TypeScript backend: ${(backend as TypescriptBackend).kind}`
