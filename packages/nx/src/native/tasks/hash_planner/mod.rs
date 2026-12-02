@@ -287,8 +287,9 @@ impl HashPlanner {
                 if context.is_some() {
                     plan = drop_ultracache_duplicates(pool, plan);
                 }
+                // `AllExternalDependencies` already hashes every external node.
                 if hashes_all {
-                    plan = drop_single_externals(pool, plan);
+                    plan = plan.only(!kind::EXTERNAL);
                 }
                 Ok((id.to_string(), plan))
             })
@@ -414,20 +415,6 @@ fn hashes_all_externals(instructions: Option<&[HashInstruction]>) -> bool {
             .iter()
             .any(|i| matches!(i, HashInstruction::AllExternalDependencies))
     })
-}
-
-/// `AllExternalDependencies` already hashes every external node.
-fn drop_single_externals(pool: &InstructionPool, plan: Plan) -> Plan {
-    let mut result = PlanBuilder::default();
-    result.include(plan.only(!kind::OTHER));
-    result.ids(
-        plan.only(kind::OTHER)
-            .ids()
-            .iter()
-            .copied()
-            .filter(|&id| !matches!(pool.get(id).value(), HashInstruction::External(_))),
-    );
-    result.finish(pool)
 }
 
 #[cfg(test)]

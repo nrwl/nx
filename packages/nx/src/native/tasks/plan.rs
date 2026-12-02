@@ -7,31 +7,32 @@ use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 pub(crate) mod kind {
     use super::flag;
 
-    pub const OTHER: u8 = flag::OTHER as u8;
-    pub const TS: u8 = flag::TS as u8;
-    pub const JSON: u8 = flag::JSON as u8;
-    pub const OUTPUT: u8 = flag::OUTPUT as u8;
-    pub const DECLARED_DISK: u8 = flag::DECLARED_DISK as u8;
-    pub const RECORDED_DISK: u8 = flag::RECORDED_DISK as u8;
-    pub const ABSOLUTE_CWD: u8 = flag::ABSOLUTE_CWD as u8;
-    pub const ALWAYS_DEFERRED: u8 = OUTPUT | ABSOLUTE_CWD;
-    pub const DISK: u8 = DECLARED_DISK | RECORDED_DISK;
+    pub const OTHER: u16 = flag::OTHER;
+    pub const TS: u16 = flag::TS;
+    pub const JSON: u16 = flag::JSON;
+    pub const OUTPUT: u16 = flag::OUTPUT;
+    pub const DECLARED_DISK: u16 = flag::DECLARED_DISK;
+    pub const RECORDED_DISK: u16 = flag::RECORDED_DISK;
+    pub const ABSOLUTE_CWD: u16 = flag::ABSOLUTE_CWD;
+    pub const EXTERNAL: u16 = flag::EXTERNAL;
+    pub const ALWAYS_DEFERRED: u16 = OUTPUT | ABSOLUTE_CWD;
+    pub const DISK: u16 = DECLARED_DISK | RECORDED_DISK;
 }
 
-fn kind_of(id: u32, pool: &InstructionPool) -> u8 {
-    pool.flags(id) as u8
+fn kind_of(id: u32, pool: &InstructionPool) -> u16 {
+    pool.flags(id) & flag::CLASSES
 }
 
 #[derive(Clone, Default)]
 pub struct Plan {
-    kinds: u8,
+    kinds: u16,
     node: Option<Arc<Node>>,
 }
 
 struct Node {
     local: Box<[u32]>,
-    local_kinds: u8,
-    classes: Box<[u8]>,
+    local_kinds: u16,
+    classes: Box<[u16]>,
     children: Vec<Plan>,
 }
 
@@ -71,7 +72,7 @@ impl PlanBuilder {
         }
         self.local.sort_unstable();
         self.local.dedup();
-        let classes: Box<[u8]> = self.local.iter().map(|&id| kind_of(id, pool)).collect();
+        let classes: Box<[u16]> = self.local.iter().map(|&id| kind_of(id, pool)).collect();
         let local_kinds = classes.iter().fold(0, |mask, class| mask | class);
         let kinds = self.children.iter().fold(local_kinds, |k, p| k | p.kinds);
         Plan {
@@ -112,11 +113,11 @@ impl Plan {
         stored
     }
 
-    pub(crate) fn has(&self, kinds: u8) -> bool {
+    pub(crate) fn has(&self, kinds: u16) -> bool {
         self.kinds & kinds != 0
     }
 
-    pub(crate) fn only(&self, kinds: u8) -> Self {
+    pub(crate) fn only(&self, kinds: u16) -> Self {
         if self.has(kinds) {
             Self {
                 kinds: self.kinds & kinds,
@@ -172,13 +173,13 @@ impl Plan {
 
     fn visit<'a>(
         plans: impl IntoIterator<Item = &'a Plan>,
-        mut visit: impl FnMut(&Node, u8) -> bool,
+        mut visit: impl FnMut(&Node, u16) -> bool,
     ) -> bool {
         let mut stack: Vec<_> = plans
             .into_iter()
             .filter_map(|p| Some((p.node.as_deref()?, p.kinds)))
             .collect();
-        let mut seen = hashbrown::HashMap::<*const Node, u8>::new();
+        let mut seen = hashbrown::HashMap::<*const Node, u16>::new();
         while let Some((node, requested)) = stack.pop() {
             let visited = seen.entry(node as *const Node).or_default();
             let kinds = requested & !*visited;
@@ -332,7 +333,7 @@ mod tests {
         let env = pool.intern(HashInstruction::Environment("B".into()));
         let ts = pool.intern(HashInstruction::TsConfiguration("p".into()));
         let leaf = Plan::from_ids([tracked, env, ts], &pool);
-        const TRACKED: u8 = flag::TRACKED as u8;
+        const TRACKED: u16 = flag::TRACKED;
         let mut a = PlanBuilder::default();
         a.include(leaf.only(TRACKED));
         a.include(leaf.only(kind::OTHER));

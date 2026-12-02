@@ -1179,4 +1179,74 @@ mod tests {
         );
         assert_eq!(Plan::stored_ids([&plans.plans["app:build"]]), plan.len());
     }
+
+    #[test]
+    fn plans_hashing_all_externals_share_dep_subtrees_without_single_externals() {
+        let chain = 50;
+        let lib = |i: usize| format!("lib-{i}");
+        let project = |root: String| Project {
+            root,
+            targets: HashMap::from([("build".to_string(), Target::default())]),
+            ..Default::default()
+        };
+        let mut nodes: HashMap<String, Project> =
+            (0..chain).map(|i| (lib(i), project(lib(i)))).collect();
+        let mut dependencies = HashMap::new();
+        for i in 0..chain {
+            let mut deps = vec![format!("npm:pkg-{i}")];
+            if i + 1 < chain {
+                deps.push(lib(i + 1));
+            }
+            dependencies.insert(lib(i), deps);
+        }
+        for app in ["a", "b"] {
+            nodes.insert(app.to_string(), project(app.to_string()));
+            dependencies.insert(app.to_string(), vec![lib(0)]);
+        }
+        let graph = ProjectGraph {
+            nodes,
+            dependencies,
+            external_nodes: (0..chain)
+                .map(|i| {
+                    (
+                        format!("npm:pkg-{i}"),
+                        ExternalNode {
+                            r#type: Some("npm".into()),
+                            package_name: None,
+                            version: "1.0.0".to_string(),
+                            hash: None,
+                        },
+                    )
+                })
+                .collect(),
+        };
+        let planner = HashPlanner::new(
+            NxJson { named_inputs: None },
+            &External::new(Arc::new(graph)),
+        );
+        let (a, b) = (Task::new("a", "build"), Task::new("b", "build"));
+        let task_graph = TaskGraph {
+            roots: vec![a.id.clone(), b.id.clone()],
+            tasks: HashMap::from([(a.id.clone(), a), (b.id.clone(), b)]),
+            dependencies: HashMap::new(),
+            continuous_dependencies: HashMap::new(),
+        };
+        let plans = planner
+            .get_plans_internal(vec!["a:build", "b:build"], task_graph, None, &[])
+            .unwrap();
+        let (a, b) = (&plans.plans["a:build"], &plans.plans["b:build"]);
+        for plan in [a, b] {
+            let ids = plan.ids();
+            assert!(ids.iter().any(|id| matches!(
+                plans.pool.get(*id).value(),
+                HashInstruction::AllExternalDependencies
+            )));
+            assert!(
+                !ids.iter()
+                    .any(|id| matches!(plans.pool.get(*id).value(), HashInstruction::External(_)))
+            );
+        }
+        // `b` adds only its own ids: the chain's subtree is shared, not copied.
+        assert!(Plan::stored_ids([a, b]) - Plan::stored_ids([a]) < chain);
+    }
 }
