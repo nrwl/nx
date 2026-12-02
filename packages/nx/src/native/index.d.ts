@@ -217,12 +217,12 @@ export declare class NativeDaemonSubscription {
   unsubscribe(): void
 export declare class NativeTaskOrchestrator {
   constructor(graph: OrchestratorTaskGraph, statics: Array<NativeOrchestratorTaskStatic>, options: NativeOrchestratorOptions, db: ExternalObject<NxDbConnection> | null, host: (call: HostCall) => Promise<any>)
-  init(): Promise<void>
+  init(): Promise<undefined>
   /** `run()`: init, the loops until done or stopped, then cleanup */
   run(discrete: number, continuous: number): Promise<Array<NativeTaskStatusEntry>>
   /** Stops the run; resolves once cleanup has run */
-  stop(): Promise<void>
-  processTasks(taskIds: Array<string>): Promise<void>
+  stop(): Promise<undefined>
+  processTasks(taskIds: Array<string>): Promise<undefined>
   resolveCachedTasks(doNotSkipCache: boolean, taskIds: Array<string>, groupId: number): Promise<Array<NativeTaskResult>>
   runTaskDirectly(doNotSkipCache: boolean, taskId: string, groupId: number): Promise<NativeTaskResult>
   /** The next batch the schedule holds, if any */
@@ -231,8 +231,8 @@ export declare class NativeTaskOrchestrator {
   /** Resolves once the task started, or with why it did not */
   startContinuousTask(taskId: string, groupId: number): Promise<NativeStartOutcome>
   /** A continuous task's process exited; resolves once that is handled */
-  continuousTaskExited(taskId: string, code: number): Promise<void>
-  readinessVerdict(taskId: string, verdict: NativeProbeVerdict): Promise<void>
+  continuousTaskExited(taskId: string, code: number): Promise<undefined>
+  readinessVerdict(taskId: string, verdict: NativeProbeVerdict): Promise<undefined>
   /** Ends the orchestrator thread once queued calls finish */
   dispose(): void
 }

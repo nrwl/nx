@@ -462,7 +462,8 @@ impl HostCalls<'_> {
         .await
     }
 
-    /// Starts a prepared continuous task; its exit is reported back
+    /// Starts a prepared continuous task and, if it has one, its readiness
+    /// probe; its exit and the probe's verdict are reported back
     pub async fn start_continuous(&self, task_id: &str, is_last_task: bool) -> anyhow::Result<()> {
         self.call_unit(
             "startContinuous",
@@ -492,12 +493,6 @@ impl HostCalls<'_> {
             json!({ "taskId": task_id, "reason": reason }),
         )
         .await
-    }
-
-    /// Runs the task's probe; its verdict is reported back
-    pub async fn start_readiness_probe(&self, task_id: &str) -> anyhow::Result<()> {
-        self.call_unit("startReadinessProbe", json!({ "taskId": task_id }))
-            .await
     }
 
     pub async fn abort_readiness_probe(&self, task_id: &str) -> anyhow::Result<()> {

@@ -100,6 +100,7 @@ struct State {
     /// Open until a starting task's entry exists
     continuous_start_gates: HashMap<TaskIdx, SharedUnit>,
     continuous_tasks_started: usize,
+    continuous_seq: usize,
 }
 
 pub struct Orchestrator {
@@ -1215,7 +1216,10 @@ impl Orchestrator {
             for stopping in st.running_discrete.values_mut() {
                 *stopping = true;
             }
-            st.running_continuous.drain().collect()
+            let mut continuous: Vec<(TaskIdx, ContinuousEntry)> =
+                st.running_continuous.drain().collect();
+            continuous.sort_unstable_by_key(|(_, entry)| entry.seq);
+            continuous
         };
         let running: Vec<TaskIdx> = self.st.borrow().running_discrete.keys().copied().collect();
 

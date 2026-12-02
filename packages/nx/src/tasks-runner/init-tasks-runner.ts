@@ -9,6 +9,10 @@ import { InvokeRunnerTerminalOutputLifeCycle } from './life-cycles/invoke-runner
 import { loadRootEnvFiles } from '../utils/dotenv';
 import { CompositeLifeCycle, LifeCycle, TaskResult } from './life-cycle';
 import { TaskOrchestrator } from './task-orchestrator';
+import {
+  NativeTaskOrchestrator,
+  nativeTaskOrchestratorEnabled,
+} from './native-task-orchestrator';
 import { createTaskHasher } from '../hasher/create-task-hasher';
 import {
   getTaskDetails,
@@ -96,7 +100,10 @@ async function createOrchestrator(
       )
     : undefined;
 
-  return new TaskOrchestrator(
+  const Orchestrator = nativeTaskOrchestratorEnabled()
+    ? NativeTaskOrchestrator
+    : TaskOrchestrator;
+  return new Orchestrator(
     hasher,
     null,
     tasks,
