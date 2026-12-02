@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import TOML from 'smol-toml';
 import { isAiAgent } from '../../native';
 import { isCI } from '../../utils/is-ci';
 import { isSandbox } from '../../utils/is-sandbox';
@@ -12,7 +13,6 @@ import type {
 import {
   AI_AGENTS_CONFIG_REPO,
   CLAUDE_MARKETPLACE_URL,
-  isCodexPluginEnabled,
   NX_PLUGINS_MARKETPLACE,
 } from '../constants';
 
@@ -72,10 +72,11 @@ type AgentCli = {
 
 const agentClis: Record<PluginCliAgent, AgentCli> = {
   claude: {
-    // A project-scope install covers one checkout only.
+    // A project-scope install covers one checkout only. A disabled plugin is
+    // still installed; installing it again would not re-enable it.
     installedPlugins: (stdout) =>
       asArray(JSON.parse(stdout))
-        .filter((p) => p?.scope === 'user' && p?.enabled !== false)
+        .filter((p) => p?.scope === 'user')
         .map((p) => p?.id),
     marketplaces: (stdout) => asArray(JSON.parse(stdout)).map((m) => m?.name),
     addMarketplace: ['plugin', 'marketplace', 'add', CLAUDE_MARKETPLACE_URL],
@@ -84,7 +85,7 @@ const agentClis: Record<PluginCliAgent, AgentCli> = {
   codex: {
     installedPlugins: (stdout) =>
       asArray(JSON.parse(stdout)?.installed)
-        .filter((p) => p?.installed !== false && p?.enabled !== false)
+        .filter((p) => p?.installed !== false)
         .map((p) => p?.pluginId),
     marketplaces: (stdout) =>
       asArray(JSON.parse(stdout)?.marketplaces).map((m) => m?.name),
@@ -212,9 +213,14 @@ export async function installAgentPluginsForUser(
     }
 
     if (context.check) {
+      const one = missing.length === 1;
       results.messages.push({
-        title: `${missing.join(' and ')} not installed for ${displayName}`,
-        bodyLines: ['Run `nx configure-ai-agents` to install it.'],
+        title: `${missing.join(' and ')} ${
+          one ? 'is' : 'are'
+        } not installed for ${displayName}`,
+        bodyLines: [
+          `Run \`nx configure-ai-agents\` to install ${one ? 'it' : 'them'}.`,
+        ],
       });
       return results;
     }
@@ -278,7 +284,8 @@ function hasUserConfigDir(agent: PluginCliAgent): boolean {
 
 /**
  * Reads the plugins Claude Code (`plugins/installed_plugins.json`) or Codex
- * (`config.toml`) records as installed. A missing file means none are.
+ * (`config.toml`) records as installed for the user, enabled or not. A missing
+ * file means none are.
  */
 function readInstalledPlugins(
   agent: PluginCliAgent,
@@ -296,7 +303,10 @@ function readInstalledPlugins(
   try {
     const contents = readFileSync(file, 'utf-8');
     if (agent === 'codex') {
-      return plugins.filter((p) => isCodexPluginEnabled(contents, p));
+      const config = TOML.parse(contents) as {
+        plugins?: Record<string, unknown>;
+      };
+      return plugins.filter((p) => !!config.plugins?.[p]);
     }
     const records = JSON.parse(contents)?.plugins;
     if (!records || typeof records !== 'object') {

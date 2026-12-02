@@ -147,6 +147,8 @@ export async function setupAiAgentsGeneratorImpl(
     ? [NX_PLUGIN, NX_CLOUD_PLUGIN]
     : [NX_PLUGIN];
   let addedAnalyticsDomain = false;
+  // The plugins each agent installs for the user: those the workspace enables.
+  const userPlugins: Partial<Record<'claude' | 'codex', string[]>> = {};
 
   removeNxRulesBlocks(tree, options.directory);
 
@@ -166,60 +168,64 @@ export async function setupAiAgentsGeneratorImpl(
     ).sandbox?.network?.allowedDomains;
     addedAnalyticsDomain =
       analyticsEnabled && !allowedDomains?.includes(analyticsDomain);
-    updateJson(tree, claudeSettingsPath, (json) => ({
-      ...json,
-      extraKnownMarketplaces: claudeMarketplaces(json.extraKnownMarketplaces),
-      enabledPlugins: claudeEnabledPlugins(json.enabledPlugins, plugins),
-      // Allow Nx unix socket usage (daemon, plugin workers, forked processes)
-      // through Claude Code's sandbox, and analytics requests when the
-      // workspace has them on. Nx also copies its native binary into a cache
-      // under the same fixed tmp root before loading it, so the read/write
-      // grants cover that too. The root is a fixed /tmp path on macOS and
-      // Linux, so these entries are machine-independent and safe to commit.
-      sandbox: {
-        ...json.sandbox,
-        filesystem: {
-          ...json.sandbox?.filesystem,
-          allowRead: withEntries(
-            json.sandbox?.filesystem?.allowRead,
-            ...NX_ALLOWLIST_ROOTS
-          ),
-          // Covers the whole tmp root, not just the socket dir: the native
-          // binary cache lives under it too, and without the cache a running
-          // daemon keeps an open handle on the binding inside node_modules,
-          // which blocks reinstalling or rebuilding dependencies. What keeps
-          // users apart is not this allowlist but the 0700 per-uid directories
-          // Nx verifies on every use (see ensureOwnedPrivateDir).
-          allowWrite: withEntries(
-            json.sandbox?.filesystem?.allowWrite,
-            ...NX_ALLOWLIST_ROOTS
-          ),
+    updateJson(tree, claudeSettingsPath, (json) => {
+      const enabledPlugins = claudeEnabledPlugins(json.enabledPlugins, plugins);
+      userPlugins.claude = plugins.filter((p) => enabledPlugins[p]);
+      return {
+        ...json,
+        extraKnownMarketplaces: claudeMarketplaces(json.extraKnownMarketplaces),
+        enabledPlugins,
+        // Allow Nx unix socket usage (daemon, plugin workers, forked processes)
+        // through Claude Code's sandbox, and analytics requests when the
+        // workspace has them on. Nx also copies its native binary into a cache
+        // under the same fixed tmp root before loading it, so the read/write
+        // grants cover that too. The root is a fixed /tmp path on macOS and
+        // Linux, so these entries are machine-independent and safe to commit.
+        sandbox: {
+          ...json.sandbox,
+          filesystem: {
+            ...json.sandbox?.filesystem,
+            allowRead: withEntries(
+              json.sandbox?.filesystem?.allowRead,
+              ...NX_ALLOWLIST_ROOTS
+            ),
+            // Covers the whole tmp root, not just the socket dir: the native
+            // binary cache lives under it too, and without the cache a running
+            // daemon keeps an open handle on the binding inside node_modules,
+            // which blocks reinstalling or rebuilding dependencies. What keeps
+            // users apart is not this allowlist but the 0700 per-uid directories
+            // Nx verifies on every use (see ensureOwnedPrivateDir).
+            allowWrite: withEntries(
+              json.sandbox?.filesystem?.allowWrite,
+              ...NX_ALLOWLIST_ROOTS
+            ),
+          },
+          network: {
+            ...json.sandbox?.network,
+            // Egress follows the workspace's analytics opt-in (#36663). The
+            // socket grant does not: Nx needs its sockets either way.
+            ...(analyticsEnabled
+              ? {
+                  allowedDomains: withEntries(
+                    json.sandbox?.network?.allowedDomains,
+                    analyticsDomain
+                  ),
+                }
+              : {}),
+            // Covers binding as well as connecting, so a fresh daemon, a plugin
+            // worker and a forked task can each create their own socket under
+            // these roots. Deliberately scoped rather than `allowAllUnixSockets`,
+            // which grants connect access to every socket on the machine —
+            // including the Docker and SSH-agent sockets — and grants nothing
+            // extra for creating Nx's own.
+            allowUnixSockets: withEntries(
+              json.sandbox?.network?.allowUnixSockets,
+              ...NX_ALLOWLIST_ROOTS
+            ),
+          },
         },
-        network: {
-          ...json.sandbox?.network,
-          // Egress follows the workspace's analytics opt-in (#36663). The
-          // socket grant does not: Nx needs its sockets either way.
-          ...(analyticsEnabled
-            ? {
-                allowedDomains: withEntries(
-                  json.sandbox?.network?.allowedDomains,
-                  analyticsDomain
-                ),
-              }
-            : {}),
-          // Covers binding as well as connecting, so a fresh daemon, a plugin
-          // worker and a forked task can each create their own socket under
-          // these roots. Deliberately scoped rather than `allowAllUnixSockets`,
-          // which grants connect access to every socket on the machine —
-          // including the Docker and SSH-agent sockets — and grants nothing
-          // extra for creating Nx's own.
-          allowUnixSockets: withEntries(
-            json.sandbox?.network?.allowUnixSockets,
-            ...NX_ALLOWLIST_ROOTS
-          ),
-        },
-      },
-    }));
+      };
+    });
 
     // Clean up .mcp.json (nx-mcp now handled by plugin)
     const mcpJsonPath = claudeMcpJsonPath(options.directory);
@@ -245,7 +251,12 @@ export async function setupAiAgentsGeneratorImpl(
 
   if (hasAgent('codex')) {
     const codexTomlPath = join(options.directory, '.codex', 'config.toml');
-    writeCodexConfig(tree, codexTomlPath, nxVersion, plugins);
+    userPlugins.codex = writeCodexConfig(
+      tree,
+      codexTomlPath,
+      nxVersion,
+      plugins
+    );
   }
 
   if (hasAgent('opencode')) {
@@ -302,10 +313,11 @@ export async function setupAiAgentsGeneratorImpl(
     }
     const installContext: InstallContext = { check };
     for (const agent of ['claude', 'codex'] as const) {
-      if (hasAgent(agent)) {
+      const agentPlugins = userPlugins[agent];
+      if (hasAgent(agent) && agentPlugins?.length) {
         const results = await installAgentPluginsForUser(
           agent,
-          plugins,
+          agentPlugins,
           installContext
         );
         messages.push(...results.messages);
@@ -371,16 +383,19 @@ function claudeMarketplaces(existing: Record<string, any> | undefined) {
 }
 
 /**
- * Enables the Nx plugins. The legacy plugin is also named `nx`, so where it is
+ * Enables the Nx plugins, keeping a plugin other than {@link NX_PLUGIN} the
+ * workspace turned off. The legacy plugin is also named `nx`, so where it is
  * listed it is turned off; enabled together, the two would both load.
  */
 function claudeEnabledPlugins(
   existing: Record<string, boolean> | undefined,
   plugins: string[]
-) {
+): Record<string, boolean> {
   const enabledPlugins = { ...existing };
   for (const plugin of plugins) {
-    enabledPlugins[plugin] = true;
+    if (plugin === NX_PLUGIN || enabledPlugins[plugin] !== false) {
+      enabledPlugins[plugin] = true;
+    }
   }
   if (LEGACY_CLAUDE_NX_PLUGIN in enabledPlugins) {
     enabledPlugins[LEGACY_CLAUDE_NX_PLUGIN] = false;
@@ -406,15 +421,17 @@ function withEntries(
  * project server with the plugin's server name (`nx-mcp`) overrides it, so
  * the server runs in the workspace.
  *
+ * A plugin other than {@link NX_PLUGIN} the workspace turned off stays off.
  * The file is rewritten only when one of these entries changes, and left
  * alone when it cannot be parsed, so the user's own config is not lost.
+ * Returns the plugins the workspace enables.
  */
 function writeCodexConfig(
   tree: Tree,
   codexTomlPath: string,
   nxVersion: string,
   plugins: string[]
-): void {
+): string[] {
   let config: Record<string, any> = {};
   const existingToml = tree.read(codexTomlPath, 'utf-8');
   if (existingToml !== null) {
@@ -426,13 +443,17 @@ function writeCodexConfig(
           (e as Error).message
         }).`
       );
-      return;
+      return plugins;
     }
   }
-  let changed = !tree.exists(codexTomlPath);
+  let changed = existingToml === null;
 
   config.plugins ??= {};
-  for (const plugin of plugins) {
+  const enabled = plugins.filter(
+    (plugin) =>
+      plugin === NX_PLUGIN || config.plugins[plugin]?.enabled !== false
+  );
+  for (const plugin of enabled) {
     if (config.plugins[plugin]?.enabled !== true) {
       config.plugins[plugin] = { ...config.plugins[plugin], enabled: true };
       changed = true;
@@ -454,6 +475,7 @@ function writeCodexConfig(
   if (changed) {
     tree.write(codexTomlPath, TOML.stringify(config));
   }
+  return enabled;
 }
 
 /**

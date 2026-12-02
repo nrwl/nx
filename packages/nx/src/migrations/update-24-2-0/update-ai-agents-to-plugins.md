@@ -8,9 +8,13 @@ This migration updates the workspace files for the agents the command set up ear
 - **Codex** (`.codex/config.toml` declares the `nx-mcp` server): enables the plugins and keeps the `nx-mcp` server, which runs the plugin's MCP server in the workspace.
 - **OpenCode** (an `opencode.json`, `opencode.jsonc`, or `.opencode/opencode.json(c)` that declares the `nx-mcp` server): adds the plugins to `plugins`, which OpenCode 2 downloads itself. The plugin provides the `nx-mcp` server, so the server entry is removed when it is exactly what Nx wrote. The file is edited in place, so comments in JSONC are kept.
 
-Earlier versions also copied the Nx skills into `.agents/skills` and `.opencode/skills`. Codex and OpenCode use those copies in place of the up-to-date skills from the plugins, so the migration deletes the folders named after Nx skills, such as `nx-workspace`, when the workspace uses Codex (`.agents/skills`) or OpenCode (`.opencode/skills`). Other skills in those folders stay.
+A workspace that turned `nx-cloud@nx-plugins` off (`false` in `enabledPlugins`, or `enabled = false` in `.codex/config.toml`) keeps it off.
 
-Other files that earlier versions copied, such as `.codex/agents` or `.cursor/agents`, are left in place. Nx no longer configures Cursor, GitHub Copilot, and Gemini, and leaves their files as they are.
+Earlier versions also copied the Nx skills into `.agents/skills` and `.opencode/skills`. Codex and OpenCode use those copies in place of the up-to-date skills from the plugins, so the migration deletes the folders named after Nx skills, such as `nx-workspace`, when the workspace uses Codex (`.agents/skills`) or OpenCode (`.opencode/skills`). Other skills in those folders stay. Cursor and Gemini also read `.agents/skills`, so with Codex set up they lose the Nx skills there too.
+
+Like `nx configure-ai-agents`, the migration also adds Nx's socket and tmp directories (and, with analytics on, the analytics domain) to Claude Code's sandbox settings, adds `.nx/polygraph`, `.claude/worktrees` and `.claude/settings.local.json` to `.gitignore`, and removes the Nx blocks earlier versions wrote into rules files such as `AGENTS.md`, `CLAUDE.md` and `GEMINI.md`.
+
+Nx no longer configures Cursor, GitHub Copilot, and Gemini. Apart from the Nx skills in `.agents/skills`, their files stay as they are, and so do other files earlier versions copied, such as `.codex/agents` or `.cursor/agents`.
 
 The workspace config only enables the plugins. Run `nx configure-ai-agents` once to install them for your user in Claude Code and Codex. OpenCode 1 can't load the plugins; update to OpenCode 2.
 

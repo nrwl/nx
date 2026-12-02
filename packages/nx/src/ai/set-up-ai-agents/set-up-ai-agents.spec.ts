@@ -651,6 +651,42 @@ describe('setup-ai-agents generator', () => {
         });
       });
 
+      it('should keep the nx-cloud plugin off when the workspace turned it off', async () => {
+        connectToNxCloud(tree);
+        tree.write(
+          '.claude/settings.json',
+          JSON.stringify({
+            enabledPlugins: { 'nx-cloud@nx-plugins': false },
+          })
+        );
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['claude'],
+        });
+
+        expect(readJson(tree, '.claude/settings.json').enabledPlugins).toEqual({
+          'nx-cloud@nx-plugins': false,
+          'nx@nx-plugins': true,
+        });
+      });
+
+      it('should turn the nx plugin on even when the workspace turned it off', async () => {
+        tree.write(
+          '.claude/settings.json',
+          JSON.stringify({ enabledPlugins: { 'nx@nx-plugins': false } })
+        );
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['claude'],
+        });
+
+        expect(readJson(tree, '.claude/settings.json').enabledPlugins).toEqual({
+          'nx@nx-plugins': true,
+        });
+      });
+
       it('should NOT write to .mcp.json for claude (MCP is provided by plugin)', async () => {
         const options: SetupAiAgentsGeneratorSchema = {
           directory: '.',
@@ -705,6 +741,25 @@ describe('setup-ai-agents generator', () => {
         expect(tree.read('.codex/config.toml', 'utf-8')).toContain(
           '[plugins."nx-cloud@nx-plugins"]\nenabled = true'
         );
+      });
+
+      it('should keep the nx-cloud plugin off when the workspace turned it off', async () => {
+        connectToNxCloud(tree);
+        tree.write(
+          '.codex/config.toml',
+          '[plugins."nx-cloud@nx-plugins"]\nenabled = false\n'
+        );
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['codex'],
+        });
+
+        const config = tree.read('.codex/config.toml', 'utf-8');
+        expect(config).toContain(
+          '[plugins."nx-cloud@nx-plugins"]\nenabled = false'
+        );
+        expect(config).toContain('[plugins."nx@nx-plugins"]\nenabled = true');
       });
 
       it('should keep user config and extra nx-mcp args when updating a legacy setup', async () => {
@@ -1043,6 +1098,41 @@ args = ["nx", "mcp"]
         expect(installMock.mock.calls).toEqual([
           ['claude', ['nx@nx-plugins', 'nx-cloud@nx-plugins'], { check: true }],
           ['codex', ['nx@nx-plugins', 'nx-cloud@nx-plugins'], { check: true }],
+        ]);
+      });
+
+      it('should not install a plugin the workspace turned off, and change nothing on the next run', async () => {
+        connectToNxCloud(tree);
+        tree.write(
+          '.claude/settings.json',
+          JSON.stringify({
+            enabledPlugins: { 'nx-cloud@nx-plugins': false },
+          })
+        );
+        tree.write(
+          '.codex/config.toml',
+          '[plugins."nx-cloud@nx-plugins"]\nenabled = false\n'
+        );
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['claude', 'codex'],
+        });
+        const claudeSettings = tree.read('.claude/settings.json', 'utf-8');
+        const codexConfig = tree.read('.codex/config.toml', 'utf-8');
+
+        const callback = await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['claude', 'codex'],
+        });
+        await callback(true);
+
+        expect(tree.read('.claude/settings.json', 'utf-8')).toBe(
+          claudeSettings
+        );
+        expect(tree.read('.codex/config.toml', 'utf-8')).toBe(codexConfig);
+        expect(installMock.mock.calls).toEqual([
+          ['claude', ['nx@nx-plugins'], { check: true }],
+          ['codex', ['nx@nx-plugins'], { check: true }],
         ]);
       });
 

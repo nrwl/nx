@@ -114,13 +114,47 @@ describe('installAgentPluginsForUser', () => {
       expect(calls).toEqual(['claude plugin list --json']);
       expect(results).toEqual({ messages: [], errors: [] });
     });
+
+    it('leaves a plugin the user disabled alone', async () => {
+      const { runCli, calls } = fakeCli({
+        'claude plugin list --json': ok([
+          { id: 'nx@nx-plugins', scope: 'user', enabled: false },
+        ]),
+      });
+
+      const results = await installAgentPluginsForUser(
+        'claude',
+        ['nx@nx-plugins'],
+        context(runCli)
+      );
+
+      expect(calls).toEqual(['claude plugin list --json']);
+      expect(results).toEqual({ messages: [], errors: [] });
+    });
   });
 
   describe('codex', () => {
-    it('adds the marketplace by repository and adds the missing plugins', async () => {
+    it('leaves a plugin the user disabled alone', async () => {
       const { runCli, calls } = fakeCli({
         'codex plugin list --json': ok({
           installed: [{ pluginId: 'nx@nx-plugins', enabled: false }],
+        }),
+      });
+
+      const results = await installAgentPluginsForUser(
+        'codex',
+        ['nx@nx-plugins'],
+        context(runCli)
+      );
+
+      expect(calls).toEqual(['codex plugin list --json']);
+      expect(results).toEqual({ messages: [], errors: [] });
+    });
+
+    it('adds the marketplace by repository and adds the missing plugins', async () => {
+      const { runCli, calls } = fakeCli({
+        'codex plugin list --json': ok({
+          installed: [{ pluginId: 'nx@nx-plugins', installed: false }],
         }),
         'codex plugin marketplace list --json': ok({ marketplaces: [] }),
       });
@@ -154,7 +188,8 @@ describe('installAgentPluginsForUser', () => {
     expect(calls).toEqual(['claude plugin list --json']);
     expect(results.messages).toEqual([
       expect.objectContaining({
-        title: 'nx@nx-plugins not installed for Claude Code',
+        title: 'nx@nx-plugins is not installed for Claude Code',
+        bodyLines: ['Run `nx configure-ai-agents` to install it.'],
       }),
     ]);
   });
@@ -318,7 +353,7 @@ describe('installAgentPluginsForUser', () => {
         expect(results).toEqual({
           messages: [
             expect.objectContaining({
-              title: 'nx-cloud@nx-plugins not installed for Claude Code',
+              title: 'nx-cloud@nx-plugins is not installed for Claude Code',
             }),
           ],
           errors: [],
@@ -399,20 +434,20 @@ describe('installAgentPluginsForUser', () => {
 
           expect((await check('claude')).messages).toEqual([
             expect.objectContaining({
-              title: 'nx-cloud@nx-plugins not installed for Claude Code',
+              title: 'nx-cloud@nx-plugins is not installed for Claude Code',
             }),
           ]);
         });
 
-        it('reads Codex plugins from config.toml', async () => {
+        it('reads Codex plugins from config.toml, enabled or not', async () => {
           writeFileSync(
             join(dir, 'config.toml'),
-            '[plugins."nx@nx-plugins"]\nenabled = true\n'
+            '[plugins."nx@nx-plugins"]\nenabled = false\n'
           );
 
           expect((await check('codex')).messages).toEqual([
             expect.objectContaining({
-              title: 'nx-cloud@nx-plugins not installed for OpenAI Codex',
+              title: 'nx-cloud@nx-plugins is not installed for OpenAI Codex',
             }),
           ]);
         });
@@ -421,7 +456,8 @@ describe('installAgentPluginsForUser', () => {
           expect((await check('codex')).messages).toEqual([
             expect.objectContaining({
               title:
-                'nx@nx-plugins and nx-cloud@nx-plugins not installed for OpenAI Codex',
+                'nx@nx-plugins and nx-cloud@nx-plugins are not installed for OpenAI Codex',
+              bodyLines: ['Run `nx configure-ai-agents` to install them.'],
             }),
           ]);
         });
