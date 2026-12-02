@@ -1322,7 +1322,7 @@ describe('task planner', () => {
   });
 
   it.each(['explicit', 'executor', 'all'])(
-    'should deduplicate overlapping external closures for %s inputs without losing sibling project inputs',
+    'should hash overlapping external closures once for %s inputs without losing sibling project inputs',
     (mode) => {
       const builder = new ProjectGraphBuilder();
       builder.addNode({

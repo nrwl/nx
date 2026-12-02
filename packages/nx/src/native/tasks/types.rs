@@ -250,8 +250,8 @@ pub enum HashInstruction {
 
 pub type InstructionFlags = u16;
 
-/// See `HashInstruction::flags`. The low byte holds exactly one of these, the
-/// instruction's class in a `Plan`.
+/// See `HashInstruction::flags`. The bits within `CLASSES` hold exactly one
+/// class, the instruction's class in a `Plan`; the bits above it are extras.
 pub(crate) mod flag {
     use super::InstructionFlags;
 
@@ -264,7 +264,6 @@ pub(crate) mod flag {
     pub const RECORDED_DISK: InstructionFlags = 64;
     pub const ABSOLUTE_CWD: InstructionFlags = 128;
     pub const EXTERNAL: InstructionFlags = 256;
-    /// The flags above are exclusive classes; the ones below are extras.
     pub const CLASSES: InstructionFlags = 511;
     pub const ULTRACACHE_CONFIGURATION: InstructionFlags = 512;
     /// Hashes to a value that depends on the task's env.
