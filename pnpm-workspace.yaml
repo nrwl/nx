@@ -39,7 +39,9 @@ overrides:
   '@xhmikosr/decompress@>=11.0.0 <11.1.4': '11.1.4'
   'piscina@>=4.0.0 <4.9.4': '4.9.4'
   'piscina@>=5.0.0 <5.3.2': '5.3.2'
-  websocket-driver: '^0.7.5'
+  # sockjs (webpack-dev-server 5) asks for websocket-driver ^0.7.4, below the
+  # fix for GHSA-v36f-rjg3-3v46.
+  websocket-driver: '^0.8.0'
   tar: '^7.5.22'
   seroval: '^1.6.2'
   proxy-addr: '^2.0.8'
