@@ -110,6 +110,7 @@ pub struct Orchestrator {
     statics: Vec<TaskStatic>,
     tracker: Option<TaskInvocationTracker>,
     readiness_source: Option<Box<dyn Fn(&str) -> Option<TaskReadiness>>>,
+    ready_url_source: Option<Box<dyn Fn(&str) -> Option<String>>>,
     pid: u32,
     schedule: RefCell<TasksSchedule>,
     st: RefCell<State>,
@@ -181,6 +182,7 @@ impl Orchestrator {
         statics: Vec<TaskStatic>,
         tracker: Option<TaskInvocationTracker>,
         readiness_source: Option<Box<dyn Fn(&str) -> Option<TaskReadiness>>>,
+        ready_url_source: Option<Box<dyn Fn(&str) -> Option<String>>>,
     ) -> Rc<Self> {
         let n = graph.len();
         let schedule = TasksSchedule::new(Arc::clone(&graph), config.probed_producers.clone());
@@ -196,6 +198,7 @@ impl Orchestrator {
             statics,
             tracker,
             readiness_source,
+            ready_url_source,
             pid: std::process::id(),
             wake: Notify::new(),
             stop: Notify::new(),

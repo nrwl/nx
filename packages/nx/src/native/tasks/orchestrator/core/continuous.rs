@@ -336,48 +336,60 @@ impl Orchestrator {
             (check.wait_timeout_ms, check.wait_timeout_message)
         {
             let aborted = self.arm_readiness(task);
-            let wait = ReadyWait {
-                timeout: Duration::from_millis(timeout_ms),
-                timeout_message,
-            };
-            let this = Rc::clone(self);
-            let producer = id.clone();
-            // A row already settled settles before the next schedule pass, as
-            // the first poll does in JS
-            let (first_tx, first_pass) = tokio::sync::oneshot::channel::<()>();
-            tokio::task::spawn_local(async move {
-                let first_tx = RefCell::new(Some(first_tx));
-                let polled = this
-                    .poll_readiness_row(
-                        &producer,
-                        &wait,
-                        Some(&aborted),
-                        true,
-                        false,
-                        Some(&first_tx),
-                    )
-                    .await;
-                let first_pass_done = || {
-                    if let Some(tx) = first_tx.borrow_mut().take() {
-                        let _ = tx.send(());
-                    }
+            // JS settles an already-ready row before any other task runs
+            if let Some(TaskReadiness::Ready) = self.readiness_source.as_ref().and_then(|f| f(&id))
+            {
+                if let Some(url) = self.ready_url_source.as_ref().and_then(|f| f(&id)) {
+                    self.st().ready_urls.insert(id.clone(), url);
+                }
+                self.settle_readiness(task, Ok(()));
+                self.calls()
+                    .set_task_readiness(&id, TaskReadiness::Ready)
+                    .await?;
+            } else {
+                let wait = ReadyWait {
+                    timeout: Duration::from_millis(timeout_ms),
+                    timeout_message,
                 };
-                if aborted.get() {
-                    first_pass_done();
-                    return;
-                }
-                match polled {
-                    Ok(_) => {
-                        this.settle_readiness(task, Ok(()));
+                let this = Rc::clone(self);
+                let producer = id.clone();
+                // A row already settled settles before the next schedule pass, as
+                // the first poll does in JS
+                let (first_tx, first_pass) = tokio::sync::oneshot::channel::<()>();
+                tokio::task::spawn_local(async move {
+                    let first_tx = RefCell::new(Some(first_tx));
+                    let polled = this
+                        .poll_readiness_row(
+                            &producer,
+                            &wait,
+                            Some(&aborted),
+                            true,
+                            false,
+                            Some(&first_tx),
+                        )
+                        .await;
+                    let first_pass_done = || {
+                        if let Some(tx) = first_tx.borrow_mut().take() {
+                            let _ = tx.send(());
+                        }
+                    };
+                    if aborted.get() {
                         first_pass_done();
+                        return;
                     }
-                    Err(e) => {
-                        first_pass_done();
-                        let _ = this.fail_readiness(task, e).await;
+                    match polled {
+                        Ok(_) => {
+                            this.settle_readiness(task, Ok(()));
+                            first_pass_done();
+                        }
+                        Err(e) => {
+                            first_pass_done();
+                            let _ = this.fail_readiness(task, e).await;
+                        }
                     }
-                }
-            });
-            let _ = first_pass.await;
+                });
+                let _ = first_pass.await;
+            }
         }
         self.insert_running_continuous(task, group_id, false);
         self.st().continuous_start_gates.remove(&task);
