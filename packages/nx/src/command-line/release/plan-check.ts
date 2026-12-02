@@ -94,7 +94,7 @@ export function createAPI(overrideReleaseConfig: NxReleaseConfiguration) {
       nxJson
     );
 
-    const changedFiles = parseFiles(nxArgs).files;
+    const changedFiles = (await parseFiles(nxArgs)).files;
     if (nxArgs.verbose) {
       if (changedFiles.length) {
         output.log({

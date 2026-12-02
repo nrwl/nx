@@ -94,7 +94,10 @@ export async function affected(
     ({ projectGraph, taskSelection, explanation } = await computeAffectedTasks({
       nxJson,
       targets,
-      touchedFiles: calculateFileChanges(parseFiles(nxArgs).files, nxArgs),
+      touchedFiles: calculateFileChanges(
+        (await parseFiles(nxArgs)).files,
+        nxArgs
+      ),
       fileChangeArgs: {
         base: nxArgs.base,
         head: nxArgs.head,
@@ -207,7 +210,7 @@ export async function getAffectedGraphNodes(
     ? projectGraph
     : await filterAffected(
         projectGraph,
-        calculateFileChanges(parseFiles(nxArgs).files, nxArgs)
+        calculateFileChanges((await parseFiles(nxArgs)).files, nxArgs)
       );
 
   if (nxArgs.exclude) {
