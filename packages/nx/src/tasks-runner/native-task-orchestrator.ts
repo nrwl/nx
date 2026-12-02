@@ -103,7 +103,7 @@ function errorMessage(e: unknown): string {
 }
 
 /**
- * `TaskOrchestrator` with its run loop in Rust (`NX_RUST_TASK_ORCHESTRATOR`).
+ * `TaskOrchestrator` with its run loop in Rust, behind `NX_NATIVE_EXPERIMENT`.
  * The loop decides what runs when; this class does the work only JS can for
  * it - hashing, the cache, life cycles and executors - through `host`.
  */
@@ -1343,8 +1343,4 @@ export class NativeTaskOrchestrator {
       process.exit(1);
     },
   };
-}
-
-export function nativeTaskOrchestratorEnabled() {
-  return process.env.NX_RUST_TASK_ORCHESTRATOR === 'true' && !IS_WASM;
 }
