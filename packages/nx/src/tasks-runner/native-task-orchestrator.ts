@@ -9,6 +9,7 @@ import type { DaemonClient } from '../daemon/client/client';
 import { getTaskDetails, hashTask, hashTasks } from '../hasher/hash-task';
 import type { TaskHasher } from '../hasher/task-hasher';
 import {
+  BatchStatus,
   type HostCall,
   IS_WASM,
   NativeTaskOrchestrator as RustTaskOrchestrator,
@@ -38,6 +39,7 @@ import { isTuiEnabled } from './is-tui-enabled';
 import type { TaskResult } from './life-cycle';
 import {
   readScheduleInitData,
+  toBatch,
   toOrchestratorTaskGraph,
 } from './native-tasks-schedule';
 import {
@@ -46,6 +48,7 @@ import {
 } from './readiness/ready-when';
 import type { RunningTask } from './running-tasks/running-task';
 import {
+  getEnvVariablesForBatchProcess,
   getInvocationAncestorPids,
   getInvocationRootPid,
   getTaskSpecificEnv,
@@ -57,6 +60,8 @@ import {
 } from './task-launch';
 import { getThreadPoolSize } from './task-orchestrator';
 import type { TaskStatus } from './tasks-runner';
+import type { Batch } from './tasks-schedule';
+import { runBatch } from './batch-run';
 import {
   expandInitiatingTasksThroughNoop,
   getExecutorForTask,
@@ -213,8 +218,38 @@ export class NativeTaskOrchestrator {
     }
   }
 
+  // Synchronous, like TaskOrchestrator's; a failure surfaces where the task
+  // is awaited
   processTasks(taskIds: string[]) {
-    return this.native.processTasks(taskIds);
+    this.native.processTasks(taskIds).catch(() => {});
+  }
+
+  nextBatch(): Batch | null {
+    const batch = this.native.nextBatch();
+    return batch ? toBatch(batch, this.taskGraph.tasks) : null;
+  }
+
+  async applyFromCacheOrRunBatch(
+    doNotSkipCache: boolean,
+    batch: Batch,
+    groupId: number
+  ): Promise<TaskResult[]> {
+    const taskIds = Object.keys(batch.taskGraph.tasks);
+    const results = await this.native.applyFromCacheOrRunBatch(
+      doNotSkipCache,
+      {
+        id: batch.id,
+        executorName: batch.executorName,
+        taskIds,
+        dependencies: taskIds.map((id) => batch.taskGraph.dependencies[id]),
+        continuousDependencies: taskIds.map(
+          (id) => batch.taskGraph.continuousDependencies[id] ?? []
+        ),
+        roots: batch.taskGraph.roots,
+      },
+      groupId
+    );
+    return results.map((r) => this.toTaskResult(r));
   }
 
   async resolveCachedTasks(
@@ -308,6 +343,12 @@ export class NativeTaskOrchestrator {
       runningRunCommandsTasks: this.runningRunCommandsTasks,
     };
   }
+
+  private batchFoldRenders = new Map<string, number>();
+  private batchEnv = getEnvVariablesForBatchProcess(
+    this.options.skipNxCache,
+    this.options.captureStderr
+  );
 
   private task(taskId: string): Task {
     return this.taskGraph.tasks[taskId];
@@ -688,6 +729,92 @@ export class NativeTaskOrchestrator {
 
     forgetPersistedOutput: async ({ taskId }: { taskId: string }) => {
       this.tasksWithPersistedOutput.delete(taskId);
+    },
+
+    registerRunningBatch: async ({
+      batchId,
+      executorName,
+      taskIds,
+    }: {
+      batchId: string;
+      executorName: string;
+      taskIds: string[];
+    }) => {
+      this.options.lifeCycle.registerRunningBatch?.(batchId, {
+        executorName,
+        taskIds,
+      });
+    },
+
+    runBatch: async ({
+      batch,
+    }: {
+      batch: {
+        id: string;
+        executorName: string;
+        taskIds: string[];
+        dependencies: TaskGraph['dependencies'];
+        continuousDependencies: TaskGraph['continuousDependencies'];
+        roots: string[];
+      };
+    }) => {
+      const taskGraph: TaskGraph = {
+        tasks: Object.fromEntries(
+          batch.taskIds.map((id) => [id, this.task(id)])
+        ),
+        dependencies: batch.dependencies,
+        continuousDependencies: batch.continuousDependencies,
+        roots: batch.roots,
+      };
+      const results = await runBatch(
+        {
+          options: this.options,
+          projectGraph: this.projectGraph,
+          taskGraph: this.taskGraph,
+          fullTaskGraph: this.fullTaskGraph,
+          forkedProcessTaskRunner: this.forkedProcessTaskRunner,
+          tuiEnabled: this.tuiEnabled,
+          resolvedOutputStyle: this.resolvedOutputStyle,
+          batchFoldRenders: this.batchFoldRenders,
+          isStopping: () => this.stopRequested,
+        },
+        { id: batch.id, executorName: batch.executorName, taskGraph },
+        this.batchEnv,
+        0
+      );
+      this.forkedProcessTaskRunner.cleanUpBatchProcesses();
+      return results.map(({ task, status, code, terminalOutput }) => ({
+        taskId: task.id,
+        status,
+        code,
+        terminalOutput,
+      }));
+    },
+
+    setBatchStatus: async ({
+      batchId,
+      success,
+    }: {
+      batchId: string;
+      success: boolean;
+    }) => {
+      this.options.lifeCycle.setBatchStatus?.(
+        batchId,
+        success ? BatchStatus.Success : BatchStatus.Failure
+      );
+    },
+
+    cleanupProcesses: async () => {
+      await Promise.all([
+        this.forkedProcessTaskRunner.cleanup(),
+        ...Array.from(this.runningRunCommandsTasks).map(async ([taskId, t]) => {
+          try {
+            await t.kill();
+          } catch (e) {
+            console.error(`Unable to terminate ${taskId}\nError:`, e);
+          }
+        }),
+      ]);
     },
 
     reportInvocationLoop: async ({
