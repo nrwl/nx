@@ -475,8 +475,8 @@ describe('installBrowsersExecutor', () => {
       ]);
     });
 
-    // Only a dry run that confirms every package skips apt. Otherwise root
-    // access and `withDeps` decide.
+    // A dry run that confirms the packages always skips apt. One that exits 0
+    // without confirming them checked nothing, so only `withDeps` installs them.
     it.each([
       {
         name: 'skips them when the dry run confirms them, even with withDeps true',
@@ -511,9 +511,17 @@ describe('installBrowsersExecutor', () => {
         installsThem: true,
       },
       {
-        name: 'skips them without root or passwordless sudo when the dry run cannot confirm them',
-        dryRun: 'unconfirmed',
+        name: 'skips them without root or passwordless sudo when the dry run finds missing packages',
+        dryRun: 'missing',
         uid: 1000,
+        passwordlessSudo: false,
+        withDeps: undefined,
+        installsThem: false,
+      },
+      {
+        name: 'skips them as root when the dry run exits 0 without confirming them',
+        dryRun: 'unconfirmed',
+        uid: 0,
         passwordlessSudo: false,
         withDeps: undefined,
         installsThem: false,

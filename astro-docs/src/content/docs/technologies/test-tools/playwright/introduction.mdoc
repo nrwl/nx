@@ -173,8 +173,10 @@ On Linux in CI, the task first installs the system packages the browsers need, a
 It skips them when the CI user has no root or passwordless sudo, since Playwright would ask for a
 password.
 From Playwright 1.60, it also skips them when Playwright finds every package installed.
-Earlier versions can't check, so the task runs apt on every install.
+Earlier versions don't check which packages are missing, so the task skips them there too.
 Set `withDeps` to `true` to install them anyway.
+On versions before 1.60, keeping `playwright install --with-deps` in your CI workflow also works if
+your CI image lacks the packages.
 On Windows Server, `playwright install --with-deps` also installs the `Server-Media-Foundation`
 feature for Chromium, which the task skips by default.
 Keep that step in your Windows Server CI workflow.
@@ -198,8 +200,8 @@ Configure the task with the `installBrowsers` plugin option, an object with thes
 - `targetName` sets the task name. The default is `playwright-install`.
 - `browsers` lists the browsers to install by their `playwright install` names, or `"all"` for the
   default Playwright browsers. The default is the browsers from your Playwright config.
-- `withDeps` controls the system packages. The default is `true` on Linux in CI and `false`
-  elsewhere.
+- `withDeps` controls the system packages. The default is `true` on Linux in CI, with the skips
+  described above, and `false` elsewhere.
 
 ```json frame="none"
 // nx.json
