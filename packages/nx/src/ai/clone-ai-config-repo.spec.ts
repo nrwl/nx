@@ -16,7 +16,7 @@ const state = vi.hoisted(() => {
   return {
     dir: fs.mkdtempSync(path.join(os.tmpdir(), 'nx-ai-clone-env-')),
     home: undefined as string | undefined,
-    execSync: vi.fn(),
+    exec: vi.fn(),
   };
 });
 
@@ -38,7 +38,17 @@ vi.mock('../utils/nx-tmp-dir', () => {
 });
 
 vi.mock('child_process', () => ({
-  execSync: (...args: unknown[]) => state.execSync(...args),
+  exec: (
+    command: string,
+    options: unknown,
+    callback: (error: Error | null, stdout?: string) => void
+  ) => {
+    try {
+      callback(null, state.exec(command, options));
+    } catch (error) {
+      callback(error as Error);
+    }
+  },
 }));
 
 import { tmpdir } from 'os';
@@ -70,7 +80,7 @@ const REPO_LOCAL_GIT_VARS = [
 ] as const;
 
 describe('getAiConfigRepoPath', () => {
-  const execSyncMock = state.execSync;
+  const execMock = state.exec;
 
   const sharedRoot = join(state.dir, '.nx');
   const userRoot = join(sharedRoot, 'user');
@@ -85,8 +95,8 @@ describe('getAiConfigRepoPath', () => {
       rmSync(dir, { recursive: true, force: true });
     }
     state.home = undefined;
-    state.execSync.mockReset();
-    state.execSync.mockImplementation((command: string) => {
+    state.exec.mockReset();
+    state.exec.mockImplementation((command: string) => {
       const cmd = String(command);
       if (cmd.includes('ls-remote')) {
         return `${HEAD}\tHEAD\n`;
@@ -104,36 +114,34 @@ describe('getAiConfigRepoPath', () => {
     rmSync(state.dir, { recursive: true, force: true });
   });
 
-  it('runs git without repository-local variables from the calling hook', () => {
+  it('runs git without repository-local variables from the calling hook', async () => {
     expect(tmpdir()).toBe(state.dir);
 
     const hookEnv = Object.fromEntries(
       REPO_LOCAL_GIT_VARS.map((key) => [key, `/caller/${key}`])
     );
 
-    withEnvironmentVariables(
+    await withEnvironmentVariables(
       {
         ...hookEnv,
         GIT_SSH_COMMAND: 'ssh -o BatchMode=yes',
       },
-      () => {
-        const cloned = getAiConfigRepoPath();
+      async () => {
+        const cloned = await getAiConfigRepoPath();
         expect(cloned).toBe(join(cacheDir, HEAD.slice(0, 10)));
-        expectGitEnv(execSyncMock);
-        expect(
-          execSyncMock.mock.calls.map(([command]) => String(command))
-        ).toEqual([
-          expect.stringContaining('git ls-remote '),
-          expect.stringContaining('git clone '),
-        ]);
-
-        execSyncMock.mockClear();
-        expect(getAiConfigRepoPath()).toBe(cloned);
-        expectGitEnv(execSyncMock);
-        expect(execSyncMock).toHaveBeenCalledTimes(1);
-        expect(String(execSyncMock.mock.calls[0][0])).toContain(
-          'git ls-remote '
+        expectGitEnv(execMock);
+        expect(execMock.mock.calls.map(([command]) => String(command))).toEqual(
+          [
+            expect.stringContaining('git ls-remote '),
+            expect.stringContaining('git clone '),
+          ]
         );
+
+        execMock.mockClear();
+        expect(await getAiConfigRepoPath()).toBe(cloned);
+        expectGitEnv(execMock);
+        expect(execMock).toHaveBeenCalledTimes(1);
+        expect(String(execMock.mock.calls[0][0])).toContain('git ls-remote ');
 
         expect(process.env.GIT_INDEX_FILE).toBe('/caller/GIT_INDEX_FILE');
       }
@@ -141,28 +149,28 @@ describe('getAiConfigRepoPath', () => {
   });
 
   describe.skipIf(process.platform === 'win32')('cache location', () => {
-    it('ignores a clone planted in the shared tmp dir', () => {
+    it('ignores a clone planted in the shared tmp dir', async () => {
       const planted = join(state.dir, 'nx-ai-agents-config', HEAD.slice(0, 10));
       mkdirSync(planted, { recursive: true });
       writeFileSync(join(planted, 'README.md'), '<% planted %>');
 
-      const cloned = getAiConfigRepoPath();
+      const cloned = await getAiConfigRepoPath();
 
       expect(cloned).toBe(join(cacheDir, HEAD.slice(0, 10)));
       expect(
-        execSyncMock.mock.calls.some(([c]) => String(c).includes('git clone'))
+        execMock.mock.calls.some(([c]) => String(c).includes('git clone'))
       ).toBe(true);
     });
 
-    it('keeps the cache in owner-only directories', () => {
-      getAiConfigRepoPath();
+    it('keeps the cache in owner-only directories', async () => {
+      await getAiConfigRepoPath();
 
       for (const dir of [userRoot, cacheDir]) {
         expect(lstatSync(dir).mode & 0o077).toBe(0);
       }
     });
 
-    it('refuses a symlinked user dir', () => {
+    it('refuses a symlinked user dir', async () => {
       const elsewhere = join(state.dir, 'elsewhere');
       const plantedClone = join(
         elsewhere,
@@ -174,46 +182,48 @@ describe('getAiConfigRepoPath', () => {
       mkdirSync(sharedRoot);
       symlinkSync(elsewhere, userRoot);
 
-      expect(() => getAiConfigRepoPath()).toThrow(/symlink/);
-      expect(execSyncMock).not.toHaveBeenCalled();
+      await expect(getAiConfigRepoPath()).rejects.toThrow(/symlink/);
+      expect(execMock).not.toHaveBeenCalled();
     });
 
-    it('refuses a shared root other users can write to without the sticky bit', () => {
+    it('refuses a shared root other users can write to without the sticky bit', async () => {
       mkdirSync(sharedRoot);
       chmodSync(sharedRoot, 0o777);
 
-      expect(() => getAiConfigRepoPath()).toThrow(/not sticky/);
-      expect(execSyncMock).not.toHaveBeenCalled();
+      await expect(getAiConfigRepoPath()).rejects.toThrow(/not sticky/);
+      expect(execMock).not.toHaveBeenCalled();
     });
 
-    it('falls back to an owner-only cache under the home dir when the shared root is refused', () => {
+    it('falls back to an owner-only cache under the home dir when the shared root is refused', async () => {
       mkdirSync(sharedRoot);
       chmodSync(sharedRoot, 0o777);
       mkdirSync(join(state.dir, 'home'));
       state.home = join(state.dir, 'home', '.nx');
       const homeCache = join(state.home, 'nx-ai-agents-config');
 
-      expect(getAiConfigRepoPath()).toBe(join(homeCache, HEAD.slice(0, 10)));
+      expect(await getAiConfigRepoPath()).toBe(
+        join(homeCache, HEAD.slice(0, 10))
+      );
       for (const dir of [state.home, homeCache]) {
         expect(lstatSync(dir).mode & 0o077).toBe(0);
       }
     });
 
-    it('does not fall back to a home dir that is the shared root', () => {
+    it('does not fall back to a home dir that is the shared root', async () => {
       mkdirSync(sharedRoot);
       chmodSync(sharedRoot, 0o777);
       state.home = sharedRoot;
 
-      expect(() => getAiConfigRepoPath()).toThrow(/not sticky/);
+      await expect(getAiConfigRepoPath()).rejects.toThrow(/not sticky/);
       expect(lstatSync(sharedRoot).mode & 0o777).toBe(0o777);
-      expect(execSyncMock).not.toHaveBeenCalled();
+      expect(execMock).not.toHaveBeenCalled();
     });
   });
 });
 
-function expectGitEnv(execSyncMock: typeof state.execSync) {
-  expect(execSyncMock.mock.calls.length).toBeGreaterThan(0);
-  for (const [, options] of execSyncMock.mock.calls) {
+function expectGitEnv(execMock: typeof state.exec) {
+  expect(execMock.mock.calls.length).toBeGreaterThan(0);
+  for (const [, options] of execMock.mock.calls) {
     const env = options.env as NodeJS.ProcessEnv;
     expect(
       Object.fromEntries(REPO_LOCAL_GIT_VARS.map((key) => [key, env[key]]))

@@ -275,7 +275,7 @@ export async function setupAiAgentsGeneratorImpl(
   let aiConfigRepoPath: string | undefined;
   if (needsAiConfigRepo) {
     try {
-      aiConfigRepoPath = getAiConfigRepoPath();
+      aiConfigRepoPath = await getAiConfigRepoPath();
     } catch (e) {
       // Individual consumers handle a missing repo; a refused cache dir is the
       // one failure the user can fix, so say why skills were skipped.

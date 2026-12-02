@@ -1,4 +1,4 @@
-import { execSync } from 'child_process';
+import { exec } from 'child_process';
 import { existsSync, readdirSync, renameSync, rmSync } from 'fs';
 import { join } from 'path';
 import {
@@ -58,13 +58,22 @@ function environmentWithoutGitLocalRepoVars(): NodeJS.ProcessEnv {
   return env;
 }
 
-function execGitWithoutLocalRepoEnv(command: string, timeout: number): string {
-  return execSync(command, {
-    encoding: 'utf-8',
-    env: environmentWithoutGitLocalRepoVars(),
-    stdio: ['pipe', 'pipe', 'pipe'],
-    timeout,
-    windowsHide: true,
+// Async so the daemon keeps serving requests while git talks to the network.
+function execGitWithoutLocalRepoEnv(
+  command: string,
+  timeout: number
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    exec(
+      command,
+      {
+        encoding: 'utf-8',
+        env: environmentWithoutGitLocalRepoVars(),
+        timeout,
+        windowsHide: true,
+      },
+      (error, stdout) => (error ? reject(error) : resolve(stdout))
+    );
   });
 }
 
@@ -72,9 +81,9 @@ function execGitWithoutLocalRepoEnv(command: string, timeout: number): string {
  * Get the latest commit hash from the remote repository.
  * Uses `git ls-remote` to fetch the HEAD commit hash without cloning.
  */
-function getLatestCommitHash(): string {
+async function getLatestCommitHash(): Promise<string> {
   try {
-    const output = execGitWithoutLocalRepoEnv(
+    const output = await execGitWithoutLocalRepoEnv(
       `git ls-remote ${REPO_URL} HEAD`,
       30000 // 30 second timeout
     );
@@ -94,7 +103,7 @@ function getLatestCommitHash(): string {
 /**
  * Clone the repository to the specified path using shallow clone.
  */
-function cloneRepo(targetPath: string): void {
+async function cloneRepo(targetPath: string): Promise<void> {
   try {
     // Use a temporary path first to avoid race conditions
     const tempPath = `${targetPath}.tmp.${process.pid}`;
@@ -104,7 +113,7 @@ function cloneRepo(targetPath: string): void {
       rmSync(tempPath, { recursive: true, force: true });
     }
 
-    execGitWithoutLocalRepoEnv(
+    await execGitWithoutLocalRepoEnv(
       `git clone --depth 1 ${REPO_URL} "${tempPath}"`,
       120000 // 2 minute timeout for clone
     );
@@ -185,11 +194,11 @@ function cleanupOldCaches(cacheDir: string, currentCommitHash: string): void {
  * @throws Error if unable to fetch or clone the repository, or a
  * DirectoryRefusedError if no owner-only cache directory can be established
  */
-export function getAiConfigRepoPath(): string {
+export async function getAiConfigRepoPath(): Promise<string> {
   const cacheDir = ensureOwnedCacheDir();
 
   // 1. Get latest commit hash (first 10 chars)
-  const commitHash = getLatestCommitHash();
+  const commitHash = await getLatestCommitHash();
 
   // 2. Reuse cached version if it still has content (macOS may have
   // swept its files but left the directory tree).
@@ -202,7 +211,7 @@ export function getAiConfigRepoPath(): string {
   if (existsSync(cachedPath)) {
     rmSync(cachedPath, { recursive: true, force: true });
   }
-  cloneRepo(cachedPath);
+  await cloneRepo(cachedPath);
 
   // 4. Clean up old cached versions
   cleanupOldCaches(cacheDir, commitHash);
