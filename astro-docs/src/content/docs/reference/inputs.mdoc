@@ -307,6 +307,9 @@ This default behavior can be overridden by adding any external dependency inputs
 A target that uses an `@nx/*` executor hashes that executor's package and the package's npm dependencies instead of every external dependency.
 Inferred tasks that run through `nx:run-commands` follow the default above unless they declare an `externalDependencies` input.
 
+Every task hash also includes the `nx` version from your lockfile, whatever external dependencies the task declares.
+A workspace using `.nx/installation` sets its Nx version in `nx.json`, which every task hash already includes.
+
 ### Outputs of dependent tasks
 
 When a task depends on another task, it is possible that the outputs of the dependent task will affect the behavior of the task. The Nx caching mechanism can consider the contents of files produced by dependent tasks that match a pattern. Use outputs of dependent tasks as inputs like this:

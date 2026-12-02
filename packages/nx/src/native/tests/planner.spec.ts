@@ -1218,6 +1218,70 @@ describe('task planner', () => {
     expect(plans['proj:build']).not.toContain('AllExternalDependencies');
   });
 
+  describe('nx version', () => {
+    function plan(
+      inputs: any[] | undefined,
+      { withNx = true }: { withNx?: boolean } = {}
+    ) {
+      const builder = new ProjectGraphBuilder(undefined, {
+        proj: [{ file: '/file.ts', hash: 'file.hash' }],
+      });
+      builder.addNode({
+        name: 'proj',
+        type: 'lib',
+        data: {
+          root: 'libs/proj',
+          targets: { lint: { executor: 'nx:run-commands', inputs } },
+        },
+      });
+      builder.addExternalNode({
+        name: 'npm:eslint',
+        type: 'npm',
+        data: { version: '9.0.0', packageName: 'eslint' },
+      });
+      if (withNx) {
+        builder.addExternalNode({
+          name: 'npm:nx',
+          type: 'npm',
+          data: { version: '23.0.0', packageName: 'nx' },
+        });
+      }
+      const projectGraph = builder.getUpdatedProjectGraph();
+      const taskGraph = createTaskGraph(
+        projectGraph,
+        {},
+        ['proj'],
+        ['lint'],
+        undefined,
+        {}
+      );
+      return new HashPlanner(
+        {} as any,
+        transferProjectGraph(toRustProjectGraph(projectGraph))
+      ).getPlans(['proj:lint'], taskGraph)['proj:lint'];
+    }
+
+    it('is hashed for a target that declares its external dependencies', () => {
+      expect(plan(['default', { externalDependencies: ['eslint'] }])).toEqual(
+        expect.arrayContaining(['npm:eslint', 'npm:nx'])
+      );
+    });
+
+    it('is not hashed twice when every external is hashed', () => {
+      const lint = plan(undefined);
+      expect(lint).toContain('AllExternalDependencies');
+      expect(lint).not.toContain('npm:nx');
+    });
+
+    it('is skipped when the graph has no nx package', () => {
+      const lint = plan(['default', { externalDependencies: ['eslint'] }], {
+        withNx: false,
+      });
+      expect(lint).toContain('npm:eslint');
+      expect(lint).not.toContain('npm:nx');
+    });
+  });
+
   it('should include npm projects', async () => {
     let projectFileMap = {
       app: [{ file: '/filea.ts', hash: 'a.hash' }],
