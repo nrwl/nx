@@ -1,0 +1,417 @@
+//! Port of `applyFromCacheOrRunBatch` and its waves. Running the batch's
+//! worker and rendering its output stay in JS, as the `runBatch` call.
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use futures::future::join_all;
+
+use crate::native::tasks::types::TaskGraphEdge;
+
+use super::super::graph::{IndexedTaskGraph, TaskIdx};
+use super::super::host::{BatchGraphPayload, TaskResult, TaskStatus};
+use super::super::schedule::ScheduledBatch;
+use super::Orchestrator;
+
+/// `Batch.taskGraph`: edges are aligned with `tasks`
+#[derive(Debug, Clone)]
+pub struct BatchGraph {
+    pub id: String,
+    pub executor_name: String,
+    pub tasks: Vec<TaskIdx>,
+    pub dependencies: Vec<Vec<TaskGraphEdge>>,
+    pub continuous_dependencies: Vec<Vec<TaskGraphEdge>>,
+    pub roots: Vec<TaskIdx>,
+}
+
+impl BatchGraph {
+    pub fn from_scheduled(batch: ScheduledBatch) -> Self {
+        Self {
+            id: batch.id,
+            executor_name: batch.executor_name,
+            tasks: batch.tasks,
+            dependencies: batch.dependencies,
+            continuous_dependencies: batch.continuous_dependencies,
+            roots: batch.roots,
+        }
+    }
+
+    fn position(&self, graph: &IndexedTaskGraph, id: &str) -> Option<usize> {
+        let idx = graph.idx(id)?;
+        self.tasks.iter().position(|&t| t == idx)
+    }
+
+    /// `removeTasksFromTaskGraph`: roots become every task left without edges
+    pub fn without(&self, graph: &IndexedTaskGraph, removed: &HashSet<TaskIdx>) -> Self {
+        let keeps = |e: &TaskGraphEdge| graph.idx(&e.id).is_none_or(|t| !removed.contains(&t));
+        let mut out = Self {
+            id: self.id.clone(),
+            executor_name: self.executor_name.clone(),
+            tasks: vec![],
+            dependencies: vec![],
+            continuous_dependencies: vec![],
+            roots: vec![],
+        };
+        for (i, &t) in self.tasks.iter().enumerate() {
+            if removed.contains(&t) {
+                continue;
+            }
+            let deps: Vec<TaskGraphEdge> = self.dependencies[i]
+                .iter()
+                .filter(|e| keeps(e))
+                .cloned()
+                .collect();
+            let cont: Vec<TaskGraphEdge> = self.continuous_dependencies[i]
+                .iter()
+                .filter(|e| keeps(e))
+                .cloned()
+                .collect();
+            if deps.is_empty() && cont.is_empty() {
+                out.roots.push(t);
+            }
+            out.tasks.push(t);
+            out.dependencies.push(deps);
+            out.continuous_dependencies.push(cont);
+        }
+        out
+    }
+
+    /// `walkTaskGraph`'s waves of roots. They depend only on the graph, so
+    /// they are worked out up front.
+    pub fn levels(&self, graph: &IndexedTaskGraph) -> Vec<Vec<TaskIdx>> {
+        let n = self.tasks.len();
+        let mut in_degree: Vec<usize> = (0..n)
+            .map(|i| self.dependencies[i].len() + self.continuous_dependencies[i].len())
+            .collect();
+        let mut reversed: Vec<Vec<usize>> = vec![vec![]; n];
+        for edges in [&self.dependencies, &self.continuous_dependencies] {
+            for (i, deps) in edges.iter().enumerate() {
+                for dep in deps {
+                    if let Some(d) = self.position(graph, &dep.id) {
+                        reversed[d].push(i);
+                    }
+                }
+            }
+        }
+        let mut levels = vec![];
+        let mut current: Vec<usize> = self
+            .roots
+            .iter()
+            .filter_map(|&t| self.tasks.iter().position(|&x| x == t))
+            .collect();
+        while !current.is_empty() {
+            let mut next = vec![];
+            for &i in &current {
+                for &d in &reversed[i] {
+                    in_degree[d] -= 1;
+                    if in_degree[d] == 0 {
+                        next.push(d);
+                    }
+                }
+            }
+            levels.push(current.iter().map(|&i| self.tasks[i]).collect());
+            current = next;
+        }
+        levels
+    }
+
+    fn deps_of(&self, graph: &IndexedTaskGraph, t: TaskIdx) -> Vec<TaskIdx> {
+        let i = self
+            .tasks
+            .iter()
+            .position(|&x| x == t)
+            .expect("a batch task");
+        self.dependencies[i]
+            .iter()
+            .filter_map(|e| graph.idx(&e.id))
+            .collect()
+    }
+
+    pub fn payload(&self, graph: &IndexedTaskGraph) -> BatchGraphPayload {
+        let id = |t: TaskIdx| graph.id(t).to_string();
+        let mut dependencies = HashMap::new();
+        let mut continuous_dependencies = HashMap::new();
+        for (i, &t) in self.tasks.iter().enumerate() {
+            dependencies.insert(id(t), self.dependencies[i].iter().map(Into::into).collect());
+            continuous_dependencies.insert(
+                id(t),
+                self.continuous_dependencies[i]
+                    .iter()
+                    .map(Into::into)
+                    .collect(),
+            );
+        }
+        BatchGraphPayload {
+            id: self.id.clone(),
+            executor_name: self.executor_name.clone(),
+            task_ids: self.tasks.iter().map(|&t| id(t)).collect(),
+            dependencies,
+            continuous_dependencies,
+            roots: self.roots.iter().map(|&t| id(t)).collect(),
+        }
+    }
+}
+
+/// What a wave restores from the cache and what it leaves to run
+struct CachedWave {
+    cached_results: Vec<TaskResult>,
+    tasks_to_run: Vec<TaskIdx>,
+    /// Run without a cache lookup; hashed again once their inputs exist
+    rehash_after_run: HashSet<TaskIdx>,
+}
+
+impl Orchestrator {
+    pub async fn apply_from_cache_or_run_batch(
+        self: &Rc<Self>,
+        do_not_skip_cache: bool,
+        batch: BatchGraph,
+        group_id: usize,
+    ) -> anyhow::Result<Vec<TaskResult>> {
+        if self.st.borrow().bailed || self.stop_requested() {
+            return Ok(vec![]);
+        }
+        let task_ids = self.ids(&batch.tasks);
+        self.calls()
+            .register_running_batch(&batch.id, &batch.executor_name, &task_ids)
+            .await?;
+
+        // Each wave restores or runs what it can; what is held back goes again
+        let mut results = vec![];
+        let mut wave = batch.clone();
+        while !wave.tasks.is_empty() && !self.st.borrow().bailed && !self.stop_requested() {
+            results.extend(
+                self.run_batch_wave(do_not_skip_cache, &wave, group_id)
+                    .await?,
+            );
+            let done: HashSet<TaskIdx> = wave
+                .tasks
+                .iter()
+                .copied()
+                .filter(|&t| self.is_completed(t))
+                .collect();
+            wave = wave.without(&self.graph, &done);
+        }
+
+        // Agents expect a result per task, including ones skipped outside a wave
+        let returned: HashSet<String> = results.iter().map(|r| r.task_id.clone()).collect();
+        for &t in &batch.tasks {
+            if !returned.contains(self.graph.id(t))
+                && self.st.borrow().completed.get(&t) == Some(&TaskStatus::Skipped)
+            {
+                results.push(TaskResult {
+                    task_id: self.id(t),
+                    status: TaskStatus::Skipped,
+                    code: 1,
+                    terminal_output: Some(String::new()),
+                });
+            }
+        }
+
+        // Once, after every wave: an earlier status would end the batch in the TUI
+        let has_failures = batch.tasks.iter().any(|t| {
+            matches!(
+                self.st.borrow().completed.get(t),
+                Some(TaskStatus::Failure | TaskStatus::Skipped)
+            )
+        });
+        self.calls()
+            .set_batch_status(&batch.id, !has_failures)
+            .await?;
+        Ok(results)
+    }
+
+    async fn run_batch_wave(
+        self: &Rc<Self>,
+        do_not_skip_cache: bool,
+        batch: &BatchGraph,
+        group_id: usize,
+    ) -> anyhow::Result<Vec<TaskResult>> {
+        let CachedWave {
+            cached_results,
+            tasks_to_run,
+            rehash_after_run,
+        } = self
+            .apply_batch_cached_results(batch, do_not_skip_cache, group_id)
+            .await?;
+
+        // A member skipped meanwhile (a dependency failed) must not run either
+        let tasks_to_run: Vec<TaskIdx> = tasks_to_run
+            .into_iter()
+            .filter(|&t| !self.is_completed(t))
+            .collect();
+        if !tasks_to_run.is_empty() {
+            for scheduled in join_all(tasks_to_run.iter().map(|&t| self.schedule_task(t))).await {
+                scheduled?;
+            }
+            self.pre_run_steps(&tasks_to_run, group_id).await?;
+        }
+
+        let mut batch_results = vec![];
+        // Read again: a member can be skipped while the hooks above ran
+        let run_ids: HashSet<TaskIdx> = tasks_to_run
+            .iter()
+            .copied()
+            .filter(|&t| !self.is_completed(t))
+            .collect();
+        if !run_ids.is_empty() {
+            let not_run: HashSet<TaskIdx> = batch
+                .tasks
+                .iter()
+                .copied()
+                .filter(|t| !run_ids.contains(t))
+                .collect();
+            let run_graph = batch.without(&self.graph, &not_run);
+            for &t in &run_graph.tasks {
+                self.check_task_invocation_loop(t).await?;
+            }
+            batch_results = self
+                .calls()
+                .run_batch(&run_graph.payload(&self.graph))
+                .await?;
+
+            // Re-hash tasks that read dep outputs: those outputs are now on disk
+            let to_rehash: Vec<TaskIdx> = batch_results
+                .iter()
+                .filter(|r| matches!(r.status, TaskStatus::Success | TaskStatus::Failure))
+                .filter_map(|r| self.graph.idx(&r.task_id))
+                .filter(|t| rehash_after_run.contains(t))
+                .collect();
+            if !to_rehash.is_empty() {
+                self.hash_tasks(&to_rehash, true).await?;
+            }
+        }
+
+        if !batch_results.is_empty() {
+            self.post_run_steps(&batch_results, do_not_skip_cache, group_id)
+                .await?;
+        }
+
+        let mut results = cached_results;
+        results.extend(batch_results);
+        Ok(results)
+    }
+
+    async fn apply_batch_cached_results(
+        self: &Rc<Self>,
+        batch: &BatchGraph,
+        do_not_skip_cache: bool,
+        group_id: usize,
+    ) -> anyhow::Result<CachedWave> {
+        let mut cached_results = vec![];
+        let mut rehash_after_run = HashSet::new();
+
+        if !do_not_skip_cache {
+            // Only hashed, so startTasks has hashes
+            self.hash_tasks(&batch.tasks, false).await?;
+            return Ok(CachedWave {
+                cached_results,
+                tasks_to_run: batch.tasks.clone(),
+                rehash_after_run,
+            });
+        }
+
+        // In insertion order, like the Map it ports
+        let mut to_run: Vec<TaskIdx> = vec![];
+        let mut to_run_set: HashSet<TaskIdx> = HashSet::new();
+        // Neither restored nor run in this wave; a later wave picks them up
+        let mut held_back: HashSet<TaskIdx> = HashSet::new();
+        // Behind a miss / a non-cacheable task that still runs in this wave
+        let mut behind_miss: HashSet<TaskIdx> = HashSet::new();
+        let mut behind_uncacheable: HashSet<TaskIdx> = HashSet::new();
+
+        for level in batch.levels(&self.graph) {
+            let mut run_now = vec![];
+            let mut look_up = vec![];
+            for t in level {
+                let deps = batch.deps_of(&self.graph, t);
+                if deps.iter().any(|d| held_back.contains(d)) {
+                    held_back.insert(t);
+                    continue;
+                }
+                let pending = |d: &TaskIdx, cacheable: bool| {
+                    to_run_set.contains(d) && self.graph.tasks[*d].cache == cacheable
+                };
+                let after_miss = deps
+                    .iter()
+                    .any(|d| behind_miss.contains(d) || pending(d, true));
+                let after_uncacheable = deps
+                    .iter()
+                    .any(|d| behind_uncacheable.contains(d) || pending(d, false));
+                if after_miss {
+                    behind_miss.insert(t);
+                }
+                if after_uncacheable {
+                    behind_uncacheable.insert(t);
+                }
+
+                let deferred = self
+                    .config
+                    .hashing_deferred_task_ids
+                    .contains(self.graph.id(t));
+                if deferred && after_miss {
+                    run_now.push(t);
+                    if to_run_set.insert(t) {
+                        to_run.push(t);
+                    }
+                    rehash_after_run.insert(t);
+                } else if deferred && after_uncacheable {
+                    held_back.insert(t);
+                } else {
+                    look_up.push(t);
+                }
+            }
+
+            let to_hash: Vec<TaskIdx> = run_now.iter().chain(&look_up).copied().collect();
+            if !to_hash.is_empty() {
+                self.hash_tasks(&to_hash, false).await?;
+            }
+
+            if look_up.is_empty() {
+                continue;
+            }
+            let hits = self.apply_cached_results(&look_up).await?;
+            let cached: HashSet<String> = hits.iter().map(|r| r.task_id.clone()).collect();
+            if !hits.is_empty() {
+                let cached_tasks: Vec<TaskIdx> = hits
+                    .iter()
+                    .filter_map(|r| self.graph.idx(&r.task_id))
+                    .collect();
+                for scheduled in join_all(cached_tasks.iter().map(|&t| self.schedule_task(t))).await
+                {
+                    scheduled?;
+                }
+                self.pre_run_steps(&cached_tasks, group_id).await?;
+                // Replayed from the cache, so not written back
+                self.post_run_steps(&hits, false, group_id).await?;
+            }
+            cached_results.extend(hits);
+            for t in look_up {
+                if !cached.contains(self.graph.id(t)) && to_run_set.insert(t) {
+                    to_run.push(t);
+                }
+            }
+        }
+
+        Ok(CachedWave {
+            cached_results,
+            tasks_to_run: to_run,
+            rehash_after_run,
+        })
+    }
+
+    async fn apply_cached_results(&self, tasks: &[TaskIdx]) -> anyhow::Result<Vec<TaskResult>> {
+        let cacheable: Vec<TaskIdx> = tasks
+            .iter()
+            .copied()
+            .filter(|&t| self.graph.tasks[t].cache)
+            .collect();
+        if cacheable.is_empty() {
+            return Ok(vec![]);
+        }
+        let hits = self.fetch_cache_hits(&cacheable).await?;
+        if hits.is_empty() {
+            return Ok(vec![]);
+        }
+        self.finalize_cache_hits(hits).await
+    }
+}

@@ -92,6 +92,39 @@ pub struct InitData {
 /// Typed calls over [`Host::call`]
 pub struct HostCalls<'a>(pub &'a dyn Host);
 
+/// An edge as JS writes it in a `TaskGraph`
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct EdgePayload {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_for: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<bool>,
+}
+
+impl From<&crate::native::tasks::types::TaskGraphEdge> for EdgePayload {
+    fn from(e: &crate::native::tasks::types::TaskGraphEdge) -> Self {
+        Self {
+            id: e.id.clone(),
+            wait_for: e.wait_for.clone(),
+            inputs: e.inputs,
+        }
+    }
+}
+
+/// A `Batch`, by task id; JS fills in the task objects
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchGraphPayload {
+    pub id: String,
+    pub executor_name: String,
+    pub task_ids: Vec<String>,
+    pub dependencies: HashMap<String, Vec<EdgePayload>>,
+    pub continuous_dependencies: HashMap<String, Vec<EdgePayload>>,
+    pub roots: Vec<String>,
+}
+
 impl HostCalls<'_> {
     async fn call<T: DeserializeOwned>(
         &self,
@@ -304,5 +337,37 @@ impl HostCalls<'_> {
     pub async fn forget_persisted_output(&self, task_id: &str) -> anyhow::Result<()> {
         self.call_unit("forgetPersistedOutput", json!({ "taskId": task_id }))
             .await
+    }
+
+    pub async fn register_running_batch(
+        &self,
+        batch_id: &str,
+        executor_name: &str,
+        task_ids: &[String],
+    ) -> anyhow::Result<()> {
+        self.call_unit(
+            "registerRunningBatch",
+            json!({ "batchId": batch_id, "executorName": executor_name, "taskIds": task_ids }),
+        )
+        .await
+    }
+
+    /// Forks the batch's worker, renders its output and resolves to its results
+    pub async fn run_batch(&self, batch: &BatchGraphPayload) -> anyhow::Result<Vec<TaskResult>> {
+        self.call("runBatch", json!({ "batch": batch })).await
+    }
+
+    pub async fn set_batch_status(&self, batch_id: &str, success: bool) -> anyhow::Result<()> {
+        self.call_unit(
+            "setBatchStatus",
+            json!({ "batchId": batch_id, "success": success }),
+        )
+        .await
+    }
+
+    /// Kills the processes JS tracks itself: forked workers, batch workers
+    /// and run-commands children
+    pub async fn cleanup_processes(&self) -> anyhow::Result<()> {
+        self.call_unit("cleanupProcesses", Value::Null).await
     }
 }

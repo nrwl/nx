@@ -21,6 +21,9 @@ use super::graph::{IndexedTaskGraph, OrchestratorTask, TaskIdx};
 use super::host::{CacheHit, DisplayStatus, Host, HostCalls, TaskResult, TaskStatus};
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
 
+mod batch;
+pub use batch::BatchGraph;
+
 /// What the host knows about a task up front, so the schedule never waits on JS
 #[derive(Debug, Clone)]
 pub struct TaskStatic {
@@ -365,11 +368,15 @@ impl Orchestrator {
             self.process_all_scheduled_tasks();
 
             // 4. Batches
-            let batch = self.schedule.borrow_mut().next_batch();
-            if batch.is_some() {
-                anyhow::bail!(
-                    "Batch executors are not supported by the native task orchestrator yet"
-                );
+            let batch = self.next_batch();
+            if let Some(batch) = batch {
+                let group_id = self.close_group();
+                let result = self
+                    .apply_from_cache_or_run_batch(do_not_skip_cache, batch, group_id)
+                    .await;
+                self.open_group(group_id);
+                result?;
+                continue;
             }
 
             if self.st.borrow().bailed {
@@ -400,6 +407,28 @@ impl Orchestrator {
             self.wait_for_tasks().await;
         }
         Ok(())
+    }
+
+    pub fn next_batch(&self) -> Option<BatchGraph> {
+        self.schedule
+            .borrow_mut()
+            .next_batch()
+            .map(BatchGraph::from_scheduled)
+    }
+
+    pub fn to_native_batch(
+        &self,
+        batch: &BatchGraph,
+    ) -> super::schedule_napi::NativeScheduledBatch {
+        let ids = |idxs: &[TaskIdx]| idxs.iter().map(|&i| self.id(i)).collect();
+        super::schedule_napi::NativeScheduledBatch {
+            id: batch.id.clone(),
+            executor_name: batch.executor_name.clone(),
+            task_ids: ids(&batch.tasks),
+            dependencies: batch.dependencies.clone(),
+            continuous_dependencies: batch.continuous_dependencies.clone(),
+            roots: ids(&batch.roots),
+        }
     }
 
     async fn wait_for_tasks(&self) {
@@ -1113,7 +1142,13 @@ impl Orchestrator {
             }
             st.running_discrete.keys().copied().collect()
         };
-        for killed in join_all(running.iter().map(|&t| self.kill(t))).await {
+        let calls = self.calls();
+        let (processes, killed) = futures::join!(
+            calls.cleanup_processes(),
+            join_all(running.iter().map(|&t| self.kill(t)))
+        );
+        processes?;
+        for killed in killed {
             killed?;
         }
         let exits: Vec<SharedUnit> = self
