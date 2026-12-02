@@ -17,7 +17,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 use tracing::trace;
 
-use super::plan::{Plan, PlanBuilder};
+use super::plan::{Plan, PlanBuilder, kind};
 use super::recorded_globs::RecordedGlobs;
 
 mod cycle_groups;
@@ -175,8 +175,7 @@ impl HashPlanner {
 
         let pool = &self.instruction_pool;
         // Every hash carries the installed nx version: hashing changes between
-        // releases. `AllExternalDependencies` already holds it, and
-        // `.nx/installation` pins it in nx.json, which every plan hashes.
+        // releases. `.nx/installation` pins it in nx.json, which every plan hashes.
         let nx_version_ids: Vec<u32> = find_external_dependency_node_names(
             "nx",
             &self.project_graph,
@@ -283,12 +282,13 @@ impl HashPlanner {
                     )?);
                 }
 
-                if !hashes_all {
-                    builder.ids(nx_version_ids.iter().copied());
-                }
+                builder.ids(nx_version_ids.iter().copied());
                 let mut plan = builder.finish(pool);
                 if context.is_some() {
                     plan = drop_ultracache_duplicates(pool, plan);
+                }
+                if hashes_all {
+                    plan = drop_single_externals(pool, plan);
                 }
                 Ok((id.to_string(), plan))
             })
@@ -414,6 +414,20 @@ fn hashes_all_externals(instructions: Option<&[HashInstruction]>) -> bool {
             .iter()
             .any(|i| matches!(i, HashInstruction::AllExternalDependencies))
     })
+}
+
+/// `AllExternalDependencies` already hashes every external node.
+fn drop_single_externals(pool: &InstructionPool, plan: Plan) -> Plan {
+    let mut result = PlanBuilder::default();
+    result.include(plan.only(!kind::OTHER));
+    result.ids(
+        plan.only(kind::OTHER)
+            .ids()
+            .iter()
+            .copied()
+            .filter(|&id| !matches!(pool.get(id).value(), HashInstruction::External(_))),
+    );
+    result.finish(pool)
 }
 
 #[cfg(test)]

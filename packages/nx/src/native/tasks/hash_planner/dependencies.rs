@@ -487,7 +487,6 @@ impl HashPlanner {
                     always,
                 )?);
             } else {
-                // todo(jcammisuli): add a check to skip this when the new task hasher is ready, and when `AllExternalDependencies` is used
                 if let Some(external_deps) = external_deps_mapped.get(dep) {
                     external_inputs.insert(dep);
                     external_inputs.extend(external_deps);
@@ -1129,7 +1128,13 @@ mod tests {
                 "app".to_string(),
                 Project {
                     root: "app".to_string(),
-                    targets: HashMap::from([("build".to_string(), Target::default())]),
+                    targets: HashMap::from([(
+                        "build".to_string(),
+                        Target {
+                            executor: Some("@nx/js:build".to_string()),
+                            ..Default::default()
+                        },
+                    )]),
                     ..Default::default()
                 },
             )]),
@@ -1137,6 +1142,7 @@ mod tests {
             external_nodes: direct
                 .into_iter()
                 .chain(shared)
+                .chain(["npm:@nx/js".to_string()])
                 .map(|name| {
                     (
                         name,
@@ -1169,7 +1175,7 @@ mod tests {
             plan.iter()
                 .filter(|id| matches!(plans.pool.get(**id).value(), HashInstruction::External(_)))
                 .count(),
-            direct_count + shared_count
+            direct_count + shared_count + 1
         );
         assert_eq!(Plan::stored_ids([&plans.plans["app:build"]]), plan.len());
     }

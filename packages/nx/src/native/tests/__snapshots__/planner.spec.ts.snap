@@ -73,10 +73,6 @@ exports[`task planner > should deduplicate overlapping external closures for all
     "child:libs/child/prod.ts": "17460304510590350900",
     "child:libs/child/test.ts": "9715787436246475577",
     "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
-    "npm:@nx/left": "11507288172457604164",
-    "npm:leaf": "11507288172457604164",
-    "npm:right": "11507288172457604164",
-    "npm:shared": "11507288172457604164",
     "workspace:[{workspaceRoot}/nx.json,{workspaceRoot}/.gitignore,{workspaceRoot}/.nxignore]": "9198976360534335893",
   },
   "inputs": {
@@ -86,10 +82,6 @@ exports[`task planner > should deduplicate overlapping external closures for all
     ],
     "external": [
       "AllExternalDependencies",
-      "npm:@nx/left",
-      "npm:leaf",
-      "npm:right",
-      "npm:shared",
     ],
     "files": [
       "libs/child/prod.ts",
@@ -98,7 +90,7 @@ exports[`task planner > should deduplicate overlapping external closures for all
     ],
     "runtime": [],
   },
-  "value": "14700080009547495206",
+  "value": "11742450283954250262",
 }
 `;
 
@@ -203,7 +195,6 @@ exports[`task planner > should include npm projects 1`] = `
     "app:apps/app/**/*",
     "app:ProjectConfiguration",
     "app:TsConfig",
-    "npm:react",
     "AllExternalDependencies",
   ],
 }
