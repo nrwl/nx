@@ -530,21 +530,32 @@ async function installLinuxSystemPackages(
     );
     return true;
   }
-  // Before 1.60, the dry run prints the apt command and exits 0, so only the
-  // line from 1.60 confirms every package and skips apt and its root need.
+  // Before 1.60, and on platforms Playwright has no package list for, the dry
+  // run exits 0 without checking. Only the line from 1.60 confirms the packages.
   const dryRun = await runPlaywright(
     ['install-deps', '--dry-run', ...browsers],
     projectRoot,
     context,
     { streamOutput: false }
   );
-  if (
-    dryRun.success &&
-    dryRun.terminalOutput
-      .split(/\r?\n/)
-      .some((line) => line.trim() === 'All system dependencies are installed.')
-  ) {
-    return true;
+  if (dryRun.success) {
+    if (
+      dryRun.terminalOutput
+        .split(/\r?\n/)
+        .some(
+          (line) => line.trim() === 'All system dependencies are installed.'
+        )
+    ) {
+      return true;
+    }
+    // Unchecked, apt would run on every install, and it fails where a package
+    // name from Playwright's list doesn't exist.
+    if (!withDepsSet) {
+      logger.info(
+        'Skipping the Playwright system packages: Playwright did not check which ones are missing. To install them anyway, set "installBrowsers": { "withDeps": true } in the @nx/playwright/plugin options in nx.json.'
+      );
+      return true;
+    }
   }
   // Without root, Playwright asks for a password, which fails or blocks the task.
   // The dry run also reports packages headless tests don't need, such as xvfb.
