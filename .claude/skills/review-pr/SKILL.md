@@ -61,11 +61,11 @@ tools/review-sandbox/sandbox doctor
 # Observed: an image predating the pnpm-store warming went unnoticed for two weeks and cost
 # ~25 min of package downloads on every review.
 #
-# Just build. Docker's layer cache makes this the right default rather than an expensive one:
-#   - nothing changed        -> ~0.6 s, every layer cached (measured)
+# Just run it. The script builds from master, whichever worktree you are in, and decides:
+#   - nothing due            -> returns at once
 #   - Dockerfile/mise.toml   -> rebuilds from the changed instruction
-#   - pnpm-lock.yaml moved   -> re-runs `pnpm fetch`, which is the point: it keeps the warm
-#                               store matching the lockfile reviews actually install from
+#   - pnpm-lock.yaml moved   -> re-runs `pnpm fetch` once master is a week past the image,
+#                               keeping the warm store close to what reviews install from
 # Concurrent runs are safe with no lock of our own — review-prs drives up to five parallel
 # `/review-pr` panes, and BuildKit deduplicates identical concurrent builds (measured: a 20 s
 # step ran ONCE across 5 simultaneous builds, all finishing in ~21 s rather than 100 s).
@@ -1672,7 +1672,7 @@ Always stop the PR's sandbox, even on failure. It persists across the review by 
 tools/review-sandbox/sandbox stop "$SANDBOX"
 ```
 
-The sandbox is ephemeral: stopping it destroys the only copy of the PR checkout. What it does **not** destroy is the shared host container — other reviews are running in it, and its warm store is what makes the next review cheap. If a batch run leaked sandboxes from a crash, sweep them with `tools/review-sandbox/sandbox prune`, which reclaims review subtrees whose row is gone. `prune --store` and `prune --host` give the rest of the disk back, and both refuse while any sandbox row is live; neither belongs in a review.
+The sandbox is ephemeral: stopping it destroys the only copy of the PR checkout. What it does **not** destroy is the shared host container — other reviews are running in it, and its warm store is what makes the next review cheap. The exception is a host a newer image has replaced: `stop` removes it once no sandbox uses it. If a batch run leaked sandboxes from a crash, sweep them with `tools/review-sandbox/sandbox prune`, which reclaims review subtrees whose row is gone. `prune --store` and `prune --host` give the rest of the disk back, and both refuse while any sandbox row is live; neither belongs in a review.
 
 ## Step 10: Commit the draft (only for durable triage dirs)
 
