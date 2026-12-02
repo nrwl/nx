@@ -118,7 +118,6 @@ export async function shouldRunPostTasksExecution(): Promise<boolean> {
   return (await postTasksExecutionPlugins()).length > 0;
 }
 
-/** Shared by the daemon's answer and its post-task handler, so both pick the same plugins. */
 async function postTasksExecutionPlugins() {
   if (knownThatNoPluginRegisters('hasPostTasksExecution')) {
     return [];
