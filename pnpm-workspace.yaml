@@ -106,6 +106,7 @@ catalog:
   webpack: '5.112.2'
   webpack-dev-server: '5.2.4'
   which: '^3.0.1'
+  yaml: '^2.8.3'
   yargs: '^17.6.2'
   yargs-parser: '21.1.1'
 catalogs:

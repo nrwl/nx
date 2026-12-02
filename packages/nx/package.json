@@ -80,7 +80,7 @@
     "undici": "^7.30.1",
     "tslib": "catalog:typescript",
     "which": "catalog:",
-    "yaml": "^2.8.3",
+    "yaml": "catalog:",
     "yargs": "catalog:",
     "yargs-parser": "catalog:"
   },

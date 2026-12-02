@@ -78,7 +78,8 @@
     "picocolors": "catalog:",
     "picomatch": "catalog:",
     "semver": "catalog:",
-    "tslib": "catalog:typescript"
+    "tslib": "catalog:typescript",
+    "yaml": "catalog:"
   },
   "devDependencies": {
     "@nx/storybook": "workspace:*",

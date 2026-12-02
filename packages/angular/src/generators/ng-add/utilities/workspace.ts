@@ -21,6 +21,7 @@ import type { ProjectMigrator } from '../migrators';
 import type { GeneratorOptions } from '../schema';
 import type { WorkspaceRootFileTypesInfo } from './types';
 import { join } from 'path';
+import { isAlias, isScalar, isSeq, parseDocument, visit } from 'yaml';
 import { deduceDefaultBase, toNewFormat } from '@nx/devkit/internal';
 
 export function validateWorkspace(tree: Tree): void {
@@ -39,6 +40,52 @@ export function validateWorkspace(tree: Tree): void {
   throw new Error(`The workspace cannot be migrated because of the following issues:
 
   - ${errors.join('\n  ')}`);
+}
+
+/**
+ * The Angular CLI lists the workspace root in pnpm-workspace.yaml, which makes
+ * Nx infer the root package.json as a project.
+ */
+export function removeRootFromPnpmWorkspace(tree: Tree): void {
+  if (!tree.exists('pnpm-workspace.yaml')) {
+    return;
+  }
+
+  const workspaceFile = parseDocument(
+    tree.read('pnpm-workspace.yaml', 'utf-8')
+  );
+  const packages = workspaceFile.get('packages');
+  if (workspaceFile.errors.length > 0 || !isSeq(packages)) {
+    return;
+  }
+
+  const isRoot = (item: unknown) => {
+    const node = isAlias(item) ? item.resolve(workspaceFile) : item;
+    return isScalar(node) && (node.value === '.' || node.value === './');
+  };
+  const removed = packages.items.filter(isRoot);
+  if (removed.length === 0) {
+    return;
+  }
+  const kept = packages.items.filter((item) => !removed.includes(item));
+
+  // removing an entry also removes its anchor, so inline the aliases to it
+  visit(workspaceFile, {
+    Alias: (_, alias) => {
+      const target = alias.resolve(workspaceFile);
+      if (!isScalar(target) || !removed.includes(target)) {
+        return undefined;
+      }
+      const value = workspaceFile.createNode(target.value);
+      value.comment = alias.comment;
+      value.commentBefore = alias.commentBefore;
+      return value;
+    },
+  });
+
+  // keep the list even when it's empty, pnpm <10.5 requires the field
+  packages.items = kept;
+  tree.write('pnpm-workspace.yaml', workspaceFile.toString());
 }
 
 export function createNxJson(

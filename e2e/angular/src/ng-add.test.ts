@@ -13,11 +13,9 @@ import {
   uniq,
   updateFile,
 } from '@nx/e2e-utils';
-import { PackageManager } from 'nx/src/utils/package-manager';
 
 describe('convert Angular CLI workspace to an Nx workspace', () => {
   let project: string;
-  let packageManager: PackageManager;
 
   // utility to manually add protractor since it's not generated
   // in the latest Angular CLI versions, but older projects updated
@@ -63,10 +61,7 @@ describe('convert Angular CLI workspace to an Nx workspace', () => {
   }
 
   beforeEach(() => {
-    packageManager = getSelectedPackageManager();
-    // TODO: solve issues with pnpm and remove this fallback
-    packageManager = packageManager === 'pnpm' ? 'yarn' : packageManager;
-    project = runNgNew(packageManager, undefined, {
+    project = runNgNew(getSelectedPackageManager(), undefined, {
       nx: getPublishedVersion(),
       '@nx/angular': getPublishedVersion(),
     });

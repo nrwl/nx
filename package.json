@@ -244,7 +244,7 @@
     "webpack": "catalog:",
     "webpack-dev-server": "catalog:",
     "xstate": "4.34.0",
-    "yaml": "^2.6.0",
+    "yaml": "catalog:",
     "yargs": "catalog:",
     "yargs-parser": "catalog:",
     "zone.js": "catalog:angular"
