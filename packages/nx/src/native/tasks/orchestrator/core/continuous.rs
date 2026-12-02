@@ -87,6 +87,8 @@ pub(super) enum StopReason {
 
 #[derive(Debug, Clone)]
 pub(super) struct ContinuousEntry {
+    /// Start order: JS walks these in insertion order
+    pub seq: usize,
     pub group_id: usize,
     pub owns_running_tasks_service: bool,
     pub stopping_reason: Option<StopReason>,
@@ -256,6 +258,12 @@ impl Orchestrator {
             self.check_task_invocation_loop(task).await?;
             let is_last_task = !self.schedule.borrow().has_tasks()
                 && self.st.borrow().running_continuous.is_empty();
+            // Armed first: the host starts the probe with the process, so
+            // output printed right away is not missed, and a verdict can come
+            // back before the call returns
+            if check.probe {
+                self.arm_readiness(task);
+            }
             self.calls().start_continuous(&id, is_last_task).await?;
             self.schedule
                 .borrow_mut()
@@ -266,10 +274,6 @@ impl Orchestrator {
                 self.calls()
                     .service_publish_readiness(&id, TaskReadiness::Failed, None)
                     .await?;
-            }
-            if check.probe {
-                self.arm_readiness(task);
-                self.calls().start_readiness_probe(&id).await?;
             }
             if check.ready_on_start {
                 self.record_readiness(task, TaskReadiness::Ready, None)
@@ -390,9 +394,12 @@ impl Orchestrator {
     fn insert_running_continuous(&self, task: TaskIdx, group_id: usize, owns: bool) {
         let (exit_tx, exit) = gate();
         let mut st = self.st();
+        let seq = st.continuous_seq;
+        st.continuous_seq += 1;
         st.running_continuous.insert(
             task,
             ContinuousEntry {
+                seq,
                 group_id,
                 owns_running_tasks_service: owns,
                 stopping_reason: None,
@@ -548,15 +555,18 @@ impl Orchestrator {
         }
         let unneeded: Vec<TaskIdx> = {
             let mut st = self.st();
-            st.running_continuous
+            let mut unneeded: Vec<(usize, TaskIdx)> = st
+                .running_continuous
                 .iter_mut()
                 .filter(|(t, _)| !needed.contains(t))
                 .map(|(t, entry)| {
                     // Its exit reads this and completes it as stopped, not failed
                     entry.stopping_reason = Some(StopReason::Fulfilled);
-                    *t
+                    (entry.seq, *t)
                 })
-                .collect()
+                .collect();
+            unneeded.sort_unstable();
+            unneeded.into_iter().map(|(_, t)| t).collect()
         };
         for t in unneeded {
             let this = Rc::clone(self);

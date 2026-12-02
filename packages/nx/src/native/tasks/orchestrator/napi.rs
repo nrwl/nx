@@ -174,10 +174,13 @@ pub struct NativeTaskOrchestrator {
 }
 
 impl NativeTaskOrchestrator {
-    async fn run_job<T: Send + 'static>(
+    /// Queues the job now, on the JS thread, so jobs run in the order JS
+    /// calls them; the promise resolves with its result
+    fn run_job<'env, T: ToNapiValue + Send + 'static>(
         &self,
+        env: &'env Env,
         f: impl FnOnce(Rc<Orchestrator>) -> LocalBoxFuture<'static, anyhow::Result<T>> + Send + 'static,
-    ) -> Result<T> {
+    ) -> Result<PromiseRaw<'env, T>> {
         let (tx, rx) = oneshot::channel();
         let job: Job = Box::new(move |o| {
             async move {
@@ -190,9 +193,11 @@ impl NativeTaskOrchestrator {
             .ok_or_else(|| Error::from_reason("The task orchestrator was disposed"))?
             .send(job)
             .map_err(|_| Error::from_reason("The task orchestrator has stopped"))?;
-        rx.await
-            .map_err(|_| Error::from_reason("The task orchestrator has stopped"))?
-            .map_err(|e| Error::from_reason(format!("{:#}", e)))
+        env.spawn_future(async move {
+            rx.await
+                .map_err(|_| Error::from_reason("The task orchestrator has stopped"))?
+                .map_err(|e| Error::from_reason(format!("{:#}", e)))
+        })
     }
 }
 
@@ -344,15 +349,19 @@ impl NativeTaskOrchestrator {
     }
 
     #[napi]
-    pub async fn init(&self) -> Result<()> {
-        self.run_job(|o| async move { o.init().await }.boxed_local())
-            .await
+    pub fn init<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+        self.run_job(env, |o| async move { o.init().await }.boxed_local())
     }
 
     /// `run()`: init, the loops until done or stopped, then cleanup
     #[napi]
-    pub async fn run(&self, discrete: u32, continuous: u32) -> Result<Vec<NativeTaskStatusEntry>> {
-        self.run_job(move |o| {
+    pub fn run<'env>(
+        &self,
+        env: &'env Env,
+        discrete: u32,
+        continuous: u32,
+    ) -> Result<PromiseRaw<'env, Vec<NativeTaskStatusEntry>>> {
+        self.run_job(env, move |o| {
             async move {
                 o.init().await?;
                 let loops = o.run_loops(discrete as usize, continuous as usize);
@@ -372,13 +381,12 @@ impl NativeTaskOrchestrator {
             }
             .boxed_local()
         })
-        .await
     }
 
     /// Stops the run; resolves once cleanup has run
     #[napi]
-    pub async fn stop(&self) -> Result<()> {
-        self.run_job(|o| {
+    pub fn stop<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+        self.run_job(env, |o| {
             async move {
                 if o.request_stop() {
                     o.cleanup().await?;
@@ -387,12 +395,15 @@ impl NativeTaskOrchestrator {
             }
             .boxed_local()
         })
-        .await
     }
 
     #[napi]
-    pub async fn process_tasks(&self, task_ids: Vec<String>) -> Result<()> {
-        self.run_job(move |o| {
+    pub fn process_tasks<'env>(
+        &self,
+        env: &'env Env,
+        task_ids: Vec<String>,
+    ) -> Result<PromiseRaw<'env, ()>> {
+        self.run_job(env, move |o| {
             async move {
                 let idxs = task_ids
                     .iter()
@@ -403,17 +414,17 @@ impl NativeTaskOrchestrator {
             }
             .boxed_local()
         })
-        .await
     }
 
     #[napi]
-    pub async fn resolve_cached_tasks(
+    pub fn resolve_cached_tasks<'env>(
         &self,
+        env: &'env Env,
         do_not_skip_cache: bool,
         task_ids: Vec<String>,
         group_id: u32,
-    ) -> Result<Vec<NativeTaskResult>> {
-        self.run_job(move |o| {
+    ) -> Result<PromiseRaw<'env, Vec<NativeTaskResult>>> {
+        self.run_job(env, move |o| {
             async move {
                 let idxs = task_ids
                     .iter()
@@ -426,17 +437,17 @@ impl NativeTaskOrchestrator {
             }
             .boxed_local()
         })
-        .await
     }
 
     #[napi]
-    pub async fn run_task_directly(
+    pub fn run_task_directly<'env>(
         &self,
+        env: &'env Env,
         do_not_skip_cache: bool,
         task_id: String,
         group_id: u32,
-    ) -> Result<NativeTaskResult> {
-        self.run_job(move |o| {
+    ) -> Result<PromiseRaw<'env, NativeTaskResult>> {
+        self.run_job(env, move |o| {
             async move {
                 let idx = o.task_idx(&task_id)?;
                 let result = o
@@ -446,7 +457,6 @@ impl NativeTaskOrchestrator {
             }
             .boxed_local()
         })
-        .await
     }
 
     /// The next batch the schedule holds, if any
@@ -456,13 +466,14 @@ impl NativeTaskOrchestrator {
     }
 
     #[napi]
-    pub async fn apply_from_cache_or_run_batch(
+    pub fn apply_from_cache_or_run_batch<'env>(
         &self,
+        env: &'env Env,
         do_not_skip_cache: bool,
         batch: NativeScheduledBatch,
         group_id: u32,
-    ) -> Result<Vec<NativeTaskResult>> {
-        self.run_job(move |o| {
+    ) -> Result<PromiseRaw<'env, Vec<NativeTaskResult>>> {
+        self.run_job(env, move |o| {
             async move {
                 let batch = to_batch_graph(&o, batch)?;
                 let results = o
@@ -472,17 +483,17 @@ impl NativeTaskOrchestrator {
             }
             .boxed_local()
         })
-        .await
     }
 
     /// Resolves once the task started, or with why it did not
     #[napi]
-    pub async fn start_continuous_task(
+    pub fn start_continuous_task<'env>(
         &self,
+        env: &'env Env,
         task_id: String,
         group_id: u32,
-    ) -> Result<NativeStartOutcome> {
-        self.run_job(move |o| {
+    ) -> Result<PromiseRaw<'env, NativeStartOutcome>> {
+        self.run_job(env, move |o| {
             async move {
                 let idx = o.task_idx(&task_id)?;
                 Ok(
@@ -500,29 +511,33 @@ impl NativeTaskOrchestrator {
             }
             .boxed_local()
         })
-        .await
     }
 
     /// A continuous task's process exited; resolves once that is handled
     #[napi]
-    pub async fn continuous_task_exited(&self, task_id: String, code: i32) -> Result<()> {
-        self.run_job(move |o| {
+    pub fn continuous_task_exited<'env>(
+        &self,
+        env: &'env Env,
+        task_id: String,
+        code: i32,
+    ) -> Result<PromiseRaw<'env, ()>> {
+        self.run_job(env, move |o| {
             async move {
                 let idx = o.task_idx(&task_id)?;
                 o.handle_continuous_task_exit(idx, code).await
             }
             .boxed_local()
         })
-        .await
     }
 
     #[napi]
-    pub async fn readiness_verdict(
+    pub fn readiness_verdict<'env>(
         &self,
+        env: &'env Env,
         task_id: String,
         verdict: NativeProbeVerdict,
-    ) -> Result<()> {
-        self.run_job(move |o| {
+    ) -> Result<PromiseRaw<'env, ()>> {
+        self.run_job(env, move |o| {
             async move {
                 let idx = o.task_idx(&task_id)?;
                 let verdict = if verdict.ready {
@@ -537,7 +552,6 @@ impl NativeTaskOrchestrator {
             }
             .boxed_local()
         })
-        .await
     }
 
     /// Ends the orchestrator thread once queued calls finish
