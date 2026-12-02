@@ -31,12 +31,8 @@ import {
   type ApiTypes,
   type ApiTypescriptBackend,
   type ClassicTypescript,
-  type CompilerOptions,
-  type Diagnostic,
   type IfClassicTypescript,
-  type Node,
-  type Program,
-  type SourceFile,
+  type tsTypes,
 } from '@nx/devkit/internal';
 
 export interface TypeCheckResult {
@@ -71,7 +67,7 @@ interface EmitDeclarationOnlyMode {
 }
 
 type TypeCheckWatchCallback = (
-  diagnostic: Diagnostic,
+  diagnostic: tsTypes.Diagnostic,
   formattedDiagnostic: string,
   errorCount?: number
 ) => void | Promise<void>;
@@ -197,7 +193,7 @@ function runApiTypeCheckWatch(
       messageText: text,
     };
     callback(
-      status as Diagnostic,
+      status as tsTypes.Diagnostic,
       getFormattedApiDiagnostic(backend, workspaceRoot, diagnostic),
       errorCount
     );
@@ -380,7 +376,9 @@ function getUnresolvedImportDirectories(
     let literalsByEnd = stringLiterals.get(fileName);
     if (!literalsByEnd) {
       literalsByEnd = getStringLiteralsByEnd(
-        program.getSourceFile(fileName) as unknown as SourceFile | undefined
+        program.getSourceFile(fileName) as unknown as
+          | tsTypes.SourceFile
+          | undefined
       );
       stringLiterals.set(fileName, literalsByEnd);
     }
@@ -408,11 +406,11 @@ function getUnresolvedImportDirectories(
 // visited. An explicit stack keeps deeply nested expressions from overflowing
 // the call stack.
 function getStringLiteralsByEnd(
-  sourceFile: SourceFile | undefined
+  sourceFile: tsTypes.SourceFile | undefined
 ): Map<number, string> {
   const ast = getTypescriptAst();
   const literals = new Map<number, string>();
-  const stack: Node[] = sourceFile ? [sourceFile] : [];
+  const stack: tsTypes.Node[] = sourceFile ? [sourceFile] : [];
   for (let node = stack.pop(); node; node = stack.pop()) {
     if (ast.isStringLiteralLike(node)) {
       literals.set(node.end, node.text);
@@ -457,7 +455,7 @@ function getRealPath(fileName: string): string {
 function writeWatchStatus(
   code: number,
   text: string,
-  compilerOptions: CompilerOptions
+  compilerOptions: tsTypes.CompilerOptions
 ) {
   const newLine = compilerOptions.newLine === 0 ? '\r\n' : '\n';
   const startsScreen =
@@ -484,7 +482,7 @@ function writeWatchStatus(
 function emitAndGetWatchDiagnostics(
   sync: ApiTypescriptBackend['sync'],
   program: ApiProgram,
-  compilerOptions: CompilerOptions
+  compilerOptions: tsTypes.CompilerOptions
 ): { diagnostics: ApiDiagnostic[]; emittedFiles: readonly string[] } {
   const diagnostics = [...program.getConfigFileParsingDiagnostics()];
   const configDiagnosticsCount = diagnostics.length;
@@ -534,7 +532,7 @@ function runClassicTypeCheck(
   const { workspaceRoot, cacheDir } = options;
   const { config, compilerOptions } = readTypeCheckConfig(options);
 
-  let program: Program | BuilderProgram;
+  let program: tsTypes.Program | BuilderProgram;
   let incremental = false;
   if (compilerOptions.incremental && cacheDir) {
     incremental = true;
@@ -558,7 +556,9 @@ function runClassicTypeCheck(
 
   const allDiagnostics = options.ignoreDiagnostics
     ? []
-    : ts.getPreEmitDiagnostics(program as Program).concat(result.diagnostics);
+    : ts
+        .getPreEmitDiagnostics(program as tsTypes.Program)
+        .concat(result.diagnostics);
 
   return getTypeCheckResult(
     ts.DiagnosticCategory,
@@ -610,9 +610,9 @@ function runApiTypeCheck(
 }
 
 function getApiCompilerOptions(
-  compilerOptions: CompilerOptions
+  compilerOptions: tsTypes.CompilerOptions
 ): ApiCompilerOptions {
-  const apiCompilerOptions: CompilerOptions = {
+  const apiCompilerOptions: tsTypes.CompilerOptions = {
     ...compilerOptions,
     // TypeScript 7.1 resolves relative paths against the workspace root,
     // TypeScript 6 against the cwd.
@@ -635,7 +635,7 @@ function resolveIfDefined(filePath: string | undefined) {
 function getApiPreEmitDiagnostics(
   sync: ApiTypescriptBackend['sync'],
   program: ApiProgram,
-  compilerOptions: CompilerOptions
+  compilerOptions: tsTypes.CompilerOptions
 ): ApiDiagnostic[] {
   const diagnostics = [
     ...program.getConfigFileParsingDiagnostics(),
@@ -671,7 +671,7 @@ function readTypeCheckConfig(options: TypeCheckOptions) {
         }
       : { noEmit: true, composite: false };
 
-  const compilerOptions: CompilerOptions = {
+  const compilerOptions: tsTypes.CompilerOptions = {
     ...config.options,
     skipLibCheck: true,
     ...emitOptions,
@@ -720,7 +720,7 @@ export function getFormattedDiagnostic(
     ClassicTypescriptOnly<'getFormattedDiagnostic needs TypeScript 6 installed as typescript'>
   >,
   workspaceRoot: string,
-  diagnostic: Diagnostic
+  diagnostic: tsTypes.Diagnostic
 ): string {
   let location: DiagnosticLocation | undefined;
   if (diagnostic.file) {

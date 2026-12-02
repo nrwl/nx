@@ -5,7 +5,7 @@ import { join } from 'path';
 import {
   type PackageManagerCommands,
   type PackageJson,
-  type ParsedCommandLine,
+  type tsTypes,
 } from '@nx/devkit/internal';
 import picomatch = require('picomatch');
 
@@ -14,7 +14,7 @@ export type ExtendedConfigFile = {
   externalPackage?: string;
 };
 export type ParsedTsconfigData = Pick<
-  ParsedCommandLine,
+  tsTypes.ParsedCommandLine,
   'options' | 'projectReferences' | 'raw'
 > & {
   extendedConfigFiles: ExtendedConfigFile[];

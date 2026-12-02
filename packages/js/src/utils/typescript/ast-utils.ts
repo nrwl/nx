@@ -6,10 +6,7 @@ import {
   createTsModuleResolver,
   readTsConfigWithoutFiles,
   type TypescriptAst,
-  type ClassDeclaration,
-  type Node,
-  type SourceFile,
-  type SyntaxKind,
+  type tsTypes,
 } from '@nx/devkit/internal';
 import { getSourceNodes } from './get-source-nodes';
 
@@ -77,11 +74,11 @@ function updateTsSourceFile(
 
 export function insertChange(
   host: Tree,
-  sourceFile: SourceFile,
+  sourceFile: tsTypes.SourceFile,
   filePath: string,
   insertPosition: number,
   contentToInsert: string
-): SourceFile {
+): tsTypes.SourceFile {
   const content = readFile(host, filePath);
   const prefix = content.substring(0, insertPosition);
   const suffix = content.substring(insertPosition);
@@ -93,12 +90,12 @@ export function insertChange(
 
 export function replaceChange(
   host: Tree,
-  sourceFile: SourceFile,
+  sourceFile: tsTypes.SourceFile,
   filePath: string,
   insertPosition: number,
   contentToInsert: string,
   oldContent: string
-): SourceFile {
+): tsTypes.SourceFile {
   const content = readFile(host, filePath);
 
   const prefix = content.substring(0, insertPosition);
@@ -118,11 +115,11 @@ export function replaceChange(
 
 export function removeChange(
   host: Tree,
-  sourceFile: SourceFile,
+  sourceFile: tsTypes.SourceFile,
   filePath: string,
   removePosition: number,
   contentToRemove: string
-): SourceFile {
+): tsTypes.SourceFile {
   const content = readFile(host, filePath);
   const prefix = content.substring(0, removePosition);
   const suffix = content.substring(removePosition + contentToRemove.length);
@@ -133,12 +130,12 @@ export function removeChange(
 
 export function insertImport(
   host: Tree,
-  source: SourceFile,
+  source: tsTypes.SourceFile,
   fileToEdit: string,
   symbolName: string,
   fileName: string,
   isDefault = false
-): SourceFile {
+): tsTypes.SourceFile {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -262,10 +259,10 @@ function insertAfterLastOccurrence(
 
 export function addGlobal(
   host: Tree,
-  source: SourceFile,
+  source: tsTypes.SourceFile,
   modulePath: string,
   statement: string
-): SourceFile {
+): tsTypes.SourceFile {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -285,7 +282,7 @@ export function addGlobal(
 }
 
 export function getImport(
-  source: SourceFile,
+  source: tsTypes.SourceFile,
   predicate: (a: any) => boolean
 ): { moduleSpec: string; bindings: string[] }[] {
   if (!tsModule) {
@@ -321,11 +318,11 @@ export function getImport(
 
 export function replaceNodeValue(
   host: Tree,
-  sourceFile: SourceFile,
+  sourceFile: tsTypes.SourceFile,
   modulePath: string,
-  node: Node,
+  node: tsTypes.Node,
   content: string
-): SourceFile {
+): tsTypes.SourceFile {
   return replaceChange(
     host,
     sourceFile,
@@ -338,10 +335,10 @@ export function replaceNodeValue(
 
 export function addParameterToConstructor(
   tree: Tree,
-  source: SourceFile,
+  source: tsTypes.SourceFile,
   modulePath: string,
   opts: { className: string; param: string }
-): SourceFile {
+): tsTypes.SourceFile {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -362,10 +359,10 @@ export function addParameterToConstructor(
 
 export function addMethod(
   tree: Tree,
-  source: SourceFile,
+  source: tsTypes.SourceFile,
   modulePath: string,
   opts: { className: string; methodHeader: string; body?: string }
-): SourceFile {
+): tsTypes.SourceFile {
   const clazz = findClass(source, opts.className);
   const body = opts.body
     ? `
@@ -381,10 +378,10 @@ ${opts.methodHeader} {}
 }
 
 export function findClass(
-  source: SourceFile,
+  source: tsTypes.SourceFile,
   className: string,
   silent: boolean = false
-): ClassDeclaration {
+): tsTypes.ClassDeclaration {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -404,15 +401,15 @@ export function findClass(
 }
 
 export function findNodes(
-  node: Node,
-  kind: SyntaxKind | SyntaxKind[],
+  node: tsTypes.Node,
+  kind: tsTypes.SyntaxKind | tsTypes.SyntaxKind[],
   max = Infinity
-): Node[] {
+): tsTypes.Node[] {
   if (!node || max == 0) {
     return [];
   }
 
-  const arr: Node[] = [];
+  const arr: tsTypes.Node[] = [];
   const hasMatch = Array.isArray(kind)
     ? kind.includes(node.kind)
     : node.kind === kind;

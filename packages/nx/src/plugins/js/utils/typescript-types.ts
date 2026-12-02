@@ -2,25 +2,11 @@
 import type * as api from 'typescript/ast';
 import type * as classic from 'typescript';
 import type { ApiTypes } from './typescript-api-types';
+import type { IfClassicTypescript } from './classic-typescript';
 
 // Published signatures take these types: the installed TypeScript's own before
 // 7, and the shapes of the adapter's objects from 7.1 on. Each bare
 // `/** @ts-ignore */` hides a type 7.1 lacks; declaration emit drops `//` ones.
-
-type UsesClassicTypescript = typeof classic extends {
-  createSourceFile: unknown;
-}
-  ? true
-  : false;
-
-export type IfClassicTypescript<Classic, Api> =
-  UsesClassicTypescript extends true ? Classic : Api;
-
-/**
- * The TypeScript module before 7. It is `never` from 7.1 on, whose
- * `typescript` root has no compiler API.
- */
-export type ClassicTypescript = IfClassicTypescript<typeof classic, never>;
 
 interface ClassicTypes {
   /** @ts-ignore */

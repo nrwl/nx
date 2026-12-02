@@ -31,11 +31,14 @@ const typescript71Dir = dirname(
 const typesNodeDir = dirname(require.resolve('@types/node/package.json'));
 const ts = require('typescript');
 
-// The one module whose declarations may reference the `typescript` root: by
-// what that root resolves to, it picks its own types before 7 and 7.1's from
-// 7.1 on.
+// The modules whose declarations may reference the `typescript` root: by what
+// that root resolves to, they pick its own types before 7 and 7.1's from 7.1 on.
 const typescriptTypesModule =
   'nx/dist/src/plugins/js/utils/typescript-types.d.ts';
+const typescriptRootModules = new Set([
+  typescriptTypesModule,
+  'nx/dist/src/plugins/js/utils/classic-typescript.d.ts',
+]);
 // Packages built on TypeScript 6 by design, which install TypeScript 6 as
 // their own dependency.
 const classicTypescriptPackages = new Set(['@nx/angular-rspack-compiler']);
@@ -47,7 +50,7 @@ const callProbe = `import type { Tree } from '@nx/devkit';
 import {
   createTsModuleResolver,
   getTypescriptAst,
-  type Node,
+  type tsTypes,
 } from '@nx/devkit/internal';
 import { getNeededCompilerOptionOverrides } from '@nx/js/internal';
 
@@ -65,7 +68,7 @@ const {
 factory.createPropertyAccessExpression(factory.createToken(SyntaxKind.ThisKeyword), 'field');
 factory.createParameterDeclaration(undefined, undefined, 'value', undefined, factory.createToken(SyntaxKind.StringKeyword));
 createSourceFile('a.ts', '', { languageVersion: ScriptTarget.Latest });
-declare const node: Node;
+declare const node: tsTypes.Node;
 if (canHaveModifiers(node)) {
   getModifiers(node);
   if (node.kind === SyntaxKind.ClassDeclaration) node.name;
@@ -265,9 +268,6 @@ function writeAnyProbe(dir) {
   for (const [, name, parameters] of declarations.matchAll(
     /^export (?:type|interface) (\w+)(?:<([^>]*)>)?/gm
   )) {
-    if (name === 'ClassicTypescript' || name === 'IfClassicTypescript') {
-      continue;
-    }
     const typeArguments = parameters
       ? `<${parameters
           .split(',')
@@ -404,7 +404,7 @@ function findTypescriptRootReferences({ name, dir }) {
       ? path.split('/', 2).join('/')
       : path.split('/', 1)[0];
     if (
-      path === typescriptTypesModule ||
+      typescriptRootModules.has(path) ||
       packageName === '@types/node' ||
       classicTypescriptPackages.has(packageName)
     ) {

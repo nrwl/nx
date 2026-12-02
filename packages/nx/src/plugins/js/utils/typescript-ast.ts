@@ -16,6 +16,8 @@ import {
 import type {
   ClassicTypescript,
   IfClassicTypescript,
+} from './classic-typescript';
+import type {
   LanguageVariant,
   Node,
   NodeArray,

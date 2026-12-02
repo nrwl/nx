@@ -4,11 +4,7 @@ import { Config } from '@jest/types';
 import { createContext, runInContext } from 'vm';
 import { dirname, join } from 'path';
 import { ensureTypescript } from '@nx/js/internal';
-import type {
-  TypescriptAst,
-  ObjectLiteralExpression,
-  PropertyAssignment,
-} from '@nx/devkit/internal';
+import type { TypescriptAst, tsTypes } from '@nx/devkit/internal';
 
 let tsModule: TypescriptAst;
 
@@ -42,7 +38,7 @@ function findPropertyAssignment(
 
 export function addOrUpdateProperty(
   tree: Tree,
-  object: ObjectLiteralExpression,
+  object: tsTypes.ObjectLiteralExpression,
   properties: string[],
   value: unknown,
   path: string
@@ -158,9 +154,9 @@ export function addOrUpdateProperty(
 }
 
 export function removeProperty(
-  object: ObjectLiteralExpression,
+  object: tsTypes.ObjectLiteralExpression,
   properties: string[]
-): PropertyAssignment | null {
+): tsTypes.PropertyAssignment | null {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
@@ -217,7 +213,7 @@ function isDefaultExport(node: ts.Statement) {
  */
 export function jestConfigObjectAst(
   fileContent: string
-): ObjectLiteralExpression {
+): tsTypes.ObjectLiteralExpression {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }

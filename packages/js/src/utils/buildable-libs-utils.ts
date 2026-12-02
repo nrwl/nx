@@ -21,8 +21,7 @@ import {
   fileExists,
   isProjectGraphExternalNode,
   isProjectGraphProjectNode,
-  type MapLike,
-  type ParsedCommandLine,
+  type tsTypes,
 } from '@nx/devkit/internal';
 
 function isBuildable(target: string, node: ProjectGraphProjectNode): boolean {
@@ -439,9 +438,9 @@ function collectDependentTasks(
  * @param dependencies Dependencies calculated by Nx.
  */
 export function computeCompilerOptionsPaths(
-  tsConfig: string | ParsedCommandLine,
+  tsConfig: string | tsTypes.ParsedCommandLine,
   dependencies: DependentBuildableProjectNode[]
-): MapLike<string[]> {
+): tsTypes.MapLike<string[]> {
   const paths = readTsConfigPaths(tsConfig) || {};
   updatePaths(dependencies, paths);
   return paths;

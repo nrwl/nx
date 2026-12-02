@@ -7,11 +7,8 @@ import {
   unhandledTypescriptBackend,
   type ApiTypes,
   type ApiTypescriptBackend,
-  type CompilerOptions,
-  type CustomTransformers,
-  type Diagnostic,
   type IfClassicTypescript,
-  type Program,
+  type tsTypes,
 } from '@nx/devkit/internal';
 import { spawn, spawnSync } from 'child_process';
 import { rmSync } from 'fs';
@@ -34,7 +31,7 @@ export interface TypeScriptCompilationOptions {
   rootDir?: string;
   watch?: boolean;
   getCustomTransformers?: IfClassicTypescript<
-    (program: Program) => CustomTransformers,
+    (program: tsTypes.Program) => tsTypes.CustomTransformers,
     ClassicTypescriptOnly<'getCustomTransformers needs TypeScript 6 installed as typescript'>
   >;
 }
@@ -44,9 +41,9 @@ interface NormalizedTypeScriptCompilationOptions extends TypeScriptCompilationOp
 }
 
 export interface TypescriptWatchChangeEvent {
-  diagnostic: Diagnostic;
+  diagnostic: tsTypes.Diagnostic;
   newLine: string;
-  options: CompilerOptions;
+  options: tsTypes.CompilerOptions;
   errorCount: number;
 }
 
@@ -74,9 +71,9 @@ export function compileTypeScript(options: TypeScriptCompilationOptions): {
 export function compileTypeScriptWatcher(
   options: TypeScriptCompilationOptions,
   callback: (
-    diagnostic: Diagnostic,
+    diagnostic: tsTypes.Diagnostic,
     newLine: string,
-    options: CompilerOptions,
+    options: tsTypes.CompilerOptions,
     errorCount?: number
   ) => void | Promise<void>,
   onError: (error: Error) => void
@@ -158,12 +155,12 @@ function watchWithClassicProgram(
 }
 
 function mergeCustomTransformers(
-  originalCustomTransformers: CustomTransformers | undefined,
-  consumerCustomTransformers: CustomTransformers | undefined
-): CustomTransformers | undefined {
+  originalCustomTransformers: tsTypes.CustomTransformers | undefined,
+  consumerCustomTransformers: tsTypes.CustomTransformers | undefined
+): tsTypes.CustomTransformers | undefined {
   if (!consumerCustomTransformers) return originalCustomTransformers;
 
-  const mergedCustomTransformers: CustomTransformers = {};
+  const mergedCustomTransformers: tsTypes.CustomTransformers = {};
   if (consumerCustomTransformers.before) {
     mergedCustomTransformers.before = originalCustomTransformers?.before
       ? [
@@ -344,7 +341,7 @@ function watchWithTscCli(
           messageText: status.text,
         };
         void callback(
-          diagnostic as Diagnostic,
+          diagnostic as tsTypes.Diagnostic,
           EOL,
           tsConfig.options,
           status.errorCount

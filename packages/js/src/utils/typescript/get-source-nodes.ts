@@ -1,7 +1,7 @@
-import type { Node, SourceFile } from '@nx/devkit/internal';
+import type { tsTypes } from '@nx/devkit/internal';
 import type * as ts from 'typescript';
 
-export function getSourceNodes(sourceFile: SourceFile): Node[] {
+export function getSourceNodes(sourceFile: tsTypes.SourceFile): tsTypes.Node[] {
   const nodes: ts.Node[] = [sourceFile];
   const result = [];
 

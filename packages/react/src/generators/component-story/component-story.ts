@@ -15,7 +15,7 @@ import {
 import { getComponentPropDefaults } from '../../utils/component-props';
 import { getUiFramework } from '../../utils/framework';
 import { join } from 'path';
-import type { TypescriptAst, Node, SourceFile } from '@nx/devkit/internal';
+import type { TypescriptAst, tsTypes } from '@nx/devkit/internal';
 
 let tsModule: TypescriptAst;
 
@@ -113,8 +113,8 @@ export function createComponentStoriesFile(
 
 export function findPropsAndGenerateFile(
   host: Tree,
-  sourceFile: SourceFile,
-  cmpDeclaration: Node,
+  sourceFile: tsTypes.SourceFile,
+  cmpDeclaration: tsTypes.Node,
   componentDirectory: string,
   name: string,
   interactionTests: boolean | undefined,

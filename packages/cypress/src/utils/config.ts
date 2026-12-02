@@ -1,11 +1,4 @@
-import type {
-  Expression,
-  ExpressionStatement,
-  ObjectLiteralExpression,
-  PropertyAssignment,
-  PropertySignature,
-  SourceFile,
-} from '@nx/devkit/internal';
+import type { tsTypes } from '@nx/devkit/internal';
 import { glob, joinPathFragments, type Tree } from '@nx/devkit';
 import { ensureTypescript } from '@nx/js/internal';
 import type {
@@ -96,7 +89,7 @@ export function renderE2EPresetOptions(
 }
 
 function addConfigProperty(
-  config: ObjectLiteralExpression,
+  config: tsTypes.ObjectLiteralExpression,
   name: string,
   value: string
 ): string {
@@ -139,7 +132,7 @@ export async function addDefaultE2EConfig(
   const isCommonJS =
     tsquery.query(cyConfigContents, TS_QUERY_COMMON_JS_EXPORT_SELECTOR).length >
     0;
-  const testingTypeConfig = tsquery.query<PropertyAssignment>(
+  const testingTypeConfig = tsquery.query<tsTypes.PropertyAssignment>(
     cyConfigContents,
     `${TS_QUERY_EXPORT_CONFIG_PREFIX} PropertyAssignment:has(Identifier[name="e2e"])`
   );
@@ -224,7 +217,7 @@ export async function addDefaultCTConfig(
   const isCommonJS =
     tsquery.query(cyConfigContents, TS_QUERY_COMMON_JS_EXPORT_SELECTOR).length >
     0;
-  const testingTypeConfig = tsquery.query<PropertyAssignment>(
+  const testingTypeConfig = tsquery.query<tsTypes.PropertyAssignment>(
     cyConfigContents,
     `${TS_QUERY_EXPORT_CONFIG_PREFIX} PropertyAssignment:has(Identifier[name="component"])`
   );
@@ -316,7 +309,7 @@ export async function addMountDefinition(cmpCommandFileContents: string) {
   const { tsquery } = await import('@nx/devkit/internal');
   const ts = ensureTypescript();
   const hasMountCommand =
-    tsquery.query<MethodSignature | PropertySignature>(
+    tsquery.query<MethodSignature | tsTypes.PropertySignature>(
       cmpCommandFileContents,
       'CallExpression StringLiteral[value="mount"]'
     )?.length > 0;
@@ -366,7 +359,7 @@ export function getProjectCypressConfigPath(
 
 export function resolveCypressConfigObject(
   cypressConfigContents: string
-): ObjectLiteralExpression | null {
+): tsTypes.ObjectLiteralExpression | null {
   const ts = ensureTypescript();
 
   const { tsquery } = <typeof import('@nx/devkit/internal')>(
@@ -386,7 +379,9 @@ export function resolveCypressConfigObject(
   const moduleExportsStatement = sourceFile.statements.find(
     (
       statement
-    ): statement is ExpressionStatement & { expression: BinaryExpression } =>
+    ): statement is tsTypes.ExpressionStatement & {
+      expression: BinaryExpression;
+    } =>
       ts.isExpressionStatement(statement) &&
       ts.isBinaryExpression(statement.expression) &&
       statement.expression.left.getText() === 'module.exports'
@@ -409,10 +404,10 @@ export function resolveCypressConfigObject(
  * else (a spread, a function call, an import) resolves to `null`.
  */
 export function resolveObjectLiteral(
-  expression: Expression,
-  sourceFile: SourceFile,
+  expression: tsTypes.Expression,
+  sourceFile: tsTypes.SourceFile,
   visitedIdentifiers = new Set<string>()
-): ObjectLiteralExpression | null {
+): tsTypes.ObjectLiteralExpression | null {
   const ts = ensureTypescript();
 
   if (ts.isObjectLiteralExpression(expression)) {

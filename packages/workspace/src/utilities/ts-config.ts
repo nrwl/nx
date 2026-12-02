@@ -1,15 +1,13 @@
 import { offsetFromRoot, Tree, workspaceRoot } from '@nx/devkit';
 import {
   readTsConfig as readTsConfigWithBackend,
-  type Node,
-  type ParsedCommandLine,
-  type SyntaxKind,
+  type tsTypes,
 } from '@nx/devkit/internal';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { ensureTypescript } from './typescript';
 
-export function readTsConfig(tsConfigPath: string): ParsedCommandLine {
+export function readTsConfig(tsConfigPath: string): tsTypes.ParsedCommandLine {
   // Installs a temporary TypeScript when the workspace has none.
   ensureTypescript();
   return readTsConfigWithBackend(tsConfigPath);
@@ -44,15 +42,15 @@ export function getRootTsConfigFileName(): string | null {
 }
 
 export function findNodes(
-  node: Node,
-  kind: SyntaxKind | SyntaxKind[],
+  node: tsTypes.Node,
+  kind: tsTypes.SyntaxKind | tsTypes.SyntaxKind[],
   max = Infinity
-): Node[] {
+): tsTypes.Node[] {
   if (!node || max == 0) {
     return [];
   }
 
-  const arr: Node[] = [];
+  const arr: tsTypes.Node[] = [];
   const hasMatch = Array.isArray(kind)
     ? kind.includes(node.kind)
     : node.kind === kind;

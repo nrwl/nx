@@ -5,7 +5,7 @@ import {
   resolveInstalledPackage,
 } from '../../../utils/installation-directory';
 import { workspaceRoot } from '../../../utils/workspace-root';
-import type { ClassicTypescript } from './typescript-types';
+import type { ClassicTypescript } from './classic-typescript';
 
 /** @ts-ignore resolves only when `typescript` is >= 7.1 */
 type TypescriptApiModule = typeof import('typescript/sync');
