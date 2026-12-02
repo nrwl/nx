@@ -10,7 +10,7 @@ members = ['packages/nx']
 debug-assertions = false
 
 [profile.release]
-lto = true
+# No LTO here: fat LTO turns a ~5s rebuild into ~1.5min.
 # Rebuilding after a one-line Rust change drops from ~21s to ~4.5s. CI opts out
 # via CARGO_INCREMENTAL=0 (.nx/workflows/agents.yaml and the GitHub workflows) so
 # published binaries are never built incrementally.
