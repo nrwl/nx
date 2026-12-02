@@ -419,9 +419,7 @@ async function buildPlaywrightTargets(
       ambientEnv,
       target,
       nonAtomizedTarget,
-      // Even with a configured browser list, the config run under the chain's
-      // env decides whether the chain connects to a remote browser.
-      ambientWebServers.length > 0 || options.installBrowsers !== false
+      ambientWebServers.length > 0 || needsConfigBrowsers
     );
   const resolveChain = (
     chainConfig: ChainConfig,
@@ -487,14 +485,10 @@ async function buildPlaywrightTargets(
       targets[installTargetName] = installTarget;
     }
   }
-  // A chain waits for the install unless it connects to a remote browser or,
-  // without a configured browser list, needs no downloaded browser.
-  const chainInstallTargetName = (
-    chainConfig: ChainConfig,
-    chainBrowsers: string[]
-  ) =>
-    chainBrowsers.length > 0 ||
-    (!needsConfigBrowsers && !connectsToRemoteBrowser(chainConfig))
+  // A configured browser list states what every chain needs. Otherwise a chain
+  // waits for the install only when it launches a downloaded browser.
+  const chainInstallTargetName = (chainBrowsers: string[]) =>
+    !needsConfigBrowsers || chainBrowsers.length > 0
       ? installTargetName
       : undefined;
 
@@ -523,10 +517,7 @@ async function buildPlaywrightTargets(
     e2eReadyTargetName,
     options.waitForServerReady
   );
-  dependOnInstallTarget(
-    baseTargetConfig,
-    chainInstallTargetName(e2eConfig, e2eBrowsers)
-  );
+  dependOnInstallTarget(baseTargetConfig, chainInstallTargetName(e2eBrowsers));
 
   targets[options.targetName] = {
     ...baseTargetConfig,
@@ -601,7 +592,7 @@ async function buildPlaywrightTargets(
     );
     dependOnInstallTarget(
       ciBaseTargetConfig,
-      chainInstallTargetName(ciConfig, ciBrowsers)
+      chainInstallTargetName(ciBrowsers)
     );
 
     const groupName = 'E2E (CI)';

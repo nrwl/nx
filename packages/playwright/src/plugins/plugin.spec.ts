@@ -4649,25 +4649,21 @@ module.exports = {};`,
         ]);
       });
 
-      it.each<[PlaywrightPluginOptions['installBrowsers'], string[]]>([
-        [undefined, ['chromium']],
-        [{ browsers: ['firefox'] }, ['firefox']],
-      ])(
-        'leaves the install out of a chain whose dotenv connects to a remote browser with installBrowsers %j',
-        async (installBrowsers, browsers) => {
-          await tempFs.createFiles({
-            '.env.e2e-ci': 'PW_TEST_CONNECT_WS_ENDPOINT=ws://localhost:3000\n',
-          });
+      it('leaves the install out of a chain whose dotenv connects to a remote browser', async () => {
+        await tempFs.createFiles({
+          '.env.e2e-ci': 'PW_TEST_CONNECT_WS_ENDPOINT=ws://localhost:3000\n',
+        });
 
-          const targets = await inferTargets({}, { installBrowsers });
+        const targets = await inferTargets({});
 
-          expect(targets['playwright-install'].options).toEqual({ browsers });
-          expect(targets['e2e'].dependsOn).toEqual([
-            { target: 'playwright-install' },
-          ]);
-          expect(targets[atomizedTargetName].dependsOn).toBeUndefined();
-        }
-      );
+        expect(targets['playwright-install'].options).toEqual({
+          browsers: ['chromium'],
+        });
+        expect(targets['e2e'].dependsOn).toEqual([
+          { target: 'playwright-install' },
+        ]);
+        expect(targets[atomizedTargetName].dependsOn).toBeUndefined();
+      });
 
       it('infers no install target when every chain connects to a remote browser', async () => {
         await tempFs.createFiles({
@@ -4692,42 +4688,81 @@ module.exports = { testDir: 'tests' };`
         expect(targets[atomizedTargetName].dependsOn).toBeUndefined();
       });
 
-      it.each<[PlaywrightPluginOptions['installBrowsers'], string[]]>([
-        [undefined, ['chromium']],
-        [{ browsers: ['firefox'] }, ['firefox']],
+      it('installs for a chain whose config clears the remote endpoint its dotenv sets', async () => {
+        await tempFs.createFiles({
+          '.env.e2e-ci': 'PW_TEST_CONNECT_WS_ENDPOINT=ws://localhost:3000\n',
+        });
+
+        const targets = await inferTargets(
+          `delete process.env.PW_TEST_CONNECT_WS_ENDPOINT;
+module.exports = { testDir: 'tests' };`
+        );
+
+        expect(targets['playwright-install'].options).toEqual({
+          browsers: ['chromium'],
+        });
+        expect(targets[atomizedTargetName].dependsOn).toEqual([
+          { target: 'playwright-install' },
+        ]);
+      });
+
+      it.each<[string[] | 'all', Record<string, unknown>]>([
+        [['firefox'], { browsers: ['firefox'] }],
+        ['all', {}],
       ])(
-        'installs for a chain whose config clears the remote endpoint its dotenv sets with installBrowsers %j',
-        async (installBrowsers, browsers) => {
+        "makes every test target depend on the install with browsers %j, without evaluating the config under the chains' dotenv files",
+        async (browsers, installOptions) => {
+          let evaluations = 0;
+          installFreshConfigEval(() => evaluations++);
+          // Both chains would connect to a remote browser: one through the
+          // config, one through its dotenv file.
           await tempFs.createFiles({
+            '.env.e2e': 'USE_REMOTE_BROWSER=1\n',
             '.env.e2e-ci': 'PW_TEST_CONNECT_WS_ENDPOINT=ws://localhost:3000\n',
           });
 
           const targets = await inferTargets(
-            `delete process.env.PW_TEST_CONNECT_WS_ENDPOINT;
+            `if (process.env.USE_REMOTE_BROWSER) {
+  process.env.PW_TEST_CONNECT_WS_ENDPOINT = 'ws://localhost:3000';
+}
 module.exports = { testDir: 'tests' };`,
-            { installBrowsers }
+            { installBrowsers: { browsers } }
           );
 
-          expect(targets['playwright-install'].options).toEqual({ browsers });
+          expect(evaluations).toBe(0);
+          expect(targets['playwright-install'].options).toEqual(installOptions);
+          expect(targets['e2e'].dependsOn).toEqual([
+            { target: 'playwright-install' },
+          ]);
           expect(targets[atomizedTargetName].dependsOn).toEqual([
             { target: 'playwright-install' },
           ]);
         }
       );
 
-      it("leaves the install out when the config connects to a remote browser under the chains' dotenv with a configured browser list", async () => {
-        await tempFs.createFiles({ '.env.e2e': 'USE_REMOTE_BROWSER=1\n' });
+      it("evaluates the config under the chains' dotenv files for the web server readiness with a configured browser list", async () => {
+        await tempFs.createFiles({
+          '.env': 'NX_PW_TEST_BASE_URL=http://localhost:4301\n',
+        });
 
         const targets = await inferTargets(
-          `if (process.env.USE_REMOTE_BROWSER) {
-  process.env.PW_TEST_CONNECT_WS_ENDPOINT = 'ws://localhost:3000';
-}
-module.exports = { testDir: 'tests' };`,
-          { installBrowsers: { browsers: ['firefox'] } }
+          `module.exports = {
+  testDir: 'tests',
+  webServer: {
+    command: 'npx nx run app1:serve',
+    url: process.env.NX_PW_TEST_BASE_URL || 'http://localhost:4200',
+    reuseExistingServer: true,
+  },
+};`,
+          {
+            waitForWebServer: true,
+            installBrowsers: { browsers: ['firefox'] },
+          }
         );
 
-        expect(targets['e2e'].dependsOn).toBeUndefined();
-        expect(targets[atomizedTargetName].dependsOn).toBeUndefined();
+        expect(targets['e2e--wait-for-webserver'].options).toEqual({
+          servers: [{ url: 'http://localhost:4301' }],
+        });
       });
     });
 

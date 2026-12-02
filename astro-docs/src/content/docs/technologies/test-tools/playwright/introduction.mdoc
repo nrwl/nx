@@ -158,8 +158,9 @@ The task leaves out projects that use a branded browser such as Google Chrome, c
 browser, or set `launchOptions.executablePath`.
 When no browser is left to install, Nx infers no install task.
 
-Nx reads the config with the `.env` files the tests load without a configuration: `.env.e2e`,
-`.env.e2e-ci` for the atomized tasks, and the `.env` files every task loads.
+Without the `browsers` option, Nx reads the config with the `.env` files the tests load without a
+configuration: `.env.e2e`, `.env.e2e-ci` for the atomized tasks, and the `.env` files every task
+loads.
 When those files or the config itself set `PW_TEST_CONNECT_WS_ENDPOINT`, the tests connect to a
 remote browser and don't depend on the task.
 Values from a configuration's files, such as `.env.e2e.<configuration>`, or from the target's `env`
