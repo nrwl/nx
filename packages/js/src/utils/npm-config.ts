@@ -62,7 +62,8 @@ export async function parseRegistryOptions(
     publishConfigRegistry ||
     options.registry ||
     (await getNpmRegistry(cwd, scope));
-  const tag = options.tag || (await getNpmTag(cwd));
+  // npm publishes to `latest` when no tag is configured.
+  const tag = options.tag || (await getNpmTag(cwd)) || 'latest';
 
   return { registry, tag, registryConfigKey };
 }
@@ -99,7 +100,7 @@ export async function getNpmRegistry(
  *
  * @param cwd the directory where the npm config should be read from
  */
-export async function getNpmTag(cwd: string): Promise<string> {
+export async function getNpmTag(cwd: string): Promise<string | undefined> {
   // npm does not support '@scope:tag' in the npm config, so we only need to check for 'tag'.
   return getNpmConfigValue('tag', cwd);
 }
@@ -152,6 +153,9 @@ async function configGet(
       cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    if (!child.stdout || !child.stderr) {
+      throw new Error('npm config get was spawned without piped stdout/stderr');
+    }
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf-8').on('data', (chunk) => (stdout += chunk));

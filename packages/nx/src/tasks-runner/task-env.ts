@@ -3,7 +3,7 @@ import {
   READY_SIGNAL_TASK_ENV,
   READY_URL_ENV,
 } from './readiness/ready-signal';
-import { config as loadDotEnvFile } from 'dotenv';
+import { config as loadDotEnvFile, type DotenvPopulateInput } from 'dotenv';
 import { expand } from 'dotenv-expand';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -43,8 +43,8 @@ interface DotEnvCacheEntry {
 const dotEnvParseCache = new Map<string, DotEnvCacheEntry>();
 
 export function getEnvVariablesForBatchProcess(
-  skipNxCache: boolean,
-  captureStderr: boolean
+  skipNxCache: boolean | undefined,
+  captureStderr: boolean | undefined
 ): NodeJS.ProcessEnv {
   const res = {
     // User Process Env Variables override Dotenv Variables
@@ -170,12 +170,12 @@ export function getGraphTimeDotEnvForTask(
 
 export function getEnvVariablesForTask(
   task: Task,
-  taskSpecificEnv: NodeJS.ProcessEnv,
-  forceColor: string,
-  skipNxCache: boolean,
-  captureStderr: boolean,
-  outputPath: string,
-  streamOutput: boolean
+  taskSpecificEnv: NodeJS.ProcessEnv | undefined,
+  forceColor: string | undefined,
+  skipNxCache: boolean | undefined,
+  captureStderr: boolean | undefined,
+  outputPath: string | null,
+  streamOutput: boolean | null
 ): NodeJS.ProcessEnv {
   const res = {
     // Start With Dotenv Variables
@@ -211,11 +211,11 @@ export function getEnvVariablesForTask(
 }
 
 function getNxEnvVariablesForForkedProcess(
-  forceColor: string,
-  skipNxCache: boolean,
-  captureStderr: boolean,
-  outputPath?: string,
-  streamOutput?: boolean
+  forceColor: string | undefined,
+  skipNxCache: boolean | undefined,
+  captureStderr: boolean | undefined,
+  outputPath?: string | null,
+  streamOutput?: boolean | null
 ) {
   const env: NodeJS.ProcessEnv = {
     FORCE_COLOR: forceColor,
@@ -266,11 +266,11 @@ export function getInvocationRootPid(): number {
 
 function getNxEnvVariablesForTask(
   task: Task,
-  forceColor: string,
-  skipNxCache: boolean,
-  captureStderr: boolean,
-  outputPath: string,
-  streamOutput: boolean
+  forceColor: string | undefined,
+  skipNxCache: boolean | undefined,
+  captureStderr: boolean | undefined,
+  outputPath: string | null,
+  streamOutput: boolean | null
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     NX_TASK_TARGET_PROJECT: task.target.project,
@@ -311,15 +311,11 @@ function statSignature(file: string): string | null {
 
 function loadWithDotEnv(
   filename: string | string[],
-  environmentVariables: NodeJS.ProcessEnv,
+  processEnv: DotenvPopulateInput,
   override: boolean
 ) {
-  const myEnv = loadDotEnvFile({
-    path: filename,
-    processEnv: environmentVariables,
-    override,
-  });
-  return expand({ ...myEnv, processEnv: environmentVariables });
+  const myEnv = loadDotEnvFile({ path: filename, processEnv, override });
+  return expand({ ...myEnv, processEnv });
 }
 
 /**
@@ -341,6 +337,8 @@ export function loadAndExpandDotEnvFile(
   environmentVariables: NodeJS.ProcessEnv,
   override = false
 ) {
+  // dotenv treats an undefined value the same as a missing key.
+  const processEnv = environmentVariables as DotenvPopulateInput;
   const files = Array.isArray(filename) ? filename : [filename];
   // Encode every file's path + mtime + size + inode so the entry invalidates
   // if any change. mtimeMs alone would miss a same-millisecond rewrite, and
@@ -359,7 +357,7 @@ export function loadAndExpandDotEnvFile(
     // Could not stat a file for a reason other than its absence. Fall back to
     // dotenv's own handling, and skip caching since there is no valid
     // signature to key on.
-    return loadWithDotEnv(filename, environmentVariables, override);
+    return loadWithDotEnv(filename, processEnv, override);
   }
 
   if (present.length === 0) {
@@ -369,8 +367,8 @@ export function loadAndExpandDotEnvFile(
     // `.env.<target>` — and is skipped rather than read, so the files that do
     // exist can still hit the cache.
     return Array.isArray(filename)
-      ? expand({ parsed: {}, processEnv: environmentVariables })
-      : loadWithDotEnv(filename, environmentVariables, override);
+      ? expand({ parsed: {}, processEnv })
+      : loadWithDotEnv(filename, processEnv, override);
   }
 
   // `override` decides which file wins a key that several of them define.
@@ -384,14 +382,14 @@ export function loadAndExpandDotEnvFile(
     applyParsedToEnv(cached.parsed, environmentVariables, override);
     return expand({
       parsed: { ...cached.parsed },
-      processEnv: environmentVariables,
+      processEnv,
     });
   }
 
   // Cache miss: let dotenv read + parse the file(s), then store the parsed result.
   const myEnv = loadDotEnvFile({
     path: present,
-    processEnv: environmentVariables,
+    processEnv,
     override,
   });
   if (myEnv.parsed) {
@@ -400,7 +398,7 @@ export function loadAndExpandDotEnvFile(
     // raw, unexpanded pairs.
     dotEnvParseCache.set(cacheKey, { signature, parsed: { ...myEnv.parsed } });
   }
-  return expand({ ...myEnv, processEnv: environmentVariables });
+  return expand({ ...myEnv, processEnv });
 }
 
 /** Replicate dotenv's apply-to-processEnv step for cache-hit paths. */
@@ -448,11 +446,10 @@ function getOwnerTargetForTask(
           // a target group can name a target the project does not define —
           // inference plugins build the group and the targets separately, so
           // the two can disagree. skip the phantom rather than dereferencing it.
-          if (project.data.targets[target]?.metadata?.nonAtomizedTarget) {
-            return [
-              target,
-              project.data.targets[target]?.metadata?.nonAtomizedTarget,
-            ];
+          const nonAtomizedTarget =
+            project.data.targets?.[target]?.metadata?.nonAtomizedTarget;
+          if (nonAtomizedTarget) {
+            return [target, nonAtomizedTarget];
           }
         }
       }

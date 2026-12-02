@@ -85,6 +85,40 @@ describe('handleErrors', () => {
     expect(body).not.toContain('[object Object]');
   });
 
+  it('should display the message of a thrown object that does not extend Error', async () => {
+    class SchemaError {
+      constructor(public readonly message: string) {}
+    }
+    const spy = vi.spyOn(output, 'error').mockImplementation(() => {});
+    await handleErrors(false, async () => {
+      throw new SchemaError(
+        "Property 'bundler' does not match the schema.\nsecond line"
+      );
+    });
+    const { title, bodyLines } = spy.mock.calls[0][0];
+    expect(title).toEqual("Property 'bundler' does not match the schema.");
+    expect(bodyLines).toEqual(['second line']);
+  });
+
+  it('should display thrown values that are not objects', async () => {
+    const spy = vi.spyOn(output, 'error').mockImplementation(() => {});
+    expect(
+      await handleErrors(false, async () => {
+        throw null;
+      })
+    ).toEqual(1);
+    expect(
+      await handleErrors(false, async () => {
+        throw 'plain string\nsecond line';
+      })
+    ).toEqual(1);
+    expect(spy.mock.calls[0][0].title).toEqual('Unknown error caught');
+    expect(spy.mock.calls[1][0]).toEqual({
+      title: 'plain string',
+      bodyLines: ['second line'],
+    });
+  });
+
   it('surfaces minimum-release-age remediation as body lines', async () => {
     const spy = vi.spyOn(output, 'error').mockImplementation(() => {});
     await handleErrors(false, async () => {

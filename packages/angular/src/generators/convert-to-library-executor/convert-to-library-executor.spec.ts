@@ -17,6 +17,14 @@ import { librarySecondaryEntryPointGenerator } from '../library-secondary-entry-
 import { generateTestLibrary } from '../utils/testing';
 import { convertToLibraryExecutor } from './convert-to-library-executor';
 
+function readTargets(tree: Tree, projectName: string) {
+  const { targets } = readProjectConfiguration(tree, projectName);
+  if (!targets) {
+    throw new Error(`Project "${projectName}" has no targets.`);
+  }
+  return targets;
+}
+
 describe('convert-to-library-executor generator', () => {
   let tree: Tree;
 
@@ -40,7 +48,7 @@ describe('convert-to-library-executor generator', () => {
 
       await convertToLibraryExecutor(tree, {});
 
-      const { build } = readProjectConfiguration(tree, 'lib1').targets;
+      const { build } = readTargets(tree, 'lib1');
       expect(build.executor).toBe(expected);
       expect(build.options.outputPath).toBe('dist/lib1');
     }
@@ -64,9 +72,7 @@ describe('convert-to-library-executor generator', () => {
 
       await convertToLibraryExecutor(tree, {});
 
-      expect(
-        readProjectConfiguration(tree, 'lib1').targets.build
-      ).toStrictEqual({
+      expect(readTargets(tree, 'lib1').build).toStrictEqual({
         executor: '@nx/angular:library',
         outputs: ['{options.outputPath}'],
         options: {
@@ -84,7 +90,7 @@ describe('convert-to-library-executor generator', () => {
       expect(readJson(tree, 'libs/lib1/package.json').exports).toStrictEqual({
         '.': './src/index.ts',
       });
-      expect(readNxJson(tree).targetDefaults['@nx/angular:library']).toEqual(
+      expect(readNxJson(tree)?.targetDefaults?.['@nx/angular:library']).toEqual(
         expect.objectContaining({ cache: true, dependsOn: ['^build'] })
       );
       const { devDependencies } = readJson(tree, 'package.json');
@@ -121,9 +127,7 @@ describe('convert-to-library-executor generator', () => {
       './button': './button/src/index.ts',
     });
     expect(tree.exists('libs/lib1/button/ng-package.json')).toBe(false);
-    expect(
-      readProjectConfiguration(tree, 'lib1').targets.build.options.assets
-    ).toStrictEqual([
+    expect(readTargets(tree, 'lib1').build.options.assets).toStrictEqual([
       { glob: 'README.md', input: 'libs/lib1/button', output: 'button' },
     ]);
   });
@@ -137,7 +141,7 @@ describe('convert-to-library-executor generator', () => {
 
     await convertToLibraryExecutor(tree, {});
 
-    const { build } = readProjectConfiguration(tree, 'lib1').targets;
+    const { build } = readTargets(tree, 'lib1');
     expect(build.executor).toBe('@nx/angular:library');
     expect(build.options.outputPath).toBe('dist/lib1');
     expect(tree.exists('lib1/ng-package.json')).toBe(false);
@@ -163,9 +167,7 @@ describe('convert-to-library-executor generator', () => {
 
       await convertToLibraryExecutor(tree, { project: 'lib1' });
 
-      expect(
-        readProjectConfiguration(tree, 'lib1').targets.build.executor
-      ).toBe(expected);
+      expect(readTargets(tree, 'lib1').build.executor).toBe(expected);
       expect(tree.exists('lib1/ng-package.json')).toBe(false);
     }
   );
@@ -297,9 +299,9 @@ describe('convert-to-library-executor generator', () => {
           'The secondary entry point directory "lib1/vendor" is a symbolic link or is inside one'
         )
       );
-      expect(
-        readProjectConfiguration(tree, 'lib1').targets.build.executor
-      ).toBe('@nx/angular:package');
+      expect(readTargets(tree, 'lib1').build.executor).toBe(
+        '@nx/angular:package'
+      );
       expect(tree.exists('lib1/vendor/ng-package.json')).toBe(true);
     } finally {
       tempFs.cleanup();
@@ -346,8 +348,8 @@ describe('convert-to-library-executor generator', () => {
     await convertToLibraryExecutor(tree, {});
 
     expect(
-      readProjectConfiguration(tree, 'lib1').targets.build.options
-        .stylePreprocessorOptions.includePaths
+      readTargets(tree, 'lib1').build.options.stylePreprocessorOptions
+        .includePaths
     ).toStrictEqual([
       `${tree.root}/shared/styles`,
       'lib1/button/styles',
@@ -371,7 +373,7 @@ describe('convert-to-library-executor generator', () => {
 
     await convertToLibraryExecutor(tree, { project: 'lib1', skipFormat: true });
 
-    expect(readProjectConfiguration(tree, 'lib1').targets.build.executor).toBe(
+    expect(readTargets(tree, 'lib1').build.executor).toBe(
       '@nx/angular:library'
     );
   });
@@ -418,7 +420,7 @@ describe('convert-to-library-executor generator', () => {
 
     await convertToLibraryExecutor(tree, {});
 
-    const { build } = readProjectConfiguration(tree, 'lib1').targets;
+    const { build } = readTargets(tree, 'lib1');
     expect(build.outputs).toStrictEqual([
       '{options.outputPath}',
       '{workspaceRoot}/dist/docs/{projectRoot}',
@@ -568,7 +570,7 @@ describe('convert-to-library-executor generator', () => {
 
       await convertToLibraryExecutor(tree, {});
 
-      const { build } = readProjectConfiguration(tree, 'lib1').targets;
+      const { build } = readTargets(tree, 'lib1');
       expect(build.options).toStrictEqual({
         tsConfig: 'lib1/tsconfig.lib.json',
         outputPath: 'dist/lib1',
@@ -606,9 +608,7 @@ describe('convert-to-library-executor generator', () => {
 
       await convertToLibraryExecutor(tree, {});
 
-      expect(
-        readProjectConfiguration(tree, 'lib1').targets.build
-      ).toStrictEqual({
+      expect(readTargets(tree, 'lib1').build).toStrictEqual({
         executor: '@nx/angular:library',
         dependsOn: ['^build', 'generate-api'],
         defaultConfiguration: 'production',
@@ -888,9 +888,7 @@ describe('convert-to-library-executor generator', () => {
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining(warning)
       );
-      expect(
-        readProjectConfiguration(tree, 'lib1').targets.build
-      ).toStrictEqual(target);
+      expect(readTargets(tree, 'lib1').build).toStrictEqual(target);
       expect(
         libraryFiles.map((file) => tree.read(file, 'utf-8'))
       ).toStrictEqual(libraryFileContents);
@@ -919,9 +917,9 @@ describe('convert-to-library-executor generator', () => {
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining(warning)
       );
-      expect(
-        readProjectConfiguration(tree, 'lib1').targets.build.executor
-      ).toBe('@nx/angular:package');
+      expect(readTargets(tree, 'lib1').build.executor).toBe(
+        '@nx/angular:package'
+      );
     }
   );
 
@@ -981,9 +979,9 @@ describe('convert-to-library-executor generator', () => {
       expect(readJson(tree, 'package.json').devDependencies['ng-packagr']).toBe(
         '~22.2.0'
       );
-      expect(
-        readProjectConfiguration(tree, 'lib1').targets.build.executor
-      ).toBe('@nx/angular:library');
+      expect(readTargets(tree, 'lib1').build.executor).toBe(
+        '@nx/angular:library'
+      );
       expect(tree.exists('lib1/ng-package.json')).toBe(true);
       expect(tree.exists('lib1/button/ng-package.json')).toBe(true);
       expect(logger.info).toHaveBeenCalledWith(

@@ -1,4 +1,8 @@
-import { detectPackageManager, type CreateNodesContext } from '@nx/devkit';
+import {
+  detectPackageManager,
+  type CreateNodesContext,
+  type TargetConfiguration,
+} from '@nx/devkit';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import picomatch = require('picomatch');
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
@@ -12,6 +16,8 @@ import {
 import type { Mock } from 'vitest';
 import { isUsingTsSolutionSetup } from '../../utils/typescript/ts-solution-setup';
 import { PLUGIN_NAME, createNodesV2, type TscPluginOptions } from './plugin';
+
+type TargetInput = NonNullable<TargetConfiguration['inputs']>[number];
 
 vi.mock('../../utils/typescript/ts-solution-setup', async () => ({
   ...(await vi.importActual<any>('../../utils/typescript/ts-solution-setup')),
@@ -2107,11 +2113,12 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
         const originalResolveFilename = (Module as any)._resolveFilename;
         const resolveSpy = vi
           .spyOn(Module as any, '_resolveFilename')
-          .mockImplementation(function (request: string, ...args: unknown[]) {
+          .mockImplementation(function (this: unknown, ...args: unknown[]) {
+            const [request] = args;
             if (request === '@tsconfig/strictest/tsconfig.json') {
               return 'C:\\store\\node_modules\\@tsconfig\\strictest\\tsconfig.json';
             }
-            return originalResolveFilename.call(this, request, ...args);
+            return originalResolveFilename.call(this, ...args);
           });
 
         try {
@@ -2571,7 +2578,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
         for (const projectRoot of ['apps/app-one', 'apps/app-two']) {
           expect(
             result.projects[projectRoot].targets.typecheck.inputs.filter(
-              (input) =>
+              (input: unknown) =>
                 typeof input === 'string' && input.startsWith('^{projectRoot}/')
             )
           ).toEqual(expectedPatterns);
@@ -6051,7 +6058,7 @@ snapshots:
         // The built project's sources reach the hash through its build task.
         expect(
           result.projects['libs/my-lib'].targets.build.inputs.filter(
-            (input) =>
+            (input: TargetInput) =>
               typeof input !== 'string' &&
               'fileset' in input &&
               input.fileset.includes('libs/built-lib')
@@ -6116,7 +6123,7 @@ snapshots:
           expect(result.projects[project].targets?.build).toBeUndefined();
         }
         const filesets = result.projects['libs/a'].targets.build.inputs.map(
-          (input) =>
+          (input: TargetInput) =>
             typeof input === 'string'
               ? input
               : 'fileset' in input
@@ -6213,7 +6220,7 @@ snapshots:
             { typecheck: false, build: true }
           );
           return result.projects['libs/a'].targets.build.inputs.filter(
-            (input) =>
+            (input: TargetInput) =>
               typeof input !== 'string' &&
               'projects' in input &&
               input.projects === `directory:libs/${project}`
@@ -6308,7 +6315,8 @@ snapshots:
 
         expect(
           result.projects['libs/a'].targets.build.inputs.filter(
-            (input) => typeof input !== 'string' && 'always' in input
+            (input: TargetInput) =>
+              typeof input !== 'string' && 'always' in input
           )
         ).toEqual([
           expect.objectContaining({
@@ -6364,7 +6372,7 @@ snapshots:
             { typecheck: false, build: true }
           );
           return result.projects['libs/a'].targets.build.inputs.filter(
-            (input) =>
+            (input: TargetInput) =>
               typeof input !== 'string' &&
               (('projects' in input && input.projects === 'directory:libs/b') ||
                 ('fileset' in input && input.fileset.includes('libs/b/')))

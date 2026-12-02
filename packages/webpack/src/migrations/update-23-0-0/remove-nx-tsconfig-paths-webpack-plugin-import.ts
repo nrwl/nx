@@ -43,8 +43,9 @@ export default async function removeNxTsconfigPathsWebpackPluginImport(
       return;
     }
 
-    let contents = tree.read(filePath, 'utf-8');
-    if (!contents) return;
+    const original = tree.read(filePath, 'utf-8');
+    if (!original) return;
+    let contents: string = original;
 
     // Quick check: must contain the deprecated symbol and the deprecated package path
     if (

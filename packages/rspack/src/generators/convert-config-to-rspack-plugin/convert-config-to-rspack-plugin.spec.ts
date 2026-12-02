@@ -283,6 +283,25 @@ describe('convertConfigToRspackPluginGenerator', () => {
     `);
   });
 
+  it('should skip rspack targets without options when migrating all projects', async () => {
+    addProjectConfiguration(tree, 'no-options', {
+      root: 'no-options',
+      targets: { build: { executor: '@nx/rspack:rspack' } },
+    });
+    const project = createProject(tree, { name: 'my-app', root: 'my-app' });
+    tree.write(
+      `${project.name}/rspack.config.js`,
+      `
+      const { composePlugins, withNx } = require('@nx/rspack');
+      module.exports = composePlugins(withNx(), (config) => config);
+    `
+    );
+
+    await convertConfigToRspackPluginGenerator(tree, {});
+
+    expect(tree.exists(`${project.name}/rspack.config.old.js`)).toBe(true);
+  });
+
   it('should throw an error if no projects are found', async () => {
     const project = createProject(tree, {
       name: 'my-app',

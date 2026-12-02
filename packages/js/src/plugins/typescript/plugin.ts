@@ -190,7 +190,7 @@ type InvocationCache = {
   /** Every config file this plugin entry matched, hash-checked on load. */
   entryConfigFiles: Set<string>;
   /** Roots of the projects this entry creates. */
-  entryProjectRoots?: Set<string>;
+  entryProjectRoots: Set<string>;
   /** Config path -> the configs it extends or references. */
   referenceEdges: Map<string, ReferenceEdge[]>;
   /** Configs outside this entry, hash-checked this run -> whether they exist. */
@@ -330,6 +330,7 @@ export const createNodesV2: CreateNodes<TscPluginOptions> = [
       referenceExpansionCache: new Map(),
       inferredBuildTargets: new Map(),
       entryConfigFiles: new Set(configFilePaths),
+      entryProjectRoots: new Set(),
       referenceEdges: new Map(),
       checkedConfigs: new Map(),
       configChains: new Map(),
@@ -403,7 +404,7 @@ export const createNodesV2: CreateNodes<TscPluginOptions> = [
 
           targetsCache[targetsCacheKey] ??= buildTscTargets(
             configContext,
-            options,
+            normalizedOptions,
             context,
             validConfigFilePaths,
             cache,
@@ -1030,7 +1031,7 @@ function willInferBuildTarget(
 }
 
 function getInputs(
-  namedInputs: NxJsonConfiguration['namedInputs'],
+  namedInputs: NonNullable<NxJsonConfiguration['namedInputs']>,
   config: ConfigContext,
   tsConfig: ParsedTsconfigData,
   internalProjectReferences: Record<string, ParsedTsconfigData>,
@@ -1264,6 +1265,11 @@ function getInputs(
   }
 
   if (isBuiltProject) {
+    if (!referencedNamedInputs) {
+      throw new Error(
+        'Build target inputs need a record for the referenced named inputs.'
+      );
+    }
     // No task emits the declarations of a referenced project that is not
     // built, so the `dependentTasksOutputFiles` input above never sees them.
     // `tsc --build` compiles that project itself, so its sources are inputs.
@@ -1323,7 +1329,7 @@ function getInputs(
             ])
         : // TS leaves its output directories out unless `exclude` is set.
           [refTsConfig.options.outDir, refTsConfig.options.declarationDir]
-            .filter(Boolean)
+            .filter((dir): dir is string => !!dir)
             .map((dir): Spec => [
               normalizePath(relative(refDir, dir)),
               (path) => `${escapeGlob(path)}/**/*`,
@@ -1384,7 +1390,7 @@ function getOutputs(
   rootTsConfig: ParsedTsconfigData,
   internalProjectReferences: Record<string, ParsedTsconfigData>,
   workspaceRoot: string,
-  emitDeclarationOnly: boolean
+  emitDeclarationOnly: boolean | undefined
 ): string[] {
   const outputs = new Set<string>();
 
@@ -1975,7 +1981,8 @@ function getReferenceEdges(
 ): ReferenceEdge[] {
   let edges = cache.referenceEdges.get(configPath);
   if (!edges) {
-    edges = [];
+    const newEdges: ReferenceEdge[] = [];
+    edges = newEdges;
     const addEdge = (path: string, isReference: boolean) => {
       if (!isCheckedConfig(path, workspaceRoot, cache)) {
         return;
@@ -1983,7 +1990,7 @@ function getReferenceEdges(
       const ownerProject = getConfigContext(path, workspaceRoot, cache).project;
       // The consumer's own extends walk covers workspace-root configs.
       if (isReference || (ownerProject.root && ownerProject.root !== '.')) {
-        edges.push({ configPath: path, ownerProject, isReference });
+        newEdges.push({ configPath: path, ownerProject, isReference });
       }
     };
     const tsConfig = retrieveTsConfigFromCache(

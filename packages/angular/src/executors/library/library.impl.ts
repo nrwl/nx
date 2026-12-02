@@ -22,12 +22,16 @@ export default async function* libraryExecutor(
 ): AsyncGenerator<BuilderOutput> {
   assertLibraryBuilderIsAvailable();
 
+  const { projectName, targetName } = context;
+  if (!projectName || !targetName) {
+    throw new Error('The library executor must be run for a project target.');
+  }
   const { dependencies } = calculateProjectBuildableDependencies(
     context.taskGraph,
     context.projectGraph,
     context.root,
-    context.projectName,
-    context.targetName,
+    projectName,
+    targetName,
     context.configurationName
   );
   // The generated tsconfig fixes `paths` at startup, so use it only when a
@@ -40,7 +44,7 @@ export default async function* libraryExecutor(
         tsConfig: createTmpTsConfig(
           join(context.root, options.tsConfig),
           context.root,
-          context.projectsConfigurations.projects[context.projectName].root,
+          context.projectsConfigurations.projects[projectName].root,
           dependencies
         ),
       }
@@ -91,7 +95,7 @@ export default async function* libraryExecutor(
   );
 
   const run = await architect.scheduleTarget(
-    { project: context.projectName, target: context.targetName },
+    { project: projectName, target: targetName },
     {},
     // Architect calls `next`, which `LoggerApi` lacks; the adapter's logger is a `Logger`.
     { logger: nxBuilderContext.logger as unknown as ScheduleOptions['logger'] }
@@ -110,8 +114,8 @@ export default async function* libraryExecutor(
 function assertLibraryBuilderIsAvailable(): void {
   assertPackageIsInstalled('@angular/build', '@nx/angular:library');
 
-  const { version } = getInstalledPackageVersionInfo('@angular/build');
-  if (lt(version, '22.3.0')) {
+  const version = getInstalledPackageVersionInfo('@angular/build')?.version;
+  if (!version || lt(version, '22.3.0')) {
     throw new Error(
       `The "library" executor is only available for Angular versions >= 22.3.0. You are currently using version ${version}.`
     );

@@ -15,6 +15,11 @@ import {
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 
+declare global {
+  // Set per test by `recording-environment.ts`.
+  var __nxE2ERecorder: CastRecorder | undefined;
+}
+
 export function isE2ERecordingEnabled() {
   return process.env.NX_E2E_RECORD !== 'false';
 }
@@ -111,7 +116,7 @@ export function execSyncRecorded(
       }
     );
   } catch (e) {
-    exitCode = e.code === 'ETIMEDOUT' ? 'timeout' : (e.signal ?? e.status ?? 1);
+    exitCode = execFailureCode(e);
     throw e;
   } finally {
     if (existsSync(teeFile)) {
@@ -232,7 +237,7 @@ export class CastRecorder {
   async failureReport(): Promise<string> {
     const commandLines = this.commands.map((c) => {
       const status =
-        c.exitCode === undefined
+        c.exitCode === undefined || c.durationSeconds === undefined
           ? 'still running'
           : `${describeExit(c.exitCode, c.step)}, ${c.durationSeconds.toFixed(1)}s`;
       return `  ${c.startSeconds.toFixed(1).padStart(6)}s  ${c.step ? '▸' : '$'} ${c.command}  (${status})`;
@@ -277,6 +282,14 @@ function readScreen(term: Terminal): string {
   for (let i = buffer.viewportY; i < buffer.viewportY + term.rows; i++) {
     rows.push(buffer.getLine(i)?.translateToString(true) ?? '');
   }
-  while (rows.length && !rows.at(-1).trim()) rows.pop();
+  while (rows.length && !rows.at(-1)?.trim()) rows.pop();
   return rows.join('\n');
+}
+
+function execFailureCode(e: unknown): number | string {
+  if (typeof e !== 'object' || e === null) return 1;
+  if ('code' in e && e.code === 'ETIMEDOUT') return 'timeout';
+  if ('signal' in e && typeof e.signal === 'string') return e.signal;
+  if ('status' in e && typeof e.status === 'number') return e.status;
+  return 1;
 }

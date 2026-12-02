@@ -53,11 +53,14 @@ export async function webWorkerGenerator(
     addSnippet(tree, workerNames.fileName, options.path);
   }
 
+  if (!projectConfig.targets) {
+    throw new Error(`The "${options.project}" project has no targets.`);
+  }
   projectConfig.targets['build'].options.webWorkerTsConfig ??=
     joinPathFragments(projectConfig.root, 'tsconfig.worker.json');
   const testTarget = projectConfig.targets['test'];
   // The unit-test executors have no such option and use the build target's.
-  if (testTarget && !unitTestExecutors.has(testTarget.executor)) {
+  if (testTarget && !unitTestExecutors.has(testTarget.executor ?? '')) {
     testTarget.options.webWorkerTsConfig ??= joinPathFragments(
       projectConfig.root,
       'tsconfig.worker.json'

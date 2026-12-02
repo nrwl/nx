@@ -591,6 +591,70 @@ module.exports = [
       );
       expect(result).toEqual(content);
     });
+
+    it.each([
+      [
+        'an aliased default',
+        `import cypressAlias from "pkg";`,
+        'cypress',
+        `import cypress from "pkg";`,
+      ],
+      [
+        'a namespace import, when a default is requested',
+        `import * as ns from "pkg";`,
+        'cypress',
+        `import cypress from "pkg";`,
+      ],
+      [
+        'a namespace import, when named bindings are requested',
+        `import * as ns from "pkg";`,
+        ['configs'],
+        `import { configs } from "pkg";`,
+      ],
+      [
+        'a default import, when named bindings are requested',
+        `import cypress from "pkg";`,
+        ['configs'],
+        `import { configs } from "pkg";`,
+      ],
+      [
+        'a named import, when a default is requested',
+        `import { configs } from "pkg";`,
+        'cypress',
+        `import cypress from "pkg";`,
+      ],
+      [
+        'a type-only import',
+        `import type { configs } from "pkg";`,
+        ['configs'],
+        `import { configs } from "pkg";`,
+      ],
+    ])(
+      'should add the import when the module is imported only as %s',
+      (_, existingImport, variable, expectedImport) => {
+        const content = `${existingImport}\nexport default [];`;
+
+        const result = addImportToFlatConfig(content, variable, 'pkg');
+
+        expect(result).toEqual(`${expectedImport}\n${content}`);
+      }
+    );
+
+    it.each([
+      ['import * as cypress from "pkg";', 'cypress'],
+      ['import cypress from "pkg";', ['cypress']],
+      ['import { cypress } from "pkg";', 'cypress'],
+      ['import { other as cypress } from "pkg";', ['cypress']],
+    ])(
+      'should throw when %s already binds the requested name in another form',
+      (existingImport, variable) => {
+        const content = `${existingImport}\nexport default [];`;
+
+        expect(() => addImportToFlatConfig(content, variable, 'pkg')).toThrow(
+          'Cannot import "cypress" from "pkg": the ESLint config already imports it from that module in another form.'
+        );
+      }
+    );
   });
 
   describe('removeImportFromFlatConfig', () => {

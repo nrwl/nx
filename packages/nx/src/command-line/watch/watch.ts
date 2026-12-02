@@ -7,6 +7,7 @@ import {
 import { VersionMismatchError } from '../../daemon/client/daemon-socket-messenger';
 import { normalizeWatchGlobs } from '../../daemon/server/file-watching/glob-filter';
 import { output } from '../../utils/output';
+import { isErrorLike } from '../../utils/is-error-like';
 
 export interface WatchArguments {
   projects?: string[];
@@ -185,6 +186,8 @@ export async function watch(args: WatchArguments) {
     'g'
   );
 
+  const command = args.command ?? '';
+
   if (!daemonClient.enabled()) {
     output.error({
       title:
@@ -195,7 +198,7 @@ export async function watch(args: WatchArguments) {
 
   if (
     args.includeGlobalWorkspaceFiles &&
-    args.command.match(projectReplacementRegex)
+    command.match(projectReplacementRegex)
   ) {
     output.error({
       title: 'Invalid command',
@@ -213,7 +216,7 @@ export async function watch(args: WatchArguments) {
     includeFiles = normalizeWatchGlobs(args.includeFiles, '--includeFiles');
     excludeFiles = normalizeWatchGlobs(args.excludeFiles, '--excludeFiles');
   } catch (e) {
-    output.error({ title: e.message });
+    output.error({ title: isErrorLike(e) ? e.message : String(e) });
     process.exit(1);
   }
 
@@ -221,10 +224,10 @@ export async function watch(args: WatchArguments) {
     output.logSingleLine('running with args: ' + JSON.stringify(args));
   args.verbose && output.logSingleLine('starting watch process');
 
-  const whatToWatch = args.all ? 'all' : args.projects;
+  const whatToWatch = args.all ? 'all' : (args.projects ?? []);
 
   const batchQueue = new BatchCommandRunner(
-    args.command ?? '',
+    command,
     args.projectNameEnvName,
     args.fileChangesEnvName
   );
@@ -308,9 +311,12 @@ export async function watch(args: WatchArguments) {
         // `data` is null on the error path; falling through dereferences it.
         return;
       }
+      if (!data) {
+        return;
+      }
 
       // Only pass the projects to the queue if the command has a replacement for projects
-      if (args.command.match(projectReplacementRegex)) {
+      if (command.match(projectReplacementRegex)) {
         batchQueue.enqueue(data.changedProjects, data.changedFiles);
       } else {
         batchQueue.enqueue([], data.changedFiles);

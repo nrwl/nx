@@ -161,7 +161,7 @@ describe('normalizeOptions', () => {
 
       expect(
         warnSpy.mock.calls.some(
-          ([message]) =>
+          ([message]: unknown[]) =>
             message ===
             'The "prerender.format" option is not considered when the build produces a server.'
         )

@@ -377,7 +377,7 @@ describe('new', () => {
           ['pnpm.allowBuilds', '--json']
         );
         expect(
-          load(tree.read('my-workspace/pnpm-workspace.yaml', 'utf-8'))
+          load(readFile(tree, 'my-workspace/pnpm-workspace.yaml'))
         ).toStrictEqual({
           autoInstallPeers: true,
           allowBuilds: {
@@ -418,7 +418,7 @@ describe('new', () => {
         });
 
         expect(
-          load(tree.read('my-workspace/pnpm-workspace.yaml', 'utf-8'))
+          load(readFile(tree, 'my-workspace/pnpm-workspace.yaml'))
         ).toStrictEqual({
           autoInstallPeers: true,
           allowBuilds: { nx: true, '3rd-party-package': false },
@@ -477,3 +477,11 @@ describe('new', () => {
     ).resolves.toBeDefined();
   });
 });
+
+function readFile(tree: Tree, path: string): string {
+  const content = tree.read(path, 'utf-8');
+  if (content === null) {
+    throw new Error(`${path} does not exist`);
+  }
+  return content;
+}

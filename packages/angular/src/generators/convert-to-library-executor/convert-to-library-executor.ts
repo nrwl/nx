@@ -193,16 +193,17 @@ function convertProjectTarget(
     return null;
   }
 
+  const targets = project.targets ?? {};
   const targetName = getTargetToConvert(
     projectName,
-    project.targets ?? {},
+    targets,
     isProvidedProject
   );
   if (!targetName) {
     return null;
   }
 
-  const target = project.targets[targetName];
+  const target = targets[targetName];
   const projectRoot = normalizeRelativePath(project.root);
   // The conversion rewrites the options the target ran with, including those
   // from target defaults, which may stop applying with the new executor.
@@ -222,6 +223,14 @@ function convertProjectTarget(
   }
 
   const ngPackagrExecutor = target.executor;
+  const libraryBuilderExecutor = libraryBuilderReplacements.get(
+    ngPackagrExecutor ?? ''
+  );
+  if (!ngPackagrExecutor || !libraryBuilderExecutor) {
+    throw new Error(
+      `The "${targetName}" target of project "${projectName}" doesn't use an ng-packagr executor.`
+    );
+  }
   const usesNxExecutor = ngPackagrExecutor.startsWith('@nx/angular:');
   const projectConfigFile = getProjectConfigFile(tree, projectRoot);
   const otherNgPackagrTargets = ngPackagrTargets.filter(
@@ -244,12 +253,12 @@ function convertProjectTarget(
       library.entryPointExports
     );
     const ngPackagrModes = readNgPackagrCompilationModes(tree, project, target);
-    target.executor = libraryBuilderReplacements.get(ngPackagrExecutor);
+    target.executor = libraryBuilderExecutor;
     const inheritedDefaults = readConvertedTargetDefaults(
       tree,
       project,
       targetName,
-      target.executor,
+      libraryBuilderExecutor,
       usesNxExecutor
     );
     migrateTargetOptions(tree, target, projectRoot, library);
@@ -395,8 +404,11 @@ function keepTargetDefaults(
     return;
   }
 
-  const currentDefaults =
-    readTargetDefaults(tree, project, targetName, target.executor) ?? {};
+  const currentDefaults = new Map(
+    Object.entries(
+      readTargetDefaults(tree, project, targetName, target.executor) ?? {}
+    )
+  );
   const {
     executor: _executor,
     command: _command,
@@ -408,7 +420,7 @@ function keepTargetDefaults(
   for (const [key, value] of Object.entries(properties)) {
     if (
       targetProperties[key] === undefined &&
-      !isDeepStrictEqual(value, currentDefaults[key])
+      !isDeepStrictEqual(value, currentDefaults.get(key))
     ) {
       targetProperties[key] = value;
     }
@@ -422,14 +434,14 @@ function getTargetToConvert(
 ): string | undefined {
   let targetName: string | undefined;
   for (const [name, target] of Object.entries(targets)) {
-    if (libraryBuilderExecutors.has(target.executor)) {
+    if (libraryBuilderExecutors.has(target.executor ?? '')) {
       logger.warn(
         'The project is already using the library builder. Skipping conversion.'
       );
       return undefined;
     }
 
-    if (ngPackagrExecutors.has(target.executor)) {
+    if (ngPackagrExecutors.has(target.executor ?? '')) {
       if (targetName) {
         logger.warn(
           'The project has more than one target using ng-packagr. Skipping conversion.'
@@ -576,7 +588,7 @@ function getPrimaryConfigFile(
 function resolvePrimaryConfigFile(
   tree: Tree,
   project: ProjectConfiguration,
-  executor: string,
+  executor: string | undefined,
   projectOption: unknown
 ): string {
   const configPath = toWorkspacePath(
@@ -894,7 +906,7 @@ function keepCompilationModes(
       const options =
         configurationName === undefined
           ? target.options
-          : target.configurations[configurationName];
+          : target.configurations?.[configurationName];
       options['compilationMode'] = ngPackagrMode;
     }
   }

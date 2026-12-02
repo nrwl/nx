@@ -509,25 +509,21 @@ function writeCodexConfig(
   if (!generated) {
     // Fallback: use hardcoded MCP-only config (no agents/features)
     const tomlConfig = getNxMcpTomlConfig(nxVersion);
-    if (!tree.exists(codexTomlPath)) {
+    const existing = tree.read(codexTomlPath, 'utf-8');
+    if (existing === null) {
       tree.write(codexTomlPath, tomlConfig);
-    } else {
-      const existing = tree.read(codexTomlPath, 'utf-8');
-      if (!hasNxMcpTomlServer(existing)) {
-        tree.write(codexTomlPath, existing + '\n' + tomlConfig);
-      }
+    } else if (!hasNxMcpTomlServer(existing)) {
+      tree.write(codexTomlPath, existing + '\n' + tomlConfig);
     }
     return;
   }
 
   // Parse existing config (or start empty)
   let config: Record<string, any> = {};
-  if (tree.exists(codexTomlPath)) {
+  const existingToml = tree.read(codexTomlPath, 'utf-8');
+  if (existingToml !== null) {
     try {
-      config = TOML.parse(tree.read(codexTomlPath, 'utf-8')) as Record<
-        string,
-        any
-      >;
+      config = TOML.parse(existingToml) as Record<string, any>;
     } catch {
       // If existing file can't be parsed, start fresh
       config = {};

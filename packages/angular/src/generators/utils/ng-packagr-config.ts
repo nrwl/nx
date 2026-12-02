@@ -14,19 +14,29 @@ import { join, relative, resolve } from 'node:path';
 import * as posix from 'node:path/posix';
 import type { NgPackagrTargetDeclaration } from './project';
 
+// Nx names a project that has no name after its directory.
+export function getProjectName(project: ProjectConfiguration): string {
+  return project.name ?? posix.basename(project.root).toLowerCase();
+}
+
 export function readTargetDefaults(
   tree: Tree,
   project: ProjectConfiguration,
   targetName: string,
-  executor: string,
+  executor: string | undefined,
   targetDefaults = readNxJson(tree)?.targetDefaults
 ): Partial<TargetConfiguration> | null {
+  const name = getProjectName(project);
   return readApplicableTargetDefaults(
     targetName,
     executor,
     targetDefaults,
-    project.name,
-    { name: project.name, type: 'lib', data: project }
+    name,
+    {
+      name,
+      type: 'lib',
+      data: project,
+    }
   );
 }
 
@@ -53,14 +63,15 @@ export function resolveTokens(
   path: string,
   project: ProjectConfiguration
 ): string {
-  return resolveNxTokensInOptions({ path }, project, project.name).path;
+  return resolveNxTokensInOptions({ path }, project, getProjectName(project))
+    .path;
 }
 
 // The absolute path an ng-packagr executor reads for its `project` option.
 // `runDir` is the directory the run resolves paths against.
 export function resolveNgPackagrProjectPath(
   tree: Tree,
-  executor: string,
+  executor: string | undefined,
   projectOption: unknown,
   projectRoot: string,
   runDir = ''

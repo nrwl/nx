@@ -17,6 +17,7 @@ import { formatPluginProgressText } from '../../utils/plugin-progress-text';
 import { ProgressTopics } from '../../utils/progress-topics';
 import {
   AggregateCreateNodesError,
+  coerceToError,
   formatAggregateCreateNodesError,
   isAggregateCreateNodesError,
   isMultipleProjectsWithSameNameError,
@@ -28,7 +29,10 @@ import {
   ProjectsWithNoNameError,
   WorkspaceValidityError,
 } from '../error-types';
-import type { LoadedNxPlugin } from '../plugins/loaded-nx-plugin';
+import type {
+  LoadedNxPlugin,
+  LoadedNxPluginWith,
+} from '../plugins/loaded-nx-plugin';
 import { CreateNodesResult } from '../plugins/public-api';
 
 import type {
@@ -109,10 +113,10 @@ export async function createProjectConfigurationsWithPlugins(
       : '';
 
   const specifiedCreateNodesPlugins = plugins.specifiedPlugins.filter(
-    (plugin) => plugin.createNodes?.[0]
+    hasCreateNodesPattern
   );
   const defaultCreateNodesPlugins = plugins.defaultPlugins.filter(
-    (plugin) => plugin.createNodes?.[0]
+    hasCreateNodesPattern
   );
   const allCreateNodesPlugins = [
     ...specifiedCreateNodesPlugins,
@@ -300,7 +304,12 @@ function mergeSinglePluginResults(
         mergeFn(project, sourceInfo);
       } catch (error) {
         errors.push(
-          new MergeNodesError({ file, pluginName, error, pluginIndex })
+          new MergeNodesError({
+            file,
+            pluginName,
+            error: coerceToError(error),
+            pluginIndex,
+          })
         );
       }
     }
@@ -322,7 +331,12 @@ function registerNameRefsFromSinglePlugin(
       nodesManager.registerNameRefs(projectNodes);
     } catch (error) {
       errors.push(
-        new MergeNodesError({ file, pluginName, error, pluginIndex })
+        new MergeNodesError({
+          file,
+          pluginName,
+          error: coerceToError(error),
+          pluginIndex,
+        })
       );
     }
   }
@@ -507,4 +521,10 @@ export function findMatchingConfigFiles(
   exclude: string[] | undefined
 ): string[] {
   return matchPluginFiles(projectFiles, { include, exclude });
+}
+
+function hasCreateNodesPattern(
+  plugin: LoadedNxPlugin
+): plugin is LoadedNxPluginWith<'createNodes'> {
+  return !!plugin.createNodes?.[0];
 }
