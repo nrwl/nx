@@ -1,13 +1,18 @@
 'use strict';
 // Temporary CI probe, never merge. setup.ts loads it through NODE_OPTIONS into
 // every Node process a release suite starts with its env, and prints the records
-// after each test file. It must not change a process's behavior or output. The
-// one visible trace is a probe frame in the stack of an error thrown through
+// after each test file. It must not change a process's behavior or output, except
+// for nx's compile cache: nx processes write it right after their exit listeners
+// instead of after the 'exit' event, and setup.ts picks per test file whether
+// they keep nx's directory, get one of their own or run without the cache.
+// NODE_DEBUG_NATIVE=COMPILE_CACHE prints the extra flush to stderr. The other
+// visible trace is a probe frame in the stack of an error thrown through
 // process.emit, fs.copyFileSync or process.dlopen. Records hold only numbers,
 // file, directory and device names, and words from the fixed sets below.
 const fs = require('fs');
+const nodeModule = require('module');
 const os = require('os');
-const { basename, dirname } = require('path');
+const { basename, dirname, join } = require('path');
 const { performance } = require('perf_hooks');
 const { types } = require('util');
 
@@ -26,6 +31,12 @@ const {
   statSync,
   writeSync,
 } = fs;
+let enableCompileCache;
+let flushCompileCache;
+let getCompileCacheDir;
+try {
+  ({ enableCompileCache, flushCompileCache, getCompileCacheDir } = nodeModule);
+} catch {}
 // Another process with the suite's env could put a FIFO or a symlink in the
 // records file's place: opening fails instead of blocking or following it.
 const APPEND_FLAGS =
@@ -44,8 +55,9 @@ const WATCH_MS = 50;
 const WATCH_LIMIT_MS = 120_000;
 const MAX_RUNS = 200;
 const MAX_BOUNDARIES = 40;
-const MAX_SCANS = 80;
-const SCAN_EVERY_MS = 250;
+// nx's compile cache root (packages/nx/src/utils/nx-tmp-dir.ts).
+const NX_TMP_DIR = '/tmp/.nx';
+const COMPILE_CACHE_ARMS = new Set(['off', 'private', 'shared']);
 // Recorded in place of a process's first argument only when it is one of these.
 const KNOWN_COMMANDS = new Set([
   'add',
@@ -139,6 +151,7 @@ const THREAD_KINDS = new Set([
 const NX_SCRIPT = /[\\/]nx[\\/](dist[\\/])?(bin|src)[\\/]/;
 const NX_CLIENT = /[\\/]bin[\\/]nx\.js$/;
 const NX_DAEMON = /[\\/]daemon[\\/]server[\\/]start\.js$/;
+const NX_PLUGIN_WORKER = /[\\/]plugins[\\/]isolation[\\/]plugin-worker\.js$/;
 // Daemon message types, from packages/nx/src/daemon.
 const DAEMON_MESSAGES = new Set([
   'CLEAR_CACHED_SYNC_GENERATOR_CHANGES',
@@ -349,7 +362,6 @@ const FS_TYPES = new Set([
   'zfs',
 ]);
 const MAX_DEVICES = 8;
-const MAX_THREAD_KEYS = 120;
 const KERNEL_FLAVORS = new Set([
   'aws',
   'azure',
@@ -550,31 +562,6 @@ function threadSnapshot() {
     threads.push([kind, state, wchan(`/proc/self/task/${tid}/wchan`)]);
   }
   return threads.length > 0 ? threads : undefined;
-}
-
-// What every thread of another process is doing, as counts of
-// 'kind|state|wait site'. `budget.keys` bounds new keys across all scans.
-function scanThreads(pid, counts, budget) {
-  let tids = [];
-  try {
-    tids = readdirSync(`/proc/${pid}/task`)
-      .filter((tid) => /^\d+$/.test(tid))
-      .slice(0, MAX_THREADS);
-  } catch {}
-  for (const tid of tids) {
-    try {
-      const text = readFileSync(`/proc/${pid}/task/${tid}/stat`, 'utf8');
-      const key = `${threadKind(tid, pid, text)}|${letter(
-        text.slice(text.lastIndexOf(')') + 2).slice(0, 1)
-      )}|${wchan(`/proc/${pid}/task/${tid}/wchan`) ?? '-'}`;
-      if (key in counts) {
-        counts[key]++;
-      } else if (budget.keys > 0) {
-        budget.keys--;
-        counts[key] = 1;
-      }
-    } catch {}
-  }
 }
 
 // Bytes this process caused to be read and written, by syscalls and on disk.
@@ -855,13 +842,49 @@ function activeResources() {
   }
 }
 
+function sameDevice(a, b) {
+  try {
+    return statSync(a).dev === statSync(b).dev;
+  } catch {
+    return undefined;
+  }
+}
+
 function install(file) {
   const origin = performance.timeOrigin;
   const script = scriptPath();
+  // e2e/utils/cast-tee.cjs runs each e2e command to record its output. It is
+  // part of the test harness, not a process under test.
+  if (script && basename(script) === 'cast-tee.cjs') {
+    return;
+  }
   const isNx = !!script && NX_SCRIPT.test(script);
   const isClient = isNx && NX_CLIENT.test(script);
   const isDaemon = isNx && NX_DAEMON.test(script);
   const isDetailed = isClient || isDaemon;
+  // The processes nx turns its compile cache on in (enable-compile-cache.ts).
+  const usesCompileCache =
+    isClient || isDaemon || (isNx && NX_PLUGIN_WORKER.test(script));
+  const privateCacheDir = join(dirname(file), 'compile-cache');
+  let arm;
+  let cacheStatus;
+  if (usesCompileCache) {
+    const value = process.env.NX_E2E_FIRST_COMMAND_PROBE_ARM;
+    arm = COMPILE_CACHE_ARMS.has(value) ? value : undefined;
+    try {
+      if (arm === 'off') {
+        process.env.NX_COMPILE_CACHE = 'false';
+      } else if (
+        arm === 'private' &&
+        typeof enableCompileCache === 'function'
+      ) {
+        // Node keeps the first directory a process enables, so nx's own call
+        // later finds the cache on and leaves it here.
+        const status = enableCompileCache(privateCacheDir)?.status;
+        cacheStatus = typeof status === 'number' ? status : undefined;
+      }
+    } catch {}
+  }
   let records = 0;
   // A tenth of a unit is enough for any value here, and it keeps each test
   // file's records under the printed limit.
@@ -910,9 +933,13 @@ function install(file) {
           ? generator
           : undefined,
       ...systemSnapshot(),
+      arm,
+      cacheStatus,
       disk: isDaemon ? diskSnapshot() : undefined,
       host: isDaemon ? hostFacts() : undefined,
       cwdFs: isDaemon ? mountFacts('.') : undefined,
+      // Whether the private cache directory shares a filesystem with nx's.
+      sameFs: isDaemon ? sameDevice(dirname(file), NX_TMP_DIR) : undefined,
     };
   });
 
@@ -1064,9 +1091,9 @@ function install(file) {
   // CPU-starved daemon ticks late, so a change lies between two runs. Around
   // each uninterruptible (D) run the watcher reads the target's scheduler,
   // fault and I/O counters and the container's throttling and I/O stall, and
-  // during it, where the target and each of its threads wait. A stat read
-  // holds a reference to the target's memory, and the reader frees that memory
-  // if the target let go of it meanwhile: the slowest read and scan show that.
+  // during it, where the target's main thread waits. A stat read holds a
+  // reference to the target's memory, and the reader frees that memory if the
+  // target let go of it meanwhile: the slowest read shows that.
   let flushWatch = () => {};
   if (isDaemon) {
     try {
@@ -1088,11 +1115,7 @@ function install(file) {
         target.droppedRuns = 0;
         target.boundaries = 0;
         target.diskSnapshots = 0;
-        target.scans = 0;
-        target.lastScanAt = -Infinity;
-        target.threadKeys = { keys: MAX_THREAD_KEYS };
         target.maxReadMs = 0;
-        target.maxScanMs = 0;
       }
       const startedAt = clock();
       const since = Math.round(origin + startedAt);
@@ -1160,19 +1183,6 @@ function install(file) {
         if (site in run.wchan || Object.keys(run.wchan).length < 6) {
           run.wchan[site] = (run.wchan[site] ?? 0) + 1;
         }
-        if (
-          run.n >= 2 &&
-          target.scans < MAX_SCANS &&
-          now - target.lastScanAt >= SCAN_EVERY_MS
-        ) {
-          target.scans++;
-          target.lastScanAt = now;
-          run.threads ??= {};
-          const scanStart = clock();
-          scanThreads(target.pid, run.threads, target.threadKeys);
-          target.maxScanMs = Math.max(target.maxScanMs, clock() - scanStart);
-          run.scans = (run.scans ?? 0) + 1;
-        }
       };
       const report = (target) => {
         if (target.reported) return;
@@ -1192,7 +1202,6 @@ function install(file) {
             last: target.last,
             maxLateMs,
             maxReadMs: target.maxReadMs,
-            maxScanMs: target.maxScanMs,
             end:
               target.deadAt === undefined
                 ? undefined
@@ -1328,6 +1337,58 @@ function install(file) {
       true
     );
   };
+  // Which directory the compile cache is on in: nx's, the private one or none.
+  const cacheKind = () => {
+    try {
+      const dir = getCompileCacheDir();
+      if (typeof dir !== 'string' || dir === '') {
+        return 'none';
+      }
+      if (dir === privateCacheDir || dir.startsWith(privateCacheDir + '/')) {
+        return 'private';
+      }
+      return dir.startsWith(NX_TMP_DIR + '/') ? 'shared' : '<other>';
+    } catch {
+      return undefined;
+    }
+  };
+  const moduleCount = () => {
+    try {
+      const cache = require.cache;
+      const count = types.isProxy(cache)
+        ? undefined
+        : Object.keys(cache).length;
+      return Number.isInteger(count) ? count : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  // Node writes the compile cache once the 'exit' event is over, so its time
+  // is otherwise part of the exit tail. Writing it here times it, and Node then
+  // finds nothing left to write.
+  let flushed = false;
+  const flushCache = () => {
+    if (!usesCompileCache || flushed) return;
+    flushed = true;
+    const t = clock();
+    let ok = false;
+    try {
+      if (typeof flushCompileCache === 'function') {
+        flushCompileCache();
+        ok = true;
+      }
+    } catch {}
+    write(
+      'flushed',
+      () => ({
+        ms: clock() - t,
+        ok,
+        modules: moduleCount(),
+        cache: cacheKind(),
+      }),
+      true
+    );
+  };
   // An 'exit' listener would count toward the process's listener limit, whose
   // warning goes to stderr.
   const emit = process.emit;
@@ -1345,6 +1406,9 @@ function install(file) {
     } finally {
       try {
         afterExit(listeners);
+      } catch {}
+      try {
+        flushCache();
       } catch {}
     }
   };

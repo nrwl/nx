@@ -4,6 +4,7 @@ import {
   fstatSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readSync,
 } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -22,6 +23,10 @@ process.env.NX_VERBOSE_LOGGING = 'false';
 // private directory, printed between NXPROBE markers after the file's tests.
 // Command output stays the same apart from the one exception the probe names,
 // and any probe failure leaves it switched off.
+// The sorted test files take turns at nx's compile cache: 'shared' leaves it
+// as it is, 'private' gives the file's nx processes a directory of their own
+// and 'off' turns it off.
+const COMPILE_CACHE_ARMS = ['shared', 'private', 'shared', 'private', 'off'];
 let probeFile: string | undefined;
 try {
   // Global setup creates it on CI only, and teardown removes it.
@@ -35,6 +40,12 @@ try {
     const directory = mkdtempSync(join(runDirectory, 'first-command-probe-'));
     probeFile = join(directory, 'records.ndjson');
     const probeRequire = `--require "${probePath}"`;
+    const testFiles = readdirSync(__dirname)
+      .filter((name) => name.endsWith('.test.ts'))
+      .sort();
+    const index = testFiles.indexOf(basename(expect.getState().testPath ?? ''));
+    process.env.NX_E2E_FIRST_COMMAND_PROBE_ARM =
+      COMPILE_CACHE_ARMS[Math.max(index, 0) % COMPILE_CACHE_ARMS.length];
     process.env.NX_E2E_FIRST_COMMAND_PROBE_FILE = probeFile;
     if (!process.env.NODE_OPTIONS?.includes(probeRequire)) {
       process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, probeRequire]
@@ -55,6 +66,7 @@ const FIRST_EVENTS: ReadonlySet<unknown> = new Set([
   'dlopen',
   'exit',
   'exited',
+  'flushed',
   'reparented',
   'start',
   'watch',
