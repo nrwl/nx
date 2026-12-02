@@ -37,9 +37,8 @@ describe('update-ai-agents-to-plugins migration', () => {
     expect(settings.extraKnownMarketplaces).toEqual({
       'nx-plugins': {
         source: {
-          source: 'github',
-          repo: 'nrwl/nx-ai-agents-config',
-          path: 'plugins/.claude-plugin/marketplace.json',
+          source: 'url',
+          url: 'https://raw.githubusercontent.com/nrwl/nx-ai-agents-config/main/plugins/.claude-plugin/marketplace.json',
         },
       },
     });

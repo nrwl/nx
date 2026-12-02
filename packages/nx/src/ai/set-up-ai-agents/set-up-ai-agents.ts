@@ -22,7 +22,7 @@ import { getInstalledNxVersion } from '../../utils/installed-nx-version';
 import {
   AI_AGENTS_CONFIG_REPO,
   analyticsDomain,
-  CLAUDE_MARKETPLACE_PATH,
+  CLAUDE_MARKETPLACE_URL,
   claudeMcpJsonPath,
   COPIED_NX_SKILLS,
   LEGACY_CLAUDE_MARKETPLACE,
@@ -337,8 +337,10 @@ function removeCopiedSkills(tree: Tree, skillsDir: string): boolean {
 
 /**
  * Declares the marketplace of the Nx plugins. A workspace that already declares
- * it keeps its own source (e.g. the raw-URL form). The marketplace of the
- * legacy plugin is removed only when it is exactly what Nx used to write.
+ * it keeps its own source, except the `github` source with a `path` that
+ * pre-release versions of Nx wrote, which Claude Code resolves to the legacy
+ * plugin. The marketplace of the legacy plugin is removed only when it is
+ * exactly what Nx used to write.
  */
 function claudeMarketplaces(existing: Record<string, any> | undefined) {
   const marketplaces = { ...existing };
@@ -351,12 +353,19 @@ function claudeMarketplaces(existing: Record<string, any> | undefined) {
   ) {
     delete marketplaces[LEGACY_CLAUDE_MARKETPLACE];
   }
+  if (
+    isDeepStrictEqual(marketplaces[NX_PLUGINS_MARKETPLACE], {
+      source: {
+        source: 'github',
+        repo: AI_AGENTS_CONFIG_REPO,
+        path: 'plugins/.claude-plugin/marketplace.json',
+      },
+    })
+  ) {
+    delete marketplaces[NX_PLUGINS_MARKETPLACE];
+  }
   marketplaces[NX_PLUGINS_MARKETPLACE] ??= {
-    source: {
-      source: 'github',
-      repo: AI_AGENTS_CONFIG_REPO,
-      path: CLAUDE_MARKETPLACE_PATH,
-    },
+    source: { source: 'url', url: CLAUDE_MARKETPLACE_URL },
   };
   return marketplaces;
 }

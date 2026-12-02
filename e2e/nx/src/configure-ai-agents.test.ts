@@ -64,9 +64,8 @@ describe('configure-ai-agents', () => {
     // Claude uses the Nx plugin from the nx-plugins marketplace
     const settings = JSON.parse(readFile('.claude/settings.json'));
     expect(settings.extraKnownMarketplaces['nx-plugins'].source).toEqual({
-      source: 'github',
-      repo: 'nrwl/nx-ai-agents-config',
-      path: 'plugins/.claude-plugin/marketplace.json',
+      source: 'url',
+      url: 'https://raw.githubusercontent.com/nrwl/nx-ai-agents-config/main/plugins/.claude-plugin/marketplace.json',
     });
     expect(settings.enabledPlugins['nx@nx-plugins']).toBe(true);
     expect(fileExists(tmpProjPath('CLAUDE.md'))).toBeFalsy();

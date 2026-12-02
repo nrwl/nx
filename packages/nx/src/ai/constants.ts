@@ -82,15 +82,12 @@ export const AI_AGENTS_CONFIG_REPO = 'nrwl/nx-ai-agents-config';
 /** The marketplace that lists the Nx agent plugins, for Claude Code and Codex. */
 export const NX_PLUGINS_MARKETPLACE = 'nx-plugins';
 
-/** Where Claude Code finds the marketplace inside {@link AI_AGENTS_CONFIG_REPO}. */
-export const CLAUDE_MARKETPLACE_PATH =
-  'plugins/.claude-plugin/marketplace.json';
-
 /**
- * The same marketplace by URL. `claude plugin marketplace add` cannot take a
- * path inside a repository, so the user-level install adds it this way.
+ * The Claude Code marketplace of the Nx plugins, by URL. Claude Code ignores
+ * `path` in a `github` marketplace source and reads the repository's root
+ * marketplace instead, which lists only the legacy plugin.
  */
-export const CLAUDE_MARKETPLACE_URL = `https://raw.githubusercontent.com/${AI_AGENTS_CONFIG_REPO}/main/${CLAUDE_MARKETPLACE_PATH}`;
+export const CLAUDE_MARKETPLACE_URL = `https://raw.githubusercontent.com/${AI_AGENTS_CONFIG_REPO}/main/plugins/.claude-plugin/marketplace.json`;
 
 export const NX_PLUGIN = `nx@${NX_PLUGINS_MARKETPLACE}`;
 export const NX_CLOUD_PLUGIN = `nx-cloud@${NX_PLUGINS_MARKETPLACE}`;

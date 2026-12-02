@@ -167,9 +167,8 @@ describe('setup-ai-agents generator', () => {
         expect(config.extraKnownMarketplaces).toEqual({
           'nx-plugins': {
             source: {
-              source: 'github',
-              repo: 'nrwl/nx-ai-agents-config',
-              path: 'plugins/.claude-plugin/marketplace.json',
+              source: 'url',
+              url: 'https://raw.githubusercontent.com/nrwl/nx-ai-agents-config/main/plugins/.claude-plugin/marketplace.json',
             },
           },
         });
@@ -197,9 +196,8 @@ describe('setup-ai-agents generator', () => {
         expect(config.extraKnownMarketplaces).toEqual({
           'nx-plugins': {
             source: {
-              source: 'github',
-              repo: 'nrwl/nx-ai-agents-config',
-              path: 'plugins/.claude-plugin/marketplace.json',
+              source: 'url',
+              url: 'https://raw.githubusercontent.com/nrwl/nx-ai-agents-config/main/plugins/.claude-plugin/marketplace.json',
             },
           },
         });
@@ -565,7 +563,7 @@ describe('setup-ai-agents generator', () => {
         const marketplace = {
           source: {
             source: 'url',
-            url: 'https://raw.githubusercontent.com/nrwl/nx-ai-agents-config/main/plugins/.claude-plugin/marketplace.json',
+            url: 'https://raw.githubusercontent.com/my-org/nx-ai-agents-config/main/plugins/.claude-plugin/marketplace.json',
           },
         };
         tree.write(
@@ -585,6 +583,39 @@ describe('setup-ai-agents generator', () => {
           'nx-plugins': marketplace,
         });
         expect(config.enabledPlugins).toEqual({ 'nx@nx-plugins': true });
+      });
+
+      it('should replace the github source with a path that pre-release versions wrote', async () => {
+        tree.write(
+          '.claude/settings.json',
+          JSON.stringify({
+            extraKnownMarketplaces: {
+              'nx-plugins': {
+                source: {
+                  source: 'github',
+                  repo: 'nrwl/nx-ai-agents-config',
+                  path: 'plugins/.claude-plugin/marketplace.json',
+                },
+              },
+            },
+          })
+        );
+
+        await setupAiAgentsGenerator(tree, {
+          directory: '.',
+          agents: ['claude'],
+        });
+
+        expect(
+          readJson(tree, '.claude/settings.json').extraKnownMarketplaces
+        ).toEqual({
+          'nx-plugins': {
+            source: {
+              source: 'url',
+              url: 'https://raw.githubusercontent.com/nrwl/nx-ai-agents-config/main/plugins/.claude-plugin/marketplace.json',
+            },
+          },
+        });
       });
 
       it('should enable the nx-cloud plugin when connected to Nx Cloud', async () => {
