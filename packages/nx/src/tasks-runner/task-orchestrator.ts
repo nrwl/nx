@@ -1,15 +1,12 @@
 import { defaultMaxListeners } from 'events';
 import type { OutputStyle } from '../command-line/yargs-utils/shared-options';
 import { appendFileSync, statSync, writeFileSync } from 'fs';
-import { relative } from 'path';
 import { performance } from 'perf_hooks';
-import * as pc from 'picocolors';
 import { NxJsonConfiguration } from '../config/nx-json';
 import { ProjectGraph } from '../config/project-graph';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import { Task, TaskGraph } from '../config/task-graph';
 import { DaemonClient } from '../daemon/client/client';
-import { runCommands } from '../executors/run-commands/run-commands.impl';
 import { getTaskDetails, hashTask, hashTasks } from '../hasher/hash-task';
 import { walkTaskGraph } from './task-graph-utils';
 import { TaskHasher } from '../hasher/task-hasher';
@@ -39,7 +36,6 @@ import {
   printsTaskOutput,
   shouldGroupBatchOutput,
 } from '../utils/output';
-import { combineOptionsForExecutor, Options } from '../utils/params';
 import { workspaceRoot } from '../utils/workspace-root';
 import { isErrorLike } from '../utils/is-error-like';
 import {
@@ -54,7 +50,6 @@ import { DefaultTasksRunnerOptions } from './default-tasks-runner';
 import { ForkedProcessTaskRunner } from './forked-process-task-runner';
 import { isTuiEnabled } from './is-tui-enabled';
 import { TaskMetadata, TaskResult } from './life-cycle';
-import { PseudoTtyProcess } from './pseudo-terminal';
 import { waitForReadiness } from './readiness/probes';
 import { READY_URL_ENV } from './readiness/ready-signal';
 import { ReadySignalServer } from './readiness/ready-signal-server';
@@ -77,8 +72,13 @@ import {
 } from './readiness/ready-when';
 import { BatchProcess } from './running-tasks/batch-process';
 import { NoopChildProcess } from './running-tasks/noop-child-process';
-import { getColor, writePrefixedLines } from './running-tasks/output-prefix';
 import { RunningTask } from './running-tasks/running-task';
+import {
+  launchTask,
+  launchTaskInForkedProcess,
+  pipeOutputCapture,
+  type TaskLaunchContext,
+} from './task-launch';
 import { SharedRunningTask } from './running-tasks/shared-running-task';
 import {
   getEnvVariablesForBatchProcess,
@@ -93,9 +93,7 @@ import { Batch, TasksSchedule } from './tasks-schedule';
 import {
   calculateReverseDeps,
   expandInitiatingTasksThroughNoop,
-  getExecutorForTask,
   getPrintableCommandArgsForTask,
-  getTargetConfigurationForTask,
   getTaskHash,
   hashTaskOverrides,
   removeTasksFromTaskGraph,
@@ -1764,236 +1762,55 @@ export class TaskOrchestrator {
     }
   }
 
-  private async runTask(
+  private runTask(
     task: Task,
     streamOutput: boolean,
     env: { [p: string]: string | undefined; TZ?: string },
     temporaryOutputPath: string,
     pipeOutput: boolean
   ): Promise<RunningTask> {
-    const shouldPrefix =
-      streamOutput &&
-      process.env.NX_PREFIX_OUTPUT === 'true' &&
-      !this.tuiEnabled;
-    const targetConfiguration = getTargetConfigurationForTask(
+    return launchTask(
+      this.launchContext(),
       task,
-      this.projectGraph
+      streamOutput,
+      env,
+      temporaryOutputPath,
+      pipeOutput,
+      () =>
+        !this.tasksSchedule.hasTasks() && this.runningContinuousTasks.size === 0
     );
-    if (!targetConfiguration) {
-      throw new Error(
-        `Cannot find target "${task.target.target}" for task "${task.id}".`
-      );
-    }
-    if (
-      process.env.NX_RUN_COMMANDS_DIRECTLY !== 'false' &&
-      targetConfiguration.executor === 'nx:run-commands'
-    ) {
-      try {
-        const { schema } = getExecutorForTask(task, this.projects);
-        const combinedOptions = combineOptionsForExecutor(
-          task.overrides as Options,
-          task.target.configuration ??
-            targetConfiguration.defaultConfiguration ??
-            '',
-          targetConfiguration,
-          schema,
-          task.target.project,
-          relative(task.projectRoot ?? workspaceRoot, process.cwd()),
-          process.env.NX_VERBOSE_LOGGING === 'true'
-        );
-        if (streamOutput) {
-          const args = getPrintableCommandArgsForTask(task);
-          output.logCommand(args.join(' '));
-        }
-        const runCommandsOptions = {
-          ...combinedOptions,
-          usePty:
-            this.tuiEnabled ||
-            (!this.tasksSchedule.hasTasks() &&
-              this.runningContinuousTasks.size === 0),
-          streamOutput: streamOutput && !shouldPrefix,
-        };
-
-        // The TUI discards stderr, so run-commands warnings go to the task output
-        const warnings: string[] = [];
-        // As in a forked run, run-commands builds its env on the task env
-        const runningTask = await runCommands(
-          runCommandsOptions,
-          {
-            root: workspaceRoot, // only root is needed in runCommands
-          } as any,
-          task,
-          env,
-          this.tuiEnabled ? (message) => warnings.push(message) : undefined
-        );
-
-        this.runningRunCommandsTasks.set(task.id, runningTask);
-        runningTask.onExit(() => {
-          this.runningRunCommandsTasks.delete(task.id);
-        });
-
-        if (shouldPrefix) {
-          const color = getColor(task.target.project);
-          const formattedPrefix = pc.bold(color(`${task.target.project}:`));
-          runningTask.onOutput((chunk) => {
-            writePrefixedLines(chunk, formattedPrefix);
-          });
-        } else if (this.tuiEnabled) {
-          if (runningTask instanceof PseudoTtyProcess) {
-            // This is an external of a the pseudo terminal where a task is running and can be passed to the TUI
-            this.options.lifeCycle.registerRunningTask?.(
-              task.id,
-              runningTask.getPtyHandles()
-            );
-            runningTask.onOutput((output) => {
-              this.options.lifeCycle.appendTaskOutput?.(task.id, output, true);
-            });
-          } else {
-            this.options.lifeCycle.registerRunningTaskWithEmptyParser?.(
-              task.id
-            );
-            runningTask.onOutput((output) => {
-              this.options.lifeCycle.appendTaskOutput?.(task.id, output, false);
-            });
-          }
-          for (const warning of warnings) {
-            this.options.lifeCycle.appendTaskOutput?.(
-              task.id,
-              `${pc.yellow(warning)}\r\n`,
-              false
-            );
-          }
-        }
-
-        runningTask.onExit((code, terminalOutput) => {
-          if (!streamOutput && !shouldPrefix) {
-            this.options.lifeCycle.printTaskTerminalOutput?.(
-              task,
-              code === 0 ? 'success' : 'failure',
-              terminalOutput
-            );
-          }
-          // A continuous task never reaches postRunSteps, so exiting is its
-          // only chance to leave its output on disk. A discrete one is written
-          // there instead, whatever its output style — writing here too would
-          // just duplicate it.
-          if (task.continuous) {
-            writeFileSync(temporaryOutputPath, terminalOutput);
-          }
-        });
-
-        return runningTask;
-      } catch (e) {
-        if (process.env.NX_VERBOSE_LOGGING === 'true') {
-          console.error(e);
-        } else {
-          console.error(isErrorLike(e) ? e.message : e);
-        }
-        const terminalOutput = isErrorLike(e) ? (e.stack ?? e.message) : '';
-        writeFileSync(temporaryOutputPath, terminalOutput);
-        this.tasksWithPersistedOutput.add(task.id);
-        return new NoopChildProcess({
-          code: 1,
-          terminalOutput,
-        });
-      }
-    } else if (targetConfiguration.executor === 'nx:noop') {
-      writeFileSync(temporaryOutputPath, '');
-      this.tasksWithPersistedOutput.add(task.id);
-      return new NoopChildProcess({
-        code: 0,
-        terminalOutput: '',
-      });
-    } else {
-      // cache prep
-      const runningTask = await this.runTaskInForkedProcess(
-        task,
-        env,
-        pipeOutput,
-        temporaryOutputPath,
-        streamOutput
-      );
-      // Every forked path leaves the file behind whatever the output style:
-      // the pseudo-terminal and prefixed processes write it when they exit,
-      // the direct-output capture has the child write it itself, and the
-      // fork-failure fallback writes the error. Continuous tasks depend on
-      // that — they never reach postRunSteps.
-      this.tasksWithPersistedOutput.add(task.id);
-      if (this.tuiEnabled) {
-        if (runningTask instanceof PseudoTtyProcess) {
-          // This is an external of a the pseudo terminal where a task is running and can be passed to the TUI
-          this.options.lifeCycle.registerRunningTask?.(
-            task.id,
-            runningTask.getPtyHandles()
-          );
-          runningTask.onOutput((output) => {
-            this.options.lifeCycle.appendTaskOutput?.(task.id, output, true);
-          });
-        } else if (
-          'onOutput' in runningTask &&
-          typeof runningTask.onOutput === 'function'
-        ) {
-          // Register task that can provide progressive output but isn't interactive (e.g., NodeChildProcessWithNonDirectOutput)
-          this.options.lifeCycle.registerRunningTaskWithEmptyParser?.(task.id);
-          runningTask.onOutput((output) => {
-            this.options.lifeCycle.appendTaskOutput?.(task.id, output, false);
-          });
-        } else {
-          // Fallback for tasks that don't support progressive output
-          this.options.lifeCycle.registerRunningTaskWithEmptyParser?.(task.id);
-        }
-      }
-
-      return runningTask;
-    }
   }
 
-  private async runTaskInForkedProcess(
+  private runTaskInForkedProcess(
     task: Task,
     env: NodeJS.ProcessEnv,
     pipeOutput: boolean,
     temporaryOutputPath: string,
     streamOutput: boolean
   ) {
-    try {
-      const usePtyFork = process.env.NX_NATIVE_COMMAND_RUNNER !== 'false';
+    return launchTaskInForkedProcess(
+      this.launchContext(),
+      task,
+      env,
+      pipeOutput,
+      temporaryOutputPath,
+      streamOutput
+    );
+  }
 
-      // Disable the pseudo terminal if this is a run-many or when running a continuous task as part of a run-one
-      const disablePseudoTerminal =
-        !this.tuiEnabled && (!this.initiatingProject || !!task.continuous);
-      // The full graph lets an executor see dependencies other agents ran
-      const childProcess = usePtyFork
-        ? await this.forkedProcessTaskRunner.forkProcess(task, {
-            temporaryOutputPath,
-            streamOutput,
-            pipeOutput,
-            taskGraph: this.fullTaskGraph,
-            env,
-            disablePseudoTerminal,
-          })
-        : await this.forkedProcessTaskRunner.forkProcessLegacy(task, {
-            temporaryOutputPath,
-            streamOutput,
-            pipeOutput,
-            taskGraph: this.fullTaskGraph,
-            env,
-          });
-
-      return childProcess;
-    } catch (e) {
-      if (process.env.NX_VERBOSE_LOGGING === 'true') {
-        console.error(e);
-      }
-      const terminalOutput = isErrorLike(e) ? (e.stack ?? e.message) : '';
-      // No process ever started, so nothing else will write the file. Record
-      // why, so the task's terminal output path resolves to the fork error
-      // rather than to nothing.
-      writeFileSync(temporaryOutputPath, terminalOutput);
-      return new NoopChildProcess({
-        code: 1,
-        terminalOutput,
-      });
-    }
+  // Read per call: specs build the orchestrator without its field initializers
+  private launchContext(): TaskLaunchContext {
+    return {
+      options: this.options,
+      projectGraph: this.projectGraph,
+      projects: this.projects,
+      fullTaskGraph: this.fullTaskGraph,
+      tuiEnabled: this.tuiEnabled,
+      initiatingProject: this.initiatingProject,
+      forkedProcessTaskRunner: this.forkedProcessTaskRunner,
+      tasksWithPersistedOutput: this.tasksWithPersistedOutput,
+      runningRunCommandsTasks: this.runningRunCommandsTasks,
+    };
   }
 
   async startContinuousTask(task: Task, groupId: number) {
@@ -2922,38 +2739,8 @@ export class TaskOrchestrator {
 
   // region utils
 
-  private async pipeOutputCapture(task: Task) {
-    try {
-      if (process.env.NX_NATIVE_COMMAND_RUNNER !== 'false') {
-        return true;
-      }
-
-      // The log probe reads the captured output. Read from the config, because
-      // the probe resolves against the env that depends on this
-      const readyWhen = getReadyWhenConfig(task, this.projectGraph);
-      if (
-        typeof readyWhen === 'object' &&
-        readyWhen &&
-        'logMatches' in readyWhen
-      ) {
-        return true;
-      }
-
-      // When TUI is enabled, we need to use pipe output capture to support
-      // progressive output streaming via the onOutput callback
-      if (this.tuiEnabled) {
-        return true;
-      }
-
-      const { schema } = getExecutorForTask(task, this.projects);
-
-      return (
-        schema.outputCapture === 'pipe' ||
-        process.env.NX_STREAM_OUTPUT === 'true'
-      );
-    } catch (e) {
-      return false;
-    }
+  private pipeOutputCapture(task: Task) {
+    return pipeOutputCapture(this.launchContext(), task);
   }
 
   private shouldCacheTaskResult(task: Task, code: number) {
