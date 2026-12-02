@@ -489,11 +489,12 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     if (loadResult.createNodesPattern) {
       // Used only while the cache is enabled, which is checked per call so
       // turning it off reaches a running daemon.
-      this.evaluationCache = new EvaluationCache(
+      const evaluationCache = new EvaluationCache(
         this.name,
         this.index,
         this.plugin
       );
+      this.evaluationCache = evaluationCache;
       const sendCreateNodes = async (
         configFiles: string[],
         ctx: CreateNodesContext
@@ -506,7 +507,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         // The first entry has no inputs to carry forward, so it needs a
         // run that reads everything.
         const bypassPluginCaches =
-          !!startedNs && !this.evaluationCache.hasEntry();
+          !!startedNs && !evaluationCache.hasEntry();
         const result = await this.sendRequest('createNodes', {
           configFiles,
           context: ctx,
@@ -516,7 +517,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         if (result.success === false) {
           throw result.error;
         }
-        if (startedNs && result.envReads) {
+        if (readTrace && traceId && startedNs && result.envReads) {
           await this.storeEvaluation(
             configFiles,
             ctx,
@@ -535,7 +536,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         ctx: CreateNodesContext
       ) =>
         isReadTracingEnabled()
-          ? this.evaluationCache.lookup(configFiles, ctx).catch((e) => {
+          ? evaluationCache.lookup(configFiles, ctx).catch((e) => {
               logger.verbose(
                 `[isolated-plugin] could not read cached createNodes results for "${this.name}": ${e}`
               );
@@ -645,7 +646,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   private async storeEvaluation(
     configFiles: string[],
     ctx: CreateNodesContext,
-    results: Awaited<ReturnType<IsolatedPlugin['createNodes'][1]>>,
+    results: Awaited<ReturnType<NonNullable<IsolatedPlugin['createNodes']>[1]>>,
     envReads: EnvReads,
     readTrace: TraceMarkers,
     traceId: string,
@@ -660,7 +661,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         );
         return;
       }
-      await this.evaluationCache.store(
+      await this.evaluationCache?.store(
         configFiles,
         ctx,
         results,
