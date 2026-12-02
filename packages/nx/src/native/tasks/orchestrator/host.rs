@@ -8,6 +8,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::core::{LaunchCheck, SharedCheck};
+use crate::native::tasks::running_tasks_service::TaskReadiness;
+
 pub trait Host {
     /// One host operation, named by `kind`, with a JSON payload and result
     fn call(&self, kind: &'static str, payload: Value)
@@ -366,8 +369,185 @@ impl HostCalls<'_> {
     }
 
     /// Kills the processes JS tracks itself: forked workers, batch workers
-    /// and run-commands children
-    pub async fn cleanup_processes(&self) -> anyhow::Result<()> {
-        self.call_unit("cleanupProcesses", Value::Null).await
+    /// and run-commands children other than `except` (killed as tasks)
+    pub async fn cleanup_processes(&self, except: &[String]) -> anyhow::Result<()> {
+        self.call_unit("cleanupProcesses", json!({ "exceptTaskIds": except }))
+            .await
+    }
+
+    // region running tasks rows, through the process-wide service
+
+    pub async fn service_get_running_tasks(
+        &self,
+        task_ids: &[String],
+    ) -> anyhow::Result<Vec<String>> {
+        self.call("serviceGetRunningTasks", json!({ "taskIds": task_ids }))
+            .await
+    }
+
+    pub async fn service_add_running_task(&self, task_id: &str) -> anyhow::Result<()> {
+        self.call_unit("serviceAddRunningTask", json!({ "taskId": task_id }))
+            .await
+    }
+
+    pub async fn service_remove_running_task(&self, task_id: &str) -> anyhow::Result<()> {
+        self.call_unit("serviceRemoveRunningTask", json!({ "taskId": task_id }))
+            .await
+    }
+
+    pub async fn service_get_task_readiness(
+        &self,
+        task_id: &str,
+    ) -> anyhow::Result<Option<TaskReadiness>> {
+        let status: Option<u8> = self
+            .call("serviceGetTaskReadiness", json!({ "taskId": task_id }))
+            .await?;
+        status.map(readiness_from_js).transpose()
+    }
+
+    /// Never fails: only other processes read the row
+    pub async fn service_publish_readiness(
+        &self,
+        task_id: &str,
+        status: TaskReadiness,
+        url: Option<&str>,
+    ) -> anyhow::Result<()> {
+        self.call_unit(
+            "servicePublishReadiness",
+            json!({ "taskId": task_id, "status": status as u8, "url": url }),
+        )
+        .await
+    }
+
+    /// The url a producer another process runs reported with its readiness
+    pub async fn read_ready_url(&self, task_id: &str) -> anyhow::Result<Option<String>> {
+        self.call("readReadyUrl", json!({ "taskId": task_id }))
+            .await
+    }
+
+    // endregion
+
+    // region continuous tasks and readiness
+
+    /// The life cycle's `setTaskReadiness`
+    pub async fn set_task_readiness(
+        &self,
+        task_id: &str,
+        status: TaskReadiness,
+    ) -> anyhow::Result<()> {
+        self.call_unit(
+            "setTaskReadiness",
+            json!({ "taskId": task_id, "status": status as u8 }),
+        )
+        .await
+    }
+
+    /// Works out the launch env and checks `readyWhen` as far as it can
+    /// before the wait for producers
+    pub async fn prepare_continuous_task(&self, task_id: &str) -> anyhow::Result<()> {
+        self.call_unit("prepareContinuousTask", json!({ "taskId": task_id }))
+            .await
+    }
+
+    /// Adds the producers' url and resolves the task's own readiness check
+    pub async fn resolve_continuous_launch(
+        &self,
+        task_id: &str,
+        ready_url_env: &HashMap<String, String>,
+    ) -> anyhow::Result<LaunchCheck> {
+        self.call(
+            "resolveContinuousLaunch",
+            json!({ "taskId": task_id, "readyUrlEnv": ready_url_env }),
+        )
+        .await
+    }
+
+    /// Starts a prepared continuous task; its exit is reported back
+    pub async fn start_continuous(&self, task_id: &str, is_last_task: bool) -> anyhow::Result<()> {
+        self.call_unit(
+            "startContinuous",
+            json!({ "taskId": task_id, "isLastTask": is_last_task }),
+        )
+        .await
+    }
+
+    /// Follows a task another process runs; its exit is reported back
+    pub async fn start_shared_task(&self, task_id: &str) -> anyhow::Result<()> {
+        self.call_unit("startSharedTask", json!({ "taskId": task_id }))
+            .await
+    }
+
+    pub async fn shared_readiness_check(&self, task_id: &str) -> anyhow::Result<SharedCheck> {
+        self.call("sharedReadinessCheck", json!({ "taskId": task_id }))
+            .await
+    }
+
+    pub async fn warn_unchecked_readiness(
+        &self,
+        task_id: &str,
+        reason: &str,
+    ) -> anyhow::Result<()> {
+        self.call_unit(
+            "warnUncheckedReadiness",
+            json!({ "taskId": task_id, "reason": reason }),
+        )
+        .await
+    }
+
+    /// Runs the task's probe; its verdict is reported back
+    pub async fn start_readiness_probe(&self, task_id: &str) -> anyhow::Result<()> {
+        self.call_unit("startReadinessProbe", json!({ "taskId": task_id }))
+            .await
+    }
+
+    pub async fn abort_readiness_probe(&self, task_id: &str) -> anyhow::Result<()> {
+        self.call_unit("abortReadinessProbe", json!({ "taskId": task_id }))
+            .await
+    }
+
+    /// Aborts every probe and the ready-signal server; resolves once the
+    /// probes have settled
+    pub async fn stop_readiness_probes(&self) -> anyhow::Result<()> {
+        self.call_unit("stopReadinessProbes", Value::Null).await
+    }
+
+    /// Prints why a producer failed its check and keeps it for its log
+    pub async fn report_readiness_failure(
+        &self,
+        task_id: &str,
+        message: &str,
+    ) -> anyhow::Result<()> {
+        self.call_unit(
+            "reportReadinessFailure",
+            json!({ "taskId": task_id, "message": message }),
+        )
+        .await
+    }
+
+    pub async fn set_end_time(&self, task_id: &str) -> anyhow::Result<()> {
+        self.call_unit("setEndTime", json!({ "taskId": task_id }))
+            .await
+    }
+
+    // endregion
+
+    pub async fn log(&self, message: &str) -> anyhow::Result<()> {
+        self.call_unit("log", json!({ "message": message, "error": false }))
+            .await
+    }
+
+    pub async fn log_error(&self, message: &str) -> anyhow::Result<()> {
+        self.call_unit("log", json!({ "message": message, "error": true }))
+            .await
+    }
+}
+
+/// `TaskReadiness` as napi numbers it
+fn readiness_from_js(status: u8) -> anyhow::Result<TaskReadiness> {
+    match status {
+        0 => Ok(TaskReadiness::Pending),
+        1 => Ok(TaskReadiness::Ready),
+        2 => Ok(TaskReadiness::Failed),
+        other => anyhow::bail!("Unknown task readiness {}", other),
     }
 }
