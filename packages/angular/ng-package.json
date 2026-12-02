@@ -8,8 +8,6 @@
   "allowedNonPeerDependencies": [
     "nx",
     "@nx/",
-    "@phenomnomnominal/tsquery",
-    "@typescript-eslint/",
     "jsonc-parser",
     "magic-string",
     "picocolors",
