@@ -654,7 +654,7 @@ fn external_instructions(external_deps: hashbrown::HashSet<&String>) -> Vec<Hash
 /// Without an exact `<pkg>` or non-link `npm:<pkg>` node, every installed version
 /// matches: picking one by `HashMap` order would vary per process, and a bump to
 /// any of them can change what the task does.
-fn find_external_dependency_node_names<'a>(
+pub(super) fn find_external_dependency_node_names<'a>(
     package_name: &str,
     project_graph: &'a ProjectGraph,
     cache: &OnceLock<OnceCache<Vec<String>>>,
