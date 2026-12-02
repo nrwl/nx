@@ -42,7 +42,6 @@ static GLOBAL_TELEMETRY: OnceCell<Arc<TelemetryService>> = OnceCell::new();
 pub fn track_event(event_name: String, parameters: Option<HashMap<String, String>>) -> Result<()> {
     tracing::trace!("Tracking event: {}", event_name);
     if let Some(telemetry) = GLOBAL_TELEMETRY.get() {
-        telemetry.persist_session_refreshes();
         telemetry.track_event_impl(event_name, parameters)?;
     } else {
         tracing::trace!("Telemetry not initialized, skipping event");
@@ -63,7 +62,6 @@ pub fn track_page_view(
         page_location
     );
     if let Some(telemetry) = GLOBAL_TELEMETRY.get() {
-        telemetry.persist_session_refreshes();
         telemetry.track_page_view_impl(page_title, page_location, parameters)?;
     } else {
         tracing::trace!("Telemetry not initialized, skipping page view");
@@ -73,7 +71,7 @@ pub fn track_page_view(
 
 /// Initialize telemetry using a DB connection.
 /// Gets/creates the session ID from the DB, stores the connection
-/// for persisting session refreshes on flush, and returns the session ID
+/// for persisting session refreshes, and returns the session ID
 /// so the caller can set it as an env var for child processes.
 /// Used by CLI and daemon.
 #[napi]
@@ -148,8 +146,8 @@ pub fn initialize_telemetry_with_session_id(
         workspace_id
     );
 
-    // A session outside the rate drops this process's sampled events, which is
-    // all a plugin worker reports. Its client waits for an event it can send.
+    // A session outside the rate drops every sampled event this process tracks,
+    // so its client waits for an event it can send.
     let sends_sampled_events = is_session_within_rate(&session_id, sampled_event_rate);
     init_service(
         sends_sampled_events,
@@ -173,8 +171,8 @@ pub fn initialize_telemetry_with_session_id(
 
 fn init_service(build_client: bool, opts: TelemetryOptions) -> Result<()> {
     let service = TelemetryService::new(opts)?;
-    if build_client {
-        service.ensure_client();
+    if build_client && !service.ensure_client() {
+        return Err(Error::from_reason("Failed to create HTTP client"));
     }
 
     GLOBAL_TELEMETRY
@@ -190,7 +188,6 @@ fn init_service(build_client: bool, opts: TelemetryOptions) -> Result<()> {
 #[napi]
 pub fn flush_telemetry() -> Result<()> {
     if let Some(telemetry) = GLOBAL_TELEMETRY.get() {
-        telemetry.persist_session_refreshes();
         telemetry.flush()?;
     }
     Ok(())
