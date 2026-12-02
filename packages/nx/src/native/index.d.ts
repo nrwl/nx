@@ -215,6 +215,22 @@ export declare class NativeDaemonClient {
 /** One registration; `unsubscribe` ends it. */
 export declare class NativeDaemonSubscription {
   unsubscribe(): void
+export declare class NativeTasksSchedule {
+  constructor(graph: OrchestratorTaskGraph, probedProducers: Record<string, Array<string>>)
+  init(estimatedTaskTimings: Record<string, number>, projectDependencies: Record<string, number>): void
+  scheduleNextTasks(batchMode: NativeBatchMode, oracle: { executorName(taskId: string): string | null; batchExecutorInfo(taskId: string): NativeBatchExecutorInfo; hasReadyWhenConfig(taskId: string): boolean; readinessElsewhere(producerId: string): TaskReadiness | null; onReadinessHold(producerId: string): void }): void
+  markContinuousTaskStarted(taskId: string): void
+  markReady(taskId: string): void
+  markReadinessFailed(taskId: string): void
+  markReadinessPending(taskId: string): void
+  hasTasks(): boolean
+  complete(taskIds: Array<string>): void
+  scheduledTaskIds(): Array<string>
+  scheduledBatches(): Array<NativeScheduledBatch>
+  nextTask(filter?: (taskId: string) => boolean): string | null
+  nextBatch(): NativeScheduledBatch | null
+  incompleteTaskIds(): Array<string>
+  estimatedTaskTimings(): Record<string, number>
 }
 
 export declare class NxCache {
@@ -1443,6 +1459,25 @@ export interface NativeDaemonSubscriptionEvent {
  * with no WASM build checks `IS_WASM` itself.
  */
 export declare function nativeExperimentEnabled(): boolean
+export interface NativeBatchExecutorInfo {
+  hasBatchImplementation: boolean
+  preferBatch: boolean
+}
+
+export interface NativeBatchMode {
+  option?: boolean
+  envEnabled: boolean
+  envDisabled: boolean
+}
+
+export interface NativeScheduledBatch {
+  id: string
+  executorName: string
+  taskIds: Array<string>
+  dependencies: Array<Array<TaskGraphEdge>>
+  continuousDependencies: Array<Array<TaskGraphEdge>>
+  roots: Array<string>
+}
 
 /** What `hashTasks` and `hashTasksUpfront` send. */
 export interface NativeHashTasksRequest {
@@ -1488,6 +1523,32 @@ export interface NxWorkspaceFilesExternals {
  * silently. Never throws.
  */
 export declare function openUrl(url: string): boolean
+
+/**
+ * What the run loop needs to know about a task. The JS `Task` object itself
+ * stays in JS, where lifecycles and Nx Cloud read and mutate it.
+ */
+export interface OrchestratorTask {
+  id: string
+  project: string
+  target: string
+  continuous: boolean
+  parallelism: boolean
+  cache: boolean
+}
+
+/**
+ * A task graph with its task order kept: JS iterates `Object.keys(tasks)`, and
+ * that order decides root order and every tie the scheduler breaks.
+ */
+export interface OrchestratorTaskGraph {
+  tasks: Array<OrchestratorTask>
+  roots: Array<string>
+  /** Aligned with `tasks` */
+  dependencies: Array<Array<TaskGraphEdge>>
+  /** Aligned with `tasks` */
+  continuousDependencies: Array<Array<TaskGraphEdge>>
+}
 
 /** A workspace-relative file with the stamp it was left with. */
 export interface OutputFile {
