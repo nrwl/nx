@@ -146,6 +146,9 @@ export class NativeTaskOrchestrator {
   private readinessFailureReasons = new Map<string, string>();
   // Continuous tasks this process started and claimed a row for
   private ownedContinuousTasks = new Set<string>();
+  // Rows this orchestrator claimed and has not released. A release arrives
+  // from the loop after a round trip; by then another claim may hold the row.
+  private claimedRows = new Set<string>();
   private continuousTaskExitHandled = new Map<string, Promise<void>>();
   private signalHandlers: Array<[NodeJS.Signals, () => void]> = [];
   private stopRequested = false;
@@ -414,7 +417,7 @@ export class NativeTaskOrchestrator {
       if (!this.tuiEnabled) {
         // Before the async cleanup, so new nx processes do not wait on them
         for (const taskId of this.ownedContinuousTasks) {
-          this.runningTasksService?.removeRunningTask(taskId);
+          this.releaseRow(taskId);
         }
       }
       if (signal === 'SIGINT' && !this.tuiEnabled) {
@@ -556,6 +559,10 @@ export class NativeTaskOrchestrator {
       task.id,
       new Promise<void>((resolve) => {
         runningTask.onExit(async (code) => {
+          if (owned) {
+            // Synchronously, as TaskOrchestrator's exit handler effectively does
+            this.releaseRow(task.id);
+          }
           try {
             await this.native.continuousTaskExited(task.id, code);
           } catch (e) {
@@ -570,6 +577,45 @@ export class NativeTaskOrchestrator {
         });
       })
     );
+  }
+
+  private startReadinessProbe(taskId: string) {
+    const readyWhen = this.pendingLaunches.get(taskId)!.readyWhen!;
+    const abort = new AbortController();
+    this.probeAborts.set(taskId, abort);
+    this.options.lifeCycle.setTaskReadiness?.(taskId, TaskReadiness.Pending);
+    const probe = waitForReadiness(readyWhen, {
+      taskId,
+      runningTask: this.runningTasks.get(taskId)!,
+      cwd: workspaceRoot,
+      signal: abort.signal,
+      readySignal: this.readySignal,
+    })
+      .then(
+        ({ url }) =>
+          abort.signal.aborted
+            ? undefined
+            : this.native.readinessVerdict(taskId, { ready: true, url }),
+        (e) =>
+          abort.signal.aborted
+            ? undefined
+            : this.native.readinessVerdict(taskId, {
+                ready: false,
+                message: e?.message ?? String(e),
+                notReady: e instanceof NotReadyError,
+              })
+      )
+      .catch((e) => {
+        console.error(`Failed to report the readiness of ${taskId}:`, e);
+      });
+    this.readinessProbes.add(probe);
+    probe.finally(() => this.readinessProbes.delete(probe));
+  }
+
+  private releaseRow(taskId: string) {
+    if (this.claimedRows.delete(taskId)) {
+      this.runningTasksService?.removeRunningTask(taskId);
+    }
   }
 
   private task(taskId: string): Task {
@@ -1051,10 +1097,11 @@ export class NativeTaskOrchestrator {
 
     serviceAddRunningTask: async ({ taskId }: { taskId: string }) => {
       this.runningTasksService?.addRunningTask(taskId);
+      this.claimedRows.add(taskId);
     },
 
     serviceRemoveRunningTask: async ({ taskId }: { taskId: string }) => {
-      this.runningTasksService?.removeRunningTask(taskId);
+      this.releaseRow(taskId);
     },
 
     serviceGetTaskReadiness: async ({ taskId }: { taskId: string }) =>
@@ -1177,6 +1224,10 @@ export class NativeTaskOrchestrator {
       this.runningTasks.set(taskId, runningTask);
       this.ownedContinuousTasks.add(taskId);
       this.trackContinuousExit(task, runningTask, true);
+      // With the launch, so output printed right away reaches the probe
+      if (launch.readyWhen) {
+        this.startReadinessProbe(taskId);
+      }
     },
 
     startSharedTask: async ({ taskId }: { taskId: string }) => {
@@ -1221,39 +1272,6 @@ export class NativeTaskOrchestrator {
       } else {
         console.warn(message);
       }
-    },
-
-    startReadinessProbe: async ({ taskId }: { taskId: string }) => {
-      const readyWhen = this.pendingLaunches.get(taskId)!.readyWhen!;
-      const abort = new AbortController();
-      this.probeAborts.set(taskId, abort);
-      this.options.lifeCycle.setTaskReadiness?.(taskId, TaskReadiness.Pending);
-      const probe = waitForReadiness(readyWhen, {
-        taskId,
-        runningTask: this.runningTasks.get(taskId)!,
-        cwd: workspaceRoot,
-        signal: abort.signal,
-        readySignal: this.readySignal,
-      })
-        .then(
-          ({ url }) =>
-            abort.signal.aborted
-              ? undefined
-              : this.native.readinessVerdict(taskId, { ready: true, url }),
-          (e) =>
-            abort.signal.aborted
-              ? undefined
-              : this.native.readinessVerdict(taskId, {
-                  ready: false,
-                  message: e?.message ?? String(e),
-                  notReady: e instanceof NotReadyError,
-                })
-        )
-        .catch((e) => {
-          console.error(`Failed to report the readiness of ${taskId}:`, e);
-        });
-      this.readinessProbes.add(probe);
-      probe.finally(() => this.readinessProbes.delete(probe));
     },
 
     abortReadinessProbe: async ({ taskId }: { taskId: string }) => {
