@@ -30,12 +30,20 @@ describe('deriveRepoKey', () => {
 
   beforeEach(() => {
     repo = mkdtempSync(join(tmpdir(), 'nx-repo-key-'));
+    // deriveRepoKey spawns git with process.env, so the developer's git
+    // config and inherited GIT_* variables would reach it too.
+    for (const key of Object.keys(process.env)) {
+      if (/^GIT_/i.test(key)) vi.stubEnv(key, undefined);
+    }
+    vi.stubEnv('GIT_CONFIG_GLOBAL', join(repo, 'no-such-gitconfig'));
+    vi.stubEnv('GIT_CONFIG_SYSTEM', join(repo, 'no-such-gitconfig'));
     git('init');
     git('config user.email test@test.com');
     git('config user.name Test');
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     rmSync(repo, { recursive: true, force: true });
   });
 
