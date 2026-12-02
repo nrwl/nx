@@ -32,6 +32,10 @@ const context = (
   runCli,
   isCI: () => false,
   isAgentShell: () => false,
+  runNpx: async () => {
+    throw new Error('npx must not run');
+  },
+  hasUserConfigDir: () => false,
 });
 
 const CLAUDE_MARKETPLACE_URL =
@@ -167,16 +171,142 @@ describe('installAgentPluginsForUser', () => {
     expect(results).toEqual({ messages: [], errors: [] });
   });
 
-  it('does nothing when the agent is not on the PATH', async () => {
-    const { runCli } = fakeCli({ 'claude plugin list --json': undefined });
+  describe('when the agent is not on the PATH', () => {
+    const notOnPath = fakeCli({
+      'claude plugin list --json': undefined,
+      'codex plugin list --json': undefined,
+    }).runCli;
 
-    const results = await installAgentPluginsForUser(
-      'claude',
-      ['nx@nx-plugins'],
-      context(runCli)
-    );
+    it('runs the same steps through npx when the agent has a config dir', async () => {
+      const npx = fakeCli({
+        'claude plugin list --json': ok([]),
+        'claude plugin marketplace list --json': ok([]),
+      });
 
-    expect(results).toEqual({ messages: [], errors: [] });
+      const results = await installAgentPluginsForUser(
+        'claude',
+        ['nx@nx-plugins'],
+        {
+          ...context(notOnPath),
+          runNpx: npx.runCli,
+          hasUserConfigDir: () => true,
+        }
+      );
+
+      expect(npx.calls).toEqual([
+        'claude plugin list --json',
+        'claude plugin marketplace list --json',
+        `claude plugin marketplace add ${CLAUDE_MARKETPLACE_URL}`,
+        'claude plugin install nx@nx-plugins --scope user',
+      ]);
+      expect(results).toEqual({
+        messages: [
+          {
+            title:
+              '`claude` is not on the PATH, so Nx runs it through npx (@anthropic-ai/claude-code@latest)',
+          },
+          { title: 'Installed nx@nx-plugins for Claude Code for your user' },
+        ],
+        errors: [],
+      });
+    });
+
+    it('prints the commands without downloading anything when the agent has no config dir', async () => {
+      const npx = fakeCli({});
+
+      const results = await installAgentPluginsForUser(
+        'codex',
+        ['nx@nx-plugins'],
+        {
+          ...context(notOnPath),
+          runNpx: npx.runCli,
+          hasUserConfigDir: () => false,
+        }
+      );
+
+      expect(npx.runCli).not.toHaveBeenCalled();
+      expect(results).toEqual({
+        messages: [
+          {
+            title:
+              'If you use OpenAI Codex, install the Nx plugins for your user',
+            bodyLines: [
+              '`codex` is not on the PATH, so Nx could not install them. Run:',
+              '  codex plugin marketplace add nrwl/nx-ai-agents-config',
+              '  codex plugin add nx@nx-plugins',
+            ],
+          },
+        ],
+        errors: [],
+      });
+    });
+
+    it('reports a failing npx run as an error with the commands', async () => {
+      const npx = fakeCli({
+        'claude plugin list --json': {
+          code: 1,
+          stdout: '',
+          stderr:
+            'Error: claude native binary not installed.\nEither postinstall did not run (--ignore-scripts, some pnpm configs)\nnpm notice\nnpm notice New major version of npm available!\n',
+        },
+      });
+
+      const results = await installAgentPluginsForUser(
+        'claude',
+        ['nx@nx-plugins'],
+        {
+          ...context(notOnPath),
+          runNpx: npx.runCli,
+          hasUserConfigDir: () => true,
+        }
+      );
+
+      expect(results.errors).toEqual([
+        {
+          title:
+            'Failed to install the Nx plugins for Claude Code. Please install them manually.',
+          bodyLines: [
+            '`npx -y @anthropic-ai/claude-code@latest plugin list --json` exited with 1: Either postinstall did not run (--ignore-scripts, some pnpm configs)',
+            'Run:',
+            `  claude plugin marketplace add ${CLAUDE_MARKETPLACE_URL}`,
+            '  claude plugin install nx@nx-plugins --scope user',
+          ],
+        },
+      ]);
+    });
+
+    it('reports a missing npx as an error', async () => {
+      const npx = fakeCli({ 'claude plugin list --json': undefined });
+
+      const results = await installAgentPluginsForUser(
+        'claude',
+        ['nx@nx-plugins'],
+        {
+          ...context(notOnPath),
+          runNpx: npx.runCli,
+          hasUserConfigDir: () => true,
+        }
+      );
+
+      expect(results.errors[0].bodyLines[0]).toBe('`npx` is not on the PATH');
+    });
+
+    it('neither runs npx nor reports anything in check mode', async () => {
+      const npx = fakeCli({});
+
+      const results = await installAgentPluginsForUser(
+        'claude',
+        ['nx@nx-plugins'],
+        {
+          ...context(notOnPath, true),
+          runNpx: npx.runCli,
+          hasUserConfigDir: () => true,
+        }
+      );
+
+      expect(npx.runCli).not.toHaveBeenCalled();
+      expect(results).toEqual({ messages: [], errors: [] });
+    });
   });
 
   it('reports a failing step as an error instead of throwing', async () => {

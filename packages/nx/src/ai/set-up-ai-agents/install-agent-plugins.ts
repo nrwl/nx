@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { isAiAgent } from '../../native';
 import { isCI } from '../../utils/is-ci';
@@ -22,6 +23,12 @@ const displayNames: Record<PluginCliAgent, string> = {
   codex: 'OpenAI Codex',
 };
 
+/** The npm packages of the agents' CLIs, for running them through npx. */
+const npmPackages: Record<PluginCliAgent, string> = {
+  claude: '@anthropic-ai/claude-code@latest',
+  codex: '@openai/codex@latest',
+};
+
 /** How an agent's CLI answered; undefined when it is not on the PATH. */
 export type CliResult = { code: number | null; stdout: string; stderr: string };
 export type RunAgentCli = (
@@ -33,6 +40,10 @@ export type InstallContext = {
   /** Only report what is missing, change nothing. */
   check: boolean;
   runCli?: RunAgentCli;
+  /** Runs the agent's CLI through npx; undefined when npx is missing. */
+  runNpx?: RunAgentCli;
+  /** Whether the agent's config dir for the user exists. */
+  hasUserConfigDir?: (agent: PluginCliAgent) => boolean;
   isCI?: () => boolean;
   /** Whether this runs inside an agent or its sandbox rather than a terminal. */
   isAgentShell?: () => boolean;
@@ -82,8 +93,10 @@ class AgentNotFound extends Error {}
  * the plugins: Claude Code does not install a plugin a project enables, and
  * Codex ignores marketplaces a project declares.
  *
- * Does nothing in CI or when the agent's CLI is not on the PATH. In check mode
- * it only reports what is missing. The CLIs ask nothing, so it also installs
+ * When the CLI is not on the PATH but the user has the agent's config dir, it
+ * runs the CLI through npx instead; without the dir, it only prints the
+ * commands. Does nothing in CI. In check mode it only reports what is missing,
+ * and never downloads the CLI. The CLIs ask nothing, so it also installs
  * without a TTY, e.g. when an agent runs `nx configure-ai-agents` itself.
  * Failures become error messages with the commands to run by hand; it never
  * throws.
@@ -97,21 +110,52 @@ export async function installAgentPluginsForUser(
   if ((context.isCI ?? isCI)()) {
     return results;
   }
-  const runCli = context.runCli ?? runAgentCli;
   const cli = agentClis[agent];
   const displayName = displayNames[agent];
+  const manualCommands = [
+    cli.addMarketplace,
+    ...plugins.map((p) => cli.install(p)),
+  ].map((args) => `  ${agent} ${args.join(' ')}`);
+
+  let runCli = context.runCli ?? runAgentCli;
+  let command: string = agent;
+  let viaNpx = false;
 
   const step = async (args: string[]): Promise<string> => {
-    const result = await runCli(agent, args);
+    let result = await runCli(agent, args);
+    if (!result && !viaNpx) {
+      if (context.check) {
+        throw new AgentNotFound();
+      }
+      if (!(context.hasUserConfigDir ?? hasUserConfigDir)(agent)) {
+        results.messages.push({
+          title: `If you use ${displayName}, install the Nx plugins for your user`,
+          bodyLines: [
+            `\`${agent}\` is not on the PATH, so Nx could not install them. Run:`,
+            ...manualCommands,
+          ],
+        });
+        throw new AgentNotFound();
+      }
+      viaNpx = true;
+      runCli = context.runNpx ?? runAgentCliWithNpx;
+      command = `npx -y ${npmPackages[agent]}`;
+      results.messages.push({
+        title: `\`${agent}\` is not on the PATH, so Nx runs it through npx (${npmPackages[agent]})`,
+      });
+      result = await runCli(agent, args);
+    }
     if (!result) {
-      throw new AgentNotFound();
+      throw new CliStepError(`\`npx\` is not on the PATH`);
     }
     if (result.code !== 0) {
+      // npm adds notices after the CLI's own output when it runs through npx.
       const said = (result.stderr.trim() || result.stdout.trim())
         .split('\n')
+        .filter((line) => line.trim() && !/^npm (notice|warn)/i.test(line))
         .pop();
       throw new CliStepError(
-        `\`${agent} ${args.join(' ')}\` ${
+        `\`${command} ${args.join(' ')}\` ${
           result.code === null ? 'timed out' : `exited with ${result.code}`
         }${said ? `: ${said}` : ''}`
       );
@@ -123,7 +167,7 @@ export async function installAgentPluginsForUser(
       return parse(stdout);
     } catch {
       throw new CliStepError(
-        `\`${agent}\` did not list its plugins as JSON; it may be too old to install plugins`
+        `\`${command}\` did not list its plugins as JSON; it may be too old to install plugins`
       );
     }
   };
@@ -178,9 +222,7 @@ export async function installAgentPluginsForUser(
         inAgentShell
           ? `Run these from a regular terminal, outside ${displayName} or any other agent:`
           : 'Run:',
-        ...[cli.addMarketplace, ...plugins.map((p) => cli.install(p))].map(
-          (args) => `  ${agent} ${args.join(' ')}`
-        ),
+        ...manualCommands,
       ],
     });
   }
@@ -195,25 +237,57 @@ function isAgentShell(): boolean {
   return isSandbox() || isAiAgent();
 }
 
+function hasUserConfigDir(agent: PluginCliAgent): boolean {
+  const dir =
+    agent === 'claude'
+      ? process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
+      : process.env.CODEX_HOME || join(homedir(), '.codex');
+  return existsSync(dir);
+}
+
 // Adding the marketplace and installing a plugin each clone from GitHub.
 const CLI_TIMEOUT_MS = 120_000;
+// The first npx call also downloads the CLI's package.
+const NPX_FIRST_TIMEOUT_MS = 300_000;
+const npxPackagesFetched = new Set<PluginCliAgent>();
 
 function runAgentCli(
   agent: PluginCliAgent,
   args: string[]
 ): Promise<CliResult | undefined> {
+  return run(agent, args, CLI_TIMEOUT_MS);
+}
+
+async function runAgentCliWithNpx(
+  agent: PluginCliAgent,
+  args: string[]
+): Promise<CliResult | undefined> {
+  const first = !npxPackagesFetched.has(agent);
+  npxPackagesFetched.add(agent);
+  return run(
+    'npx',
+    ['-y', npmPackages[agent], ...args],
+    first ? NPX_FIRST_TIMEOUT_MS : CLI_TIMEOUT_MS
+  );
+}
+
+function run(
+  command: string,
+  args: string[],
+  timeout: number
+): Promise<CliResult | undefined> {
   return new Promise((resolve, reject) => {
     // Through cmd.exe, a missing CLI is an exit code, not ENOENT.
-    if (process.platform === 'win32' && !isOnWindowsPath(agent)) {
+    if (process.platform === 'win32' && !isOnWindowsPath(command)) {
       return resolve(undefined);
     }
     execFile(
-      agent,
+      command,
       args,
       {
-        timeout: CLI_TIMEOUT_MS,
+        timeout,
         maxBuffer: 16 * 1024 * 1024,
-        // Windows installs the agents' CLIs as .cmd shims.
+        // Windows installs the agents' CLIs and npx as .cmd shims.
         shell: process.platform === 'win32',
         windowsHide: true,
       },
