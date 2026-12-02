@@ -111,7 +111,7 @@ fn under_literal_prefix(
     changed: &ChangedFiles,
     candidates: &[usize],
 ) -> Vec<usize> {
-    if candidates.is_empty() {
+    if globs.is_empty() || candidates.is_empty() {
         return Vec::new();
     }
     let prefixes: Vec<String> = globs
@@ -119,7 +119,7 @@ fn under_literal_prefix(
         .filter(|glob| !glob.starts_with('!'))
         .map(|glob| partition_glob(&normalize_glob(glob)).0)
         .collect();
-    if prefixes.iter().any(String::is_empty) {
+    if prefixes.is_empty() || prefixes.iter().any(String::is_empty) {
         return candidates.to_vec();
     }
     candidates
@@ -926,6 +926,65 @@ mod tests {
             "{workspaceRoot}/config/**",
             "!{workspaceRoot}/config/local.json",
         ]));
+        assert_eq!(
+            touched_for(&g, vec![instruction.clone()], &["config/app.json"]),
+            vec!["a:build"]
+        );
+        assert!(touched_for(&g, vec![instruction], &["config/local.json"]).is_empty());
+    }
+
+    #[test]
+    fn a_project_fileset_of_only_negations_matches_every_other_file() {
+        let g = graph(&[("a", "libs/a")]);
+        let instruction = HashInstruction::ProjectFileSet(
+            "a".into(),
+            strings(&["!libs/a/**/*.spec.ts", "!libs/a/**/*.md"]),
+        );
+        assert_eq!(
+            touched_for(&g, vec![instruction.clone()], &["libs/a/src/index.ts"]),
+            vec!["a:build"]
+        );
+        assert!(
+            touched_for(&g, vec![instruction.clone()], &["libs/a/src/index.spec.ts"]).is_empty()
+        );
+        assert!(touched_for(&g, vec![instruction.clone()], &["libs/b/src/index.ts"]).is_empty());
+        assert_eq!(
+            touched_for(
+                &g,
+                vec![instruction],
+                &["libs/b/src/index.ts", "libs/a/src/index.ts"]
+            ),
+            vec!["a:build"]
+        );
+        let everything = HashInstruction::ProjectFileSet("a".into(), strings(&["!libs/a/**"]));
+        assert!(touched_for(&g, vec![everything], &["libs/a/src/index.ts"]).is_empty());
+    }
+
+    #[test]
+    fn a_workspace_input_with_no_workspace_root_entry_matches_nothing() {
+        let g = graph(&[("a", "libs/a")]);
+        assert!(
+            touched_for(
+                &g,
+                vec![HashInstruction::WorkspaceFileSet(strings(&["config/**"]))],
+                &["other/x.ts"]
+            )
+            .is_empty()
+        );
+        let json = HashInstruction::JsonFileSet(Box::new(JsonFileSetInput {
+            project_name: None,
+            json_path: "package.json".into(),
+            fields: None,
+            exclude_fields: None,
+        }));
+        assert!(touched_for(&g, vec![json], &["package.json"]).is_empty());
+    }
+
+    #[test]
+    fn a_workspace_fileset_of_only_negations_matches_every_other_file() {
+        let g = graph(&[("a", "libs/a")]);
+        let instruction =
+            HashInstruction::WorkspaceFileSet(strings(&["!{workspaceRoot}/config/local.json"]));
         assert_eq!(
             touched_for(&g, vec![instruction.clone()], &["config/app.json"]),
             vec!["a:build"]
