@@ -153,7 +153,10 @@ export function toRustProjectGraph(
   }
   // Every task hash carries the nx version; without an installed nx (e.g.
   // `.nx/installation`), it is the running one.
-  if (!Object.values(externalNodes).some((n) => n.packageName === 'nx')) {
+  if (
+    !externalNodes['npm:nx'] &&
+    !Object.values(externalNodes).some((n) => n.packageName === 'nx')
+  ) {
     externalNodes['npm:nx'] = {
       type: 'npm',
       packageName: 'nx',

@@ -1271,6 +1271,20 @@ describe('task planner', () => {
       );
     });
 
+    it('keeps an npm:nx node that has no package name', () => {
+      const builder = new ProjectGraphBuilder();
+      builder.addExternalNode({
+        name: 'npm:nx',
+        type: 'npm',
+        data: { version: '23.0.0', hash: 'lockfile-hash' } as any,
+      });
+      expect(
+        toRustProjectGraph(builder.getUpdatedProjectGraph()).externalNodes[
+          'npm:nx'
+        ]
+      ).toMatchObject({ version: '23.0.0', hash: 'lockfile-hash' });
+    });
+
     it('is hashed when the workspace has no nx package', () => {
       expect(planLint(false)).toEqual(
         expect.arrayContaining(['npm:eslint', 'npm:nx'])
