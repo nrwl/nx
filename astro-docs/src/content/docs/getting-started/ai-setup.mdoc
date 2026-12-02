@@ -44,11 +44,21 @@ npx nx configure-ai-agents
 
 This will prompt you for which AI agents/assistants to configure and set up the [Nx MCP server](/docs/reference/nx-mcp) and agent skills (for workspace exploration, code generation, and task execution).
 
-Claude Code, Codex, and OpenCode get both from the Nx agent plugins in [nrwl/nx-ai-agents-config](https://github.com/nrwl/nx-ai-agents-config): `nx`, plus `nx-cloud` when the workspace is connected to Nx Cloud. The command enables the plugins in each agent's project config, which you commit so everyone in the workspace gets them.
+Claude Code, Codex, and OpenCode get both from the Nx agent plugins in
+[nrwl/nx-ai-agents-config](https://github.com/nrwl/nx-ai-agents-config):
+`nx`, plus `nx-cloud` when the workspace is connected to Nx Cloud.
+The command enables the plugins in each agent's project config,
+which you commit so everyone in the workspace gets them.
 
-OpenCode 2 downloads the plugins it finds in its project config. Claude Code and Codex only load plugins you've installed, so for them the command also installs the plugins for your user, and everyone on the team runs `nx configure-ai-agents` once.
+OpenCode 2 downloads the plugins it finds in its project config.
+Claude Code and Codex only load plugins you've installed,
+so for them the command also installs the plugins for your user,
+and everyone on the team runs `nx configure-ai-agents` once.
 
-Earlier versions of Nx copied the skills into `.agents/skills` and `.opencode/skills`. Codex and OpenCode use those copies in place of the skills from the plugins, so the command deletes the Nx skills there. Other skills in those folders stay.
+Earlier versions of Nx copied the skills into `.agents/skills` and `.opencode/skills`.
+Codex and OpenCode use those copies in place of the skills from the plugins,
+so the command deletes the Nx skills there.
+Other skills in those folders stay.
 
 Alternatively, you can install just the skills via:
 

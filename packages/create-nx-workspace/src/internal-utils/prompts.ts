@@ -143,10 +143,9 @@ export async function determineAiAgents(
     interactive?: boolean;
   }>
 ): Promise<Agent[]> {
-  if (parsedArgs.aiAgents) {
-    const removed = removedAgents.filter((a) =>
-      parsedArgs.aiAgents.includes(a)
-    );
+  const aiAgents = parsedArgs.aiAgents;
+  if (aiAgents) {
+    const removed = removedAgents.filter((a) => aiAgents.includes(a));
     if (removed.length > 0) {
       const names = removed.map((a) => removedAgentDisplayMap[a]);
       const list = new Intl.ListFormat('en').format(names);
@@ -154,7 +153,7 @@ export async function determineAiAgents(
         title: `Nx no longer configures ${list}. Continuing with the other agents.`,
       });
     }
-    return parsedArgs.aiAgents.filter((a): a is Agent =>
+    return aiAgents.filter((a): a is Agent =>
       supportedAgents.includes(a as Agent)
     );
   }

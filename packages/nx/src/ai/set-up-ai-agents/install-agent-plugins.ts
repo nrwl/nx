@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { isAiAgent } from '../../native';
@@ -12,6 +12,7 @@ import type {
 import {
   AI_AGENTS_CONFIG_REPO,
   CLAUDE_MARKETPLACE_URL,
+  isCodexPluginEnabled,
   NX_PLUGINS_MARKETPLACE,
 } from '../constants';
 
@@ -44,6 +45,14 @@ export type InstallContext = {
   runNpx?: RunAgentCli;
   /** Whether the agent's config dir for the user exists. */
   hasUserConfigDir?: (agent: PluginCliAgent) => boolean;
+  /**
+   * Which of `plugins` the agent's config dir records as installed for the
+   * user, read without running the CLI; undefined when it can't tell.
+   */
+  readInstalledPlugins?: (
+    agent: PluginCliAgent,
+    plugins: string[]
+  ) => string[] | undefined;
   isCI?: () => boolean;
   /** Whether this runs inside an agent or its sandbox rather than a terminal. */
   isAgentShell?: () => boolean;
@@ -96,7 +105,8 @@ class AgentNotFound extends Error {}
  * When the CLI is not on the PATH but the user has the agent's config dir, it
  * runs the CLI through npx instead; without the dir, it only prints the
  * commands. Does nothing in CI. In check mode it only reports what is missing,
- * and never downloads the CLI. The CLIs ask nothing, so it also installs
+ * and never downloads the CLI: without it, it reads the agent's own records
+ * of installed plugins. The CLIs ask nothing, so it also installs
  * without a TTY, e.g. when an agent runs `nx configure-ai-agents` itself.
  * Failures become error messages with the commands to run by hand; it never
  * throws.
@@ -173,10 +183,29 @@ export async function installAgentPluginsForUser(
   };
 
   try {
-    const installed = parsed(
-      await step(['plugin', 'list', '--json']),
-      cli.installedPlugins
-    );
+    let installed: string[];
+    try {
+      installed = parsed(
+        await step(['plugin', 'list', '--json']),
+        cli.installedPlugins
+      );
+    } catch (e) {
+      // Check mode never downloads the CLI, so without it the agent's own
+      // records tell whether the normal run has anything to install.
+      const recorded =
+        e instanceof AgentNotFound &&
+        context.check &&
+        (context.hasUserConfigDir ?? hasUserConfigDir)(agent)
+          ? (context.readInstalledPlugins ?? readInstalledPlugins)(
+              agent,
+              plugins
+            )
+          : undefined;
+      if (!recorded) {
+        throw e;
+      }
+      installed = recorded;
+    }
     const missing = plugins.filter((p) => !installed.includes(p));
     if (missing.length === 0) {
       return results;
@@ -237,12 +266,48 @@ function isAgentShell(): boolean {
   return isSandbox() || isAiAgent();
 }
 
+function userConfigDir(agent: PluginCliAgent): string {
+  return agent === 'claude'
+    ? process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
+    : process.env.CODEX_HOME || join(homedir(), '.codex');
+}
+
 function hasUserConfigDir(agent: PluginCliAgent): boolean {
-  const dir =
+  return existsSync(userConfigDir(agent));
+}
+
+/**
+ * Reads the plugins Claude Code (`plugins/installed_plugins.json`) or Codex
+ * (`config.toml`) records as installed. A missing file means none are.
+ */
+function readInstalledPlugins(
+  agent: PluginCliAgent,
+  plugins: string[]
+): string[] | undefined {
+  const file = join(
+    userConfigDir(agent),
     agent === 'claude'
-      ? process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
-      : process.env.CODEX_HOME || join(homedir(), '.codex');
-  return existsSync(dir);
+      ? join('plugins', 'installed_plugins.json')
+      : 'config.toml'
+  );
+  if (!existsSync(file)) {
+    return [];
+  }
+  try {
+    const contents = readFileSync(file, 'utf-8');
+    if (agent === 'codex') {
+      return plugins.filter((p) => isCodexPluginEnabled(contents, p));
+    }
+    const records = JSON.parse(contents)?.plugins;
+    if (!records || typeof records !== 'object') {
+      return undefined;
+    }
+    return plugins.filter((p) =>
+      asArray(records[p]).some((r) => r?.scope === 'user')
+    );
+  } catch {
+    return undefined;
+  }
 }
 
 // Adding the marketplace and installing a plugin each clone from GitHub.
@@ -318,6 +383,7 @@ export function isOnWindowsPath(command: string): boolean {
     .filter(Boolean);
   return (process.env.PATH || '')
     .split(delimiter)
+    .map((dir) => (/^".*"$/.test(dir) ? dir.slice(1, -1) : dir))
     .some(
       (dir) =>
         dir && extensions.some((ext) => existsSync(join(dir, command + ext)))

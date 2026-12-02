@@ -55,15 +55,13 @@ function configuredAgents(tree: Tree): Agent[] {
     agents.push('claude');
   }
 
-  const codexConfig = codexConfigTomlPath('.');
-  if (tree.exists(codexConfig)) {
-    const contents = tree.read(codexConfig, 'utf-8');
-    if (
-      isCodexPluginEnabled(contents, NX_PLUGIN) ||
-      hasNxMcpTomlServer(contents)
-    ) {
-      agents.push('codex');
-    }
+  const codexConfig = tree.read(codexConfigTomlPath('.'), 'utf-8');
+  if (
+    codexConfig !== null &&
+    (isCodexPluginEnabled(codexConfig, NX_PLUGIN) ||
+      hasNxMcpTomlServer(codexConfig))
+  ) {
+    agents.push('codex');
   }
 
   if (

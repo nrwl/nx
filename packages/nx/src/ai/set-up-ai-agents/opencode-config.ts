@@ -46,6 +46,9 @@ export function writeOpencodeConfig(
 
   for (const path of existing) {
     const original = tree.read(path, 'utf-8');
+    if (original === null) {
+      continue;
+    }
     const config = parseConfig(original, path);
     if (!config) {
       continue;

@@ -1,7 +1,11 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
 import {
   CliResult,
   installAgentPluginsForUser,
   InstallContext,
+  isOnWindowsPath,
   PluginCliAgent,
 } from './install-agent-plugins';
 
@@ -291,21 +295,137 @@ describe('installAgentPluginsForUser', () => {
       expect(results.errors[0].bodyLines[0]).toBe('`npx` is not on the PATH');
     });
 
-    it('neither runs npx nor reports anything in check mode', async () => {
-      const npx = fakeCli({});
+    describe('in check mode', () => {
+      const checkContext = (
+        readInstalledPlugins: InstallContext['readInstalledPlugins'],
+        hasUserConfigDir = true
+      ): InstallContext => ({
+        ...context(notOnPath, true),
+        runNpx: async () => {
+          throw new Error('npx must not run');
+        },
+        hasUserConfigDir: () => hasUserConfigDir,
+        readInstalledPlugins,
+      });
 
-      const results = await installAgentPluginsForUser(
-        'claude',
-        ['nx@nx-plugins'],
-        {
-          ...context(notOnPath, true),
-          runNpx: npx.runCli,
-          hasUserConfigDir: () => true,
-        }
-      );
+      it("reports plugins the agent's records lack, without running npx", async () => {
+        const results = await installAgentPluginsForUser(
+          'claude',
+          ['nx@nx-plugins', 'nx-cloud@nx-plugins'],
+          checkContext(() => ['nx@nx-plugins'])
+        );
 
-      expect(npx.runCli).not.toHaveBeenCalled();
-      expect(results).toEqual({ messages: [], errors: [] });
+        expect(results).toEqual({
+          messages: [
+            expect.objectContaining({
+              title: 'nx-cloud@nx-plugins not installed for Claude Code',
+            }),
+          ],
+          errors: [],
+        });
+      });
+
+      it("reports nothing when the agent's records have the plugins", async () => {
+        const results = await installAgentPluginsForUser(
+          'codex',
+          ['nx@nx-plugins'],
+          checkContext(() => ['nx@nx-plugins'])
+        );
+
+        expect(results).toEqual({ messages: [], errors: [] });
+      });
+
+      it("reports nothing when the agent's records can't be read", async () => {
+        const results = await installAgentPluginsForUser(
+          'claude',
+          ['nx@nx-plugins'],
+          checkContext(() => undefined)
+        );
+
+        expect(results).toEqual({ messages: [], errors: [] });
+      });
+
+      it('reports nothing without the config dir', async () => {
+        const readInstalledPlugins = vi.fn(() => []);
+
+        const results = await installAgentPluginsForUser(
+          'claude',
+          ['nx@nx-plugins'],
+          checkContext(readInstalledPlugins, false)
+        );
+
+        expect(readInstalledPlugins).not.toHaveBeenCalled();
+        expect(results).toEqual({ messages: [], errors: [] });
+      });
+
+      describe('reading the records from disk', () => {
+        let dir: string;
+        const env = { ...process.env };
+
+        beforeEach(() => {
+          dir = mkdtempSync(join(tmpdir(), 'nx-agent-config-'));
+          process.env.CLAUDE_CONFIG_DIR = dir;
+          process.env.CODEX_HOME = dir;
+        });
+
+        afterEach(() => {
+          process.env = { ...env };
+          rmSync(dir, { recursive: true, force: true });
+        });
+
+        const check = (agent: PluginCliAgent) =>
+          installAgentPluginsForUser(
+            agent,
+            ['nx@nx-plugins', 'nx-cloud@nx-plugins'],
+            {
+              ...context(notOnPath, true),
+              hasUserConfigDir: undefined,
+              readInstalledPlugins: undefined,
+            }
+          );
+
+        it('reads Claude Code user installs from installed_plugins.json', async () => {
+          mkdirSync(join(dir, 'plugins'));
+          writeFileSync(
+            join(dir, 'plugins', 'installed_plugins.json'),
+            JSON.stringify({
+              version: 2,
+              plugins: {
+                'nx@nx-plugins': [{ scope: 'user' }],
+                'nx-cloud@nx-plugins': [{ scope: 'project' }],
+              },
+            })
+          );
+
+          expect((await check('claude')).messages).toEqual([
+            expect.objectContaining({
+              title: 'nx-cloud@nx-plugins not installed for Claude Code',
+            }),
+          ]);
+        });
+
+        it('reads Codex plugins from config.toml', async () => {
+          writeFileSync(
+            join(dir, 'config.toml'),
+            '[plugins."nx@nx-plugins"]\nenabled = true\n'
+          );
+
+          expect((await check('codex')).messages).toEqual([
+            expect.objectContaining({
+              title: 'nx-cloud@nx-plugins not installed for OpenAI Codex',
+            }),
+          ]);
+        });
+
+        it('counts nothing as installed when the agent has no records yet', async () => {
+          expect((await check('codex')).messages).toEqual([
+            expect.objectContaining({
+              title:
+                'nx@nx-plugins and nx-cloud@nx-plugins not installed for OpenAI Codex',
+            }),
+          ]);
+        });
+      });
     });
   });
 
@@ -381,5 +501,34 @@ describe('installAgentPluginsForUser', () => {
     );
 
     expect(results.errors[0].bodyLines[0]).toContain('too old');
+  });
+});
+
+describe('isOnWindowsPath', () => {
+  const env = { ...process.env };
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'nx-agent-bin-'));
+    writeFileSync(join(dir, 'claude.CMD'), '');
+    process.env.PATHEXT = '.EXE;.CMD';
+  });
+
+  afterEach(() => {
+    process.env = { ...env };
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('finds a command with one of the PATHEXT extensions', () => {
+    process.env.PATH = ['/nowhere', dir].join(delimiter);
+
+    expect(isOnWindowsPath('claude')).toBe(true);
+    expect(isOnWindowsPath('codex')).toBe(false);
+  });
+
+  it('unquotes a quoted PATH entry', () => {
+    process.env.PATH = `"${dir}"`;
+
+    expect(isOnWindowsPath('claude')).toBe(true);
   });
 });

@@ -100,6 +100,10 @@ export async function configureAiAgentsHandlerImpl(
     await getAgentConfigurations(normalizedOptions.agents, workspaceRoot);
 
   if (normalizedOptions.agents.length === 0) {
+    // Only agents Nx no longer sets up were selected; normalizeOptions warned.
+    if (options.agents?.length) {
+      return;
+    }
     output.error({
       title: 'Please select at least one AI agent to configure.',
     });
