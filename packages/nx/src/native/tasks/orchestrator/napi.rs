@@ -321,13 +321,19 @@ impl NativeTaskOrchestrator {
                         _ => None,
                     };
                     // Reads only: claims go through JS's process-wide service
-                    let readiness_source = db
+                    let reader = db
                         .and_then(|db| RunningTasksService::new(&External::new(db)).ok())
-                        .map(|reader| {
-                            Box::new(move |id: &str| {
-                                reader.get_task_readiness(id.to_string()).ok().flatten()
-                            }) as Box<dyn Fn(&str) -> _>
-                        });
+                        .map(Rc::new);
+                    let readiness_source = reader.clone().map(|reader| {
+                        Box::new(move |id: &str| {
+                            reader.get_task_readiness(id.to_string()).ok().flatten()
+                        }) as Box<dyn Fn(&str) -> _>
+                    });
+                    let ready_url_source = reader.map(|reader| {
+                        Box::new(move |id: &str| {
+                            reader.get_task_ready_url(id.to_string()).ok().flatten()
+                        }) as Box<dyn Fn(&str) -> _>
+                    });
                     let orchestrator = Orchestrator::new(
                         Rc::new(TsfnHost(host)),
                         graph,
@@ -335,6 +341,7 @@ impl NativeTaskOrchestrator {
                         statics,
                         tracker,
                         readiness_source,
+                        ready_url_source,
                     );
                     while let Some(job) = jobs_rx.recv().await {
                         tokio::task::spawn_local(job(Rc::clone(&orchestrator)));
