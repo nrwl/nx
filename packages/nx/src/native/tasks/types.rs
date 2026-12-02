@@ -250,8 +250,8 @@ pub enum HashInstruction {
 
 pub type InstructionFlags = u16;
 
-/// See `HashInstruction::flags`. The low byte holds exactly one of these, the
-/// instruction's class in a `Plan`.
+/// See `HashInstruction::flags`. The bits within `CLASSES` hold exactly one
+/// class, the instruction's class in a `Plan`; the bits above it are extras.
 pub(crate) mod flag {
     use super::InstructionFlags;
 
@@ -263,9 +263,11 @@ pub(crate) mod flag {
     pub const DECLARED_DISK: InstructionFlags = 32;
     pub const RECORDED_DISK: InstructionFlags = 64;
     pub const ABSOLUTE_CWD: InstructionFlags = 128;
-    pub const ULTRACACHE_CONFIGURATION: InstructionFlags = 256;
+    pub const EXTERNAL: InstructionFlags = 256;
+    pub const CLASSES: InstructionFlags = 511;
+    pub const ULTRACACHE_CONFIGURATION: InstructionFlags = 512;
     /// Hashes to a value that depends on the task's env.
-    pub const ENV_DEPENDENT: InstructionFlags = 512;
+    pub const ENV_DEPENDENT: InstructionFlags = 1024;
 }
 
 /// Hashed into every task regardless of its inputs (see `HashPlanner::get_plans_internal`).
@@ -431,10 +433,10 @@ impl HashInstruction {
             IgnoredFileSet { .. } => (flag::DECLARED_DISK, 0),
             Runtime(_) | Environment(_) => (flag::OTHER, flag::ENV_DEPENDENT),
             UltracacheConfiguration(_) => (flag::OTHER, flag::ULTRACACHE_CONFIGURATION),
-            Cwd(CwdMode::Relative)
-            | ProjectConfiguration(_)
-            | AllExternalDependencies
-            | External(_) => (flag::OTHER, 0),
+            External(_) => (flag::EXTERNAL, 0),
+            Cwd(CwdMode::Relative) | ProjectConfiguration(_) | AllExternalDependencies => {
+                (flag::OTHER, 0)
+            }
         };
         class | extra
     }

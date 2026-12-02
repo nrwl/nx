@@ -17,7 +17,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 use tracing::trace;
 
-use super::plan::{Plan, PlanBuilder};
+use super::plan::{Plan, PlanBuilder, kind};
 use super::recorded_globs::RecordedGlobs;
 
 mod cycle_groups;
@@ -175,8 +175,7 @@ impl HashPlanner {
 
         let pool = &self.instruction_pool;
         // Every hash carries the installed nx version: hashing changes between
-        // releases. `AllExternalDependencies` already holds it, and
-        // `.nx/installation` pins it in nx.json, which every plan hashes.
+        // releases. `.nx/installation` pins it in nx.json, which every plan hashes.
         let nx_version_ids: Vec<u32> = find_external_dependency_node_names(
             "nx",
             &self.project_graph,
@@ -283,12 +282,14 @@ impl HashPlanner {
                     )?);
                 }
 
-                if !hashes_all {
-                    builder.ids(nx_version_ids.iter().copied());
-                }
+                builder.ids(nx_version_ids.iter().copied());
                 let mut plan = builder.finish(pool);
                 if context.is_some() {
                     plan = drop_ultracache_duplicates(pool, plan);
+                }
+                // `AllExternalDependencies` already hashes every external node.
+                if hashes_all {
+                    plan = plan.only(!kind::EXTERNAL);
                 }
                 Ok((id.to_string(), plan))
             })

@@ -143,7 +143,7 @@ impl HashPlanner {
             }
             not_installed.sort_unstable();
         }
-        let mut retained = kind::OTHER | kind::ALWAYS_DEFERRED;
+        let mut retained = kind::OTHER | kind::EXTERNAL | kind::ALWAYS_DEFERRED;
         if keep_tsconfig {
             retained |= kind::TS;
         }
