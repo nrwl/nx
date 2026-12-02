@@ -1,5 +1,9 @@
 import { TasksRunner, TaskStatus } from './tasks-runner';
 import { getThreadPoolSize, TaskOrchestrator } from './task-orchestrator';
+import {
+  NativeTaskOrchestrator,
+  nativeTaskOrchestratorEnabled,
+} from './native-task-orchestrator';
 import { TaskHasher } from '../hasher/task-hasher';
 import { LifeCycle } from './life-cycle';
 import { getPerformanceReport } from './life-cycles/performance-life-cycle';
@@ -166,7 +170,10 @@ async function runAllTasks(
     hashingDeferredTaskIds?: ReadonlySet<string>;
   }
 ): Promise<{ [id: string]: TaskStatus }> {
-  const orchestrator = new TaskOrchestrator(
+  const Orchestrator = nativeTaskOrchestratorEnabled()
+    ? NativeTaskOrchestrator
+    : TaskOrchestrator;
+  const orchestrator = new Orchestrator(
     context.hasher,
     context.initiatingProject,
     context.initiatingTasks,

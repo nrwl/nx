@@ -1,0 +1,308 @@
+//! The JS side of the orchestrator. The run loop decides; the host does the
+//! work only JS can: hashing, the cache, life cycles, executors and output.
+
+use std::collections::HashMap;
+
+use futures::future::LocalBoxFuture;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+pub trait Host {
+    /// One host operation, named by `kind`, with a JSON payload and result
+    fn call(&self, kind: &'static str, payload: Value)
+    -> LocalBoxFuture<'_, anyhow::Result<Value>>;
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskStatus {
+    Success,
+    Failure,
+    Skipped,
+    Stopped,
+    LocalCache,
+    LocalCacheKeptExisting,
+    RemoteCache,
+}
+
+impl TaskStatus {
+    pub fn is_cache_hit(self) -> bool {
+        matches!(
+            self,
+            Self::LocalCache | Self::LocalCacheKeptExisting | Self::RemoteCache
+        )
+    }
+
+    /// The exit code `completeTasks` reports for a status
+    pub fn code(self) -> i32 {
+        if self == Self::Success || self.is_cache_hit() {
+            0
+        } else {
+            1
+        }
+    }
+
+    pub fn is_failure_like(self) -> bool {
+        matches!(self, Self::Failure | Self::Skipped | Self::Stopped)
+    }
+}
+
+/// The TUI's own statuses, as `NativeTaskStatus` numbers them
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisplayStatus {
+    Stopped,
+    Skipped,
+    Shared,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskResult {
+    pub task_id: String,
+    pub status: TaskStatus,
+    pub code: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminal_output: Option<String>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheHit {
+    pub task_id: String,
+    pub code: i32,
+    pub terminal_output: String,
+    pub remote: bool,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct RunOutcome {
+    pub code: i32,
+    pub terminal_output: String,
+}
+
+#[derive(Deserialize, Debug, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct InitData {
+    pub estimated_task_timings: HashMap<String, f64>,
+    pub project_dependencies: HashMap<String, f64>,
+}
+
+/// Typed calls over [`Host::call`]
+pub struct HostCalls<'a>(pub &'a dyn Host);
+
+impl HostCalls<'_> {
+    async fn call<T: DeserializeOwned>(
+        &self,
+        kind: &'static str,
+        payload: Value,
+    ) -> anyhow::Result<T> {
+        let value = self.0.call(kind, payload).await?;
+        Ok(serde_json::from_value(value)?)
+    }
+
+    async fn call_unit(&self, kind: &'static str, payload: Value) -> anyhow::Result<()> {
+        self.0.call(kind, payload).await?;
+        Ok(())
+    }
+
+    pub async fn init(&self) -> anyhow::Result<InitData> {
+        self.call("init", Value::Null).await
+    }
+
+    /// `processTask`: hashes the task if it has no hash yet and fires
+    /// `scheduleTask`. Resolves to its hash.
+    pub async fn process_task(&self, task_id: &str) -> anyhow::Result<Option<String>> {
+        self.call("processTask", json!({ "taskId": task_id })).await
+    }
+
+    /// Hashes the tasks with their task-specific envs. `rehash` clears any
+    /// hash first. Resolves to each task's hash.
+    pub async fn hash_tasks(
+        &self,
+        task_ids: &[String],
+        rehash: bool,
+    ) -> anyhow::Result<HashMap<String, String>> {
+        self.call(
+            "hashTasks",
+            json!({ "taskIds": task_ids, "rehash": rehash }),
+        )
+        .await
+    }
+
+    /// `cache.getBatch`, for the cached entries only
+    pub async fn cache_get_batch(&self, task_ids: &[String]) -> anyhow::Result<Vec<CacheHit>> {
+        self.call("cacheGetBatch", json!({ "taskIds": task_ids }))
+            .await
+    }
+
+    /// Whether each task's outputs on disk already match its hash, or `None`
+    /// without a daemon to ask
+    pub async fn outputs_match(&self, task_ids: &[String]) -> anyhow::Result<Option<Vec<bool>>> {
+        self.call("outputsMatch", json!({ "taskIds": task_ids }))
+            .await
+    }
+
+    pub async fn copy_files_from_cache(&self, task_id: &str) -> anyhow::Result<()> {
+        self.call_unit("copyFilesFromCache", json!({ "taskId": task_id }))
+            .await
+    }
+
+    pub async fn cache_put(&self, results: &[TaskResult]) -> anyhow::Result<()> {
+        self.call_unit("cachePut", json!({ "results": results }))
+            .await
+    }
+
+    /// Leaves each run task's output at its terminal output path, once
+    pub async fn persist_terminal_outputs(
+        &self,
+        results: &[TaskResult],
+        written_by_cache: &[String],
+    ) -> anyhow::Result<()> {
+        self.call_unit(
+            "persistTerminalOutputs",
+            json!({ "results": results, "writtenByCache": written_by_cache }),
+        )
+        .await
+    }
+
+    /// Hands the daemon the outputs of `record`, and drops the copied file
+    /// lists of `release`
+    pub async fn record_outputs(
+        &self,
+        record: &[String],
+        release: &[String],
+    ) -> anyhow::Result<()> {
+        self.call_unit(
+            "recordOutputs",
+            json!({ "record": record, "release": release }),
+        )
+        .await
+    }
+
+    /// `preRunSteps`: stamps `task.startTime` and fires `startTasks`
+    pub async fn start_tasks(&self, task_ids: &[String], group_id: usize) -> anyhow::Result<()> {
+        self.call_unit(
+            "startTasks",
+            json!({ "taskIds": task_ids, "groupId": group_id }),
+        )
+        .await
+    }
+
+    /// `endTasks` for results not yet reported
+    pub async fn end_tasks(&self, results: &[TaskResult], group_id: usize) -> anyhow::Result<()> {
+        self.call_unit(
+            "endTasks",
+            json!({ "results": results, "groupId": group_id }),
+        )
+        .await
+    }
+
+    pub async fn print_task_terminal_output(
+        &self,
+        task_id: &str,
+        status: TaskStatus,
+        terminal_output: &str,
+    ) -> anyhow::Result<()> {
+        self.call_unit(
+            "printTaskTerminalOutput",
+            json!({ "taskId": task_id, "status": status, "terminalOutput": terminal_output }),
+        )
+        .await
+    }
+
+    /// The TUI's status for a task: `display` when given, else its run status
+    pub async fn set_task_status(
+        &self,
+        task_id: &str,
+        status: TaskStatus,
+        display: Option<DisplayStatus>,
+    ) -> anyhow::Result<()> {
+        self.call_unit(
+            "setTaskStatus",
+            json!({ "taskId": task_id, "status": status, "display": display }),
+        )
+        .await
+    }
+
+    pub async fn schedule_task(&self, task_id: &str) -> anyhow::Result<()> {
+        self.call_unit("scheduleTask", json!({ "taskId": task_id }))
+            .await
+    }
+
+    /// Logs that dispatch holds a task for `producer_id` to be ready
+    pub async fn on_readiness_hold(&self, producer_ids: &[String]) -> anyhow::Result<()> {
+        self.call_unit("onReadinessHold", json!({ "producerIds": producer_ids }))
+            .await
+    }
+
+    pub async fn set_estimated_task_timings(
+        &self,
+        timings: &HashMap<String, f64>,
+    ) -> anyhow::Result<()> {
+        self.call_unit("setEstimatedTaskTimings", json!({ "timings": timings }))
+            .await
+    }
+
+    /// `removeOldCacheRecords` and `sweepBatchOutputs`, after a run that was not stopped
+    pub async fn finish_run(&self) -> anyhow::Result<()> {
+        self.call_unit("finishRun", Value::Null).await
+    }
+
+    pub async fn performance_mark(&self, name: &str) -> anyhow::Result<()> {
+        self.call_unit("performanceMark", json!({ "name": name }))
+            .await
+    }
+
+    /// `task.endTime ??= now`
+    pub async fn mark_ended(&self, task_ids: &[String]) -> anyhow::Result<()> {
+        self.call_unit("markEnded", json!({ "taskIds": task_ids }))
+            .await
+    }
+
+    /// Starts a task's process. Resolves once it has started. `is_last_task`:
+    /// nothing else will run alongside it.
+    pub async fn run_task(
+        &self,
+        task_id: &str,
+        extra_env: &HashMap<String, String>,
+        is_last_task: bool,
+    ) -> anyhow::Result<()> {
+        self.call_unit(
+            "runTask",
+            json!({ "taskId": task_id, "extraEnv": extra_env, "isLastTask": is_last_task }),
+        )
+        .await
+    }
+
+    /// The result of a task started with [`Self::run_task`]
+    pub async fn task_outcome(&self, task_id: &str) -> anyhow::Result<RunOutcome> {
+        self.call("taskOutcome", json!({ "taskId": task_id })).await
+    }
+
+    pub async fn kill_task(&self, task_id: &str) -> anyhow::Result<()> {
+        self.call_unit("killTask", json!({ "taskId": task_id }))
+            .await
+    }
+
+    /// Prints the invocation loop and exits the process
+    pub async fn report_invocation_loop(
+        &self,
+        chain: &[String],
+        task_id: &str,
+    ) -> anyhow::Result<()> {
+        self.call_unit(
+            "reportInvocationLoop",
+            json!({ "chain": chain, "taskId": task_id }),
+        )
+        .await
+    }
+
+    /// A worker's failure written as the task's output, as
+    /// `handleDiscreteWorkerFailure` reports it
+    pub async fn forget_persisted_output(&self, task_id: &str) -> anyhow::Result<()> {
+        self.call_unit("forgetPersistedOutput", json!({ "taskId": task_id }))
+            .await
+    }
+}

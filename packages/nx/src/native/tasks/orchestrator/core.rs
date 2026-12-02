@@ -1,0 +1,1142 @@
+//! Port of `TaskOrchestrator`'s run loop. Method names follow the JS ones so
+//! the two can be read side by side.
+//!
+//! Runs on one thread, cooperatively: state only changes between awaits, as in
+//! the JS event loop, so the JS invariants about what can interleave hold here.
+
+use std::cell::{RefCell, RefMut};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use anyhow::anyhow;
+use futures::FutureExt;
+use futures::future::{LocalBoxFuture, Shared, join_all};
+use tokio::sync::Notify;
+
+use crate::native::tasks::running_tasks_service::TaskReadiness;
+use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
+
+use super::graph::{IndexedTaskGraph, OrchestratorTask, TaskIdx};
+use super::host::{CacheHit, DisplayStatus, Host, HostCalls, TaskResult, TaskStatus};
+use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
+
+/// What the host knows about a task up front, so the schedule never waits on JS
+#[derive(Debug, Clone)]
+pub struct TaskStatic {
+    /// `getExecutorNameForTask`, or why it threw
+    pub executor_name: Result<Option<String>, String>,
+    /// `getExecutorForTask`, or why it threw
+    pub batch_info: Result<(bool, bool), String>,
+    pub has_ready_when_config: bool,
+    pub has_outputs: bool,
+    /// `hashTaskOverrides`
+    pub overrides_hash: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct OrchestratorConfig {
+    pub parallel: usize,
+    pub bail: bool,
+    /// `skipNxCache` is unset or false
+    pub do_not_skip_cache: bool,
+    pub tui_enabled: bool,
+    pub cache_failures: bool,
+    pub uses_db_cache: bool,
+    pub batch_option: Option<bool>,
+    pub initiating_task_ids: HashSet<String>,
+    pub hashing_deferred_task_ids: HashSet<String>,
+    /// Probed producers by task id, read from the full graph
+    pub probed_producers: HashMap<String, Vec<String>>,
+}
+
+type SharedHash = Shared<LocalBoxFuture<'static, Result<Option<String>, String>>>;
+type SharedUnit = Shared<LocalBoxFuture<'static, ()>>;
+
+#[derive(Default)]
+struct State {
+    hashes: Vec<Option<String>>,
+    processed: HashMap<TaskIdx, SharedHash>,
+    /// Hashes confirmed absent from the cache this run; see `cacheMissedHashes`
+    cache_missed_hashes: HashSet<String>,
+    completed: HashMap<TaskIdx, TaskStatus>,
+    completed_order: Vec<TaskIdx>,
+    pending_workers: HashMap<u64, SharedUnit>,
+    next_worker_id: u64,
+    groups: Vec<bool>,
+    overflow_group_start: usize,
+    bailed: bool,
+    stop_requested: bool,
+    readiness_settled: bool,
+    /// Running discrete tasks and whether they are being stopped
+    running_discrete: HashMap<TaskIdx, bool>,
+    discrete_exit_handled: HashMap<TaskIdx, SharedUnit>,
+    registered_invocations: HashSet<TaskIdx>,
+    readiness_holds: Vec<String>,
+    cleanup: Option<Shared<LocalBoxFuture<'static, Result<(), String>>>>,
+}
+
+pub struct Orchestrator {
+    host: Rc<dyn Host>,
+    graph: Arc<IndexedTaskGraph>,
+    config: OrchestratorConfig,
+    statics: Vec<TaskStatic>,
+    tracker: Option<TaskInvocationTracker>,
+    readiness_source: Option<Box<dyn Fn(&str) -> Option<TaskReadiness>>>,
+    pid: u32,
+    schedule: RefCell<TasksSchedule>,
+    st: RefCell<State>,
+    wake: Notify,
+    stop: Notify,
+}
+
+/// Answers the schedule from what the host reported up front
+struct StaticOracle<'a> {
+    graph: &'a IndexedTaskGraph,
+    statics: &'a [TaskStatic],
+    readiness_source: Option<&'a dyn Fn(&str) -> Option<TaskReadiness>>,
+    holds: &'a mut Vec<String>,
+}
+
+impl StaticOracle<'_> {
+    fn of(&self, task: &OrchestratorTask) -> &TaskStatic {
+        &self.statics[self.graph.idx(&task.id).expect("task in graph")]
+    }
+}
+
+impl ScheduleOracle for StaticOracle<'_> {
+    fn executor_name(&mut self, task: &OrchestratorTask) -> anyhow::Result<Option<String>> {
+        self.of(task).executor_name.clone().map_err(|e| anyhow!(e))
+    }
+
+    fn batch_executor_info(
+        &mut self,
+        task: &OrchestratorTask,
+    ) -> anyhow::Result<BatchExecutorInfo> {
+        let (has_batch_implementation, prefer_batch) =
+            self.of(task).batch_info.clone().map_err(|e| anyhow!(e))?;
+        Ok(BatchExecutorInfo {
+            has_batch_implementation,
+            prefer_batch,
+        })
+    }
+
+    fn has_ready_when_config(&mut self, task: &OrchestratorTask) -> anyhow::Result<bool> {
+        Ok(self.of(task).has_ready_when_config)
+    }
+
+    fn readiness_elsewhere(&mut self, producer_id: &str) -> anyhow::Result<Option<TaskReadiness>> {
+        Ok(self.readiness_source.and_then(|f| f(producer_id)))
+    }
+
+    fn on_readiness_hold(&mut self, producer_id: &str) -> anyhow::Result<()> {
+        self.holds.push(producer_id.to_string());
+        Ok(())
+    }
+}
+
+fn shared<T: Clone + 'static>(
+    f: impl std::future::Future<Output = T> + 'static,
+) -> Shared<LocalBoxFuture<'static, T>> {
+    // Spawned so it runs whether or not anything awaits it, like a promise
+    let handle = tokio::task::spawn_local(f);
+    async move { handle.await.expect("orchestrator task panicked") }
+        .boxed_local()
+        .shared()
+}
+
+impl Orchestrator {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        host: Rc<dyn Host>,
+        graph: Arc<IndexedTaskGraph>,
+        config: OrchestratorConfig,
+        statics: Vec<TaskStatic>,
+        tracker: Option<TaskInvocationTracker>,
+        readiness_source: Option<Box<dyn Fn(&str) -> Option<TaskReadiness>>>,
+    ) -> Rc<Self> {
+        let n = graph.len();
+        let schedule = TasksSchedule::new(Arc::clone(&graph), config.probed_producers.clone());
+        Rc::new(Self {
+            host,
+            st: RefCell::new(State {
+                hashes: vec![None; n],
+                ..Default::default()
+            }),
+            schedule: RefCell::new(schedule),
+            graph,
+            config,
+            statics,
+            tracker,
+            readiness_source,
+            pid: std::process::id(),
+            wake: Notify::new(),
+            stop: Notify::new(),
+        })
+    }
+
+    fn st(&self) -> RefMut<'_, State> {
+        self.st.borrow_mut()
+    }
+
+    fn calls(&self) -> HostCalls<'_> {
+        HostCalls(&*self.host)
+    }
+
+    fn id(&self, idx: TaskIdx) -> String {
+        self.graph.id(idx).to_string()
+    }
+
+    fn ids(&self, idxs: &[TaskIdx]) -> Vec<String> {
+        idxs.iter().map(|&i| self.id(i)).collect()
+    }
+
+    pub fn task_idx(&self, id: &str) -> anyhow::Result<TaskIdx> {
+        self.graph
+            .idx(id)
+            .ok_or_else(|| anyhow!("Task \"{}\" is not in the task graph", id))
+    }
+
+    pub fn set_hash(&self, idx: TaskIdx, hash: Option<String>) {
+        self.st().hashes[idx] = hash;
+    }
+
+    fn hash(&self, idx: TaskIdx) -> Option<String> {
+        self.st.borrow().hashes[idx].clone()
+    }
+
+    fn is_completed(&self, idx: TaskIdx) -> bool {
+        self.st.borrow().completed.contains_key(&idx)
+    }
+
+    pub fn stop_requested(&self) -> bool {
+        self.st.borrow().stop_requested
+    }
+
+    /// The statuses `run()` resolves to, in completion order
+    pub fn completed_tasks(&self) -> Vec<(String, TaskStatus)> {
+        let st = self.st.borrow();
+        st.completed_order
+            .iter()
+            .map(|&i| (self.id(i), st.completed[&i]))
+            .collect()
+    }
+
+    fn batch_mode(&self) -> BatchMode {
+        let env = std::env::var("NX_BATCH_MODE").ok();
+        BatchMode {
+            option: self.config.batch_option,
+            env_enabled: env.as_deref() == Some("true"),
+            env_disabled: env.as_deref() == Some("false"),
+        }
+    }
+
+    /// `tasksSchedule.scheduleNextTasks()`, then logging any readiness holds
+    async fn schedule_next_tasks(&self) -> anyhow::Result<()> {
+        let holds = {
+            let mut holds = std::mem::take(&mut self.st().readiness_holds);
+            let mut oracle = StaticOracle {
+                graph: &self.graph,
+                statics: &self.statics,
+                readiness_source: self.readiness_source.as_deref(),
+                holds: &mut holds,
+            };
+            self.schedule
+                .borrow_mut()
+                .schedule_next_tasks(self.batch_mode(), &mut oracle)?;
+            holds
+        };
+        if !holds.is_empty() {
+            self.calls().on_readiness_hold(&holds).await?;
+        }
+        Ok(())
+    }
+
+    // region init / run
+
+    pub async fn init(self: &Rc<Self>) -> anyhow::Result<()> {
+        if let Some(tracker) = &self.tracker {
+            tracker.cleanup_stale()?;
+        }
+        let data = self.calls().init().await?;
+        self.schedule
+            .borrow_mut()
+            .init(data.estimated_task_timings, data.project_dependencies);
+        self.schedule_next_tasks().await?;
+        if self.config.tui_enabled {
+            let timings = self.schedule.borrow().estimated_task_timings().clone();
+            self.calls().set_estimated_task_timings(&timings).await?;
+        }
+        Ok(())
+    }
+
+    /// `run()` after `init()`, up to cleanup. The caller races it with a stop.
+    pub async fn run_loops(
+        self: &Rc<Self>,
+        discrete: usize,
+        continuous: usize,
+    ) -> anyhow::Result<()> {
+        self.st().overflow_group_start = discrete + continuous;
+        self.calls()
+            .performance_mark("task-execution:start")
+            .await?;
+        if continuous > 0 {
+            anyhow::bail!("Continuous tasks are not supported by the native task orchestrator yet");
+        }
+        self.execute_coordinator_loop(self.config.do_not_skip_cache, discrete)
+            .await
+    }
+
+    pub async fn finish(self: &Rc<Self>) -> anyhow::Result<()> {
+        self.calls().performance_mark("task-execution:end").await?;
+        if !self.stop_requested() {
+            self.calls().finish_run().await?;
+        }
+        Ok(())
+    }
+
+    // endregion
+
+    // region coordinator
+
+    async fn execute_coordinator_loop(
+        self: &Rc<Self>,
+        do_not_skip_cache: bool,
+        parallelism: usize,
+    ) -> anyhow::Result<()> {
+        loop {
+            if self.stop_requested() {
+                break;
+            }
+            // On bail, start nothing new but let running tasks finish
+            if self.st.borrow().bailed {
+                let pending: Vec<SharedUnit> =
+                    self.st.borrow().pending_workers.values().cloned().collect();
+                join_all(pending).await;
+                if self.stop_requested() {
+                    break;
+                }
+                for idx in 0..self.graph.len() {
+                    if !self.graph.tasks[idx].continuous && !self.is_completed(idx) {
+                        self.record_completed(idx, TaskStatus::Skipped);
+                        if self.config.tui_enabled {
+                            self.calls()
+                                .set_task_status(&self.id(idx), TaskStatus::Skipped, None)
+                                .await?;
+                        }
+                    }
+                }
+                break;
+            }
+
+            self.schedule_after_readiness().await?;
+
+            // 1. Hash before processing, so the cache lookup below sees hashes
+            let unhashed: Vec<TaskIdx> = {
+                let schedule = self.schedule.borrow();
+                let st = self.st.borrow();
+                schedule
+                    .scheduled_tasks()
+                    .iter()
+                    .copied()
+                    .filter(|&t| {
+                        st.hashes[t].is_none()
+                            && self.graph.dep_idx[t]
+                                .iter()
+                                .all(|d| st.completed.contains_key(d))
+                    })
+                    .collect()
+            };
+            if !unhashed.is_empty() {
+                self.hash_tasks(&unhashed, false).await?;
+            }
+
+            // 2. Bulk-resolve cache hits before processing
+            if do_not_skip_cache {
+                if self.resolve_cached_tasks_bulk().await? {
+                    continue;
+                }
+                if self.has_unresolved_cacheable_task() {
+                    continue;
+                }
+            }
+
+            // 3. Process the remaining scheduled tasks
+            self.process_all_scheduled_tasks();
+
+            // 4. Batches
+            let batch = self.schedule.borrow_mut().next_batch();
+            if batch.is_some() {
+                anyhow::bail!(
+                    "Batch executors are not supported by the native task orchestrator yet"
+                );
+            }
+
+            if self.st.borrow().bailed {
+                continue;
+            }
+
+            // 5. Dispatch cache misses as individual workers
+            while self.st.borrow().pending_workers.len() < parallelism {
+                let next = {
+                    let graph = &self.graph;
+                    let discrete = |t: TaskIdx| !graph.tasks[t].continuous;
+                    self.schedule.borrow_mut().next_task(Some(&discrete))
+                };
+                let Some(task) = next else { break };
+                let group_id = self.close_group();
+                self.dispatch_discrete_worker(do_not_skip_cache, task, group_id);
+            }
+
+            // 6. Nothing left to dispatch and nothing in flight
+            if !self.schedule.borrow().has_tasks() && self.st.borrow().pending_workers.is_empty() {
+                break;
+            }
+
+            // 7. Wait for a worker to finish
+            if self.st.borrow().readiness_settled {
+                continue;
+            }
+            self.wait_for_tasks().await;
+        }
+        Ok(())
+    }
+
+    async fn wait_for_tasks(&self) {
+        self.wake.notified().await;
+    }
+
+    fn release_threads(&self) {
+        self.wake.notify_waiters();
+    }
+
+    fn has_unresolved_cacheable_task(&self) -> bool {
+        let schedule = self.schedule.borrow();
+        let st = self.st.borrow();
+        schedule.scheduled_tasks().iter().any(|&t| {
+            let task = &self.graph.tasks[t];
+            !task.continuous
+                && task.cache
+                && st.hashes[t]
+                    .as_ref()
+                    .is_none_or(|h| !st.cache_missed_hashes.contains(h))
+        })
+    }
+
+    /// A verdict releases tasks the schedule has not admitted yet
+    async fn schedule_after_readiness(&self) -> anyhow::Result<()> {
+        let settled = std::mem::take(&mut self.st().readiness_settled);
+        if settled {
+            self.schedule_next_tasks_and_release_threads().await?;
+        }
+        Ok(())
+    }
+
+    // endregion
+
+    // region processing
+
+    async fn hash_tasks(&self, tasks: &[TaskIdx], rehash: bool) -> anyhow::Result<()> {
+        let hashes = self.calls().hash_tasks(&self.ids(tasks), rehash).await?;
+        let mut st = self.st();
+        for &t in tasks {
+            st.hashes[t] = hashes.get(self.graph.id(t)).cloned();
+        }
+        Ok(())
+    }
+
+    pub fn process_all_scheduled_tasks(self: &Rc<Self>) {
+        let scheduled = self.schedule.borrow().scheduled_tasks().to_vec();
+        self.process_tasks(&scheduled);
+    }
+
+    pub fn process_tasks(self: &Rc<Self>, tasks: &[TaskIdx]) {
+        for &idx in tasks {
+            if self.st.borrow().processed.contains_key(&idx) {
+                continue;
+            }
+            let this = Rc::clone(self);
+            let processed = shared(async move {
+                let hash = this
+                    .calls()
+                    .process_task(this.graph.id(idx))
+                    .await
+                    .map_err(|e| e.to_string())?;
+                this.set_hash(idx, hash.clone());
+                Ok(hash)
+            });
+            self.st().processed.insert(idx, processed);
+        }
+    }
+
+    /// Awaits a task's `processTask`, if it was processed
+    async fn processed(&self, idx: TaskIdx) -> anyhow::Result<()> {
+        let processed = self.st.borrow().processed.get(&idx).cloned();
+        if let Some(processed) = processed {
+            processed.await.map_err(|e| anyhow!(e))?;
+        }
+        Ok(())
+    }
+
+    fn detect_task_invocation_loop(&self, idx: TaskIdx) -> Option<Vec<String>> {
+        let tracker = self.tracker.as_ref()?;
+        if self.st.borrow().registered_invocations.contains(&idx) {
+            return None;
+        }
+        // Loop detection is diagnostic only; a DB failure must not fail the run
+        let chain = tracker
+            .register_task(
+                self.pid,
+                self.id(idx),
+                self.statics[idx].overrides_hash.clone(),
+            )
+            .ok()?;
+        match chain {
+            None => {
+                self.st().registered_invocations.insert(idx);
+                None
+            }
+            Some(chain) => Some(chain.into_iter().map(|r| r.task_id).collect()),
+        }
+    }
+
+    async fn check_task_invocation_loop(&self, idx: TaskIdx) -> anyhow::Result<()> {
+        if let Some(chain) = self.detect_task_invocation_loop(idx) {
+            self.calls()
+                .report_invocation_loop(&chain, self.graph.id(idx))
+                .await?;
+        }
+        Ok(())
+    }
+
+    fn release_task_invocation(&self, idx: TaskIdx) {
+        if !self.st().registered_invocations.remove(&idx) {
+            return;
+        }
+        if let Some(tracker) = &self.tracker {
+            // Diagnostic only, like registration. A leftover row is swept as stale.
+            let _ = tracker.unregister_task(self.pid, self.id(idx));
+        }
+    }
+
+    // endregion
+
+    // region cache
+
+    fn should_cache_task_result(&self, idx: TaskIdx, code: i32) -> bool {
+        self.graph.tasks[idx].cache && (self.config.cache_failures || code == 0)
+    }
+
+    async fn fetch_cache_hits(
+        &self,
+        tasks: &[TaskIdx],
+    ) -> anyhow::Result<Vec<(TaskIdx, CacheHit)>> {
+        let to_query: Vec<TaskIdx> = {
+            let st = self.st.borrow();
+            tasks
+                .iter()
+                .copied()
+                .filter(|&t| {
+                    st.hashes[t]
+                        .as_ref()
+                        .is_some_and(|h| !st.cache_missed_hashes.contains(h))
+                })
+                .collect()
+        };
+        if to_query.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut found: HashMap<String, CacheHit> = self
+            .calls()
+            .cache_get_batch(&self.ids(&to_query))
+            .await?
+            .into_iter()
+            .map(|h| (h.task_id.clone(), h))
+            .collect();
+        let mut hits = vec![];
+        for t in to_query {
+            match found.remove(self.graph.id(t)) {
+                // Replay a cached result only under the condition it was cached under
+                Some(hit) if self.should_cache_task_result(t, hit.code) => hits.push((t, hit)),
+                _ => {
+                    let hash = self.hash(t).expect("queried tasks have hashes");
+                    self.st().cache_missed_hashes.insert(hash);
+                }
+            }
+        }
+        Ok(hits)
+    }
+
+    async fn finalize_cache_hits(
+        &self,
+        hits: Vec<(TaskIdx, CacheHit)>,
+    ) -> anyhow::Result<Vec<TaskResult>> {
+        // Remote entries come pre-restored when the db cache is on
+        let needing_check: Vec<TaskIdx> = hits
+            .iter()
+            .filter(|(t, hit)| {
+                self.statics[*t].has_outputs && (!hit.remote || !self.config.uses_db_cache)
+            })
+            .map(|(t, _)| *t)
+            .collect();
+        let mut should_copy: HashSet<TaskIdx> = HashSet::new();
+        if !needing_check.is_empty() {
+            match self
+                .calls()
+                .outputs_match(&self.ids(&needing_check))
+                .await?
+            {
+                // No daemon to verify on-disk outputs, so always copy
+                None => should_copy.extend(needing_check.iter().copied()),
+                Some(matches) => should_copy.extend(
+                    needing_check
+                        .iter()
+                        .zip(matches)
+                        .filter(|(_, m)| !m)
+                        .map(|(t, _)| *t),
+                ),
+            }
+        }
+
+        let copies = hits
+            .iter()
+            .filter(|(t, _)| should_copy.contains(t))
+            .map(|(t, _)| self.calls_copy(*t));
+        for copied in join_all(copies).await {
+            copied?;
+        }
+
+        let mut results = vec![];
+        for (t, hit) in hits {
+            // A replayed failure reports as a failure, so it counts as a failed run
+            let status = if hit.code != 0 {
+                TaskStatus::Failure
+            } else if hit.remote {
+                TaskStatus::RemoteCache
+            } else if should_copy.contains(&t) {
+                TaskStatus::LocalCache
+            } else {
+                TaskStatus::LocalCacheKeptExisting
+            };
+            self.calls()
+                .print_task_terminal_output(self.graph.id(t), status, &hit.terminal_output)
+                .await?;
+            results.push(TaskResult {
+                task_id: self.id(t),
+                status,
+                code: hit.code,
+                terminal_output: Some(hit.terminal_output),
+            });
+        }
+        Ok(results)
+    }
+
+    async fn calls_copy(&self, idx: TaskIdx) -> anyhow::Result<()> {
+        self.calls().copy_files_from_cache(self.graph.id(idx)).await
+    }
+
+    /// Peeks at the scheduled tasks and resolves the cacheable ones that hit
+    async fn resolve_cached_tasks_bulk(self: &Rc<Self>) -> anyhow::Result<bool> {
+        let candidates: Vec<TaskIdx> = {
+            let schedule = self.schedule.borrow();
+            let st = self.st.borrow();
+            schedule
+                .scheduled_tasks()
+                .iter()
+                .copied()
+                .filter(|&t| {
+                    let task = &self.graph.tasks[t];
+                    st.hashes[t]
+                        .as_ref()
+                        .is_some_and(|h| !st.cache_missed_hashes.contains(h))
+                        && !task.continuous
+                        && task.cache
+                })
+                .collect()
+        };
+        if candidates.is_empty() {
+            return Ok(false);
+        }
+        let group_id = self.close_group();
+        let results = self.resolve_cached_tasks(true, &candidates, group_id).await;
+        self.open_group(group_id);
+        Ok(!results?.is_empty())
+    }
+
+    /// Resolves the tasks that hit the cache and returns their results; the
+    /// misses are left for the caller to run
+    pub async fn resolve_cached_tasks(
+        self: &Rc<Self>,
+        do_not_skip_cache: bool,
+        tasks: &[TaskIdx],
+        group_id: usize,
+    ) -> anyhow::Result<Vec<TaskResult>> {
+        if !do_not_skip_cache || tasks.is_empty() {
+            return Ok(vec![]);
+        }
+        let cacheable: Vec<TaskIdx> = tasks
+            .iter()
+            .copied()
+            .filter(|&t| self.graph.tasks[t].cache)
+            .collect();
+        if cacheable.is_empty() {
+            return Ok(vec![]);
+        }
+        for result in join_all(cacheable.iter().map(|&t| self.processed(t))).await {
+            result?;
+        }
+
+        let hits = self.fetch_cache_hits(&cacheable).await?;
+        if hits.is_empty() {
+            return Ok(vec![]);
+        }
+
+        // scheduleTask for hits resolved before processing could fire it
+        let unprocessed: Vec<TaskIdx> = {
+            let st = self.st.borrow();
+            hits.iter()
+                .map(|(t, _)| *t)
+                .filter(|t| !st.processed.contains_key(t))
+                .collect()
+        };
+        for scheduled in join_all(unprocessed.iter().map(|&t| self.schedule_task(t))).await {
+            scheduled?;
+        }
+
+        let hit_tasks: Vec<TaskIdx> = hits.iter().map(|(t, _)| *t).collect();
+        self.pre_run_steps(&hit_tasks, group_id).await?;
+        let results = self.finalize_cache_hits(hits).await?;
+        // Replayed from the cache, so not written back
+        self.post_run_steps(&results, false, group_id).await?;
+        Ok(results)
+    }
+
+    async fn schedule_task(&self, idx: TaskIdx) -> anyhow::Result<()> {
+        self.calls().schedule_task(self.graph.id(idx)).await
+    }
+
+    // endregion
+
+    // region discrete tasks
+
+    fn dispatch_discrete_worker(
+        self: &Rc<Self>,
+        do_not_skip_cache: bool,
+        task: TaskIdx,
+        group_id: usize,
+    ) {
+        let worker_id = {
+            let mut st = self.st();
+            st.next_worker_id += 1;
+            st.next_worker_id
+        };
+        let this = Rc::clone(self);
+        let worker = shared(async move {
+            if let Err(e) = this
+                .run_task_directly(do_not_skip_cache, task, group_id)
+                .await
+            {
+                let _ = this
+                    .handle_discrete_worker_failure(
+                        do_not_skip_cache,
+                        task,
+                        group_id,
+                        &e.to_string(),
+                    )
+                    .await;
+            }
+            this.open_group(group_id);
+            this.st().pending_workers.remove(&worker_id);
+            // The removal may satisfy the coordinator's exit condition
+            this.release_threads();
+        });
+        self.st().pending_workers.insert(worker_id, worker);
+    }
+
+    /// Routes a worker failure through the normal failure path, once
+    async fn handle_discrete_worker_failure(
+        self: &Rc<Self>,
+        do_not_skip_cache: bool,
+        task: TaskIdx,
+        group_id: usize,
+        message: &str,
+    ) -> anyhow::Result<()> {
+        if self.is_completed(task) {
+            return Ok(());
+        }
+        let id = self.id(task);
+        self.calls().forget_persisted_output(&id).await?;
+        self.calls()
+            .print_task_terminal_output(&id, TaskStatus::Failure, message)
+            .await?;
+        self.post_run_steps(
+            &[TaskResult {
+                task_id: id,
+                status: TaskStatus::Failure,
+                code: 1,
+                terminal_output: Some(message.to_string()),
+            }],
+            do_not_skip_cache,
+            group_id,
+        )
+        .await
+    }
+
+    /// Spawns and waits on a task's process, with no cache lookup
+    pub async fn run_task_directly(
+        self: &Rc<Self>,
+        do_not_skip_cache: bool,
+        task: TaskIdx,
+        group_id: usize,
+    ) -> anyhow::Result<TaskResult> {
+        self.processed(task).await?;
+        let id = self.id(task);
+
+        // Skipped by a failed dependency's propagation while waiting
+        if let Some(&status) = self.st.borrow().completed.get(&task) {
+            return Ok(TaskResult {
+                task_id: id,
+                status,
+                code: 1,
+                terminal_output: Some(String::new()),
+            });
+        }
+
+        self.pre_run_steps(&[task], group_id).await?;
+
+        let (exit_tx, exit_rx) = tokio::sync::oneshot::channel::<()>();
+        let exit_handled = async move {
+            let _ = exit_rx.await;
+        }
+        .boxed_local()
+        .shared();
+        self.st().discrete_exit_handled.insert(task, exit_handled);
+
+        let result = self.run_discrete(do_not_skip_cache, task, group_id).await;
+        self.st().discrete_exit_handled.remove(&task);
+        let _ = exit_tx.send(());
+        result
+    }
+
+    async fn run_discrete(
+        self: &Rc<Self>,
+        do_not_skip_cache: bool,
+        task: TaskIdx,
+        group_id: usize,
+    ) -> anyhow::Result<TaskResult> {
+        let id = self.id(task);
+        let started: anyhow::Result<()> = async {
+            self.check_task_invocation_loop(task).await?;
+            let is_last_task = !self.schedule.borrow().has_tasks();
+            self.calls()
+                .run_task(&id, &HashMap::new(), is_last_task)
+                .await
+        }
+        .await;
+        if let Err(e) = started {
+            // Recorded before the exit settles: cleanup awaits the exit
+            let message = e.to_string();
+            self.handle_discrete_worker_failure(do_not_skip_cache, task, group_id, &message)
+                .await?;
+            return Ok(TaskResult {
+                task_id: id,
+                status: TaskStatus::Failure,
+                code: 1,
+                terminal_output: Some(message),
+            });
+        }
+        self.st().running_discrete.insert(task, false);
+        let outcome = self.calls().task_outcome(&id).await?;
+        let stopping = self.st().running_discrete.remove(&task).unwrap_or(false);
+        let result = TaskResult {
+            task_id: id,
+            code: outcome.code,
+            status: if stopping {
+                TaskStatus::Stopped
+            } else if outcome.code == 0 {
+                TaskStatus::Success
+            } else {
+                TaskStatus::Failure
+            },
+            terminal_output: Some(outcome.terminal_output),
+        };
+        self.post_run_steps(std::slice::from_ref(&result), do_not_skip_cache, group_id)
+            .await?;
+        Ok(result)
+    }
+
+    // endregion
+
+    // region life cycle
+
+    async fn pre_run_steps(&self, tasks: &[TaskIdx], group_id: usize) -> anyhow::Result<()> {
+        self.calls().start_tasks(&self.ids(tasks), group_id).await
+    }
+
+    async fn post_run_steps(
+        self: &Rc<Self>,
+        results: &[TaskResult],
+        should_cache: bool,
+        group_id: usize,
+    ) -> anyhow::Result<()> {
+        let ids: Vec<String> = results.iter().map(|r| r.task_id.clone()).collect();
+        self.calls().mark_ended(&ids).await?;
+
+        let stop = self.stop_requested();
+        let to_cache = if should_cache && !stop {
+            self.results_to_cache(results)
+        } else {
+            vec![]
+        };
+        let written_by_cache: Vec<String> = to_cache.iter().map(|r| r.task_id.clone()).collect();
+        self.calls()
+            .persist_terminal_outputs(results, &written_by_cache)
+            .await?;
+        if !to_cache.is_empty() {
+            self.calls().cache_put(&to_cache).await?;
+        }
+
+        let record: Vec<String> = if stop {
+            vec![]
+        } else {
+            results
+                .iter()
+                .filter(|r| {
+                    let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                    self.statics[t].has_outputs && r.status != TaskStatus::LocalCacheKeptExisting
+                })
+                .map(|r| r.task_id.clone())
+                .collect()
+        };
+        self.calls().record_outputs(&record, &ids).await?;
+
+        self.complete(results, group_id).await?;
+        self.schedule_next_tasks_and_release_threads().await
+    }
+
+    fn results_to_cache(&self, results: &[TaskResult]) -> Vec<TaskResult> {
+        results
+            .iter()
+            .filter(|r| {
+                !r.status.is_cache_hit()
+                    && r.status != TaskStatus::Skipped
+                    && r.status != TaskStatus::Stopped
+            })
+            .map(|r| TaskResult {
+                code: if r.status == TaskStatus::Success {
+                    0
+                } else {
+                    1
+                },
+                ..r.clone()
+            })
+            .filter(|r| {
+                let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                self.should_cache_task_result(t, r.code)
+            })
+            .collect()
+    }
+
+    async fn schedule_next_tasks_and_release_threads(&self) -> anyhow::Result<()> {
+        if !self.stop_requested() {
+            self.schedule_next_tasks().await?;
+        }
+        self.release_threads();
+        Ok(())
+    }
+
+    fn record_completed(&self, idx: TaskIdx, status: TaskStatus) {
+        let mut st = self.st();
+        if st.completed.insert(idx, status).is_none() {
+            st.completed_order.push(idx);
+        }
+    }
+
+    async fn complete(
+        self: &Rc<Self>,
+        results: &[TaskResult],
+        group_id: usize,
+    ) -> anyhow::Result<()> {
+        let with_display: Vec<(TaskResult, Option<DisplayStatus>)> =
+            results.iter().map(|r| (r.clone(), None)).collect();
+        self.complete_tasks(with_display, group_id).await
+    }
+
+    /// `endTasks` first, then the schedule, then statuses, then skipping the
+    /// dependents of what failed
+    async fn complete_tasks(
+        self: &Rc<Self>,
+        mut results: Vec<(TaskResult, Option<DisplayStatus>)>,
+        group_id: usize,
+    ) -> anyhow::Result<()> {
+        loop {
+            let to_report: Vec<TaskResult> = results
+                .iter()
+                .filter(|(r, _)| {
+                    let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                    !self.is_completed(t) && r.status != TaskStatus::Skipped
+                })
+                .map(|(r, _)| TaskResult {
+                    code: r.status.code(),
+                    ..r.clone()
+                })
+                .collect();
+            if !to_report.is_empty() {
+                self.calls().end_tasks(&to_report, group_id).await?;
+            }
+
+            let idxs: Vec<TaskIdx> = results
+                .iter()
+                .map(|(r, _)| self.graph.idx(&r.task_id).expect("result of a graph task"))
+                .collect();
+            self.schedule.borrow_mut().complete(&idxs);
+
+            let mut skip: Vec<(TaskResult, Option<DisplayStatus>)> = vec![];
+            for ((result, display), &t) in results.iter().zip(&idxs) {
+                if self.is_completed(t) {
+                    continue;
+                }
+                self.record_completed(t, result.status);
+                self.release_task_invocation(t);
+                if self.config.tui_enabled {
+                    self.calls()
+                        .set_task_status(&result.task_id, result.status, *display)
+                        .await?;
+                }
+                if result.status.is_failure_like() {
+                    if self.config.bail {
+                        // Only the tasks already running finish
+                        self.st().bailed = true;
+                    } else {
+                        for &dependent in &self.graph.reverse_deps[t] {
+                            let st = self.st.borrow();
+                            // A running task's own exit sets its status
+                            if st.running_discrete.contains_key(&dependent) {
+                                continue;
+                            }
+                            drop(st);
+                            skip.push((
+                                TaskResult {
+                                    task_id: self.id(dependent),
+                                    status: TaskStatus::Skipped,
+                                    code: 1,
+                                    terminal_output: None,
+                                },
+                                None,
+                            ));
+                        }
+                    }
+                }
+            }
+            if skip.is_empty() {
+                return Ok(());
+            }
+            results = skip;
+        }
+    }
+
+    // endregion
+
+    // region groups
+
+    fn close_group(&self) -> usize {
+        let mut st = self.st();
+        for i in 0..self.config.parallel {
+            if !st.groups.get(i).copied().unwrap_or(false) {
+                set_group(&mut st.groups, i, true);
+                return i;
+            }
+        }
+        // Cache hits can resolve while every slot runs a worker; their ids
+        // start past the continuous range
+        let mut i = st.overflow_group_start;
+        loop {
+            if !st.groups.get(i).copied().unwrap_or(false) {
+                set_group(&mut st.groups, i, true);
+                return i;
+            }
+            i += 1;
+        }
+    }
+
+    fn open_group(&self, id: usize) {
+        set_group(&mut self.st().groups, id, false);
+    }
+
+    // endregion
+
+    // region stop
+
+    /// Marks the run stopped; running tasks are killed by `cleanup`
+    pub fn request_stop(&self) -> bool {
+        let mut st = self.st();
+        if st.stop_requested {
+            return false;
+        }
+        st.stop_requested = true;
+        drop(st);
+        self.stop.notify_waiters();
+        self.release_threads();
+        true
+    }
+
+    /// Resolves once a stop is requested
+    pub async fn stopped(&self) {
+        while !self.stop_requested() {
+            self.stop.notified().await;
+        }
+    }
+
+    /// Once per run, whether a signal or the end of `run()` asks first
+    pub async fn cleanup(self: &Rc<Self>) -> anyhow::Result<()> {
+        let existing = self.st.borrow().cleanup.clone();
+        let cleanup = match existing {
+            Some(cleanup) => cleanup,
+            None => {
+                let this = Rc::clone(self);
+                let cleanup =
+                    shared(
+                        async move { this.perform_cleanup().await.map_err(|e| format!("{:#}", e)) },
+                    );
+                self.st().cleanup = Some(cleanup.clone());
+                cleanup
+            }
+        };
+        cleanup.await.map_err(|e| anyhow!(e))
+    }
+
+    async fn perform_cleanup(self: &Rc<Self>) -> anyhow::Result<()> {
+        let running: Vec<TaskIdx> = {
+            let mut st = self.st();
+            for stopping in st.running_discrete.values_mut() {
+                *stopping = true;
+            }
+            st.running_discrete.keys().copied().collect()
+        };
+        for killed in join_all(running.iter().map(|&t| self.kill(t))).await {
+            killed?;
+        }
+        let exits: Vec<SharedUnit> = self
+            .st
+            .borrow()
+            .discrete_exit_handled
+            .values()
+            .cloned()
+            .collect();
+        join_all(exits).await;
+        Ok(())
+    }
+
+    async fn kill(&self, idx: TaskIdx) -> anyhow::Result<()> {
+        self.calls().kill_task(self.graph.id(idx)).await
+    }
+
+    // endregion
+}
+
+fn set_group(groups: &mut Vec<bool>, i: usize, value: bool) {
+    if groups.len() <= i {
+        groups.resize(i + 1, false);
+    }
+    groups[i] = value;
+}

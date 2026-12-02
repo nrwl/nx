@@ -215,6 +215,20 @@ export declare class NativeDaemonClient {
 /** One registration; `unsubscribe` ends it. */
 export declare class NativeDaemonSubscription {
   unsubscribe(): void
+export declare class NativeTaskOrchestrator {
+  constructor(graph: OrchestratorTaskGraph, statics: Array<NativeOrchestratorTaskStatic>, options: NativeOrchestratorOptions, db: ExternalObject<NxDbConnection> | null, host: (call: HostCall) => Promise<any>)
+  init(): Promise<void>
+  /** `run()`: init, the loops until done or stopped, then cleanup */
+  run(discrete: number, continuous: number): Promise<Array<NativeTaskStatusEntry>>
+  /** Stops the run; resolves once cleanup has run */
+  stop(): Promise<void>
+  processTasks(taskIds: Array<string>): Promise<void>
+  resolveCachedTasks(doNotSkipCache: boolean, taskIds: Array<string>, groupId: number): Promise<Array<NativeTaskResult>>
+  runTaskDirectly(doNotSkipCache: boolean, taskId: string, groupId: number): Promise<NativeTaskResult>
+  /** Ends the orchestrator thread once queued calls finish */
+  dispose(): void
+}
+
 export declare class NativeTasksSchedule {
   constructor(graph: OrchestratorTaskGraph, probedProducers: Record<string, Array<string>>)
   init(estimatedTaskTimings: Record<string, number>, projectDependencies: Record<string, number>): void
@@ -1256,6 +1270,11 @@ export interface HashInputs {
   external: Array<string>
 }
 
+export interface HostCall {
+  kind: string
+  payload: any
+}
+
 /**
  * Initialize telemetry using a DB connection.
  * Gets/creates the session ID from the DB, stores the connection
@@ -1470,6 +1489,33 @@ export interface NativeBatchMode {
   envDisabled: boolean
 }
 
+export interface NativeOrchestratorOptions {
+  parallel: number
+  bail: boolean
+  doNotSkipCache: boolean
+  tuiEnabled: boolean
+  cacheFailures: boolean
+  usesDbCache: boolean
+  batch?: boolean
+  initiatingTaskIds: Array<string>
+  hashingDeferredTaskIds: Array<string>
+  probedProducers: Record<string, Array<string>>
+  /** Absent under WASM, where invocations are not tracked */
+  invocationRootPid?: number
+  invocationAncestorPids: Array<number>
+}
+
+export interface NativeOrchestratorTaskStatic {
+  executorName?: string
+  executorNameError?: string
+  hasBatchImplementation: boolean
+  preferBatch: boolean
+  batchInfoError?: string
+  hasReadyWhenConfig: boolean
+  hasOutputs: boolean
+  overridesHash: string
+}
+
 export interface NativeScheduledBatch {
   id: string
   executorName: string
@@ -1492,6 +1538,16 @@ export interface NativeHashTasksRequest {
 
 export interface NxConsoleStatusResponse {
   shouldPrompt: boolean
+export interface NativeTaskResult {
+  taskId: string
+  status: string
+  code: number
+  terminalOutput?: string
+}
+
+export interface NativeTaskStatusEntry {
+  taskId: string
+  status: string
 }
 
 /** Stripped version of the NxJson interface for use in rust */
