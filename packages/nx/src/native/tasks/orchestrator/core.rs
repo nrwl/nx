@@ -22,7 +22,12 @@ use super::host::{CacheHit, DisplayStatus, Host, HostCalls, TaskResult, TaskStat
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
 
 mod batch;
+mod continuous;
 pub use batch::BatchGraph;
+use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason};
+pub use continuous::{
+    LaunchCheck, ProbeVerdict, ProducerWait, ReadyWait, SharedCheck, StartOutcome,
+};
 
 /// What the host knows about a task up front, so the schedule never waits on JS
 #[derive(Debug, Clone)]
@@ -51,6 +56,12 @@ pub struct OrchestratorConfig {
     pub hashing_deferred_task_ids: HashSet<String>,
     /// Probed producers by task id, read from the full graph
     pub probed_producers: HashMap<String, Vec<String>>,
+    /// `getReadyProducerIds` for each task, from the full graph
+    pub ready_producers: HashMap<String, Vec<String>>,
+    /// `getReadyWhenWait` for each producer in `ready_producers`
+    pub producer_waits: HashMap<String, ProducerWait>,
+    /// Producers anything in the full graph waits on (`hasReadyWaiter`)
+    pub waited_producers: HashSet<String>,
 }
 
 type SharedHash = Shared<LocalBoxFuture<'static, Result<Option<String>, String>>>;
@@ -77,6 +88,18 @@ struct State {
     registered_invocations: HashSet<TaskIdx>,
     readiness_holds: Vec<String>,
     cleanup: Option<Shared<LocalBoxFuture<'static, Result<(), String>>>>,
+    readiness: HashMap<TaskIdx, Readiness>,
+    /// A readiness failure's completion, awaited by the producer's exit
+    readiness_failures: HashMap<TaskIdx, SharedUnit>,
+    ready_urls: HashMap<String, String>,
+    running_continuous: HashMap<TaskIdx, ContinuousEntry>,
+    /// Group and claim of each continuous task started, kept past its entry
+    continuous_groups: HashMap<TaskIdx, (usize, bool)>,
+    continuous_exit_handled: HashMap<TaskIdx, SharedUnit>,
+    continuous_exit_senders: HashMap<TaskIdx, tokio::sync::oneshot::Sender<()>>,
+    /// Open until a starting task's entry exists
+    continuous_start_gates: HashMap<TaskIdx, SharedUnit>,
+    continuous_tasks_started: usize,
 }
 
 pub struct Orchestrator {
@@ -283,11 +306,15 @@ impl Orchestrator {
         self.calls()
             .performance_mark("task-execution:start")
             .await?;
-        if continuous > 0 {
-            anyhow::bail!("Continuous tasks are not supported by the native task orchestrator yet");
-        }
-        self.execute_coordinator_loop(self.config.do_not_skip_cache, discrete)
-            .await
+        let continuous_loops =
+            (0..continuous).map(|_| self.execute_continuous_task_loop(continuous));
+        let (coordinator, continuous_loops) = futures::join!(
+            self.execute_coordinator_loop(self.config.do_not_skip_cache, discrete),
+            futures::future::try_join_all(continuous_loops)
+        );
+        coordinator?;
+        continuous_loops?;
+        Ok(())
     }
 
     pub async fn finish(self: &Rc<Self>) -> anyhow::Result<()> {
@@ -821,14 +848,38 @@ impl Orchestrator {
         self.processed(task).await?;
         let id = self.id(task);
 
+        let wait = self.wait_for_ready_dependencies(task).await;
         // Skipped by a failed dependency's propagation while waiting
-        if let Some(&status) = self.st.borrow().completed.get(&task) {
+        let completed = self.st.borrow().completed.get(&task).copied();
+        if let Some(status) = completed {
             return Ok(TaskResult {
                 task_id: id,
                 status,
                 code: 1,
                 terminal_output: Some(String::new()),
             });
+        }
+        match wait {
+            Ok(()) => {}
+            Err(ReadinessError::ProducerFailed(_)) => {
+                self.skip_waiter(task, group_id).await?;
+                return Ok(TaskResult {
+                    task_id: id,
+                    status: TaskStatus::Skipped,
+                    code: 1,
+                    terminal_output: Some(String::new()),
+                });
+            }
+            Err(e) => {
+                self.fail_task_before_start(task, group_id, e.message(), do_not_skip_cache)
+                    .await?;
+                return Ok(TaskResult {
+                    task_id: id,
+                    status: TaskStatus::Failure,
+                    code: 1,
+                    terminal_output: Some(e.message().to_string()),
+                });
+            }
         }
 
         self.pre_run_steps(&[task], group_id).await?;
@@ -856,10 +907,10 @@ impl Orchestrator {
         let id = self.id(task);
         let started: anyhow::Result<()> = async {
             self.check_task_invocation_loop(task).await?;
-            let is_last_task = !self.schedule.borrow().has_tasks();
-            self.calls()
-                .run_task(&id, &HashMap::new(), is_last_task)
-                .await
+            let is_last_task = !self.schedule.borrow().has_tasks()
+                && self.st.borrow().running_continuous.is_empty();
+            let url_env = self.ready_url_env(task);
+            self.calls().run_task(&id, &url_env, is_last_task).await
         }
         .await;
         if let Err(e) = started {
@@ -988,7 +1039,17 @@ impl Orchestrator {
     ) -> anyhow::Result<()> {
         let with_display: Vec<(TaskResult, Option<DisplayStatus>)> =
             results.iter().map(|r| (r.clone(), None)).collect();
-        self.complete_tasks(with_display, group_id).await
+        self.complete_with_display(with_display, group_id).await
+    }
+
+    async fn complete_with_display(
+        self: &Rc<Self>,
+        results: Vec<(TaskResult, Option<DisplayStatus>)>,
+        group_id: usize,
+    ) -> anyhow::Result<()> {
+        self.complete_tasks(results, group_id).await?;
+        self.clean_up_unneeded_continuous_tasks();
+        Ok(())
     }
 
     /// `endTasks` first, then the schedule, then statuses, then skipping the
@@ -1040,7 +1101,9 @@ impl Orchestrator {
                         for &dependent in &self.graph.reverse_deps[t] {
                             let st = self.st.borrow();
                             // A running task's own exit sets its status
-                            if st.running_discrete.contains_key(&dependent) {
+                            if st.running_discrete.contains_key(&dependent)
+                                || st.running_continuous.contains_key(&dependent)
+                            {
                                 continue;
                             }
                             drop(st);
@@ -1135,22 +1198,56 @@ impl Orchestrator {
     }
 
     async fn perform_cleanup(self: &Rc<Self>) -> anyhow::Result<()> {
-        let running: Vec<TaskIdx> = {
+        // Waiters must not sit out a probe once the run is stopping
+        self.abort_all_readiness().await?;
+        let calls = self.calls();
+        let probes_stopped = calls.stop_readiness_probes();
+
+        let reason = if self.stop_requested() {
+            StopReason::Interrupted
+        } else {
+            StopReason::Fulfilled
+        };
+        // Taken first: completing them stops unneeded continuous tasks, which
+        // would kill these again
+        let continuous: Vec<(TaskIdx, ContinuousEntry)> = {
             let mut st = self.st();
             for stopping in st.running_discrete.values_mut() {
                 *stopping = true;
             }
-            st.running_discrete.keys().copied().collect()
+            st.running_continuous.drain().collect()
         };
-        let calls = self.calls();
-        let (processes, killed) = futures::join!(
-            calls.cleanup_processes(),
-            join_all(running.iter().map(|&t| self.kill(t)))
+        let running: Vec<TaskIdx> = self.st.borrow().running_discrete.keys().copied().collect();
+
+        // Completed here: an exit may never come while a grandchild holds the pty
+        for (task, entry) in &continuous {
+            self.complete_continuous_task(
+                *task,
+                entry.group_id,
+                entry.owns_running_tasks_service,
+                reason,
+            )
+            .await?;
+        }
+
+        let continuous_ids: Vec<String> = continuous.iter().map(|(t, _)| self.id(*t)).collect();
+        let (processes, probes, killed) = futures::join!(
+            calls.cleanup_processes(&continuous_ids),
+            probes_stopped,
+            join_all(
+                continuous
+                    .iter()
+                    .map(|(t, _)| *t)
+                    .chain(running.iter().copied())
+                    .map(|t| self.kill(t))
+            )
         );
         processes?;
+        probes?;
         for killed in killed {
             killed?;
         }
+        // Lets endTasks finish before run() returns
         let exits: Vec<SharedUnit> = self
             .st
             .borrow()

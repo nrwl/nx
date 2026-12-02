@@ -142,6 +142,14 @@ function createReadinessState(
 // each claim its service made, even one a later orchestrator has since retaken.
 let processRunningTasksService: RunningTasksService | undefined;
 
+export function getProcessRunningTasksService(): RunningTasksService | null {
+  return IS_WASM
+    ? null
+    : (processRunningTasksService ??= new RunningTasksService(
+        getLocalDbConnection()
+      ));
+}
+
 export class TaskOrchestrator {
   private taskDetails: TaskDetails | null = getTaskDetails();
   private cache: DbCache | Cache = getCache(this.options);
@@ -156,11 +164,7 @@ export class TaskOrchestrator {
     this.tuiEnabled
   );
 
-  private runningTasksService = !IS_WASM
-    ? (processRunningTasksService ??= new RunningTasksService(
-        getLocalDbConnection()
-      ))
-    : null;
+  private runningTasksService = getProcessRunningTasksService();
   private taskInvocationTracker = !IS_WASM
     ? new TaskInvocationTracker(
         getLocalDbConnection(),

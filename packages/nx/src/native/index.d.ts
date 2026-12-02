@@ -228,6 +228,11 @@ export declare class NativeTaskOrchestrator {
   /** The next batch the schedule holds, if any */
   nextBatch(): NativeScheduledBatch | null
   applyFromCacheOrRunBatch(doNotSkipCache: boolean, batch: NativeScheduledBatch, groupId: number): Promise<Array<NativeTaskResult>>
+  /** Resolves once the task started, or with why it did not */
+  startContinuousTask(taskId: string, groupId: number): Promise<NativeStartOutcome>
+  /** A continuous task's process exited; resolves once that is handled */
+  continuousTaskExited(taskId: string, code: number): Promise<void>
+  readinessVerdict(taskId: string, verdict: NativeProbeVerdict): Promise<void>
   /** Ends the orchestrator thread once queued calls finish */
   dispose(): void
 }
@@ -1503,6 +1508,12 @@ export interface NativeOrchestratorOptions {
   initiatingTaskIds: Array<string>
   hashingDeferredTaskIds: Array<string>
   probedProducers: Record<string, Array<string>>
+  /** `getReadyProducerIds` per task, from the full graph */
+  readyProducers: Record<string, Array<string>>
+  /** `getReadyWhenWait` per producer in `readyProducers` */
+  producerWaits: Record<string, NativeProducerWait>
+  /** Producers anything in the full graph waits on */
+  waitedProducers: Array<string>
   /** Absent under WASM, where invocations are not tracked */
   invocationRootPid?: number
   invocationAncestorPids: Array<number>
@@ -1517,6 +1528,25 @@ export interface NativeOrchestratorTaskStatic {
   hasReadyWhenConfig: boolean
   hasOutputs: boolean
   overridesHash: string
+}
+
+export interface NativeProbeVerdict {
+  ready: boolean
+  url?: string
+  message?: string
+  /** A `NotReadyError`: it exited or was stopped before a verdict */
+  notReady?: boolean
+}
+
+/** `getReadyWhenWait` for one producer */
+export interface NativeProducerWait {
+  kind: 'wait' | 'none' | 'invalid'
+  /** For `wait`, and for `invalid` the wait for a row owned elsewhere */
+  timeoutMs?: number
+  timeoutMessage?: string
+  /** For `invalid`: what it threw, and whether that was an `InvalidReadyWhenError` */
+  message?: string
+  invalidReadyWhen?: boolean
 }
 
 export interface NativeScheduledBatch {
@@ -1541,6 +1571,11 @@ export interface NativeHashTasksRequest {
 
 export interface NxConsoleStatusResponse {
   shouldPrompt: boolean
+export interface NativeStartOutcome {
+  started: boolean
+  terminalOutput: string
+}
+
 export interface NativeTaskResult {
   taskId: string
   status: string

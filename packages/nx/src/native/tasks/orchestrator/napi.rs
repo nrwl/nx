@@ -12,10 +12,15 @@ use tokio::sync::{mpsc, oneshot};
 use crate::native::db::connection::NxDbConnection;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 
-use super::core::{BatchGraph, Orchestrator, OrchestratorConfig, TaskStatic};
+use super::core::{
+    BatchGraph, Orchestrator, OrchestratorConfig, ProbeVerdict, ProducerWait, ReadyWait,
+    StartOutcome, TaskStatic,
+};
 use super::graph::{IndexedTaskGraph, OrchestratorTaskGraph};
 use super::host::{Host, TaskResult};
 use super::schedule_napi::NativeScheduledBatch;
+use crate::native::tasks::running_tasks_service::RunningTasksService;
+use std::time::Duration;
 
 #[napi(object)]
 pub struct HostCall {
@@ -74,9 +79,59 @@ pub struct NativeOrchestratorOptions {
     pub initiating_task_ids: Vec<String>,
     pub hashing_deferred_task_ids: Vec<String>,
     pub probed_producers: HashMap<String, Vec<String>>,
+    /// `getReadyProducerIds` per task, from the full graph
+    pub ready_producers: HashMap<String, Vec<String>>,
+    /// `getReadyWhenWait` per producer in `readyProducers`
+    pub producer_waits: HashMap<String, NativeProducerWait>,
+    /// Producers anything in the full graph waits on
+    pub waited_producers: Vec<String>,
     /// Absent under WASM, where invocations are not tracked
     pub invocation_root_pid: Option<u32>,
     pub invocation_ancestor_pids: Vec<u32>,
+}
+
+/// `getReadyWhenWait` for one producer
+#[napi(object)]
+pub struct NativeProducerWait {
+    #[napi(ts_type = "'wait' | 'none' | 'invalid'")]
+    pub kind: String,
+    /// For `wait`, and for `invalid` the wait for a row owned elsewhere
+    pub timeout_ms: Option<f64>,
+    pub timeout_message: Option<String>,
+    /// For `invalid`: what it threw, and whether that was an `InvalidReadyWhenError`
+    pub message: Option<String>,
+    pub invalid_ready_when: Option<bool>,
+}
+
+fn to_producer_wait(w: NativeProducerWait) -> ProducerWait {
+    let wait = || ReadyWait {
+        timeout: Duration::from_millis(w.timeout_ms.unwrap_or(0.0) as u64),
+        timeout_message: w.timeout_message.clone().unwrap_or_default(),
+    };
+    match w.kind.as_str() {
+        "wait" => ProducerWait::Wait(wait()),
+        "invalid" => ProducerWait::Invalid {
+            message: w.message.clone().unwrap_or_default(),
+            invalid_ready_when: w.invalid_ready_when.unwrap_or(false),
+            row_wait: wait(),
+        },
+        _ => ProducerWait::None,
+    }
+}
+
+#[napi(object)]
+pub struct NativeStartOutcome {
+    pub started: bool,
+    pub terminal_output: String,
+}
+
+#[napi(object)]
+pub struct NativeProbeVerdict {
+    pub ready: bool,
+    pub url: Option<String>,
+    pub message: Option<String>,
+    /// A `NotReadyError`: it exited or was stopped before a verdict
+    pub not_ready: Option<bool>,
 }
 
 #[napi(object)]
@@ -228,6 +283,13 @@ impl NativeTaskOrchestrator {
                 .into_iter()
                 .collect::<HashSet<_>>(),
             probed_producers: options.probed_producers,
+            ready_producers: options.ready_producers,
+            producer_waits: options
+                .producer_waits
+                .into_iter()
+                .map(|(id, w)| (id, to_producer_wait(w)))
+                .collect(),
+            waited_producers: options.waited_producers.into_iter().collect(),
         };
         let db = db.map(|db| Arc::clone(db));
         let tracker_ids = options
@@ -244,19 +306,30 @@ impl NativeTaskOrchestrator {
                     .expect("the task orchestrator runtime");
                 let local = tokio::task::LocalSet::new();
                 local.block_on(&runtime, async move {
-                    let tracker = match (db, tracker_ids) {
-                        (Some(db), Some((root, ancestors))) => {
-                            TaskInvocationTracker::new(&External::new(db), root, ancestors).ok()
-                        }
+                    let tracker = match (&db, tracker_ids) {
+                        (Some(db), Some((root, ancestors))) => TaskInvocationTracker::new(
+                            &External::new(Arc::clone(db)),
+                            root,
+                            ancestors,
+                        )
+                        .ok(),
                         _ => None,
                     };
+                    // Reads only: claims go through JS's process-wide service
+                    let readiness_source = db
+                        .and_then(|db| RunningTasksService::new(&External::new(db)).ok())
+                        .map(|reader| {
+                            Box::new(move |id: &str| {
+                                reader.get_task_readiness(id.to_string()).ok().flatten()
+                            }) as Box<dyn Fn(&str) -> _>
+                        });
                     let orchestrator = Orchestrator::new(
                         Rc::new(TsfnHost(host)),
                         graph,
                         config,
                         statics,
                         tracker,
-                        None,
+                        readiness_source,
                     );
                     while let Some(job) = jobs_rx.recv().await {
                         tokio::task::spawn_local(job(Rc::clone(&orchestrator)));
@@ -396,6 +469,71 @@ impl NativeTaskOrchestrator {
                     .apply_from_cache_or_run_batch(do_not_skip_cache, batch, group_id as usize)
                     .await?;
                 Ok(results.into_iter().map(to_native_result).collect())
+            }
+            .boxed_local()
+        })
+        .await
+    }
+
+    /// Resolves once the task started, or with why it did not
+    #[napi]
+    pub async fn start_continuous_task(
+        &self,
+        task_id: String,
+        group_id: u32,
+    ) -> Result<NativeStartOutcome> {
+        self.run_job(move |o| {
+            async move {
+                let idx = o.task_idx(&task_id)?;
+                Ok(
+                    match o.start_continuous_task(idx, group_id as usize).await? {
+                        StartOutcome::Started => NativeStartOutcome {
+                            started: true,
+                            terminal_output: String::new(),
+                        },
+                        StartOutcome::Noop(terminal_output) => NativeStartOutcome {
+                            started: false,
+                            terminal_output,
+                        },
+                    },
+                )
+            }
+            .boxed_local()
+        })
+        .await
+    }
+
+    /// A continuous task's process exited; resolves once that is handled
+    #[napi]
+    pub async fn continuous_task_exited(&self, task_id: String, code: i32) -> Result<()> {
+        self.run_job(move |o| {
+            async move {
+                let idx = o.task_idx(&task_id)?;
+                o.handle_continuous_task_exit(idx, code).await
+            }
+            .boxed_local()
+        })
+        .await
+    }
+
+    #[napi]
+    pub async fn readiness_verdict(
+        &self,
+        task_id: String,
+        verdict: NativeProbeVerdict,
+    ) -> Result<()> {
+        self.run_job(move |o| {
+            async move {
+                let idx = o.task_idx(&task_id)?;
+                let verdict = if verdict.ready {
+                    ProbeVerdict::Ready { url: verdict.url }
+                } else {
+                    ProbeVerdict::Failed {
+                        message: verdict.message.unwrap_or_default(),
+                        not_ready: verdict.not_ready.unwrap_or(false),
+                    }
+                };
+                o.readiness_verdict(idx, verdict).await
             }
             .boxed_local()
         })
