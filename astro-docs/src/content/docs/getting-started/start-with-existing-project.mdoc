@@ -10,12 +10,14 @@ filter: 'type:Guides'
 {% llm_copy_prompt title="Let an AI agent set it up for you" %}
 Help me add Nx to my existing repository.
 
-1. Run `npx nx@latest init` from the repo root and walk me through the prompts. Do not pass `--interactive=false`, the answers depend on how my repo is laid out.
-2. Show me the diff. `nx.json` is new, and `package.json` gains an `nx` devDependency. Scripts should be left alone.
-3. Run `npx nx run-many -t build` to confirm tasks still work, then run it a second time so I can see the cache hit.
-4. Run `npx nx graph` and walk me through the project graph.
+1. Look at how my repo is laid out (package manager, workspaces, the scripts in `package.json`), then run `npx nx@latest init --help`.
+2. Decide the answers to its prompts from what you found: plugins (`--plugins`), cacheable scripts (`--cacheable`), Nx Cloud (`--nxCloud`) and AI agents (`--aiAgents`). Ask me only about choices my repo doesn't settle.
+3. Run `npx nx@latest init` from the repo root yourself, passing those answers as flags. Do not hand the command back to me.
+4. Show me the diff and explain each change.
+5. Run `npx nx run-many -t build` to confirm tasks still work, then run it a second time so I can see the cache hit.
+6. Run `npx nx graph` and walk me through the project graph.
 
-Stage what changed but do not commit. Do not add plugins or restructure the repo unless I ask.
+Stage what changed but do not commit. Do not restructure the repo unless I ask.
 
 Page: {pageUrl}
 {% /llm_copy_prompt %}
