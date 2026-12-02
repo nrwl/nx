@@ -158,21 +158,27 @@ export function resolveProjectTarget(
   project: ProjectConfiguration,
   targetName: string
 ): TargetConfiguration {
-  const target = project.targets[targetName];
+  const target = project.targets?.[targetName];
+  const projectName = project.name;
+  if (!target || !projectName) {
+    throw new Error(
+      `Cannot resolve target "${targetName}" of the project at ${project.root}.`
+    );
+  }
   const defaults = readTargetDefaultsForTarget(
     targetName,
     readNxJson(tree)?.targetDefaults,
     target.executor,
     {
-      projectName: project.name,
-      projectNode: { name: project.name, type: 'lib', data: project },
+      projectName,
+      projectNode: { name: projectName, type: 'lib', data: project },
     }
   );
   return resolveTarget(
     target,
     defaults,
     project,
-    `${project.name}:${targetName}`
+    `${projectName}:${targetName}`
   );
 }
 

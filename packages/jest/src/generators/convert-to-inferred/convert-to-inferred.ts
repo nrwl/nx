@@ -55,10 +55,16 @@ export async function convertToInferred(tree: Tree, options: Schema) {
               executors: jestConfigRewrite.executors,
               postTargetTransformer,
               targetPluginOptionMapper: (targetName, project) => {
+                const projectName = project.name;
+                if (!projectName) {
+                  throw new Error(
+                    `The project at ${project.root} has no name.`
+                  );
+                }
                 const fileName = mappedConfigFileName(
                   tree,
-                  readResolvedTarget(tree, project.name, targetName),
-                  readProjectConfiguration(tree, project.name),
+                  readResolvedTarget(tree, projectName, targetName),
+                  readProjectConfiguration(tree, projectName),
                   targetName,
                   jestMappableConfig
                 );

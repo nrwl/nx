@@ -94,7 +94,7 @@ export const jestMappableConfig: MappableConfigOption = {
       const path = posix.join(projectRoot, `jest.config.${ext}`);
       return (
         tree.exists(path) &&
-        !tree.read(path, 'utf-8').includes('getJestProjectsAsync()')
+        !tree.read(path, 'utf-8')?.includes('getJestProjectsAsync()')
       );
     }),
 };

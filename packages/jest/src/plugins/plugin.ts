@@ -168,10 +168,12 @@ export const createNodes: CreateNodes<JestPluginOptions> = [
       projectRoots.push(potentialRoot);
       validConfigFiles.push(configFile);
       configFileTargets.push(fileTargets);
-      if (!configFileTargetsByRoot.has(potentialRoot)) {
-        configFileTargetsByRoot.set(potentialRoot, []);
+      let rootTargets = configFileTargetsByRoot.get(potentialRoot);
+      if (!rootTargets) {
+        rootTargets = [];
+        configFileTargetsByRoot.set(potentialRoot, rootTargets);
       }
-      configFileTargetsByRoot.get(potentialRoot).push(fileTargets);
+      rootTargets.push(fileTargets);
     }
 
     const lockFilePattern = getLockFileName(packageManager);
@@ -244,7 +246,7 @@ export const createNodes: CreateNodes<JestPluginOptions> = [
             '@nx/jest/plugin',
             projectRoot,
             fileTargets,
-            configFileTargetsByRoot.get(projectRoot)
+            configFileTargetsByRoot.get(projectRoot) ?? []
           );
           // Config files in one root share the root's hash
           const hash = hashes[idx] + configFilePath;
@@ -313,7 +315,9 @@ function getConfigFileTargets(
   return {
     configFile,
     isDefault: names.isDefault,
-    targetNames: [names.target, names.ci].filter(Boolean),
+    targetNames: [names.target, names.ci].filter(
+      (name): name is string => !!name
+    ),
     options: {
       ...options,
       targetName: names.target,

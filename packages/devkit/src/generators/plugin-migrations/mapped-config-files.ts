@@ -89,7 +89,8 @@ function isClaimedByEarlierTarget(
     if (name === targetName) {
       return false;
     }
-    if (!config.executors.includes(target.executor)) {
+    const executor = target.executor;
+    if (executor === undefined || !config.executors.includes(executor)) {
       continue;
     }
     const configFile = resolveProjectTarget(tree, project, name).options?.[

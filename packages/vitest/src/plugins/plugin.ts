@@ -160,12 +160,12 @@ export const createNodes: CreateNodes<VitestPluginOptions> = [
       projectRoots.push(potentialRoot);
       validConfigFiles.push(configFile);
       configFileOptions.push(fileOptions);
-      if (!configFileIndexesByRoot.has(potentialRoot)) {
-        configFileIndexesByRoot.set(potentialRoot, []);
+      let rootIndexes = configFileIndexesByRoot.get(potentialRoot);
+      if (!rootIndexes) {
+        rootIndexes = [];
+        configFileIndexesByRoot.set(potentialRoot, rootIndexes);
       }
-      configFileIndexesByRoot
-        .get(potentialRoot)
-        .push(validConfigFiles.length - 1);
+      rootIndexes.push(validConfigFiles.length - 1);
     }
 
     const lockfile = getLockFileName(
@@ -189,10 +189,12 @@ export const createNodes: CreateNodes<VitestPluginOptions> = [
 
     const builtTargets = new Map<number, Promise<VitestTargets | null>>();
     const getTargets = (idx: number): Promise<VitestTargets | null> => {
-      if (!builtTargets.has(idx)) {
-        builtTargets.set(idx, buildOrReadCachedTargets(idx));
+      let targets = builtTargets.get(idx);
+      if (!targets) {
+        targets = buildOrReadCachedTargets(idx);
+        builtTargets.set(idx, targets);
       }
-      return builtTargets.get(idx);
+      return targets;
     };
     const buildOrReadCachedTargets = async (
       idx: number
@@ -222,8 +224,9 @@ export const createNodes: CreateNodes<VitestPluginOptions> = [
         // Cache the result even when it's null (a root orchestrator config)
         // so the config isn't re-resolved on every project-graph build.
         targetsCache.set(hash, result);
+        return result;
       }
-      return targetsCache.get(hash);
+      return cachedTargets;
     };
     // A failed sibling reports its own error, so it infers nothing here.
     const getInferredTargets = async (
@@ -246,7 +249,9 @@ export const createNodes: CreateNodes<VitestPluginOptions> = [
             projectRoot,
             await getInferredTargets(idx),
             await Promise.all(
-              configFileIndexesByRoot.get(projectRoot).map(getInferredTargets)
+              (configFileIndexesByRoot.get(projectRoot) ?? []).map(
+                getInferredTargets
+              )
             )
           );
           // `buildVitestTargets` returns null for a root orchestrator config
