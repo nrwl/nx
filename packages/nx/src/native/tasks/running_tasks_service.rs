@@ -4,7 +4,7 @@ use hashbrown::HashSet;
 use napi::bindgen_prelude::External;
 use std::env::args_os;
 use std::ffi::OsString;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use tracing::debug;
 
@@ -63,6 +63,10 @@ impl TaskReadiness {
     }
 }
 
+/// Tasks this process has claimed, through any service. Keyed by id alone
+/// because the Nx orchestrators in a process share one database connection.
+static CLAIMED_TASKS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+
 #[napi]
 struct RunningTasksService {
     db: Arc<Mutex<NxDbConnection>>,
@@ -109,6 +113,12 @@ impl RunningTasksService {
                 Ok((pid, command, cwd))
             },
         )? {
+            // A restarted container reuses pids, so a killed process can leave a
+            // claim with the pid this process has now
+            if pid == std::process::id() && !CLAIMED_TASKS.lock().unwrap().contains(task_id) {
+                return Ok(false);
+            }
+
             debug!("Checking if {} exists", pid);
 
             let mut sys = System::new();
@@ -119,6 +129,9 @@ impl RunningTasksService {
             );
 
             match sys.process(sysinfo::Pid::from(pid as usize)) {
+                // The pid now belongs to a Linux thread, which reports the
+                // command and cwd of its process
+                Some(process_info) if process_info.thread_kind().is_some() => Ok(false),
                 Some(process_info) => {
                     let cmd = process_info.cmd().to_vec();
                     let cmd_str = cmd
@@ -168,6 +181,7 @@ impl RunningTasksService {
             Ok(())
         })?;
         debug!("Added {} to running tasks", &task_id);
+        CLAIMED_TASKS.lock().unwrap().insert(task_id.clone());
         self.added_tasks.insert(task_id);
         Ok(())
     }
@@ -446,6 +460,61 @@ mod tests {
         } else {
             dbg!("Process {} is not running", pid);
         }
+    }
+
+    /// Writes the claim a killed nx process with this one's command and cwd left
+    fn service_with_leftover_claim(task_id: &str, pid: u32) -> RunningTasksService {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        conn.execute_batch(READINESS_SCHEMA).unwrap();
+        let command = args_os()
+            .map(|arg| arg.to_string_lossy().to_string())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let cwd = std::env::current_dir().unwrap().to_normalized_string();
+        conn.execute(
+            "INSERT INTO running_tasks (task_id, pid, command, cwd) VALUES (?, ?, ?, ?)",
+            (task_id, pid, command, cwd),
+        )
+        .unwrap();
+        RunningTasksService {
+            db: Arc::new(Mutex::new(NxDbConnection::new(conn))),
+            added_tasks: Default::default(),
+        }
+    }
+
+    #[test]
+    fn ignores_a_leftover_claim_with_the_pid_of_this_process() {
+        let id = "app:leftover-own-pid".to_string();
+        let mut service = service_with_leftover_claim(&id, std::process::id());
+
+        assert!(
+            service
+                .get_running_tasks(vec![id.clone()])
+                .unwrap()
+                .is_empty()
+        );
+
+        service.add_running_task(id.clone()).unwrap();
+        assert_eq!(service.get_running_tasks(vec![id.clone()]).unwrap(), [id]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ignores_a_leftover_claim_with_the_pid_of_a_thread() {
+        let (send_tid, tid) = std::sync::mpsc::channel();
+        let (stop, stopped) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || {
+            send_tid.send(unsafe { libc::gettid() } as u32).unwrap();
+            stopped.recv().ok();
+        });
+        let id = "app:leftover-thread".to_string();
+        let mut service = service_with_leftover_claim(&id, tid.recv().unwrap());
+
+        let running = service.get_running_tasks(vec![id]).unwrap();
+        drop(stop);
+        thread.join().unwrap();
+        assert!(running.is_empty());
     }
 
     #[test]
