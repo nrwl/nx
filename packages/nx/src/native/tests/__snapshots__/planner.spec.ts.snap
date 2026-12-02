@@ -10,7 +10,6 @@ exports[`task planner > dependentTasksOutputFiles > should depend on dependent t
     "parent:TsConfig",
     "**/*.d.ts:dist/libs/child",
     "**/*.d.ts:dist/libs/grandchild",
-    "npm:nx",
     "AllExternalDependencies",
   ],
 }
@@ -30,7 +29,6 @@ exports[`task planner > should be able to handle multiple filesets per project 1
     "parent:ProjectConfiguration",
     "child:TsConfig",
     "parent:TsConfig",
-    "npm:nx",
     "AllExternalDependencies",
   ],
 }
@@ -47,7 +45,6 @@ exports[`task planner > should build plans where the project graph has circular 
     "parent:ProjectConfiguration",
     "child:TsConfig",
     "parent:TsConfig",
-    "npm:nx",
     "AllExternalDependencies",
   ],
   "parent:build": [
@@ -59,7 +56,6 @@ exports[`task planner > should build plans where the project graph has circular 
     "parent:ProjectConfiguration",
     "child:TsConfig",
     "parent:TsConfig",
-    "npm:nx",
     "AllExternalDependencies",
   ],
 }
@@ -79,7 +75,6 @@ exports[`task planner > should deduplicate overlapping external closures for all
     "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
     "npm:@nx/left": "11507288172457604164",
     "npm:leaf": "11507288172457604164",
-    "npm:nx": "3342527690135000204",
     "npm:right": "11507288172457604164",
     "npm:shared": "11507288172457604164",
     "workspace:[{workspaceRoot}/nx.json,{workspaceRoot}/.gitignore,{workspaceRoot}/.nxignore]": "9198976360534335893",
@@ -93,7 +88,6 @@ exports[`task planner > should deduplicate overlapping external closures for all
       "AllExternalDependencies",
       "npm:@nx/left",
       "npm:leaf",
-      "npm:nx",
       "npm:right",
       "npm:shared",
     ],
@@ -104,7 +98,7 @@ exports[`task planner > should deduplicate overlapping external closures for all
     ],
     "runtime": [],
   },
-  "value": "15042071029529236592",
+  "value": "2158978548729049830",
 }
 `;
 
@@ -214,7 +208,6 @@ exports[`task planner > should include npm projects 1`] = `
     "app:apps/app/**/*",
     "app:ProjectConfiguration",
     "app:TsConfig",
-    "npm:nx",
     "npm:react",
     "AllExternalDependencies",
   ],
@@ -229,7 +222,6 @@ exports[`task planner > should make a plan with multiple filesets of a project 1
     "parent:!libs/parent/**/*.spec.ts",
     "parent:ProjectConfiguration",
     "parent:TsConfig",
-    "npm:nx",
     "AllExternalDependencies",
   ],
   "parent:test": [
@@ -238,7 +230,6 @@ exports[`task planner > should make a plan with multiple filesets of a project 1
     "parent:libs/parent/**/*",
     "parent:ProjectConfiguration",
     "parent:TsConfig",
-    "npm:nx",
     "AllExternalDependencies",
   ],
 }
@@ -255,7 +246,6 @@ exports[`task planner > should plan non-default filesets 1`] = `
     "parent:ProjectConfiguration",
     "child:TsConfig",
     "parent:TsConfig",
-    "npm:nx",
     "AllExternalDependencies",
   ],
 }
@@ -275,7 +265,6 @@ exports[`task planner > should plan the task where the project has dependencies 
     "child:TsConfig",
     "grandchild:TsConfig",
     "parent:TsConfig",
-    "npm:nx",
     "AllExternalDependencies",
   ],
 }

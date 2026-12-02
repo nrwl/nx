@@ -175,6 +175,7 @@ impl HashPlanner {
 
         let pool = &self.instruction_pool;
         // Every hash carries the nx version: hashing changes between releases.
+        // `AllExternalDependencies` already holds it.
         let nx_version_ids: Vec<u32> = find_external_dependency_node_names(
             "nx",
             &self.project_graph,
@@ -199,6 +200,7 @@ impl HashPlanner {
                     &inputs.self_inputs,
                     external_deps_mapped,
                 )?;
+                let mut hashes_all = hashes_all_externals(target.as_deref());
 
                 let always_on_id = pool.intern(HashInstruction::WorkspaceFileSet(
                     ALWAYS_ON_WORKSPACE_FILES
@@ -215,8 +217,7 @@ impl HashPlanner {
                             "NX_CLOUD_ENCRYPTION_KEY".into(),
                         )])
                         .map(|instruction| pool.intern(instruction))
-                        .chain([always_on_id])
-                        .chain(nx_version_ids.iter().copied()),
+                        .chain([always_on_id]),
                 );
 
                 let context = ultracache_tasks
@@ -256,16 +257,18 @@ impl HashPlanner {
                 // task back from the up-front batch.
                 for dep_task in collect_continuous_dependencies(&task_graph, id) {
                     let dep_inputs = get_inputs(dep_task, &self.project_graph, &self.nx_json)?;
+                    let dep_target = self.target_input(
+                        &dep_task.target.project,
+                        &dep_task.target.target,
+                        &dep_inputs.self_inputs,
+                        external_deps_mapped,
+                    )?;
+                    hashes_all |= hashes_all_externals(dep_target.as_deref());
                     builder.ids(
-                        self.target_input(
-                            &dep_task.target.project,
-                            &dep_task.target.target,
-                            &dep_inputs.self_inputs,
-                            external_deps_mapped,
-                        )?
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|instruction| pool.intern(instruction)),
+                        dep_target
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|instruction| pool.intern(instruction)),
                     );
                     builder.include(self.self_and_deps_inputs(
                         &dep_task.target.project,
@@ -279,6 +282,9 @@ impl HashPlanner {
                     )?);
                 }
 
+                if !hashes_all {
+                    builder.ids(nx_version_ids.iter().copied());
+                }
                 let mut plan = builder.finish(pool);
                 if context.is_some() {
                     plan = drop_ultracache_duplicates(pool, plan);
@@ -399,6 +405,14 @@ impl HashPlanner {
         )?;
         Ok(External::new(plans))
     }
+}
+
+fn hashes_all_externals(instructions: Option<&[HashInstruction]>) -> bool {
+    instructions.is_some_and(|instructions| {
+        instructions
+            .iter()
+            .any(|i| matches!(i, HashInstruction::AllExternalDependencies))
+    })
 }
 
 #[cfg(test)]

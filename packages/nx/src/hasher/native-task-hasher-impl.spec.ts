@@ -205,7 +205,6 @@ describe('native task hasher', () => {
             "env:NONEXISTENTENV": "3244421341483603138",
             "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
             "env:TESTENV": "11441948532827618368",
-            "npm:nx": "3342527690135000204",
             "parent:ProjectConfiguration": "3608670998275221195",
             "parent:TsConfig": "2264969541778889434",
             "parent:libs/parent/**/*": "12053697516354756636",
@@ -227,7 +226,6 @@ describe('native task hasher', () => {
             ],
             "external": [
               "AllExternalDependencies",
-              "npm:nx",
             ],
             "files": [
               "libs/parent/filea.spec.ts",
@@ -244,7 +242,7 @@ describe('native task hasher', () => {
               "echo runtime123",
             ],
           },
-          "value": "17361642520500444523",
+          "value": "10711370261677668856",
         },
       ]
     `);
@@ -450,7 +448,6 @@ describe('native task hasher', () => {
           "child:TsConfig": "2264969541778889434",
           "child:libs/child/**/*": "5167164992590065965",
           "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
-          "npm:nx": "3342527690135000204",
           "parent:ProjectConfiguration": "8031122597231773116",
           "parent:TsConfig": "2264969541778889434",
           "parent:libs/parent/**/*": "12053697516354756636",
@@ -463,7 +460,6 @@ describe('native task hasher', () => {
           ],
           "external": [
             "AllExternalDependencies",
-            "npm:nx",
           ],
           "files": [
             "libs/child/fileb.spec.ts",
@@ -479,7 +475,7 @@ describe('native task hasher', () => {
           ],
           "runtime": [],
         },
-        "value": "12688110485753876275",
+        "value": "1329126067402847005",
       }
     `);
   });
@@ -625,7 +621,6 @@ describe('native task hasher', () => {
           "child:TsConfig": "2264969541778889434",
           "child:libs/child/**/*": "5167164992590065965",
           "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
-          "npm:nx": "3342527690135000204",
           "parent:!libs/parent/**/*.spec.ts": "11782769833748652470",
           "parent:ProjectConfiguration": "3608670998275221195",
           "parent:TsConfig": "2264969541778889434",
@@ -638,7 +633,6 @@ describe('native task hasher', () => {
           ],
           "external": [
             "AllExternalDependencies",
-            "npm:nx",
           ],
           "files": [
             "libs/child/fileb.spec.ts",
@@ -653,7 +647,7 @@ describe('native task hasher', () => {
           ],
           "runtime": [],
         },
-        "value": "17732016289632416086",
+        "value": "7859057687407978098",
       }
     `);
   });
@@ -976,7 +970,6 @@ describe('native task hasher', () => {
           "details": {
             "AllExternalDependencies": "15235870053187767209",
             "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
-            "npm:nx": "3342527690135000204",
             "parent:!libs/parent/**/*.spec.ts": "11782769833748652470",
             "parent:ProjectConfiguration": "16402137858974842465",
             "parent:TsConfig": "2264969541778889434",
@@ -989,7 +982,6 @@ describe('native task hasher', () => {
             ],
             "external": [
               "AllExternalDependencies",
-              "npm:nx",
             ],
             "files": [
               "libs/parent/filea.ts",
@@ -1000,13 +992,12 @@ describe('native task hasher', () => {
             ],
             "runtime": [],
           },
-          "value": "10050122992065584227",
+          "value": "3903020066863898110",
         },
         {
           "details": {
             "AllExternalDependencies": "15235870053187767209",
             "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
-            "npm:nx": "3342527690135000204",
             "parent:ProjectConfiguration": "16402137858974842465",
             "parent:TsConfig": "2264969541778889434",
             "parent:libs/parent/**/*": "12053697516354756636",
@@ -1019,7 +1010,6 @@ describe('native task hasher', () => {
             ],
             "external": [
               "AllExternalDependencies",
-              "npm:nx",
             ],
             "files": [
               "libs/parent/filea.spec.ts",
@@ -1031,7 +1021,7 @@ describe('native task hasher', () => {
             ],
             "runtime": [],
           },
-          "value": "5620767646847678375",
+          "value": "2039985684746143757",
         },
       ]
     `);
@@ -1123,7 +1113,6 @@ describe('native task hasher', () => {
             "child:TsConfig": "2264969541778889434",
             "env:MY_TEST_HASH_ENV": "17357374746554314488",
             "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
-            "npm:nx": "3342527690135000204",
             "parent:ProjectConfiguration": "14398811678394411425",
             "parent:TsConfig": "2264969541778889434",
             "parent:libs/parent/**/*": "12053697516354756636",
@@ -1139,7 +1128,6 @@ describe('native task hasher', () => {
             ],
             "external": [
               "AllExternalDependencies",
-              "npm:nx",
             ],
             "files": [
               "global1",
@@ -1156,7 +1144,7 @@ describe('native task hasher', () => {
             ],
             "runtime": [],
           },
-          "value": "14165177421142084833",
+          "value": "15879699569849894765",
         },
       ]
     `);
@@ -1206,7 +1194,6 @@ describe('native task hasher', () => {
         "details": {
           "AllExternalDependencies": "15235870053187767209",
           "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
-          "npm:nx": "3342527690135000204",
           "parent:ProjectConfiguration": "3608670998275221195",
           "parent:TsConfig": "8661678577354855152",
           "parent:libs/parent/**/*": "12053697516354756636",
@@ -1219,7 +1206,6 @@ describe('native task hasher', () => {
           ],
           "external": [
             "AllExternalDependencies",
-            "npm:nx",
           ],
           "files": [
             "libs/parent/filea.spec.ts",
@@ -1231,7 +1217,7 @@ describe('native task hasher', () => {
           ],
           "runtime": [],
         },
-        "value": "2935821998300906276",
+        "value": "17715131173460500754",
       }
     `);
   });
@@ -1305,7 +1291,6 @@ describe('native task hasher', () => {
           "child:TsConfig": "2264969541778889434",
           "child:libs/child/**/*": "5167164992590065965",
           "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
-          "npm:nx": "3342527690135000204",
           "parent:ProjectConfiguration": "3608670998275221195",
           "parent:TsConfig": "2264969541778889434",
           "parent:libs/parent/**/*": "12053697516354756636",
@@ -1318,7 +1303,6 @@ describe('native task hasher', () => {
           ],
           "external": [
             "AllExternalDependencies",
-            "npm:nx",
           ],
           "files": [
             "libs/child/fileb.spec.ts",
@@ -1334,7 +1318,7 @@ describe('native task hasher', () => {
           ],
           "runtime": [],
         },
-        "value": "14684723994501308407",
+        "value": "17555260489818918439",
       }
     `);
 
@@ -1352,7 +1336,6 @@ describe('native task hasher', () => {
           "child:TsConfig": "2264969541778889434",
           "child:libs/child/**/*": "5167164992590065965",
           "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
-          "npm:nx": "3342527690135000204",
           "parent:ProjectConfiguration": "3608670998275221195",
           "parent:TsConfig": "2264969541778889434",
           "parent:libs/parent/**/*": "12053697516354756636",
@@ -1365,7 +1348,6 @@ describe('native task hasher', () => {
           ],
           "external": [
             "AllExternalDependencies",
-            "npm:nx",
           ],
           "files": [
             "libs/child/fileb.spec.ts",
@@ -1381,7 +1363,7 @@ describe('native task hasher', () => {
           ],
           "runtime": [],
         },
-        "value": "14684723994501308407",
+        "value": "17555260489818918439",
       }
     `);
   });

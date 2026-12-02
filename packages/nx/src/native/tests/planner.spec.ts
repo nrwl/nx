@@ -128,7 +128,6 @@ describe('task planner', () => {
             "parent:TsConfig",
             "tagged:TsConfig",
             "unrelated:TsConfig",
-            "npm:nx",
             "AllExternalDependencies",
           ],
         }
@@ -1271,6 +1270,34 @@ describe('task planner', () => {
       );
     });
 
+    it('is not hashed twice when every external is hashed', () => {
+      const builder = new ProjectGraphBuilder();
+      builder.addNode({
+        name: 'proj',
+        type: 'lib',
+        data: {
+          root: 'libs/proj',
+          targets: { build: { executor: 'nx:run-commands' } },
+        },
+      });
+      const projectGraph = builder.getUpdatedProjectGraph();
+      const taskGraph = createTaskGraph(
+        projectGraph,
+        {},
+        ['proj'],
+        ['build'],
+        undefined,
+        {}
+      );
+      const plan = new HashPlanner(
+        {} as any,
+        transferProjectGraph(toRustProjectGraph(projectGraph))
+      ).getPlans(['proj:build'], taskGraph)['proj:build'];
+
+      expect(plan).toContain('AllExternalDependencies');
+      expect(plan).not.toContain('npm:nx');
+    });
+
     it('keeps an npm:nx node that has no package name', () => {
       const builder = new ProjectGraphBuilder();
       builder.addExternalNode({
@@ -1407,7 +1434,7 @@ describe('task planner', () => {
       ).toEqual([
         'npm:@nx/left',
         'npm:leaf',
-        'npm:nx',
+        ...(mode === 'all' ? [] : ['npm:nx']),
         'npm:right',
         'npm:shared',
       ]);
