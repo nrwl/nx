@@ -46,21 +46,9 @@ This will prompt you for which AI agents/assistants to configure and set up the 
 
 Claude Code, Codex, and OpenCode get both from the Nx agent plugins in [nrwl/nx-ai-agents-config](https://github.com/nrwl/nx-ai-agents-config): `nx`, plus `nx-cloud` when the workspace is connected to Nx Cloud. The command enables the plugins in each agent's project config, which you commit so everyone in the workspace gets them.
 
-OpenCode downloads the plugins it finds in its project config. Claude Code and Codex only load plugins you've installed, so for them the command also installs the plugins for your user, and everyone on the team runs `nx configure-ai-agents` once.
-
-| Agent       | Project config          | Install for your user                              |
-| ----------- | ----------------------- | -------------------------------------------------- |
-| Claude Code | `.claude/settings.json` | `claude plugin install nx@nx-plugins --scope user` |
-| Codex       | `.codex/config.toml`    | `codex plugin add nx@nx-plugins`                   |
-| OpenCode    | `opencode.json`         | Not needed                                         |
-
-The install is skipped in CI. If it fails, for example because an agent's sandbox blocks writes to its own config, the command prints the commands to run yourself from a regular terminal.
-
-OpenCode needs version 2 to load the plugins. If the workspace already has an `opencode.jsonc` or a `.opencode/opencode.json`, the command adds the plugins there instead of creating `opencode.json`.
+OpenCode 2 downloads the plugins it finds in its project config. Claude Code and Codex only load plugins you've installed, so for them the command also installs the plugins for your user, and everyone on the team runs `nx configure-ai-agents` once.
 
 Earlier versions of Nx copied the skills into `.agents/skills` and `.opencode/skills`. Codex and OpenCode use those copies in place of the skills from the plugins, so the command deletes the Nx skills there. Other skills in those folders stay.
-
-Nx no longer configures Cursor, GitHub Copilot, and Gemini, because it can't install its plugins for them. Files that earlier versions wrote for them stay in place, and you can remove them yourself.
 
 Alternatively, you can install just the skills via:
 
