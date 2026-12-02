@@ -146,22 +146,33 @@ export function readResolvedTarget(
   projectName: string,
   targetName: string
 ): TargetConfiguration {
-  const project = readProjectConfiguration(tree, projectName);
+  return resolveProjectTarget(
+    tree,
+    readProjectConfiguration(tree, projectName),
+    targetName
+  );
+}
+
+export function resolveProjectTarget(
+  tree: Tree,
+  project: ProjectConfiguration,
+  targetName: string
+): TargetConfiguration {
   const target = project.targets[targetName];
   const defaults = readTargetDefaultsForTarget(
     targetName,
     readNxJson(tree)?.targetDefaults,
     target.executor,
     {
-      projectName,
-      projectNode: { name: projectName, type: 'lib', data: project },
+      projectName: project.name,
+      projectNode: { name: project.name, type: 'lib', data: project },
     }
   );
   return resolveTarget(
     target,
     defaults,
     project,
-    `${projectName}:${targetName}`
+    `${project.name}:${targetName}`
   );
 }
 

@@ -5,6 +5,7 @@ import type {
   Tree,
 } from 'nx/src/devkit-exports';
 import type { ConfigFileNamePatterns } from '../../utils/config-files';
+import { resolveProjectTarget } from './rewrite-uninferred-targets';
 
 export interface MappableConfigOption {
   executors: string[];
@@ -53,7 +54,7 @@ export function mappedConfigFileName(
   if (
     switchesConfig ||
     collidesWithDefault ||
-    isClaimedByEarlierTarget(project, targetName, path, config)
+    isClaimedByEarlierTarget(tree, project, targetName, path, config)
   ) {
     return undefined;
   }
@@ -78,6 +79,7 @@ export function toMappedConfigPath(
 
 // configFiles maps each config file to one target
 function isClaimedByEarlierTarget(
+  tree: Tree,
   project: ProjectConfiguration,
   targetName: string,
   path: string,
@@ -87,15 +89,15 @@ function isClaimedByEarlierTarget(
     if (name === targetName) {
       return false;
     }
-    const configFile = target.options?.[config.option];
+    if (!config.executors.includes(target.executor)) {
+      continue;
+    }
+    const configFile = resolveProjectTarget(tree, project, name).options?.[
+      config.option
+    ];
     if (
-      config.executors.includes(target.executor) &&
       typeof configFile === 'string' &&
-      posix.normalize(
-        configFile
-          .replace('{workspaceRoot}/', '')
-          .replace('{projectRoot}', project.root)
-      ) === path
+      posix.normalize(configFile) === path
     ) {
       return true;
     }

@@ -324,6 +324,51 @@ describe('Jest - Convert Executors To Plugin', () => {
       });
     });
 
+    it('runs a second target inheriting the same config file from target defaults as a command', async () => {
+      const nxJson = readNxJson(tree);
+      nxJson.targetDefaults = {
+        '@nx/jest:jest': {
+          options: { jestConfig: '{projectRoot}/jest.config.shared.js' },
+        },
+      };
+      updateNxJson(tree, nxJson);
+      const project: ProjectConfiguration = {
+        name: 'app1',
+        root: 'apps/app1',
+        projectType: 'application',
+        targets: {
+          unit: { executor: '@nx/jest:jest' },
+          e2e: { executor: '@nx/jest:jest' },
+        },
+      };
+      writeJestConfig(tree, project.root, undefined, 'jest.config.shared.js');
+      addProject(tree, project.name, project);
+      fs.createFileSync(
+        `${project.root}/project.json`,
+        JSON.stringify(project)
+      );
+
+      await convertToInferred(tree, { skipFormat: true });
+
+      expect(readNxJson(tree).plugins).toEqual([
+        {
+          plugin: '@nx/jest/plugin',
+          options: {
+            targetName: 'test',
+            configFiles: { 'jest.config.shared.js': 'unit' },
+          },
+        },
+      ]);
+      expect(readProjectConfiguration(tree, project.name).targets.e2e).toEqual({
+        executor: 'nx:run-commands',
+        options: {
+          command: 'jest --config ./apps/app1/jest.config.shared.js',
+          cwd: '.',
+          env: tsNodeEnv,
+        },
+      });
+    });
+
     it('runs a test target on another config file as a command when the project has jest.config.<ext>', async () => {
       const project = createTestProject(tree, { targetName: 'unit' });
       addSwaggerTarget(tree, project, 'jest.config.e2e.js', 'test');
