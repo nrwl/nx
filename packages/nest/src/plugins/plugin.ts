@@ -234,6 +234,10 @@ function readNestTsConfig(
 
   try {
     const { sys }: typeof import('typescript') = require('typescript');
+    // `readFile` compares real paths, so a symlinked workspace root must be
+    // resolved too, or every config in it looks like it is outside.
+    const realWorkspaceRoot = realpathSync(workspaceRoot);
+    const realProjectRoot = realpathSync(join(workspaceRoot, projectRoot));
     // Let TypeScript resolve relative, package and array-form extends. Record
     // the files it reads so both inference and build caches follow that chain.
     outDir = readTsConfig(tsConfigPath, {
@@ -257,14 +261,14 @@ function readNestTsConfig(
             externalDependencies.add(
               parts[0].startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]
             );
-          } else if (isOutside(workspaceRoot, actualPath)) {
+          } else if (isOutside(realWorkspaceRoot, actualPath)) {
             // Nx fileset inputs cannot track files outside the workspace.
             cacheable = false;
-          } else if (isOutside(join(workspaceRoot, projectRoot), actualPath)) {
+          } else if (isOutside(realProjectRoot, actualPath)) {
             inputs.add(
               joinPathFragments(
                 '{workspaceRoot}',
-                relative(workspaceRoot, actualPath)
+                relative(realWorkspaceRoot, actualPath)
               )
             );
           }

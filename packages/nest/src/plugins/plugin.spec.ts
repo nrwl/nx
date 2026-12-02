@@ -1,4 +1,5 @@
 import * as childProcess from 'node:child_process';
+import { symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import * as devkitModule from '@nx/devkit';
 import type { CreateNodesContext } from '@nx/devkit';
@@ -578,6 +579,66 @@ describe('@nx/nest/plugin', () => {
       );
     } finally {
       outside.cleanup();
+    }
+  });
+
+  it('infers the same build target when the workspace root is a symlink', async () => {
+    const links = new TempFs('nest-workspace-link', false);
+    try {
+      await tempFs.createFiles({
+        ...createNestProjectFiles(
+          'apps/api',
+          {},
+          {
+            'tsconfig.build.json': { extends: '../../tsconfig.base.json' },
+          }
+        ),
+        'tsconfig.base.json': JSON.stringify({
+          compilerOptions: { outDir: 'dist/api' },
+        }),
+      });
+      const linkedWorkspaceRoot = join(links.tempDir, 'workspace');
+      symlinkSync(tempFs.tempDir, linkedWorkspaceRoot);
+
+      const direct = await createProject('apps/api/nest-cli.json');
+      context = { ...context, workspaceRoot: linkedWorkspaceRoot };
+      const linked = await createProject('apps/api/nest-cli.json');
+
+      expect(linked.targets.build).toEqual(direct.targets.build);
+      expect(linked.targets.build.cache).toBe(true);
+      expect(linked.targets.build.inputs).toContain(
+        '{workspaceRoot}/tsconfig.base.json'
+      );
+    } finally {
+      links.cleanup();
+    }
+  });
+
+  it('disables build caching for configs outside a symlinked workspace root', async () => {
+    const links = new TempFs('nest-workspace-link', false);
+    const outside = new TempFs('nest-external-config', false);
+    try {
+      await outside.createFiles({ 'base.json': '{}' });
+      await tempFs.createFiles(
+        createNestProjectFiles(
+          'apps/api',
+          {},
+          {
+            'tsconfig.build.json': {
+              extends: join(outside.tempDir, 'base.json'),
+            },
+          }
+        )
+      );
+      const linkedWorkspaceRoot = join(links.tempDir, 'workspace');
+      symlinkSync(tempFs.tempDir, linkedWorkspaceRoot);
+      context = { ...context, workspaceRoot: linkedWorkspaceRoot };
+
+      const project = await createProject('apps/api/nest-cli.json');
+      expect(project.targets.build.cache).toBe(false);
+    } finally {
+      outside.cleanup();
+      links.cleanup();
     }
   });
 
