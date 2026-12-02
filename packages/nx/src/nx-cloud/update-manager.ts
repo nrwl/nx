@@ -22,11 +22,7 @@ import type {
   ReadUltracacheConfigurationsResult,
 } from '../ultracache/fetch';
 import * as tar from 'tar-stream';
-import {
-  cacheDir,
-  cacheDirectoryForWorkspace,
-  workspaceDataDirectory,
-} from '../utils/cache-directory';
+import { cacheDir, cacheDirectoryForWorkspace } from '../utils/cache-directory';
 import {
   homeDirIsDistinctFromSharedTmp,
   NX_HOME_TMP_DIR,
@@ -311,12 +307,11 @@ const runnerBundleInstallDirectory = getBundleInstallDefaultLocation();
 
 const inWorkspace = existsSync(join(workspaceRoot, 'nx.json'));
 
-// Control files live outside the install directory. Released nx versions load
-// any directory there as a bundle, so they would `require` a state directory
-// placed inside it.
-const stateDirectory = inWorkspace
-  ? join(workspaceDataDirectory, 'nx-cloud')
-  : runnerBundleInstallDirectory && `${runnerBundleInstallDirectory}-state`;
+// Control files sit beside the install directory, so every checkout sharing
+// it shares one download lock and record. Released nx versions load any
+// directory inside it as a bundle, which rules out a state directory there.
+const stateDirectory =
+  runnerBundleInstallDirectory && `${runnerBundleInstallDirectory}-state`;
 
 function ensureStateDirectory(): void {
   mkdirSync(stateDirectory, { recursive: true });
