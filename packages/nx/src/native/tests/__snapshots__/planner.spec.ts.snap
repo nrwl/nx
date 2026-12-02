@@ -64,7 +64,7 @@ exports[`task planner > should build plans where the project graph has circular 
 exports[`task planner > should deduplicate overlapping external closures for all inputs without losing sibling project inputs > overlapping external all hash 1`] = `
 {
   "details": {
-    "AllExternalDependencies": "14141133123753516801",
+    "AllExternalDependencies": "13071596994106544840",
     "app:ProjectConfiguration": "17530813657774869408",
     "app:TsConfig": "1389868326933519382",
     "app:apps/app/**/*": "3244421341483603138",
@@ -98,7 +98,7 @@ exports[`task planner > should deduplicate overlapping external closures for all
     ],
     "runtime": [],
   },
-  "value": "2158978548729049830",
+  "value": "14700080009547495206",
 }
 `;
 
@@ -115,7 +115,6 @@ exports[`task planner > should deduplicate overlapping external closures for exe
     "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
     "npm:@nx/left": "11507288172457604164",
     "npm:leaf": "11507288172457604164",
-    "npm:nx": "3342527690135000204",
     "npm:right": "11507288172457604164",
     "npm:shared": "11507288172457604164",
     "workspace:[{workspaceRoot}/nx.json,{workspaceRoot}/.gitignore,{workspaceRoot}/.nxignore]": "9198976360534335893",
@@ -128,7 +127,6 @@ exports[`task planner > should deduplicate overlapping external closures for exe
     "external": [
       "npm:@nx/left",
       "npm:leaf",
-      "npm:nx",
       "npm:right",
       "npm:shared",
     ],
@@ -139,7 +137,7 @@ exports[`task planner > should deduplicate overlapping external closures for exe
     ],
     "runtime": [],
   },
-  "value": "9152691202118675381",
+  "value": "5934008440592990909",
 }
 `;
 
@@ -156,7 +154,6 @@ exports[`task planner > should deduplicate overlapping external closures for exp
     "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
     "npm:@nx/left": "11507288172457604164",
     "npm:leaf": "11507288172457604164",
-    "npm:nx": "3342527690135000204",
     "npm:right": "11507288172457604164",
     "npm:shared": "11507288172457604164",
     "workspace:[{workspaceRoot}/nx.json,{workspaceRoot}/.gitignore,{workspaceRoot}/.nxignore]": "9198976360534335893",
@@ -169,7 +166,6 @@ exports[`task planner > should deduplicate overlapping external closures for exp
     "external": [
       "npm:@nx/left",
       "npm:leaf",
-      "npm:nx",
       "npm:right",
       "npm:shared",
     ],
@@ -180,7 +176,7 @@ exports[`task planner > should deduplicate overlapping external closures for exp
     ],
     "runtime": [],
   },
-  "value": "16530935600551086334",
+  "value": "3666516061296539155",
 }
 `;
 
@@ -195,7 +191,6 @@ exports[`task planner > should hash executors 1`] = `
     "proj:TsConfig",
     "npm:@nx/devkit",
     "npm:@nx/eslint",
-    "npm:nx",
   ],
 }
 `;

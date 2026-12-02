@@ -308,7 +308,7 @@ A target that uses an `@nx/*` executor hashes that executor's package and the pa
 Inferred tasks that run through `nx:run-commands` follow the default above unless they declare an `externalDependencies` input.
 
 Every task hash also includes the installed `nx` version, whatever external dependencies the task declares.
-A workspace without an installed `nx` package, such as one using `.nx/installation`, hashes the version of Nx that runs the task.
+A workspace using `.nx/installation` sets its Nx version in `nx.json`, which every task hash already includes.
 
 ### Outputs of dependent tasks
 

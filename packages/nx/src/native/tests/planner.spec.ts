@@ -1219,7 +1219,10 @@ describe('task planner', () => {
   });
 
   describe('nx version', () => {
-    function planLint(withNx: boolean) {
+    function plan(
+      inputs: any[] | undefined,
+      { withNx = true }: { withNx?: boolean } = {}
+    ) {
       const builder = new ProjectGraphBuilder(undefined, {
         proj: [{ file: '/file.ts', hash: 'file.hash' }],
       });
@@ -1228,12 +1231,7 @@ describe('task planner', () => {
         type: 'lib',
         data: {
           root: 'libs/proj',
-          targets: {
-            lint: {
-              executor: 'nx:run-commands',
-              inputs: ['default', { externalDependencies: ['eslint'] }],
-            },
-          },
+          targets: { lint: { executor: 'nx:run-commands', inputs } },
         },
       });
       builder.addExternalNode({
@@ -1257,65 +1255,30 @@ describe('task planner', () => {
         undefined,
         {}
       );
-      const planner = new HashPlanner(
+      return new HashPlanner(
         {} as any,
         transferProjectGraph(toRustProjectGraph(projectGraph))
-      );
-      return planner.getPlans(['proj:lint'], taskGraph)['proj:lint'];
+      ).getPlans(['proj:lint'], taskGraph)['proj:lint'];
     }
 
     it('is hashed for a target that declares its external dependencies', () => {
-      expect(planLint(true)).toEqual(
+      expect(plan(['default', { externalDependencies: ['eslint'] }])).toEqual(
         expect.arrayContaining(['npm:eslint', 'npm:nx'])
       );
     });
 
     it('is not hashed twice when every external is hashed', () => {
-      const builder = new ProjectGraphBuilder();
-      builder.addNode({
-        name: 'proj',
-        type: 'lib',
-        data: {
-          root: 'libs/proj',
-          targets: { build: { executor: 'nx:run-commands' } },
-        },
-      });
-      const projectGraph = builder.getUpdatedProjectGraph();
-      const taskGraph = createTaskGraph(
-        projectGraph,
-        {},
-        ['proj'],
-        ['build'],
-        undefined,
-        {}
-      );
-      const plan = new HashPlanner(
-        {} as any,
-        transferProjectGraph(toRustProjectGraph(projectGraph))
-      ).getPlans(['proj:build'], taskGraph)['proj:build'];
-
-      expect(plan).toContain('AllExternalDependencies');
-      expect(plan).not.toContain('npm:nx');
+      const lint = plan(undefined);
+      expect(lint).toContain('AllExternalDependencies');
+      expect(lint).not.toContain('npm:nx');
     });
 
-    it('keeps an npm:nx node that has no package name', () => {
-      const builder = new ProjectGraphBuilder();
-      builder.addExternalNode({
-        name: 'npm:nx',
-        type: 'npm',
-        data: { version: '23.0.0', hash: 'lockfile-hash' } as any,
+    it('is skipped when the graph has no nx package', () => {
+      const lint = plan(['default', { externalDependencies: ['eslint'] }], {
+        withNx: false,
       });
-      expect(
-        toRustProjectGraph(builder.getUpdatedProjectGraph()).externalNodes[
-          'npm:nx'
-        ]
-      ).toMatchObject({ version: '23.0.0', hash: 'lockfile-hash' });
-    });
-
-    it('is hashed when the workspace has no nx package', () => {
-      expect(planLint(false)).toEqual(
-        expect.arrayContaining(['npm:eslint', 'npm:nx'])
-      );
+      expect(lint).toContain('npm:eslint');
+      expect(lint).not.toContain('npm:nx');
     });
   });
 
@@ -1431,13 +1394,7 @@ describe('task planner', () => {
       const plan = planner.getPlans(['app:build'], tasks)['app:build'];
       expect(
         plan.filter((instruction) => instruction.startsWith('npm:'))
-      ).toEqual([
-        'npm:@nx/left',
-        'npm:leaf',
-        ...(mode === 'all' ? [] : ['npm:nx']),
-        'npm:right',
-        'npm:shared',
-      ]);
+      ).toEqual(['npm:@nx/left', 'npm:leaf', 'npm:right', 'npm:shared']);
       expect(plan).toContain('child:libs/child/prod.ts');
       expect(plan).toContain('child:libs/child/test.ts');
       expect(plan.includes('AllExternalDependencies')).toBe(mode === 'all');
@@ -1685,7 +1642,7 @@ describe('task planner', () => {
       expect(
         plan.filter(
           (instruction) =>
-            (instruction.startsWith('npm:') && instruction !== 'npm:nx') ||
+            instruction.startsWith('npm:') ||
             instruction === 'AllExternalDependencies' ||
             (!instruction.startsWith('app:') && instruction.includes(':libs/'))
         )

@@ -174,8 +174,9 @@ impl HashPlanner {
         trace!("External deps setup completed in {:?}", setup_duration);
 
         let pool = &self.instruction_pool;
-        // Every hash carries the nx version: hashing changes between releases.
-        // `AllExternalDependencies` already holds it.
+        // Every hash carries the installed nx version: hashing changes between
+        // releases. `AllExternalDependencies` already holds it, and
+        // `.nx/installation` pins it in nx.json, which every plan hashes.
         let nx_version_ids: Vec<u32> = find_external_dependency_node_names(
             "nx",
             &self.project_graph,

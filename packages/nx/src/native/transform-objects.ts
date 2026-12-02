@@ -5,7 +5,6 @@ import {
   findNxProjectForImportPath,
   LocalPluginLookup,
 } from '../project-graph/plugins/local-plugin-project';
-import { nxVersion } from '../utils/versions';
 import { workspaceRoot } from '../utils/workspace-root';
 import {
   ExternalNode,
@@ -150,18 +149,6 @@ export function toRustProjectGraph(
         dependencies[projectName].push(dep.target);
       }
     }
-  }
-  // Every task hash carries the nx version; without an installed nx (e.g.
-  // `.nx/installation`), it is the running one.
-  if (
-    !externalNodes['npm:nx'] &&
-    !Object.values(externalNodes).some((n) => n.packageName === 'nx')
-  ) {
-    externalNodes['npm:nx'] = {
-      type: 'npm',
-      packageName: 'nx',
-      version: nxVersion,
-    };
   }
 
   return {
