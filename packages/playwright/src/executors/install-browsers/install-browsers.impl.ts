@@ -4,6 +4,8 @@ import {
   ensureOwnedPrivateDir,
   ensureSafeSharedRoot,
   FileLock,
+  getInvocationAncestorPids,
+  hashObject,
   homeDirIsDistinctFromSharedTmp,
   IS_WASM,
   isCI,
@@ -15,7 +17,15 @@ import {
   runCommandsExecutor,
 } from '@nx/devkit/internal';
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants, existsSync } from 'node:fs';
+import {
+  accessSync,
+  constants,
+  existsSync,
+  readFileSync,
+  realpathSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Schema } from './schema';
@@ -49,7 +59,8 @@ export async function installBrowsersExecutor(
     return { success: true };
   }
 
-  const lock = IS_WASM ? null : openInstallLock();
+  const installLock = IS_WASM ? null : openInstallLock();
+  const lock = installLock?.lock;
   if (lock && !lock.tryLock()) {
     logger.info('Waiting for another Playwright browser install to finish...');
     do {
@@ -58,6 +69,20 @@ export async function installBrowsersExecutor(
   }
 
   try {
+    const record = installLock
+      ? getInstallRecord(installLock.folder, {
+          browsers,
+          browsersFolder,
+          withDeps: options.withDeps,
+          projectRoot: join(context.root, projectRoot),
+        })
+      : null;
+    if (record?.isDoneInThisRun()) {
+      logger.info(
+        'Skipping the Playwright browser install: an earlier install in this run installed these browsers with the same Playwright.'
+      );
+      return { success: true };
+    }
     if (
       shouldInstallSystemPackages(options.withDeps) &&
       !(await installSystemPackages(
@@ -74,18 +99,32 @@ export async function installBrowsersExecutor(
     }
     // Playwright's install also deletes the browsers no Playwright copy links to,
     // and a copy writes its link only when it runs the install from its path.
+    const cleanupRequested = !skipsBrowserCleanup();
+    const cleanupBlocker = !cleanupRequested
+      ? null
+      : installLock
+        ? clearInstallRecords(installLock.folder)
+        : 'the install lock is unavailable';
+    if (cleanupBlocker) {
+      logger.warn(
+        `Installing the Playwright browsers without removing unused ones: ${cleanupBlocker}.`
+      );
+    }
     const { success } = await runPlaywright(
       ['install', ...browsers],
       projectRoot,
       context,
-      readPlaywrightEnv('PLAYWRIGHT_SKIP_BROWSER_GC') === undefined
-        ? { env: { PLAYWRIGHT_SKIP_BROWSER_GC: '1' } }
-        : {}
+      cleanupRequested && !cleanupBlocker
+        ? {}
+        : { env: { PLAYWRIGHT_SKIP_BROWSER_GC: '1' } }
     );
     if (!success) {
       logger.error(
         `The Playwright browser install failed. ${skipOnThisMachine} To stop inferring it, set "installBrowsers": false in the @nx/playwright/plugin options in nx.json.`
       );
+    } else if (!cleanupBlocker) {
+      // Its key says cleanup ran, so a record would skip the next attempt at it.
+      record?.markDoneInThisRun();
     }
     return { success };
   } finally {
@@ -99,13 +138,13 @@ export default installBrowsersExecutor;
 // Playwright doesn't lock its apt step, and its folder lock backs off. Other
 // accounts can hold this lock only if this user opens its folder, or a folder
 // above it, to them.
-function openInstallLock(): FileLock | null {
+function openInstallLock(): { lock: FileLock; folder: string } | null {
   const problems: string[] = [];
   const shared = ensureSafeSharedRoot(NX_TMP_DIR);
   if (shared.status === 'ok') {
     const lock = openLockIn(NX_USER_TMP_DIR, problems);
     if (lock) {
-      return lock;
+      return { lock, folder: NX_USER_TMP_DIR };
     }
   } else {
     problems.push(describeRefusal(shared.refusal));
@@ -119,7 +158,7 @@ function openInstallLock(): FileLock | null {
     } else {
       const lock = openLockIn(NX_HOME_TMP_DIR, problems);
       if (lock) {
-        return lock;
+        return { lock, folder: NX_HOME_TMP_DIR };
       }
     }
   }
@@ -147,6 +186,185 @@ function openLockIn(folder: string, problems: string[]): FileLock | null {
       `could not open ${lockFile}: ${e instanceof Error ? e.message : String(e)}`
     );
     return null;
+  }
+}
+
+interface InstallRecord {
+  isDoneInThisRun(): boolean;
+  markDoneInThisRun(): void;
+}
+
+// Within one nx run, installs with the same key give the same result, so the
+// first one records it and the rest skip their Playwright calls. Callers hold
+// the lock. A record that can't be read makes the install run in full.
+function getInstallRecord(
+  folder: string,
+  install: {
+    browsers: string[];
+    browsersFolder: string | null;
+    withDeps: boolean | undefined;
+    projectRoot: string;
+  }
+): InstallRecord | null {
+  const run = getRunId();
+  const cli = run ? findPlaywrightCli(install.projectRoot) : null;
+  if (!run || !cli) {
+    return null;
+  }
+  const key = hashObject({
+    cli,
+    browsers: install.browsers,
+    browsersFolder: install.browsersFolder,
+    withDepsSet: install.withDeps === true,
+    systemPackages: shouldInstallSystemPackages(install.withDeps),
+    skipBrowserGc: skipsBrowserCleanup(),
+    hostPlatformOverride: process.env.PLAYWRIGHT_HOST_PLATFORM_OVERRIDE || null,
+  });
+  const file = getInstallRecordFile(folder);
+  const readRuns = (): Record<string, unknown> => {
+    try {
+      const runs = JSON.parse(readFileSync(file, 'utf-8'))?.runs;
+      return typeof runs === 'object' && runs !== null ? runs : {};
+    } catch {
+      return {};
+    }
+  };
+  const installsOf = (runs: Record<string, unknown>): string[] => {
+    const installs = runs[run];
+    return Array.isArray(installs) ? installs : [];
+  };
+  return {
+    isDoneInThisRun: () => installsOf(readRuns()).includes(key),
+    markDoneInThisRun: () => {
+      try {
+        const runs = readRuns();
+        const otherLiveRuns = Object.entries(runs).filter(
+          ([other]) => other !== run && isRunLive(other)
+        );
+        writeFileSync(
+          file,
+          JSON.stringify({
+            runs: Object.fromEntries([
+              ...otherLiveRuns,
+              [run, [...installsOf(runs), key]],
+            ]),
+          })
+        );
+      } catch {}
+    },
+  };
+}
+
+function getInstallRecordFile(folder: string): string {
+  return join(folder, 'playwright-install-run.json');
+}
+
+// Unset, the install keeps unused browsers.
+function skipsBrowserCleanup(): boolean {
+  return (
+    readPlaywrightEnv('PLAYWRIGHT_SKIP_BROWSER_GC') === undefined ||
+    readPlaywrightBooleanEnv('PLAYWRIGHT_SKIP_BROWSER_GC')
+  );
+}
+
+// Playwright's cleanup keeps only what each linked copy needs on the current
+// host platform, so it can delete browsers that any run's record vouches for.
+// Returns why the records couldn't be removed, or null.
+function clearInstallRecords(folder: string): string | null {
+  const file = getInstallRecordFile(folder);
+  try {
+    unlinkSync(file);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+      return `could not delete ${file}: ${
+        e instanceof Error ? e.message : String(e)
+      }`;
+    }
+  }
+  return null;
+}
+
+// Overlapping nx runs share the record file. A run's entry is dropped once its
+// process is gone or its pid belongs to a process started at another time, and
+// kept when neither can be checked.
+function isRunLive(run: string): boolean {
+  const at = run.indexOf('@');
+  const pid = at > 0 ? Number(run.slice(0, at)) : NaN;
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ESRCH') {
+      return false;
+    }
+  }
+  const started = getProcessStartTime(pid);
+  return started === null || run === `${pid}@${started}`;
+}
+
+// The innermost nx process, so an nx command run inside a long-lived nx task is
+// a run of its own, with its start time so a later run reusing the pid differs.
+function getRunId(): string | null {
+  const pid = getInvocationAncestorPids().at(-1);
+  if (pid === undefined) {
+    return null;
+  }
+  const started = getProcessStartTime(pid);
+  return started === null ? null : `${pid}@${started}`;
+}
+
+function getProcessStartTime(pid: number): string | null {
+  try {
+    switch (process.platform) {
+      case 'linux': {
+        // Field 22, in clock ticks since boot. Field 2 is the process name in
+        // parentheses and can hold spaces, so fields are counted after it.
+        const stat = readFileSync(`/proc/${pid}/stat`, 'utf-8');
+        const ticks = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+        const bootId = readFileSync(
+          '/proc/sys/kernel/random/boot_id',
+          'utf-8'
+        ).trim();
+        return ticks ? `${bootId}:${ticks}` : null;
+      }
+      case 'darwin': {
+        // lstart follows the time zone and locale, which a task's .env can set.
+        const { status, stdout } = spawnSync(
+          'ps',
+          ['-o', 'lstart=', '-p', String(pid)],
+          {
+            encoding: 'utf-8',
+            windowsHide: true,
+            env: { ...process.env, TZ: 'UTC', LC_ALL: 'C' },
+          }
+        );
+        return status === 0 && stdout.trim() ? stdout.trim() : null;
+      }
+      default:
+        return null;
+    }
+  } catch {
+    return null;
+  }
+}
+
+// run-commands puts every node_modules/.bin from the project folder up on
+// PATH, so the first one with playwright runs the install.
+function findPlaywrightCli(projectRoot: string): string | null {
+  for (let dir = projectRoot; ; dir = dirname(dir)) {
+    const cli = join(dir, 'node_modules', '.bin', 'playwright');
+    if (existsSync(cli)) {
+      try {
+        return realpathSync(cli);
+      } catch {
+        return null;
+      }
+    }
+    if (dirname(dir) === dir) {
+      return null;
+    }
   }
 }
 
