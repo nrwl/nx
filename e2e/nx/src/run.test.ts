@@ -231,6 +231,42 @@ describe('Nx Running Tests', () => {
       updateJson(`libs/${mylib}/project.json`, (c) => original);
     }, 1000000);
 
+    it('should forward JSON, glob, quote and backslash args to npm scripts', () => {
+      // runCLI goes through a shell, and cmd.exe has no single quotes
+      if (isWindows()) {
+        return;
+      }
+      const mylib = uniq('mylib');
+      runCLI(`generate @nx/node:lib libs/${mylib}`);
+      updateFile(
+        `libs/${mylib}/print-args.js`,
+        `console.log('ARGS:' + JSON.stringify(process.argv.slice(2)));`
+      );
+      updateFile(
+        `libs/${mylib}/package.json`,
+        JSON.stringify(<PackageJson>{
+          name: mylib,
+          version: '1.0.0',
+          scripts: { 'print-args': 'node print-args.js' },
+        })
+      );
+
+      const output = runCLI(
+        `print-args ${mylib} -- --data '{"slug":"test","displayName":"Test"}' '--glob=*' "it's" 'dir\\' '{"a":"b=c"}'`
+      );
+
+      expect(output).toContain(
+        `ARGS:${JSON.stringify([
+          '--data',
+          '{"slug":"test","displayName":"Test"}',
+          '--glob=*',
+          "it's",
+          'dir\\',
+          '{"a":"b=c"}',
+        ])}`
+      );
+    });
+
     describe('tokens support', () => {
       let app: string;
 

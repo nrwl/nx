@@ -8,6 +8,7 @@ import {
 } from '../../tasks-runner/pseudo-terminal';
 import { hasExited, whenStdioClosed } from '../../utils/child-process';
 import { getPackageManagerCommand } from '../../utils/package-manager';
+import { wrapArgIntoQuotesIfNeeded } from '../../utils/shell-quoting';
 
 export interface RunScriptOptions {
   script: string;
@@ -23,7 +24,10 @@ export default async function (
     if (!context.projectName) {
       throw new Error('run-script requires a project');
     }
-    let command = pm.run(options.script, options.__unparsed__.join(' '));
+    let command = pm.run(
+      options.script,
+      options.__unparsed__.map(wrapArgIntoQuotesIfNeeded).join(' ')
+    );
     let cwd = path.join(
       context.root,
       context.projectsConfigurations.projects[context.projectName].root
