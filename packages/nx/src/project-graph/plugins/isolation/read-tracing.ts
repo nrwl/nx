@@ -115,15 +115,22 @@ function isMusl(): boolean {
 }
 
 /**
- * Whether the loader would preload `tracer` and nothing else. It splits
- * LD_PRELOAD on whitespace and colons, and DYLD_INSERT_LIBRARIES on colons, so
- * each piece of a path containing one is preloaded as a library of its own.
+ * Whether the loader would preload `tracer` and nothing else. glibc splits
+ * LD_PRELOAD on whitespace and colons and expands `$ORIGIN`-style tokens in
+ * it. dyld splits DYLD_INSERT_LIBRARIES on colons.
  */
 export function isPreloadSafe(
   tracer: string,
   platform: NodeJS.Platform = process.platform
 ): boolean {
-  return platform === 'win32' || !/[\s:]/.test(tracer);
+  switch (platform) {
+    case 'win32':
+      return true;
+    case 'darwin':
+      return !tracer.includes(':');
+    default:
+      return !/[\s:$]/.test(tracer);
+  }
 }
 
 let tracerPath: string | null | undefined;
@@ -153,7 +160,7 @@ export function findTracer(): string | null {
   tracerPath = complete.find((tracer) => isPreloadSafe(tracer)) ?? null;
   if (!tracerPath && complete.length) {
     logger.verbose(
-      `[read-tracing] not tracing plugin workers: the tracer path ${complete[0]} contains a character the dynamic loader splits on`
+      `[read-tracing] not tracing plugin workers: the tracer path ${complete[0]} contains a character the dynamic loader splits on or expands`
     );
   }
   return tracerPath;
