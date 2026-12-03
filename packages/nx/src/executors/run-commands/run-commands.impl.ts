@@ -230,6 +230,8 @@ export interface PlainCommandsPlan {
   env: Record<string, string>;
   /** `ParallelRunningTasks` runs a lone command and reports failure as 1 */
   parallel: boolean;
+  /** Run on a pty, as `runSingleCommandWithPseudoTerminal` does */
+  pty?: boolean;
 }
 
 /**
@@ -241,7 +243,8 @@ export function planPlainCommands(
   options: RunCommandsOptions,
   taskId: string,
   root: string,
-  baseEnv: NodeJS.ProcessEnv
+  baseEnv: NodeJS.ProcessEnv,
+  warn: (message: string) => void = (message) => logger.warn(message)
 ): PlainCommandsPlan | undefined {
   if (process.platform === 'win32' || options.usePty || options.readyWhen) {
     return undefined;
@@ -273,9 +276,7 @@ export function planPlainCommands(
       options.envFile,
       baseEnv
     ));
-  const normalized = normalizeOptions(options, childEnv, taskId, (message) =>
-    logger.warn(message)
-  );
+  const normalized = normalizeOptions(options, childEnv, taskId, warn);
   const plainEnv: Record<string, string> = {};
   for (const [key, value] of Object.entries(childEnv())) {
     if (value !== undefined) plainEnv[key] = String(value);

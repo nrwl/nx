@@ -1,5 +1,7 @@
 use super::process_killer::{ProcessKiller, normalize_signal};
-use crate::native::pseudo_terminal::pseudo_terminal::{MasterArc, ParserArc, PtyOutput, WriterArc};
+use crate::native::pseudo_terminal::pseudo_terminal::{
+    MasterArc, ParserArc, PtyHandles, PtyOutput, WriterArc,
+};
 use crate::native::tui::terminal_parser::TerminalParser;
 use crossbeam_channel::Sender;
 use crossbeam_channel::{Receiver, bounded, select};
@@ -48,6 +50,20 @@ impl ChildProcess {
             wait_receiver: exit_receiver,
             thread_handles: vec![],
         }
+    }
+
+    /// The pty handles, pid, output and exit message, for a Rust caller
+    pub(crate) fn parts(&self) -> (PtyHandles, i32, Receiver<PtyOutput>, Receiver<String>) {
+        (
+            (
+                self.parser.clone(),
+                self.writer_arc.clone(),
+                self.master_arc.clone(),
+            ),
+            self.pid,
+            self.message_receiver.clone(),
+            self.wait_receiver.clone(),
+        )
     }
 
     #[napi]
