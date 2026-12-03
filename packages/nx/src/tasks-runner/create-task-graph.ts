@@ -114,8 +114,7 @@ export class ProcessTasks {
       }
     }
 
-    filterDummyTasks(this.dependencies);
-    filterDummyTasks(this.continuousDependencies);
+    filterDummyTasks(this.dependencies, this.continuousDependencies);
 
     return Object.keys(this.tasks).filter(
       (d) =>
@@ -655,13 +654,25 @@ function mergeEdges(edges: TaskGraphEdge[]): TaskGraphEdge[] {
   return [...byId.values()];
 }
 
+type Dependencies = { [k: string]: TaskGraphEdge[] };
+
 /**
- * This function is used to filter out the dummy tasks from the dependencies
- * It will manipulate the dependencies object in place
+ * Filters the dummy tasks out of each dependencies map in place. Cycles are
+ * broken across all the maps together, as the task graph cycle check walks them.
  */
-export function filterDummyTasks(dependencies: {
-  [k: string]: TaskGraphEdge[];
-}) {
+export function filterDummyTasks(...graphs: Dependencies[]) {
+  dropEdgesClosingCycles(
+    graphs.map((dependencies) => ({
+      dependencies,
+      throughDummy: resolveDummyTasks(dependencies),
+    }))
+  );
+}
+
+/**
+ * @returns the edges of each task that were reached through dummy tasks.
+ */
+function resolveDummyTasks(dependencies: Dependencies) {
   const throughDummy = new Map<string, Set<string>>();
   for (const [key, deps] of Object.entries(dependencies)) {
     if (key.endsWith(DUMMY_TASK_TARGET)) continue;
@@ -683,8 +694,7 @@ export function filterDummyTasks(dependencies: {
       delete dependencies[key];
     }
   }
-
-  dropEdgesClosingCycles(dependencies, throughDummy);
+  return throughDummy;
 }
 
 /**
@@ -692,38 +702,50 @@ export function filterDummyTasks(dependencies: {
  * made only of direct edges are left for the task graph cycle check.
  */
 function dropEdgesClosingCycles(
-  dependencies: { [k: string]: TaskGraphEdge[] },
-  throughDummy: Map<string, Set<string>>
+  graphs: {
+    dependencies: Dependencies;
+    throughDummy: Map<string, Set<string>>;
+  }[]
 ) {
-  const component = stronglyConnectedComponents(dependencies);
-  const pending = new Map<string, Set<string>>();
-  for (const [from, targets] of throughDummy) {
-    const inCycle = [...targets].filter(
-      (to) => component.get(to) === component.get(from)
-    );
-    if (inCycle.length) pending.set(from, new Set(inCycle));
+  const union: Dependencies = {};
+  for (const { dependencies } of graphs) {
+    for (const [from, edges] of Object.entries(dependencies)) {
+      (union[from] ??= []).push(...edges);
+    }
   }
-  if (!pending.size) return;
+  const component = stronglyConnectedComponents(union);
+  const sameComponent = (a: string, b: string) =>
+    component.get(a) === component.get(b);
+
+  const pending = graphs.map(({ throughDummy }) => {
+    const inCycle = new Map<string, Set<string>>();
+    for (const [from, targets] of throughDummy) {
+      const closing = [...targets].filter((to) => sameComponent(from, to));
+      if (closing.length) inCycle.set(from, new Set(closing));
+    }
+    return inCycle;
+  });
+  const sources = new Set(pending.flatMap((p) => [...p.keys()]));
+  if (!sources.size) return;
 
   const dependents = new Map<string, string[]>();
   const addDependent = (from: string, to: string) => {
     if (!dependents.has(to)) dependents.set(to, []);
     dependents.get(to)!.push(from);
   };
-  for (const [from, edges] of Object.entries(dependencies)) {
-    for (const { id: to } of edges) {
-      if (
-        component.get(to) === component.get(from) &&
-        !pending.get(from)?.has(to)
-      ) {
-        addDependent(from, to);
+  graphs.forEach(({ dependencies }, i) => {
+    for (const [from, edges] of Object.entries(dependencies)) {
+      for (const { id: to } of edges) {
+        if (sameComponent(from, to) && !pending[i].get(from)?.has(to)) {
+          addDependent(from, to);
+        }
       }
     }
-  }
+  });
 
   // Keeping from -> to only adds paths that start at `from`, so the set of
   // tasks reaching `from` holds for all of its pending edges.
-  for (const [from, targets] of pending) {
+  for (const from of sources) {
     const reachesFrom = new Set([from]);
     const queue = [from];
     while (queue.length) {
@@ -734,12 +756,16 @@ function dropEdgesClosingCycles(
         }
       }
     }
-    dependencies[from] = dependencies[from].filter(
-      (d) => !targets.has(d.id) || !reachesFrom.has(d.id)
-    );
-    for (const to of targets) {
-      if (!reachesFrom.has(to)) addDependent(from, to);
-    }
+    graphs.forEach(({ dependencies }, i) => {
+      const targets = pending[i].get(from);
+      if (!targets) return;
+      dependencies[from] = dependencies[from].filter(
+        (d) => !targets.has(d.id) || !reachesFrom.has(d.id)
+      );
+      for (const to of targets) {
+        if (!reachesFrom.has(to)) addDependent(from, to);
+      }
+    });
   }
 }
 

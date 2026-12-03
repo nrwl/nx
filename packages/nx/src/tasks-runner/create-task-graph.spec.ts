@@ -15,6 +15,7 @@ import {
   filterTaskGraphToSelection,
 } from './create-task-graph';
 import { pruneToSelectedTasks } from './utils';
+import { findCycle } from './task-graph-utils';
 import { output } from '../utils/output';
 import type { MockInstance } from 'vitest';
 
@@ -3092,6 +3093,56 @@ describe('createTaskGraph', () => {
         'app:serve': [],
       },
     });
+  });
+
+  it('should break a cycle that mixes regular and continuous edges reached through projects without the target', () => {
+    const node = (name: string, targets: any): ProjectGraphProjectNode => ({
+      name,
+      type: 'lib',
+      data: { root: `${name}-root`, targets },
+    });
+    const edge = (source: string, target: string) => ({
+      source,
+      target,
+      type: 'static',
+    });
+    projectGraph = {
+      nodes: {
+        a: node('a', {
+          build: { executor: 'nx:run-commands', dependsOn: ['^serve'] },
+        }),
+        x: node('x', {}),
+        z: node('z', {}),
+        b: node('b', {
+          serve: {
+            executor: 'nx:run-commands',
+            continuous: true,
+            dependsOn: ['^build'],
+          },
+        }),
+        y: node('y', {}),
+      },
+      dependencies: {
+        a: [edge('a', 'x')],
+        x: [edge('x', 'z'), edge('x', 'b')],
+        z: [edge('z', 'x')],
+        b: [edge('b', 'y')],
+        y: [edge('y', 'a')],
+      },
+    };
+
+    const taskGraph = createTaskGraph(
+      projectGraph,
+      {},
+      ['a'],
+      ['build'],
+      undefined,
+      { __overrides_unparsed__: [] }
+    );
+
+    expect(findCycle(taskGraph)).toBeNull();
+    expect(taskGraph.dependencies['b:serve']).toEqual([{ id: 'a:build' }]);
+    expect(taskGraph.continuousDependencies['a:build']).toEqual([]);
   });
 
   it('should break a continuous cycle reached only through projects without the target at the edge that closes it', () => {
