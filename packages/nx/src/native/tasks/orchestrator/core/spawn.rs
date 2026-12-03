@@ -15,6 +15,7 @@ use napi::Either;
 use serde::Deserialize;
 use tokio::sync::{mpsc, oneshot, watch};
 
+use crate::native::profiler;
 use crate::native::pseudo_terminal::process_killer::{
     kill_process_tree_graceful, kill_process_tree_internal,
 };
@@ -180,6 +181,7 @@ impl Orchestrator {
         output: &mut String,
     ) -> anyhow::Result<i32> {
         let calls = self.calls();
+        let spawn_start = profiler::start();
         let mut sh = Command::new("/bin/sh");
         // Detached, as `RunningNodeProcess` spawns it
         #[cfg(unix)]
@@ -194,6 +196,7 @@ impl Orchestrator {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn();
+        profiler::record("orchestrator:spawn", spawn_start);
         let mut child = match spawned {
             Ok(child) => child,
             Err(e) => {
