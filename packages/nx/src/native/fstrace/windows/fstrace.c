@@ -9,6 +9,12 @@
 #ifndef FILE_DIRECTORY_FILE
 #define FILE_DIRECTORY_FILE 0x00000001
 #endif
+#ifndef STATUS_OBJECT_NAME_NOT_FOUND
+#define STATUS_OBJECT_NAME_NOT_FOUND ((NTSTATUS)0xC0000034L)
+#endif
+#ifndef STATUS_OBJECT_PATH_NOT_FOUND
+#define STATUS_OBJECT_PATH_NOT_FOUND ((NTSTATUS)0xC000003AL)
+#endif
 #define READS (FILE_READ_DATA | FILE_EXECUTE | GENERIC_READ | GENERIC_EXECUTE | GENERIC_ALL | MAXIMUM_ALLOWED)
 
 typedef NTSTATUS(NTAPI *PFN_NtCreateFile)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK,
@@ -134,12 +140,29 @@ static void record_command_a(const char *prefix, LPCSTR app, LPSTR cmd) {
 // Marks a child whose subtree is not traced, so a consumer can distrust the read list.
 static void record_untraced(LPCWSTR app, LPWSTR cmd) { record_command("!untraced ", app, cmd); }
 
+// An open that found nothing is a read: the path appearing later changes what the run would
+// see. With no handle, only an absolute name can be written, so any other is unrecordable.
+static void record_missing(POBJECT_ATTRIBUTES oa) {
+  UNICODE_STRING *name = oa ? oa->ObjectName : NULL;
+  if (name && !oa->RootDirectory && name->Length >= 14 && wcsncmp(name->Buffer, L"\\??\\", 4) == 0 &&
+      name->Buffer[5] == L':') {
+    write_path("", NULL, oa);
+  } else {
+    DWORD written;
+    WriteFile(g_log, UNRECORDABLE, sizeof UNRECORDABLE - 1, &written, NULL);
+  }
+}
+
 static void maybe_record(NTSTATUS s, HANDLE *h, ACCESS_MASK access, POBJECT_ATTRIBUTES oa, ULONG opts) {
-  if (!NT_SUCCESS(s) || !(access & READS) || (opts & FILE_DIRECTORY_FILE) || g_log == INVALID_HANDLE_VALUE || t_busy)
-    return;
+  int missing = s == STATUS_OBJECT_NAME_NOT_FOUND || s == STATUS_OBJECT_PATH_NOT_FOUND;
+  if (!(NT_SUCCESS(s) || missing) || !(access & READS) || g_log == INVALID_HANDLE_VALUE || t_busy) return;
+  if (!missing && (opts & FILE_DIRECTORY_FILE)) return;
   t_busy = 1;
   DWORD err = GetLastError();
-  record(*h, oa);
+  if (missing)
+    record_missing(oa);
+  else
+    record(*h, oa);
   SetLastError(err);
   t_busy = 0;
 }

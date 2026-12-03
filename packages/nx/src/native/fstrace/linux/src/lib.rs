@@ -129,11 +129,18 @@ unsafe fn errno_location() -> *mut c_int {
     libc::__errno_location()
 }
 
-/// Logs a successful readable open as a read, or as a listing when it opened a directory,
-/// since that is where listing one starts. Files the traced tree wrote are its own output,
-/// and one it wrote and then removed was a temporary file, not an input that went missing.
+/// Logs a readable open as a read, or as a listing when it opened a directory, since that is
+/// where listing one starts. An open that found nothing is a read too: the path appearing
+/// later changes what the run would see. Files the traced tree wrote are its own output, and
+/// one it wrote and then removed was a temporary file, not an input that went missing.
 unsafe fn record_open(fd: c_int, dirfd: c_int, path: *const c_char, flags: c_int) {
-    if fd < 0 || flags & libc::O_PATH != 0 {
+    if flags & libc::O_PATH != 0 {
+        return;
+    }
+    if fd < 0 {
+        if flags & libc::O_ACCMODE != libc::O_WRONLY && found_nothing() {
+            record(b"", dirfd, path);
+        }
         return;
     }
     if flags & libc::O_ACCMODE != libc::O_RDONLY {
@@ -144,6 +151,11 @@ unsafe fn record_open(fd: c_int, dirfd: c_int, path: *const c_char, flags: c_int
     }
     let listed = flags & libc::O_DIRECTORY != 0 || is_dir(fd);
     record(if listed { LISTED } else { b"" }, dirfd, path);
+}
+
+unsafe fn found_nothing() -> bool {
+    let errno = *errno_location();
+    errno == libc::ENOENT || errno == libc::ENOTDIR
 }
 
 unsafe fn is_dir(fd: c_int) -> bool {
@@ -229,6 +241,9 @@ unsafe fn traced_openat(
 
 unsafe fn traced_fopen(path: *const c_char, mode: *const c_char) -> *mut libc::FILE {
     let f = real::fopen(path, mode);
+    if f.is_null() && fopen_reads(mode) && found_nothing() {
+        record(b"", libc::AT_FDCWD, path);
+    }
     if !f.is_null() && fopen_writes(mode) {
         record(WRITTEN, libc::AT_FDCWD, path);
     }
@@ -244,6 +259,9 @@ unsafe fn traced_opendir(path: *const c_char) -> *mut libc::DIR {
     let flags = libc::O_RDONLY | libc::O_NONBLOCK | libc::O_DIRECTORY | libc::O_CLOEXEC;
     let fd = real::open(path, flags, 0);
     if fd < 0 {
+        if found_nothing() {
+            record(b"", libc::AT_FDCWD, path);
+        }
         return std::ptr::null_mut();
     }
     record(LISTED, libc::AT_FDCWD, path);
