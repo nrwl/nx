@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify, stripVTControlCharacters } from 'node:util';
 import type { MatrixResult } from './process-result';
 
@@ -16,6 +17,8 @@ const mutedFailures = new Set<string>();
 
 interface Job {
   id: number;
+  run_id: number;
+  run_attempt: number;
   name: string;
   conclusion: string;
   check_run_url?: string;
@@ -82,9 +85,15 @@ function graphStartupFailure(lines: string[], project: string): Evidence {
 }
 
 function extractEvidence(raw: string, project: string): Evidence {
-  const lines = stripVTControlCharacters(raw)
-    .replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /gm, '')
-    .split(/\r?\n/);
+  // Stripping takes quadratic time on unterminated OSC codes (ESC ]), so a
+  // crafted log could hang the report. Cutting the lines that have one bounds it.
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) =>
+      stripVTControlCharacters(
+        line.includes('\u001b]') ? line.slice(0, 1000) : line
+      ).replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /, '')
+    );
   const summary = lines.findLastIndex(
     (line) =>
       /^\s*NX\s+Running target e2e-(?:macos-)?local for project (\S+) (?:.* )?failed\s*$/.exec(
@@ -105,28 +114,37 @@ function extractEvidence(raw: string, project: string): Evidence {
   }
   if (tasks.length !== 1) return { tasks };
   const task = tasks[0];
-  const start = lines.findLastIndex(
-    (line, index) =>
-      index < summary &&
-      line.replaceAll('"', '').trim() === `##[group]❌ > nx run ${task}`
-  );
+  const findHeader = (header: string) =>
+    lines.findLastIndex(
+      (line, index) =>
+        index < summary && line.replaceAll('"', '').trim() === header
+    );
+  // Nx can stream the requested task under a plain header with no group.
+  // Nested Nx runs in its output close their own groups and can print errors.
+  const groupStart = findHeader(`##[group]❌ > nx run ${task}`);
+  const start = groupStart >= 0 ? groupStart : findHeader(`> nx run ${task}`);
   if (start < 0) return { tasks };
-  const end = lines.indexOf('##[endgroup]', start);
+  const grouped = start === groupStart;
+  const end = grouped ? lines.indexOf('##[endgroup]', start) : -1;
   const output = lines.slice(
     start + 1,
     end < 0 ? summary : Math.min(end, summary)
   );
+  // Jest prints suite headers at column 0 or 1 and failed-test headings at two
+  // spaces. Deeper lines are test results, messages or console output.
   const jestFailure = output.findIndex(
-    (line) => /^\s*FAIL\s+(\S+)\s+/.exec(line)?.[1] === project
+    (line) => /^ ?FAIL\s+(\S+)\s+/.exec(line)?.[1] === project
   );
   if (jestFailure >= 0) {
-    const file = /^\s*FAIL\s+\S+\s+(\S+)/.exec(output[jestFailure])?.[1];
+    const file = /^ ?FAIL\s+\S+\s+(\S+)/.exec(output[jestFailure])?.[1];
     const testOutput = output.slice(jestFailure + 1);
     const nextFile = testOutput.findIndex((line) =>
-      /^\s*(?:FAIL|PASS)\s+/.test(line)
+      /^ ?(?:FAIL|PASS)\s+/.test(line)
     );
     const block = nextFile < 0 ? testOutput : testOutput.slice(0, nextFile);
-    const test = block.findIndex((line) => /^\s*● /.test(line));
+    const test = block.findIndex(
+      (line) => /^ {2}● /.test(line) && line.trim() !== '● Console'
+    );
     const reason =
       test < 0
         ? ''
@@ -134,8 +152,18 @@ function extractEvidence(raw: string, project: string): Evidence {
             .slice(test + 1)
             .find((line) => line.trim())
             ?.trim();
-    if (file) return { tasks, detail: reason ? `${file}: ${reason}` : file };
+    const title = test < 0 ? '' : block[test].trim().slice(2);
+    // E2E utils run recorded commands through cast-tee.cjs, so this error names
+    // the wrapper and not the command that failed.
+    const cause = /^Command failed: .*cast-tee\.cjs"$/.test(reason ?? '')
+      ? ''
+      : reason;
+    const location = title ? `${file} › ${title}` : file;
+    // The cause leads, so a long test name cannot push it out of the excerpt.
+    const detail = cause ? `${file}: ${cause} (${title})` : location;
+    if (file) return { tasks, detail };
   }
+  if (!grouped) return { tasks };
   const error =
     output.find((line) => /\berror TS\d+:/.test(line)) ??
     output.findLast((line) => /^Caused by:/.test(line.trimStart())) ??
@@ -145,7 +173,44 @@ function extractEvidence(raw: string, project: string): Evidence {
   return { tasks, detail: error?.trim() };
 }
 
-function lookupFailureReason(error: unknown): string {
+function ghStderr(error: Error) {
+  return 'stderr' in error && typeof error.stderr === 'string'
+    ? error.stderr
+    : '';
+}
+
+function httpStatus(error: Error) {
+  return /(?:^gh: |\()HTTP (\d{3})\b/m.exec(ghStderr(error))?.[1];
+}
+
+// gh's error text can quote a request URL and its query string, so warnings
+// name a known error instead of copying the text.
+const ghErrorKinds: [RegExp, string][] = [
+  [/rate limit/i, 'rate limit'],
+  [/\bstream error: stream ID \d+; CANCEL\b/, 'HTTP/2 stream cancelled'],
+  [/\bstream error: stream ID \d+; /, 'HTTP/2 stream error'],
+  [
+    /connection reset by peer|unexpected EOF|: EOF$|sent GOAWAY/m,
+    'connection closed',
+  ],
+  [
+    /i\/o timeout|TLS handshake timeout|Client\.Timeout exceeded|context deadline exceeded/,
+    'network timeout',
+  ],
+  [/^error connecting to |connection refused/m, 'connection failed'],
+  // gh parses REST JSON only from error responses, so these mean GitHub sent
+  // an error status with an empty, cut-off or non-JSON body.
+  [
+    /unexpected end of JSON input|^invalid character /m,
+    'unreadable error response',
+  ],
+];
+
+function ghErrorKind(stderr: string) {
+  return ghErrorKinds.find(([pattern]) => pattern.test(stderr))?.[1];
+}
+
+function lookupFailureReason(error: unknown, withErrorKind = false): string {
   if (!(error instanceof Error)) return 'unexpected error';
   if (error instanceof SyntaxError) return 'invalid JSON';
   if (error.name === 'AbortError' || error.name === 'TimeoutError')
@@ -153,13 +218,43 @@ function lookupFailureReason(error: unknown): string {
   if ('code' in error && error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
     return 'response exceeded the size limit';
   if ('killed' in error && error.killed) return 'command timed out';
-  if ('stderr' in error && typeof error.stderr === 'string') {
-    const status = /(?:^gh: |\()HTTP (\d{3})\b/m.exec(error.stderr)?.[1];
-    if (status) return `HTTP ${status}`;
+  const status = httpStatus(error);
+  if (status) return `HTTP ${status}`;
+  if ('code' in error && typeof error.code === 'number') {
+    const kind = withErrorKind && ghErrorKind(ghStderr(error));
+    return `gh exited with code ${error.code}${kind ? `: ${kind}` : ''}`;
   }
-  if ('code' in error && typeof error.code === 'number')
-    return `gh exited with code ${error.code}`;
   return 'unexpected error';
+}
+
+function isRetryable(error: unknown) {
+  if (!(error instanceof Error)) return false;
+  if (!('code' in error) || typeof error.code !== 'number') return false;
+  const status = httpStatus(error);
+  if (status !== undefined) {
+    const code = Number(status);
+    return code === 408 || code >= 500;
+  }
+  // A rate limit asks for a wait that can outlast the deadline. gh omits the
+  // status for some error bodies, so its message is the only sign of one.
+  return ghErrorKind(ghStderr(error)) !== 'rate limit';
+}
+
+function isRateLimited(error: unknown) {
+  if (!(error instanceof Error)) return false;
+  const status = httpStatus(error);
+  // A 403 without rate-limit text can come from the storage that serves a log.
+  return (
+    status === '429' ||
+    ((!status || status === '403') &&
+      ghErrorKind(ghStderr(error)) === 'rate limit')
+  );
+}
+
+function isRefused(error: unknown) {
+  if (isRateLimited(error)) return true;
+  const status = error instanceof Error ? httpStatus(error) : undefined;
+  return status === '401' || status === '403';
 }
 
 function findFailedStep(job?: Job) {
@@ -244,20 +339,32 @@ async function getJobDetails(rows: MatrixResult[]) {
         maxBuffer: 10 * 1024 * 1024,
       })
     ).stdout;
-  try {
-    const data = await api([
-      `repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100`,
+  // GitHub ends requests that take over 10 seconds. 100-job pages come close.
+  const listJobs = () =>
+    api([
+      `repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=50`,
       '--paginate',
       '--slurp',
     ]);
+  try {
+    const data = await listJobs().catch(async (error: unknown) => {
+      if (!isRetryable(error)) throw error;
+      console.warn(
+        `Retrying the job lookup (${lookupFailureReason(error, true)}).`
+      );
+      await delay(1000, undefined, { signal });
+      return listJobs();
+    });
     for (const page of JSON.parse(data) as { jobs: Job[] }[]) {
       for (const job of page.jobs) jobs.set(job.name, job);
     }
   } catch (error) {
     console.warn(
-      `Job details unavailable for this run attempt (${lookupFailureReason(error)}).`
+      `Job details unavailable for this run attempt (${lookupFailureReason(error, true)}).`
     );
-    return { jobs, evidence };
+    // Log requests use the same token, and GitHub can ban clients that keep
+    // sending requests while rate limited.
+    if (isRefused(error)) return { jobs, evidence };
   }
 
   const pending = rows.filter(
@@ -275,20 +382,51 @@ async function getJobDetails(rows: MatrixResult[]) {
     );
   });
   pending.push(...missingWithoutFailedStep.slice(0, 4));
+  // Jobs found by check-run ID go last, so no listed job waits behind them.
+  pending.push(
+    ...rows.filter(
+      (row) =>
+        row.status === 'failure' &&
+        !jobs.has(row.job_name) &&
+        row.check_run_id !== undefined
+    )
+  );
+  // The ID comes from a file the job wrote, and GitHub does not document that a
+  // check-run ID is a job ID. Use it only if GitHub says it is this run's job.
+  const findJob = async (row: MatrixResult) => {
+    const job: Job = JSON.parse(
+      await api([`repos/${GITHUB_REPOSITORY}/actions/jobs/${row.check_run_id}`])
+    );
+    if (
+      job.name !== row.job_name ||
+      String(job.run_id) !== GITHUB_RUN_ID ||
+      String(job.run_attempt) !== GITHUB_RUN_ATTEMPT
+    ) {
+      console.warn(
+        `Job ${row.check_run_id} does not belong to ${row.job_name}.`
+      );
+      return;
+    }
+    jobs.set(job.name, job);
+    return job;
+  };
+  let rateLimited = false;
   const worker = async () => {
     while (!signal.aborted && pending.length) {
       const row = pending.shift()!;
       const name = row.job_name;
-      const job = jobs.get(name)!;
       try {
         if (row.status === 'missing') {
           const detail = await runnerFailureDetail(
-            job,
+            jobs.get(name)!,
             GITHUB_REPOSITORY,
             signal
           );
           if (detail) evidence.set(name, { detail });
-        } else {
+        } else if (!rateLimited) {
+          const job = jobs.get(name) ?? (await findJob(row));
+          // Another worker can hit the rate limit during the lookup.
+          if (rateLimited || job?.conclusion !== 'failure') continue;
           const raw = await api([
             `repos/${GITHUB_REPOSITORY}/actions/jobs/${job.id}/logs`,
             '--allow-escape-sequences',
@@ -301,6 +439,8 @@ async function getJobDetails(rows: MatrixResult[]) {
         console.warn(
           `${source} unavailable for ${name} (${lookupFailureReason(error)}).`
         );
+        // Annotation lookups send no token, so they continue after a rate limit.
+        if (isRateLimited(error)) rateLimited = true;
       }
     }
   };
