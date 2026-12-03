@@ -264,9 +264,9 @@ export {
   buildProjectGraphAndSourceMapsWithoutDaemon,
   createProjectGraphAndSourceMapsAsync,
   handleProjectGraphError,
-  preventRecursionInGraphConstruction,
   readCachedProjectConfiguration,
 } from './project-graph/project-graph';
+export { preventRecursionInGraphConstruction } from './project-graph/prevent-recursion';
 export type { ProjectRootMappings } from './project-graph/utils/find-project-for-path';
 export { createFileMapUsingProjectGraph } from './project-graph/file-map-utils';
 export type { BatchResults } from './tasks-runner/batch/batch-messages';

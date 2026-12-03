@@ -573,5 +573,3 @@ export async function createProjectGraphAndSourceMapsAsync(
     }
   }
 }
-
-export { preventRecursionInGraphConstruction };
