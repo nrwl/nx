@@ -1,7 +1,7 @@
 // Loaded into every process in the traced tree. Rebinds import-table entries for ntdll's
-// file opens and directory queries and for the CreateProcess family, records successful read-opens
-// of regular files and directory listings to %FSTRACE_OUT%, and injects itself into child
-// processes.
+// file opens and directory queries and for the CreateProcess family, records read-opens of files,
+// including ones that found nothing, and directory listings to %FSTRACE_OUT%, and injects
+// itself into child processes.
 #include "fstrace.h"
 #include <winternl.h>
 #include <psapi.h>
@@ -81,9 +81,17 @@ static void write_path(const char *prefix, HANDLE h, POBJECT_ATTRIBUTES oa) {
       return;
     }
     p = wbuf;
-    if (n > 4 && wcsncmp(p, L"\\\\?\\", 4) == 0) {
+    if (n > 8 && wcsncmp(p, L"\\\\?\\UNC\\", 8) == 0) {
+      // \\?\UNC\server\share -> \\server\share
+      p += 6;
+      n -= 6;
+      wbuf[6] = L'\\';
+    } else if (n > 6 && wcsncmp(p, L"\\\\?\\", 4) == 0 && p[5] == L':') {
       p += 4;
       n -= 4;
+    } else {
+      WriteFile(g_log, UNRECORDABLE, sizeof UNRECORDABLE - 1, &written, NULL);
+      return;
     }
   }
   char *out = t_out;
