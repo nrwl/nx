@@ -91,16 +91,12 @@ export function quoteShellArg(arg: string): string {
 }
 
 export function wrapArgIntoQuotesIfNeeded(arg: string): string {
-  if (arg.includes('=')) {
+  if (arg.startsWith('--') && arg.includes('=')) {
     // Split only on first '=' to handle values containing '='
     const eqIndex = arg.indexOf('=');
     const key = arg.substring(0, eqIndex);
     const value = arg.substring(eqIndex + 1);
-    if (
-      key.startsWith('--') &&
-      needsShellQuoting(value) &&
-      !isAlreadyQuoted(value)
-    ) {
+    if (needsShellQuoting(value) && !isAlreadyQuoted(value)) {
       return `${key}=${wrapInDoubleQuotes(value)}`;
     }
     return arg;

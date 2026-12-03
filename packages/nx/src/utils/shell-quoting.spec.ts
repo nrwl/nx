@@ -142,6 +142,7 @@ describe('quoteShellArg', () => {
 describe('wrapArgIntoQuotesIfNeeded', () => {
   it.each([
     ['JSON', '{"a":"b c"}', String.raw`"{\"a\":\"b c\"}"`],
+    ['JSON containing =', '{"a":"b=c"}', String.raw`"{\"a\":\"b=c\"}"`],
     ['a trailing backslash', 'dir\\', String.raw`"dir\\"`],
     [
       'a --key= value with a trailing backslash',

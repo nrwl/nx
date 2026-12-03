@@ -252,7 +252,7 @@ describe('Nx Running Tests', () => {
       );
 
       const output = runCLI(
-        `print-args ${mylib} -- --data '{"slug":"test","displayName":"Test"}' '--glob=*' "it's" 'dir\\'`
+        `print-args ${mylib} -- --data '{"slug":"test","displayName":"Test"}' '--glob=*' "it's" 'dir\\' '{"a":"b=c"}'`
       );
 
       expect(output).toContain(
@@ -262,6 +262,7 @@ describe('Nx Running Tests', () => {
           '--glob=*',
           "it's",
           'dir\\',
+          '{"a":"b=c"}',
         ])}`
       );
     });
