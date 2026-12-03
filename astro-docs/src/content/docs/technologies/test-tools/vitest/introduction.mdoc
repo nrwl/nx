@@ -255,7 +255,7 @@ Map each file name to its tasks with `configFiles`:
 
 Every project with `vitest.config.e2e.mts` in its root gets an `e2e` task that runs `vitest --config vitest.config.e2e.mts`, or `vitest run --config vitest.config.e2e.mts` when `testMode` is `run`.
 It's cached and gets its inputs and outputs the same way the `test` task does, even from a `vite.config.*` file without `test` settings.
-A string entry creates no CI task.
+A string entry for a file other than `vite.config.<ext>` or `vitest.config.<ext>` creates no CI task.
 The object form adds one with `ci`, so `{ "target": "e2e", "ci": "e2e-ci" }` also splits the file into an `e2e-ci` task, grouped as `E2E (CI)`.
 
 An entry for `vite.config.<ext>` or `vitest.config.<ext>` sets that file's task names in place of `testTargetName` and `ciTargetName`.

@@ -210,7 +210,7 @@ Map each file name to its tasks with `configFiles`:
 
 Every project with `jest.config.e2e.ts` in its root gets an `e2e` task that runs `jest --config jest.config.e2e.ts`.
 It's cached and gets its inputs and outputs the same way the `test` task does.
-A string entry creates no CI task.
+A string entry for a file other than `jest.config.<ext>` creates no CI task.
 The object form adds one with `ci`, so `{ "target": "e2e", "ci": "e2e-ci" }` also splits the file into an `e2e-ci` task, grouped as `E2E (CI)`.
 
 An entry for `jest.config.<ext>` sets that file's task names in place of `targetName` and `ciTargetName`.

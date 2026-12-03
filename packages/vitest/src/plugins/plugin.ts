@@ -95,10 +95,12 @@ export interface VitestPluginOptions {
   /**
    * Maps a config file name in a project root to the targets that run it,
    * e.g. `{ "vitest.config.e2e.mts": { "target": "e2e", "ci": "e2e-ci" } }`. A
-   * string value is shorthand for `{ "target": <value> }` and infers no CI
-   * target. An entry for `vite.config.<ext>` or `vitest.config.<ext>`
-   * overrides `testTargetName` and `ciTargetName` for that file. Names must
-   * match `{vite,vitest}.config*.{js,ts,mjs,mts,cjs,cts}`.
+   * string value is shorthand for `{ "target": <value> }`. A file other than
+   * `vite.config.<ext>` or `vitest.config.<ext>` infers a CI target only from
+   * its entry's `ci`. An entry for `vite.config.<ext>` or `vitest.config.<ext>`
+   * overrides `testTargetName` and `ciTargetName` for that file, and a field it
+   * leaves out falls back to the top-level option. Names must match
+   * `{vite,vitest}.config*.{js,ts,mjs,mts,cjs,cts}`.
    */
   configFiles?: Record<string, string | ConfigFileEntry>;
 }
