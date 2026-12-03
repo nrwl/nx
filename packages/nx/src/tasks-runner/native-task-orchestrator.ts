@@ -277,6 +277,7 @@ export class NativeTaskOrchestrator {
       hasReadyWhenConfig: getReadyWhenConfig(task, this.projectGraph) != null,
       hasOutputs: task.outputs.length > 0,
       overridesHash: hashTaskOverrides(task),
+      hash: task.hash,
     };
     try {
       result.executorName =
@@ -898,19 +899,22 @@ export class NativeTaskOrchestrator {
           task.hashDetails = undefined;
         }
       }
-      // Each task's own env, so the cache key matches the single-task path
-      const perTaskEnvs: Record<string, NodeJS.ProcessEnv> = {};
-      for (const task of tasks) {
-        perTaskEnvs[task.id] = getTaskSpecificEnv(task, this.projectGraph);
+      const toHash = tasks.filter((t) => !t.hash);
+      if (toHash.length > 0) {
+        // Each task's own env, so the cache key matches the single-task path
+        const perTaskEnvs: Record<string, NodeJS.ProcessEnv> = {};
+        for (const task of toHash) {
+          perTaskEnvs[task.id] = getTaskSpecificEnv(task, this.projectGraph);
+        }
+        await hashTasks(
+          this.hasher,
+          this.projectGraph,
+          this.fullTaskGraph,
+          perTaskEnvs,
+          this.taskDetails,
+          toHash
+        );
       }
-      await hashTasks(
-        this.hasher,
-        this.projectGraph,
-        this.fullTaskGraph,
-        perTaskEnvs,
-        this.taskDetails,
-        tasks
-      );
       return Object.fromEntries(
         tasks.filter((t) => t.hash).map((t) => [t.id, t.hash])
       );
