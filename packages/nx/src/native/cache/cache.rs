@@ -424,6 +424,7 @@ impl NxCache {
 
         // Remove the task directory
         //
+        let span = crate::native::profiler::start();
         trace!("Removing task directory: {:?}", &task_dir);
         remove_items(&[&task_dir])?;
         trace!("Successfully removed task directory: {:?}", &task_dir);
@@ -439,6 +440,8 @@ impl NxCache {
         let mut total_size: i64 = terminal_output.len() as i64;
         write(task_outputs_path, terminal_output)?;
         trace!("Successfully wrote terminal outputs ({} bytes)", total_size);
+        crate::native::profiler::record("cache::put:reset_dir", span);
+        let span = crate::native::profiler::start();
 
         // Expand the outputs
         let outputs = normalize_outputs(&self.workspace_root, outputs)?;
@@ -458,6 +461,8 @@ impl NxCache {
         }
         let expanded_outputs = _expand_outputs(&self.workspace_root, outputs)?;
         trace!("Successfully expanded {} outputs", expanded_outputs.len());
+        crate::native::profiler::record("cache::put:expand", span);
+        let span = crate::native::profiler::start();
 
         // Copy the outputs to the cache
         let mut copied_files = 0;
@@ -481,12 +486,19 @@ impl NxCache {
             "Successfully copied {} files, total cache size: {} bytes",
             copied_files, total_size
         );
+        crate::native::profiler::record("cache::put:copy", span);
 
+        let span = crate::native::profiler::start();
         self.record_to_cache(hash.clone(), code, total_size)?;
+        crate::native::profiler::record("cache::put:record", span);
         debug!("PUT {} {:?}", &hash, start.elapsed());
+        let span = crate::native::profiler::start();
+        let files = stamp_all(&self.workspace_root, written.par_iter().map(|(src, _)| src));
+        crate::native::profiler::record("cache::put:stamp", span);
+        crate::native::profiler::record("cache::put", Some(start));
         Ok(CachedOutputs {
             expanded_outputs,
-            files: stamp_all(&self.workspace_root, written.par_iter().map(|(src, _)| src)),
+            files,
             outputs_below_a_link: vec![],
         })
     }
@@ -647,7 +659,9 @@ impl NxCache {
         let buffer_amount = (0.1 * user_specified_max_cache_size as f64) as i64;
         let target_cache_size = user_specified_max_cache_size - buffer_amount;
 
+        let span = crate::native::profiler::start();
         let cache_size = self.get_cache_size()?;
+        crate::native::profiler::record("cache::put:get_cache_size", span);
         if cache_size <= user_specified_max_cache_size {
             self.headroom.store(
                 user_specified_max_cache_size - cache_size,
