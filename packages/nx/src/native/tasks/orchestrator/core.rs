@@ -997,15 +997,9 @@ impl Orchestrator {
             });
         }
         self.st().running_discrete.insert(task, false);
-        let outcome = match started.expect("checked above") {
-            Some(plan) => {
-                let outcome = self.run_planned(task, plan).await?;
-                self.calls()
-                    .planned_task_exited(&id, outcome.code, &outcome.terminal_output)
-                    .await?;
-                outcome
-            }
-            None => self.calls().task_outcome(&id).await?,
+        let (outcome, planned) = match started.expect("checked above") {
+            Some(plan) => (self.run_planned(task, plan).await?, true),
+            None => (self.calls().task_outcome(&id).await?, false),
         };
         let stopping = self.st().running_discrete.remove(&task).unwrap_or(false);
         let result = TaskResult {
@@ -1020,8 +1014,13 @@ impl Orchestrator {
             },
             terminal_output: Some(outcome.terminal_output),
         };
-        self.post_run_steps(std::slice::from_ref(&result), do_not_skip_cache, group_id)
-            .await?;
+        self.post_run_steps_after(
+            std::slice::from_ref(&result),
+            planned.then_some(result.task_id.as_str()),
+            do_not_skip_cache,
+            group_id,
+        )
+        .await?;
         Ok(result)
     }
 
@@ -1039,22 +1038,27 @@ impl Orchestrator {
         should_cache: bool,
         group_id: usize,
     ) -> anyhow::Result<()> {
-        let ids: Vec<String> = results.iter().map(|r| r.task_id.clone()).collect();
-        self.calls().mark_ended(&ids).await?;
+        self.post_run_steps_after(results, None, should_cache, group_id)
+            .await
+    }
 
+    /// `exited`: a planned task whose output the host prints first
+    async fn post_run_steps_after(
+        self: &Rc<Self>,
+        results: &[TaskResult],
+        exited: Option<&str>,
+        should_cache: bool,
+        group_id: usize,
+    ) -> anyhow::Result<()> {
         let stop = self.stop_requested();
-        let to_cache = if should_cache && !stop {
+        let to_cache: Vec<(String, i32)> = if should_cache && !stop {
             self.results_to_cache(results)
+                .into_iter()
+                .map(|r| (r.task_id, r.code))
+                .collect()
         } else {
             vec![]
         };
-        let written_by_cache: Vec<String> = to_cache.iter().map(|r| r.task_id.clone()).collect();
-        self.calls()
-            .persist_terminal_outputs(results, &written_by_cache)
-            .await?;
-        if !to_cache.is_empty() {
-            self.calls().cache_put(&to_cache).await?;
-        }
 
         let record: Vec<String> = if stop {
             vec![]
@@ -1068,7 +1072,9 @@ impl Orchestrator {
                 .map(|r| r.task_id.clone())
                 .collect()
         };
-        self.calls().record_outputs(&record, &ids).await?;
+        self.calls()
+            .post_run_steps(results, exited, &to_cache, &record)
+            .await?;
 
         self.complete(results, group_id).await?;
         self.schedule_next_tasks_and_release_threads().await
