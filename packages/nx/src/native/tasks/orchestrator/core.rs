@@ -43,6 +43,7 @@ pub struct TaskStatic {
     pub has_outputs: bool,
     /// `hashTaskOverrides`
     pub overrides_hash: String,
+    pub hash: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -79,6 +80,8 @@ type SharedUnit = Shared<LocalBoxFuture<'static, ()>>;
 struct State {
     hashes: Vec<Option<String>>,
     processed: HashMap<TaskIdx, SharedHash>,
+    /// Sent to step 1's `hashTasks`, so it asks once per task
+    hash_requested: HashSet<TaskIdx>,
     /// Hashes confirmed absent from the cache this run; see `cacheMissedHashes`
     cache_missed_hashes: HashSet<String>,
     completed: HashMap<TaskIdx, TaskStatus>,
@@ -202,12 +205,11 @@ impl Orchestrator {
         readiness_source: Option<ReadinessSource>,
         ready_url_source: Option<ReadyUrlSource>,
     ) -> Rc<Self> {
-        let n = graph.len();
         let schedule = TasksSchedule::new(Arc::clone(&graph), config.probed_producers.clone());
         Rc::new(Self {
             host,
             st: RefCell::new(State {
-                hashes: vec![None; n],
+                hashes: statics.iter().map(|s| s.hash.clone()).collect(),
                 ..Default::default()
             }),
             schedule: RefCell::new(schedule),
@@ -442,22 +444,9 @@ impl Orchestrator {
             self.schedule_after_readiness().await?;
 
             // 1. Hash before processing, so the cache lookup below sees hashes
-            let unhashed: Vec<TaskIdx> = {
-                let schedule = self.schedule.borrow();
-                let st = self.st.borrow();
-                schedule
-                    .scheduled_tasks()
-                    .iter()
-                    .copied()
-                    .filter(|&t| {
-                        st.hashes[t].is_none()
-                            && self.graph.dep_idx[t]
-                                .iter()
-                                .all(|d| st.completed.contains_key(d))
-                    })
-                    .collect()
-            };
+            let unhashed = self.batch_hashable_tasks();
             if !unhashed.is_empty() {
+                self.st().hash_requested.extend(unhashed.iter().copied());
                 self.hash_tasks(&unhashed, false).await?;
             }
 
@@ -471,7 +460,11 @@ impl Orchestrator {
                 }
             }
 
-            // 3. Process the remaining scheduled tasks
+            // 3. Process the remaining scheduled tasks. Ones scheduled while
+            // awaiting the steps above go back to step 1, or each hashes alone.
+            if !self.batch_hashable_tasks().is_empty() {
+                continue;
+            }
             self.process_all_scheduled_tasks();
 
             // 4. Batches
@@ -548,6 +541,24 @@ impl Orchestrator {
 
     fn release_threads(&self) {
         self.wake.notify_waiters();
+    }
+
+    /// Scheduled tasks with no hash yet whose dependencies have all completed
+    fn batch_hashable_tasks(&self) -> Vec<TaskIdx> {
+        let schedule = self.schedule.borrow();
+        let st = self.st.borrow();
+        schedule
+            .scheduled_tasks()
+            .iter()
+            .copied()
+            .filter(|&t| {
+                st.hashes[t].is_none()
+                    && !st.hash_requested.contains(&t)
+                    && self.graph.dep_idx[t]
+                        .iter()
+                        .all(|d| st.completed.contains_key(d))
+            })
+            .collect()
     }
 
     fn has_unresolved_cacheable_task(&self) -> bool {
