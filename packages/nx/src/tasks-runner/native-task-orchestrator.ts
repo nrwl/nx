@@ -886,19 +886,30 @@ export class NativeTaskOrchestrator {
     }: {
       hits: { taskId: string; status: TaskStatus; copy: boolean }[];
     }) => {
-      await Promise.all(
-        hits
-          .filter(({ copy }) => copy)
-          .map(async ({ taskId }) => {
-            const task = this.task(taskId);
-            const files = await this.cache.copyFilesFromCache(
-              task.hash!,
-              this.cachedResults.get(taskId)!,
-              task.outputs
+      const copies = hits
+        .filter(({ copy }) => copy)
+        .map(({ taskId }) => taskId);
+      const files =
+        'copyFilesFromCacheBatch' in this.cache
+          ? await this.cache.copyFilesFromCacheBatch(
+              copies.map((taskId) => ({
+                cachedResult: this.cachedResults.get(taskId)!,
+                outputs: this.task(taskId).outputs,
+              }))
+            )
+          : await Promise.all(
+              copies.map((taskId) => {
+                const task = this.task(taskId);
+                return this.cache.copyFilesFromCache(
+                  task.hash!,
+                  this.cachedResults.get(taskId)!,
+                  task.outputs
+                );
+              })
             );
-            if (files) this.copiedOutputFiles.set(taskId, files);
-          })
-      );
+      copies.forEach((taskId, i) => {
+        if (files[i]) this.copiedOutputFiles.set(taskId, files[i]);
+      });
       for (const { taskId, status } of hits) {
         this.options.lifeCycle.printTaskTerminalOutput?.(
           this.task(taskId),

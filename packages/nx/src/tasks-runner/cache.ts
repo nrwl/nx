@@ -361,6 +361,24 @@ export class DbCache {
     );
   }
 
+  /**
+   * `copyFilesFromCache` for many tasks in one native call, which restores
+   * them in parallel. If it fails, each is restored on its own, with retries.
+   */
+  async copyFilesFromCacheBatch(
+    entries: { cachedResult: CachedResult; outputs: string[] }[]
+  ) {
+    try {
+      return this.cache.copyFilesFromCacheBatch(entries);
+    } catch {
+      return Promise.all(
+        entries.map(({ cachedResult, outputs }) =>
+          this.copyFilesFromCache('', cachedResult, outputs)
+        )
+      );
+    }
+  }
+
   removeOldCacheRecords() {
     return this.cache.removeOldCacheRecords();
   }
