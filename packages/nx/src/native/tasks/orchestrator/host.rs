@@ -69,6 +69,14 @@ pub struct TaskResult {
     pub terminal_output: Option<String>,
 }
 
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct FinalizedHit {
+    pub task_id: String,
+    pub status: TaskStatus,
+    pub copy: bool,
+}
+
 #[derive(Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CacheHit {
@@ -180,11 +188,6 @@ impl HostCalls<'_> {
             .await
     }
 
-    pub async fn copy_files_from_cache(&self, task_id: &str) -> anyhow::Result<()> {
-        self.call_unit("copyFilesFromCache", json!({ "taskId": task_id }))
-            .await
-    }
-
     pub async fn cache_put(&self, results: &[TaskResult]) -> anyhow::Result<()> {
         self.call_unit("cachePut", json!({ "results": results }))
             .await
@@ -262,8 +265,16 @@ impl HostCalls<'_> {
         .await
     }
 
-    pub async fn schedule_task(&self, task_id: &str) -> anyhow::Result<()> {
-        self.call_unit("scheduleTask", json!({ "taskId": task_id }))
+    /// `scheduleTask` for each, concurrently, in one round trip
+    pub async fn schedule_tasks(&self, task_ids: &[String]) -> anyhow::Result<()> {
+        self.call_unit("scheduleTasks", json!({ "taskIds": task_ids }))
+            .await
+    }
+
+    /// Copies the hits' outputs that need it, then prints each hit's cached
+    /// terminal output, in one round trip
+    pub async fn finalize_cache_hits(&self, hits: &[FinalizedHit]) -> anyhow::Result<()> {
+        self.call_unit("finalizeCacheHits", json!({ "hits": hits }))
             .await
     }
 

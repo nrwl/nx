@@ -18,7 +18,7 @@ use crate::native::tasks::running_tasks_service::TaskReadiness;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 
 use super::graph::{IndexedTaskGraph, OrchestratorTask, TaskIdx};
-use super::host::{CacheHit, DisplayStatus, Host, HostCalls, TaskResult, TaskStatus};
+use super::host::{CacheHit, DisplayStatus, FinalizedHit, Host, HostCalls, TaskResult, TaskStatus};
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
 
 mod batch;
@@ -722,14 +722,7 @@ impl Orchestrator {
             }
         }
 
-        let copies = hits
-            .iter()
-            .filter(|(t, _)| should_copy.contains(t))
-            .map(|(t, _)| self.calls_copy(*t));
-        for copied in join_all(copies).await {
-            copied?;
-        }
-
+        let mut finalized = vec![];
         let mut results = vec![];
         for (t, hit) in hits {
             // A replayed failure reports as a failure, so it counts as a failed run
@@ -742,9 +735,11 @@ impl Orchestrator {
             } else {
                 TaskStatus::LocalCacheKeptExisting
             };
-            self.calls()
-                .print_task_terminal_output(self.graph.id(t), status, &hit.terminal_output)
-                .await?;
+            finalized.push(FinalizedHit {
+                task_id: self.id(t),
+                status,
+                copy: should_copy.contains(&t),
+            });
             results.push(TaskResult {
                 task_id: self.id(t),
                 status,
@@ -752,11 +747,8 @@ impl Orchestrator {
                 terminal_output: Some(hit.terminal_output),
             });
         }
+        self.calls().finalize_cache_hits(&finalized).await?;
         Ok(results)
-    }
-
-    async fn calls_copy(&self, idx: TaskIdx) -> anyhow::Result<()> {
-        self.calls().copy_files_from_cache(self.graph.id(idx)).await
     }
 
     /// Peeks at the scheduled tasks and resolves the cacheable ones that hit
@@ -823,9 +815,7 @@ impl Orchestrator {
                 .filter(|t| !st.processed.contains_key(t))
                 .collect()
         };
-        for scheduled in join_all(unprocessed.iter().map(|&t| self.schedule_task(t))).await {
-            scheduled?;
-        }
+        self.schedule_tasks(&unprocessed).await?;
 
         let hit_tasks: Vec<TaskIdx> = hits.iter().map(|(t, _)| *t).collect();
         self.pre_run_steps(&hit_tasks, group_id).await?;
@@ -835,8 +825,11 @@ impl Orchestrator {
         Ok(results)
     }
 
-    async fn schedule_task(&self, idx: TaskIdx) -> anyhow::Result<()> {
-        self.calls().schedule_task(self.graph.id(idx)).await
+    pub(super) async fn schedule_tasks(&self, idxs: &[TaskIdx]) -> anyhow::Result<()> {
+        if idxs.is_empty() {
+            return Ok(());
+        }
+        self.calls().schedule_tasks(&self.ids(idxs)).await
     }
 
     // endregion
