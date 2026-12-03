@@ -98,7 +98,6 @@ pub struct FinalizedHit {
 pub struct CacheHit {
     pub task_id: String,
     pub code: i32,
-    pub terminal_output: String,
     pub remote: bool,
 }
 

@@ -116,6 +116,12 @@ const KNOWN_STATUSES = new Set<string>([
   'remote-cache',
 ] satisfies TaskStatus[]);
 
+const CACHE_HIT_STATUSES = new Set<string>([
+  'local-cache-kept-existing',
+  'local-cache',
+  'remote-cache',
+] satisfies TaskStatus[]);
+
 const PERF_LOGGING = readPerfLoggingMode().enabled;
 
 // `orchestrator:js-sync:*` is the time the handler holds the JS thread before
@@ -457,7 +463,12 @@ export class NativeTaskOrchestrator {
       task: this.taskGraph.tasks[r.taskId],
       status: r.status as TaskStatus,
       code: r.code,
-      terminalOutput: r.terminalOutput ?? undefined,
+      // Rust leaves a cache hit's output with JS
+      terminalOutput:
+        r.terminalOutput ??
+        (CACHE_HIT_STATUSES.has(r.status)
+          ? this.cachedResults.get(r.taskId)?.terminalOutput
+          : undefined),
     };
   }
 
@@ -933,7 +944,6 @@ export class NativeTaskOrchestrator {
         hits.push({
           taskId: task.id,
           code: cachedResult.code,
-          terminalOutput: cachedResult.terminalOutput,
           remote: cachedResult.remote,
         });
       }
@@ -1149,7 +1159,17 @@ export class NativeTaskOrchestrator {
         results.map((r) => r.taskId)
       );
       if (end.length > 0) {
-        await this.handlers.endTasks({ results: end, groupId });
+        // Rust sends each output once, in `results`
+        const outputs = new Map(
+          results.map((r) => [r.taskId, r.terminalOutput])
+        );
+        await this.handlers.endTasks({
+          results: end.map((r) => ({
+            ...r,
+            terminalOutput: outputs.get(r.taskId),
+          })),
+          groupId,
+        });
       }
     },
 
