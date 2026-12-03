@@ -1,3 +1,7 @@
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { spawn } from 'child_process';
+import { waitForSocketConnection } from '../../../utils/wait-for-socket-connection';
 import { IsolatedPlugin } from './isolated-plugin';
 
 const mocks = vi.hoisted(() => ({
@@ -10,6 +14,26 @@ const mocks = vi.hoisted(() => ({
 vi.mock('./read-tracing', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./read-tracing')>()),
   isReadTracingEnabled: () => mocks.tracing,
+  traceWorkerCommand: () => ({
+    command: 'node',
+    args: [],
+    env: {},
+    logPath: '/log',
+  }),
+  hostValuesForTracedWorker: async () => ({}),
+}));
+
+vi.mock('child_process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('child_process')>()),
+  spawn: vi.fn(),
+}));
+
+vi.mock('../../../utils/wait-for-socket-connection', () => ({
+  waitForSocketConnection: vi.fn(),
+}));
+
+vi.mock('../../../daemon/socket-utils', () => ({
+  getPluginOsSocketPath: vi.fn(() => '/mock/socket/path'),
 }));
 
 vi.mock('./evaluation-cache', async (importOriginal) => {
@@ -93,8 +117,36 @@ describe('IsolatedPlugin caches', () => {
     mocks.loadStore.mockImplementation(() => {
       throw new Error('ENOSPC: no space left on device');
     });
+    const worker = Object.assign(new EventEmitter(), {
+      pid: 4242,
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      unref: () => {},
+      kill: () => true,
+    });
+    vi.mocked(spawn).mockReturnValue(worker as any);
+    vi.mocked(waitForSocketConnection).mockResolvedValue(
+      Object.assign(new PassThrough(), {
+        unref: () => {},
+        ref: () => {},
+      }) as any
+    );
+    vi.spyOn(
+      IsolatedPlugin.prototype as any,
+      'registerProcessMetrics'
+    ).mockReturnValue(undefined);
+    vi.spyOn(
+      IsolatedPlugin.prototype as any,
+      'sendLoadMessage'
+    ).mockResolvedValue({
+      name: 'test-plugin',
+      envReads: noEnv,
+    });
+    vi.spyOn(IsolatedPlugin.prototype as any, 'shutdown').mockReturnValue(
+      undefined
+    );
 
-    const plugin = await loadPlugin();
+    const plugin = await IsolatedPlugin.load('test-plugin', '/root');
 
     expect(mocks.loadStore).toHaveBeenCalled();
     expect(plugin.name).toBe('test-plugin');

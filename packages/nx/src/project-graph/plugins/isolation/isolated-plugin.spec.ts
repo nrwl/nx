@@ -10,8 +10,14 @@ import {
   IsolatedPlugin,
   LoadResultPayload,
 } from './isolated-plugin';
-import { CreateDependenciesCache, CreateNodesCache } from './evaluation-cache';
+import {
+  CreateDependenciesCache,
+  CreateNodesCache,
+  LoadResultCache,
+} from './evaluation-cache';
+import { readDeclaredManifest } from './plugin-manifest';
 import { isReadTracingEnabled } from './read-tracing';
+import { logger } from '../../../utils/logger';
 
 // We need to mock the dependencies before importing the class
 // These cover the worker lifecycle, which a cached createNodes call skips, and
@@ -33,6 +39,11 @@ vi.mock('../../../utils/wait-for-socket-connection', () => ({
 vi.mock('./read-tracing', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./read-tracing')>()),
   isReadTracingEnabled: vi.fn(() => false),
+}));
+
+vi.mock('./plugin-manifest', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./plugin-manifest')>()),
+  readDeclaredManifest: vi.fn(() => null),
 }));
 
 vi.mock('../resolve-plugin', () => ({
@@ -826,6 +837,87 @@ describe('IsolatedPlugin', () => {
       expect(sendRequest.mock.calls.map(([type]) => type)).toEqual([
         'createDependencies',
       ]);
+    });
+  });
+
+  describe('with the plugin cache on', () => {
+    const declared = (
+      hooks: Partial<LoadResultPayload>
+    ): LoadResultPayload => ({
+      name: 'test-plugin',
+      createNodesPattern: '**/*.json',
+      hasCreateDependencies: false,
+      hasProcessProjectGraph: false,
+      hasCreateMetadata: false,
+      hasPreTasksExecution: false,
+      hasPostTasksExecution: false,
+      success: true,
+      ...hooks,
+    });
+
+    beforeEach(() => {
+      vi.mocked(isReadTracingEnabled).mockReturnValue(true);
+      vi.spyOn(LoadResultCache.prototype, 'lookup').mockReturnValue(null);
+    });
+    afterEach(() => {
+      vi.mocked(isReadTracingEnabled).mockReturnValue(false);
+      vi.mocked(readDeclaredManifest).mockReturnValue(null);
+      vi.restoreAllMocks();
+    });
+
+    it('should set a plugin up from its manifest without starting a worker', async () => {
+      vi.mocked(readDeclaredManifest).mockReturnValue(declared({}));
+      const spawn = vi
+        .spyOn(IsolatedPlugin.prototype as any, 'spawnAndConnect')
+        .mockResolvedValue(declared({}));
+
+      const plugin = await IsolatedPlugin.load('test-plugin', '/root');
+
+      expect(plugin.createNodes?.[0]).toBe('**/*.json');
+      expect(spawn).not.toHaveBeenCalled();
+      plugin.shutdown();
+    });
+
+    it('should start a worker early for dependencies with nothing cached', async () => {
+      vi.mocked(readDeclaredManifest).mockReturnValue(
+        declared({ hasCreateDependencies: true })
+      );
+      vi.spyOn(CreateDependenciesCache.prototype, 'hasEntry').mockReturnValue(
+        false
+      );
+      const spawn = vi
+        .spyOn(IsolatedPlugin.prototype as any, 'spawnAndConnect')
+        .mockImplementation(async function (this: any) {
+          this._alive = true;
+          return declared({ hasCreateDependencies: true });
+        });
+
+      const plugin = await IsolatedPlugin.load('test-plugin', '/root');
+
+      expect(spawn).toHaveBeenCalledTimes(1);
+      plugin.shutdown();
+    });
+
+    it('should answer createNodes with no matched files without the worker', async () => {
+      const { plugin, sendRequest } = createTestPlugin(
+        createLoadResult({ createNodesPattern: '**/*.json' })
+      );
+
+      expect(await plugin.createNodes![1]([], {} as any)).toEqual([]);
+      expect(sendRequest).not.toHaveBeenCalled();
+    });
+
+    it('should warn when a worker registers other hooks than its manifest declares', () => {
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+      const plugin: any = Object.create(IsolatedPlugin.prototype);
+      plugin.name = 'test-plugin';
+      plugin.expectedHooks = { hooks: 'declared', declared: true };
+
+      plugin.checkExpectedHooks(declared({ hasCreateMetadata: true }));
+
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('nx-plugin.json')
+      );
     });
   });
 
