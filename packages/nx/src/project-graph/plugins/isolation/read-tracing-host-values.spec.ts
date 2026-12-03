@@ -7,7 +7,6 @@ vi.mock('../../../utils/workspace-id', () => ({
   repoKeyForTracedWorker: () => '{"directory":"/ws","value":"key"}',
 }));
 vi.mock('../../../utils/package-manager', () => ({
-  PACKAGE_MANAGER_ENV: 'NX_PLUGIN_WORKER_PACKAGE_MANAGER',
   detectPackageManager: () => 'pnpm',
   getPackageManagerVersion: () => '9.9.9',
 }));
