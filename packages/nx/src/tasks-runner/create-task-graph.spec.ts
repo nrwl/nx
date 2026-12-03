@@ -2465,7 +2465,7 @@ describe('createTaskGraph', () => {
       }
     );
     expect(taskGraph).toEqual({
-      roots: ['app1:compile', 'app3:compile'],
+      roots: ['app3:compile'],
       tasks: {
         'app1:compile': {
           id: 'app1:compile',
@@ -2499,7 +2499,7 @@ describe('createTaskGraph', () => {
         },
       },
       dependencies: {
-        'app1:compile': [],
+        'app1:compile': [{ id: 'app3:compile' }],
         'app3:compile': [],
       },
       continuousDependencies: {
@@ -2565,7 +2565,7 @@ describe('createTaskGraph', () => {
       }
     );
     expect(taskGraph).toEqual({
-      roots: ['app1:compile', 'app3:compile'],
+      roots: ['app3:compile'],
       tasks: {
         'app1:compile': {
           id: 'app1:compile',
@@ -2599,7 +2599,7 @@ describe('createTaskGraph', () => {
         },
       },
       dependencies: {
-        'app1:compile': [],
+        'app1:compile': [{ id: 'app3:compile' }],
         'app3:compile': [],
       },
       continuousDependencies: {
@@ -2991,7 +2991,7 @@ describe('createTaskGraph', () => {
     });
   });
 
-  it('should drop a continuous dependency reached through a cycle of projects without the target, like a regular one', () => {
+  it('should keep a continuous dependency reached through a cycle of projects without the target, like a regular one', () => {
     projectGraph = {
       nodes: {
         e2e: {
@@ -3050,7 +3050,7 @@ describe('createTaskGraph', () => {
       }
     );
     expect(taskGraph).toEqual({
-      roots: ['e2e:e2e', 'app:serve'],
+      roots: ['app:serve'],
       tasks: {
         'e2e:e2e': {
           id: 'e2e:e2e',
@@ -3088,13 +3088,13 @@ describe('createTaskGraph', () => {
         'app:serve': [],
       },
       continuousDependencies: {
-        'e2e:e2e': [],
+        'e2e:e2e': [{ id: 'app:serve' }],
         'app:serve': [],
       },
     });
   });
 
-  it('should break a continuous cycle reached only through projects without the target, like a regular one', () => {
+  it('should break a continuous cycle reached only through projects without the target at the edge that closes it', () => {
     projectGraph = {
       nodes: {
         a: {
@@ -3161,7 +3161,7 @@ describe('createTaskGraph', () => {
       }
     );
     expect(taskGraph).toEqual({
-      roots: ['a:serve', 'b:serve'],
+      roots: ['b:serve'],
       tasks: {
         'a:serve': {
           id: 'a:serve',
@@ -3199,7 +3199,7 @@ describe('createTaskGraph', () => {
         'b:serve': [],
       },
       continuousDependencies: {
-        'a:serve': [],
+        'a:serve': [{ id: 'b:serve' }],
         'b:serve': [],
       },
     });
@@ -4595,12 +4595,12 @@ describe('createTaskGraph', () => {
       }
     );
     expect(taskGraph.dependencies).toEqual({
-      'app1:compile': [],
-      'app2:compile': [],
+      'app1:compile': [{ id: 'app4:precompile' }],
+      'app2:compile': [{ id: 'app4:precompile' }],
       'app3:compile': [{ id: 'app4:precompile' }],
       'app4:precompile': [],
-      'app5:compile': [],
-      'app6:compile': [],
+      'app5:compile': [{ id: 'app8:precompile' }],
+      'app6:compile': [{ id: 'app8:precompile' }],
       'app7:compile': [{ id: 'app8:precompile' }],
       'app8:precompile': [],
     });
@@ -4767,7 +4767,7 @@ describe('waitFor', () => {
     ).toEqual([{ id: 'lib:serve', waitFor: 'ready' }, { id: 'app:serve' }]);
   });
 
-  it('waits for the start only when a project cycle drops the ready entry chain and a plain entry keeps the edge', () => {
+  it('keeps ready on an edge reached through a project cycle', () => {
     expect(
       continuousEdges(
         [
@@ -4777,7 +4777,7 @@ describe('waitFor', () => {
         { e2e: {}, lib: {}, app: { serve } },
         { e2e: ['lib'], lib: ['e2e', 'app'] }
       )
-    ).toEqual([{ id: 'app:serve' }]);
+    ).toEqual([{ id: 'app:serve', waitFor: 'ready' }]);
   });
 
   it('records ready only on continuous edges of a wildcard target', () => {
@@ -4810,7 +4810,72 @@ describe('filterDummyTasks', () => {
     });
   });
 
-  it('should filter out dummy tasks with 1 cycle', () => {
+  it('keeps real dependencies reached through dummy tasks that lead into a cycle', () => {
+    const dependencies = {
+      'app:build': [{ id: 'x:__nx_dummy_task__' }],
+      'x:__nx_dummy_task__': [
+        { id: 'y:__nx_dummy_task__' },
+        { id: 'libA:build' },
+      ],
+      'y:__nx_dummy_task__': [
+        { id: 'z:__nx_dummy_task__' },
+        { id: 'libB:build' },
+      ],
+      'z:__nx_dummy_task__': [{ id: 'y:__nx_dummy_task__' }],
+      'libA:build': [],
+      'libB:build': [],
+    };
+    filterDummyTasks(dependencies);
+    expect(dependencies).toEqual({
+      'app:build': [{ id: 'libB:build' }, { id: 'libA:build' }],
+      'libA:build': [],
+      'libB:build': [],
+    });
+  });
+
+  it('drops only the edge through dummy tasks that closes a cycle of real tasks', () => {
+    const dependencies = {
+      'a:build': [{ id: 'x:__nx_dummy_task__' }, { id: 'lib:build' }],
+      'x:__nx_dummy_task__': [{ id: 'b:build' }],
+      'b:build': [{ id: 'y:__nx_dummy_task__' }],
+      'y:__nx_dummy_task__': [{ id: 'a:build' }, { id: 'lib:build' }],
+      'lib:build': [],
+    };
+    filterDummyTasks(dependencies);
+    expect(dependencies).toEqual({
+      'a:build': [{ id: 'b:build' }, { id: 'lib:build' }],
+      'b:build': [{ id: 'lib:build' }],
+      'lib:build': [],
+    });
+  });
+
+  it('drops the edge through dummy tasks when a direct edge closes the cycle', () => {
+    const dependencies = {
+      'a:build': [{ id: 'x:__nx_dummy_task__' }],
+      'x:__nx_dummy_task__': [{ id: 'b:build' }],
+      'b:build': [{ id: 'a:build' }],
+    };
+    filterDummyTasks(dependencies);
+    expect(dependencies).toEqual({
+      'a:build': [],
+      'b:build': [{ id: 'a:build' }],
+    });
+  });
+
+  it('leaves a cycle of direct edges for the cycle check to report', () => {
+    const dependencies = {
+      'a:build': [{ id: 'b:build' }],
+      'b:build': [{ id: 'x:__nx_dummy_task__' }, { id: 'a:build' }],
+      'x:__nx_dummy_task__': [{ id: 'a:build' }],
+    };
+    filterDummyTasks(dependencies);
+    expect(dependencies).toEqual({
+      'a:build': [{ id: 'b:build' }],
+      'b:build': [{ id: 'a:build' }],
+    });
+  });
+
+  it('should keep real dependencies behind a cycle of dummy tasks', () => {
     const dependencies = {
       'app1:compile': [{ id: 'app2:__nx_dummy_task__' }],
       'app2:__nx_dummy_task__': [{ id: 'app3:__nx_dummy_task__' }],
@@ -4823,12 +4888,12 @@ describe('filterDummyTasks', () => {
     };
     filterDummyTasks(dependencies);
     expect(dependencies).toEqual({
-      'app1:compile': [],
+      'app1:compile': [{ id: 'app5:build' }],
       'app5:build': [],
     });
   });
 
-  it('should filter out dummy tasks with 2 cycles', () => {
+  it('should keep real dependencies behind 2 cycles of dummy tasks', () => {
     const dependencies = {
       'app1:compile': [{ id: 'app2:__nx_dummy_task__' }],
       'app2:__nx_dummy_task__': [{ id: 'app3:__nx_dummy_task__' }],
@@ -4848,9 +4913,9 @@ describe('filterDummyTasks', () => {
     };
     filterDummyTasks(dependencies);
     expect(dependencies).toEqual({
-      'app1:compile': [],
+      'app1:compile': [{ id: 'app5:build' }],
       'app5:build': [],
-      'app5:compile': [],
+      'app5:compile': [{ id: 'app8:precompile' }],
       'app8:precompile': [],
     });
   });
@@ -4908,13 +4973,12 @@ describe('getNonDummyDeps', () => {
       getNonDummyDeps(
         { id: 'app2:__nx_dummy_task__' },
         dependencies,
-        null,
         new Set(['app1:compile'])
       )
     ).toEqual([{ id: 'app5:build' }]);
   });
 
-  it('should return the non dummy dependencies with a cycle even no cycle arg got passed in', () => {
+  it('should return the non dummy dependencies through a cycle of dummy tasks', () => {
     const dependencies = {
       'app1:compile': [{ id: 'app2:__nx_dummy_task__' }],
       'app2:__nx_dummy_task__': [

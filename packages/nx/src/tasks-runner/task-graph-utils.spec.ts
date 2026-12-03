@@ -6,6 +6,7 @@ import {
   findCycle,
   findCycles,
   makeAcyclic,
+  stronglyConnectedComponents,
   validateNoAtomizedTasks,
 } from './task-graph-utils';
 import { TaskGraph } from '../config/task-graph';
@@ -100,6 +101,33 @@ describe('task graph utils', () => {
           },
         })
       ).toEqual(null);
+    });
+  });
+
+  describe('stronglyConnectedComponents', () => {
+    it('groups tasks that reach each other', () => {
+      const component = stronglyConnectedComponents({
+        a: ['b'],
+        b: ['c'],
+        c: ['a', 'd'],
+        d: ['e'],
+        e: ['d'],
+        f: [],
+      });
+      expect(component.get('a')).toBe(component.get('b'));
+      expect(component.get('b')).toBe(component.get('c'));
+      expect(component.get('d')).toBe(component.get('e'));
+      expect(component.get('a')).not.toBe(component.get('d'));
+      expect(component.get('f')).not.toBe(component.get('a'));
+      expect(component.get('f')).not.toBe(component.get('d'));
+    });
+
+    it('handles a long chain without overflowing the stack', () => {
+      const dependencies: Record<string, string[]> = {};
+      for (let i = 0; i < 100_000; i++) dependencies[i] = [String(i + 1)];
+      dependencies[100_000] = ['0'];
+      const component = stronglyConnectedComponents(dependencies);
+      expect(new Set(component.values()).size).toBe(1);
     });
   });
 

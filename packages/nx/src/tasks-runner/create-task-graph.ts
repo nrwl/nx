@@ -17,7 +17,7 @@ import { Task, TaskGraph, TaskGraphEdge } from '../config/task-graph';
 import { TargetDependencies } from '../config/nx-json';
 import { output } from '../utils/output';
 import { TargetDependencyConfig } from '../config/workspace-json-project-json';
-import { findCycles } from './task-graph-utils';
+import { stronglyConnectedComponents } from './task-graph-utils';
 
 const DUMMY_TASK_TARGET = '__nx_dummy_task__';
 
@@ -662,23 +662,83 @@ function mergeEdges(edges: TaskGraphEdge[]): TaskGraphEdge[] {
 export function filterDummyTasks(dependencies: {
   [k: string]: TaskGraphEdge[];
 }) {
-  const cycles = findCycles({ dependencies });
+  const throughDummy = new Map<string, Set<string>>();
   for (const [key, deps] of Object.entries(dependencies)) {
-    if (!key.endsWith(DUMMY_TASK_TARGET)) {
-      const normalizedDeps = [];
-      for (const dep of deps) {
-        normalizedDeps.push(
-          ...getNonDummyDeps(dep, dependencies, cycles, new Set([key]))
-        );
-      }
-
-      dependencies[key] = mergeEdges(normalizedDeps);
-    }
+    if (key.endsWith(DUMMY_TASK_TARGET)) continue;
+    const direct = new Set(
+      deps.filter((d) => !d.id.endsWith(DUMMY_TASK_TARGET)).map((d) => d.id)
+    );
+    const seen = new Set([key]);
+    dependencies[key] = mergeEdges(
+      deps.flatMap((dep) => getNonDummyDeps(dep, dependencies, seen))
+    );
+    const reached = dependencies[key]
+      .map((d) => d.id)
+      .filter((id) => !direct.has(id));
+    if (reached.length) throughDummy.set(key, new Set(reached));
   }
 
   for (const key of Object.keys(dependencies)) {
     if (key.endsWith(DUMMY_TASK_TARGET)) {
       delete dependencies[key];
+    }
+  }
+
+  dropEdgesClosingCycles(dependencies, throughDummy);
+}
+
+/**
+ * Keeps each edge reached through dummy tasks unless it closes a cycle. Cycles
+ * made only of direct edges are left for the task graph cycle check.
+ */
+function dropEdgesClosingCycles(
+  dependencies: { [k: string]: TaskGraphEdge[] },
+  throughDummy: Map<string, Set<string>>
+) {
+  const component = stronglyConnectedComponents(dependencies);
+  const pending = new Map<string, Set<string>>();
+  for (const [from, targets] of throughDummy) {
+    const inCycle = [...targets].filter(
+      (to) => component.get(to) === component.get(from)
+    );
+    if (inCycle.length) pending.set(from, new Set(inCycle));
+  }
+  if (!pending.size) return;
+
+  const dependents = new Map<string, string[]>();
+  const addDependent = (from: string, to: string) => {
+    if (!dependents.has(to)) dependents.set(to, []);
+    dependents.get(to)!.push(from);
+  };
+  for (const [from, edges] of Object.entries(dependencies)) {
+    for (const { id: to } of edges) {
+      if (
+        component.get(to) === component.get(from) &&
+        !pending.get(from)?.has(to)
+      ) {
+        addDependent(from, to);
+      }
+    }
+  }
+
+  // Keeping from -> to only adds paths that start at `from`, so the set of
+  // tasks reaching `from` holds for all of its pending edges.
+  for (const [from, targets] of pending) {
+    const reachesFrom = new Set([from]);
+    const queue = [from];
+    while (queue.length) {
+      for (const dependent of dependents.get(queue.pop()!) ?? []) {
+        if (!reachesFrom.has(dependent)) {
+          reachesFrom.add(dependent);
+          queue.push(dependent);
+        }
+      }
+    }
+    dependencies[from] = dependencies[from].filter(
+      (d) => !targets.has(d.id) || !reachesFrom.has(d.id)
+    );
+    for (const to of targets) {
+      if (!reachesFrom.has(to)) addDependent(from, to);
     }
   }
 }
@@ -689,7 +749,6 @@ export function filterDummyTasks(dependencies: {
 export function getNonDummyDeps(
   currentEdge: TaskGraphEdge,
   dependencies: { [k: string]: TaskGraphEdge[] },
-  cycles?: Set<string> | null,
   seen: Set<string> = new Set()
 ): TaskGraphEdge[] {
   const currentTask = currentEdge.id;
@@ -698,19 +757,13 @@ export function getNonDummyDeps(
   }
   if (currentTask.endsWith(DUMMY_TASK_TARGET)) {
     seen.add(currentTask);
-    if (cycles?.has(currentTask)) {
-      return [];
-    }
     const deps = dependencies[currentTask] ?? [];
     if (!Array.isArray(deps)) {
       throw new Error(
         `Expected dependencies of task ${currentTask} to be an array, but got ${typeof deps}`
       );
     }
-    // if not a cycle, recursively get the non dummy dependencies
-    return deps.flatMap((dep) =>
-      getNonDummyDeps(dep, dependencies, cycles, seen)
-    );
+    return deps.flatMap((dep) => getNonDummyDeps(dep, dependencies, seen));
   } else {
     return [currentEdge];
   }
