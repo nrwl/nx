@@ -1043,6 +1043,14 @@ export class NativeTaskOrchestrator {
         roots: string[];
       };
     }) => {
+      // A stop can land after Rust's own check; a worker forked after cleanup
+      // would never be killed
+      if (this.stopRequested) {
+        return batch.taskIds.map((taskId) => {
+          this.task(taskId).endTime = Date.now();
+          return { taskId, status: 'stopped', code: 1, terminalOutput: '' };
+        });
+      }
       const taskGraph: TaskGraph = {
         tasks: Object.fromEntries(
           batch.taskIds.map((id) => [id, this.task(id)])

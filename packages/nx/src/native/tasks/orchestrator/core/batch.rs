@@ -264,10 +264,25 @@ impl Orchestrator {
             for &t in &run_graph.tasks {
                 self.check_task_invocation_loop(t).await?;
             }
-            batch_results = self
-                .calls()
-                .run_batch(&run_graph.payload(&self.graph))
-                .await?;
+            batch_results = if self.stop_requested() {
+                // Cleanup already ran, so a worker forked now would never be
+                // killed; report what a killed worker reports
+                let mut stopped = vec![];
+                for &t in &run_graph.tasks {
+                    self.calls().set_end_time(self.graph.id(t)).await?;
+                    stopped.push(TaskResult {
+                        task_id: self.id(t),
+                        status: TaskStatus::Stopped,
+                        code: 1,
+                        terminal_output: Some(String::new()),
+                    });
+                }
+                stopped
+            } else {
+                self.calls()
+                    .run_batch(&run_graph.payload(&self.graph))
+                    .await?
+            };
 
             // Re-hash tasks that read dep outputs: those outputs are now on disk
             let to_rehash: Vec<TaskIdx> = batch_results
