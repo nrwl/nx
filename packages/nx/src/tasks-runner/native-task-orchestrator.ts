@@ -107,6 +107,12 @@ const DISPLAY_STATUSES = {
   Shared: NativeTaskStatus.Shared,
 };
 
+interface NativeStatusUpdate {
+  taskId: string;
+  status: TaskStatus;
+  display: 'Stopped' | 'Skipped' | 'Shared' | null;
+}
+
 function findTui(lifeCycle: LifeCycle): AppLifeCycle | null {
   const isTui = (l: LifeCycle) => l instanceof AppLifeCycle;
   const tui =
@@ -719,6 +725,15 @@ export class NativeTaskOrchestrator {
   }
 
   // What `launchTask` does when a run-commands task exits
+  private setTaskStatuses(statuses: NativeStatusUpdate[]) {
+    for (const { taskId, status, display } of statuses) {
+      this.options.lifeCycle.setTaskStatus?.(
+        taskId,
+        display ? DISPLAY_STATUSES[display] : parseTaskStatus(status)
+      );
+    }
+  }
+
   private printPlannedTaskOutput({
     taskId,
     code,
@@ -1065,15 +1080,18 @@ export class NativeTaskOrchestrator {
 
     endTasks: async ({
       results,
+      statuses,
       groupId,
     }: {
       results: NativeTaskResult[];
+      statuses: NativeStatusUpdate[];
       groupId: number;
     }) => {
       await this.options.lifeCycle.endTasks?.(
         results.map((r) => this.toTaskResult(r)),
         { groupId }
       );
+      this.setTaskStatuses(statuses);
     },
 
     printTaskTerminalOutput: async ({
@@ -1092,19 +1110,12 @@ export class NativeTaskOrchestrator {
       );
     },
 
-    setTaskStatus: async ({
-      taskId,
-      status,
-      display,
+    setTaskStatuses: async ({
+      statuses,
     }: {
-      taskId: string;
-      status: TaskStatus;
-      display: 'Stopped' | 'Skipped' | 'Shared' | null;
+      statuses: NativeStatusUpdate[];
     }) => {
-      this.options.lifeCycle.setTaskStatus?.(
-        taskId,
-        display ? DISPLAY_STATUSES[display] : parseTaskStatus(status)
-      );
+      this.setTaskStatuses(statuses);
     },
 
     scheduleTasks: async ({ taskIds }: { taskIds: string[] }) => {
@@ -1153,6 +1164,7 @@ export class NativeTaskOrchestrator {
       cache,
       record,
       end,
+      statuses,
       groupId,
     }: {
       results: NativeTaskResult[];
@@ -1160,6 +1172,7 @@ export class NativeTaskOrchestrator {
       cache: { taskId: string; code: number }[];
       record: string[];
       end: NativeTaskResult[];
+      statuses: NativeStatusUpdate[];
       groupId: number;
     }) => {
       // A replayed failure's output is persisted, as TaskOrchestrator does
@@ -1205,8 +1218,11 @@ export class NativeTaskOrchestrator {
             ...r,
             terminalOutput: outputs.get(r.taskId),
           })),
+          statuses,
           groupId,
         });
+      } else {
+        this.setTaskStatuses(statuses);
       }
     },
 
