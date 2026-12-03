@@ -30,6 +30,7 @@
     "dist",
     "!dist/tsconfig.tsbuildinfo",
     "typings",
+    "nx-plugin.json",
     "migrations.json",
     "executors.json",
     "generators.json"

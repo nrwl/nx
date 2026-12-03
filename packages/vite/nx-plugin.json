@@ -1,0 +1,8 @@
+{
+  "plugins": {
+    "./plugin": {
+      "name": "@nx/vite/plugin",
+      "createNodes": "**/vite.config.{js,ts,mjs,mts,cjs,cts}"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "plugins": {
+    ".": {
+      "name": "@nx/docker",
+      "createNodes": "**/Dockerfile"
+    }
+  }
+}

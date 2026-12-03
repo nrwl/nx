@@ -1,0 +1,8 @@
+{
+  "plugins": {
+    "./plugin": {
+      "name": "@nx/playwright/plugin",
+      "createNodes": "**/playwright.config.{js,ts,cjs,cts,mjs,mts}"
+    }
+  }
+}
