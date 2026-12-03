@@ -1168,7 +1168,7 @@ mod tests {
             continuous_dependencies: HashMap::new(),
         };
         let plans = planner
-            .get_plans_internal(vec!["app:build"], task_graph, None, &[])
+            .get_plans_internal(vec!["app:build"], &task_graph, None, &[])
             .unwrap();
         let plan = plans.plans["app:build"].ids().into_owned();
         assert_eq!(
@@ -1232,7 +1232,7 @@ mod tests {
             continuous_dependencies: HashMap::new(),
         };
         let plans = planner
-            .get_plans_internal(vec!["a:build", "b:build"], task_graph, None, &[])
+            .get_plans_internal(vec!["a:build", "b:build"], &task_graph, None, &[])
             .unwrap();
         let (a, b) = (&plans.plans["a:build"], &plans.plans["b:build"]);
         for plan in [a, b] {
