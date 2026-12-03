@@ -3,7 +3,8 @@ import type { Arguments } from 'yargs';
 import { TEN_MEGABYTES } from '../project-graph/file-utils';
 import { output } from './output';
 import { NxJsonConfiguration } from '../config/nx-json';
-import { execFileSync } from 'child_process';
+import { execFile, execFileSync } from 'child_process';
+import { promisify } from 'util';
 import { ProjectGraph } from '../config/project-graph';
 import { assertValidGitRevision } from './git-revision';
 import { workspaceRoot } from './workspace-root';
@@ -266,7 +267,9 @@ function normalizeNxArgsRunner(
   }
 }
 
-export function parseFiles(options: NxArgs): { files: string[] } {
+export async function parseFiles(
+  options: NxArgs
+): Promise<{ files: string[] }> {
   const { files, uncommitted, untracked, base, head } = options;
 
   if (files) {
@@ -275,30 +278,30 @@ export function parseFiles(options: NxArgs): { files: string[] } {
     };
   } else if (uncommitted) {
     return {
-      files: getUncommittedFiles(),
+      files: await getUncommittedFiles(),
     };
   } else if (untracked) {
     return {
-      files: getUntrackedFiles(),
+      files: await getUntrackedFiles(),
     };
   } else if (base && head) {
     return {
-      files: getFilesUsingBaseAndHead(base, head),
+      files: await getFilesUsingBaseAndHead(base, head),
     };
   } else if (base) {
+    // Three independent reads of the repository, so git runs them at once.
+    const changed = await Promise.all([
+      getFilesUsingBaseAndHead(base, 'HEAD'),
+      getUncommittedFiles(),
+      getUntrackedFiles(),
+    ]);
     return {
-      files: Array.from(
-        new Set([
-          ...getFilesUsingBaseAndHead(base, 'HEAD'),
-          ...getUncommittedFiles(),
-          ...getUntrackedFiles(),
-        ])
-      ),
+      files: Array.from(new Set(changed.flat())),
     };
   }
 }
 
-function getUncommittedFiles(): string[] {
+function getUncommittedFiles(): Promise<string[]> {
   return parseGitOutput([
     'diff',
     '--name-only',
@@ -310,7 +313,7 @@ function getUncommittedFiles(): string[] {
   ]);
 }
 
-function getUntrackedFiles(): string[] {
+function getUntrackedFiles(): Promise<string[]> {
   return parseGitOutput(['ls-files', '--others', '--exclude-standard', '-z']);
 }
 
@@ -330,7 +333,10 @@ function getMergeBase(base: string, head: string = 'HEAD') {
   }
 }
 
-function getFilesUsingBaseAndHead(base: string, head: string): string[] {
+async function getFilesUsingBaseAndHead(
+  base: string,
+  head: string
+): Promise<string[]> {
   assertValidGitRevision(base);
   assertValidGitRevision(head);
   return parseGitOutput([
@@ -343,6 +349,8 @@ function getFilesUsingBaseAndHead(base: string, head: string): string[] {
     head,
   ]);
 }
+
+const execFileAsync = promisify(execFile);
 
 function runGit(args: string[]): Buffer {
   return execFileSync('git', args, {
@@ -359,11 +367,13 @@ function runGit(args: string[]): Buffer {
  * escapes paths that contain non-ASCII or quoting characters, and honours
  * `core.quotepath`, which is on by default.
  */
-function parseGitOutput(args: string[]): string[] {
-  return runGit(args)
-    .toString('utf-8')
-    .split('\0')
-    .filter((a) => a.length > 0);
+async function parseGitOutput(args: string[]): Promise<string[]> {
+  const { stdout } = await execFileAsync('git', args, {
+    maxBuffer: TEN_MEGABYTES,
+    cwd: workspaceRoot,
+    windowsHide: true,
+  });
+  return stdout.split('\0').filter((a) => a.length > 0);
 }
 
 export function getProjectRoots(

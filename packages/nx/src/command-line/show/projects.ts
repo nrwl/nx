@@ -189,7 +189,7 @@ function getAffectedGraph(
 }
 
 async function getTouchedFiles(nxArgs: NxArgs): Promise<FileChange[]> {
-  return calculateFileChanges(parseFiles(nxArgs).files, nxArgs);
+  return calculateFileChanges((await parseFiles(nxArgs)).files, nxArgs);
 }
 
 /** Loaded only when task selection needs it. */

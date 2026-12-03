@@ -119,7 +119,7 @@ export function createAPI(overrideReleaseConfig: NxReleaseConfiguration) {
       | ReturnType<typeof createGetTouchedProjectsForGroup>
       | undefined;
     if (args.onlyTouched) {
-      changedFiles = parseFiles(nxArgs).files;
+      changedFiles = (await parseFiles(nxArgs)).files;
       if (nxArgs.verbose) {
         if (changedFiles.length) {
           output.log({

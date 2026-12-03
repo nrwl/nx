@@ -128,7 +128,7 @@ async function getPatterns(
       return getPatternsFromProjects(args.projects, graph);
     }
 
-    const p = parseFiles(args);
+    const p = await parseFiles(args);
 
     // Deleted files still show up in the changed-file set, and neither
     // formatter should be handed a path that is no longer there.
