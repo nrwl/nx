@@ -135,6 +135,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   private readonly shouldRegisterTSTranspiler: boolean;
 
   private lifecycle: PluginLifecycleManager | undefined;
+  private workerHooks = new Set<Hook>();
   private exitHandler:
     | ((code: number | null, signal: NodeJS.Signals | null) => void)
     | null = null;
@@ -301,7 +302,9 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       });
     }
 
-    await this._connectPromise;
+    // A respawn reloads the plugin under the current env, which can drop
+    // hooks, as NX_GRADLE_DISABLE=true does.
+    this.workerHooks = new Set(offeredHooks(await this._connectPromise));
   }
 
   private handleSocketData = (raw: Buffer) => {
@@ -392,13 +395,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     (this as { include?: string[] }).include = loadResult.include;
     (this as { exclude?: string[] }).exclude = loadResult.exclude;
 
-    const registeredHooks: Hook[] = hooks(
-      loadResult.createNodesPattern && 'createNodes',
-      loadResult.hasCreateDependencies && 'createDependencies',
-      loadResult.hasCreateMetadata && 'createMetadata',
-      loadResult.hasPreTasksExecution && 'preTasksExecution',
-      loadResult.hasPostTasksExecution && 'postTasksExecution'
-    );
+    const registeredHooks = offeredHooks(loadResult);
+    this.workerHooks = new Set(registeredHooks);
 
     const lifecycle = new PluginLifecycleManager(registeredHooks);
     this.lifecycle = lifecycle;
@@ -406,13 +404,17 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     const shutdown = (hookName: Hook) => this.shutdownIfInactive(hookName);
     const wrap = <TArgs extends unknown[], TReturn>(
       hook: Hook,
-      hookFn: (...args: TArgs) => Promise<TReturn>
+      hookFn: (...args: TArgs) => Promise<TReturn>,
+      withdrawn: () => TReturn
     ) =>
       lifecycle.wrapHook(
         hook,
         async (...args: TArgs) => {
           await this.ensureAlive();
           try {
+            if (!this.workerHooks.has(hook)) {
+              return withdrawn();
+            }
             return await hookFn(...args);
           } finally {
             // A released plugin still answers, then shuts its worker straight back down.
@@ -427,73 +429,93 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     if (loadResult.createNodesPattern) {
       (this as { createNodes: IsolatedPlugin['createNodes'] }).createNodes = [
         loadResult.createNodesPattern,
-        wrap('createNodes', async (configFiles, ctx) => {
-          const result = await this.sendRequest('createNodes', {
-            configFiles,
-            context: ctx,
-          });
-          if (result.success === false) {
-            throw result.error;
-          }
-          return result.result;
-        }),
+        wrap(
+          'createNodes',
+          async (configFiles, ctx) => {
+            const result = await this.sendRequest('createNodes', {
+              configFiles,
+              context: ctx,
+            });
+            if (result.success === false) {
+              throw result.error;
+            }
+            return result.result;
+          },
+          () => []
+        ),
       ];
     }
 
     if (loadResult.hasCreateDependencies) {
       (
         this as { createDependencies: IsolatedPlugin['createDependencies'] }
-      ).createDependencies = wrap('createDependencies', async (ctx) => {
-        const result = await this.sendRequest('createDependencies', {
-          context: ctx,
-        });
-        if (result.success === false) {
-          throw result.error;
-        }
-        return result.dependencies;
-      });
+      ).createDependencies = wrap(
+        'createDependencies',
+        async (ctx) => {
+          const result = await this.sendRequest('createDependencies', {
+            context: ctx,
+          });
+          if (result.success === false) {
+            throw result.error;
+          }
+          return result.dependencies;
+        },
+        () => []
+      );
     }
 
     if (loadResult.hasCreateMetadata) {
       (
         this as { createMetadata: IsolatedPlugin['createMetadata'] }
-      ).createMetadata = wrap('createMetadata', async (graph, ctx) => {
-        const result = await this.sendRequest('createMetadata', {
-          graph,
-          context: ctx,
-        });
-        if (result.success === false) {
-          throw result.error;
-        }
-        return result.metadata;
-      });
+      ).createMetadata = wrap(
+        'createMetadata',
+        async (graph, ctx) => {
+          const result = await this.sendRequest('createMetadata', {
+            graph,
+            context: ctx,
+          });
+          if (result.success === false) {
+            throw result.error;
+          }
+          return result.metadata;
+        },
+        () => ({})
+      );
     }
 
     if (loadResult.hasPreTasksExecution) {
       (
         this as { preTasksExecution: IsolatedPlugin['preTasksExecution'] }
-      ).preTasksExecution = wrap('preTasksExecution', async (context) => {
-        const result = await this.sendRequest('preTasksExecution', {
-          context,
-        });
-        if (result.success === false) {
-          throw result.error;
-        }
-        return result.mutations;
-      });
+      ).preTasksExecution = wrap(
+        'preTasksExecution',
+        async (context) => {
+          const result = await this.sendRequest('preTasksExecution', {
+            context,
+          });
+          if (result.success === false) {
+            throw result.error;
+          }
+          return result.mutations;
+        },
+        () => ({})
+      );
     }
 
     if (loadResult.hasPostTasksExecution) {
       (
         this as { postTasksExecution: IsolatedPlugin['postTasksExecution'] }
-      ).postTasksExecution = wrap('postTasksExecution', async (context) => {
-        const result = await this.sendRequest('postTasksExecution', {
-          context: stubTerminalOutputs(context),
-        });
-        if (result.success === false) {
-          throw result.error;
-        }
-      });
+      ).postTasksExecution = wrap(
+        'postTasksExecution',
+        async (context) => {
+          const result = await this.sendRequest('postTasksExecution', {
+            context: stubTerminalOutputs(context),
+          });
+          if (result.success === false) {
+            throw result.error;
+          }
+        },
+        () => undefined
+      );
     }
 
     // Shut down immediately if no graph phase hooks
@@ -1026,6 +1048,16 @@ type Falsy = false | 0 | '' | null | undefined | 0n;
 
 function hooks(...array: Array<Hook | Falsy>): Array<Hook> {
   return array.filter((v): v is Hook => !!v);
+}
+
+function offeredHooks(loadResult: LoadResultPayload): Hook[] {
+  return hooks(
+    loadResult.createNodesPattern && 'createNodes',
+    loadResult.hasCreateDependencies && 'createDependencies',
+    loadResult.hasCreateMetadata && 'createMetadata',
+    loadResult.hasPreTasksExecution && 'preTasksExecution',
+    loadResult.hasPostTasksExecution && 'postTasksExecution'
+  );
 }
 
 // When the host process is the daemon, broadcast the log notification
