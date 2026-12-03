@@ -19,7 +19,9 @@ use crate::native::tasks::running_tasks_service::TaskReadiness;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 
 use super::graph::{IndexedTaskGraph, OrchestratorTask, TaskIdx};
-use super::host::{CacheHit, DisplayStatus, FinalizedHit, Host, HostCalls, TaskResult, TaskStatus};
+use super::host::{
+    CacheHit, DisplayStatus, FinalizedHit, Host, HostCalls, StatusUpdate, TaskResult, TaskStatus,
+};
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
 
 mod batch;
@@ -1110,15 +1112,16 @@ impl Orchestrator {
             .map(|r| self.graph.idx(&r.task_id).expect("result of a graph task"))
             .collect();
         self.st().ending.extend(ending.iter().copied());
+        let with_display: Vec<_> = results.iter().map(|r| (r.clone(), None)).collect();
+        let statuses = self.status_updates(&with_display);
         let posted = self
             .calls()
-            .post_run_steps(results, exited, &to_cache, &record, &end, group_id)
+            .post_run_steps(
+                results, exited, &to_cache, &record, &end, &statuses, group_id,
+            )
             .await;
         let completed = match posted {
-            Ok(()) => {
-                let with_display = results.iter().map(|r| (r.clone(), None)).collect();
-                self.complete_tasks(with_display, group_id, true).await
-            }
+            Ok(()) => self.complete_tasks(with_display, group_id, true).await,
             Err(e) => Err(e),
         };
         {
@@ -1209,6 +1212,27 @@ impl Orchestrator {
 
     /// `endTasks` first, then the schedule, then statuses, then skipping the
     /// dependents of what failed. `reported`: `postRunSteps` already ended `results`.
+    /// The TUI statuses `complete_tasks` sets: one per task not yet completed
+    fn status_updates(&self, results: &[(TaskResult, Option<DisplayStatus>)]) -> Vec<StatusUpdate> {
+        if !self.config.tui_enabled {
+            return vec![];
+        }
+        let mut seen = HashSet::new();
+        results
+            .iter()
+            .filter(|(r, _)| {
+                let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                !self.is_completed(t) && seen.insert(t)
+            })
+            .map(|(r, display)| StatusUpdate {
+                task_id: r.task_id.clone(),
+                status: r.status,
+                display: *display,
+            })
+            .collect()
+    }
+
+    /// `reported`: the caller already ended these and set their statuses
     async fn complete_tasks(
         self: &Rc<Self>,
         mut results: Vec<(TaskResult, Option<DisplayStatus>)>,
@@ -1217,9 +1241,14 @@ impl Orchestrator {
     ) -> anyhow::Result<()> {
         loop {
             if !std::mem::take(&mut reported) {
+                let statuses = self.status_updates(&results);
                 let to_report = self.results_to_report(results.iter().map(|(r, _)| r));
                 if !to_report.is_empty() {
-                    self.calls().end_tasks(&to_report, group_id).await?;
+                    self.calls()
+                        .end_tasks(&to_report, &statuses, group_id)
+                        .await?;
+                } else if !statuses.is_empty() {
+                    self.calls().set_task_statuses(&statuses).await?;
                 }
             }
 
@@ -1230,17 +1259,12 @@ impl Orchestrator {
             self.schedule.borrow_mut().complete(&idxs);
 
             let mut skip: Vec<(TaskResult, Option<DisplayStatus>)> = vec![];
-            for ((result, display), &t) in results.iter().zip(&idxs) {
+            for ((result, _), &t) in results.iter().zip(&idxs) {
                 if self.is_completed(t) {
                     continue;
                 }
                 self.record_completed(t, result.status);
                 self.release_task_invocation(t);
-                if self.config.tui_enabled {
-                    self.calls()
-                        .set_task_status(&result.task_id, result.status, *display)
-                        .await?;
-                }
                 if result.status.is_failure_like() {
                     if self.config.bail {
                         // Only the tasks already running finish
