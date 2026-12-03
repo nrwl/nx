@@ -26,6 +26,23 @@ const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 // rather than surfacing an internal string to the user.
 export const ANALYZER_CANCELLED_MESSAGE = 'Analyzer run was cancelled';
 
+// safeSpawn runs a bare `dotnet` through cmd.exe on Windows, which reports a
+// missing command as this exit code rather than an ENOENT spawn error.
+const WINDOWS_COMMAND_NOT_FOUND_EXIT_CODE = 9009;
+
+const DOTNET_NOT_FOUND_MESSAGE =
+  'The .NET CLI (`dotnet`) was not found, so the @nx/dotnet plugin cannot analyze .NET projects.\n' +
+  '  1. Install the .NET SDK from https://dotnet.microsoft.com/download and make sure `dotnet` is on your PATH.\n' +
+  '  2. To skip .NET projects instead, set NX_DOTNET_DISABLE=true to disable the .NET plugin entirely.';
+
+function isDotnetNotFound(error: unknown, exitCode: number | null): boolean {
+  return (
+    (error as NodeJS.ErrnoException).code === 'ENOENT' ||
+    (process.platform === 'win32' &&
+      exitCode === WINDOWS_COMMAND_NOT_FOUND_EXIT_CODE)
+  );
+}
+
 let currentAbortController: AbortController | undefined;
 
 /**
@@ -210,6 +227,7 @@ async function runAnalyzer(
 
   let stdout = '';
   let stderr = '';
+  let exitCode: number | null = null;
   try {
     await new Promise<void>((resolve, reject) => {
       const child = safeSpawn('dotnet', args, {
@@ -247,6 +265,7 @@ async function runAnalyzer(
 
       child.on('close', (code) => {
         signal.removeEventListener('abort', onAbort);
+        exitCode = code;
         if (code === 0) {
           resolve();
         } else {
@@ -276,6 +295,9 @@ async function runAnalyzer(
           `  1. Set the environment variable NX_DOTNET_PROJECT_GRAPH_TIMEOUT to a higher value (in seconds) to increase the timeout.\n` +
           `  2. If the issue persists, set NX_DOTNET_DISABLE=true to disable the .NET plugin entirely.`
       );
+    }
+    if (isDotnetNotFound(error, exitCode)) {
+      throw new Error(DOTNET_NOT_FOUND_MESSAGE);
     }
     const err = error as { stderr?: string; message: string };
     const stderrAlreadyInMessage = err.message.includes(stderr);
