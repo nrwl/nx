@@ -283,23 +283,21 @@ impl TelemetryService {
     }
 
     pub fn flush(&self) -> Result<()> {
-        // 1. Send flush request FIRST (before closing channels, to avoid race
-        //    where the background thread sees closed channels and exits before
-        //    processing the flush).
         let (tx, rx) = crossbeam_channel::bounded(0); // Rendezvous channel
         self.flush_tx
             .send(tx)
             .map_err(|_| Error::from_reason("Telemetry channel closed"))?;
 
-        // 2. Close event channels (stop accepting new events)
-        self.event_tx.lock().take();
-        self.page_view_tx.lock().take();
-
-        // 3. Wait for flush to complete (synchronously)
-        match rx.recv() {
+        // Wait before closing the event channels: select! picks at random among
+        // ready arms, so a closed channel could end the loop before the flush.
+        let result = match rx.recv() {
             Ok(result) => result,
             Err(_) => Err(Error::from_reason("Flush reply channel closed")),
-        }
+        };
+
+        self.event_tx.lock().take();
+        self.page_view_tx.lock().take();
+        result
     }
 }
 
