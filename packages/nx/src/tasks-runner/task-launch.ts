@@ -4,8 +4,15 @@ import * as pc from 'picocolors';
 import type { OutputStyle } from '../command-line/yargs-utils/shared-options';
 import type { ProjectGraph } from '../config/project-graph';
 import type { Task, TaskGraph } from '../config/task-graph';
-import type { ProjectConfiguration } from '../config/workspace-json-project-json';
-import { runCommands } from '../executors/run-commands/run-commands.impl';
+import type {
+  ProjectConfiguration,
+  TargetConfiguration,
+} from '../config/workspace-json-project-json';
+import {
+  type PlainCommandsPlan,
+  planPlainCommands,
+  runCommands,
+} from '../executors/run-commands/run-commands.impl';
 import { isErrorLike } from '../utils/is-error-like';
 import { isStaticOutputStyle, output, printsTaskOutput } from '../utils/output';
 import { combineOptionsForExecutor, Options } from '../utils/params';
@@ -94,6 +101,73 @@ export async function getTaskLaunchSettings(
   return { pipeOutput, temporaryOutputPath, streamOutput, env };
 }
 
+function runCommandsOptionsForTask(
+  context: TaskLaunchContext,
+  task: Task,
+  targetConfiguration: TargetConfiguration
+) {
+  const { schema } = getExecutorForTask(task, context.projects);
+  return combineOptionsForExecutor(
+    task.overrides as Options,
+    task.target.configuration ?? targetConfiguration.defaultConfiguration ?? '',
+    targetConfiguration,
+    schema,
+    task.target.project,
+    relative(task.projectRoot ?? workspaceRoot, process.cwd()),
+    process.env.NX_VERBOSE_LOGGING === 'true'
+  );
+}
+
+/**
+ * `launchTask`'s run-commands path when it would spawn plain child processes,
+ * as commands for the native orchestrator to spawn. Undefined otherwise.
+ */
+export function planNativeRunCommands(
+  context: TaskLaunchContext,
+  task: Task,
+  streamOutput: boolean,
+  env: NodeJS.ProcessEnv,
+  isLastTask: boolean
+): (PlainCommandsPlan & { streamOutput: boolean }) | undefined {
+  if (
+    context.tuiEnabled ||
+    isLastTask ||
+    task.continuous ||
+    process.env.NX_RUN_COMMANDS_DIRECTLY === 'false' ||
+    (streamOutput && process.env.NX_PREFIX_OUTPUT === 'true')
+  ) {
+    return undefined;
+  }
+  const targetConfiguration = getTargetConfigurationForTask(
+    task,
+    context.projectGraph
+  );
+  if (targetConfiguration?.executor !== 'nx:run-commands') {
+    return undefined;
+  }
+  let plan: PlainCommandsPlan | undefined;
+  try {
+    plan = planPlainCommands(
+      {
+        ...runCommandsOptionsForTask(context, task, targetConfiguration),
+        usePty: false,
+        streamOutput,
+      },
+      task.id,
+      workspaceRoot,
+      env
+    );
+  } catch {
+    // `launchTask` reports it
+    return undefined;
+  }
+  if (!plan) return undefined;
+  if (streamOutput) {
+    output.logCommand(getPrintableCommandArgsForTask(task).join(' '));
+  }
+  return { ...plan, streamOutput };
+}
+
 /**
  * Starts a task's process: `nx:run-commands` in this process, `nx:noop` not at
  * all, anything else in a forked executor. `isLastTask` reads whether nothing
@@ -125,17 +199,10 @@ export async function launchTask(
     targetConfiguration.executor === 'nx:run-commands'
   ) {
     try {
-      const { schema } = getExecutorForTask(task, context.projects);
-      const combinedOptions = combineOptionsForExecutor(
-        task.overrides as Options,
-        task.target.configuration ??
-          targetConfiguration.defaultConfiguration ??
-          '',
-        targetConfiguration,
-        schema,
-        task.target.project,
-        relative(task.projectRoot ?? workspaceRoot, process.cwd()),
-        process.env.NX_VERBOSE_LOGGING === 'true'
+      const combinedOptions = runCommandsOptionsForTask(
+        context,
+        task,
+        targetConfiguration
       );
       if (streamOutput) {
         const args = getPrintableCommandArgsForTask(task);

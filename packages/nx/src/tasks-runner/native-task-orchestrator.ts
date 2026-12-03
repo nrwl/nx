@@ -75,8 +75,10 @@ import {
 import {
   getTaskLaunchSettings,
   launchTask,
+  planNativeRunCommands,
   type TaskLaunchContext,
 } from './task-launch';
+import { registerTaskProcessStart } from './task-io-service';
 import {
   getProcessRunningTasksService,
   getThreadPoolSize,
@@ -162,6 +164,9 @@ export class NativeTaskOrchestrator {
   private claimedRows = new Set<string>();
   private continuousTaskExitHandled = new Map<string, Promise<void>>();
   private signalHandlers: Array<[NodeJS.Signals, () => void]> = [];
+  private plannedStreamOutput = new Map<string, boolean>();
+  // Last resort: children the native side spawned die with this process
+  private readonly killSpawnedOnExit = () => this.native.killSpawnedProcesses();
   private stopRequested = false;
   private running = false;
 
@@ -408,6 +413,7 @@ export class NativeTaskOrchestrator {
       process.off(signal, handler);
     }
     this.signalHandlers = [];
+    process.off('exit', this.killSpawnedOnExit);
     this.forkedProcessTaskRunner.removeProcessEventListeners();
     this.native.dispose();
   }
@@ -453,6 +459,7 @@ export class NativeTaskOrchestrator {
         }
       });
     };
+    process.on('exit', this.killSpawnedOnExit);
     for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
       const handler = () => handleSignal(signal);
       this.signalHandlers.push([signal, handler]);
@@ -996,6 +1003,17 @@ export class NativeTaskOrchestrator {
           !!task.continuous
         );
       Object.assign(env, extraEnv);
+      const plan = planNativeRunCommands(
+        this.launchContext(),
+        task,
+        streamOutput,
+        env,
+        isLastTask
+      );
+      if (plan) {
+        this.plannedStreamOutput.set(taskId, plan.streamOutput);
+        return plan;
+      }
       const runningTask = await launchTask(
         this.launchContext(),
         task,
@@ -1006,6 +1024,52 @@ export class NativeTaskOrchestrator {
         () => isLastTask
       );
       this.runningTasks.set(taskId, runningTask);
+      return null;
+    },
+
+    writeTaskOutput: async ({
+      chunk,
+      stderr,
+    }: {
+      chunk: string;
+      stderr: boolean;
+    }) => {
+      output.writeTaskOutputChunk(
+        chunk,
+        stderr ? process.stderr : process.stdout
+      );
+    },
+
+    taskProcessStarted: async ({
+      taskId,
+      pid,
+    }: {
+      taskId: string;
+      pid: number;
+    }) => {
+      if (!process.env.NX_FORKED_TASK_EXECUTOR) {
+        registerTaskProcessStart(this.task(taskId), pid);
+      }
+    },
+
+    plannedTaskExited: async ({
+      taskId,
+      code,
+      terminalOutput,
+    }: {
+      taskId: string;
+      code: number;
+      terminalOutput: string;
+    }) => {
+      const streamed = this.plannedStreamOutput.get(taskId);
+      this.plannedStreamOutput.delete(taskId);
+      if (!streamed) {
+        this.options.lifeCycle.printTaskTerminalOutput?.(
+          this.task(taskId),
+          code === 0 ? 'success' : 'failure',
+          terminalOutput
+        );
+      }
     },
 
     taskOutcome: async ({ taskId }: { taskId: string }) => {

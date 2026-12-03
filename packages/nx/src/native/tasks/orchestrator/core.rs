@@ -23,11 +23,13 @@ use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedul
 
 mod batch;
 mod continuous;
+mod spawn;
 pub use batch::BatchGraph;
 use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason, gate};
 pub use continuous::{
     LaunchCheck, ProbeVerdict, ProducerWait, ReadyWait, SharedCheck, StartOutcome,
 };
+pub use spawn::{CommandsPlan, LivePids, kill_live_pids};
 
 /// What the host knows about a task up front, so the schedule never waits on JS
 #[derive(Debug, Clone)]
@@ -62,6 +64,8 @@ pub struct OrchestratorConfig {
     pub producer_waits: HashMap<String, ProducerWait>,
     /// Producers anything in the full graph waits on (`hasReadyWaiter`)
     pub waited_producers: HashSet<String>,
+    /// Children this thread spawned, shared with the JS thread's exit hook
+    pub live_pids: LivePids,
 }
 
 type SharedHash = Shared<LocalBoxFuture<'static, Result<Option<String>, String>>>;
@@ -104,6 +108,8 @@ struct State {
     panic: Option<String>,
     /// Resolves once the batch the coordinator is running has reported
     running_batch: Option<SharedUnit>,
+    /// Discrete tasks whose commands this thread spawned
+    spawned: HashMap<TaskIdx, Rc<spawn::SpawnedTask>>,
 }
 
 /// Reads a task's readiness row without a host round trip
@@ -213,6 +219,10 @@ impl Orchestrator {
 
     fn st(&self) -> RefMut<'_, State> {
         self.st.borrow_mut()
+    }
+
+    fn live_pids(&self) -> &LivePids {
+        &self.config.live_pids
     }
 
     fn calls(&self) -> HostCalls<'_> {
@@ -966,7 +976,7 @@ impl Orchestrator {
         group_id: usize,
     ) -> anyhow::Result<TaskResult> {
         let id = self.id(task);
-        let started: anyhow::Result<()> = async {
+        let started: anyhow::Result<Option<CommandsPlan>> = async {
             self.check_task_invocation_loop(task).await?;
             let is_last_task = !self.schedule.borrow().has_tasks()
                 && self.st.borrow().running_continuous.is_empty();
@@ -974,7 +984,7 @@ impl Orchestrator {
             self.calls().run_task(&id, &url_env, is_last_task).await
         }
         .await;
-        if let Err(e) = started {
+        if let Err(e) = &started {
             // Recorded before the exit settles: cleanup awaits the exit
             let message = e.to_string();
             self.handle_discrete_worker_failure(do_not_skip_cache, task, group_id, &message)
@@ -987,7 +997,16 @@ impl Orchestrator {
             });
         }
         self.st().running_discrete.insert(task, false);
-        let outcome = self.calls().task_outcome(&id).await?;
+        let outcome = match started.expect("checked above") {
+            Some(plan) => {
+                let outcome = self.run_planned(task, plan).await?;
+                self.calls()
+                    .planned_task_exited(&id, outcome.code, &outcome.terminal_output)
+                    .await?;
+                outcome
+            }
+            None => self.calls().task_outcome(&id).await?,
+        };
         let stopping = self.st().running_discrete.remove(&task).unwrap_or(false);
         let result = TaskResult {
             task_id: id,
@@ -1324,6 +1343,9 @@ impl Orchestrator {
     }
 
     async fn kill(&self, idx: TaskIdx) -> anyhow::Result<()> {
+        if self.kill_spawned(idx).await {
+            return Ok(());
+        }
         self.calls().kill_task(self.graph.id(idx)).await
     }
 
