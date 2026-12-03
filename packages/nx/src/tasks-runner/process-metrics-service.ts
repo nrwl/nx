@@ -114,6 +114,17 @@ class ProcessMetricsService {
     }
   }
 
+  /** Lets the native orchestrator register task pids without a JS call */
+  taskProcessRegistrar(): ReturnType<
+    ProcessMetricsCollector['taskProcessRegistrar']
+  > | null {
+    try {
+      return this.collector?.taskProcessRegistrar() ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Register a batch with multiple tasks sharing a worker
    */

@@ -28,3 +28,7 @@ interface HashInstruction {
 interface DaemonProjectGraph {
   readonly __brand: unique symbol;
 }
+
+interface TaskProcessRegistrar {
+  readonly __brand: unique symbol;
+}

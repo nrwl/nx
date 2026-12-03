@@ -26,6 +26,7 @@ interface HashInstruction {
 }
 
 interface DaemonProjectGraph {
+interface TaskProcessRegistrar {
   readonly __brand: unique symbol;
 }
 
@@ -220,7 +221,7 @@ export declare class NativeDaemonClient {
 export declare class NativeDaemonSubscription {
   unsubscribe(): void
 export declare class NativeTaskOrchestrator {
-  constructor(graph: OrchestratorTaskGraph, statics: Array<NativeOrchestratorTaskStatic>, options: NativeOrchestratorOptions, db: ExternalObject<NxDbConnection> | null, host: (call: HostCall) => Promise<any>)
+  constructor(graph: OrchestratorTaskGraph, statics: Array<NativeOrchestratorTaskStatic>, options: NativeOrchestratorOptions, db: ExternalObject<NxDbConnection> | null, host: (call: HostCall) => Promise<any>, taskProcesses?: ExternalObject<TaskProcessRegistrar> | null)
   init(): Promise<undefined>
   /** `run()`: init, the loops until done or stopped, then cleanup */
   run(discrete: number, continuous: number): Promise<Array<NativeTaskStatusEntry>>
@@ -370,6 +371,8 @@ export declare class ProcessMetricsCollector {
    * Automatically creates the task if it doesn't exist
    */
   registerTaskProcess(taskId: string, pid: number): void
+  /** Registers task processes from another thread, as `registerTaskProcess` does */
+  taskProcessRegistrar(): ExternalObject<TaskProcessRegistrar>
   /** Register a batch with multiple tasks sharing a worker */
   registerBatch(batchId: string, taskIds: Array<string>, pid: number): void
   /** Subscribe to push-based metrics notifications from TypeScript */
@@ -1514,6 +1517,8 @@ export interface NativeBatchMode {
 }
 
 export interface NativeOrchestratorOptions {
+  /** Something in JS listens for task pids; see `TaskIOService` */
+  notifyTaskPids: boolean
   parallel: number
   bail: boolean
   doNotSkipCache: boolean
