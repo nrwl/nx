@@ -71,6 +71,8 @@ pub struct OrchestratorConfig {
     pub waited_producers: HashSet<String>,
     /// Children this thread spawned, shared with the JS thread's exit hook
     pub live_pids: LivePids,
+    /// The TUI, for pty tasks spawned here
+    pub tui: Option<crate::native::tui::lifecycle::AppLifeCycle>,
 }
 
 type SharedHash = Shared<LocalBoxFuture<'static, Result<Option<String>, String>>>;

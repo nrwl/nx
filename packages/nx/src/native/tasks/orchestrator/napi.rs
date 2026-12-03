@@ -275,6 +275,7 @@ impl NativeTaskOrchestrator {
         #[napi(ts_arg_type = "ExternalObject<TaskProcessRegistrar> | null")] task_processes: Option<
             &External<TaskProcessRegistrar>,
         >,
+        tui: Option<&crate::native::tui::lifecycle::AppLifeCycle>,
     ) -> Result<Self> {
         let graph =
             Arc::new(IndexedTaskGraph::new(graph).map_err(|e| Error::from_reason(e.to_string()))?);
@@ -324,6 +325,7 @@ impl NativeTaskOrchestrator {
                 .collect(),
             waited_producers: options.waited_producers.into_iter().collect(),
             live_pids: LivePids::default(),
+            tui: tui.cloned(),
         };
         let live_pids = Arc::clone(&config.live_pids);
         let db = db.map(|db| Arc::clone(db));

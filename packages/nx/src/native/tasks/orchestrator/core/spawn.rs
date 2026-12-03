@@ -19,6 +19,9 @@ use crate::native::profiler;
 use crate::native::pseudo_terminal::process_killer::{
     kill_process_tree_graceful, kill_process_tree_internal,
 };
+use crate::native::pseudo_terminal::pseudo_terminal::{
+    PseudoTerminal, PseudoTerminalOptions, PtyOutput,
+};
 
 use super::super::graph::TaskIdx;
 use super::super::host::RunOutcome;
@@ -40,6 +43,10 @@ pub struct CommandsPlan {
     pub stream_output: bool,
     /// `ParallelRunningTasks` reports any failure as 1
     pub parallel: bool,
+    /// A lone command run on a pty shown in the TUI, as
+    /// `runSingleCommandWithPseudoTerminal` runs it
+    #[serde(default)]
+    pub pty: bool,
 }
 
 /// Pids of the children running, for a synchronous kill on process exit
@@ -60,6 +67,37 @@ pub(super) struct SpawnedTask {
     pid: Cell<Option<u32>>,
     killed: Cell<bool>,
     done: watch::Sender<bool>,
+}
+
+enum PtyEvent {
+    Chunk(String),
+    Exited(Option<String>),
+}
+
+/// `messageToCode`, for portable_pty's `ExitStatus` display
+fn message_to_code(message: &str) -> i32 {
+    if let Some(signal) = message.strip_prefix("Terminated by ") {
+        let signal = signal.trim();
+        for (name, code) in [
+            ("Hangup", 129),
+            ("Interrupt", 130),
+            ("Quit", 131),
+            ("Abort", 134),
+            ("Killed", 137),
+            ("Terminated", 143),
+        ] {
+            if signal.starts_with(name) {
+                return code;
+            }
+        }
+        128
+    } else if let Some(code) = message.strip_prefix("Exited with code ") {
+        code.trim().parse().unwrap_or(1)
+    } else if message == "Success" {
+        0
+    } else {
+        1
+    }
 }
 
 enum Event {
@@ -140,6 +178,13 @@ impl Orchestrator {
         let id = self.id(task);
         let calls = self.calls();
         let mut output = String::new();
+        if plan.pty {
+            let code = self.run_pty_command(&id, plan, handle, &mut output).await?;
+            return Ok(RunOutcome {
+                code,
+                terminal_output: output,
+            });
+        }
         let mut code = 0;
         for (command, header) in plan.commands.iter().zip(&plan.headers) {
             if handle.killed.get() {
@@ -284,6 +329,83 @@ impl Orchestrator {
         })
     }
 
+    async fn run_pty_command(
+        &self,
+        id: &str,
+        plan: &CommandsPlan,
+        handle: &SpawnedTask,
+        output: &mut String,
+    ) -> anyhow::Result<i32> {
+        let spawn_start = profiler::start();
+        let (command, cwd, env, quiet) = (
+            plan.commands[0].clone(),
+            plan.cwd.clone(),
+            plan.env.clone(),
+            !plan.stream_output,
+        );
+        // Opening a pty costs ~1ms: off this thread, so tasks start in parallel
+        let spawned = tokio::task::spawn_blocking(move || {
+            let mut terminal = PseudoTerminal::new(PseudoTerminalOptions::default())?;
+            let child = terminal.run_command(
+                command,
+                Some(cwd),
+                Some(env),
+                None,
+                Some(quiet),
+                None,
+                None,
+            )?;
+            napi::Result::Ok((terminal, child.parts()))
+        })
+        .await
+        .map_err(anyhow::Error::from)
+        .and_then(|r| r.map_err(anyhow::Error::from));
+        profiler::record("orchestrator:spawn", spawn_start);
+        // Held until the command exits
+        let (_terminal, (pty_handles, pid, output_rx, exit_rx)) = match spawned {
+            Ok(spawned) => spawned,
+            Err(e) => {
+                output.push_str(&e.to_string());
+                return Ok(1);
+            }
+        };
+        let pid = pid as u32;
+        handle.pid.set(Some(pid));
+        self.live_pids().lock().unwrap().insert(pid);
+        if let Some(tui) = &self.config.tui {
+            tui.register_running_pty_task(id.to_string(), &pty_handles);
+        }
+        if let Some(task_processes) = &self.config.task_processes {
+            task_processes.register_task_process(id.to_string(), pid as i32);
+        }
+        if self.config.notify_task_pids {
+            self.calls().task_process_started(id, pid).await?;
+        }
+
+        // The exit message follows the reader's last chunk
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        std::thread::spawn(move || {
+            let exit = exit_rx.recv().ok();
+            for chunk in output_rx.try_iter() {
+                let (PtyOutput::Process(text) | PtyOutput::CommandHeader(text)) = chunk;
+                let _ = tx.send(PtyEvent::Chunk(text));
+            }
+            let _ = tx.send(PtyEvent::Exited(exit));
+        });
+        let code = loop {
+            match rx.recv().await {
+                Some(PtyEvent::Chunk(text)) => output.push_str(&text),
+                Some(PtyEvent::Exited(message)) => {
+                    break message.as_deref().map_or(1, message_to_code);
+                }
+                None => break 1,
+            }
+        };
+        handle.pid.set(None);
+        self.live_pids().lock().unwrap().remove(&pid);
+        Ok(code)
+    }
+
     /// `RunningNodeProcess.kill`: SIGTERM the tree, then wait briefly for the end
     pub(super) async fn kill_spawned(&self, task: TaskIdx) -> bool {
         let Some(handle) = self.st.borrow().spawned.get(&task).cloned() else {
@@ -301,7 +423,17 @@ impl Orchestrator {
 
 #[cfg(test)]
 mod tests {
-    use super::decode;
+    use super::{decode, message_to_code};
+
+    #[test]
+    fn message_to_code_reads_portable_pty_exit_messages() {
+        assert_eq!(message_to_code("Success"), 0);
+        assert_eq!(message_to_code("Exited with code 3"), 3);
+        assert_eq!(message_to_code("Terminated by Terminated"), 143);
+        assert_eq!(message_to_code("Terminated by Interrupt"), 130);
+        assert_eq!(message_to_code("Terminated by Segmentation fault"), 128);
+        assert_eq!(message_to_code("garbage"), 1);
+    }
 
     #[test]
     fn decode_keeps_a_split_character_for_the_next_chunk() {
