@@ -74,6 +74,7 @@ import {
   type TraceMarkers,
 } from './evaluation-cache';
 import type { EnvReads } from './env-reads';
+import { describeHooks, readDeclaredManifest } from './plugin-manifest';
 import {
   hostValuesForTracedWorker,
   isReadTracingEnabled,
@@ -163,6 +164,9 @@ export class IsolatedPlugin implements LoadedNxPlugin {
    */
   private createNodesRanInWorker = false;
   private lastCreateNodesArgs: [string[], CreateNodesContext] | null = null;
+  private loadCache: LoadResultCache<LoadResultPayload> | null = null;
+  /** The hooks this instance was set up with before its worker started. */
+  private expectedHooks: { hooks: string; declared: boolean } | null = null;
   private exitHandler:
     | ((code: number | null, signal: NodeJS.Signals | null) => void)
     | null = null;
@@ -189,35 +193,47 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       index
     );
 
-    const loadCache = isReadTracingEnabled()
-      ? new LoadResultCache<LoadResultPayload>(name, index, plugin)
-      : null;
-    const cached = loadCache?.lookup();
-    if (cached) {
-      instance.setupHooks(cached);
-      return instance;
+    if (isReadTracingEnabled()) {
+      instance.loadCache = new LoadResultCache(name, index, plugin);
+      const declared = readDeclaredManifest(plugin, moduleName, pluginPath);
+      const known = declared ?? instance.loadCache.lookup();
+      if (known) {
+        instance.expectedHooks = {
+          hooks: describeHooks(known),
+          declared: !!declared,
+        };
+        instance.setupHooks(known);
+        instance.startEarlyForDependencies(known);
+        return instance;
+      }
     }
 
     try {
-      const startedNs = loadCache && startStamp();
-      const { envReads, ...loadResult } = await instance.spawnAndConnect();
-      instance.setupHooks(loadResult);
-      const trace = instance.readTrace && readLoadTrace(instance.readTrace);
-      if (loadCache && trace && envReads && startedNs) {
-        try {
-          loadCache.store(loadResult, { ...trace, env: envReads }, startedNs);
-        } catch (e) {
-          logger.verbose(
-            `[isolated-plugin] could not cache the load result for "${name}": ${e}`
-          );
-        }
-      }
+      instance.setupHooks(await instance.spawnAndConnect());
       return instance;
     } catch (e) {
       // A timed-out worker is still running, and the caller is about to drop this instance.
       instance.shutdown();
       throw e;
     }
+  }
+
+  /**
+   * Starts the worker of a plugin whose `createDependencies` has nothing cached
+   * to answer from, so it loads while createNodes runs instead of after.
+   */
+  private startEarlyForDependencies(known: LoadResultPayload): void {
+    if (
+      !known.hasCreateDependencies ||
+      new CreateDependenciesCache(this.name, this.index, this.plugin).hasEntry()
+    ) {
+      return;
+    }
+    this.ensureAlive().catch((e) => {
+      logger.verbose(
+        `[isolated-plugin] could not start "${this.name}" early: ${e}`
+      );
+    });
   }
 
   private constructor(
@@ -246,6 +262,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   }
 
   private async spawnAndConnect(): Promise<LoadResultPayload> {
+    const startedNs = this.loadCache && startStamp();
     const { worker, socket, readTrace } = await startPluginWorker(
       this.name,
       this.root,
@@ -284,12 +301,47 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     );
 
     const loadSentAt = performance.now();
-    return this.sendLoadMessage().finally(() =>
-      performance.measure(`load-plugin-worker:${this.name}`, {
-        start: loadSentAt,
-        end: performance.now(),
-      })
+    const { envReads, ...loadResult } = await this.sendLoadMessage().finally(
+      () =>
+        performance.measure(`load-plugin-worker:${this.name}`, {
+          start: loadSentAt,
+          end: performance.now(),
+        })
     );
+    this.checkExpectedHooks(loadResult);
+    const trace = readTrace && readLoadTrace(readTrace);
+    if (this.loadCache && trace && envReads && startedNs) {
+      try {
+        this.loadCache.store(
+          loadResult,
+          { ...trace, env: envReads },
+          startedNs
+        );
+      } catch (e) {
+        logger.verbose(
+          `[isolated-plugin] could not cache the load result for "${this.name}": ${e}`
+        );
+      }
+    }
+    return loadResult;
+  }
+
+  /** Reports a plugin whose worker registers other hooks than it was set up with. */
+  private checkExpectedHooks(loaded: LoadResultPayload): void {
+    const expected = this.expectedHooks;
+    this.expectedHooks = null;
+    if (!expected || describeHooks(loaded) === expected.hooks) {
+      return;
+    }
+    if (expected.declared) {
+      logger.warn(
+        `The Nx plugin "${this.name}" registers different hooks than its nx-plugin.json declares. Nx calls only the declared hooks.`
+      );
+    } else {
+      logger.verbose(
+        `[isolated-plugin] "${this.name}" registers different hooks than its cached load result; the next load uses the new one`
+      );
+    }
   }
 
   /**
@@ -502,7 +554,9 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     // Until a plugin says otherwise, its dependencies may come from state
     // createNodes left in the worker.
     const depsFromCreateNodes =
-      !!nodesCache && !!loadResult.hasCreateDependencies;
+      !!nodesCache &&
+      !!loadResult.hasCreateDependencies &&
+      loadResult.dependenciesFromCreateNodes !== false;
 
     if (nodesCache && loadResult.createNodesPattern) {
       (this as { createNodes: IsolatedPlugin['createNodes'] }).createNodes = [
@@ -537,6 +591,11 @@ export class IsolatedPlugin implements LoadedNxPlugin {
             this.lastCreateNodesArgs = [configFiles, ctx];
             this.createNodesRanInWorker = false;
             nodesCache.stamp = null;
+            if (configFiles.length === 0 && isReadTracingEnabled()) {
+              // Nothing matched, so there is nothing to start a worker for.
+              nodesCache.stamp = 'no-config-files';
+              return Promise.resolve([]);
+            }
             return this.lookup(() => nodesCache.lookup(configFiles, ctx));
           }
         ),
