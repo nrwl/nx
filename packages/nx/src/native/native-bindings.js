@@ -656,6 +656,7 @@ module.exports.restoreTerminal = nativeBinding.restoreTerminal
 module.exports.RunMode = nativeBinding.RunMode
 module.exports.SupportedEditor = nativeBinding.SupportedEditor
 module.exports.sweepBatchOutputs = nativeBinding.sweepBatchOutputs
+module.exports.taskGraphReference = nativeBinding.taskGraphReference
 module.exports.TaskReadiness = nativeBinding.TaskReadiness
 module.exports.TaskStatus = nativeBinding.TaskStatus
 module.exports.testOnlyTransferFileMap = nativeBinding.testOnlyTransferFileMap

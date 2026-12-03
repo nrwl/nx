@@ -121,7 +121,11 @@ export declare class HashPlanner {
    * target configuration are resolved.
    */
   getPlans(taskIds: Array<string>, taskGraph: TaskGraph, configurations?: UltracacheConfigurations | undefined | null, options?: UltracacheEligibilityOptions | undefined | null): Record<string, string[]>
-  getPlansReference(taskIds: Array<string>, taskGraph: TaskGraph, configurations?: UltracacheConfigurations | undefined | null, options?: UltracacheEligibilityOptions | undefined | null): ExternalObject<Record<string, Array<HashInstruction>>>
+  /**
+   * `task_graph` may be a `taskGraphReference`, so a graph planned against
+   * many times crosses N-API once
+   */
+  getPlansReference(taskIds: Array<string>, taskGraph: TaskGraph | ExternalObject<TaskGraph>, configurations?: UltracacheConfigurations | undefined | null, options?: UltracacheEligibilityOptions | undefined | null): ExternalObject<Record<string, Array<HashInstruction>>>
 }
 
 export declare class HttpRemoteCache {
@@ -1607,6 +1611,12 @@ export interface TaskGraphEdge {
   /** `false` on a continuous dependency whose inputs the dependent does not hash */
   inputs?: false
 }
+
+/**
+ * A graph converted once, for `getPlansReference`. Its structure must not
+ * change afterwards, as `pruneTaskGraph` already assumes.
+ */
+export declare function taskGraphReference(taskGraph: TaskGraph): ExternalObject<TaskGraph>
 
 /** Details about the composition of a task's hash */
 export interface TaskHashDetails {

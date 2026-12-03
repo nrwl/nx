@@ -11,7 +11,7 @@ use crate::native::tasks::ultracache_eligibility::{
 };
 use crate::native::types::NxJson;
 use crate::native::ultracache::UltracacheConfigurations;
-use napi::bindgen_prelude::{ClassInstance, External};
+use napi::bindgen_prelude::{ClassInstance, Either, External};
 use rayon::prelude::*;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
@@ -119,13 +119,13 @@ impl HashPlanner {
     pub fn get_plans_internal(
         &self,
         task_ids: Vec<&str>,
-        task_graph: TaskGraph,
+        task_graph: &TaskGraph,
         configurations: Option<&UltracacheConfigurations>,
         custom_hasher_task_ids: &[String],
     ) -> anyhow::Result<HashPlans> {
         let function_start = std::time::Instant::now();
         let memo = self.plan_memo.begin(
-            &task_graph,
+            task_graph,
             configurations.map(|configurations| {
                 let resolution = configurations.resolution_ref();
                 (resolution.requested_commit.clone(), resolution.fetched_at)
@@ -188,7 +188,7 @@ impl HashPlanner {
         let result: anyhow::Result<HashMap<String, Plan>> = to_plan
             .par_iter()
             .map(|id| {
-                let task = &task_graph
+                let task = task_graph
                     .tasks
                     .get(*id)
                     .ok_or_else(|| anyhow::anyhow!("Task with id '{id}' not found"))?;
@@ -229,7 +229,7 @@ impl HashPlanner {
                     &task.target.project,
                     task,
                     &inputs,
-                    &task_graph,
+                    task_graph,
                     external_deps_mapped,
                     &mut VisitedTracker::new(task.target.project.as_str()),
                     context.as_ref(),
@@ -239,7 +239,7 @@ impl HashPlanner {
                 if let Some(context) = &context {
                     builder = self.replace_with_configuration(
                         task,
-                        &task_graph,
+                        task_graph,
                         context,
                         globs.as_ref().unwrap(),
                         builder.finish(pool),
@@ -255,7 +255,7 @@ impl HashPlanner {
                 // what they read depends on which clients they served. When it reads
                 // its builds' outputs, those land in this plan too, which holds the
                 // task back from the up-front batch.
-                for dep_task in collect_continuous_dependencies(&task_graph, id) {
+                for dep_task in collect_continuous_dependencies(task_graph, id) {
                     let dep_inputs = get_inputs(dep_task, &self.project_graph, &self.nx_json)?;
                     let dep_target = self.target_input(
                         &dep_task.target.project,
@@ -274,7 +274,7 @@ impl HashPlanner {
                         &dep_task.target.project,
                         dep_task,
                         &dep_inputs,
-                        &task_graph,
+                        task_graph,
                         external_deps_mapped,
                         &mut VisitedTracker::new(dep_task.target.project.as_str()),
                         None,
@@ -331,7 +331,7 @@ impl HashPlanner {
 
         let result = result.map(|planned| memo.finish(planned, &task_ids));
         result.map(|plans| {
-            let deferred = deferred_tasks(&plans, pool, &task_graph);
+            let deferred = deferred_tasks(&plans, pool, task_graph);
             HashPlans {
                 pool: Arc::clone(&self.instruction_pool),
                 plans,
@@ -349,8 +349,12 @@ impl HashPlanner {
         configurations: Option<&UltracacheConfigurations>,
         custom_hasher_task_ids: &[String],
     ) -> anyhow::Result<HashMap<String, Vec<HashInstruction>>> {
-        let hash_plans =
-            self.get_plans_internal(task_ids, task_graph, configurations, custom_hasher_task_ids)?;
+        let hash_plans = self.get_plans_internal(
+            task_ids,
+            &task_graph,
+            configurations,
+            custom_hasher_task_ids,
+        )?;
         Ok(hash_plans
             .plans
             .into_iter()
@@ -389,16 +393,25 @@ impl HashPlanner {
         )
     }
 
+    /// `task_graph` may be a `taskGraphReference`, so a graph planned against
+    /// many times crosses N-API once
     #[napi(ts_return_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
     pub fn get_plans_reference(
         &self,
         task_ids: Vec<String>,
-        task_graph: TaskGraph,
+        #[napi(ts_arg_type = "TaskGraph | ExternalObject<TaskGraph>")] task_graph: Either<
+            TaskGraph,
+            &External<TaskGraph>,
+        >,
         configurations: Option<ClassInstance<'_, UltracacheConfigurations>>,
         options: Option<UltracacheEligibilityOptions>,
     ) -> anyhow::Result<External<HashPlans>> {
         let task_ids: Vec<&str> = task_ids.iter().map(|s| s.as_str()).collect();
         let options = options.unwrap_or_default();
+        let task_graph = match &task_graph {
+            Either::A(graph) => graph,
+            Either::B(graph) => &***graph,
+        };
         let plans = self.get_plans_internal(
             task_ids,
             task_graph,
@@ -407,6 +420,13 @@ impl HashPlanner {
         )?;
         Ok(External::new(plans))
     }
+}
+
+/// A graph converted once, for `getPlansReference`. Its structure must not
+/// change afterwards, as `pruneTaskGraph` already assumes.
+#[napi(ts_return_type = "ExternalObject<TaskGraph>")]
+pub fn task_graph_reference(task_graph: TaskGraph) -> External<TaskGraph> {
+    External::new(task_graph)
 }
 
 fn hashes_all_externals(instructions: Option<&[HashInstruction]>) -> bool {
@@ -602,7 +622,7 @@ mod continuous_inputs_tests {
     /// The projects whose files `e2e:e2e` hashes, and whether it is deferred.
     fn hashed(graph: TaskGraph) -> (Vec<String>, bool) {
         let plans = planner()
-            .get_plans_internal(vec!["e2e:e2e"], graph, None, &[])
+            .get_plans_internal(vec!["e2e:e2e"], &graph, None, &[])
             .unwrap();
         let mut projects: Vec<String> = plans.plans["e2e:e2e"]
             .ids()

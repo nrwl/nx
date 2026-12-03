@@ -406,7 +406,7 @@ mod always_tests {
         );
         let plans = planner.get_plans_internal(
             task_ids.to_vec(),
-            graph,
+            &graph,
             with_configurations.then_some(&configurations),
             &[],
         )?;
@@ -454,7 +454,7 @@ mod always_tests {
     ) -> Vec<HashInstruction> {
         let (_dir, configurations) = ultracache_configurations(&[("e2e:e2e", reads)]);
         let plans = planner
-            .get_plans_internal(vec!["e2e:e2e"], graph, Some(&configurations), &[])
+            .get_plans_internal(vec!["e2e:e2e"], &graph, Some(&configurations), &[])
             .unwrap();
         plans.plans["e2e:e2e"]
             .ids()
@@ -493,7 +493,7 @@ mod always_tests {
             );
             let graph = task_graph(&[("e2e:e2e", &[])], &[]);
             let plans = planner
-                .get_plans_internal(vec!["e2e:e2e"], graph, None, &[])
+                .get_plans_internal(vec!["e2e:e2e"], &graph, None, &[])
                 .unwrap();
             let mut keys: Vec<String> = plans.plans["e2e:e2e"]
                 .ids()
@@ -730,7 +730,7 @@ mod always_tests {
         let (_dir, configurations) =
             ultracache_configurations(&[("e2e:e2e", &["libs/app/src/generated.d.ts"])]);
         let plans = planner
-            .get_plans_internal(vec!["e2e:e2e"], graph, Some(&configurations), &[])
+            .get_plans_internal(vec!["e2e:e2e"], &graph, Some(&configurations), &[])
             .unwrap();
         // Hashed up front from the file map: only a declared
         // `dependentTasksOutputFiles` input waits for the producer.
@@ -825,7 +825,7 @@ mod always_tests {
     ) -> (Vec<String>, bool) {
         let (_dir, configurations) = ultracache_configurations(&[("e2e:e2e", reads)]);
         let plans = planner
-            .get_plans_internal(vec!["e2e:e2e"], graph, Some(&configurations), &[])
+            .get_plans_internal(vec!["e2e:e2e"], &graph, Some(&configurations), &[])
             .unwrap();
         let mut hashed: Vec<String> = plans.plans["e2e:e2e"]
             .ids()
@@ -886,7 +886,7 @@ mod always_tests {
         let (_dir, configurations) =
             ultracache_configurations(&[("e2e:e2e", &["libs/e2e/src/app.spec.ts"])]);
         let plans = planner
-            .get_plans_internal(vec!["e2e:e2e"], graph, Some(&configurations), &[])
+            .get_plans_internal(vec!["e2e:e2e"], &graph, Some(&configurations), &[])
             .unwrap();
         assert!(plans.plans["e2e:e2e"].ids().iter().any(|id| matches!(
             plans.pool.get(*id).value(),
