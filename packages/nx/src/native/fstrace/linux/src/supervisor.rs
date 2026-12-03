@@ -265,6 +265,12 @@ fn native_abi(data: &SeccompData) -> bool {
     data.arch == AUDIT_ARCH
 }
 
+// No filter is installed here, so no notification arrives to decode.
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+fn native_abi(_: &SeccompData) -> bool {
+    false
+}
+
 unsafe fn install_filter(program: &[sock_filter]) -> Option<c_int> {
     let fprog = libc::sock_fprog {
         len: program.len() as u16,
