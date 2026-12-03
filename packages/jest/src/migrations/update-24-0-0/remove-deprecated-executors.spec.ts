@@ -632,6 +632,40 @@ describe('remove-deprecated-executors', () => {
         );
       }
     );
+
+    it.each<{ configFileName: string; target: Partial<TargetConfiguration> }>(
+      ['jest.config.js', 'jest.config.e2e.js'].flatMap((configFileName) => [
+        {
+          configFileName,
+          target: { options: { runInBand: true, maxWorkers: 2 } },
+        },
+        {
+          configFileName,
+          target: {
+            options: { runInBand: true },
+            configurations: { ci: { maxWorkers: 2 } },
+          },
+        },
+      ])
+    )(
+      'keeps a target running the inferred $configFileName on its executor when Jest would reject runInBand with maxWorkers',
+      async ({ configFileName, target: { options, ...fields } }) => {
+        createTestProject(tree);
+        addApp2(configFileName);
+        const project = readTestProject(tree, 'app2');
+        Object.assign(project.targets.test, fields);
+        Object.assign(project.targets.test.options, options);
+        updateProjectConfiguration(tree, 'app2', project);
+        const target = structuredClone(project.targets.test);
+
+        const { app2, nextSteps } = await runUpdate();
+
+        expect(app2?.test).toEqual(target);
+        expect(nextSteps).toContain(
+          'These targets still use removed executors: app2:test (@nx/jest:jest). Replace each one before running them.'
+        );
+      }
+    );
   });
 
   it('skips the prompt when no project uses the removed executors', async () => {

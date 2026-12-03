@@ -57,7 +57,8 @@ const acceptedOptions = new Map<string, (value: unknown) => boolean>([
 /**
  * @nx/jest/plugin infers a project's target from `jest.config.<ext>` in its
  * root, or from another config in its root through `configFiles`. A
- * target running any other config becomes an explicit command.
+ * target running any other config becomes an explicit command. A target whose
+ * flags Jest's CLI rejects takes the explicit-command path, which refuses it.
  */
 export const jestConfigRewrite: UninferredTargetRewrite = {
   executors,
@@ -68,6 +69,9 @@ export const jestConfigRewrite: UninferredTargetRewrite = {
     project: ProjectConfiguration,
     targetName: string
   ) => {
+    if (passesRunInBandWithMaxWorkers(target)) {
+      return false;
+    }
     const jestConfig = target.options?.jestConfig;
     return (
       !jestConfig ||
@@ -106,6 +110,16 @@ function isProjectRootJestConfig(jestConfig: string, projectRoot: string) {
   );
 }
 
+// runCLI accepted this pair, but Jest's CLI rejects it
+function passesRunInBandWithMaxWorkers(target: TargetConfiguration): boolean {
+  return [undefined, ...Object.keys(target.configurations ?? {})].some(
+    (name) => {
+      const values = optionsFor(target, name);
+      return values.runInBand === true && 'maxWorkers' in values;
+    }
+  );
+}
+
 // jestConfig becomes the command, and the executor never passed tsConfig to Jest
 function toJestOptions({
   jestConfig: _jestConfig,
@@ -129,12 +143,8 @@ function toRunCommandsTarget(target: TargetConfiguration): TargetConfiguration {
   for (const values of [options, ...Object.values(configurations ?? {})]) {
     assertAcceptedOptions(values, acceptedOptions);
   }
-  for (const name of [undefined, ...configurationNames]) {
-    const values = optionsFor(target, name);
-    // runCLI accepted this pair, but Jest's CLI rejects it
-    if (values.runInBand === true && 'maxWorkers' in values) {
-      throw new Error('Jest rejects runInBand with maxWorkers on its CLI.');
-    }
+  if (passesRunInBandWithMaxWorkers(target)) {
+    throw new Error('Jest rejects runInBand with maxWorkers on its CLI.');
   }
 
   const rewritten: TargetConfiguration = {
