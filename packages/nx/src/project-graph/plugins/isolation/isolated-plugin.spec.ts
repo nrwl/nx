@@ -773,7 +773,7 @@ describe('IsolatedPlugin', () => {
     });
 
     it('should rerun createNodes in the worker before computing dependencies', async () => {
-      vi.spyOn(CreateDependenciesCache.prototype, 'lookup').mockReturnValue(
+      vi.spyOn(CreateDependenciesCache.prototype, 'lookup').mockResolvedValue(
         null
       );
       const { plugin, sendRequest } = createTestPlugin(
@@ -799,7 +799,7 @@ describe('IsolatedPlugin', () => {
     it('should key cached dependencies on the createNodes entry', async () => {
       const lookup = vi
         .spyOn(CreateDependenciesCache.prototype, 'lookup')
-        .mockReturnValue([]);
+        .mockResolvedValue([]);
       const { plugin, sendRequest } = createTestPlugin(
         createLoadResult({
           createNodesPattern: '**/*.json',
@@ -815,7 +815,7 @@ describe('IsolatedPlugin', () => {
     });
 
     it('should not rerun createNodes for a plugin without it', async () => {
-      vi.spyOn(CreateDependenciesCache.prototype, 'lookup').mockReturnValue(
+      vi.spyOn(CreateDependenciesCache.prototype, 'lookup').mockResolvedValue(
         null
       );
       const { plugin, sendRequest } = createTestPlugin(

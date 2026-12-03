@@ -1063,11 +1063,13 @@ describe('CreateDependenciesCache', () => {
 
   it('should reuse dependencies until a file it read changes', async () => {
     const context = contextWith([file('a/index.ts')]);
-    await cache.store(context, dependencies, reads([input]), later(), true);
-    expect(cache.lookup(context)).toEqual(dependencies);
+    await cache.store(context, dependencies, reads([input]), later(), true, [
+      'fileMap',
+    ]);
+    expect(await cache.lookup(context)).toEqual(dependencies);
 
     writeFileSync(input, 'changed');
-    expect(cache.lookup(context)).toBeNull();
+    expect(await cache.lookup(context)).toBeNull();
   });
 
   it('should keep reusing dependencies when a file it did not read changes', async () => {
@@ -1076,10 +1078,13 @@ describe('CreateDependenciesCache', () => {
       dependencies,
       reads([input]),
       later(),
-      true
+      true,
+      ['fileMap', 'filesToProcess']
     );
     expect(
-      cache.lookup(contextWith([file('a/index.ts'), file('a/README.md', '2')]))
+      await cache.lookup(
+        contextWith([file('a/index.ts'), file('a/README.md', '2')])
+      )
     ).toEqual(dependencies);
   });
 
@@ -1089,10 +1094,11 @@ describe('CreateDependenciesCache', () => {
       dependencies,
       reads([input]),
       later(),
-      true
+      true,
+      ['fileMap', 'filesToProcess']
     );
     expect(
-      cache.lookup(contextWith([file('a/index.ts'), file('a/new.ts')]))
+      await cache.lookup(contextWith([file('a/index.ts'), file('a/new.ts')]))
     ).toBeNull();
   });
 
@@ -1103,11 +1109,65 @@ describe('CreateDependenciesCache', () => {
       dependencies,
       reads([input]),
       later(),
-      true
+      true,
+      ['fileMap', 'filesToProcess']
     );
     expect(
-      cache.lookup(contextWith(files, [file('a/index.ts', '2')]))
+      await cache.lookup(contextWith(files, [file('a/index.ts', '2')]))
     ).toBeNull();
+  });
+
+  it('should ignore context fields the plugin never read', async () => {
+    const files = [file('a/index.ts')];
+    await cache.store(
+      contextWith(files),
+      dependencies,
+      reads([input]),
+      later(),
+      true,
+      ['projects']
+    );
+    expect(
+      await cache.lookup(
+        contextWith([...files, file('a/new.ts')], [file('a/new.ts')])
+      )
+    ).toEqual(dependencies);
+  });
+
+  it('should still find the entry for no changes after an edit was stored', async () => {
+    const files = [file('a/index.ts')];
+    const store = (toProcess: Array<{ file: string; hash: string }>) =>
+      cache.store(
+        contextWith(files, toProcess),
+        dependencies,
+        reads([input]),
+        later(),
+        true,
+        ['filesToProcess']
+      );
+    await store([]);
+    await store([file('a/index.ts', '2')]);
+    expect(await cache.lookup(contextWith(files, []))).toEqual(dependencies);
+  });
+
+  it('should keep only the four newest entries', async () => {
+    const files = [file('a/index.ts')];
+    for (const hash of ['1', '2', '3', '4', '5']) {
+      await cache.store(
+        contextWith(files, [file('a/index.ts', hash)]),
+        dependencies,
+        reads([input]),
+        later(),
+        true,
+        ['filesToProcess']
+      );
+    }
+    expect(
+      await cache.lookup(contextWith(files, [file('a/index.ts', '1')]))
+    ).toBeNull();
+    expect(
+      await cache.lookup(contextWith(files, [file('a/index.ts', '2')]))
+    ).toEqual(dependencies);
   });
 
   it('should miss when the createNodes entry it replayed from changes', async () => {
@@ -1118,10 +1178,11 @@ describe('CreateDependenciesCache', () => {
       reads([input]),
       later(),
       true,
+      [],
       'one'
     );
-    expect(cache.lookup(context, 'one')).toEqual(dependencies);
-    expect(cache.lookup(context, 'two')).toBeNull();
+    expect(await cache.lookup(context, 'one')).toEqual(dependencies);
+    expect(await cache.lookup(context, 'two')).toBeNull();
   });
 });
 
@@ -1155,8 +1216,8 @@ describe('CreateMetadataCache', () => {
         later(),
         true
       );
-      expect(cache.lookup(graph([]), context)).toEqual(metadata);
-      expect(cache.lookup(graph(['b']), context)).toBeNull();
+      expect(await cache.lookup(graph([]), context)).toEqual(metadata);
+      expect(await cache.lookup(graph(['b']), context)).toBeNull();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
