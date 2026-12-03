@@ -3,7 +3,6 @@
  * It encapsulates the package manager specific logic and implementation details.
  */
 
-import { execSync } from 'node:child_process';
 import {
   copyFileSync,
   existsSync,
@@ -13,7 +12,6 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { gte } from 'semver';
 import {
   ProjectGraph,
   ProjectGraphExternalNode,
@@ -61,6 +59,13 @@ import {
   PNPM_LOCK_FILE,
   YARN_LOCK_FILE,
 } from './lock-file-names';
+import { getLockFileName } from './lock-file-paths';
+
+export {
+  getLockFileName,
+  getLockFilePath,
+  lockFileExists,
+} from './lock-file-paths';
 import {
   getNpmLockfileDependencies,
   getNpmLockfileNodes,
@@ -91,12 +96,6 @@ export const AUTO_AFFECTED_LOCK_FILES = [
   BUN_LOCK_FILE,
   BUN_TEXT_LOCK_FILE,
 ] as const;
-
-const YARN_LOCK_PATH = join(workspaceRoot, YARN_LOCK_FILE);
-const NPM_LOCK_PATH = join(workspaceRoot, NPM_LOCK_FILE);
-const PNPM_LOCK_PATH = join(workspaceRoot, PNPM_LOCK_FILE);
-const BUN_LOCK_PATH = join(workspaceRoot, BUN_LOCK_FILE);
-const BUN_TEXT_LOCK_PATH = join(workspaceRoot, BUN_TEXT_LOCK_FILE);
 
 /**
  * Parses the lockfile into external nodes, plus the keyMap that getLockFileDependencies reads.
@@ -258,84 +257,6 @@ export function getLockFileDependencies(
       });
     }
     throw e;
-  }
-  throw new Error(`Unknown package manager: ${packageManager}`);
-}
-
-export function lockFileExists(packageManager: PackageManager): boolean {
-  if (packageManager === 'yarn') {
-    return existsSync(YARN_LOCK_PATH);
-  }
-  if (packageManager === 'pnpm') {
-    return existsSync(PNPM_LOCK_PATH);
-  }
-  if (packageManager === 'npm') {
-    return existsSync(NPM_LOCK_PATH);
-  }
-  if (packageManager === 'bun') {
-    return existsSync(BUN_LOCK_PATH) || existsSync(BUN_TEXT_LOCK_PATH);
-  }
-  throw new Error(
-    `Unknown package manager ${packageManager} or lock file missing`
-  );
-}
-
-/**
- * Returns lock file name based on the detected package manager in the root
- * @param packageManager
- * @returns
- */
-export function getLockFileName(packageManager: PackageManager): string {
-  if (packageManager === 'yarn') {
-    return YARN_LOCK_FILE;
-  }
-  if (packageManager === 'pnpm') {
-    return PNPM_LOCK_FILE;
-  }
-  if (packageManager === 'npm') {
-    return NPM_LOCK_FILE;
-  }
-  if (packageManager === 'bun') {
-    const lockFilePath = getLockFilePath(packageManager);
-    return lockFilePath.endsWith(BUN_TEXT_LOCK_FILE)
-      ? BUN_TEXT_LOCK_FILE
-      : BUN_LOCK_FILE;
-  }
-  throw new Error(`Unknown package manager: ${packageManager}`);
-}
-
-export function getLockFilePath(packageManager: PackageManager): string {
-  if (packageManager === 'yarn') {
-    return YARN_LOCK_PATH;
-  }
-  if (packageManager === 'pnpm') {
-    return PNPM_LOCK_PATH;
-  }
-  if (packageManager === 'npm') {
-    return NPM_LOCK_PATH;
-  }
-  if (packageManager === 'bun') {
-    try {
-      // Check if text format exists first (prefer over binary)
-      if (existsSync(BUN_TEXT_LOCK_PATH)) {
-        return BUN_TEXT_LOCK_PATH;
-      }
-      // Fall back to binary format
-      if (existsSync(BUN_LOCK_PATH)) {
-        return BUN_LOCK_PATH;
-      }
-
-      const bunVersion = execSync('bun --version', { windowsHide: true })
-        .toString()
-        .trim();
-      // Version-based fallback
-      if (gte(bunVersion, '1.2.0')) {
-        return BUN_TEXT_LOCK_PATH;
-      }
-      return BUN_LOCK_PATH;
-    } catch {
-      return BUN_LOCK_PATH;
-    }
   }
   throw new Error(`Unknown package manager: ${packageManager}`);
 }
