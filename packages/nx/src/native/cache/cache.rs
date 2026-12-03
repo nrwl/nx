@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs::{
     create_dir_all, metadata, read_dir, read_to_string, remove_file, symlink_metadata, write,
 };
@@ -19,6 +20,7 @@ use crate::native::cache::file_ops::{
     copy_and_list, copy_outputs_into_workspace, find_link_leaving_workspace, outputs_to_copy,
 };
 use crate::native::db::connection::NxDbConnection;
+use crate::native::glob::glob_transform::partition_glob;
 use crate::native::pseudo_terminal::strip_queries::strip_queries;
 use crate::native::utils::Normalize;
 use crate::native::workspace::outputs_tracking::OutputFile;
@@ -192,6 +194,40 @@ pub struct CachedResult {
     pub size: Option<i64>,
 }
 
+#[napi(object)]
+pub struct CacheRestore {
+    pub cached_result: CachedResult,
+    pub outputs: Vec<String>,
+}
+
+/// The literal directory each written output sits under
+fn output_roots(workspace_root: &Path, outputs: &[String]) -> anyhow::Result<Vec<String>> {
+    Ok(normalize_outputs(workspace_root, outputs.to_vec())?
+        .into_iter()
+        .filter(|o| !o.starts_with('!'))
+        .map(|o| partition_glob(&o).0)
+        .collect())
+}
+
+/// Whether one entry's root is, or sits inside, another entry's
+fn outputs_overlap(roots: &[Vec<String>]) -> bool {
+    let mut owner: HashMap<&str, usize> = HashMap::new();
+    for (i, entry) in roots.iter().enumerate() {
+        for root in entry {
+            if *owner.entry(root.as_str()).or_insert(i) != i {
+                return true;
+            }
+        }
+    }
+    owner.iter().any(|(root, &i)| {
+        Path::new(root)
+            .ancestors()
+            .skip(1)
+            .filter_map(|a| a.to_str())
+            .any(|a| owner.get(a).is_some_and(|&j| j != i))
+    })
+}
+
 #[napi]
 pub struct NxCache {
     pub cache_directory: String,
@@ -352,10 +388,7 @@ impl NxCache {
     /// text is constant regardless of batch size — the prepared-statement
     /// cache hits forever and we sidestep SQLite's per-statement parameter
     /// cap.
-    fn fetch_cache_rows(
-        &self,
-        hashes: &[String],
-    ) -> anyhow::Result<std::collections::HashMap<String, (i16, i64)>> {
+    fn fetch_cache_rows(&self, hashes: &[String]) -> anyhow::Result<HashMap<String, (i16, i64)>> {
         let values = Rc::new(
             hashes
                 .iter()
@@ -732,6 +765,28 @@ impl NxCache {
         outputs: Vec<String>,
     ) -> anyhow::Result<Option<Vec<OutputFile>>> {
         Ok(self.restore(cached_result, outputs)?.1)
+    }
+
+    /// `copy_files_from_cache` for many tasks, in parallel unless their
+    /// outputs overlap; then in order, so the last one wins as before.
+    #[napi]
+    pub fn copy_files_from_cache_batch(
+        &self,
+        entries: Vec<CacheRestore>,
+    ) -> anyhow::Result<Vec<Option<Vec<OutputFile>>>> {
+        let start = crate::native::profiler::start();
+        let roots = entries
+            .iter()
+            .map(|e| output_roots(&self.workspace_root, &e.outputs))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let restore = |e: CacheRestore| Ok(self.restore(e.cached_result, e.outputs)?.1);
+        let files = if outputs_overlap(&roots) {
+            entries.into_iter().map(restore).collect()
+        } else {
+            entries.into_par_iter().map(restore).collect()
+        };
+        crate::native::profiler::record("cache::copy_files_from_cache_batch", start);
+        files
     }
 
     /// The bytes restored, and the files written when they are all of them.
@@ -1192,6 +1247,49 @@ mod test {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap()
+    }
+
+    fn roots(entries: &[&[&str]]) -> Vec<Vec<String>> {
+        entries
+            .iter()
+            .map(|e| e.iter().map(|r| r.to_string()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn outputs_overlap_when_one_root_holds_another() {
+        assert!(!outputs_overlap(&roots(&[&["dist/a"], &["dist/b"]])));
+        assert!(!outputs_overlap(&roots(&[&["dist/a", "dist/a/x"]])));
+        assert!(outputs_overlap(&roots(&[&["dist/a"], &["dist/a"]])));
+        assert!(outputs_overlap(&roots(&[&["dist"], &["dist/b"]])));
+        assert!(outputs_overlap(&roots(&[&["dist/a/x"], &["dist/a"]])));
+        assert!(outputs_overlap(&roots(&[&["out", "dist"], &["dist/b"]])));
+        // A glob's root is its literal directory
+        assert!(!outputs_overlap(&[
+            output_roots(Path::new("/ws"), &["dist/a/**/*.js".into()]).unwrap(),
+            output_roots(Path::new("/ws"), &["dist/b".into()]).unwrap(),
+        ]));
+    }
+
+    #[test]
+    fn copy_files_from_cache_batch_restores_every_entry() {
+        let temp = TempDir::new().unwrap();
+        let mut cache = cache_in(&temp);
+        put_output(&mut cache, "a");
+        put_output(&mut cache, "b");
+        remove_items(&[cache.workspace_root.join("dist")]).unwrap();
+
+        let entries = ["a", "b"].map(|hash| CacheRestore {
+            cached_result: cache.get(hash.to_string()).unwrap().unwrap(),
+            outputs: vec![format!("dist/{hash}")],
+        });
+        let files = cache.copy_files_from_cache_batch(entries.into()).unwrap();
+
+        assert_eq!(files.len(), 2);
+        for hash in ["a", "b"] {
+            let restored = cache.workspace_root.join("dist").join(hash).join("main.js");
+            assert_eq!(std::fs::read(restored).unwrap(), b"built");
+        }
     }
 
     const LOG_SIZE: i64 = "log".len() as i64;
