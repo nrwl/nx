@@ -85,7 +85,7 @@ async function chooseTask(run: string): Promise<string> {
         `/nx-cloud/data/v1/runs/${encodeURIComponent(run)}/tasks?limit=500&${query}`
       )
         .items.map((item: { id: string }) => item.id)
-        .filter((id: string) => id.includes(':e2e-ci--'));
+        .filter((id: string) => /:e2e-(ci--|local$)/.test(id));
     } catch {
       return []; // An unfinished or unknown run; the download below reports it.
     }
@@ -118,10 +118,15 @@ async function chooseTask(run: string): Promise<string> {
 /**
  * The final attempt's recordings from the task's outputs, plus earlier failed
  * attempts' from their logs: Nx Cloud keeps outputs only for the final attempt.
+ * Runs without Nx Agents upload no outputs, so their final log is read instead.
  */
 function taskRecordings(run: string, task: string): string[] | undefined {
-  const final = castsFromArtifact(run, task);
   const taskPath = [run, task].map(encodeURIComponent).join('/tasks/');
+  let final = castsFromArtifact(run, task);
+  if (final === undefined) {
+    const log = downloadLog(taskPath);
+    if (log !== undefined) final = castsFromLog(log);
+  }
   let attempts = 0;
   try {
     attempts =
@@ -132,7 +137,7 @@ function taskRecordings(run: string, task: string): string[] | undefined {
   const earlier: string[] = [];
   for (let attempt = 0; attempt < attempts; attempt++) {
     const label = `attempt ${attempt + 1} of ${attempts + 1}, failed`;
-    for (const cast of castsFromLog(downloadLog(taskPath, attempt))) {
+    for (const cast of castsFromLog(downloadLog(taskPath, attempt) ?? '')) {
       const [header, ...events] = cast.split('\n');
       const parsed = JSON.parse(header);
       parsed.title = `${parsed.title ?? ''} (${label})`;
@@ -144,15 +149,17 @@ function taskRecordings(run: string, task: string): string[] | undefined {
     : [...earlier, ...(final ?? [])];
 }
 
-function downloadLog(taskPath: string, attempt: number): string {
+/** The final attempt's log when `attempt` is omitted; undefined when the download fails. */
+function downloadLog(taskPath: string, attempt?: number): string | undefined {
   const dir = mkdtempSync(join(tmpdir(), 'nx-e2e-log-'));
+  const query = attempt === undefined ? '' : `?attempt=${attempt}`;
   try {
     execFileSync(
       'pnpm',
       [
         'nx-cloud',
         'api',
-        `/nx-cloud/data/v1/runs/${taskPath}/assets/logs?attempt=${attempt}`,
+        `/nx-cloud/data/v1/runs/${taskPath}/assets/logs${query}`,
         '-o',
         join(dir, 'logs.tar.gz'),
       ],
@@ -163,7 +170,7 @@ function downloadLog(taskPath: string, attempt: number): string {
       maxBuffer: 512 * 1024 * 1024,
     });
   } catch {
-    return '';
+    return undefined;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
