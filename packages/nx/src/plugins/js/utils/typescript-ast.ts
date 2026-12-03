@@ -495,12 +495,7 @@ function checkWithTypescriptApi<T>(
     // The API returns the same symbol object for every lookup, but its
     // declarations are handles, so each symbol gets one resolved copy.
     const symbols = new Map<ApiSymbol, SourceFileSymbol>();
-    const toSymbol = (
-      symbol: ApiSymbol | undefined
-    ): SourceFileSymbol | undefined => {
-      if (!symbol) {
-        return undefined;
-      }
+    const toSymbol = (symbol: ApiSymbol): SourceFileSymbol => {
       let resolved = symbols.get(symbol);
       if (!resolved) {
         resolved = {
@@ -517,17 +512,25 @@ function checkWithTypescriptApi<T>(
       return resolved;
     };
 
+    const toOptionalSymbol = (symbol: ApiSymbol | undefined) =>
+      symbol && toSymbol(symbol);
+
     const sourceFile = program.getSourceFile(filePath);
+    if (!sourceFile) {
+      throw new Error(`TypeScript did not load ${filePath}.`);
+    }
     keepByteOrderMark(sourceFile, content);
     return read(sourceFile as unknown as ts.SourceFile, {
       getSymbolAtLocation: (node) =>
-        toSymbol(checker.getSymbolAtLocation(node as never)),
+        toOptionalSymbol(checker.getSymbolAtLocation(node as never)),
       getShorthandAssignmentValueSymbol: (node) =>
-        toSymbol(checker.getShorthandAssignmentValueSymbol(node as never)),
+        toOptionalSymbol(
+          checker.getShorthandAssignmentValueSymbol(node as never)
+        ),
       getSymbolsInScope: (location, meaning) =>
         checker
           .getSymbolsInScope(location as never, meaning as never)
-          .map((symbol) => toSymbol(symbol)),
+          .map(toSymbol),
     });
   });
 }
@@ -648,13 +651,14 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
   ) => {
     const operandOperator =
       operand.kind === SyntaxKind.BinaryExpression
-        ? operand.operatorToken.kind
+        ? operand.operatorToken?.kind
         : undefined;
     const mixed =
-      operator === SyntaxKind.QuestionQuestionToken
+      operandOperator !== undefined &&
+      (operator === SyntaxKind.QuestionQuestionToken
         ? logicalOperators.has(operandOperator)
         : operandOperator === SyntaxKind.QuestionQuestionToken &&
-          logicalOperators.has(operator);
+          logicalOperators.has(operator));
     return (
       mixed ? f.createParenthesizedExpression(operand as never) : operand
     ) as never;
@@ -751,7 +755,7 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
       f.createExportAssignment(
         modifiers,
         isExportEquals,
-        undefined,
+        undefined as never,
         expression
       ),
     createExpressionStatement: f.createExpressionStatement,
@@ -825,7 +829,7 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
         undefined,
         asIdentifier(name),
         undefined,
-        undefined,
+        undefined as never,
         initializer
       ),
     createSpreadAssignment: f.createSpreadAssignment,

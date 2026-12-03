@@ -90,7 +90,6 @@ type Item = {
   body: string;
   head?: string;
   ws?: string;
-  index?: number;
   trail?: Trail;
 };
 type Lazy<T> = () => T;
@@ -110,21 +109,20 @@ type Placement = {
   slot: Slot;
   parent: ts.Node;
 };
+type CommentUnit = { kind: 'comment'; names: string[]; comment: string[] };
 // A stretch of printed text to fill in: comment lines, a list that holds
 // parsed elements, or an update of a parsed node.
-type Unit = {
-  names: string[];
-  start?: number;
-  end?: number;
-  comment?: string[];
-  update?: { source: ts.Node; updated: ts.Node };
-  list?: {
-    listClass: ListClass;
-    className: ListClassName;
-    where: string;
-    elements: ts.Node[];
-  };
-};
+type Unit =
+  | CommentUnit
+  | { kind: 'update'; names: string[]; source: ts.Node; updated: ts.Node }
+  | {
+      kind: 'list';
+      names: string[];
+      listClass: ListClass;
+      className: ListClassName;
+      where: string;
+      elements: ts.Node[];
+    };
 type NodeList = ts.NodeArray<ts.Node>;
 // What differs between the TypeScript 6 module and the TypeScript 7.1 API.
 type BackendOps = {
@@ -281,6 +279,8 @@ export function createTypescriptPrinter(
   const listOf = (node: ts.Node, name: string) =>
     slotValue(node, name) as NodeList | undefined;
   const textOfNode = (node: ts.Node) => (node as ts.Identifier).text;
+  const expressionOf = (node: ts.Node): ts.Node =>
+    (node as ts.Node & { expression: ts.Expression }).expression;
 
   const listClasses: Record<ListClassName, ListClass> = {
     expr: { separator: ',', padding: '', placeholder: ops.identifier },
@@ -632,6 +632,7 @@ export function createTypescriptPrinter(
 
   function editText(original: ts.Node, updated: ts.Node): string {
     const row = rowByKind.get(original.kind);
+    if (!row) fail(`edit of a ${kindName(original.kind)}`);
     const optionalChain = ops.optionalChain;
     if (
       row.chainState &&
@@ -671,18 +672,19 @@ export function createTypescriptPrinter(
         ) {
           continue;
         }
-        if (!before && slot.addable) {
-          const callee = childOf(original, 'expression');
+        if (!before && slot.addable && slot.listClass) {
+          const className = slot.listClass;
+          const callee = expressionOf(original);
           // In `new new A` the added arguments would bind to the inner `new`.
           if (callee.kind === K.NewExpression && !listOf(callee, 'arguments')) {
             fail(
               `${where} added to a NewExpression whose callee is a NewExpression without arguments`
             );
           }
-          const listClass = listClasses[slot.listClass];
+          const listClass = listClasses[className];
           const indent = lazy(() => lineIndentAt(text, from));
           const items = [...(after ?? [])].map((node) =>
-            newItem(node, listClass, slot.listClass, where, indent, newLine)
+            newItem(node, listClass, className, where, indent, newLine)
           );
           edits.push({
             start: to,
@@ -705,7 +707,16 @@ export function createTypescriptPrinter(
         if (!after) fail(`${where} removed`);
         if (!slot.listClass) fail(`edit of the list ${where}`);
         edits.push(
-          listEdit(original, updated, before, [...after], slot, text, to)
+          listEdit(
+            original,
+            updated,
+            before,
+            [...after],
+            slot.listClass,
+            where,
+            text,
+            to
+          )
         );
       } else {
         const before = a as ts.Node | undefined;
@@ -891,13 +902,13 @@ export function createTypescriptPrinter(
     updated: ts.Node,
     before: NodeList,
     after: ts.Node[],
-    slot: ListSlot,
+    className: ListClassName,
+    where: string,
     text: string,
     parentEnd: number
   ): TextEdit {
-    const listClass = listClasses[slot.listClass];
+    const listClass = listClasses[className];
     const newLine = newLineOf(text);
-    const where = `${kindName(original.kind)}.${slot.name}`;
     const count = before.length;
     const ownerIndent = lazy(() => lineIndentAt(text, startOf(original)));
     if (count === 0) {
@@ -925,7 +936,7 @@ export function createTypescriptPrinter(
           )
         : ownerIndent;
       const items = after.map((node) =>
-        newItem(node, listClass, slot.listClass, where, indent, newLine)
+        newItem(node, listClass, className, where, indent, newLine)
       );
       return {
         start: before.pos,
@@ -968,9 +979,10 @@ export function createTypescriptPrinter(
     }
     const indexByNode = new Map<ts.Node, number>();
     for (let i = 0; i < count; i++) indexByNode.set(before[i], i);
-    const own = after.map((node) =>
-      indexByNode.get(isParsed(node) ? node : anchorOf(node))
-    );
+    const own = after.map((node) => {
+      const source = isParsed(node) ? node : anchorOf(node);
+      return source && indexByNode.get(source);
+    });
     const taken = new Set(own.filter((index) => index !== undefined));
     after.forEach((node, i) => {
       // An object or array that kept no parsed code replaces the removed
@@ -1011,14 +1023,13 @@ export function createTypescriptPrinter(
     const items = after.map((node, i): Item => {
       const index = own[i];
       if (index === undefined) {
-        return newItem(node, listClass, slot.listClass, where, indent, newLine);
+        return newItem(node, listClass, className, where, indent, newLine);
       }
       const source = before[index];
       const lead = index === 0 ? leadFirst : leadOf(source, text, false);
       return {
-        index,
         kind: source.kind,
-        ws: lead.ws,
+        ws: index > 0 ? lead.ws : undefined,
         head: lead.head,
         trail:
           index === count - 1
@@ -1032,7 +1043,7 @@ export function createTypescriptPrinter(
       end: stop,
       text: writeItems(items, listClass, {
         firstWs: listOwned + leadFirst.ws,
-        junction: (item) => (item.index > 0 ? item.ws : defaultJunction),
+        junction: (item) => item.ws ?? defaultJunction,
         trailingSeparator: trailLast.hasSeparator,
         newLine,
         indent,
@@ -1079,7 +1090,8 @@ export function createTypescriptPrinter(
     const text = `${node.isTypeOnly ? 'type ' : ''}${
       node.propertyName ? `${node.propertyName.text} as ` : ''
     }${name}`;
-    if (!specifierValidity.has(text)) {
+    let valid = specifierValidity.get(text);
+    if (valid === undefined) {
       const sourceFile = ast.createSourceFile(
         'specifier.ts',
         `import { ${text} } from 'm';`,
@@ -1099,12 +1111,10 @@ export function createTypescriptPrinter(
           ? (bindings as ts.NamedImports).elements
           : undefined;
       const broken = host.hasParseErrors(sourceFile);
-      specifierValidity.set(
-        text,
-        !!elements && elements.length === 1 && !broken
-      );
+      valid = !!elements && elements.length === 1 && !broken;
+      specifierValidity.set(text, valid);
     }
-    return specifierValidity.get(text);
+    return valid;
   }
 
   // The kinds in `builtKinds` that are only allowed in the shape Nx builds.
@@ -1143,11 +1153,11 @@ export function createTypescriptPrinter(
         bad('unary expression other than a negative number');
       }
     } else if (node.kind === K.AwaitExpression) {
-      if (childOf(node, 'expression').kind !== K.CallExpression) {
+      if (expressionOf(node).kind !== K.CallExpression) {
         bad('await of something other than a call');
       }
     } else if (node.kind === K.ParenthesizedExpression) {
-      if (childOf(node, 'expression').kind !== K.ObjectLiteralExpression) {
+      if (expressionOf(node).kind !== K.ObjectLiteralExpression) {
         bad('parentheses around something other than an object literal');
       }
     } else if (node.kind === K.ArrowFunction) {
@@ -1184,7 +1194,7 @@ export function createTypescriptPrinter(
       ) {
         bad('optional chain');
       }
-      const base = childOf(node, 'expression');
+      const base = expressionOf(node);
       if (!calleeKinds.has(base.kind)) {
         bad(`${kindName(node.kind)} on a ${kindName(base.kind)}`);
       }
@@ -1211,11 +1221,10 @@ export function createTypescriptPrinter(
   const isLiteral = (node: ts.Node) =>
     node.kind === K.ObjectLiteralExpression ||
     node.kind === K.ArrayLiteralExpression;
-  const elementsOf = (node: ts.Node) =>
-    listOf(
-      node,
-      node.kind === K.ObjectLiteralExpression ? 'properties' : 'elements'
-    );
+  const elementsOf = (node: ts.Node): NodeList =>
+    node.kind === K.ObjectLiteralExpression
+      ? (node as ts.ObjectLiteralExpression).properties
+      : (node as ts.ArrayLiteralExpression).elements;
 
   function commentedElements(node: ts.Node): ts.Node[] {
     if (isParsed(node) || !isLiteral(node)) return [];
@@ -1245,9 +1254,10 @@ export function createTypescriptPrinter(
     const out: ts.Node[] = [];
     const now = [...elementsOf(rewritten)];
     [...elementsOf(node)].forEach((element, i) => {
-      if (leadingComments.has(element)) {
+      const comment = leadingComments.get(element);
+      if (comment) {
         const name = newName();
-        units.push({ names: [name], comment: leadingComments.get(element) });
+        units.push({ kind: 'comment', names: [name], comment });
         out.push(listClass.placeholder(name));
       }
       out.push(now[i]);
@@ -1257,22 +1267,23 @@ export function createTypescriptPrinter(
 
   function commentText(
     printed: string,
-    unit: Unit,
+    comment: string[],
+    end: number,
     indent: string,
     aloneOnLine: boolean,
     newLine: string
   ): string {
-    if (!aloneOnLine || printed[unit.end] !== ',') fail(COMMENT_PLACE);
-    return unit.comment.join(newLine + indent);
+    if (!aloneOnLine || printed[end] !== ',') fail(COMMENT_PLACE);
+    return comment.join(newLine + indent);
   }
 
   // TypeScript 7.1's printer writes `new (a().c)()` as `new a().c()`.
   // TypeScript 6's factory already added the parentheses.
   function withCalleeParentheses(node: ts.Node): ts.Node {
     if (node.kind !== K.NewExpression) return node;
-    const callee = childOf(node, 'expression');
+    const callee = expressionOf(node);
     let base = callee;
-    while (chainLinkKinds.has(base.kind)) base = childOf(base, 'expression');
+    while (chainLinkKinds.has(base.kind)) base = expressionOf(base);
     if (base.kind !== K.CallExpression) return node;
     return ops.newExpression(
       ops.parenthesized(callee),
@@ -1285,7 +1296,7 @@ export function createTypescriptPrinter(
     for (let attempt = 0; ; attempt++) {
       const tag = `__nx_c${tagCount++}_`;
       let names = 0;
-      const units: Unit[] = [];
+      const units: CommentUnit[] = [];
       const placed = new Set<ts.Node>();
       const rewrite = (current: ts.Node): ts.Node => {
         if (leadingComments.has(current) && !placed.has(current)) {
@@ -1318,25 +1329,29 @@ export function createTypescriptPrinter(
         if (attempt > 5) fail('placeholder collision');
         continue;
       }
-      const unitByName = new Map(units.map((unit) => [unit.names[0], unit]));
+      const commentByName = new Map(
+        units.map((unit) => [unit.names[0], unit.comment])
+      );
       const parts: string[] = [];
       let pos = 0;
       for (const match of found) {
-        const unit = unitByName.get(match[0]);
-        unit.end = match.index + match[0].length;
+        const comment =
+          commentByName.get(match[0]) ?? fail('placeholder collision');
+        const end = match.index + match[0].length;
         const lineStart = printed.lastIndexOf('\n', match.index - 1) + 1;
         const indent = printed.slice(lineStart, match.index);
         parts.push(
           printed.slice(pos, match.index),
           commentText(
             printed,
-            unit,
+            comment,
+            end,
             indent,
             /^[ \t]*$/.test(indent) && lineStart > 0,
             '\n'
           )
         );
-        pos = unit.end + 1;
+        pos = end + 1;
       }
       parts.push(printed.slice(pos));
       return parts.join('');
@@ -1391,10 +1406,7 @@ export function createTypescriptPrinter(
         if (source && builtKinds.has(node.kind)) {
           assertUpdateSourceInReach(source, slotWhere);
           const name = `${tag}${names++}_`;
-          units.push({
-            names: [name],
-            update: { source, updated: node },
-          });
+          units.push({ kind: 'update', names: [name], source, updated: node });
           replacements.set(node, ops.identifier(name));
           return;
         }
@@ -1430,13 +1442,12 @@ export function createTypescriptPrinter(
           if (!slot.listClass) fail(`built ${slotName} holds parsed code`);
           const listClass = listClasses[slot.listClass];
           const unit: Unit = {
+            kind: 'list',
             names: [],
-            list: {
-              listClass,
-              className: slot.listClass,
-              where: slotName,
-              elements,
-            },
+            listClass,
+            className: slot.listClass,
+            where: slotName,
+            elements,
           };
           for (const element of elements) {
             if (seen.has(element) || replacements.has(element)) {
@@ -1453,7 +1464,8 @@ export function createTypescriptPrinter(
       };
       collect(built, where, undefined);
       const rewrite = (node: ts.Node): ts.Node => {
-        if (replacements.has(node)) return replacements.get(node);
+        const replacement = replacements.get(node);
+        if (replacement) return replacement;
         const rewritten = ops.visitEachChild(node, rewrite);
         return commentHosts.has(node)
           ? withCommentSlots(node, rewritten, () => `${tag}${names++}_`, units)
@@ -1484,12 +1496,16 @@ export function createTypescriptPrinter(
         found.set(match[0], match.index);
         match = pattern.exec(printed);
       }
-      for (const unit of units) {
-        unit.start = found.get(unit.names[0]);
+      const locatedUnits = units.map((unit) => {
         const lastName = unit.names[unit.names.length - 1];
-        unit.end = found.get(lastName) + lastName.length;
-      }
-      units.sort((x, y) => x.start - y.start);
+        const from = found.get(unit.names[0]);
+        const lastFrom = found.get(lastName);
+        if (from === undefined || lastFrom === undefined) {
+          fail('placeholder collision');
+        }
+        return { unit, from, to: lastFrom + lastName.length };
+      });
+      locatedUnits.sort((x, y) => x.from - y.from);
       // Filled text is never searched again, so it may hold a placeholder
       // name.
       const parts: string[] = [];
@@ -1497,8 +1513,8 @@ export function createTypescriptPrinter(
       let lineStart = 0;
       let lineIndent = '';
       let aloneOnLine = false;
-      for (const unit of units) {
-        const segment = printed.slice(pos, unit.start);
+      for (const { unit, from, to } of locatedUnits) {
+        const segment = printed.slice(pos, from);
         const lineBreak = Math.max(
           segment.lastIndexOf('\n'),
           segment.lastIndexOf('\r')
@@ -1511,22 +1527,23 @@ export function createTypescriptPrinter(
           aloneOnLine = false;
         }
         parts.push(segment);
-        if (unit.comment) {
+        if (unit.kind === 'comment') {
           parts.push(
             commentText(
               printed,
-              unit,
+              unit.comment,
+              to,
               lineIndent,
               aloneOnLine && lineStart > 0,
               newLine
             )
           );
-          pos = unit.end + 1;
+          pos = to + 1;
           continue;
         }
-        if (unit.update) {
-          parts.push(editText(unit.update.source, unit.update.updated));
-          pos = unit.end;
+        if (unit.kind === 'update') {
+          parts.push(editText(unit.source, unit.updated));
+          pos = to;
           continue;
         }
         const multiLine = aloneOnLine;
@@ -1538,7 +1555,7 @@ export function createTypescriptPrinter(
         });
         const itemIndentText = lineIndent;
         const itemIndent = multiLine ? () => itemIndentText : indentOfLine;
-        const { listClass, className, where: listWhere, elements } = unit.list;
+        const { listClass, className, where: listWhere, elements } = unit;
         const items = elements.map((element) =>
           newItem(element, listClass, className, listWhere, itemIndent, newLine)
         );
@@ -1551,10 +1568,10 @@ export function createTypescriptPrinter(
             indent: itemIndent,
             closing: '',
             closingIndent: indentOfLine,
-            afterBreak: isBreak(printed.charCodeAt(unit.end)),
+            afterBreak: isBreak(printed.charCodeAt(to)),
           })
         );
-        pos = unit.end;
+        pos = to;
       }
       parts.push(printed.slice(pos));
       return parts.join('');
@@ -1652,7 +1669,11 @@ function createBackendOps(backend: TypescriptBackend): BackendOps {
       return {
         optionalChain: tsModule.NodeFlags.OptionalChain,
         print: (node) =>
-          printer.printNode(tsModule.EmitHint.Unspecified, node, undefined),
+          printer.printNode(
+            tsModule.EmitHint.Unspecified,
+            node,
+            undefined as never
+          ),
         visitEachChild: (node, visit) =>
           tsModule.visitEachChild(node, visit, undefined),
         identifier: (name) => factory.createIdentifier(name),
@@ -1712,9 +1733,7 @@ function createApiBackendOps(backend: ApiTypescriptBackend): BackendOps {
         undefined,
         identifier(name),
         undefined,
-        undefined,
-        undefined,
-        undefined
+        undefined as never
       ) as never,
     importSpecifier: (name) =>
       factory.createImportSpecifier(

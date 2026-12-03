@@ -106,7 +106,7 @@ function insertBeforeProperty(
   }
   // A multi-line text splits the shared line anyway, so put it on own lines.
   if (sharesLine) {
-    const indentation = linePrefix.match(/^[ \t]*/)[0];
+    const indentation = linePrefix.match(/^[ \t]*/)?.[0] ?? '';
     return `${content.slice(0, start).trimEnd()}\n${indentation}${text.trim()}\n${indentation}${content.slice(start)}`;
   }
   const anchor =

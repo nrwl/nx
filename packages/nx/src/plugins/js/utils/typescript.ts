@@ -127,7 +127,10 @@ function toParseConfigHost(
       host.directoryExists
         ? host.directoryExists(path)
         : sys.directoryExists(path),
-    realpath: (path) => sys.realpath(resolve(cwd, path)),
+    realpath: (path) => {
+      const absolutePath = resolve(cwd, path);
+      return sys.realpath?.(absolutePath) ?? absolutePath;
+    },
     readDirectory: scanFiles ? sys.readDirectory : () => [],
   };
 }
@@ -210,7 +213,7 @@ export function createTsModuleResolver(
         withTypescriptApi(backend, (current) => {
           // The resolver lives in the API's server process, so a replaced
           // instance needs a new one.
-          if (current !== api) {
+          if (!resolver || current !== api) {
             api = current;
             resolver = current.createModuleResolver(options);
           }

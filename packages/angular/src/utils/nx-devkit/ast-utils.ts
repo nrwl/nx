@@ -757,7 +757,10 @@ export function addProviderToBootstrapApplication(
     throw new Error(`Cannot find the file '${filePath}'.`);
   }
   const sourceFile = tsquery.ast(fileContents);
-  const providersArrayNodes = tsquery.query(sourceFile, PROVIDERS_ARRAY_SELECTOR);
+  const providersArrayNodes = tsquery.query(
+    sourceFile,
+    PROVIDERS_ARRAY_SELECTOR
+  );
   if (providersArrayNodes.length === 0) {
     throw new Error(
       `Providers does not exist in the bootstrapApplication call within ${filePath}.`
@@ -799,7 +802,10 @@ export function addProviderToAppConfig(
     throw new Error(`Cannot find the file '${filePath}'.`);
   }
   const sourceFile = tsquery.ast(fileContents);
-  const providersArrayNodes = tsquery.query(sourceFile, PROVIDERS_ARRAY_SELECTOR);
+  const providersArrayNodes = tsquery.query(
+    sourceFile,
+    PROVIDERS_ARRAY_SELECTOR
+  );
   if (providersArrayNodes.length === 0) {
     throw new Error(
       `'providers' does not exist in the application configuration at '${filePath}'.`

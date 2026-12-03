@@ -38,7 +38,7 @@ import type { Node, ScriptKind, SourceFile } from 'typescript';
 import { getTypescriptAst, type TypescriptAst } from 'nx/src/devkit-internals';
 
 type Properties = {
-  kindName: string;
+  kindName: string | undefined;
   name?: string;
   text: string;
   value?: unknown;
@@ -139,11 +139,8 @@ function getKinds(ts: TypescriptAst): Kinds {
   let kinds = kindsBySyntaxKind.get(SyntaxKind);
   if (!kinds) {
     const names = new Map<number, string>();
-    for (const name of Object.keys(SyntaxKind).filter((x) =>
-      isNaN(parseInt(x, 10))
-    )) {
-      const value = SyntaxKind[name];
-      if (!names.has(value)) {
+    for (const [name, value] of Object.entries(SyntaxKind)) {
+      if (typeof value === 'number' && !names.has(value)) {
         names.set(value, name);
       }
     }
@@ -248,10 +245,13 @@ function getProperties(node: Node, kinds: Kinds): Properties {
   if (!properties) {
     properties = {
       kindName: kinds.names.get(node.kind),
-      text: hasKey(node, 'text') ? node['text'] : getTextIfNotSynthesized(node),
+      text:
+        (node as Node & { text?: string }).text ??
+        getTextIfNotSynthesized(node),
     };
     if (node.kind === kinds.identifier) {
-      properties.name = hasKey(node, 'name') ? node['name'] : properties.text;
+      properties.name =
+        (node as Node & { name?: string }).name ?? properties.text;
     }
     const parseLiteral = kinds.literalParsers.get(node.kind);
     if (parseLiteral) {
@@ -260,10 +260,6 @@ function getProperties(node: Node, kinds: Kinds): Properties {
     propertiesByNode.set(node, properties);
   }
   return properties;
-}
-
-function hasKey(node: Node, property: string): boolean {
-  return node[property] != null;
 }
 
 // `getText()` needs a position, which synthesized nodes don't have.
@@ -280,8 +276,13 @@ function getPath(obj: unknown, path: string, kinds: Kinds): unknown {
     if (obj == null) {
       return obj;
     }
-    const properties = isNode(obj) ? getProperties(obj, kinds) : {};
-    obj = key in properties ? properties[key] : obj[key];
+    const properties: Record<string, unknown> = isNode(obj)
+      ? getProperties(obj, kinds)
+      : {};
+    obj =
+      key in properties
+        ? properties[key]
+        : (obj as Record<string, unknown>)[key];
   }
   return obj;
 }
@@ -300,9 +301,11 @@ function getChildArrays(parent: Node): readonly Node[][] {
   return arrays;
 }
 
+type AttributeValueType = NonNullable<esquery.Attribute['value']>['type'];
+
 const ATTRIBUTE_OPERATORS: Record<
   string,
-  (obj: any, value: any, type: string) => boolean
+  (obj: any, value: any, type: AttributeValueType) => boolean
 > = {
   '=': (obj, value, type) => {
     switch (type) {

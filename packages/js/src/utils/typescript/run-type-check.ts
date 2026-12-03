@@ -265,7 +265,7 @@ function runApiTypeCheckWatch(
         });
       } catch (e) {
         // Deleted since the program read it; the next update drops it.
-        if (e?.code === 'ENOENT') {
+        if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') {
           scheduleUpdate();
         } else {
           watchByPolling(watchedPath);
@@ -375,16 +375,15 @@ function getUnresolvedImportDirectories(
     if (code !== cannotFindModuleCode || !fileName) {
       continue;
     }
-    if (!stringLiterals.has(fileName)) {
-      stringLiterals.set(
-        fileName,
-        getStringLiteralsByEnd(
-          program.getSourceFile(fileName) as unknown as SourceFile | undefined
-        )
+    let literalsByEnd = stringLiterals.get(fileName);
+    if (!literalsByEnd) {
+      literalsByEnd = getStringLiteralsByEnd(
+        program.getSourceFile(fileName) as unknown as SourceFile | undefined
       );
+      stringLiterals.set(fileName, literalsByEnd);
     }
     // The diagnostic spans the specifier's string literal.
-    const specifier = stringLiterals.get(fileName).get(end);
+    const specifier = literalsByEnd.get(end);
     if (specifier === undefined || !/^\.\.?(?:\/|$)/.test(specifier)) {
       continue;
     }
@@ -412,8 +411,7 @@ function getStringLiteralsByEnd(
   const ast = getTypescriptAst();
   const literals = new Map<number, string>();
   const stack: Node[] = sourceFile ? [sourceFile] : [];
-  while (stack.length) {
-    const node = stack.pop();
+  for (let node = stack.pop(); node; node = stack.pop()) {
     if (ast.isStringLiteralLike(node)) {
       literals.set(node.end, node.text);
     }
@@ -446,7 +444,7 @@ function getRealPath(fileName: string): string {
     return realpathSync.native(fileName);
   } catch (e) {
     // Deleted since it was read or written; its watcher reports that.
-    if (e?.code === 'ENOENT') {
+    if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') {
       return fileName;
     }
     throw e;

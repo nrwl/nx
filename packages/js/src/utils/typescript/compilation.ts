@@ -28,6 +28,10 @@ export interface TypeScriptCompilationOptions {
   getCustomTransformers?(program: Program): CustomTransformers;
 }
 
+interface NormalizedTypeScriptCompilationOptions extends TypeScriptCompilationOptions {
+  rootDir: string;
+}
+
 export interface TypescriptWatchChangeEvent {
   diagnostic: ts.Diagnostic;
   newLine: string;
@@ -241,14 +245,15 @@ function getCompilationBackend({
 function compileWithTscCli(
   backend: ApiTypescriptBackend,
   tsConfig: ts.ParsedCommandLine,
-  { projectName, tsConfig: tsConfigPath }: TypeScriptCompilationOptions
+  options: NormalizedTypeScriptCompilationOptions
 ): { success: boolean } {
+  const { projectName } = options;
   logger.info(`Compiling TypeScript files for project "${projectName}"...`);
   const result = spawnSync(
     process.execPath,
     [
       getTscCliPath(backend),
-      ...getTscCliArgs(tsConfigPath, tsConfig.options),
+      ...getTscCliArgs(options, tsConfig.options),
       '--pretty',
     ],
     {
@@ -272,12 +277,12 @@ function compileWithTscCli(
 function watchWithTscCli(
   backend: ApiTypescriptBackend,
   tsConfig: ts.ParsedCommandLine,
-  { tsConfig: tsConfigPath }: TypeScriptCompilationOptions,
+  options: NormalizedTypeScriptCompilationOptions,
   callback: Parameters<typeof compileTypeScriptWatcher>[1]
 ): { close(): void } {
   const args = [
     getTscCliPath(backend),
-    ...getTscCliArgs(tsConfigPath, tsConfig.options),
+    ...getTscCliArgs(options, tsConfig.options),
     '--watch',
     // TypeScript 6's watch host prints plain text whatever `pretty` is set to.
     '--pretty',
@@ -305,7 +310,7 @@ function watchWithTscCli(
   child.stdout.on('data', (chunk: string) => {
     process.stdout.write(chunk);
     const lines = (partialLine + chunk).split('\n');
-    partialLine = lines.pop();
+    partialLine = lines.pop() ?? '';
     for (const line of lines) {
       const status = parseTscWatchStatus(line);
       if (status) {
@@ -334,14 +339,14 @@ function watchWithTscCli(
 // `getNormalizedTsConfig`'s overrides as `tsc` flags. The status lines and
 // summary parsed from the output are English only.
 function getTscCliArgs(
-  tsConfigPath: string,
-  { outDir, rootDir, tsBuildInfoFile }: ts.CompilerOptions
+  { tsConfig, outputPath, rootDir }: NormalizedTypeScriptCompilationOptions,
+  { tsBuildInfoFile }: ts.CompilerOptions
 ): string[] {
   return [
     '-p',
-    tsConfigPath,
+    tsConfig,
     '--outDir',
-    outDir,
+    outputPath,
     '--rootDir',
     rootDir,
     '--noEmitOnError',
@@ -353,7 +358,7 @@ function getTscCliArgs(
 
 function normalizeOptions(
   options: TypeScriptCompilationOptions
-): TypeScriptCompilationOptions {
+): NormalizedTypeScriptCompilationOptions {
   return {
     ...options,
     deleteOutputPath: options.deleteOutputPath ?? true,

@@ -120,7 +120,10 @@ function resolveTypescriptPackageJson(lookupPaths: string[]): string {
   try {
     return resolveInstalledPackage('typescript/package.json', lookupPaths);
   } catch (e) {
-    if (e?.code === 'MODULE_NOT_FOUND' && temporaryPackageJsonPath) {
+    if (
+      (e as NodeJS.ErrnoException)?.code === 'MODULE_NOT_FOUND' &&
+      temporaryPackageJsonPath
+    ) {
       return temporaryPackageJsonPath;
     }
     throw e;

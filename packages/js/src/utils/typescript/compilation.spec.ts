@@ -95,7 +95,9 @@ describe.each(typescriptInstalls)(
       expect(existsSync(outputPath)).toBe(false);
       expect(logger.error).toHaveBeenCalledTimes(1);
       expect(
-        stripVTControlCharacters(vi.mocked(logger.error).mock.calls[0][0])
+        stripVTControlCharacters(
+          String(vi.mocked(logger.error).mock.calls[0][0])
+        )
           .replaceAll(
             relative(process.cwd(), join(projectRoot, 'src/index.ts')),
             '<index.ts>'
@@ -160,7 +162,7 @@ describe.each(typescriptInstalls)(
       const write = vi
         .spyOn(process.stdout, 'write')
         .mockImplementation(() => true);
-      let watcher: { close(): void };
+      let watcher: { close(): void } | undefined;
       try {
         watcher = compileTypeScriptWatcher(
           {

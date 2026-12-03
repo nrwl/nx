@@ -4,7 +4,11 @@ import {
   type TypescriptAst,
   useTemporaryTypescript,
 } from 'nx/src/devkit-internals';
-import { ensurePackage, installToTemporaryDirectory } from './package-json';
+import {
+  ensurePackage,
+  errorCode,
+  installToTemporaryDirectory,
+} from './package-json';
 import { typescriptVersion } from './versions';
 
 /**
@@ -19,7 +23,7 @@ export function ensureTypescript(): TypescriptAst {
   try {
     return getTypescriptAst();
   } catch (e) {
-    if (e?.code !== 'MODULE_NOT_FOUND') {
+    if (errorCode(e) !== 'MODULE_NOT_FOUND') {
       throw e;
     }
   }

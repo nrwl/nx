@@ -1,6 +1,6 @@
 import { getTypescriptBackend } from '@nx/devkit/internal';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
-import { watch as fsWatch } from 'fs';
+import { type WatchListener, watch as fsWatch } from 'fs';
 import {
   existsSync,
   readFileSync,
@@ -255,7 +255,7 @@ describe.each(typescriptInstalls)(
           stdout += chunk;
           return true;
         });
-      let watch: Awaited<ReturnType<typeof runTypeCheckWatch>>;
+      let watch: Awaited<ReturnType<typeof runTypeCheckWatch>> | undefined;
       try {
         watch = await runTypeCheckWatch(
           {
@@ -395,7 +395,7 @@ describe.each(typescriptInstalls)(
         const write = vi
           .spyOn(process.stdout, 'write')
           .mockImplementation(() => true);
-        let watch: Awaited<ReturnType<typeof runTypeCheckWatch>>;
+        let watch: Awaited<ReturnType<typeof runTypeCheckWatch>> | undefined;
         try {
           watch = await runTypeCheckWatch(
             {
@@ -442,7 +442,7 @@ describe.each(typescriptInstalls)(
         const write = vi
           .spyOn(process.stdout, 'write')
           .mockImplementation(() => true);
-        let watch: Awaited<ReturnType<typeof runTypeCheckWatch>>;
+        let watch: Awaited<ReturnType<typeof runTypeCheckWatch>> | undefined;
         try {
           watch = await runTypeCheckWatch(
             {
@@ -488,8 +488,11 @@ describe.each(typescriptInstalls)(
         const { watch: actualWatch } =
           await vi.importActual<typeof import('fs')>('fs');
         // Fails every directory watcher right away, as EMFILE does.
-        vi.mocked(fsWatch).mockImplementation(((watchedPath, ...args) => {
-          const watcher = actualWatch(watchedPath, ...args);
+        vi.mocked(fsWatch).mockImplementation(((
+          watchedPath: string,
+          listener: WatchListener<string>
+        ) => {
+          const watcher = actualWatch(watchedPath, listener);
           if (statSync(watchedPath).isDirectory()) {
             process.nextTick(() =>
               watcher.emit(
@@ -509,7 +512,7 @@ describe.each(typescriptInstalls)(
         const write = vi
           .spyOn(process.stdout, 'write')
           .mockImplementation(() => true);
-        let watch: Awaited<ReturnType<typeof runTypeCheckWatch>>;
+        let watch: Awaited<ReturnType<typeof runTypeCheckWatch>> | undefined;
         try {
           watch = await runTypeCheckWatch(
             {
