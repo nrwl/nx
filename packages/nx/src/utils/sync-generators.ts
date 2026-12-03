@@ -15,8 +15,8 @@ import {
   type Tree,
 } from '../generators/tree';
 import {
-  createProjectGraphAsync,
   readProjectsConfigurationFromProjectGraph,
+  reuseProjectGraphWhile,
 } from '../project-graph/project-graph';
 import { updateContextWithChangedFiles } from './workspace-context';
 import { workspaceRoot } from './workspace-root';
@@ -81,13 +81,14 @@ export class SyncError extends Error {
 }
 
 export async function getSyncGeneratorChanges(
-  generators: string[]
+  generators: string[],
+  projectGraph: ProjectGraph
 ): Promise<SyncGeneratorRunResult[]> {
   performance.mark('get-sync-generators-changes:start');
   let results: SyncGeneratorRunResult[];
 
   if (!daemonClient.enabled()) {
-    results = await runSyncGenerators(generators);
+    results = await runSyncGenerators(generators, projectGraph);
   } else {
     results = await daemonClient.getSyncGeneratorChanges(generators);
   }
@@ -419,19 +420,22 @@ export function processSyncGeneratorResultErrors(
 }
 
 async function runSyncGenerators(
-  generators: string[]
+  generators: string[],
+  projectGraph: ProjectGraph
 ): Promise<SyncGeneratorRunResult[]> {
   const tree = new FsTree(workspaceRoot, false, 'running sync generators');
-  const projectGraph = await createProjectGraphAsync();
   const { projects } = readProjectsConfigurationFromProjectGraph(projectGraph);
 
-  const results: SyncGeneratorRunResult[] = [];
-  for (const generator of generators) {
-    const result = await runSyncGenerator(tree, generator, projects);
-    results.push(result);
-  }
+  // Generators only stage changes in the tree, so the graph stays current.
+  return reuseProjectGraphWhile(projectGraph, async () => {
+    const results: SyncGeneratorRunResult[] = [];
+    for (const generator of generators) {
+      const result = await runSyncGenerator(tree, generator, projects);
+      results.push(result);
+    }
 
-  return results;
+    return results;
+  });
 }
 
 async function flushSyncGeneratorChangesToDisk(
