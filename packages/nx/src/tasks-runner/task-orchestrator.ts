@@ -68,7 +68,6 @@ import { NoopChildProcess } from './running-tasks/noop-child-process';
 import { RunningTask } from './running-tasks/running-task';
 import {
   launchTask,
-  launchTaskInForkedProcess,
   pipeOutputCapture,
   type TaskLaunchContext,
 } from './task-launch';
@@ -83,11 +82,7 @@ import {
 } from './task-env';
 import { TaskStatus } from './tasks-runner';
 import { Batch, TasksSchedule } from './tasks-schedule';
-import {
-  type BatchRunContext,
-  printGroupedBatchOutput,
-  runBatch,
-} from './batch-run';
+import { type BatchRunContext, runBatch } from './batch-run';
 import {
   calculateReverseDeps,
   expandInitiatingTasksThroughNoop,
@@ -1113,19 +1108,6 @@ export class TaskOrchestrator {
     return runBatch(this.batchRunContext(), batch, env, groupId);
   }
 
-  private printGroupedBatchOutput(
-    batch: Batch,
-    taskResults: TaskResult[],
-    capturedOutputPath: string | undefined
-  ) {
-    printGroupedBatchOutput(
-      this.batchRunContext(),
-      batch,
-      taskResults,
-      capturedOutputPath
-    );
-  }
-
   // Built per call: specs construct the orchestrator without field initializers
   private batchRunContext(): BatchRunContext {
     return {
@@ -1412,23 +1394,6 @@ export class TaskOrchestrator {
       pipeOutput,
       () =>
         !this.tasksSchedule.hasTasks() && this.runningContinuousTasks.size === 0
-    );
-  }
-
-  private runTaskInForkedProcess(
-    task: Task,
-    env: NodeJS.ProcessEnv,
-    pipeOutput: boolean,
-    temporaryOutputPath: string,
-    streamOutput: boolean
-  ) {
-    return launchTaskInForkedProcess(
-      this.launchContext(),
-      task,
-      env,
-      pipeOutput,
-      temporaryOutputPath,
-      streamOutput
     );
   }
 

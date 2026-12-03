@@ -111,6 +111,10 @@ impl IndexedTaskGraph {
         self.tasks.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     pub fn idx(&self, id: &str) -> Option<TaskIdx> {
         self.index.get(id).copied()
     }
@@ -150,6 +154,10 @@ impl RemainingGraph {
 
     pub fn len(&self) -> usize {
         self.remaining
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     pub fn remove(&mut self, graph: &IndexedTaskGraph, ids: &[TaskIdx]) {
