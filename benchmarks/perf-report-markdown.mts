@@ -181,6 +181,72 @@ export function buildTotalsSection(report: ProfileReport): string {
 
 // ── Scenario index (multi-file mode) ─────────────────────────────────────────
 
+const WORKER_STARTUP_PHASES = [
+  'node bootstrap',
+  'code loading',
+  'importing plugin',
+  'ready',
+] as const;
+
+/**
+ * How long each plugin worker took to start, from the phases the worker
+ * measures about itself, and how long the host waited for all of them. Empty
+ * when no worker reported a startup phase.
+ */
+export function buildPluginWorkerStartupSection(
+  reports: ProfileReport[]
+): string {
+  const phaseOf = (report: ProfileReport, phase: string) =>
+    report.entries.find((e) => e.name.endsWith(` ${phase}`))?.durationMs;
+
+  const rows = reports
+    .filter((r) => r.role === 'plugin-worker')
+    .map((r) => ({
+      plugin: shortCommand(r.role, r.command),
+      phases: WORKER_STARTUP_PHASES.map((phase) => phaseOf(r, phase)),
+    }))
+    .filter((row) => row.phases.some((ms) => ms !== undefined))
+    .sort((a, b) => (b.phases.at(-1) ?? 0) - (a.phases.at(-1) ?? 0));
+  if (rows.length === 0) return '';
+
+  const table = md.table(rows, [
+    { label: 'Plugin', mapFn: (r) => r.plugin },
+    ...WORKER_STARTUP_PHASES.map((phase, i) => ({
+      label: phase,
+      mapFn: (r: (typeof rows)[number]) =>
+        r.phases[i] === undefined ? '—' : fmtMs(r.phases[i]),
+    })),
+  ]);
+
+  // The host's view: from its first spawn until the last plugin answered.
+  const host = reports.find((r) => r.role === 'main' || r.role === 'daemon');
+  const spawns = host?.entries.filter((e) =>
+    e.name.startsWith('spawn-plugin-worker:')
+  );
+  const loads = host?.entries.filter((e) =>
+    e.name.startsWith('Load Nx Plugin: ')
+  );
+  const hostLine =
+    spawns?.length && loads?.length
+      ? `${md.bold('First spawn to all plugins loaded:')} ${fmtMs(
+          Math.max(...loads.map((e) => (e.startTime ?? 0) + e.durationMs)) -
+            Math.min(...spawns.map((e) => e.startTime ?? 0))
+        )}`
+      : '';
+
+  return [
+    md.h2('Plugin worker startup'),
+    '',
+    hostLine,
+    '',
+    table,
+    '',
+    md.blockQuote(
+      `Each phase is measured inside the worker. ${md.bold('ready')} runs from the worker's process start to its reply to the host's load message, and the others are parts of it.`
+    ),
+  ].join('\n');
+}
+
 export interface ProcessDetailLinks {
   /** Relative path to the spans detail file for this process */
   spansFile?: string;
@@ -302,6 +368,8 @@ export function buildScenarioIndexMarkdown(
     ]
   );
 
+  const workerStartup = buildPluginWorkerStartupSection(sorted);
+
   return [
     md.h1(scenarioLabel),
     '',
@@ -321,6 +389,7 @@ export function buildScenarioIndexMarkdown(
       `${md.bold('Spans')} = number of ${md.code('performance.measure()')} + Rust spans ≥ 1 ms.`
     ),
     '',
+    ...(workerStartup ? [workerStartup, ''] : []),
     md.h2('Legend'),
     '',
     legendTable,

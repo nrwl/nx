@@ -231,7 +231,13 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       })
     );
 
-    return this.sendLoadMessage();
+    const loadSentAt = performance.now();
+    return this.sendLoadMessage().finally(() =>
+      performance.measure(`load-plugin-worker:${this.name}`, {
+        start: loadSentAt,
+        end: performance.now(),
+      })
+    );
   }
 
   /**
@@ -701,6 +707,7 @@ async function startPluginWorker(
   // enforces.
   const ipcPath = getPluginOsSocketPath(getPluginWorkerSocketId());
 
+  performance.mark(`spawn-plugin-worker:${name}`);
   const worker = spawn(
     process.execPath,
     [
@@ -742,6 +749,11 @@ async function startPluginWorker(
       shell: false,
       windowsHide: true,
     }
+  );
+
+  performance.measure(
+    `spawn-plugin-worker:${name}`,
+    `spawn-plugin-worker:${name}`
   );
 
   logger.verbose(
