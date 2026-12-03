@@ -1930,6 +1930,96 @@ describe('TargetProjectLocator', () => {
         ).toEqual(expected);
       }
     );
+
+    it.each([
+      // One lookup from the workspace root and one from libs/b
+      { scenario: 'node_modules folders', pnp: undefined, lookups: 2 },
+      // Plug'n'Play resolves by the package that owns each directory
+      { scenario: "Yarn Plug'n'Play", pnp: '3', lookups: 6 },
+    ])(
+      'should share a package lookup only between importers that resolve it alike with $scenario',
+      ({ pnp, lookups }) => {
+        vol.reset();
+        vol.fromJSON(
+          {
+            'node_modules/x/package.json': JSON.stringify({
+              name: 'x',
+              version: '1.0.0',
+            }),
+            'libs/b/node_modules/x/package.json': JSON.stringify({
+              name: 'x',
+              version: '2.0.0',
+            }),
+          },
+          '/root'
+        );
+        const externalNodes = Object.fromEntries(
+          ['1.0.0', '2.0.0'].map((version) => [
+            `npm:x@${version}`,
+            {
+              type: 'npm' as const,
+              name: `npm:x@${version}` as const,
+              data: { version, packageName: 'x' },
+            },
+          ])
+        );
+        // Node loads the copy in the nearest node_modules folder
+        const resolveLikeNode = (request: string, dir: string) => {
+          for (; ; dir = dirname(dir)) {
+            const candidate = join(dir, 'node_modules', request);
+            if (vol.existsSync(candidate)) {
+              return candidate;
+            }
+            if (dir === dirname(dir)) {
+              return null;
+            }
+          }
+        };
+        const importers = [
+          'libs/a/src/index.ts',
+          'libs/a/src/lib/one.ts',
+          'libs/a/src/lib/deep/two.ts',
+          'libs/c/src/index.ts',
+          'libs/b/src/index.ts',
+          'libs/b/src/lib/one.ts',
+        ];
+
+        const locator = new TargetProjectLocator(
+          {},
+          externalNodes,
+          new Map(),
+          new Map()
+        );
+        const resolved: (string | null)[] = [];
+        const resolveMock = vi.mocked(resolveRelativeToDir);
+        resolveMock.mockClear();
+        const outerPnp = process.versions.pnp;
+        process.versions.pnp = pnp;
+        try {
+          resolveMock.withImplementation(resolveLikeNode, () => {
+            for (const file of importers) {
+              resolved.push(locator.findNpmProjectFromImport('x', file));
+            }
+          });
+        } finally {
+          if (outerPnp === undefined) {
+            delete process.versions.pnp;
+          } else {
+            process.versions.pnp = outerPnp;
+          }
+        }
+
+        expect(resolved).toEqual([
+          'npm:x@1.0.0',
+          'npm:x@1.0.0',
+          'npm:x@1.0.0',
+          'npm:x@1.0.0',
+          'npm:x@2.0.0',
+          'npm:x@2.0.0',
+        ]);
+        expect(resolveMock).toHaveBeenCalledTimes(lookups);
+      }
+    );
   });
 
   describe('findDependencyInWorkspaceProjects', () => {
