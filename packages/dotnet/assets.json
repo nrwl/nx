@@ -7,7 +7,6 @@
     { "glob": "**/files/**", "input": "packages/dotnet/src" },
     { "glob": "**/schema.json", "input": "packages/dotnet/src" },
     { "glob": "**/schema.d.ts", "input": "packages/dotnet/src" },
-    { "glob": "migrations/**/*.md", "input": "packages/dotnet/src" },
     {
       "glob": "**/*",
       "input": "packages/dotnet/analyzer/bin/Release/publish",

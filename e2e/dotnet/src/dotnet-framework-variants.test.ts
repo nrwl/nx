@@ -49,14 +49,19 @@ describe('.NET framework variant execution and caching', () => {
 
   afterAll(() => cleanupProject());
 
-  it('isolates sources, restores the compatible reference closure, and schedules Release leaves', () => {
+  it('isolates sources and restores the compatible reference closure per framework', () => {
     const proof = (tfm: string, configuration = 'Debug') =>
       readFileSync(
         tmpProjPath(`proof/App-${tfm}-${configuration}.txt`),
         'utf8'
       );
+    const buildLeaves = (configuration = '') => {
+      for (const tfm of ['net8.0', 'netstandard2.1']) {
+        runCLI(`run App:build:${tfm}${configuration}`);
+      }
+    };
     updateFile('Debug/App/bin/Debug/net8.0/linux-x64/sentinel.txt', 'original');
-    runCLI('build App');
+    buildLeaves();
     const modern = proof('net8.0');
     const portable = proof('netstandard2.1');
     updateFile(
@@ -66,7 +71,7 @@ describe('.NET framework variant execution and caching', () => {
     rmSync(tmpProjPath('Debug/App/bin/Debug/net8.0/App.dll'));
     rmSync(tmpProjPath('Common/bin/Debug/netstandard2.1'), { recursive: true });
     rmSync(tmpProjPath('Common/obj/Debug/netstandard2.1'), { recursive: true });
-    runCLI('build App');
+    buildLeaves();
     expect(proof('net8.0')).toBe(modern);
     expect(proof('netstandard2.1')).toBe(portable);
     expect(existsSync(tmpProjPath('Debug/App/bin/Debug/net8.0/App.dll'))).toBe(
@@ -86,7 +91,7 @@ describe('.NET framework variant execution and caching', () => {
       'Debug/App/Modern.cs',
       'public class Modern { public int Changed; }'
     );
-    runCLI('build App');
+    buildLeaves();
     expect(proof('net8.0')).not.toBe(modern);
     expect(proof('netstandard2.1')).toBe(portable);
     const changedModern = proof('net8.0');
@@ -94,24 +99,24 @@ describe('.NET framework variant execution and caching', () => {
       'Shared/Linked.cs',
       'public class Linked { public int Changed; }'
     );
-    runCLI('build App');
+    buildLeaves();
     expect(proof('net8.0')).not.toBe(changedModern);
     expect(proof('netstandard2.1')).not.toBe(portable);
 
-    runCLI('run App:build --configuration=release --graph=release-tasks.json');
-    const graph = readJson('release-tasks.json').tasks;
-    expect(Object.keys(graph.tasks).sort()).toEqual([
-      'App:build:net8.0:release',
-      'App:build:netstandard2.1:release',
-      'App:build:release',
-    ]);
-    runCLI('run App:build --configuration=release');
+    buildLeaves(' --configuration=release');
     const release = proof('net8.0', 'Release');
     rmSync(tmpProjPath('Debug/App/bin/Release/net8.0/App.dll'));
-    runCLI('run App:build --configuration=release');
+    buildLeaves(' --configuration=release');
     expect(proof('net8.0', 'Release')).toBe(release);
     expect(
       existsSync(tmpProjPath('Debug/App/bin/Release/net8.0/App.dll'))
     ).toBe(true);
+  });
+
+  it('keeps the base build one all-framework task', () => {
+    runCLI('build App --graph=build-tasks.json');
+    expect(Object.keys(readJson('build-tasks.json').tasks.tasks)).toEqual([
+      'App:build',
+    ]);
   });
 });

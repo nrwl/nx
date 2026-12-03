@@ -1,7 +1,8 @@
-import type {
-  ProjectConfiguration,
-  ProjectGraph,
-  TargetConfiguration,
+import {
+  logger,
+  type ProjectConfiguration,
+  type ProjectGraph,
+  type TargetConfiguration,
 } from '@nx/devkit';
 import { createTaskGraph } from '@nx/devkit/internal-testing-utils';
 import {
@@ -72,7 +73,7 @@ function project(): ProjectConfiguration {
       },
     },
     targets: {
-      build: { executor: 'nx:noop', cache: false, outputs: [] },
+      build: { command: 'dotnet build', dependsOn: ['^build'], cache: true },
       publish: { command: 'dotnet publish' },
       'build:net10.0:osx-arm64': leaf('build'),
       'publish:net10.0:osx-arm64': {
@@ -81,6 +82,24 @@ function project(): ProjectConfiguration {
       },
     },
   };
+}
+
+function expectSkipped(merge: () => ProjectConfiguration, message: RegExp) {
+  const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+  try {
+    const result = merge();
+    const skipped = warn.mock.calls
+      .map(([text]) => /Skipping '([^']+)'/.exec(String(text))?.[1])
+      .filter(Boolean);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(message));
+    expect(skipped.length).toBeGreaterThan(0);
+    for (const name of skipped) {
+      expect(result.targets![name!]).toBeUndefined();
+    }
+    expect(result.targets!.build.command).toBe('dotnet build');
+  } finally {
+    warn.mockRestore();
+  }
 }
 
 describe('RID configuration and plugin merge contract', () => {
@@ -183,9 +202,10 @@ describe('RID configuration and plugin merge contract', () => {
     { build: { defaultConfiguration: 'debug' } },
     { publish: { defaultConfiguration: 'debug' } },
   ])(
-    'rejects incompatible default overrides instead of scheduling mismatched tasks (%j)',
+    'skips variants for incompatible default overrides instead of scheduling mismatched tasks (%j)',
     (options) => {
-      expect(() => mergeUserTargetConfigurations(project(), options)).toThrow(
+      expectSkipped(
+        () => mergeUserTargetConfigurations(project(), options),
         /must default to release/
       );
     }
@@ -202,20 +222,27 @@ describe('RID configuration and plugin merge contract', () => {
     '--nx-outputs.output0=elsewhere',
     '--forwardAllArgs=true',
     '--__unparsed__=--no-restore',
-  ])('rejects runtime overrides from base target configuration: %s', (args) => {
-    expect(() =>
-      mergeUserTargetConfigurations(project(), {
-        publish: { configurations: { release: { args } } },
-      })
-    ).toThrow(/Cannot override/);
-  });
+  ])(
+    'skips variants for runtime overrides from base target configuration: %s',
+    (args) => {
+      expectSkipped(
+        () =>
+          mergeUserTargetConfigurations(project(), {
+            publish: { configurations: { release: { args } } },
+          }),
+        /Cannot override/
+      );
+    }
+  );
 
-  it('rejects raw executor argument overrides that could replace the protected command', () => {
-    expect(() =>
-      mergeUserTargetConfigurations(project(), {
-        build: { options: { __unparsed__: ['--nxArgs=--no-restore'] } },
-      })
-    ).toThrow(/Cannot override/);
+  it('skips variants for raw executor argument overrides that could replace the protected command', () => {
+    expectSkipped(
+      () =>
+        mergeUserTargetConfigurations(project(), {
+          build: { options: { __unparsed__: ['--nxArgs=--no-restore'] } },
+        }),
+      /Cannot override/
+    );
   });
 
   it('keeps the generated evaluated publish directory for each configuration', () => {
@@ -231,15 +258,17 @@ describe('RID configuration and plugin merge contract', () => {
   });
 
   it.each(['NX_DOTNET_PUBLISH_DIRECTORY', 'nx_dotnet_publish_directory'])(
-    'rejects overrides of the evaluated cleanup directory through %s',
+    'skips variants for overrides of the evaluated cleanup directory through %s',
     (key) => {
-      expect(() =>
-        mergeUserTargetConfigurations(project(), {
-          publish: {
-            configurations: { debug: { env: { [key]: '../wrong' } } },
-          },
-        })
-      ).toThrow(/Cannot override|environment|env/);
+      expectSkipped(
+        () =>
+          mergeUserTargetConfigurations(project(), {
+            publish: {
+              configurations: { debug: { env: { [key]: '../wrong' } } },
+            },
+          }),
+        /Cannot override|environment|env/
+      );
     }
   );
 
@@ -253,9 +282,10 @@ describe('RID configuration and plugin merge contract', () => {
     },
     { publish: { configurations: { release: { envFile: 'release.env' } } } },
   ])(
-    'rejects user runtime environments not included in evaluated RID facts (%j)',
+    'skips variants for user runtime environments not included in evaluated RID facts (%j)',
     (options) => {
-      expect(() => mergeUserTargetConfigurations(project(), options)).toThrow(
+      expectSkipped(
+        () => mergeUserTargetConfigurations(project(), options),
         /tfmVariants.*false/
       );
     }
