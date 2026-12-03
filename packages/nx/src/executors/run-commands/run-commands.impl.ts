@@ -1,3 +1,4 @@
+import * as pc from 'picocolors';
 import yargsParser from 'yargs-parser';
 import { ExecutorContext } from '../../config/misc-interfaces';
 import type { Task } from '../../config/task-graph';
@@ -218,6 +219,76 @@ export async function runCommands(
       `ERROR: Something went wrong in run-commands - ${e instanceof Error ? e.message : String(e)}`
     );
   }
+}
+
+/** Commands the native orchestrator spawns itself, without a pseudo terminal */
+export interface PlainCommandsPlan {
+  commands: string[];
+  /** The `> command` line `RunningNodeProcess` prints first */
+  headers: string[];
+  cwd: string;
+  env: Record<string, string>;
+  /** `ParallelRunningTasks` runs a lone command and reports failure as 1 */
+  parallel: boolean;
+}
+
+/**
+ * What `runCommands` would run through `SeriallyRunningTasks`, or a lone
+ * command through `ParallelRunningTasks`, when `usePty` is off. Undefined when
+ * it would take any other path.
+ */
+export function planPlainCommands(
+  options: RunCommandsOptions,
+  taskId: string,
+  root: string,
+  baseEnv: NodeJS.ProcessEnv
+): PlainCommandsPlan | undefined {
+  if (process.platform === 'win32' || options.usePty || options.readyWhen) {
+    return undefined;
+  }
+  const commands =
+    options.command !== undefined ? [options.command] : options.commands;
+  if (
+    !commands?.length ||
+    commands.some(
+      (c) =>
+        typeof c === 'object' &&
+        !Array.isArray(c) &&
+        (c.prefix || c.prefixColor || c.color || c.bgColor)
+    )
+  ) {
+    return undefined;
+  }
+  const parallel = options.command === undefined && !!options.parallel;
+  if (parallel && commands.length > 1) {
+    return undefined;
+  }
+  const cwd = calculateCwd(options.cwd, { root } as ExecutorContext);
+  let env: NodeJS.ProcessEnv;
+  const childEnv = () =>
+    (env ??= processEnv(
+      options.color,
+      cwd,
+      options.env ?? {},
+      options.envFile,
+      baseEnv
+    ));
+  const normalized = normalizeOptions(options, childEnv, taskId, (message) =>
+    logger.warn(message)
+  );
+  const plainEnv: Record<string, string> = {};
+  for (const [key, value] of Object.entries(childEnv())) {
+    if (value !== undefined) plainEnv[key] = String(value);
+  }
+  return {
+    commands: normalized.commands.map((c) => c.command),
+    headers: normalized.commands.map(
+      (c) => pc.dim('> ') + c.command + '\r\n\r\n'
+    ),
+    cwd,
+    env: plainEnv,
+    parallel,
+  };
 }
 
 function normalizeOptions(

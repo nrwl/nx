@@ -13,8 +13,8 @@ use crate::native::db::connection::NxDbConnection;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 
 use super::core::{
-    BatchGraph, Orchestrator, OrchestratorConfig, ProbeVerdict, ProducerWait, ReadyWait,
-    StartOutcome, TaskStatic,
+    BatchGraph, LivePids, Orchestrator, OrchestratorConfig, ProbeVerdict, ProducerWait, ReadyWait,
+    StartOutcome, TaskStatic, kill_live_pids,
 };
 use super::graph::{IndexedTaskGraph, OrchestratorTaskGraph};
 use super::host::{Host, TaskResult};
@@ -171,6 +171,7 @@ type Job = Box<dyn FnOnce(Rc<Orchestrator>) -> LocalBoxFuture<'static, ()> + Sen
 #[napi]
 pub struct NativeTaskOrchestrator {
     jobs: Option<mpsc::UnboundedSender<Job>>,
+    live_pids: LivePids,
 }
 
 impl NativeTaskOrchestrator {
@@ -306,7 +307,9 @@ impl NativeTaskOrchestrator {
                 .map(|(id, w)| (id, to_producer_wait(w)))
                 .collect(),
             waited_producers: options.waited_producers.into_iter().collect(),
+            live_pids: LivePids::default(),
         };
+        let live_pids = Arc::clone(&config.live_pids);
         let db = db.map(|db| Arc::clone(db));
         let tracker_ids = options
             .invocation_root_pid
@@ -363,6 +366,7 @@ impl NativeTaskOrchestrator {
 
         Ok(Self {
             jobs: Some(jobs_tx),
+            live_pids,
         })
     }
 
@@ -588,6 +592,12 @@ impl NativeTaskOrchestrator {
             }
             .boxed_local()
         })
+    }
+
+    /// Kills the children this orchestrator spawned, for a process exit hook
+    #[napi]
+    pub fn kill_spawned_processes(&self) {
+        kill_live_pids(&self.live_pids);
     }
 
     /// Ends the orchestrator thread; calls still in flight are cancelled and reject

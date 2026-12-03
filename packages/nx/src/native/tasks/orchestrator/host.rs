@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::core::{LaunchCheck, SharedCheck};
+use super::core::{CommandsPlan, LaunchCheck, SharedCheck};
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 
 pub trait Host {
@@ -308,17 +308,48 @@ impl HostCalls<'_> {
             .await
     }
 
-    /// Starts a task's process. Resolves once it has started. `is_last_task`:
-    /// nothing else will run alongside it.
+    /// Starts a task's process, or returns the commands for this thread to
+    /// spawn. `is_last_task`: nothing else will run alongside it.
     pub async fn run_task(
         &self,
         task_id: &str,
         extra_env: &HashMap<String, String>,
         is_last_task: bool,
-    ) -> anyhow::Result<()> {
-        self.call_unit(
+    ) -> anyhow::Result<Option<CommandsPlan>> {
+        self.call(
             "runTask",
             json!({ "taskId": task_id, "extraEnv": extra_env, "isLastTask": is_last_task }),
+        )
+        .await
+    }
+
+    /// Writes a planned task's streamed output to the terminal
+    pub async fn write_task_output(&self, chunk: &str, stderr: bool) -> anyhow::Result<()> {
+        self.call_unit(
+            "writeTaskOutput",
+            json!({ "chunk": chunk, "stderr": stderr }),
+        )
+        .await
+    }
+
+    pub async fn task_process_started(&self, task_id: &str, pid: u32) -> anyhow::Result<()> {
+        self.call_unit(
+            "taskProcessStarted",
+            json!({ "taskId": task_id, "pid": pid }),
+        )
+        .await
+    }
+
+    /// What `launchTask` does when a run-commands task exits
+    pub async fn planned_task_exited(
+        &self,
+        task_id: &str,
+        code: i32,
+        terminal_output: &str,
+    ) -> anyhow::Result<()> {
+        self.call_unit(
+            "plannedTaskExited",
+            json!({ "taskId": task_id, "code": code, "terminalOutput": terminal_output }),
         )
         .await
     }
