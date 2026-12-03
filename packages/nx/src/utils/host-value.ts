@@ -1,6 +1,9 @@
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+/** Set by the host for a traced plugin worker: reading the version starts a process. */
+export const PACKAGE_MANAGER_ENV = 'NX_PLUGIN_WORKER_PACKAGE_MANAGER';
+
 /**
  * Wraps a value the host resolved in `directory` for a traced plugin worker,
  * which would otherwise start a process to resolve it. A process the worker

@@ -21,11 +21,10 @@ import {
 import { workspaceRoot } from '../../../utils/workspace-root';
 import { readNxJson } from '../../../config/nx-json';
 import { isAnalyticsEnabled } from '../../../utils/analytics-enabled';
-import { hostValue } from '../../../utils/host-value';
+import { hostValue, PACKAGE_MANAGER_ENV } from '../../../utils/host-value';
 import {
   detectPackageManager,
   getPackageManagerVersion,
-  PACKAGE_MANAGER_ENV,
   type PackageManager,
 } from '../../../utils/package-manager';
 import { NX_USER_TMP_DIR } from '../../../utils/nx-tmp-dir';

@@ -34,7 +34,7 @@ import { SOCKET_REFUSED_EXIT_CODE } from '../../../utils/socket-refused-exit-cod
 import { isSandbox } from '../../../utils/is-sandbox';
 import { ANALYTICS_INPUTS_ENV } from '../../../analytics/analytics-inputs';
 import { REPO_KEY_ENV } from '../../../utils/workspace-id';
-import { PACKAGE_MANAGER_ENV } from '../../../utils/package-manager';
+import { PACKAGE_MANAGER_ENV } from '../../../utils/host-value';
 import '../../../utils/perf-logging';
 
 type Environment = Pick<
