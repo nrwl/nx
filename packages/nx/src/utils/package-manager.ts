@@ -510,31 +510,13 @@ export function getPackageManagerVersion(
   packageManager: PackageManager = detectPackageManager(),
   cwd = process.cwd()
 ): string {
-  let version: string;
-  if (existsSync(join(cwd, 'package.json'))) {
-    const packageManagerEntry = readJsonFile<PackageJson>(
-      join(cwd, 'package.json')
-    )?.packageManager;
-    version = parseVersionFromPackageManagerField(
-      packageManager,
-      packageManagerEntry
-    );
-  }
+  let version = readVersionFromPackageManagerField(packageManager, cwd);
   if (!version) {
     try {
-      const versionArgs =
-        packageManager === 'pnpm'
-          ? '--ignore-workspace --version'
-          : '--version';
-      version = execSync(`${packageManager} ${versionArgs}`, {
-        cwd,
-        encoding: 'utf-8',
+      const probe = getVersionProbe(packageManager, cwd);
+      version = execSync(probe.command, {
+        ...probe.options,
         windowsHide: true,
-        // Store discovery creates temporary workspace files even for --version.
-        env:
-          packageManager === 'pnpm'
-            ? { ...process.env, PNPM_CONFIG_STORE_DIR: tmpdir() }
-            : undefined,
       }).trim();
     } catch {}
   }
@@ -542,6 +524,38 @@ export function getPackageManagerVersion(
     throw new Error(`Cannot determine the version of ${packageManager}.`);
   }
   return version;
+}
+
+function readVersionFromPackageManagerField(
+  packageManager: PackageManager,
+  cwd: string
+): string | null {
+  if (!existsSync(join(cwd, 'package.json'))) {
+    return null;
+  }
+  return parseVersionFromPackageManagerField(
+    packageManager,
+    readJsonFile<PackageJson>(join(cwd, 'package.json'))?.packageManager
+  );
+}
+
+function getVersionProbe(packageManager: PackageManager, cwd: string) {
+  return {
+    command:
+      packageManager === 'pnpm'
+        ? 'pnpm --ignore-workspace --version'
+        : `${packageManager} --version`,
+    options: {
+      cwd,
+      encoding: 'utf-8' as const,
+      windowsHide: true,
+      // Store discovery creates temporary workspace files even for --version.
+      env:
+        packageManager === 'pnpm'
+          ? { ...process.env, PNPM_CONFIG_STORE_DIR: tmpdir() }
+          : undefined,
+    },
+  };
 }
 
 export function parseVersionFromPackageManagerField(
@@ -1392,6 +1406,36 @@ function getPackageManagerVersionSafe(
     packageManagerVersionCache.set(key, version);
   }
   return packageManagerVersionCache.get(key);
+}
+
+/**
+ * `getPackageManagerVersionSafe` without blocking on the version probe, for
+ * the daemon to call while it serves clients. Shares its cache.
+ */
+export async function getPackageManagerVersionSafeAsync(
+  packageManager: PackageManager,
+  root: string
+): Promise<string | null> {
+  const key = `${packageManager}:${root}`;
+  const cached = packageManagerVersionCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  let version = readVersionFromPackageManagerField(packageManager, root);
+  if (!version) {
+    try {
+      const probe = getVersionProbe(packageManager, root);
+      version = (await execAsync(probe.command, probe.options)).stdout.trim();
+    } catch (e) {
+      logger.verbose(
+        `Failed to determine the ${packageManager} version in "${root}".`,
+        e
+      );
+    }
+  }
+  version ||= null;
+  packageManagerVersionCache.set(key, version);
+  return version;
 }
 
 // Test-only: production never re-resolves a version mid-run.

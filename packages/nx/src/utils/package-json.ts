@@ -877,9 +877,9 @@ function generatePackageManagerFiles(
   root: string,
   packageManager: PackageManager = detectPackageManager()
 ) {
-  const [pmMajor] = getPackageManagerVersion(packageManager).split('.');
   switch (packageManager) {
-    case 'yarn':
+    case 'yarn': {
+      const [pmMajor] = getPackageManagerVersion(packageManager).split('.');
       if (+pmMajor >= 2) {
         writeFileSync(
           join(root, '.yarnrc.yml'),
@@ -887,5 +887,6 @@ function generatePackageManagerFiles(
         );
       }
       break;
+    }
   }
 }
