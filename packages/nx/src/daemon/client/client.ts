@@ -20,12 +20,14 @@ import { Hash } from '../../hasher/task-hasher';
 import {
   IS_WASM,
   NxWorkspaceFiles,
+  PluginGlobs,
   TaskOutputs,
   TaskRun,
   TaskTarget,
 } from '../../native';
 import {
-  DaemonProjectGraphError,
+  coerceToError,
+  isDaemonProjectGraphError,
   ProjectGraphError,
 } from '../../project-graph/error-types';
 import { PreTasksExecutionContext } from '../../project-graph/plugins/public-api';
@@ -98,7 +100,9 @@ import {
   type HandleGetSyncGeneratorChangesMessage,
 } from '../message-types/get-sync-generator-changes';
 import {
+  GLOB_PLUGIN_FILES,
   HandleGlobMessage,
+  HandleGlobPluginFilesMessage,
   HandleMultiGlobMessage,
 } from '../message-types/glob';
 import {
@@ -160,6 +164,10 @@ type ConnectRefusal = {
   socketPath: string;
 };
 
+declare global {
+  var NX_PLUGIN_WORKER: boolean | undefined;
+}
+
 export type UnregisterCallback = () => void;
 export type ChangedFile = {
   path: string;
@@ -219,12 +227,12 @@ export class DaemonClient {
     this.reset();
   }
 
-  private queue: PromisedBasedQueue;
-  private socketMessenger: DaemonSocketMessenger;
+  private queue = new PromisedBasedQueue();
+  private socketMessenger: DaemonSocketMessenger | null = null;
 
-  private currentMessage;
-  private currentResolve;
-  private currentReject;
+  private currentMessage: DaemonMessage | null = null;
+  private currentResolve: ((value: unknown) => void) | null = null;
+  private currentReject: ((reason: unknown) => void) | null = null;
   // Tracks the spinner owned by the in-flight request so streamed
   // progress updates are routed to the caller's spinner instead of
   // mutating the process-wide globalSpinner (which may belong to an
@@ -234,8 +242,8 @@ export class DaemonClient {
   private _enabled: boolean | undefined;
   private _daemonStatus: DaemonStatus = DaemonStatus.DISCONNECTED;
   private _waitForDaemonReady: Promise<void> | null = null;
-  private _daemonReady: (() => void) | null = null;
-  private _daemonReadyFailed: ((err: Error) => void) | null = null;
+  private _daemonReady: () => void = () => {};
+  private _daemonReadyFailed: ((err: unknown) => void) | null = null;
   // Terminal once set — see `handleConnectionError`.
   private _pluginWorkerConnectionLost: Error | null = null;
 
@@ -264,6 +272,8 @@ export class DaemonClient {
       includeGlobalWorkspaceFiles?: boolean;
       includeDependencies?: boolean;
       allowPartialGraph?: boolean;
+      includeFiles?: string[];
+      excludeFiles?: string[];
     }
   > = new Map();
 
@@ -366,7 +376,7 @@ export class DaemonClient {
   // Move out of CONNECTING and surface an error to every caller parked on
   // `_waitForDaemonReady`. Without this, a failure while CONNECTING leaves
   // concurrent callers waiting on a promise that will never settle.
-  private failDaemonReady(err: Error) {
+  private failDaemonReady(err: unknown) {
     this._daemonStatus = DaemonStatus.DISCONNECTED;
     this._daemonReadyFailed?.(err);
   }
@@ -401,7 +411,7 @@ export class DaemonClient {
         sourceMaps: response.sourceMaps,
       };
     } catch (e) {
-      if (e.name === DaemonProjectGraphError.name) {
+      if (isDaemonProjectGraphError(e)) {
         throw ProjectGraphError.fromDaemonProjectGraphError(e);
       } else {
         throw e;
@@ -461,6 +471,8 @@ export class DaemonClient {
       includeGlobalWorkspaceFiles?: boolean;
       includeDependencies?: boolean;
       allowPartialGraph?: boolean;
+      includeFiles?: string[];
+      excludeFiles?: string[];
     },
     callback: (
       error: Error | null | 'reconnecting' | 'reconnected' | 'closed',
@@ -508,13 +520,7 @@ export class DaemonClient {
               if (this.handleFileWatcherRegistration(parsedMessage)) return;
               // A delivered message means the stream is healthy again.
               this.fileWatcherFramingFailures = 0;
-              if (parsedMessage?.watcherError) {
-                const error = new WatcherFailedError(
-                  parsedMessage.watcherError
-                );
-                for (const cb of this.fileWatcherCallbacks.values()) {
-                  cb(error, null);
-                }
+              if (this.handleFileWatcherSideChannelMessage(parsedMessage)) {
                 return;
               }
               // Notify all callbacks
@@ -523,7 +529,7 @@ export class DaemonClient {
               }
             } catch (e) {
               for (const cb of this.fileWatcherCallbacks.values()) {
-                cb(e, null);
+                cb(coerceToError(e), null);
               }
             }
           },
@@ -588,7 +594,7 @@ export class DaemonClient {
         clearTimeout(timeout);
         this.fileWatcherRegistrations.delete(callbackId);
       };
-      const fail = (error: Error) => {
+      const fail = (error: unknown) => {
         cleanup();
         this.fileWatcherCallbacks.delete(callbackId);
         this.fileWatcherConfigs.delete(callbackId);
@@ -610,6 +616,9 @@ export class DaemonClient {
         reject: fail,
       });
       try {
+        if (!this.fileWatcherMessenger) {
+          throw new Error('The file watcher connection is not open');
+        }
         this.fileWatcherMessenger.sendMessage({
           type: 'REGISTER_FILE_WATCHER',
           config: this.fileWatcherConfigs.get(callbackId),
@@ -622,15 +631,65 @@ export class DaemonClient {
   }
 
   private handleFileWatcherRegistration(message: any): boolean {
-    if (message?.type !== 'FILE_WATCHER_REGISTERED') return false;
-    this.fileWatcherRegistrations.get(message.registrationId)?.resolve();
-    return true;
+    if (message?.type === 'FILE_WATCHER_REGISTERED') {
+      this.fileWatcherRegistrations.get(message.registrationId)?.resolve();
+      return true;
+    }
+    if (message?.type === 'FILE_WATCHER_REGISTRATION_FAILED') {
+      this.fileWatcherRegistrations
+        .get(message.registrationId)
+        ?.reject(new Error(message.message));
+      return true;
+    }
+    return false;
   }
 
   private rejectFileWatcherRegistrations(error: Error) {
     for (const registration of [...this.fileWatcherRegistrations.values()]) {
       registration.reject(error);
     }
+  }
+
+  /**
+   * Handles the messages that can arrive on a watch socket without being a
+   * file-change notification, and reports whether the message was one of them.
+   *
+   * Besides registration acknowledgements, the watch socket carries three
+   * kinds of traffic: the FILE-WATCH-CHANGED notifications the callbacks exist
+   * for, log lines the daemon wants shown in this terminal (e.g. "your filter
+   * dropped every changed file"), and an error response when the daemon
+   * failed to handle a message. Only the first is a `data` payload — handing
+   * either of the others to the callbacks would have them read
+   * `changedProjects` off the wrong shape.
+   */
+  private handleFileWatcherSideChannelMessage(parsedMessage: any): boolean {
+    if (isEmitLogMessage(parsedMessage)) {
+      console[parsedMessage.level](parsedMessage.message);
+      return true;
+    }
+
+    if (parsedMessage?.watcherError) {
+      const error = new WatcherFailedError(parsedMessage.watcherError);
+      for (const cb of this.fileWatcherCallbacks.values()) {
+        cb(error, null);
+      }
+      return true;
+    }
+
+    if (parsedMessage?.error) {
+      const error =
+        parsedMessage.error instanceof Error
+          ? parsedMessage.error
+          : new Error(
+              parsedMessage.error.message ?? String(parsedMessage.error)
+            );
+      for (const cb of this.fileWatcherCallbacks.values()) {
+        cb(error, null);
+      }
+      return true;
+    }
+
+    return false;
   }
 
   private async reconnectFileWatcher() {
@@ -673,11 +732,11 @@ export class DaemonClient {
     } catch (err) {
       // Version mismatch - pass error to callbacks so they can handle it
       clientLogger.log(
-        `[FileWatcher] Error during reconnection: ${err.message}`
+        `[FileWatcher] Error during reconnection: ${errorMessage(err)}`
       );
       this.fileWatcherReconnecting = false;
       for (const cb of this.fileWatcherCallbacks.values()) {
-        cb(err, null);
+        cb(coerceToError(err), null);
       }
       return;
     }
@@ -706,12 +765,15 @@ export class DaemonClient {
             if (this.handleFileWatcherRegistration(parsedMessage)) return;
             // A delivered message means the stream is healthy again.
             this.fileWatcherFramingFailures = 0;
+            if (this.handleFileWatcherSideChannelMessage(parsedMessage)) {
+              return;
+            }
             for (const cb of this.fileWatcherCallbacks.values()) {
               cb(null, parsedMessage);
             }
           } catch (e) {
             for (const cb of this.fileWatcherCallbacks.values()) {
-              cb(e, null);
+              cb(coerceToError(e), null);
             }
           }
         },
@@ -762,7 +824,7 @@ export class DaemonClient {
       this.fileWatcherReconnecting = false;
     } catch (e) {
       // Failed to reconnect - notify as closed
-      clientLogger.log(`[FileWatcher] Reconnection failed: ${e.message}`);
+      clientLogger.log(`[FileWatcher] Reconnection failed: ${errorMessage(e)}`);
       this.fileWatcherReconnecting = false;
       for (const cb of this.fileWatcherCallbacks.values()) {
         cb('closed', null);
@@ -813,7 +875,7 @@ export class DaemonClient {
             }
           } catch (e) {
             for (const cb of this.projectGraphListenerCallbacks.values()) {
-              cb(e, null);
+              cb(coerceToError(e), null);
             }
           }
         },
@@ -901,11 +963,11 @@ export class DaemonClient {
     } catch (err) {
       // Version mismatch - pass error to callbacks so they can handle it
       clientLogger.log(
-        `[ProjectGraphListener] Error during reconnection: ${err.message}`
+        `[ProjectGraphListener] Error during reconnection: ${errorMessage(err)}`
       );
       this.projectGraphListenerReconnecting = false;
       for (const cb of this.projectGraphListenerCallbacks.values()) {
-        cb(err, null);
+        cb(coerceToError(err), null);
       }
       return;
     }
@@ -939,7 +1001,7 @@ export class DaemonClient {
             }
           } catch (e) {
             for (const cb of this.projectGraphListenerCallbacks.values()) {
-              cb(e, null);
+              cb(coerceToError(e), null);
             }
           }
         },
@@ -983,7 +1045,7 @@ export class DaemonClient {
     } catch (e) {
       // Failed to reconnect - notify as closed
       clientLogger.log(
-        `[ProjectGraphListener] Reconnection failed: ${e.message}`
+        `[ProjectGraphListener] Reconnection failed: ${errorMessage(e)}`
       );
       this.projectGraphListenerReconnecting = false;
       for (const cb of this.projectGraphListenerCallbacks.values()) {
@@ -1030,6 +1092,14 @@ export class DaemonClient {
       type: 'MULTI_GLOB',
       globs,
       exclude,
+    };
+    return this.sendToDaemonViaQueue(message);
+  }
+
+  globPluginFiles(plugins: PluginGlobs[]): Promise<string[][]> {
+    const message: HandleGlobPluginFilesMessage = {
+      type: GLOB_PLUGIN_FILES,
+      plugins,
     };
     return this.sendToDaemonViaQueue(message);
   }
@@ -1269,7 +1339,7 @@ export class DaemonClient {
       this._waitForDaemonReady = this.createReadyPromise();
       this._daemonStatus = DaemonStatus.CONNECTING;
 
-      let daemonPid: number | null = null;
+      let daemonPid: number | null | undefined = null;
       try {
         let probe: { available: boolean; refusal?: ConnectRefusal };
         try {
@@ -1371,7 +1441,7 @@ export class DaemonClient {
         // teardown at the end of this handler the connection stays open and
         // permanently deaf, and the next request waits out the keep-alive.
         if (!err.message) {
-          this.currentReject(daemonProcessException(err.toString()));
+          this.inFlightRequest().reject(daemonProcessException(err.toString()));
           this.socketMessenger?.close();
           return;
         }
@@ -1403,7 +1473,7 @@ export class DaemonClient {
         } else {
           error = daemonProcessException(err.toString());
         }
-        this.currentReject(error);
+        this.inFlightRequest().reject(error);
         this.socketMessenger?.close();
       }
     );
@@ -1579,6 +1649,9 @@ export class DaemonClient {
       this.currentResolve = resolve;
       this.currentReject = reject;
 
+      if (!this.socketMessenger) {
+        throw new Error('The daemon connection is not open');
+      }
       this.socketMessenger.sendMessage(message);
     }).finally(() => {
       clearTimeout(keepAlive);
@@ -1603,15 +1676,29 @@ export class DaemonClient {
     }
   }
 
+  private inFlightRequest() {
+    const message = this.currentMessage;
+    const resolve = this.currentResolve;
+    const reject = this.currentReject;
+    if (!message || !resolve || !reject) {
+      throw new Error('Received a daemon response with no request in flight');
+    }
+    return { message, resolve, reject };
+  }
+
   private handleMessage(serializedResult: Buffer) {
+    const message = this.currentMessage;
+    if (!message) {
+      throw new Error('Received a daemon response with no request in flight');
+    }
     try {
-      performance.mark('result-parse-start-' + this.currentMessage.type);
+      performance.mark('result-parse-start-' + message.type);
       const parsedResult = parseMessage<any>(serializedResult);
-      performance.mark('result-parse-end-' + this.currentMessage.type);
+      performance.mark('result-parse-end-' + message.type);
       performance.measure(
-        'deserialize daemon response - ' + this.currentMessage.type,
-        'result-parse-start-' + this.currentMessage.type,
-        'result-parse-end-' + this.currentMessage.type
+        'deserialize daemon response - ' + message.type,
+        'result-parse-start-' + message.type,
+        'result-parse-end-' + message.type
       );
       // Streaming messages fire side-effects on the client but do not
       // resolve the pending request promise — the daemon can push several
@@ -1626,26 +1713,27 @@ export class DaemonClient {
         console[parsedResult.level](parsedResult.message);
         return;
       }
+      const { resolve, reject } = this.inFlightRequest();
       if (parsedResult.error) {
-        this.currentReject(parsedResult.error);
+        reject(parsedResult.error);
       } else {
         performance.measure(
-          `${this.currentMessage.type} round trip`,
+          `${message.type} round trip`,
           'sendMessageToDaemon-start',
-          'result-parse-end-' + this.currentMessage.type
+          'result-parse-end-' + message.type
         );
 
-        return this.currentResolve(parsedResult);
+        return resolve(parsedResult);
       }
     } catch (e) {
       const endOfResponse = describeMessage(serializedResult, {
         from: 'end',
       });
-      this.currentReject(
+      this.inFlightRequest().reject(
         daemonProcessException(
           [
             'Could not deserialize response from Nx daemon.',
-            `Message: ${e.message}`,
+            `Message: ${errorMessage(e)}`,
             '\n',
             `Received:`,
             endOfResponse,
@@ -1770,10 +1858,17 @@ export class DaemonClient {
         process.kill(pid, 'SIGTERM');
       }
     } catch (err) {
-      if ((err as any).code !== 'ESRCH') {
+      if (
+        !(
+          typeof err === 'object' &&
+          err !== null &&
+          'code' in err &&
+          err.code === 'ESRCH'
+        )
+      ) {
         output.error({
           title:
-            err?.message ||
+            (err instanceof Error && err.message) ||
             'Something unexpected went wrong when stopping the daemon server',
         });
       }
@@ -1861,4 +1956,8 @@ export function daemonProcessException(message: string) {
   const error = new Error(body);
   (error as any).internalDaemonError = true;
   return error;
+}
+
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
 }

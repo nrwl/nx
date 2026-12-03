@@ -15,7 +15,7 @@ export default function moveCacheDirectory(tree: Tree) {
   updateGitIgnore(tree);
 
   if (tree.exists('.prettierignore')) {
-    const ignored = tree.read('.prettierignore', 'utf-8');
+    const ignored = tree.read('.prettierignore', 'utf-8') ?? '';
     if (!ignored.includes('.nx/cache')) {
       tree.write('.prettierignore', [ignored, '/.nx/cache'].join('\n'));
     }
@@ -24,7 +24,7 @@ export default function moveCacheDirectory(tree: Tree) {
 
 function updateGitIgnore(tree: Tree) {
   const gitignore = tree.exists('.gitignore')
-    ? tree.read('.gitignore', 'utf-8')
+    ? (tree.read('.gitignore', 'utf-8') ?? '')
     : '';
   const ig = ignore();
   ig.add(gitignore);

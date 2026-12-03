@@ -29,12 +29,6 @@ import { ProjectGraphError } from '../../project-graph/error-types';
 import { reverse } from '../../project-graph/operators';
 import { nxVersion } from '../../utils/versions';
 import {
-  getNxKeyInformation,
-  NxKeyNotInstalledError,
-  createNxKeyLicenseeInformation,
-} from '../../utils/nx-key';
-import { type NxKey } from '@nx/key';
-import {
   DbCache,
   dbCacheEnabled,
   formatCacheSize,
@@ -77,10 +71,7 @@ export async function reportHandler() {
   const {
     pm,
     pmVersion,
-    nxKey,
-    nxKeyError,
     localPlugins,
-    powerpackPlugins,
     communityPlugins,
     registeredPlugins,
     packageVersionsWeCareAbout,
@@ -122,70 +113,6 @@ export async function reportHandler() {
       `${pc.green(p.package.padEnd(padding))} : ${pc.bold(p.version)}`
     );
   });
-
-  if (nxKey) {
-    bodyLines.push('');
-    bodyLines.push(LINE_SEPARATOR);
-    bodyLines.push(pc.green('Nx key licensed packages'));
-
-    bodyLines.push(createNxKeyLicenseeInformation(nxKey));
-
-    if (nxKey.realExpiresAt || nxKey.expiresAt) {
-      const licenseExpiryDate = new Date(
-        (nxKey.realExpiresAt ?? nxKey.expiresAt) * 1000
-      );
-
-      // license is not expired
-      if (licenseExpiryDate.getTime() >= Date.now()) {
-        if ('perpetualNxVersion' in nxKey) {
-          bodyLines.push(
-            `License expires on ${licenseExpiryDate.toLocaleDateString()}, but will continue to work with Nx ${
-              nxKey.perpetualNxVersion
-            } and below.`
-          );
-        } else {
-          bodyLines.push(
-            `License expires on ${licenseExpiryDate.toLocaleDateString()}.`
-          );
-        }
-      } else {
-        if ('perpetualNxVersion' in nxKey) {
-          bodyLines.push(
-            `License expired on ${licenseExpiryDate.toLocaleDateString()}, but will continue to work with Nx ${
-              nxKey.perpetualNxVersion
-            } and below.`
-          );
-        } else {
-          bodyLines.push(
-            `License expired on ${licenseExpiryDate.toLocaleDateString()}.`
-          );
-        }
-      }
-    }
-
-    bodyLines.push('');
-
-    padding =
-      Math.max(
-        ...powerpackPlugins.map(
-          (powerpackPlugin) => powerpackPlugin.name.length
-        )
-      ) + 1;
-    for (const powerpackPlugin of powerpackPlugins) {
-      bodyLines.push(
-        `${pc.green(powerpackPlugin.name.padEnd(padding))} : ${pc.bold(
-          powerpackPlugin.version
-        )}`
-      );
-    }
-    bodyLines.push('');
-  } else if (nxKeyError) {
-    bodyLines.push('');
-    bodyLines.push(pc.red('Nx key'));
-    bodyLines.push(LINE_SEPARATOR);
-    bodyLines.push(nxKeyError.message);
-    bodyLines.push('');
-  }
 
   if (registeredPlugins.length) {
     bodyLines.push(LINE_SEPARATOR);
@@ -265,7 +192,7 @@ export async function reportHandler() {
     bodyLines.push(LINE_SEPARATOR);
     bodyLines.push('⚠️ Unable to construct project graph.');
     bodyLines.push(projectGraphError.message);
-    bodyLines.push(projectGraphError.stack);
+    bodyLines.push(String(projectGraphError.stack));
   }
 
   output.log({
@@ -304,9 +231,6 @@ export function cacheSectionLines(
 export interface ReportData {
   pm: PackageManager;
   pmVersion: string;
-  nxKey: NxKey | null;
-  nxKeyError: Error | null;
-  powerpackPlugins: PackageJson[];
   localPlugins: string[];
   communityPlugins: PackageJson[];
   registeredPlugins: string[];
@@ -383,7 +307,7 @@ function findDependencyChain(
 }
 
 function findMismatchedNxVersions(
-  graph: ProjectGraph
+  graph: ProjectGraph | undefined
 ): Array<{ version: string; chain: string[] }> {
   if (!graph || !graph.externalNodes) {
     return [];
@@ -414,7 +338,6 @@ export async function getReportData(): Promise<ReportData> {
 
   const nxJson = readNxJson();
   const localPlugins = await findLocalPlugins(graph, nxJson);
-  const powerpackPlugins = findInstalledPowerpackPlugins();
   const communityPlugins = findInstalledCommunityPlugins();
   const registeredPlugins = findRegisteredPluginsBeingUsed(nxJson);
 
@@ -438,16 +361,6 @@ export async function getReportData(): Promise<ReportData> {
 
   const native = isNativeAvailable();
 
-  let nxKey = null;
-  let nxKeyError = null;
-  try {
-    nxKey = await getNxKeyInformation();
-  } catch (e) {
-    if (!(e instanceof NxKeyNotInstalledError)) {
-      nxKeyError = e;
-    }
-  }
-
   let cache = dbCacheEnabled()
     ? {
         max: resolveMaxCacheSize(nxJson),
@@ -458,9 +371,6 @@ export async function getReportData(): Promise<ReportData> {
 
   return {
     pm,
-    nxKey,
-    nxKeyError,
-    powerpackPlugins,
     pmVersion,
     localPlugins,
     communityPlugins,
@@ -496,20 +406,23 @@ async function tryGetProjectGraph() {
   } catch (error) {
     if (error instanceof ProjectGraphError) {
       return {
-        graph: error.getPartialProjectGraph(),
+        graph: error.getPartialProjectGraph() ?? undefined,
         error: error,
       };
     }
     return {
-      error,
+      error: error instanceof Error ? error : new Error(String(error)),
     };
   }
 }
 
 async function findLocalPlugins(
-  projectGraph: ProjectGraph,
+  projectGraph: ProjectGraph | undefined,
   nxJson: NxJsonConfiguration
 ) {
+  if (!projectGraph) {
+    return [];
+  }
   try {
     const localPlugins = await getLocalWorkspacePlugins(
       readProjectsConfigurationFromProjectGraph(projectGraph),
@@ -530,7 +443,7 @@ function readPackageJson(p: string): PackageJson | null {
 }
 
 function readPackageVersion(p: string): string | null {
-  return readPackageJson(p)?.version;
+  return readPackageJson(p)?.version ?? null;
 }
 
 interface OutOfSyncPackageGroup {
@@ -576,13 +489,6 @@ export function findMisalignedPackagesForPackage(
         migrateTarget: `${base.name}@${migrateTarget}`,
       }
     : undefined;
-}
-
-export function findInstalledPowerpackPlugins(): PackageJson[] {
-  const installedPlugins = findInstalledPlugins();
-  return installedPlugins.filter((dep) =>
-    new RegExp('@nx/powerpack*|@nx/(.+)-cache|@nx/enterprise*').test(dep.name)
-  );
 }
 
 export function findInstalledCommunityPlugins(): PackageJson[] {

@@ -166,9 +166,18 @@ jobs:
           fetch-depth: 0
           filter: tree:0
 
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          check-latest: true
+          package-manager-cache: false
+
       - name: Process matrix data
         id: process-json
-        run: echo "MATRIX=$(npx tsx .github/workflows/nightly/process-matrix.ts | jq -c .)" >> $GITHUB_OUTPUT
+        run: |
+          matrix=$(node .github/workflows/nightly/process-matrix.ts)
+          printf 'MATRIX=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
   e2e:
     if: ${{ github.repository_owner == 'nrwl' }}
@@ -185,7 +194,7 @@ jobs:
       matrix: ${{fromJson(needs.prepare-matrix.outputs.matrix)}} # Load matrix from previous job
       fail-fast: false
 
-    name: ${{ matrix.os_name }}/${{ matrix.package_manager }}/${{ matrix.node_version }} ${{ join(matrix.project) }}
+    name: ${{ matrix.job_name }}
     steps:
       - name: Checkout
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
@@ -434,6 +443,7 @@ jobs:
           E2E_STARTED_AT: ${{ steps.before-e2e.outputs.timestamp }}
           E2E_OUTCOME: ${{ matrix.os == 'macos-latest' && steps.e2e-run-npm.outcome || steps.e2e-run-pnpm.outcome }}
           JOB_STATUS: ${{ job.status }}
+          CHECK_RUN_ID: ${{ job.check_run_id }}
         run: |
           duration=0
           test_started=false
@@ -450,9 +460,11 @@ jobs:
           esac
 
           mkdir -p outputs
+          # check_run_id stays a string, so an empty value cannot fail this step.
           jq --arg status "$outcome" --argjson duration "$duration" \
             --argjson test_started "$test_started" \
-            '. + {status: $status, duration: $duration, test_started: $test_started}' \
+            --arg check_run_id "$CHECK_RUN_ID" \
+            '. + {status: $status, duration: $duration, test_started: $test_started, check_run_id: $check_run_id}' \
             <<< "$MATRIX" > outputs/matrix.json
 
       - name: Upload matrix config
@@ -474,20 +486,31 @@ jobs:
   process-result:
     if: ${{ always() && github.repository_owner == 'nrwl' && github.event_name != 'workflow_dispatch' }}
     runs-on: ubuntu-latest
-    needs: [prepare-matrix, e2e]
+    needs: [preinstall, prepare-matrix, e2e]
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 15
     outputs:
       message: ${{ steps.process-json.outputs.slack_message }}
       proj_duration: ${{ steps.process-json.outputs.slack_proj_duration }}
       pm_duration: ${{ steps.process-json.outputs.slack_pm_duration }}
       codeowners: ${{ steps.process-json.outputs.codeowners }}
-      has_golden_failures: ${{ steps.process-json.outputs.has_golden_failures }}
+      status: ${{ steps.process-json.outputs.status }}
     steps:
       - name: Checkout
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           fetch-depth: 0
           filter: tree:0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          check-latest: true
+          package-manager-cache: false
 
       - name: Prepare dir for output
         run: mkdir -p outputs
@@ -515,31 +538,16 @@ jobs:
         id: process-json
         env:
           GH_TOKEN: ${{ github.token }}
+          PREPARE_MATRIX_RESULT: ${{ needs.prepare-matrix.result }}
+          PREINSTALL_RESULT: ${{ needs.preinstall.result }}
+          E2E_RESULT: ${{ needs.e2e.result }}
           EXPECTED_MATRIX: ${{ needs.prepare-matrix.outputs.matrix }}
           MATRIX_RESULTS: ${{ steps.combine-json.outputs.combined }}
         run: |
-          printf '%s' "$MATRIX_RESULTS" | npx tsx .github/workflows/nightly/process-result.ts
+          printf '%s' "$MATRIX_RESULTS" | node .github/workflows/nightly/process-result.ts
 
-  report-failure:
-    if: ${{ always() && needs.process-result.outputs.has_golden_failures == 'true' && github.repository_owner == 'nrwl' && github.event_name != 'workflow_dispatch' }}
-    needs: process-result
-    runs-on: ubuntu-latest
-    name: Report failure
-    timeout-minutes: 10
-    steps:
-      - name: Send notification
-        uses: ravsamhq/notify-slack-action@be814b201e233b2dc673608aa46e5447c8ab13f2 # v11
-        with:
-          status: 'failure'
-          message_format: '${{ needs.process-result.outputs.message }}'
-          notification_title: 'Golden Test Failure'
-          footer: '<{run_url}|View Run> / Last commit <{commit_url}|{commit_sha}>'
-          mention_groups: ${{ needs.process-result.outputs.codeowners }}
-        env:
-          SLACK_WEBHOOK_URL: ${{ secrets.ACTION_MONITORING_SLACK }}
-
-  report-success:
-    if: ${{ always() && needs.process-result.outputs.has_golden_failures == 'false' && github.repository_owner == 'nrwl' && github.event_name != 'workflow_dispatch' }}
+  report-status:
+    if: ${{ always() && github.repository_owner == 'nrwl' && github.event_name != 'workflow_dispatch' }}
     needs: process-result
     runs-on: ubuntu-latest
     name: Report status
@@ -548,10 +556,11 @@ jobs:
       - name: Send notification
         uses: ravsamhq/notify-slack-action@be814b201e233b2dc673608aa46e5447c8ab13f2 # v11
         with:
-          status: 'success'
-          message_format: '${{ needs.process-result.outputs.message }}'
-          notification_title: '✅ Golden Tests: All Passed!'
+          status: ${{ needs.process-result.result == 'success' && needs.process-result.outputs.status || 'failure' }}
+          message_format: ${{ needs.process-result.outputs.message || '⚠️ Nightly incomplete. The reporter could not verify the matrix results.' }}
+          notification_title: 'Nightly E2E'
           footer: '<{run_url}|View Run> / Last commit <{commit_url}|{commit_sha}>'
+          mention_groups: ${{ needs.process-result.outputs.codeowners }}
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.ACTION_MONITORING_SLACK }}
 

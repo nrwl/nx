@@ -61,7 +61,22 @@ exports[`task planner > should build plans where the project graph has circular 
 }
 `;
 
-exports[`task planner > should deduplicate overlapping external closures for all inputs without losing sibling project inputs > overlapping external all hash 1`] = `
+exports[`task planner > should hash executors 1`] = `
+{
+  "proj:lint": [
+    "workspace:[{workspaceRoot}/global1]",
+    "workspace:[{workspaceRoot}/nx.json,{workspaceRoot}/.gitignore,{workspaceRoot}/.nxignore]",
+    "env:NX_CLOUD_ENCRYPTION_KEY",
+    "proj:libs/proj/**/*",
+    "proj:ProjectConfiguration",
+    "proj:TsConfig",
+    "npm:@nx/devkit",
+    "npm:@nx/eslint",
+  ],
+}
+`;
+
+exports[`task planner > should hash overlapping external closures once for all inputs without losing sibling project inputs > overlapping external all hash 1`] = `
 {
   "details": {
     "AllExternalDependencies": "13071596994106544840",
@@ -73,10 +88,6 @@ exports[`task planner > should deduplicate overlapping external closures for all
     "child:libs/child/prod.ts": "17460304510590350900",
     "child:libs/child/test.ts": "9715787436246475577",
     "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
-    "npm:@nx/left": "11507288172457604164",
-    "npm:leaf": "11507288172457604164",
-    "npm:right": "11507288172457604164",
-    "npm:shared": "11507288172457604164",
     "workspace:[{workspaceRoot}/nx.json,{workspaceRoot}/.gitignore,{workspaceRoot}/.nxignore]": "9198976360534335893",
   },
   "inputs": {
@@ -86,10 +97,6 @@ exports[`task planner > should deduplicate overlapping external closures for all
     ],
     "external": [
       "AllExternalDependencies",
-      "npm:@nx/left",
-      "npm:leaf",
-      "npm:right",
-      "npm:shared",
     ],
     "files": [
       "libs/child/prod.ts",
@@ -98,11 +105,11 @@ exports[`task planner > should deduplicate overlapping external closures for all
     ],
     "runtime": [],
   },
-  "value": "14700080009547495206",
+  "value": "11742450283954250262",
 }
 `;
 
-exports[`task planner > should deduplicate overlapping external closures for executor inputs without losing sibling project inputs > overlapping external executor hash 1`] = `
+exports[`task planner > should hash overlapping external closures once for executor inputs without losing sibling project inputs > overlapping external executor hash 1`] = `
 {
   "details": {
     "app:ProjectConfiguration": "16742437351803050589",
@@ -141,7 +148,7 @@ exports[`task planner > should deduplicate overlapping external closures for exe
 }
 `;
 
-exports[`task planner > should deduplicate overlapping external closures for explicit inputs without losing sibling project inputs > overlapping external explicit hash 1`] = `
+exports[`task planner > should hash overlapping external closures once for explicit inputs without losing sibling project inputs > overlapping external explicit hash 1`] = `
 {
   "details": {
     "app:ProjectConfiguration": "17530813657774869408",
@@ -180,21 +187,6 @@ exports[`task planner > should deduplicate overlapping external closures for exp
 }
 `;
 
-exports[`task planner > should hash executors 1`] = `
-{
-  "proj:lint": [
-    "workspace:[{workspaceRoot}/global1]",
-    "workspace:[{workspaceRoot}/nx.json,{workspaceRoot}/.gitignore,{workspaceRoot}/.nxignore]",
-    "env:NX_CLOUD_ENCRYPTION_KEY",
-    "proj:libs/proj/**/*",
-    "proj:ProjectConfiguration",
-    "proj:TsConfig",
-    "npm:@nx/devkit",
-    "npm:@nx/eslint",
-  ],
-}
-`;
-
 exports[`task planner > should include npm projects 1`] = `
 {
   "app:build": [
@@ -203,7 +195,6 @@ exports[`task planner > should include npm projects 1`] = `
     "app:apps/app/**/*",
     "app:ProjectConfiguration",
     "app:TsConfig",
-    "npm:react",
     "AllExternalDependencies",
   ],
 }

@@ -2,10 +2,27 @@ import {
   addProjectConfiguration,
   logger,
   readProjectConfiguration,
+  type TargetConfiguration,
+  updateJson,
   type Tree,
 } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { convertToApplicationExecutor } from './convert-to-application-executor';
+
+function readTargets(tree: Tree, projectName: string) {
+  const { targets } = readProjectConfiguration(tree, projectName);
+  if (!targets) {
+    throw new Error(`Project "${projectName}" has no targets.`);
+  }
+  return targets;
+}
+
+function readConfigurations(target: TargetConfiguration) {
+  if (!target.configurations) {
+    throw new Error('Target has no configurations.');
+  }
+  return target.configurations;
+}
 
 describe('convert-to-application-executor generator', () => {
   let tree: Tree;
@@ -34,7 +51,7 @@ describe('convert-to-application-executor generator', () => {
       await convertToApplicationExecutor(tree, {});
 
       const project = readProjectConfiguration(tree, 'app1');
-      expect(project.targets.build.executor).toBe(expected);
+      expect(project.targets?.build.executor).toBe(expected);
     }
   );
 
@@ -57,8 +74,8 @@ describe('convert-to-application-executor generator', () => {
     await convertToApplicationExecutor(tree, {});
 
     const project = readProjectConfiguration(tree, 'app1');
-    expect(project.targets.build.executor).toBe('@nx/angular:webpack-browser');
-    expect(project.targets.build.options.customWebpackConfig).toStrictEqual({
+    expect(project.targets?.build.executor).toBe('@nx/angular:webpack-browser');
+    expect(project.targets?.build.options.customWebpackConfig).toStrictEqual({
       path: 'app1/webpack.config.js',
     });
   });
@@ -79,32 +96,164 @@ describe('convert-to-application-executor generator', () => {
 
     await convertToApplicationExecutor(tree, {});
 
-    const project = readProjectConfiguration(tree, 'app1');
-    expect(project.targets.build.options.browser).toBe('app1/main.ts');
-    expect(project.targets.build.options.main).toBeUndefined();
+    const { build } = readTargets(tree, 'app1');
+    expect(build.options.browser).toBe('app1/main.ts');
+    expect(build.options.main).toBeUndefined();
   });
 
-  it('should rename "ngswConfigPath" to "serviceWorker"', async () => {
+  it.each([
+    [
+      { serviceWorker: true, ngswConfigPath: 'app1/custom-ngsw.json' },
+      undefined,
+      'app1/custom-ngsw.json',
+      undefined,
+    ],
+    [{ serviceWorker: true }, undefined, 'app1/ngsw-config.json', undefined],
+    [
+      { ngswConfigPath: 'app1/custom-ngsw.json' },
+      { serviceWorker: true },
+      undefined,
+      'app1/custom-ngsw.json',
+    ],
+    [
+      { serviceWorker: false, ngswConfigPath: 'app1/custom-ngsw.json' },
+      undefined,
+      false,
+      undefined,
+    ],
+    [
+      { serviceWorker: true },
+      { ngswConfigPath: 'app1/ngsw-config.prod.json' },
+      'app1/ngsw-config.json',
+      'app1/ngsw-config.prod.json',
+    ],
+  ])(
+    'should convert the service worker options %j with production %j to "serviceWorker" %j and %j',
+    async (
+      options,
+      production,
+      expectedServiceWorker,
+      expectedProductionServiceWorker
+    ) => {
+      addProjectConfiguration(tree, 'app1', {
+        root: 'app1',
+        projectType: 'application',
+        targets: {
+          build: {
+            executor: '@angular-devkit/build-angular:browser',
+            options,
+            ...(production ? { configurations: { production } } : {}),
+          },
+        },
+      });
+
+      await convertToApplicationExecutor(tree, {});
+
+      const { build } = readTargets(tree, 'app1');
+      expect(build.options.serviceWorker).toBe(expectedServiceWorker);
+      expect(build.options.ngswConfigPath).toBeUndefined();
+      expect(build.configurations?.production?.serviceWorker).toBe(
+        expectedProductionServiceWorker
+      );
+      expect(build.configurations?.production?.ngswConfigPath).toBeUndefined();
+    }
+  );
+
+  it.each([
+    ['@angular-devkit/build-angular:browser', false],
+    ['build', undefined],
+  ])(
+    'should convert the service worker enabled by the "%s" target defaults',
+    async (targetDefaultsKey, expectedDevelopmentServiceWorker) => {
+      updateJson(tree, 'nx.json', (json) => {
+        json.targetDefaults = {
+          [targetDefaultsKey]: {
+            options: { serviceWorker: true },
+            configurations: {
+              development: { serviceWorker: false },
+              staging: { serviceWorker: true },
+            },
+          },
+        };
+        return json;
+      });
+      addProjectConfiguration(tree, 'app1', {
+        root: 'app1',
+        projectType: 'application',
+        targets: {
+          build: {
+            executor: '@angular-devkit/build-angular:browser',
+            options: { ngswConfigPath: 'app1/custom-ngsw.json' },
+            configurations: {
+              production: { ngswConfigPath: 'app1/ngsw-config.prod.json' },
+              development: { optimization: false },
+              staging: { serviceWorker: false },
+            },
+          },
+        },
+      });
+
+      await convertToApplicationExecutor(tree, {});
+
+      const { build } = readTargets(tree, 'app1');
+      const configurations = readConfigurations(build);
+      expect(build.options.serviceWorker).toBe('app1/custom-ngsw.json');
+      expect(configurations.production.serviceWorker).toBe(
+        'app1/ngsw-config.prod.json'
+      );
+      expect(configurations.development.serviceWorker).toBe(
+        expectedDevelopmentServiceWorker
+      );
+      expect(configurations.staging.serviceWorker).toBe(false);
+    }
+  );
+
+  it('should not enable a service worker that only the target defaults enable', async () => {
+    updateJson(tree, 'nx.json', (json) => {
+      json.targetDefaults = {
+        '@angular-devkit/build-angular:browser': {
+          options: {
+            serviceWorker: true,
+            ngswConfigPath: 'app1/ngsw-config.json',
+          },
+          configurations: { offline: { serviceWorker: false } },
+        },
+      };
+      return json;
+    });
     addProjectConfiguration(tree, 'app1', {
       root: 'app1',
       projectType: 'application',
       targets: {
         build: {
           executor: '@angular-devkit/build-angular:browser',
-          options: {
-            ngswConfigPath: 'app1/ngsw-config.json',
-          },
+          options: { optimization: true },
         },
       },
     });
 
     await convertToApplicationExecutor(tree, {});
 
-    const project = readProjectConfiguration(tree, 'app1');
-    expect(project.targets.build.options.serviceWorker).toBe(
-      'app1/ngsw-config.json'
-    );
-    expect(project.targets.build.options.ngswConfigPath).toBeUndefined();
+    const { build } = readTargets(tree, 'app1');
+    expect(build.options.serviceWorker).toBeUndefined();
+  });
+
+  it('should keep the service worker disabled for browser-esbuild targets without a config path', async () => {
+    addProjectConfiguration(tree, 'app1', {
+      root: 'app1',
+      projectType: 'application',
+      targets: {
+        build: {
+          executor: '@angular-devkit/build-angular:browser-esbuild',
+          options: { serviceWorker: true },
+        },
+      },
+    });
+
+    await convertToApplicationExecutor(tree, {});
+
+    const { build } = readTargets(tree, 'app1');
+    expect(build.options.serviceWorker).toBe(false);
   });
 
   it('should convert a string value for "polyfills" to an array', async () => {
@@ -124,7 +273,7 @@ describe('convert-to-application-executor generator', () => {
     await convertToApplicationExecutor(tree, {});
 
     const project = readProjectConfiguration(tree, 'app1');
-    expect(project.targets.build.options.polyfills).toStrictEqual(['zone.js']);
+    expect(project.targets?.build.options.polyfills).toStrictEqual(['zone.js']);
   });
 
   it('should update "outputs"', async () => {
@@ -146,7 +295,7 @@ describe('convert-to-application-executor generator', () => {
     await convertToApplicationExecutor(tree, {});
 
     const project = readProjectConfiguration(tree, 'app1');
-    expect(project.targets.build.outputs).toStrictEqual([
+    expect(project.targets?.build.outputs).toStrictEqual([
       '{options.outputPath.base}',
     ]);
   });
@@ -169,7 +318,7 @@ describe('convert-to-application-executor generator', () => {
     await convertToApplicationExecutor(tree, {});
 
     const project = readProjectConfiguration(tree, 'app1');
-    const { outputPath, resourcesOutputPath } = project.targets.build.options;
+    const { outputPath, resourcesOutputPath } = project.targets?.build?.options;
     expect(outputPath).toStrictEqual({ base: 'dist/app1' });
     expect(resourcesOutputPath).toBeUndefined();
   });
@@ -192,7 +341,7 @@ describe('convert-to-application-executor generator', () => {
     await convertToApplicationExecutor(tree, {});
 
     const project = readProjectConfiguration(tree, 'app1');
-    const { outputPath, resourcesOutputPath } = project.targets.build.options;
+    const { outputPath, resourcesOutputPath } = project.targets?.build?.options;
     expect(outputPath).toStrictEqual({ base: 'dist/app1', media: 'resources' });
     expect(resourcesOutputPath).toBeUndefined();
   });
@@ -215,7 +364,7 @@ describe('convert-to-application-executor generator', () => {
     await convertToApplicationExecutor(tree, {});
 
     const project = readProjectConfiguration(tree, 'app1');
-    expect(project.targets.build.options.outputPath).toStrictEqual({
+    expect(project.targets?.build.options.outputPath).toStrictEqual({
       base: 'dist/app1',
       media: 'resources',
     });
@@ -242,15 +391,9 @@ describe('convert-to-application-executor generator', () => {
 
     await convertToApplicationExecutor(tree, {});
 
-    const project = readProjectConfiguration(tree, 'app1');
-    expect(
-      project.targets.build.configurations.development.buildOptimizer
-    ).toBeUndefined();
-    expect(
-      project.targets.build.configurations.development.vendorChunk
-    ).toBeUndefined();
-    expect(
-      project.targets.build.configurations.development.commonChunk
-    ).toBeUndefined();
+    const { development } = readConfigurations(readTargets(tree, 'app1').build);
+    expect(development.buildOptimizer).toBeUndefined();
+    expect(development.vendorChunk).toBeUndefined();
+    expect(development.commonChunk).toBeUndefined();
   });
 });

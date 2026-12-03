@@ -134,7 +134,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   private readonly pluginPath: string;
   private readonly shouldRegisterTSTranspiler: boolean;
 
-  private lifecycle: PluginLifecycleManager;
+  private lifecycle: PluginLifecycleManager | undefined;
   private exitHandler:
     | ((code: number | null, signal: NodeJS.Signals | null) => void)
     | null = null;
@@ -197,7 +197,12 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   }
 
   private async spawnAndConnect(): Promise<LoadResultPayload> {
-    const { worker, socket } = await startPluginWorker(this.name);
+    const { worker, socket } = await startPluginWorker(
+      this.name,
+      this.root,
+      this.pluginPath,
+      this.shouldRegisterTSTranspiler
+    );
     this.worker = worker;
     this.socket = socket;
 
@@ -226,7 +231,13 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       })
     );
 
-    return this.sendLoadMessage();
+    const loadSentAt = performance.now();
+    return this.sendLoadMessage().finally(() =>
+      performance.measure(`load-plugin-worker:${this.name}`, {
+        start: loadSentAt,
+        end: performance.now(),
+      })
+    );
   }
 
   /**
@@ -358,6 +369,9 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         },
       });
 
+      if (!this.socket) {
+        throw new Error('The plugin worker socket is not connected');
+      }
       sendMessageOverSocket(this.socket, {
         type: 'load',
         payload: {
@@ -386,14 +400,15 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       loadResult.hasPostTasksExecution && 'postTasksExecution'
     );
 
-    this.lifecycle = new PluginLifecycleManager(registeredHooks);
+    const lifecycle = new PluginLifecycleManager(registeredHooks);
+    this.lifecycle = lifecycle;
 
     const shutdown = (hookName: Hook) => this.shutdownIfInactive(hookName);
     const wrap = <TArgs extends unknown[], TReturn>(
       hook: Hook,
       hookFn: (...args: TArgs) => Promise<TReturn>
     ) =>
-      this.lifecycle.wrapHook(
+      lifecycle.wrapHook(
         hook,
         async (...args: TArgs) => {
           await this.ensureAlive();
@@ -482,7 +497,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     }
 
     // Shut down immediately if no graph phase hooks
-    if (this.lifecycle.shouldShutdownImmediately()) {
+    if (lifecycle.shouldShutdownImmediately()) {
       this.shutdown();
     }
   }
@@ -532,6 +547,9 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         },
       });
 
+      if (!this.socket) {
+        throw new Error('The plugin worker socket is not connected');
+      }
       sendMessageOverSocket(this.socket, {
         type,
         payload,
@@ -624,8 +642,10 @@ export class IsolatedPlugin implements LoadedNxPlugin {
           const { getProcessMetricsService } = await require(
             require.resolve('../../../tasks-runner/process-metrics-service')
           );
+          const pid = this.worker?.pid;
+          if (!pid) return;
           getProcessMetricsService().registerMainCliSubprocess(
-            this.worker.pid,
+            pid,
             `${this.name}${this.index !== undefined ? ` (${this.index})` : ''}`
           );
         }
@@ -638,6 +658,10 @@ export class IsolatedPlugin implements LoadedNxPlugin {
 
 // --- Worker Spawning Utilities ---
 
+declare global {
+  var nxPluginWorkerCount: number;
+}
+
 global.nxPluginWorkerCount ??= 0;
 
 export function getPluginWorkerSocketId(): string {
@@ -647,7 +671,12 @@ export function getPluginWorkerSocketId(): string {
   )}`;
 }
 
-async function startPluginWorker(name: string) {
+async function startPluginWorker(
+  name: string,
+  root: string,
+  pluginPath: string,
+  shouldRegisterTSTranspiler: boolean
+) {
   performance.mark(`start-plugin-worker:${name}`);
 
   const isWorkerTypescript = path.extname(__filename) === '.ts';
@@ -678,6 +707,7 @@ async function startPluginWorker(name: string) {
   // enforces.
   const ipcPath = getPluginOsSocketPath(getPluginWorkerSocketId());
 
+  performance.mark(`spawn-plugin-worker:${name}`);
   const worker = spawn(
     process.execPath,
     [
@@ -686,21 +716,44 @@ async function startPluginWorker(name: string) {
       ...getPluginResolveConditionNodeArgs(),
       // swc transpiles without type-checking: ~7x faster to boot, and this is
       // paid once per worker spawn.
-      ...(isWorkerTypescript ? ['--require', '@swc-node/register'] : []),
+      //
+      // Resolve the register hook to an absolute path: the worker is spawned
+      // with `cwd: root` (the workspace root), and node resolves a bare
+      // `--require` specifier relative to the child's cwd. A workspace root
+      // without a hoisted `node_modules/@swc-node/register` (e.g. temp/virtual
+      // test workspaces) would otherwise fail with "Cannot find module
+      // '@swc-node/register'" and the worker would exit before connecting.
+      ...(isWorkerTypescript
+        ? ['--require', require.resolve('@swc-node/register')]
+        : []),
       workerPath,
       ipcPath,
       name,
       // The host's root. The worker validates against this rather than re-resolving,
       // so the two agree by construction.
       workspaceRoot,
+      // Enough for the worker to start importing the plugin module before we
+      // connect. The plugin's configuration is deliberately NOT passed here:
+      // `PluginConfiguration.options` is arbitrary user JSON from nx.json, and
+      // a command line is readable by any local user via `ps -ww` (and would be
+      // recorded verbatim into the NX_PERF_LOGGING report). It stays on the
+      // socket, in the `load` message.
+      pluginPath,
+      shouldRegisterTSTranspiler ? '1' : '0',
     ],
     {
       stdio: ['ignore', 'pipe', 'pipe'],
       env,
+      cwd: root,
       detached: true,
       shell: false,
       windowsHide: true,
     }
+  );
+
+  performance.measure(
+    `spawn-plugin-worker:${name}`,
+    `spawn-plugin-worker:${name}`
   );
 
   logger.verbose(
@@ -859,8 +912,13 @@ export function describeWorkerExit(
   return '(no exit code or signal reported)';
 }
 
+type WorkerStartupFailureMarks = {
+  [PLUGIN_WORKER_STARTUP_FAILURE]?: boolean;
+  [PLUGIN_WORKER_SOCKET_REFUSED]?: RefusedSocketOperation;
+};
+
 function markWorkerStartupFailure(
-  error: Error,
+  error: Error & WorkerStartupFailureMarks,
   refused?: RefusedSocketOperation
 ): Error {
   error[PLUGIN_WORKER_STARTUP_FAILURE] = true;
@@ -871,17 +929,37 @@ function markWorkerStartupFailure(
 }
 
 export function isPluginWorkerStartupFailure(error: unknown): boolean {
-  return Boolean(error?.[PLUGIN_WORKER_STARTUP_FAILURE]);
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    PLUGIN_WORKER_STARTUP_FAILURE in error &&
+    Boolean(error[PLUGIN_WORKER_STARTUP_FAILURE])
+  );
 }
 
 export function isPluginWorkerSocketRefusal(error: unknown): boolean {
-  return Boolean(error?.[PLUGIN_WORKER_SOCKET_REFUSED]);
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    PLUGIN_WORKER_SOCKET_REFUSED in error &&
+    Boolean(error[PLUGIN_WORKER_SOCKET_REFUSED])
+  );
 }
 
 export function getRefusedSocketOperation(
   error: unknown
 ): RefusedSocketOperation | undefined {
-  return error?.[PLUGIN_WORKER_SOCKET_REFUSED];
+  if (
+    typeof error !== 'object' ||
+    error === null ||
+    !(PLUGIN_WORKER_SOCKET_REFUSED in error)
+  ) {
+    return undefined;
+  }
+  const operation = error[PLUGIN_WORKER_SOCKET_REFUSED];
+  return operation === 'bind' || operation === 'connect'
+    ? operation
+    : undefined;
 }
 
 function getTypeName(u: unknown): string {

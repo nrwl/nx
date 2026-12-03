@@ -2,9 +2,9 @@
 /**
  * Generates the Agent Skills Discovery index (RFC v0.2.0) that nx.dev serves at
  * /.well-known/agent-skills/, from the skills published in
- * nrwl/nx-ai-agents-config. It reads generated/.agents/skills, the copy that
- * `nx configure-ai-agents` installs, whose SKILL.md files already carry their
- * name and description in frontmatter.
+ * nrwl/nx-ai-agents-config. It reads the skills of the nx and nx-cloud agent
+ * plugins, whose SKILL.md files already carry their name and description in
+ * frontmatter.
  *
  * The output is build-time only and gitignored. Vendoring the skills into this
  * repo meant every upstream edit landed here as a large diff, three of them
@@ -21,7 +21,7 @@ import { gzipSync } from 'node:zlib';
 import { parse as parseYaml } from 'yaml';
 
 const REPO = 'nrwl/nx-ai-agents-config';
-const SOURCE_DIR = 'generated/.agents/skills';
+const SOURCE_DIRS = ['plugins/nx/skills', 'plugins/nx-cloud/skills'];
 const SCHEMA = 'https://schemas.agentskills.io/discovery/0.2.0/schema.json';
 const PUBLIC_PATH = '/.well-known/agent-skills';
 
@@ -130,11 +130,18 @@ const tree = await githubJson(
   `https://api.github.com/repos/${REPO}/git/trees/${commit.sha}?recursive=1`
 );
 
+/** The source directory a path lies in, if any. */
+function sourceDirOf(path) {
+  return SOURCE_DIRS.find((dir) => path.startsWith(`${dir}/`));
+}
+
 const blobs = tree.tree.filter(
-  (node) => node.type === 'blob' && node.path.startsWith(`${SOURCE_DIR}/`)
+  (node) => node.type === 'blob' && sourceDirOf(node.path)
 );
-if (blobs.length === 0) {
-  throw new Error(`No files found under ${SOURCE_DIR} in ${REPO}`);
+for (const dir of SOURCE_DIRS) {
+  if (!blobs.some((node) => node.path.startsWith(`${dir}/`))) {
+    throw new Error(`No files found under ${dir} in ${REPO}`);
+  }
 }
 
 const rawBase = `https://raw.githubusercontent.com/${REPO}/${commit.sha}`;
@@ -149,10 +156,19 @@ const contents = new Map(
 
 /** Group the fetched blobs by skill, keyed by their path inside the skill. */
 const bySkill = new Map();
+const skillSource = new Map();
 for (const [path, content] of contents) {
-  const rest = path.slice(SOURCE_DIR.length + 1);
+  const dir = sourceDirOf(path);
+  const rest = path.slice(dir.length + 1);
   const slash = rest.indexOf('/');
   const skillName = rest.slice(0, slash);
+  // Both plugins publish into one flat index, so a name may only appear once.
+  if (skillSource.has(skillName) && skillSource.get(skillName) !== dir) {
+    throw new Error(
+      `Skill ${skillName} is in both ${skillSource.get(skillName)} and ${dir}`
+    );
+  }
+  skillSource.set(skillName, dir);
   if (!bySkill.has(skillName)) bySkill.set(skillName, new Map());
   bySkill.get(skillName).set(rest.slice(slash + 1), content);
 }

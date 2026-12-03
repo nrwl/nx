@@ -257,7 +257,6 @@ const learnGroups: SidebarItems = [
             link: 'enterprise/publish-conformance-rules-to-nx-cloud',
           },
           { label: 'Custom workflows', link: 'enterprise/custom-workflows' },
-          { label: 'Activate license', link: 'enterprise/activate-license' },
           {
             label: 'Single tenant',
             collapsed: true,
@@ -323,6 +322,10 @@ const learnGroups: SidebarItems = [
       {
         label: 'Distribute task execution (workers)',
         link: 'features/ci-features/distribute-task-execution',
+      },
+      {
+        label: 'Optimize e2e test execution',
+        link: 'features/ci-features/split-and-cache-e2e-tests',
       },
       {
         label: 'Self-healing CI',

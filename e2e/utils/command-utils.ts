@@ -9,6 +9,7 @@ import { existsSync } from 'fs-extra';
 import * as isCI from 'is-ci';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
+import { execSyncRecorded, recordCommand } from './cast-recorder';
 import { packageInstall, tmpProjPath } from './create-project-utils';
 import {
   ensureCypressInstallation,
@@ -26,6 +27,19 @@ import {
 import { logError, logInfo, secondsSince } from './log-utils';
 import { promisifiedTreeKill } from './process-utils';
 
+/** The error `execSync` throws on a non-zero exit or timeout. */
+export interface ExecSyncError extends Error {
+  stdout: string;
+  stderr: string;
+  status: number | null;
+  signal: NodeJS.Signals | null;
+  killed?: boolean;
+}
+
+export function isExecSyncError(e: unknown): e is ExecSyncError {
+  return typeof e === 'object' && e !== null && 'stdout' in e && 'stderr' in e;
+}
+
 export interface RunCmdOpts {
   silenceError?: boolean;
   env?: Record<string, string | undefined>;
@@ -36,6 +50,8 @@ export interface RunCmdOpts {
   timeout?: number;
   /** Override daemon mode for this call. Defaults to `true`; set `false` to exercise the non-daemon path. */
   daemon?: boolean;
+  /** Runs in a pseudo-terminal for the recording; stdout and stderr then arrive merged. */
+  tty?: boolean;
 }
 
 /**
@@ -76,7 +92,7 @@ export function runCommand(
     ...childProcessOptions
   } = options ?? {};
   try {
-    const r = execSync(command, {
+    const r = execSyncRecorded(command, {
       cwd: tmpProjPath(),
       stdio: 'pipe',
       env: {
@@ -100,6 +116,7 @@ export function runCommand(
 
     return stripVTControlCharacters(r as string);
   } catch (e) {
+    if (!isExecSyncError(e)) throw e;
     // Intentional: some commands (e.g. `npm ls`) exit non-zero but still produce useful output.
     logError(`Original command: ${command}`, `${e.stdout}\n\n${e.stderr}`);
     if (!failOnError && (e.stdout || e.stderr)) {
@@ -260,6 +277,7 @@ export function runCommandAsync(
     silenceError: false,
   }
 ): Promise<{ stdout: string; stderr: string; combinedOutput: string }> {
+  const recording = recordCommand(command);
   return new Promise((resolve, reject) => {
     exec(
       command,
@@ -277,6 +295,8 @@ export function runCommandAsync(
         encoding: 'utf-8',
       },
       (err, stdout, stderr) => {
+        recording?.output(`${stdout}${stderr}`);
+        recording?.end(err ? (err.code ?? err.signal ?? 1) : 0);
         if (!opts.silenceError && err) {
           logError(`Original command: ${command}`, `${stdout}\n\n${stderr}`);
           reject(err);
@@ -355,6 +375,10 @@ export function runCommandUntil(
     windowsHide: false,
   });
   startedCommands.set(p, undefined);
+  const recording = recordCommand(`nx ${command}`);
+  p.stdout?.on('data', (c) => recording?.output(c.toString()));
+  p.stderr?.on('data', (c) => recording?.output(c.toString()));
+  p.on('close', (code, signal) => recording?.end(code ?? signal ?? 1));
   return new Promise((res, rej) => {
     let output = '';
     let complete = false;
@@ -391,7 +415,7 @@ export function runCommandUntil(
       }
     }, timeout);
 
-    function checkCriteria(c) {
+    function checkCriteria(c: Buffer | string) {
       if (complete) return;
       const text = c.toString();
       output += text;
@@ -447,12 +471,16 @@ export function runNgAdd(
     const pmc = getPackageManagerCommand();
     packageInstall(packageName, undefined, version);
     const fullCommand = pmc.run(`ng g ${packageName}:ng-add`, command ?? '');
-    const result = execSync(fullCommand, {
-      cwd: tmpProjPath(),
-      stdio: 'pipe',
-      env: { ...(opts.env || getStrippedEnvironmentVariables()) },
-      encoding: 'utf-8',
-    });
+    const result = execSyncRecorded(
+      fullCommand,
+      {
+        cwd: tmpProjPath(),
+        stdio: 'pipe',
+        env: { ...(opts.env || getStrippedEnvironmentVariables()) },
+        encoding: 'utf-8',
+      },
+      { tty: true }
+    );
 
     const r = stripVTControlCharacters(result);
 
@@ -466,6 +494,7 @@ export function runNgAdd(
 
     return r;
   } catch (e) {
+    if (!isExecSyncError(e)) throw e;
     if (opts.silenceError) {
       return e.stdout;
     } else {
@@ -524,23 +553,27 @@ export function runCLI(
     }${opts.redirectStderr ? ' 2>&1' : ''}`;
     logInfo(`Run Command: ${command}`);
     const startTime = performance.now();
-    const result = execSync(commandToRun, {
-      cwd: opts.cwd || tmpProjPath(),
-      env: {
-        CI: 'true',
-        // Daemon is normally off under CI; force it on so e2e exercises the same
-        // daemon-driven graph + watcher path real users hit. Override via opts.daemon = false.
-        NX_DAEMON: opts.daemon === false ? 'false' : 'true',
-        // Use new versioning by default in e2e tests
-        NX_INTERNAL_USE_LEGACY_VERSIONING: 'false',
-        ...getStrippedEnvironmentVariables(opts.cwd),
-        ...opts.env,
+    const result = execSyncRecorded(
+      commandToRun,
+      {
+        cwd: opts.cwd || tmpProjPath(),
+        env: {
+          CI: 'true',
+          // Daemon is normally off under CI; force it on so e2e exercises the same
+          // daemon-driven graph + watcher path real users hit. Override via opts.daemon = false.
+          NX_DAEMON: opts.daemon === false ? 'false' : 'true',
+          // Use new versioning by default in e2e tests
+          NX_INTERNAL_USE_LEGACY_VERSIONING: 'false',
+          ...getStrippedEnvironmentVariables(opts.cwd),
+          ...opts.env,
+        },
+        encoding: 'utf-8',
+        stdio: 'pipe',
+        maxBuffer: 50 * 1024 * 1024,
+        timeout: timeoutMs,
       },
-      encoding: 'utf-8',
-      stdio: 'pipe',
-      maxBuffer: 50 * 1024 * 1024,
-      timeout: timeoutMs,
-    });
+      { label: `nx ${command}`, tty: opts.tty }
+    );
     logInfo(`Run Command: ${command} (${secondsSince(startTime)}s)`);
 
     if (opts.verbose ?? isVerboseE2ERun()) {
@@ -556,6 +589,7 @@ export function runCLI(
     runCLI.lastExitCode = 0;
     return r;
   } catch (e) {
+    if (!isExecSyncError(e)) throw e;
     if (e.killed || e.signal) {
       const timeoutSec = Math.round(timeoutMs / 1000);
       const processOutput = stripVTControlCharacters(
@@ -612,6 +646,7 @@ export function runLernaCLI(
 
     return r;
   } catch (e) {
+    if (!isExecSyncError(e)) throw e;
     if (e.killed || e.signal) {
       const timeoutSec = Math.round(timeoutMs / 1000);
       const processOutput = stripVTControlCharacters(

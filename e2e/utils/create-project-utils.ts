@@ -1,4 +1,8 @@
-import { copySync, ensureDirSync, moveSync, removeSync } from 'fs-extra';
+// e2e projects compile this source directly, so they need the shim pulled in here.
+// oxlint-disable-next-line typescript/triple-slash-reference
+/// <reference path="./untyped-modules.d.ts" />
+
+import { ensureDirSync, moveSync, removeSync } from 'fs-extra';
 import * as isCI from 'is-ci';
 import {
   createFile,
@@ -32,13 +36,18 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { performance, PerformanceMeasure } from 'node:perf_hooks';
+// Nx's cache-restore copy: copies a folder's entries in parallel and keeps
+// symlinks as written, several times faster than fs-extra's copySync for a workspace.
+import { copy as copyWorkspace } from 'nx/src/native';
 import { resetWorkspaceContext } from 'nx/src/utils/workspace-context';
 import {
   getPackageManagerCommand,
+  isExecSyncError,
   runCLI,
   RunCmdOpts,
   runCommand,
 } from './command-utils';
+import { execSyncRecorded, recordStep } from './cast-recorder';
 import { logError, logInfo } from './log-utils';
 
 let projName: string;
@@ -222,8 +231,8 @@ export function newProject({
     const projScope = 'proj';
     const stagingDirectory = `${e2eCwd}/${projScope}`;
 
-    let createNxWorkspaceMeasure: PerformanceMeasure;
-    let packageInstallMeasure: PerformanceMeasure;
+    let createNxWorkspaceMeasure: PerformanceMeasure | undefined;
+    let packageInstallMeasure: PerformanceMeasure | undefined;
     let builtHere = false;
 
     // Namespace by package manager to avoid conflicts in test suites which include multiple package managers
@@ -240,21 +249,23 @@ export function newProject({
         removeSync(stagingDirectory);
         ensureDirSync(stagingDirectory);
         // Its own process because newProject() is synchronous and tar-stream is not.
-        execFileSync(
-          process.execPath,
-          [
-            join(
-              __dirname,
-              '..',
-              '..',
-              'scripts',
-              'local-registry',
-              'extract-e2e-base-workspace.mjs'
-            ),
-            sharedBase,
-            stagingDirectory,
-          ],
-          { stdio: 'pipe' }
+        recordStep('extract the shared base workspace', () =>
+          execFileSync(
+            process.execPath,
+            [
+              join(
+                __dirname,
+                '..',
+                '..',
+                'scripts',
+                'local-registry',
+                'extract-e2e-base-workspace.mjs'
+              ),
+              sharedBase,
+              stagingDirectory,
+            ],
+            { stdio: 'pipe' }
+          )
         );
         if (packageManager === 'pnpm') {
           alignPnpmStoreDir(stagingDirectory);
@@ -323,14 +334,19 @@ export function newProject({
         console.info('No packages to install');
       }
       // stop the daemon
-      execSync(`${getPackageManagerCommand({ packageManager }).runNx} reset`, {
-        cwd: stagingDirectory,
-        stdio: isVerbose() ? 'inherit' : 'pipe',
-        env: getStrippedEnvironmentVariables(stagingDirectory),
-      });
+      execSyncRecorded(
+        `${getPackageManagerCommand({ packageManager }).runNx} reset`,
+        {
+          cwd: stagingDirectory,
+          stdio: isVerbose() ? 'inherit' : 'pipe',
+          env: getStrippedEnvironmentVariables(stagingDirectory),
+        }
+      );
 
       if (keepBackup || builtOnce.has(packageManager)) {
-        copySync(stagingDirectory, backupPath);
+        recordStep('save a copy of the workspace for later tests', () =>
+          copyWorkspace(stagingDirectory, backupPath)
+        );
       } else {
         builtOnce.add(packageManager);
       }
@@ -346,7 +362,9 @@ export function newProject({
         moveSync(stagingDirectory, projectDirectory);
       }
     } else {
-      copySync(backupPath, projectDirectory);
+      recordStep('copy the saved workspace', () =>
+        copyWorkspace(backupPath, projectDirectory)
+      );
     }
 
     const dependencies = readJsonFile(
@@ -360,12 +378,16 @@ export function newProject({
       // pnpm creates sym links to the pnpm store,
       // we need to run the install again after copying the temp folder
       try {
-        execSync(getPackageManagerCommand().install, {
-          cwd: projectDirectory,
-          stdio: 'pipe',
-          env: { CI: 'true', ...process.env },
-          encoding: 'utf-8',
-        });
+        execSyncRecorded(
+          getPackageManagerCommand().install,
+          {
+            cwd: projectDirectory,
+            stdio: 'pipe',
+            env: { CI: 'true', ...process.env },
+            encoding: 'utf-8',
+          },
+          { tty: true }
+        );
         // pnpm 12 skips an install whose lockfile is unchanged, so the copied bin
         // shims keep NODE_PATHs into the staging directory the backup was built in.
         repointPnpmBinShims(
@@ -418,7 +440,10 @@ ${
     openInEditor(projectDirectory);
     return projScope;
   } catch (e) {
-    logError(`Failed to set up project for e2e tests.`, e.message);
+    logError(
+      `Failed to set up project for e2e tests.`,
+      e instanceof Error ? e.message : undefined
+    );
     throw e;
   }
 }
@@ -588,16 +613,20 @@ export function runCreateWorkspace(
   }
 
   try {
-    const create = execSync(`${command}${isVerbose() ? ' --verbose' : ''}`, {
-      cwd,
-      stdio: 'pipe',
-      env: {
-        CI: 'true',
-        NX_VERBOSE_LOGGING: isCI ? 'true' : 'false',
-        ...getStrippedEnvironmentVariables(),
+    const create = execSyncRecorded(
+      `${command}${isVerbose() ? ' --verbose' : ''}`,
+      {
+        cwd,
+        stdio: 'pipe',
+        env: {
+          CI: 'true',
+          NX_VERBOSE_LOGGING: isCI ? 'true' : 'false',
+          ...getStrippedEnvironmentVariables(),
+        },
+        encoding: 'utf-8',
       },
-      encoding: 'utf-8',
-    });
+      { tty: true }
+    );
 
     if (isVerbose()) {
       output.log({
@@ -609,6 +638,7 @@ export function runCreateWorkspace(
 
     return create;
   } catch (e) {
+    if (!isExecSyncError(e)) throw e;
     logError(`Original command: ${command}`, `${e.stdout}\n\n${e.stderr}`);
     throw e;
   }
@@ -643,12 +673,16 @@ export function runCreatePlugin(
   }
 
   try {
-    const create = execSync(`${command}${isVerbose() ? ' --verbose' : ''}`, {
-      cwd: e2eCwd,
-      stdio: 'pipe',
-      env: process.env,
-      encoding: 'utf-8',
-    });
+    const create = execSyncRecorded(
+      `${command}${isVerbose() ? ' --verbose' : ''}`,
+      {
+        cwd: e2eCwd,
+        stdio: 'pipe',
+        env: process.env,
+        encoding: 'utf-8',
+      },
+      { tty: true }
+    );
 
     if (isVerbose()) {
       output.log({
@@ -660,6 +694,7 @@ export function runCreatePlugin(
 
     return create;
   } catch (e) {
+    if (!isExecSyncError(e)) throw e;
     logError(`Original command: ${command}`, `${e.stdout}\n\n${e.stderr}`);
     throw e;
   }
@@ -683,12 +718,16 @@ export function packageInstall(
   } ${pkgsWithVersions}`;
 
   try {
-    const install = execSync(command, {
-      cwd,
-      stdio: isVerbose() ? 'inherit' : 'pipe',
-      env: process.env,
-      encoding: 'utf-8',
-    });
+    const install = execSyncRecorded(
+      command,
+      {
+        cwd,
+        stdio: isVerbose() ? 'inherit' : 'pipe',
+        env: process.env,
+        encoding: 'utf-8',
+      },
+      { tty: true }
+    );
 
     if (isVerbose()) {
       output.log({
@@ -700,6 +739,7 @@ export function packageInstall(
 
     return install;
   } catch (e) {
+    if (!isExecSyncError(e)) throw e;
     logError(`Original command: ${command}`, `${e.stdout}\n\n${e.stderr}`);
     throw e;
   }
@@ -707,11 +747,13 @@ export function packageInstall(
 
 /**
  * Creates a new Angular CLI workspace or restores a cached one if exists.
+ * `devDependencies` are installed with the workspace and kept in the cache.
  * @returns the workspace name
  */
 export function runNgNew(
   packageManager = getSelectedPackageManager(),
-  angularCliVersion = defaultAngularCliVersion
+  angularCliVersion = defaultAngularCliVersion,
+  devDependencies: Record<string, string> = {}
 ): string {
   const pmc = getPackageManagerCommand({ packageManager });
 
@@ -726,8 +768,10 @@ export function runNgNew(
     // The cached Angular CLI workspace includes symlinked node_modules/.bin entries.
     // If cleanup left the destination behind, fs-extra will fail while overwriting
     // those links, so always start from a clean restore target.
-    removeSync(tmpProjPath());
-    copySync(tmpBackupNgCliProjPath(), tmpProjPath());
+    recordStep('copy the saved Angular CLI workspace', () => {
+      removeSync(tmpProjPath());
+      copyWorkspace(tmpBackupNgCliProjPath(), tmpProjPath());
+    });
 
     if (isVerboseE2ERun()) {
       logInfo(
@@ -743,12 +787,16 @@ export function runNgNew(
   // Installed once below, after the ranges are pinned. Installing here would
   // resolve the latest minor, which npm then refuses to downgrade to the pin.
   const command = `${pmc.runUninstalledPackage} @angular/cli@${angularCliVersion} new ${projName} --package-manager=${packageManager} --skip-install`;
-  execSync(command, {
-    cwd: e2eCwd,
-    stdio: isVerbose() ? 'inherit' : 'pipe',
-    env: process.env,
-    encoding: 'utf-8',
-  });
+  execSyncRecorded(
+    command,
+    {
+      cwd: e2eCwd,
+      stdio: isVerbose() ? 'inherit' : 'pipe',
+      env: process.env,
+      encoding: 'utf-8',
+    },
+    { tty: true }
+  );
 
   // ensure angular packages are installed with ~ instead of ^ to prevent
   // potential failures when new minor versions are released
@@ -763,17 +811,24 @@ export function runNgNew(
   updateJson('package.json', (json) => {
     updateAngularDependencies(json.dependencies ?? {});
     updateAngularDependencies(json.devDependencies ?? {});
+    json.devDependencies = { ...json.devDependencies, ...devDependencies };
     return json;
   });
 
-  execSync(pmc.install, {
-    cwd: join(e2eCwd, projName),
-    stdio: isVerbose() ? 'inherit' : 'pipe',
-    env: process.env,
-    encoding: 'utf-8',
-  });
+  execSyncRecorded(
+    pmc.install,
+    {
+      cwd: join(e2eCwd, projName),
+      stdio: isVerbose() ? 'inherit' : 'pipe',
+      env: process.env,
+      encoding: 'utf-8',
+    },
+    { tty: true }
+  );
 
-  copySync(tmpProjPath(), tmpBackupNgCliProjPath());
+  recordStep('save a copy of the Angular CLI workspace for later tests', () =>
+    copyWorkspace(tmpProjPath(), tmpBackupNgCliProjPath())
+  );
 
   if (isVerboseE2ERun()) {
     logInfo(`NX`, `E2E created an Angular CLI project: ${tmpProjPath()}`);
@@ -898,7 +953,10 @@ export function newLernaWorkspace({
 
     return projScope;
   } catch (e) {
-    logError(`Failed to set up lerna workspace for e2e tests.`, e.message);
+    logError(
+      `Failed to set up lerna workspace for e2e tests.`,
+      e instanceof Error ? e.message : undefined
+    );
     throw e;
   }
 }

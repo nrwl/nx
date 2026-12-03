@@ -105,6 +105,7 @@ export {
 export {
   assertSupportedInstalledPackageVersion,
   assertSupportedPackageVersion,
+  getNpmAliasRange,
   getResolvedPackageVersion,
   getSatisfyingInstalledPackageVersion,
 } from './src/utils/version-floor';
@@ -284,9 +285,9 @@ export {
   getNxRequirePaths,
   getOutputs,
   getPrintableCommandArgsForTask,
+  getProjectSourceRoot,
   getRelativeProjectJsonSchemaPath,
   getSerializedArgsForTask,
-  getSourceDirOfDependentProjects,
   getTargetConfigurationForTask,
   getTargetInputs,
   getPath,
@@ -316,6 +317,7 @@ export {
   killProcessTreeGraceful,
   loadTsFile,
   matchGlobPaths,
+  matchPluginFiles,
   mergeTargetConfigurations,
   movePeerDependencyToDependencies,
   multiselectPrompt,

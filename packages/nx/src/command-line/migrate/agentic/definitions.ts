@@ -9,8 +9,6 @@ import {
   type VersionOutputReading,
 } from './types';
 
-// --- Claude Code ---------------------------------------------------------
-
 function claudeCodeWellKnownPaths(): string[] {
   if (process.platform === 'win32') {
     const home = process.env.USERPROFILE;
@@ -67,8 +65,6 @@ export const claudeCodeDefinition: AgentDefinition = {
   wellKnownPaths: claudeCodeWellKnownPaths,
 };
 
-// --- OpenAI Codex --------------------------------------------------------
-
 function codexWellKnownPaths(): string[] {
   return [];
 }
@@ -106,8 +102,6 @@ const codexDefinition: AgentDefinition = {
   binaryNames: ['codex'],
   wellKnownPaths: codexWellKnownPaths,
 };
-
-// --- OpenCode ------------------------------------------------------------
 
 function opencodeWellKnownPaths(): string[] {
   if (process.platform === 'win32') {
@@ -166,8 +160,6 @@ function readOpencodeVersionOutput(stdout: string): VersionOutputReading {
     : { kind: 'unrecognized' };
 }
 
-// --- GitHub Copilot CLI --------------------------------------------------
-
 // The install script's default for a non-root user. On Windows the script
 // installs through WinGet instead.
 function copilotCliWellKnownPaths(): string[] {
@@ -201,11 +193,26 @@ const copilotCliDefinition: AgentDefinition = {
       : { kind: 'unrecognized' },
 };
 
-// --- Registry ------------------------------------------------------------
+// The install scripts' default locations.
+function antigravityWellKnownPaths(): string[] {
+  if (process.platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA;
+    return localAppData ? [join(localAppData, 'agy', 'bin', 'agy.exe')] : [];
+  }
+  return [join(homedir(), '.local', 'bin', 'agy')];
+}
+
+const antigravityDefinition: AgentDefinition = {
+  id: 'antigravity',
+  displayName: 'Antigravity CLI',
+  binaryNames: ['agy'],
+  wellKnownPaths: antigravityWellKnownPaths,
+};
 
 export const AGENT_DEFINITIONS: readonly AgentDefinition[] = [
   claudeCodeDefinition,
   codexDefinition,
   opencodeDefinition,
   copilotCliDefinition,
+  antigravityDefinition,
 ];

@@ -45,6 +45,9 @@ export function updateTsConfigFiles(
   };
 
   const rootTsConfigPath = getRootTsConfigFileName(tree);
+  if (!rootTsConfigPath) {
+    throw new Error('Cannot find the root tsconfig file.');
+  }
 
   const { major: angularMajorVersion } = getInstalledAngularVersionInfo(tree);
   // Angular warns about emitDecoratorMetadata when isolatedModules is enabled,
@@ -137,7 +140,10 @@ function updateProjectIvyConfig(
   host: Tree,
   options: NormalizedSchema['libraryOptions']
 ) {
-  if (options.buildable || options.publishable) {
+  if (
+    (options.buildable || options.publishable) &&
+    !options.useLibraryBuilder
+  ) {
     return updateJson(
       host,
       `${options.projectRoot}/tsconfig.lib.prod.json`,

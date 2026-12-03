@@ -545,6 +545,33 @@ module.exports = composePlugins(withNx(), (config) => {
     expect(tree.exists(`${project.name}/webpack.config.old.js`)).toBe(false);
   });
 
+  it('should pass stylePreprocessorOptions through unchanged', async () => {
+    const project = createProject(tree, {
+      name: 'my-app',
+      root: 'apps/my-app',
+    });
+    tree.write(
+      `${project.root}/webpack.config.js`,
+      `
+      const { composePlugins, withNx } = require('@nx/webpack');
+      module.exports = composePlugins(
+        withNx({
+          stylePreprocessorOptions: { includePaths: ["apps/my-app/src/styles"] }
+        }),
+        (config) => config
+      );
+      `
+    );
+
+    await convertConfigToWebpackPluginGenerator(tree, {
+      project: project.name,
+    });
+
+    expect(tree.read(`${project.root}/webpack.config.js`, 'utf-8')).toContain(
+      `includePaths: ['apps/my-app/src/styles'],`
+    );
+  });
+
   it('should convert absolute options paths to relative paths during the conversion', async () => {
     const project = createProject(tree, {
       name: 'my-app',

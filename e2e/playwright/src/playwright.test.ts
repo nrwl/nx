@@ -10,6 +10,9 @@ import {
   runCLI,
   uniq,
 } from '@nx/e2e-utils';
+import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const TEN_MINS_MS = 600_000;
 
@@ -91,7 +94,12 @@ describe('Playwright E2E Test runner', () => {
         )}`
       );
 
-      const { targets } = JSON.parse(runCLI(`show project ${app}-e2e --json`));
+      // In a terminal, plugin warnings share the screen with the JSON.
+      const projectJson = join(tmpdir(), `${uniq('project')}.json`);
+      runCLI(`show project ${app}-e2e --json > "${projectJson}"`, {
+        tty: true,
+      });
+      const { targets } = JSON.parse(readFileSync(projectJson, 'utf-8'));
       expect(targets['e2e-ci--src/example.spec.ts'].dependsOn).toEqual([
         { projects: [app], target: 'preview', waitFor: 'ready' },
       ]);

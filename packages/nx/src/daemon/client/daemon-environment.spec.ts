@@ -326,6 +326,14 @@ describe('daemon environment', () => {
       expect(env.ELECTRON_NO_ASAR).toBeUndefined();
     });
 
+    it('should pass a perf logging report directory on, and nothing else', () => {
+      process.env.NX_PERF_LOGGING = '/tmp/profile-out';
+      expect(getDaemonSpawnEnv().NX_PERF_LOGGING).toBe('/tmp/profile-out');
+
+      process.env.NX_PERF_LOGGING = 'false';
+      expect(getDaemonSpawnEnv().NX_PERF_LOGGING).toBe('true');
+    });
+
     it('should not add ELECTRON_RUN_AS_NODE when the client does not have it', () => {
       delete process.env.ELECTRON_RUN_AS_NODE;
 
@@ -387,6 +395,41 @@ describe('daemon environment', () => {
       expect('NX_ALLOW_INSECURE_DIRECTORIES' in getDaemonSpawnEnv()).toBe(
         false
       );
+    });
+
+    it('should keep NX_ANALYTICS_PACKAGE_MANAGER_VERSION in the spawn env but not reflect it', () => {
+      delete process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION;
+      const base = hashDaemonClientEnv();
+      process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION = '10.0.0';
+
+      expect(getDaemonSpawnEnv().NX_ANALYTICS_PACKAGE_MANAGER_VERSION).toBe(
+        '10.0.0'
+      );
+      expect(
+        getDaemonEnv().NX_ANALYTICS_PACKAGE_MANAGER_VERSION
+      ).toBeUndefined();
+      expect(hashDaemonClientEnv()).toEqual(base);
+    });
+
+    it('should not add NX_ANALYTICS_PACKAGE_MANAGER_VERSION when the client does not have it', () => {
+      delete process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION;
+
+      expect(
+        'NX_ANALYTICS_PACKAGE_MANAGER_VERSION' in getDaemonSpawnEnv()
+      ).toBe(false);
+    });
+
+    it('should keep NX_WORKSPACE_REPO_KEY in the spawn env but not reflect it', () => {
+      delete process.env.NX_WORKSPACE_REPO_KEY;
+      const base = hashDaemonClientEnv();
+      process.env.NX_WORKSPACE_REPO_KEY = 'key|/workspace';
+
+      expect(getDaemonSpawnEnv().NX_WORKSPACE_REPO_KEY).toBe('key|/workspace');
+      expect(getDaemonEnv().NX_WORKSPACE_REPO_KEY).toBeUndefined();
+      expect(hashDaemonClientEnv()).toEqual(base);
+
+      delete process.env.NX_WORKSPACE_REPO_KEY;
+      expect('NX_WORKSPACE_REPO_KEY' in getDaemonSpawnEnv()).toBe(false);
     });
   });
 

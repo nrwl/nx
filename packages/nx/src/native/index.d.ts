@@ -163,7 +163,7 @@ export declare class NxCache {
   /**
    * Restores and records a result fetched from a remote cache, returning
    * its terminal output as stored for replay. Returns `None`, discarding
-   * the artifact, when it holds a link that leaves the output it sits in.
+   * the artifact, when its outputs hold a link that leaves the workspace.
    */
   applyRemoteCacheResults(hash: string, result: CachedResult, outputs?: Array<string> | undefined | null): string | null
   /**
@@ -301,6 +301,11 @@ export declare class RustPseudoTerminal {
    * this makes it possible to be backwards compatible with the old implementation
    */
   fork(id: string, forkScript: string, pseudoIpcPath: string, commandDir: string | undefined | null, jsEnv: Record<string, string> | undefined | null, execArgv: Array<string> | undefined | null, quiet: boolean, commandLabel?: string | undefined | null): ChildProcess
+  /**
+   * Release the pty master and slave file descriptors. Idempotent, and a
+   * no-op while a command is still running.
+   */
+  shutdown(): void
 }
 
 export declare class TaskDetails {
@@ -442,6 +447,11 @@ export declare class WorkspaceContext {
    * as the input globs.
    */
   multiGlob(globs: Array<string>, exclude?: Array<string> | undefined | null): Array<Array<string>>
+  /**
+   * The files each plugin's `createNodes` pattern, `include` and `exclude`
+   * select, one list per plugin in input order.
+   */
+  globPluginFiles(plugins: Array<PluginGlobs>): Array<Array<string>>
   hashFilesMatchingGlobs(globGroups: Array<Array<string>>): Array<string>
   hashFilesMatchingGlob(globs: Array<string>, exclude?: Array<string> | undefined | null): string
   /**
@@ -856,6 +866,24 @@ export declare function getHardcodedIgnorePatterns(): Array<string>
  */
 export declare function getMainWorktreeRoot(workspaceRoot: string): string | null
 
+/**
+ * Returns a JSON array of `{ name, durationMs }` objects, or `null` if
+ * profiling was not enabled. Called from the JS layer as it logs, and on exit.
+ *
+ * Draining: the returned spans are removed from the store, so a second call
+ * reports only what was recorded since the first. This keeps a long-lived
+ * process (e.g. the daemon) from growing the list without bound and stops
+ * repeat calls from double-reporting the same span.
+ *
+ * ```js
+ * // TypeScript
+ * import { getNativeTimings } from './native';
+ * const raw = getNativeTimings();
+ * const entries = raw ? JSON.parse(raw) : [];
+ * ```
+ */
+export declare function getNativeTimings(): string | null
+
 export declare function getTransformableOutputs(outputs: Array<string>): Array<string>
 
 /**
@@ -1073,6 +1101,13 @@ export declare function matchGlobPaths(globs: Array<string>, paths: Array<string
  */
 export declare function matchOutputPaths(entries: Array<string>, paths: Array<string>): Array<boolean>
 
+/**
+ * The `files` that pass a plugin's `createNodes` pattern, `include` and
+ * `exclude`, in input order. Matches the way the project graph finds each
+ * plugin's config files.
+ */
+export declare function matchPluginFiles(files: Array<string>, globs: PluginGlobs): Array<string>
+
 /** Combined metadata for groups and processes */
 export interface Metadata {
   /** Group-level metadata */
@@ -1148,6 +1183,18 @@ export interface PerformanceSummaryPayload {
    * remote-cache CTA); empty when none apply.
    */
   links: Array<Link>
+}
+
+/** The globs that decide which files a plugin's `createNodes` receives. */
+export interface PluginGlobs {
+  /** The plugin's `createNodes` pattern. Omitted, every file passes it. */
+  pattern?: string
+  include?: Array<string>
+  exclude?: Array<string>
+  /** Names the plugin in pattern errors. */
+  name?: string
+  /** The plugin's position in `nx.json` `plugins`, for pattern errors. */
+  index?: number
 }
 
 /** Process metadata (static, doesn't change during process lifetime) */
