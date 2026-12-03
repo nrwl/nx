@@ -23,6 +23,7 @@ import {
 } from '../../../utils/package-manager';
 import { acknowledgeBuildScripts } from '../../../utils/acknowledge-build-scripts';
 import { joinPathFragments } from '../../../utils/path';
+import { sortObjectByKeys } from '../../../utils/object-sort';
 import { nxVersion } from '../../../utils/versions';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { recordInitWrite } from './format';
@@ -247,6 +248,19 @@ export function createNxJsonFromTurboJson(
   return nxJson;
 }
 
+// Keeps the file's indentation and final newline: repos lint package.json in
+// postinstall (sherif), which runs before init formats what it wrote.
+export function writePackageJson(path: string, json: object) {
+  const original = readFileSync(path, 'utf-8');
+  const indent = /^([ \t]+)"/m.exec(original)?.[1] ?? 2;
+  writeFileSync(
+    path,
+    JSON.stringify(json, null, indent) + (original.endsWith('\n') ? '\n' : ''),
+    'utf-8'
+  );
+  recordInitWrite(path);
+}
+
 export function addDepsToPackageJson(
   repoRoot: string,
   packageManager: PackageManager,
@@ -261,8 +275,8 @@ export function addDepsToPackageJson(
       json.devDependencies[p] = nxVersion;
     }
   }
-  writeJsonFile(path, json);
-  recordInitWrite(path);
+  json.devDependencies = sortObjectByKeys(json.devDependencies);
+  writePackageJson(path, json);
   // nx has a postinstall script, which pnpm 11+ refuses to install
   // unacknowledged.
   acknowledgeBuildScripts(repoRoot, packageManager, { nx: true });
@@ -447,8 +461,7 @@ export function markRootPackageJsonAsNxProjectLegacy(
       json.scripts[script] = `nx exec -- ${json.scripts[script]}`;
     }
   }
-  writeJsonFile(`package.json`, json);
-  recordInitWrite('package.json');
+  writePackageJson('package.json', json);
 }
 
 export function markPackageJsonAsNxProject(packageJsonPath: string) {
@@ -458,8 +471,7 @@ export function markPackageJsonAsNxProject(packageJsonPath: string) {
   }
 
   json.nx = {};
-  writeJsonFile(packageJsonPath, json);
-  recordInitWrite(packageJsonPath);
+  writePackageJson(packageJsonPath, json);
 }
 
 export function printFinalMessage({

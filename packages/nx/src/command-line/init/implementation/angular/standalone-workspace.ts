@@ -17,6 +17,7 @@ import {
   addVsCodeRecommendedExtensions,
   createNxJsonFile,
   upsertTargetDefaultEntry,
+  writePackageJson,
 } from '../utils';
 import type {
   AngularJsonConfig,
@@ -282,6 +283,5 @@ function replaceNgWithNxInPackageJsonScripts(repoRoot: string): void {
       .replace(/^ng /, 'nx ')
       .replace(/ ng /g, ' nx ');
   });
-  writeJsonFile(packageJsonPath, packageJson);
-  recordInitWrite(packageJsonPath);
+  writePackageJson(packageJsonPath, packageJson);
 }
