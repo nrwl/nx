@@ -9,6 +9,27 @@ namespace MsbuildAnalyzer.Utilities;
 public static class ProjectUtilities
 {
     /// <summary>
+    /// Picks the inner build that supplies a project's shared properties: the first
+    /// <c>TargetFrameworks</c> entry as written, else the ordinally lowest evaluated
+    /// framework. MSBuild's graph node order differs between processes, so it must
+    /// not decide this.
+    /// </summary>
+    public static string? SelectPrimaryTargetFramework(
+        string? declaredTargetFrameworks,
+        IEnumerable<string> evaluatedTargetFrameworks)
+    {
+        var evaluated = evaluatedTargetFrameworks
+            .Where(tfm => !string.IsNullOrWhiteSpace(tfm))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var declared = (declaredTargetFrameworks ?? string.Empty)
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .FirstOrDefault(evaluated.Contains);
+
+        return declared ?? evaluated.Order(StringComparer.Ordinal).FirstOrDefault();
+    }
+
+    /// <summary>
     /// Gets the relative path from workspace root to the project's directory.
     /// </summary>
     public static string GetRelativeProjectRoot(string projectPath, string workspaceRoot)

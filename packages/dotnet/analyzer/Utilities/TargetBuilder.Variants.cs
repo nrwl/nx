@@ -4,9 +4,10 @@ namespace MsbuildAnalyzer.Utilities;
 
 public static partial class TargetBuilder
 {
-    private static Dictionary<string, List<string>>? AddFrameworkVariantTargets(
+    private static Dictionary<string, List<string>> AddFrameworkVariantTargets(
         Dictionary<string, Target> targets,
         string projectName,
+        bool isTest,
         string fileName,
         List<FrameworkVariant> frameworkVariants,
         string projectDirectory,
@@ -87,102 +88,191 @@ public static partial class TargetBuilder
             }
         }
 
-        if (leaves.Count != frameworkVariants.Count)
+        var groups = new Dictionary<string, List<string>>
         {
-            Console.Error.WriteLine($"Warning: retaining '{options.BuildTargetName}' as an all-framework build because not every framework variant could be generated.");
-            return null;
-        }
-
-        targets[options.BuildTargetName] = new Target
-        {
-            Executor = "nx:noop",
-            Cache = false,
-            DefaultConfiguration = "debug",
-            Configurations = new() { ["debug"] = new(), ["release"] = new() },
-            DependsOn = leaves.ToArray(),
-            Outputs = [],
-            Metadata = targets[options.BuildTargetName].Metadata
+            ["Build"] = [options.BuildTargetName, $"{options.BuildTargetName}:release", .. leaves]
         };
-        var releaseName = $"{options.BuildTargetName}:release";
-        if (targets.TryGetValue(releaseName, out var releaseTarget) && releaseTarget.Command == "dotnet build")
+
+        if (isTest && targets.ContainsKey(options.TestTargetName))
         {
-            var configurations = new[] { "debug", "release" }.ToDictionary(configuration => configuration, configuration =>
-            {
-                var outputs = frameworkVariants.SelectMany(variant =>
-                    GetVariantBuildOutputs(variant.Configurations[configuration], fileName, projectDirectory, workspaceRoot))
-                    .Distinct().ToArray();
-                var generated = releaseTarget.Configurations![configuration];
-                return generated with
-                {
-                    NxArgs = string.Join(" ", generated.Args ?? []),
-                    NxOutputs = CreateVariantOptions([], outputs, workspaceRoot, projectDirectory).NxOutputs
-                };
-            });
-            targets[releaseName] = releaseTarget with
-            {
-                Command = "dotnet build {args.nxArgs}",
-                Cache = false,
-                Parallelism = false,
-                DefaultConfiguration = "release",
-                Options = new TargetOptions { Cwd = "{projectRoot}", ForwardAllArgs = false },
-                Configurations = configurations,
-                Outputs = configurations.Values.SelectMany(configuration => configuration.NxOutputs!.Keys)
-                    .Distinct().Select(key => $"{(key.StartsWith("exclude") ? "!" : "")}{{options.nxOutputs.{key}}}").ToArray(),
-                Metadata = releaseTarget.Metadata! with { Description = "Legacy all-framework Release build (not a framework aggregate)" }
-            };
-            Console.Error.WriteLine($"Warning: '{projectName}:{releaseName}' retains the legacy all-framework build because Nx cannot select a fixed dependency configuration. Use '{projectName}:{options.BuildTargetName} --configuration=release' for framework fan-out. Legacy '^{releaseName}' dependencies cannot yet fan out without core support.");
-        }
-        else
-        {
-            Console.Error.WriteLine($"Warning: cannot create compatibility target '{releaseName}' because another target owns that name.");
+            var tests = AddFrameworkTestTargets(targets, projectName, fileName, frameworkVariants, projectDirectory, workspaceRoot, options);
+            groups["Test"] = [options.TestTargetName, .. tests];
         }
 
-        foreach (var name in new[] { options.PublishTargetName, options.PackTargetName })
+        if (targets.ContainsKey(options.PublishTargetName))
         {
-            if (!targets.TryGetValue(name, out var target))
+            var publishes = AddFrameworkPublishTargets(targets, fileName, frameworkVariants, projectDirectory, workspaceRoot, options);
+            groups["Publish"] = [options.PublishTargetName, .. publishes];
+        }
+
+        return groups;
+    }
+
+    /// <summary>
+    /// One <c>test:&lt;tfm&gt;</c> per framework, run against the matching <c>build:&lt;tfm&gt;</c>.
+    /// Each writes its own results directory so restoring one leaf from cache leaves
+    /// the others' results alone.
+    /// </summary>
+    private static List<string> AddFrameworkTestTargets(
+        Dictionary<string, Target> targets,
+        string projectName,
+        string fileName,
+        List<FrameworkVariant> frameworkVariants,
+        string projectDirectory,
+        string workspaceRoot,
+        PluginOptions options)
+    {
+        var leaves = new List<string>();
+        foreach (var variant in frameworkVariants)
+        {
+            var buildName = BuildVariantName(options.BuildTargetName, variant.TargetFramework);
+            if (!targets.ContainsKey(buildName))
             {
                 continue;
             }
-            targets[name] = target with
+
+            var resultsDirectory = GetTestResultsDirectory(variant.Properties, projectName, projectDirectory, workspaceRoot);
+            if (resultsDirectory is null)
             {
-                Parallelism = false,
-            };
-            if (name == options.PublishTargetName)
-            {
-                targets[name] = targets[name] with { Cache = false, Outputs = [] };
+                Console.Error.WriteLine($"Warning: skipping '{options.TestTargetName}' variant for '{variant.TargetFramework}' because its test results directory is outside the workspace.");
+                continue;
             }
-            else
+            var frameworkResults = $"{resultsDirectory}/{variant.TargetFramework}";
+            var resultsArgument = frameworkResults
+                .Replace("{projectRoot}", ".")
+                .Replace("{workspaceRoot}", Path.GetRelativePath(projectDirectory, workspaceRoot).Replace('\\', '/'));
+
+            var configurations = variant.Configurations.ToDictionary(pair => pair.Key, pair => new TargetConfiguration
             {
-                var configurations = frameworkVariants.SelectMany(variant => variant.Configurations.Keys).Distinct()
-                    .ToDictionary(configuration => configuration, configuration =>
-                    {
-                        var outputs = frameworkVariants.SelectMany(variant =>
-                        {
-                            var properties = variant.Configurations[configuration];
-                            var package = ResolvePath(properties.PackageOutputPath ?? "", projectDirectory, workspaceRoot);
-                            return GetVariantBuildOutputs(properties, fileName, projectDirectory, workspaceRoot)
-                                .Concat(package is null ? [] : new[] { $"{package}/*.nupkg" });
-                        }).Distinct().ToArray();
-                        var original = targets[name].Configurations![configuration];
-                        return original with
-                        {
-                            NxArgs = string.Join(" ", original.Args ?? []),
-                            NxOutputs = CreateVariantOptions([], outputs, workspaceRoot, projectDirectory).NxOutputs
-                        };
-                    });
-                targets[name] = targets[name] with
+                Args =
+                [
+                    "--no-build", "--no-restore", "--framework", variant.TargetFramework,
+                    "--configuration", pair.Value.Configuration!, "--results-directory", resultsArgument
+                ]
+            });
+
+            // The variant inputs name the production input first; tests hash the full default set.
+            object[] inputs = [.. variant.Inputs.Select(input => input switch
+            {
+                "production" => "default",
+                "^production" => "^default",
+                _ => input
+            })];
+
+            if (TryAddVariant(targets, BuildVariantName(options.TestTargetName, variant.TargetFramework), new Target
+            {
+                Command = "dotnet test",
+                DefaultConfiguration = "debug",
+                Options = new TargetOptions { Cwd = "{projectRoot}" },
+                Configurations = configurations,
+                DependsOn = [buildName],
+                Cache = targets[buildName].Cache,
+                Inputs = inputs,
+                Outputs = [frameworkResults],
+                Metadata = new TargetMetadata
                 {
-                    Command = "dotnet pack {args.nxArgs}",
-                    DefaultConfiguration = "release",
-                    Options = new TargetOptions { Cwd = "{projectRoot}", ForwardAllArgs = false },
-                    Configurations = configurations,
-                    Outputs = configurations.Values.SelectMany(configuration => configuration.NxOutputs!.Keys)
-                        .Distinct().Select(key => $"{(key.StartsWith("exclude") ? "!" : "")}{{options.nxOutputs.{key}}}").ToArray()
+                    Description = $"Test the {variant.TargetFramework} target framework",
+                    Technologies = ProjectUtilities.GetTechnologies(fileName),
+                    TargetFramework = variant.TargetFramework,
+                    VariantOf = options.TestTargetName
+                }
+            }))
+            {
+                leaves.Add(BuildVariantName(options.TestTargetName, variant.TargetFramework));
+            }
+        }
+        return leaves;
+    }
+
+    /// <summary>
+    /// One <c>publish:&lt;tfm&gt;</c> per framework. <c>dotnet publish</c> refuses a
+    /// multi-targeted project without <c>--framework</c>, so the base publish target
+    /// becomes an aggregate over these. Each leaf builds as it publishes: Nx resolves
+    /// a same-project dependency at its own default configuration, so a Release
+    /// publish cannot rely on a separate framework build having run in Release.
+    /// </summary>
+    private static List<string> AddFrameworkPublishTargets(
+        Dictionary<string, Target> targets,
+        string fileName,
+        List<FrameworkVariant> frameworkVariants,
+        string projectDirectory,
+        string workspaceRoot,
+        PluginOptions options)
+    {
+        var leaves = new List<string>();
+        foreach (var variant in frameworkVariants)
+        {
+            var configurations = new Dictionary<string, TargetConfiguration>();
+            foreach (var (configuration, properties) in variant.Configurations)
+            {
+                var publishDir = string.IsNullOrEmpty(properties.PublishDir)
+                    ? null
+                    : ResolvePath(properties.PublishDir, projectDirectory, workspaceRoot);
+                var intermediate = ResolvePath(properties.IntermediateOutputPath ?? "", projectDirectory, workspaceRoot);
+                if (publishDir is null || intermediate is null)
+                {
+                    configurations.Clear();
+                    break;
+                }
+                string[] args = ["--no-restore", "--framework", variant.TargetFramework, "--configuration", properties.Configuration!];
+                configurations[configuration] = new TargetConfiguration
+                {
+                    Args = args,
+                    NxArgs = string.Join(" ", args),
+                    NxOutputs = CreateVariantOptions([], [publishDir, .. GetIntermediateOutputs(intermediate)], workspaceRoot, projectDirectory).NxOutputs
                 };
+            }
+
+            var name = BuildVariantName(options.PublishTargetName, variant.TargetFramework);
+            if (configurations.Count == 0)
+            {
+                Console.Error.WriteLine($"Warning: skipping '{name}' because its evaluated publish or intermediate directory is outside the workspace.");
+                continue;
+            }
+
+            if (TryAddVariant(targets, name, new Target
+            {
+                Command = "dotnet publish {args.nxArgs}",
+                DefaultConfiguration = "release",
+                Parallelism = false,
+                Options = new TargetOptions { Cwd = "{projectRoot}", ForwardAllArgs = false },
+                Configurations = configurations,
+                // The framework build leaf already disables caching when its outputs overlap another framework's.
+                Cache = targets.TryGetValue(BuildVariantName(options.BuildTargetName, variant.TargetFramework), out var build)
+                    && build.Cache == true,
+                Inputs = variant.Inputs,
+                Outputs = configurations.Values.SelectMany(configuration => configuration.NxOutputs!.Keys)
+                    .Distinct().Select(key => $"{(key.StartsWith("exclude") ? "!" : "")}{{options.nxOutputs.{key}}}").ToArray(),
+                Metadata = new TargetMetadata
+                {
+                    Description = $"Publish the {variant.TargetFramework} target framework",
+                    Technologies = ProjectUtilities.GetTechnologies(fileName),
+                    TargetFramework = variant.TargetFramework,
+                    VariantOf = options.PublishTargetName
+                }
+            }))
+            {
+                leaves.Add(name);
             }
         }
 
-        return new() { ["Build"] = [options.BuildTargetName, releaseName, .. leaves] };
+        if (leaves.Count > 0)
+        {
+            targets[options.PublishTargetName] = new Target
+            {
+                Executor = "nx:noop",
+                Cache = false,
+                DefaultConfiguration = "release",
+                Configurations = new() { ["debug"] = new(), ["release"] = new() },
+                DependsOn = leaves.ToArray(),
+                Outputs = [],
+                Metadata = targets[options.PublishTargetName].Metadata! with
+                {
+                    Description = "Publish every target framework"
+                }
+            };
+        }
+        return leaves;
     }
 
     private static string BuildVariantName(string baseName, params string[] segments) =>

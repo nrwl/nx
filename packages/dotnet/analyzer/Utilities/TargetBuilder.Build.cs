@@ -58,7 +58,7 @@ public static partial class TargetBuilder
                 productionInput,
                 $"^{productionInput}",
                 new { workingDirectory = "absolute" },
-                new { dependentTasksOutputFiles = "**/*", transitive = true },
+                new { dependentTasksOutputFiles = "**/*" },
                 new { env = "NUGET_PACKAGES" },
                 .. directoryBuildInputs
             ],
