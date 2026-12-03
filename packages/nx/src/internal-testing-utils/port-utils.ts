@@ -22,6 +22,10 @@ import { execFileSync } from 'child_process';
 const LOCK_DIR = path.join(os.tmpdir(), 'nx-e2e-port-locks');
 fs.mkdirSync(LOCK_DIR, { recursive: true });
 
+// Browsers and Node's fetch() refuse this port. The other ports they refuse are
+// below 10000: https://fetch.spec.whatwg.org/#port-blocking
+const CLIENT_BLOCKED_PORT = 10080;
+
 const configuredPool = process.env.NX_E2E_PORT_POOL;
 const [RANGE_FLOOR, RANGE_CEILING] = getPortRange();
 let poolValidated = false;
@@ -155,6 +159,7 @@ function isAbandonedLock(lock: string): boolean {
 
 /** Atomically claim the lock for `port`; returns true on success. */
 function claimLock(port: number): boolean {
+  if (port === CLIENT_BLOCKED_PORT) return false;
   const lock = lockPath(port);
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -180,22 +185,17 @@ function releaseLock(port: number): void {
   } catch {}
 }
 
-export async function reservePort(start = RANGE_FLOOR): Promise<number> {
+export async function reservePort(): Promise<number> {
   validatePortPool();
-  if (configuredPool && (start < RANGE_FLOOR || start >= RANGE_CEILING)) {
-    throw new Error(
-      `Port scan start ${start} is outside NX_E2E_PORT_POOL=${configuredPool}`
-    );
-  }
   // Randomise the scan origin so parallel e2e processes spread across the
   // range instead of all converging on — and fighting over — the low ports.
-  // The scan wraps around so the whole [start, RANGE_CEILING) range is covered
-  // even when the origin lands high; otherwise the ports below it are skipped
-  // and we could throw spuriously while ports are still free.
-  const span = RANGE_CEILING - start;
+  // The scan wraps around so the whole range is covered even when the origin
+  // lands high; otherwise the ports below it are skipped and we could throw
+  // spuriously while ports are still free.
+  const span = RANGE_CEILING - RANGE_FLOOR;
   const origin = Math.floor(Math.random() * Math.min(SCAN_SPREAD, span));
   for (let i = 0; i < span; i++) {
-    const port = start + ((origin + i) % span);
+    const port = RANGE_FLOOR + ((origin + i) % span);
     if (!claimLock(port)) continue;
     // Lock claimed; verify the OS port is actually free. Another e2e test on
     // the same agent may be using it via a generator default (i.e. without
