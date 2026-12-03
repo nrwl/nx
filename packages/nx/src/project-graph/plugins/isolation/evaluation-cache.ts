@@ -39,7 +39,8 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
 /**
  * Reuses an isolated plugin's last result for each graph hook while nothing it
  * depended on has changed, so the plugin is not called and its worker is not
- * started. Each hook has its own entry, so a miss in one reruns only that one.
+ * started. Each hook keeps its own few most recent entries, so a miss in one
+ * reruns only that one, and returning to an earlier state hits again.
  * What a result depended on:
  *
  * - the plugin's identity and options, `nx.json`, the `NX_*` environment and
@@ -48,9 +49,9 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  * - the hook's arguments: for `createNodes` the exact config files its pattern
  *   matched, and which files git does not ignore under each config file's
  *   directory and each project root it produced (names only); for
- *   `createDependencies` the projects, external nodes, which files exist in
- *   each project, and the files it was asked to process; for `createMetadata`
- *   the graph;
+ *   `createDependencies` whichever of the projects, the external nodes, which
+ *   files exist in each project and the files it was asked to process it read;
+ *   for `createMetadata` the graph;
  * - every file the worker and its children opened for reading while loading
  *   the plugin and during the call, by fingerprint;
  * - whether each path they checked with `stat` or `access` exists, and as
@@ -410,27 +411,34 @@ function mergeEnvReads(a: EnvReads | undefined, b: EnvReads): EnvReads {
 /** Whether every recorded file, listing and probed path still matches. */
 function unchanged(
   plugin: string,
-  { inputs, listings, probes }: Fingerprints
+  { inputs, listings, probes }: Fingerprints,
+  log = true
 ): boolean {
   for (const [path, fp] of inputs) {
     if (fingerprint(path) !== fp) {
-      logger.verbose(`[plugin-evaluation-cache] ${plugin}: ${path} changed`);
+      if (log) {
+        logger.verbose(`[plugin-evaluation-cache] ${plugin}: ${path} changed`);
+      }
       return false;
     }
   }
   for (const [dir, names] of listings) {
     if (listingFingerprint(dir) !== names) {
-      logger.verbose(
-        `[plugin-evaluation-cache] ${plugin}: ${dir} entries changed`
-      );
+      if (log) {
+        logger.verbose(
+          `[plugin-evaluation-cache] ${plugin}: ${dir} entries changed`
+        );
+      }
       return false;
     }
   }
   for (const [path, kind] of probes) {
     if (existence(path) !== kind) {
-      logger.verbose(
-        `[plugin-evaluation-cache] ${plugin}: ${path} was added, removed or replaced`
-      );
+      if (log) {
+        logger.verbose(
+          `[plugin-evaluation-cache] ${plugin}: ${path} was added, removed or replaced`
+        );
+      }
       return false;
     }
   }
@@ -573,6 +581,8 @@ export class LoadResultCache<T> {
   }
 }
 
+const MAX_ENTRIES = 4;
+
 interface HookEntry<T> extends Fingerprints {
   key: string;
   env: EnvReads;
@@ -621,13 +631,22 @@ class HookCache<T, Extra extends object = object> {
     ]);
   }
 
-  protected readEntry(): (HookEntry<T> & Extra) | null {
-    if (!existsSync(this.cachePath)) return null;
+  /** Stored entries, newest first. */
+  private readEntries(): Array<HookEntry<T> & Extra> {
+    if (!existsSync(this.cachePath)) return [];
     try {
-      return readJsonFile<HookEntry<T> & Extra>(this.cachePath);
+      return (
+        readJsonFile<{ entries?: Array<HookEntry<T> & Extra> }>(this.cachePath)
+          .entries ?? []
+      );
     } catch {
-      return null;
+      return [];
     }
+  }
+
+  /** The newest entry, which a new one carries inputs forward from. */
+  protected readEntry(): (HookEntry<T> & Extra) | null {
+    return this.readEntries()[0] ?? null;
   }
 
   /**
@@ -648,7 +667,7 @@ class HookCache<T, Extra extends object = object> {
     return true;
   }
 
-  /** Drops the entry after a call that filled the plugin's caches without storing. */
+  /** Drops the entries after a call that filled the plugin's caches without storing. */
   forget(): void {
     try {
       rmSync(this.cachePath, { force: true });
@@ -664,16 +683,35 @@ class HookCache<T, Extra extends object = object> {
     return hashObject([entry.key, entry.inputs, entry.listings, entry.probes]);
   }
 
-  protected lookupEntry(scope: string[]): (HookEntry<T> & Extra) | null {
-    const entry = this.readEntry();
-    if (!entry) return null;
-    if (!entry.env || entry.key !== this.key(scope, entry.env)) {
-      logger.verbose(
-        `[plugin-evaluation-cache] ${this.plugin}: its arguments, nx.json, the plugin's options or an environment variable it read changed`
-      );
-      return null;
+  /**
+   * The newest entry that still holds. `scope` may depend on what an entry
+   * recorded about its call, and `accept` checks what the key cannot. Only the
+   * newest entry's miss is logged.
+   */
+  protected async lookupEntry(
+    scope: string[] | ((entry: HookEntry<T> & Extra) => string[]),
+    accept: (
+      entry: HookEntry<T> & Extra,
+      log: boolean
+    ) => boolean | Promise<boolean> = () => true
+  ): Promise<(HookEntry<T> & Extra) | null> {
+    const entries = this.readEntries();
+    for (const [i, entry] of entries.entries()) {
+      const log = i === 0;
+      const keyScope = typeof scope === 'function' ? scope(entry) : scope;
+      if (!entry.env || entry.key !== this.key(keyScope, entry.env)) {
+        if (log) {
+          logger.verbose(
+            `[plugin-evaluation-cache] ${this.plugin}: its arguments, nx.json, the plugin's options or an environment variable it read changed`
+          );
+        }
+        continue;
+      }
+      if (unchanged(this.plugin, entry, log) && (await accept(entry, log))) {
+        return entry;
+      }
     }
-    return unchanged(this.plugin, entry) ? entry : null;
+    return null;
   }
 
   protected async storeEntry(
@@ -750,8 +788,15 @@ class HookCache<T, Extra extends object = object> {
       }),
       result,
     };
+    const stored = { ...entry, ...(await extra(result)) };
+    // A few recent entries, so the run after an edit still finds the entry
+    // for nothing having changed.
+    const entries = [
+      stored,
+      ...this.readEntries().filter((e) => e.key !== entry.key),
+    ].slice(0, MAX_ENTRIES);
     mkdirSync(CACHE_DIR, { recursive: true });
-    writeJsonFile(this.cachePath, { ...entry, ...(await extra(result)) });
+    writeJsonFile(this.cachePath, { entries });
     return this.stampOf(entry);
   }
 }
@@ -802,29 +847,38 @@ export class CreateNodesCache extends HookCache<
     context: CreateNodesContext
   ): Promise<CreateNodesResults | null> {
     this.stamp = null;
-    const entry = this.lookupEntry(contextScope(context));
-    if (!entry) return null;
     const files = [...configFiles].sort();
-    if (
-      entry.configFiles.length !== files.length ||
-      entry.configFiles.some((f, i) => f !== files[i])
-    ) {
-      logger.verbose(
-        `[plugin-evaluation-cache] ${this.plugin}: the matched config files changed`
-      );
-      return null;
-    }
-    const listing = await this.listingHash(
-      context.workspaceRoot,
-      files,
-      entry.result
+    const entry = await this.lookupEntry(
+      contextScope(context),
+      async (entry, log) => {
+        if (
+          entry.configFiles.length !== files.length ||
+          entry.configFiles.some((f, i) => f !== files[i])
+        ) {
+          if (log) {
+            logger.verbose(
+              `[plugin-evaluation-cache] ${this.plugin}: the matched config files changed`
+            );
+          }
+          return false;
+        }
+        const listing = await this.listingHash(
+          context.workspaceRoot,
+          files,
+          entry.result
+        );
+        if (listing !== entry.listingHash) {
+          if (log) {
+            logger.verbose(
+              `[plugin-evaluation-cache] ${this.plugin}: files were added or removed under a project root`
+            );
+          }
+          return false;
+        }
+        return true;
+      }
     );
-    if (listing !== entry.listingHash) {
-      logger.verbose(
-        `[plugin-evaluation-cache] ${this.plugin}: files were added or removed under a project root`
-      );
-      return null;
-    }
+    if (!entry) return null;
     this.stamp = this.stampOf(entry);
     return entry.result;
   }
@@ -879,8 +933,25 @@ function filesHash({ projectFileMap, nonProjectFiles }: FileMap): string {
   return hashArray(files.sort());
 }
 
+type DependenciesContextField =
+  | 'fileMap'
+  | 'filesToProcess'
+  | 'projects'
+  | 'externalNodes';
+
+const dependenciesContextFields: Record<
+  DependenciesContextField,
+  (context: CreateDependenciesContext) => string
+> = {
+  fileMap: (context) => fileNamesHash(context.fileMap),
+  filesToProcess: (context) => filesHash(context.filesToProcess),
+  projects: (context) => hashObject(context.projects),
+  externalNodes: (context) => hashObject(context.externalNodes ?? {}),
+};
+
 export class CreateDependenciesCache extends HookCache<
-  RawProjectGraphDependency[]
+  RawProjectGraphDependency[],
+  { contextFields: string[] }
 > {
   constructor(
     name: string,
@@ -891,30 +962,36 @@ export class CreateDependenciesCache extends HookCache<
   }
 
   /**
-   * `createNodesStamp` names the createNodes entry whose in-memory state the
-   * plugin replays from, for a plugin whose dependencies come from createNodes.
+   * Keys on the context fields the plugin read, so an edit only misses the
+   * plugins that looked at the files. `createNodesStamp` names the createNodes
+   * entry whose in-memory state the plugin replays from, for a plugin whose
+   * dependencies come from createNodes.
    */
   private scope(
     context: CreateDependenciesContext,
+    fields: readonly string[],
     createNodesStamp: string | undefined
   ): string[] {
-    return [
-      createNodesStamp ?? '',
-      ...contextScope(context),
-      fileNamesHash(context.fileMap),
-      filesHash(context.filesToProcess),
-      hashObject(context.projects),
-      hashObject(context.externalNodes ?? {}),
-    ];
+    const scope = [createNodesStamp ?? '', ...contextScope(context)];
+    for (const field of Object.keys(dependenciesContextFields).sort()) {
+      if (fields.includes(field)) {
+        scope.push(
+          field,
+          dependenciesContextFields[field as DependenciesContextField](context)
+        );
+      }
+    }
+    return scope;
   }
 
-  lookup(
+  async lookup(
     context: CreateDependenciesContext,
     createNodesStamp?: string
-  ): RawProjectGraphDependency[] | null {
-    return (
-      this.lookupEntry(this.scope(context, createNodesStamp))?.result ?? null
+  ): Promise<RawProjectGraphDependency[] | null> {
+    const entry = await this.lookupEntry((entry) =>
+      this.scope(context, entry.contextFields ?? [], createNodesStamp)
     );
+    return entry?.result ?? null;
   }
 
   async store(
@@ -923,15 +1000,21 @@ export class CreateDependenciesCache extends HookCache<
     call: CallReads,
     callStartedNs: bigint,
     bypassedPluginCaches: boolean,
+    contextFields: readonly string[],
     createNodesStamp?: string
   ): Promise<boolean> {
+    const previous = this.readEntry()?.contextFields ?? [];
+    // Carried forward like inputs: a plugin cache may have skipped the fields.
+    const fields = bypassedPluginCaches
+      ? [...contextFields]
+      : [...new Set([...previous, ...contextFields])];
     const stamp = await this.storeEntry(
-      this.scope(context, createNodesStamp),
+      this.scope(context, fields, createNodesStamp),
       dependencies,
       call,
       callStartedNs,
       bypassedPluginCaches,
-      () => ({})
+      () => ({ contextFields: fields })
     );
     return stamp !== null;
   }
@@ -950,11 +1033,12 @@ export class CreateMetadataCache extends HookCache<ProjectsMetadata> {
     return [...contextScope(context), hashObject(graph)];
   }
 
-  lookup(
+  async lookup(
     graph: ProjectGraph,
     context: CreateMetadataContext
-  ): ProjectsMetadata | null {
-    return this.lookupEntry(this.scope(graph, context))?.result ?? null;
+  ): Promise<ProjectsMetadata | null> {
+    const entry = await this.lookupEntry(this.scope(graph, context));
+    return entry?.result ?? null;
   }
 
   async store(

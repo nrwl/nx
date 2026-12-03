@@ -102,6 +102,8 @@ type PluginMessageDefs = DefineMessages<{
           >;
           /** Present when the call is traced. */
           envReads?: EnvReads;
+          /** The context fields the plugin read, when the call is traced. */
+          contextReads?: string[];
           success: true;
         }
       | {
