@@ -24,7 +24,7 @@ use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedul
 mod batch;
 mod continuous;
 pub use batch::BatchGraph;
-use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason};
+use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason, gate};
 pub use continuous::{
     LaunchCheck, ProbeVerdict, ProducerWait, ReadyWait, SharedCheck, StartOutcome,
 };
@@ -102,6 +102,8 @@ struct State {
     continuous_tasks_started: usize,
     continuous_seq: usize,
     panic: Option<String>,
+    /// Resolves once the batch the coordinator is running has reported
+    running_batch: Option<SharedUnit>,
 }
 
 /// Reads a task's readiness row without a host round trip
@@ -284,6 +286,14 @@ impl Orchestrator {
         self.request_stop();
     }
 
+    /// Resolves once an in-flight batch has reported its results
+    pub async fn running_batch_done(&self) {
+        let batch = self.st.borrow().running_batch.clone();
+        if let Some(batch) = batch {
+            batch.await;
+        }
+    }
+
     /// The first panic in the run, if any
     pub fn panic(&self) -> Option<String> {
         self.st.borrow().panic.clone()
@@ -452,9 +462,13 @@ impl Orchestrator {
             let batch = self.next_batch();
             if let Some(batch) = batch {
                 let group_id = self.close_group();
+                let (batch_done, running_batch) = gate();
+                self.st().running_batch = Some(running_batch);
                 let result = self
                     .apply_from_cache_or_run_batch(do_not_skip_cache, batch, group_id)
                     .await;
+                self.st().running_batch = None;
+                drop(batch_done);
                 self.open_group(group_id);
                 result?;
                 continue;

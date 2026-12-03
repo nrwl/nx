@@ -400,9 +400,9 @@ impl NativeTaskOrchestrator {
                 o.finish().await?;
                 o.cleanup().await?;
                 if stopped {
-                    // Lets in-flight batches report their stopped tasks. Errors
-                    // after a stop are dropped, as JS's Promise.race drops them.
-                    let _ = loops.await;
+                    // A batch reports its stopped tasks; the rest of the loops
+                    // are left behind, as JS's Promise.race leaves them
+                    o.running_batch_done().await;
                 }
                 if let Some(message) = o.panic() {
                     anyhow::bail!("The task orchestrator panicked: {message}");
