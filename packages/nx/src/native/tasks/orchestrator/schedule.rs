@@ -46,6 +46,8 @@ pub struct ScheduledBatch {
     /// Aligned with `tasks`
     pub continuous_dependencies: Vec<Vec<TaskGraphEdge>>,
     pub roots: Vec<TaskIdx>,
+    /// Index of each task in `tasks`
+    positions: HashMap<TaskIdx, usize>,
 }
 
 impl ScheduledBatch {
@@ -57,11 +59,12 @@ impl ScheduledBatch {
             dependencies: vec![],
             continuous_dependencies: vec![],
             roots: vec![],
+            positions: HashMap::new(),
         }
     }
 
     fn contains(&self, idx: TaskIdx) -> bool {
-        self.tasks.contains(&idx)
+        self.positions.contains_key(&idx)
     }
 }
 
@@ -298,7 +301,8 @@ impl TasksSchedule {
         let mut batches: Vec<ScheduledBatch> = vec![];
         for root in self.not_scheduled.roots() {
             let task = &self.graph.tasks[root];
-            let Some(executor_name) = oracle.executor_name(task)? else {
+            // JS rejects an empty name too (`!executorName`)
+            let Some(executor_name) = oracle.executor_name(task)?.filter(|n| !n.is_empty()) else {
                 anyhow::bail!(
                     "Target \"{}:{}\" does not have an executor configured",
                     task.project,
@@ -397,12 +401,13 @@ impl TasksSchedule {
         let deps = self.not_scheduled.edges(&graph, idx, false);
         let continuous_deps = self.not_scheduled.edges(&graph, idx, true);
         let batch = &mut batches[pos];
-        match batch.tasks.iter().position(|&t| t == idx) {
+        match batch.positions.get(&idx).copied() {
             Some(existing) => {
                 batch.dependencies[existing] = deps;
                 batch.continuous_dependencies[existing] = continuous_deps;
             }
             None => {
+                batch.positions.insert(idx, batch.tasks.len());
                 batch.tasks.push(idx);
                 batch.dependencies.push(deps);
                 batch.continuous_dependencies.push(continuous_deps);

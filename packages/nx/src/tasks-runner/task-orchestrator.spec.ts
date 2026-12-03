@@ -13,6 +13,8 @@ import { Task, TaskGraph } from '../config/task-graph';
 import { PseudoIPCClient } from './pseudo-ipc';
 import type { RunningTask } from './running-tasks/running-task';
 import { TaskOrchestrator } from './task-orchestrator';
+import { printGroupedBatchOutput } from './batch-run';
+import { launchTaskInForkedProcess } from './task-launch';
 import { BatchStatus, TaskStatus as NativeTaskStatus } from '../native';
 import type { TaskResult } from './life-cycle';
 import { getExecutorForTask } from './utils';
@@ -1324,7 +1326,8 @@ describe('TaskOrchestrator', () => {
         return true;
       }) as any;
       try {
-        orchestrator.printGroupedBatchOutput(
+        printGroupedBatchOutput(
+          orchestrator.batchRunContext(),
           BATCH,
           [{ task: a, status: 'success', code: 0, terminalOutput: '' }],
           capturedOutputFile(body)
@@ -1346,7 +1349,12 @@ describe('TaskOrchestrator', () => {
       ];
 
       const out = await captureStdout(() =>
-        orchestrator.printGroupedBatchOutput(BATCH, taskResults, undefined)
+        printGroupedBatchOutput(
+          orchestrator.batchRunContext(),
+          BATCH,
+          taskResults,
+          undefined
+        )
       );
 
       const print = orchestrator.options.lifeCycle.printTaskTerminalOutput;
@@ -1366,7 +1374,12 @@ describe('TaskOrchestrator', () => {
       ];
 
       const out = await captureStdout(() =>
-        orchestrator.printGroupedBatchOutput(BATCH, taskResults, undefined)
+        printGroupedBatchOutput(
+          orchestrator.batchRunContext(),
+          BATCH,
+          taskResults,
+          undefined
+        )
       );
 
       // With no captured log there is nothing a fold could add, so each task
@@ -1395,7 +1408,8 @@ describe('TaskOrchestrator', () => {
         ];
 
         const out = await captureStdout(() =>
-          orchestrator.printGroupedBatchOutput(
+          printGroupedBatchOutput(
+            orchestrator.batchRunContext(),
             BATCH,
             taskResults,
             capturedOutputFile(
@@ -1434,7 +1448,8 @@ describe('TaskOrchestrator', () => {
       ];
 
       const out = await captureStdout(() =>
-        orchestrator.printGroupedBatchOutput(
+        printGroupedBatchOutput(
+          orchestrator.batchRunContext(),
           BATCH,
           taskResults,
           capturedOutputFile('the entire gradle build log')
@@ -1462,7 +1477,8 @@ describe('TaskOrchestrator', () => {
       ];
 
       const out = await captureStdout(() =>
-        orchestrator.printGroupedBatchOutput(
+        printGroupedBatchOutput(
+          orchestrator.batchRunContext(),
           BATCH,
           taskResults,
           capturedOutputFile('noisy build chatter nobody asked for')
@@ -1491,7 +1507,8 @@ describe('TaskOrchestrator', () => {
         ];
 
         const out = await captureStdout(() =>
-          orchestrator.printGroupedBatchOutput(
+          printGroupedBatchOutput(
+            orchestrator.batchRunContext(),
             BATCH,
             taskResults,
             capturedOutputFile('runner summary no task claimed')
@@ -1520,7 +1537,12 @@ describe('TaskOrchestrator', () => {
       ];
 
       await captureStdout(() =>
-        orchestrator.printGroupedBatchOutput(BATCH, taskResults, undefined)
+        printGroupedBatchOutput(
+          orchestrator.batchRunContext(),
+          BATCH,
+          taskResults,
+          undefined
+        )
       );
 
       expect(
@@ -1538,7 +1560,8 @@ describe('TaskOrchestrator', () => {
       }));
 
       const out = await captureStdout(() =>
-        orchestrator.printGroupedBatchOutput(
+        printGroupedBatchOutput(
+          orchestrator.batchRunContext(),
           BATCH,
           taskResults,
           capturedOutputFile(
@@ -2083,7 +2106,8 @@ describe('TaskOrchestrator', () => {
         orchestrator.fullTaskGraph = fullTaskGraph;
         orchestrator.forkedProcessTaskRunner = { [forkMethod]: vi.fn() };
 
-        await orchestrator.runTaskInForkedProcess(
+        await launchTaskInForkedProcess(
+          orchestrator.launchContext(),
           forkTask,
           {},
           false,
