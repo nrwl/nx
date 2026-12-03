@@ -1,0 +1,8 @@
+{
+  "plugins": {
+    "./router-plugin": {
+      "name": "@nx/react/router-plugin",
+      "createNodes": "**/react-router.config.{ts,js,cjs,cts,mjs,mts}"
+    }
+  }
+}

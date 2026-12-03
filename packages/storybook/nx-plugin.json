@@ -1,0 +1,8 @@
+{
+  "plugins": {
+    "./plugin": {
+      "name": "@nx/storybook/plugin",
+      "createNodes": "**/.storybook/main.{js,ts,mjs,mts,cjs,cts}"
+    }
+  }
+}

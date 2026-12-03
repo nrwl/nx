@@ -1,0 +1,8 @@
+{
+  "plugins": {
+    "./plugin": {
+      "name": "@nx/expo/plugin",
+      "createNodes": "**/app.{json,config.js,config.ts}"
+    }
+  }
+}

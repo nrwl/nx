@@ -218,7 +218,7 @@ Key each entry by the subpath users write in `nx.json`, `.` for `my-plugin` or `
 }
 ```
 
-- `name` and `createNodes` must match what your plugin exports exactly.
+- `name` must match your plugin's exported `name`, or the specifier users write in `nx.json` when it exports none. `createNodes` must match its exported glob exactly.
 - `hooks` lists whichever of `createDependencies`, `createMetadata`, `preTasksExecution` and `postTasksExecution` your plugin exports.
 - Set `dependenciesFromCreateNodes` to `false` when `createDependencies` doesn't read state that `createNodes` left in memory. Otherwise Nx assumes it does, and reruns `createNodes` before `createDependencies` whenever it answered `createNodes` from cache.
 
