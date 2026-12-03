@@ -390,6 +390,7 @@ pipelines:
             - export NX_BRANCH=$BITBUCKET_PR_ID
 
             - npm install --prefix=$HOME/.local -g bun
+            - export PATH="$HOME/.local/bin:$PATH"
 
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
@@ -410,13 +411,13 @@ pipelines:
           name: 'Build and test affected apps on "main" branch changes'
           script:
             - export NX_BRANCH=$BITBUCKET_BRANCH
+            - npm install --prefix=$HOME/.local -g bun
+            - export PATH="$HOME/.local/bin:$PATH"
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
             # Configure workers and task distribution in .nx/pipelines/ci.yaml
             # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
             - bunx nx-cloud start-workers
-
-            - npm install --prefix=$HOME/.local -g bun
 
             - bun install --no-cache
 
@@ -441,6 +442,7 @@ pipelines:
             - export NX_BRANCH=$BITBUCKET_PR_ID
 
             - npm install --prefix=$HOME/.local -g bun
+            - export PATH="$HOME/.local/bin:$PATH"
 
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
@@ -461,13 +463,13 @@ pipelines:
           name: 'Build and test affected apps on "main" branch changes'
           script:
             - export NX_BRANCH=$BITBUCKET_BRANCH
+            - npm install --prefix=$HOME/.local -g bun
+            - export PATH="$HOME/.local/bin:$PATH"
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
             # Configure workers and task distribution in .nx/pipelines/ci.yaml
             # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
             - bunx nx-cloud start-workers
-
-            - npm install --prefix=$HOME/.local -g bun
 
             - bun install --no-cache
 
@@ -1320,6 +1322,7 @@ pipelines:
             - export NX_BRANCH=$BITBUCKET_PR_ID
 
             - npm install --prefix=$HOME/.local -g pnpm@11
+            - export PATH="$HOME/.local/bin:$PATH"
 
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
@@ -1340,13 +1343,13 @@ pipelines:
           name: 'Build and test affected apps on "main" branch changes'
           script:
             - export NX_BRANCH=$BITBUCKET_BRANCH
+            - npm install --prefix=$HOME/.local -g pnpm@11
+            - export PATH="$HOME/.local/bin:$PATH"
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
             # Configure workers and task distribution in .nx/pipelines/ci.yaml
             # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
             - pnpm dlx nx-cloud start-workers
-
-            - npm install --prefix=$HOME/.local -g pnpm@11
 
             - pnpm install --frozen-lockfile
 
@@ -1371,6 +1374,7 @@ pipelines:
             - export NX_BRANCH=$BITBUCKET_PR_ID
 
             - npm install --prefix=$HOME/.local -g pnpm@11
+            - export PATH="$HOME/.local/bin:$PATH"
 
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
@@ -1391,13 +1395,13 @@ pipelines:
           name: 'Build and test affected apps on "main" branch changes'
           script:
             - export NX_BRANCH=$BITBUCKET_BRANCH
+            - npm install --prefix=$HOME/.local -g pnpm@11
+            - export PATH="$HOME/.local/bin:$PATH"
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
             # Configure workers and task distribution in .nx/pipelines/ci.yaml
             # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
             - pnpm dlx nx-cloud start-workers
-
-            - npm install --prefix=$HOME/.local -g pnpm@11
 
             - pnpm install --frozen-lockfile
 
@@ -2521,6 +2525,7 @@ pipelines:
             - export NX_BRANCH=$BITBUCKET_PR_ID
 
             - npm install --prefix=$HOME/.local -g bun
+            - export PATH="$HOME/.local/bin:$PATH"
 
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
@@ -2541,14 +2546,14 @@ pipelines:
           name: 'Build and test affected apps on "main" branch changes'
           script:
             - export NX_BRANCH=$BITBUCKET_BRANCH
+            - npm install --prefix=$HOME/.local -g bun
+            - export PATH="$HOME/.local/bin:$PATH"
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
             # Configure workers and task distribution in .nx/pipelines/ci.yaml
             # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
             # Connect your workspace by running "nx connect" and uncomment this
             # - bunx nx-cloud start-workers
-
-            - npm install --prefix=$HOME/.local -g bun
 
             - bun install --no-cache
 
@@ -2573,6 +2578,7 @@ pipelines:
             - export NX_BRANCH=$BITBUCKET_PR_ID
 
             - npm install --prefix=$HOME/.local -g bun
+            - export PATH="$HOME/.local/bin:$PATH"
 
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
@@ -2593,14 +2599,14 @@ pipelines:
           name: 'Build and test affected apps on "main" branch changes'
           script:
             - export NX_BRANCH=$BITBUCKET_BRANCH
+            - npm install --prefix=$HOME/.local -g bun
+            - export PATH="$HOME/.local/bin:$PATH"
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
             # Configure workers and task distribution in .nx/pipelines/ci.yaml
             # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
             # Connect your workspace by running "nx connect" and uncomment this
             # - bunx nx-cloud start-workers
-
-            - npm install --prefix=$HOME/.local -g bun
 
             - bun install --no-cache
 
@@ -3455,6 +3461,7 @@ pipelines:
             - export NX_BRANCH=$BITBUCKET_PR_ID
 
             - npm install --prefix=$HOME/.local -g pnpm@11
+            - export PATH="$HOME/.local/bin:$PATH"
 
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
@@ -3475,14 +3482,14 @@ pipelines:
           name: 'Build and test affected apps on "main" branch changes'
           script:
             - export NX_BRANCH=$BITBUCKET_BRANCH
+            - npm install --prefix=$HOME/.local -g pnpm@11
+            - export PATH="$HOME/.local/bin:$PATH"
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
             # Configure workers and task distribution in .nx/pipelines/ci.yaml
             # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
             # Connect your workspace by running "nx connect" and uncomment this
             # - pnpm dlx nx-cloud start-workers
-
-            - npm install --prefix=$HOME/.local -g pnpm@11
 
             - pnpm install --frozen-lockfile
 
@@ -3507,6 +3514,7 @@ pipelines:
             - export NX_BRANCH=$BITBUCKET_PR_ID
 
             - npm install --prefix=$HOME/.local -g pnpm@11
+            - export PATH="$HOME/.local/bin:$PATH"
 
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
@@ -3527,14 +3535,14 @@ pipelines:
           name: 'Build and test affected apps on "main" branch changes'
           script:
             - export NX_BRANCH=$BITBUCKET_BRANCH
+            - npm install --prefix=$HOME/.local -g pnpm@11
+            - export PATH="$HOME/.local/bin:$PATH"
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
             # Configure workers and task distribution in .nx/pipelines/ci.yaml
             # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
             # Connect your workspace by running "nx connect" and uncomment this
             # - pnpm dlx nx-cloud start-workers
-
-            - npm install --prefix=$HOME/.local -g pnpm@11
 
             - pnpm install --frozen-lockfile
 
