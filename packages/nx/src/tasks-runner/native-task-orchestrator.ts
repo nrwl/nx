@@ -116,12 +116,6 @@ const KNOWN_STATUSES = new Set<string>([
   'remote-cache',
 ] satisfies TaskStatus[]);
 
-const CACHE_HIT_STATUSES = new Set<string>([
-  'local-cache-kept-existing',
-  'local-cache',
-  'remote-cache',
-] satisfies TaskStatus[]);
-
 const PERF_LOGGING = readPerfLoggingMode().enabled;
 
 // `orchestrator:js-sync:*` is the time the handler holds the JS thread before
@@ -167,6 +161,8 @@ export class NativeTaskOrchestrator {
 
   private taskSpecificEnvs = new Map<string, NodeJS.ProcessEnv>();
   private cachedResults = new Map<string, CachedResult & { remote: boolean }>();
+  // Hits finalized as cache results; Rust sends their output as null
+  private replayedFromCache = new Set<string>();
   private copiedOutputFiles = new Map<string, OutputFile[]>();
   private tasksWithPersistedOutput = new Set<string>();
   private runningTasks = new Map<string, RunningTask>();
@@ -463,13 +459,17 @@ export class NativeTaskOrchestrator {
       task: this.taskGraph.tasks[r.taskId],
       status: r.status as TaskStatus,
       code: r.code,
-      // Rust leaves a cache hit's output with JS
-      terminalOutput:
-        r.terminalOutput ??
-        (CACHE_HIT_STATUSES.has(r.status)
-          ? this.cachedResults.get(r.taskId)?.terminalOutput
-          : undefined),
+      terminalOutput: this.terminalOutputOf(r),
     };
+  }
+
+  private terminalOutputOf(r: NativeTaskResult): string | undefined {
+    return (
+      r.terminalOutput ??
+      (this.replayedFromCache.has(r.taskId)
+        ? this.cachedResults.get(r.taskId)?.terminalOutput
+        : undefined)
+    );
   }
 
   private setupSignalHandlers() {
@@ -984,6 +984,7 @@ export class NativeTaskOrchestrator {
       // No daemon to verify on-disk outputs, so always copy
       const copies = checks.filter((_, i) => !matches?.[i]);
       const copied = new Set(copies);
+      for (const { taskId } of hits) this.replayedFromCache.add(taskId);
       const files =
         'copyFilesFromCacheBatch' in this.cache
           ? await this.cache.copyFilesFromCacheBatch(
@@ -1130,6 +1131,11 @@ export class NativeTaskOrchestrator {
       end: NativeTaskResult[];
       groupId: number;
     }) => {
+      // A replayed failure's output is persisted, as TaskOrchestrator does
+      results = results.map((r) => ({
+        ...r,
+        terminalOutput: this.terminalOutputOf(r),
+      }));
       if (exited !== null) {
         this.printPlannedTaskOutput(results.find((r) => r.taskId === exited)!);
       }
