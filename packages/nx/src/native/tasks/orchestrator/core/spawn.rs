@@ -336,6 +336,9 @@ impl Orchestrator {
         handle: &SpawnedTask,
         output: &mut String,
     ) -> anyhow::Result<i32> {
+        if handle.killed.get() {
+            return Ok(143);
+        }
         let spawn_start = profiler::start();
         let (command, cwd, env, quiet) = (
             plan.commands[0].clone(),
@@ -372,6 +375,10 @@ impl Orchestrator {
         let pid = pid as u32;
         handle.pid.set(Some(pid));
         self.live_pids().lock().unwrap().insert(pid);
+        // A kill that came while the pty opened found no pid to signal
+        if handle.killed.get() {
+            kill_process_tree_graceful(pid as i32, Some(Either::A("SIGTERM".into())), None).await;
+        }
         if let Some(tui) = &self.config.tui {
             tui.register_running_pty_task(id.to_string(), &pty_handles);
         }
