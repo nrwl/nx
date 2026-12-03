@@ -5,9 +5,29 @@
   "projectType": "library",
   "targets": {
     "build": {
-      "outputs": ["{projectRoot}/README.md"],
-      "command": "node ./scripts/copy-readme.js devkit packages/devkit/readme-template.md packages/devkit/README.md",
-      "inputs": ["copyReadme"],
+      "outputs": [
+        "{projectRoot}/README.md",
+        "{projectRoot}/dist/public-api.js",
+        "{projectRoot}/dist/internal.js"
+      ],
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          {
+            "command": "node ./scripts/copy-readme.js devkit packages/devkit/readme-template.md packages/devkit/README.md"
+          },
+          {
+            "command": "node ./scripts/lazy-barrel-requires.js packages/devkit/dist/public-api.js packages/devkit/dist/internal.js"
+          }
+        ],
+        "parallel": false
+      },
+      "inputs": [
+        "production",
+        "^production",
+        "copyReadme",
+        "{workspaceRoot}/scripts/lazy-barrel-requires.js"
+      ],
       "dependsOn": ["^build", "build-base"]
     },
     "test": {

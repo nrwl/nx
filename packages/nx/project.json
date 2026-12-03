@@ -90,17 +90,23 @@
           "transitive": true
         },
         "{workspaceRoot}/scripts/chmod.js",
+        "{workspaceRoot}/scripts/lazy-barrel-requires.js",
         "copyReadme"
       ],
       "executor": "nx:run-commands",
       "outputs": [
         "{workspaceRoot}/packages/nx/dist/bin/nx.js",
+        "{workspaceRoot}/packages/nx/dist/src/devkit-exports.js",
+        "{workspaceRoot}/packages/nx/dist/src/devkit-internals.js",
         "{workspaceRoot}/packages/nx/README.md"
       ],
       "options": {
         "commands": [
           {
             "command": "node ./scripts/chmod packages/nx/dist/bin/nx.js"
+          },
+          {
+            "command": "node ./scripts/lazy-barrel-requires.js packages/nx/dist/src/devkit-exports.js packages/nx/dist/src/devkit-internals.js"
           },
           {
             "command": "node ./scripts/copy-readme.js nx packages/nx/readme-template.md packages/nx/README.md"
