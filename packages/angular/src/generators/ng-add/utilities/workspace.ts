@@ -52,7 +52,7 @@ export function removeRootFromPnpmWorkspace(tree: Tree): void {
   }
 
   const workspaceFile = parseDocument(
-    tree.read('pnpm-workspace.yaml', 'utf-8')
+    tree.read('pnpm-workspace.yaml', 'utf-8') ?? ''
   );
   const packages = workspaceFile.get('packages');
   if (workspaceFile.errors.length > 0 || !isSeq(packages)) {

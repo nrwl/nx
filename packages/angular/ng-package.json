@@ -15,7 +15,8 @@
     "picocolors",
     "picomatch",
     "semver",
-    "webpack-merge"
+    "webpack-merge",
+    "yaml"
   ],
   "keepLifecycleScripts": true
 }
