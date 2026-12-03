@@ -9,6 +9,8 @@ public record TargetMetadata
 
     public string? TargetFramework { get; init; }
 
+    public string? Configuration { get; init; }
+
     public string? VariantOf { get; init; }
 
     /// <summary>

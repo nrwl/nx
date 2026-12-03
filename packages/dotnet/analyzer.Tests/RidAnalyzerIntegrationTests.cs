@@ -58,50 +58,46 @@ public class RidAnalyzerIntegrationTests : IDisposable
         return (document.RootElement.GetProperty("nodesByFile").GetProperty("App/App.csproj").Clone(), warnings);
     }
 
-    private static string[] Args(JsonElement target, string? configuration = null) =>
-        (configuration is null
-            ? target.GetProperty("options")
-            : target.GetProperty("configurations").GetProperty(configuration))
-        .GetProperty("args").EnumerateArray().Select(value => value.GetString()!).ToArray();
+    private static string[] Args(JsonElement target) =>
+        target.GetProperty("options").GetProperty("args").EnumerateArray().Select(value => value.GetString()!).ToArray();
 
     [Fact]
-    public void DefaultOn_EmitsColonTargetsAndAConfigurationMatchedPublishChain()
+    public void DefaultOn_EmitsOneTargetPerConfigurationWithPinnedPublishChains()
     {
         var (project, warnings) = Analyze();
         var targets = project.GetProperty("targets");
-        var build = targets.GetProperty("build:net8.0:linux-x64");
-        var publish = targets.GetProperty("publish:net8.0:linux-x64");
 
         Assert.DoesNotContain("skipping RID variants", warnings);
-        Assert.Equal("release", build.GetProperty("defaultConfiguration").GetString());
-        Assert.Equal("release", publish.GetProperty("defaultConfiguration").GetString());
-        Assert.Contains("rmSync", publish.GetProperty("command").GetString());
-        Assert.Equal(
-            new[] { "build:net8.0:linux-x64" },
-            publish.GetProperty("dependsOn").EnumerateArray().Select(value => value.GetString()));
-        foreach (var configuration in new[] { "debug", "release" })
+        foreach (var (configuration, build, publish) in new[]
         {
-            var expected = configuration == "debug" ? "Debug" : "Release";
+            ("Debug", "build:net8.0:linux-x64", "publish:net8.0:linux-x64:debug"),
+            ("Release", "build:net8.0:linux-x64:release", "publish:net8.0:linux-x64")
+        })
+        {
+            var buildTarget = targets.GetProperty(build);
+            var publishTarget = targets.GetProperty(publish);
+            Assert.False(buildTarget.TryGetProperty("configurations", out _));
+            Assert.False(publishTarget.TryGetProperty("configurations", out _));
             Assert.Equal(
-                new[] { "--no-restore", "--framework", "net8.0", "--runtime", "linux-x64", "--configuration", expected },
-                Args(build, configuration));
-            Assert.Contains("--no-build", Args(publish, configuration));
-            Assert.Contains(expected, Args(publish, configuration));
-            Assert.Contains("linux-x64", Args(publish, configuration));
-            Assert.Equal($"bin/{expected}/net8.0/linux-x64/publish",
-                publish.GetProperty("configurations").GetProperty(configuration)
-                    .GetProperty("env").GetProperty("NX_DOTNET_PUBLISH_DIRECTORY").GetString());
+                new[] { "--no-restore", "--framework", "net8.0", "--runtime", "linux-x64", "--configuration", configuration },
+                Args(buildTarget));
+            Assert.Equal(new[] { build }, publishTarget.GetProperty("dependsOn").EnumerateArray().Select(value => value.GetString()));
+            Assert.Contains("--no-build", Args(publishTarget));
+            Assert.Contains(configuration, Args(publishTarget));
+            Assert.Contains("rmSync", publishTarget.GetProperty("command").GetString());
+            Assert.Equal($"bin/{configuration}/net8.0/linux-x64/publish",
+                publishTarget.GetProperty("options").GetProperty("env").GetProperty("NX_DOTNET_PUBLISH_DIRECTORY").GetString());
+            Assert.Equal(configuration.ToLowerInvariant(),
+                publishTarget.GetProperty("metadata").GetProperty("configuration").GetString());
+            Assert.False(buildTarget.TryGetProperty("dependsOn", out var buildDependencies)
+                && buildDependencies.GetArrayLength() > 0);
+            Assert.Equal("build", buildTarget.GetProperty("metadata").GetProperty("variantOf").GetString());
+            Assert.Equal("publish", publishTarget.GetProperty("metadata").GetProperty("variantOf").GetString());
+            Assert.Equal("linux-x64", publishTarget.GetProperty("metadata").GetProperty("runtimeIdentifier").GetString());
         }
-        Assert.DoesNotContain("--no-dependencies", Args(build));
-        Assert.False(build.TryGetProperty("dependsOn", out var buildDependencies)
-            && buildDependencies.GetArrayLength() > 0);
-        Assert.Equal("build", build.GetProperty("metadata").GetProperty("variantOf").GetString());
-        Assert.Equal("publish", publish.GetProperty("metadata").GetProperty("variantOf").GetString());
-        Assert.Equal("net8.0", publish.GetProperty("metadata").GetProperty("targetFramework").GetString());
-        Assert.Equal("linux-x64", publish.GetProperty("metadata").GetProperty("runtimeIdentifier").GetString());
         Assert.DoesNotContain(targets.EnumerateObject(), target => target.Name.EndsWith("-release"));
         Assert.DoesNotContain(
-            targets.GetProperty("build").GetProperty("dependsOn").EnumerateArray(),
+            targets.GetProperty("publish").GetProperty("dependsOn").EnumerateArray(),
             dependency => dependency.GetString()!.Contains("linux-x64"));
     }
 
@@ -197,10 +193,9 @@ public class RidAnalyzerIntegrationTests : IDisposable
         var targets = project.GetProperty("targets");
 
         Assert.False(targets.TryGetProperty("build:net8.0:osx-arm64", out _));
-        var target = targets.GetProperty("build:net8.0:linux-x64");
-        foreach (var configuration in new[] { "debug", "release" })
+        foreach (var name in new[] { "build:net8.0:linux-x64", "build:net8.0:linux-x64:release" })
         {
-            var outputs = target.GetProperty("configurations").GetProperty(configuration)
+            var outputs = targets.GetProperty(name).GetProperty("options")
                 .GetProperty("nxOutputs").EnumerateObject().Select(output => output.Value.GetString()!).ToArray();
             Assert.Contains(outputs, output => output.Contains("/net8.0/linux-x64/"));
             Assert.DoesNotContain(outputs, output => output.Contains("osx-arm64"));
@@ -229,6 +224,7 @@ public class RidAnalyzerIntegrationTests : IDisposable
         var existing = targets.GetProperty("build:net8.0:linux-x64");
 
         Assert.False(existing.GetProperty("metadata").TryGetProperty("runtimeIdentifier", out _));
+        Assert.False(targets.TryGetProperty("build:net8.0:linux-x64:release", out _));
         Assert.False(targets.TryGetProperty("build:net8.0:linux-x64:net8.0:linux-x64", out _));
         Assert.Contains("already exists", warnings);
     }

@@ -12,43 +12,49 @@ import {
 } from '@nx/devkit/internal';
 import { mergeUserTargetConfigurations } from './create-nodes';
 
+const leafName = (tfm: string, configuration: string) =>
+  configuration === 'debug' ? `build:${tfm}` : `build:${tfm}:${configuration}`;
+
 function project(): ProjectConfiguration {
-  const leaf = (tfm: string): TargetConfiguration => ({
+  const leaf = (tfm: string, configuration: string): TargetConfiguration => ({
     executor: 'nx:run-commands',
     command: 'dotnet build {args.nxArgs}',
-    defaultConfiguration: 'debug',
-    options: { cwd: '{projectRoot}', forwardAllArgs: false },
-    configurations: Object.fromEntries(
-      ['debug', 'release'].map((configuration) => [
+    options: {
+      cwd: '{projectRoot}',
+      forwardAllArgs: false,
+      args: [
+        '--no-restore',
+        '--framework',
+        tfm,
+        '--configuration',
         configuration,
-        {
-          args: [
-            '--no-restore',
-            '--framework',
-            tfm,
-            '--configuration',
-            configuration,
-          ],
-          nxArgs: `--no-restore --framework ${tfm} --configuration ${configuration}`,
-          nxOutputs: {
-            output0: `Debug/app/bin/${configuration}/${tfm}/**/*`,
-            exclude1: `Debug/app/bin/${configuration}/${tfm}/**/publish/**/*`,
-          },
-        },
-      ])
-    ),
+      ],
+      nxArgs: `--no-restore --framework ${tfm} --configuration ${configuration}`,
+      nxOutputs: {
+        output0: `Debug/app/bin/${configuration}/${tfm}/**/*`,
+        exclude1: `Debug/app/bin/${configuration}/${tfm}/**/publish/**/*`,
+      },
+    },
     outputs: ['{options.nxOutputs.output0}', '!{options.nxOutputs.exclude1}'],
     cache: true,
     parallelism: false,
     inputs: ['default'],
-    metadata: { variantOf: 'build', targetFramework: tfm },
+    metadata: { variantOf: 'build', targetFramework: tfm, configuration },
   });
+  const leaves = Object.fromEntries(
+    ['net10.0', 'netstandard2.1'].flatMap((tfm) =>
+      ['debug', 'release'].map((configuration) => [
+        leafName(tfm, configuration),
+        leaf(tfm, configuration),
+      ])
+    )
+  );
   return {
     name: 'app',
     root: 'Debug/app',
     metadata: {
       targetGroups: {
-        Build: ['build', 'build:net10.0', 'build:netstandard2.1'],
+        Build: ['build', ...Object.keys(leaves)],
         Test: ['test'],
       },
     },
@@ -65,8 +71,7 @@ function project(): ProjectConfiguration {
         cache: true,
         outputs: ['{projectRoot}/bin'],
       },
-      'build:net10.0': leaf('net10.0'),
-      'build:netstandard2.1': leaf('netstandard2.1'),
+      ...leaves,
       test: { command: 'dotnet test' },
     },
   };
@@ -91,25 +96,14 @@ function expectSkipped(merge: () => ProjectConfiguration, message: RegExp) {
 }
 
 describe('TFM variant integration with Nx', () => {
-  it('skips variants for an empty unevaluated default configuration instead of losing required arguments', () => {
-    expectSkipped(
-      () =>
-        mergeUserTargetConfigurations(project(), {
-          build: { defaultConfiguration: '' },
-        }),
-      /Unsupported default configuration/
-    );
-  });
-
   it.each([undefined, 'debug', 'release'])(
-    'schedules the all-framework build alone and each %s leaf on its own',
+    'schedules the all-framework build alone and each leaf as itself whatever the CLI configuration (%s)',
     (configuration) => {
       const data = mergeUserTargetConfigurations(project(), {});
       const graph: ProjectGraph = {
         nodes: { app: { name: 'app', type: 'lib', data } },
         dependencies: { app: [] },
       };
-      const config = configuration ?? 'debug';
       const base = createTaskGraph(
         graph,
         {},
@@ -122,20 +116,22 @@ describe('TFM variant integration with Nx', () => {
         configuration ? `app:build:${configuration}` : 'app:build',
       ]);
       for (const tfm of ['net10.0', 'netstandard2.1']) {
-        const tasks = createTaskGraph(
-          graph,
-          {},
-          ['app'],
-          [`build:${tfm}`],
-          configuration,
-          {}
-        );
-        const task = tasks.tasks[`app:build:${tfm}:${config}`];
-        expect(Object.keys(tasks.tasks)).toEqual([task.id]);
-        expect(task.outputs).toEqual([
-          `Debug/app/bin/${config}/${tfm}/**/*`,
-          `!Debug/app/bin/${config}/${tfm}/**/publish/**/*`,
-        ]);
+        for (const leafConfiguration of ['debug', 'release']) {
+          const name = leafName(tfm, leafConfiguration);
+          const tasks = createTaskGraph(
+            graph,
+            {},
+            ['app'],
+            [name],
+            configuration,
+            {}
+          );
+          expect(Object.keys(tasks.tasks)).toEqual([`app:${name}`]);
+          expect(tasks.tasks[`app:${name}`].outputs).toEqual([
+            `Debug/app/bin/${leafConfiguration}/${tfm}/**/*`,
+            `!Debug/app/bin/${leafConfiguration}/${tfm}/**/publish/**/*`,
+          ]);
+        }
       }
     }
   );
@@ -149,11 +145,13 @@ describe('TFM variant integration with Nx', () => {
         },
       },
     });
-    const leaf = result.targets!['build:net10.0'];
-    const options = { ...leaf.options, ...leaf.configurations!.release };
+    const leaf = result.targets!['build:net10.0:release'];
+    expect(result.targets!['build:net10.0'].options.nxArgs).not.toContain(
+      '--nologo'
+    );
     const command = interpolateArgsIntoCommand(
       leaf.command!,
-      normalizeRunCommandsArgs({ ...options, __unparsed__: [] }),
+      normalizeRunCommandsArgs({ ...leaf.options, __unparsed__: [] }),
       false
     );
     expect(command).toBe(
@@ -234,7 +232,7 @@ describe('TFM variant integration with Nx', () => {
       },
     });
     const leaf = result.targets!['build:net10.0'];
-    expect(leaf.configurations!.debug.nxArgs).toContain('--verbosity=quiet');
+    expect(leaf.options.nxArgs).toContain('--verbosity=quiet');
     expect(leaf.options.color).toBe(true);
     expect(leaf.inputs).toEqual([
       'default',
@@ -300,58 +298,63 @@ describe('TFM variant integration with Nx', () => {
     );
   });
 
-  it('applies a base default configuration to the base build and its leaves', () => {
+  it('leaves a base defaultConfiguration off the leaves, which carry none', () => {
     const data = mergeUserTargetConfigurations(project(), {
       build: { defaultConfiguration: 'release' },
     });
     expect(data.targets!.build.defaultConfiguration).toBe('release');
-    expect(data.targets!['build:net10.0'].defaultConfiguration).toBe('release');
-    expect(data.targets!['build:netstandard2.1'].defaultConfiguration).toBe(
-      'release'
-    );
+    expect(data.targets!['build:net10.0'].defaultConfiguration).toBeUndefined();
+    expect(data.targets!['build:net10.0'].configurations).toBeUndefined();
   });
 
   it('layers base test config onto test leaves without dropping their framework arguments', () => {
     const node = project();
-    node.targets!['test:net10.0'] = {
+    node.targets!['test:net10.0:release'] = {
       command: 'dotnet test',
-      defaultConfiguration: 'debug',
-      options: { cwd: '{projectRoot}' },
-      configurations: {
-        debug: {
-          args: [
-            '--no-build',
-            '--framework',
-            'net10.0',
-            '--configuration',
-            'Debug',
-          ],
-        },
+      options: {
+        cwd: '{projectRoot}',
+        args: [
+          '--no-build',
+          '--framework',
+          'net10.0',
+          '--configuration',
+          'Release',
+        ],
       },
-      dependsOn: ['build:net10.0'],
-      outputs: ['{projectRoot}/TestResults/net10.0'],
-      metadata: { variantOf: 'test', targetFramework: 'net10.0' },
+      dependsOn: ['build:net10.0:release'],
+      outputs: ['{projectRoot}/TestResults/net10.0/release'],
+      metadata: {
+        variantOf: 'test',
+        targetFramework: 'net10.0',
+        configuration: 'release',
+      },
     };
 
     const result = mergeUserTargetConfigurations(node, {
       test: {
         options: { args: ['--filter', 'Category=Unit'] },
+        configurations: {
+          release: { args: ['--blame'] },
+          debug: { args: ['--debug-only'] },
+        },
         dependsOn: ['lint'],
         outputs: ['{projectRoot}/elsewhere'],
       },
     });
 
-    const leaf = result.targets!['test:net10.0'];
-    expect(leaf.configurations!.debug.args).toEqual([
+    const leaf = result.targets!['test:net10.0:release'];
+    expect(leaf.options.args).toEqual([
       '--no-build',
       '--framework',
       'net10.0',
       '--configuration',
-      'Debug',
+      'Release',
       '--filter Category=Unit',
+      '--blame',
     ]);
-    expect(leaf.dependsOn).toEqual(['build:net10.0']);
-    expect(leaf.outputs).toEqual(['{projectRoot}/TestResults/net10.0']);
+    expect(leaf.configurations).toBeUndefined();
+    expect(leaf.dependsOn).toEqual(['build:net10.0:release']);
+    expect(leaf.outputs).toEqual(['{projectRoot}/TestResults/net10.0/release']);
     expect(result.targets!.test.dependsOn).toEqual(['lint']);
   });
 
@@ -367,7 +370,7 @@ describe('TFM variant integration with Nx', () => {
   it('resolves Release outputs without rewriting a project directory called Debug', () => {
     const data = project();
     const outputs = getOutputsForTargetAndConfiguration(
-      { project: 'app', target: 'build:net10.0', configuration: 'release' },
+      { project: 'app', target: 'build:net10.0:release' },
       {},
       { name: 'app', type: 'lib', data }
     );
