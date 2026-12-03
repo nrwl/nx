@@ -79,7 +79,8 @@ import {
   planNativeRunCommands,
   type TaskLaunchContext,
 } from './task-launch';
-import { registerTaskProcessStart } from './task-io-service';
+import { getTaskIOService, notifyTaskProcessStart } from './task-io-service';
+import { getProcessMetricsService } from './process-metrics-service';
 import {
   getProcessRunningTasksService,
   getThreadPoolSize,
@@ -235,10 +236,13 @@ export class NativeTaskOrchestrator {
       taskGraph,
       projectGraph
     );
+    const forkedTaskExecutor = !!process.env.NX_FORKED_TASK_EXECUTOR;
     this.native = new RustTaskOrchestrator(
       graph,
       statics,
       {
+        notifyTaskPids:
+          !forkedTaskExecutor && getTaskIOService().hasTaskPidSubscribers(),
         parallel: typeof options.parallel === 'number' ? options.parallel : 0,
         bail: !!bail,
         doNotSkipCache:
@@ -257,7 +261,10 @@ export class NativeTaskOrchestrator {
         invocationAncestorPids: IS_WASM ? [] : getInvocationAncestorPids(),
       },
       IS_WASM ? null : getLocalDbConnection(),
-      (call) => this.host(call)
+      (call) => this.host(call),
+      forkedTaskExecutor
+        ? null
+        : getProcessMetricsService().taskProcessRegistrar()
     );
   }
 
@@ -773,6 +780,68 @@ export class NativeTaskOrchestrator {
     }
   }
 
+  private async processTask(taskId: string): Promise<string | null> {
+    const task = this.task(taskId);
+    const taskSpecificEnv = getTaskSpecificEnv(task, this.projectGraph);
+    this.taskSpecificEnvs.set(taskId, taskSpecificEnv);
+    if (!task.hash) {
+      await hashTask(
+        this.hasher,
+        this.projectGraph,
+        this.fullTaskGraph,
+        task,
+        taskSpecificEnv,
+        this.taskDetails
+      );
+    }
+    await this.options.lifeCycle.scheduleTask?.(task);
+    return task.hash ?? null;
+  }
+
+  /** Starts a task's process, or returns the commands for Rust to spawn */
+  private async launch(
+    taskId: string,
+    extraEnv: Record<string, string>,
+    isLastTask: boolean
+  ): Promise<ReturnType<typeof planNativeRunCommands> | null> {
+    const task = this.task(taskId);
+    const { pipeOutput, temporaryOutputPath, streamOutput, env } =
+      await getTaskLaunchSettings(
+        {
+          ...this.launchContext(),
+          specifiedOutputStyle: this.specifiedOutputStyle,
+          resolvedOutputStyle: this.resolvedOutputStyle,
+          temporaryOutputPath: (t) => this.cache.temporaryOutputPath(t),
+        },
+        task,
+        this.taskSpecificEnvs.get(taskId) ?? {},
+        !!task.continuous
+      );
+    Object.assign(env, extraEnv);
+    const plan = planNativeRunCommands(
+      this.launchContext(),
+      task,
+      streamOutput,
+      env,
+      isLastTask
+    );
+    if (plan) {
+      this.plannedStreamOutput.set(taskId, plan.streamOutput);
+      return plan;
+    }
+    const runningTask = await launchTask(
+      this.launchContext(),
+      task,
+      streamOutput,
+      env,
+      temporaryOutputPath,
+      pipeOutput,
+      () => isLastTask
+    );
+    this.runningTasks.set(taskId, runningTask);
+    return null;
+  }
+
   private host({ kind, payload }: HostCall): Promise<unknown> {
     const handler = this.handlers[kind as keyof typeof this.handlers] as
       | ((payload: any) => Promise<unknown>)
@@ -800,22 +869,18 @@ export class NativeTaskOrchestrator {
       return data;
     },
 
-    processTask: async ({ taskId }: { taskId: string }) => {
-      const task = this.task(taskId);
-      const taskSpecificEnv = getTaskSpecificEnv(task, this.projectGraph);
-      this.taskSpecificEnvs.set(taskId, taskSpecificEnv);
-      if (!task.hash) {
-        await hashTask(
-          this.hasher,
-          this.projectGraph,
-          this.fullTaskGraph,
-          task,
-          taskSpecificEnv,
-          this.taskDetails
-        );
-      }
-      await this.options.lifeCycle.scheduleTask?.(task);
-      return task.hash ?? null;
+    processTasks: async ({ taskIds }: { taskIds: string[] }) => {
+      const settled = await Promise.allSettled(
+        taskIds.map((id) => this.processTask(id))
+      );
+      return Object.fromEntries(
+        settled.map((r, i) => [
+          taskIds[i],
+          r.status === 'fulfilled'
+            ? { hash: r.value }
+            : { error: (r.reason as Error)?.message ?? String(r.reason) },
+        ])
+      );
     },
 
     hashTasks: async ({
@@ -883,12 +948,28 @@ export class NativeTaskOrchestrator {
 
     finalizeCacheHits: async ({
       hits,
+      start,
     }: {
-      hits: { taskId: string; status: TaskStatus; copy: boolean }[];
+      hits: { taskId: string; status: TaskStatus | null; check: boolean }[];
+      start: { groupId: number; schedule: string[] } | null;
     }) => {
-      const copies = hits
-        .filter(({ copy }) => copy)
+      if (start) {
+        await this.handlers.scheduleTasks({ taskIds: start.schedule });
+        await this.handlers.startTasks({
+          taskIds: hits.map(({ taskId }) => taskId),
+          groupId: start.groupId,
+        });
+      }
+      const checks = hits
+        .filter(({ check }) => check)
         .map(({ taskId }) => taskId);
+      const matches =
+        checks.length > 0
+          ? await this.handlers.outputsMatch({ taskIds: checks })
+          : [];
+      // No daemon to verify on-disk outputs, so always copy
+      const copies = checks.filter((_, i) => !matches?.[i]);
+      const copied = new Set(copies);
       const files =
         'copyFilesFromCacheBatch' in this.cache
           ? await this.cache.copyFilesFromCacheBatch(
@@ -913,10 +994,12 @@ export class NativeTaskOrchestrator {
       for (const { taskId, status } of hits) {
         this.options.lifeCycle.printTaskTerminalOutput?.(
           this.task(taskId),
-          status,
+          status ??
+            (copied.has(taskId) ? 'local-cache' : 'local-cache-kept-existing'),
           this.cachedResults.get(taskId)!.terminalOutput
         );
       }
+      return copies;
     },
 
     startTasks: async ({
@@ -1018,17 +1101,20 @@ export class NativeTaskOrchestrator {
       }
     },
 
-    // One call for everything `postRunSteps` does before `endTasks`
     postRunSteps: async ({
       results,
       exited,
       cache,
       record,
+      end,
+      groupId,
     }: {
       results: NativeTaskResult[];
       exited: string | null;
       cache: { taskId: string; code: number }[];
       record: string[];
+      end: NativeTaskResult[];
+      groupId: number;
     }) => {
       if (exited !== null) {
         this.printPlannedTaskOutput(results.find((r) => r.taskId === exited)!);
@@ -1058,6 +1144,9 @@ export class NativeTaskOrchestrator {
         record,
         results.map((r) => r.taskId)
       );
+      if (end.length > 0) {
+        await this.handlers.endTasks({ results: end, groupId });
+      }
     },
 
     finishRun: async () => {
@@ -1067,49 +1156,29 @@ export class NativeTaskOrchestrator {
 
     runTask: async ({
       taskId,
+      groupId,
       extraEnv,
       isLastTask,
+      invocationLoop,
     }: {
       taskId: string;
+      groupId: number;
       extraEnv: Record<string, string>;
       isLastTask: boolean;
+      invocationLoop: string[] | null;
     }) => {
-      const task = this.task(taskId);
-      const { pipeOutput, temporaryOutputPath, streamOutput, env } =
-        await getTaskLaunchSettings(
-          {
-            ...this.launchContext(),
-            specifiedOutputStyle: this.specifiedOutputStyle,
-            resolvedOutputStyle: this.resolvedOutputStyle,
-            temporaryOutputPath: (t) => this.cache.temporaryOutputPath(t),
-          },
-          task,
-          this.taskSpecificEnvs.get(taskId) ?? {},
-          !!task.continuous
-        );
-      Object.assign(env, extraEnv);
-      const plan = planNativeRunCommands(
-        this.launchContext(),
-        task,
-        streamOutput,
-        env,
-        isLastTask
-      );
-      if (plan) {
-        this.plannedStreamOutput.set(taskId, plan.streamOutput);
-        return plan;
+      await this.handlers.startTasks({ taskIds: [taskId], groupId });
+      if (invocationLoop) {
+        await this.handlers.reportInvocationLoop({
+          chain: invocationLoop,
+          taskId,
+        });
       }
-      const runningTask = await launchTask(
-        this.launchContext(),
-        task,
-        streamOutput,
-        env,
-        temporaryOutputPath,
-        pipeOutput,
-        () => isLastTask
-      );
-      this.runningTasks.set(taskId, runningTask);
-      return null;
+      try {
+        return { plan: await this.launch(taskId, extraEnv, isLastTask) };
+      } catch (e) {
+        return { error: (e as Error)?.message ?? String(e) };
+      }
     },
 
     writeTaskOutput: async ({
@@ -1132,9 +1201,7 @@ export class NativeTaskOrchestrator {
       taskId: string;
       pid: number;
     }) => {
-      if (!process.env.NX_FORKED_TASK_EXECUTOR) {
-        registerTaskProcessStart(this.task(taskId), pid);
-      }
+      notifyTaskProcessStart(this.task(taskId), pid);
     },
 
     taskOutcome: async ({ taskId }: { taskId: string }) => {
