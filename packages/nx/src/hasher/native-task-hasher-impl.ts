@@ -11,6 +11,7 @@ import {
   ProjectGraph as NativeProjectGraph,
   NxWorkspaceFilesExternals,
   TaskHasher,
+  taskGraphReference,
 } from '../native';
 import type { IgnoredIndexReader } from '../native';
 import { transformProjectGraphForRust } from '../native/transform-objects';
@@ -156,14 +157,13 @@ export class NativeTaskHasherImpl implements TaskHasherImpl {
     taskGraph: TaskGraph,
     ultracacheConfigurations?: UltracacheConfigurations
   ) {
-    // N-API converts each task's result fields too, which the planner never reads.
-    const prunedGraph = pruneTaskGraph(taskGraph);
+    const graph = nativeTaskGraph(taskGraph);
     if (!ultracacheConfigurations) {
-      return this.planner.getPlansReference(taskIds, prunedGraph);
+      return this.planner.getPlansReference(taskIds, graph);
     }
     return this.planner.getPlansReference(
       taskIds,
-      prunedGraph,
+      graph,
       ultracacheConfigurations,
       ultracacheEligibilityOptions(this.projectGraph, taskGraph)
     );
@@ -196,6 +196,26 @@ export class NativeTaskHasherImpl implements TaskHasherImpl {
       shouldCollectInputs
     );
   }
+}
+
+const nativeTaskGraphs = new WeakMap<
+  TaskGraph,
+  ReturnType<typeof taskGraphReference>
+>();
+
+/**
+ * The graph converted for the planner once, not on every plan: a run plans
+ * each wave against the whole graph. Pruned first, since N-API would convert
+ * each task's result fields too, which the planner never reads.
+ */
+function nativeTaskGraph(taskGraph: TaskGraph) {
+  const pruned = pruneTaskGraph(taskGraph);
+  let ref = nativeTaskGraphs.get(pruned);
+  if (!ref) {
+    ref = taskGraphReference(pruned);
+    nativeTaskGraphs.set(pruned, ref);
+  }
+  return ref;
 }
 
 /**
