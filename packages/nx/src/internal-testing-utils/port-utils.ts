@@ -250,45 +250,6 @@ export async function reservePorts(count: number): Promise<number[]> {
 }
 
 /**
- * @deprecated Use {@link reservePort}. Without `NX_E2E_PORT_POOL`, this probes
- * port 0 and closes before returning, leaving a TOCTOU race.
- */
-export async function getAvailablePort(): Promise<number> {
-  if (configuredPool) {
-    return reservePort();
-  }
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.unref();
-    server.on('error', reject);
-
-    server.listen(0, () => {
-      const addressInfo = server.address();
-      if (!addressInfo || typeof addressInfo === 'string') {
-        reject(new Error('Failed to get server address'));
-        return;
-      }
-      const port = addressInfo.port;
-      server.close(() => {
-        resolve(port);
-      });
-    });
-  });
-}
-
-/**
- * @deprecated Use {@link reservePorts}.
- */
-export async function getAvailablePorts(count: number): Promise<number[]> {
-  const ports: number[] = [];
-  for (let i = 0; i < count; i++) {
-    const port = await getAvailablePort();
-    ports.push(port);
-  }
-  return ports;
-}
-
-/**
  * Checks if a specific port is available
  *
  * @param port - Port number to check
