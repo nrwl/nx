@@ -188,54 +188,47 @@ To have Nx wrap it anyway, opt the target in:
 }
 ```
 
-### Build individual target frameworks
+### Target individual frameworks
 
-For projects declaring multiple target framework monikers (TFMs) in `TargetFrameworks`, run
-`nx build <project-name>` to schedule one build task per framework.
-The `build` target is an uncached aggregate of `build:<tfm>` targets.
-Single-framework projects keep their existing targets.
+When a project lists more than one target framework moniker (TFM) in `TargetFrameworks`, the
+plugin adds a target per framework beside the usual ones:
+
+| Target          | Runs                                                           | Added to                     |
+| --------------- | -------------------------------------------------------------- | ---------------------------- |
+| `build:<tfm>`   | `dotnet build --framework <tfm>`                               | every multi-targeted project |
+| `test:<tfm>`    | `dotnet test --no-build --framework <tfm>` after `build:<tfm>` | test projects                |
+| `publish:<tfm>` | `dotnet publish --framework <tfm>`                             | executable projects          |
+
+`build`, `build:release`, `test`, and `pack` still run across every framework, as plain
+`dotnet build` does.
+`publish` runs every `publish:<tfm>` target instead, because `dotnet publish` fails on a
+multi-targeted project without `--framework`.
 
 ```shell
 nx run <project-name>:build:net10.0
-nx run <project-name>:build:net10.0:release
+nx run <project-name>:test:net10.0 --configuration=release
+nx run <project-name>:publish:net8.0
 ```
 
-Use the `release` configuration to build every framework in Release:
+Each framework target has `debug` and `release` configurations.
+`build:<tfm>` and `test:<tfm>` default to Debug, and `publish:<tfm>` defaults to Release.
+Each one caches the output paths MSBuild evaluated for its framework, and its inputs leave out
+source files that only another framework compiles.
+`test:<tfm>` writes its results to `TestResults/<tfm>`.
 
-```shell
-nx run <project-name>:build --configuration=release
-```
+Framework build and publish targets build their project references through MSBuild instead of
+depending on `^build`.
+They run one at a time on each machine, so two of them never write the same reference outputs
+at once.
 
-Each leaf caches the output and intermediate paths MSBuild evaluated for its framework and
-Debug or Release configuration.
-Referenced projects build through MSBuild, which selects compatible frameworks rather than
-requiring matching framework names.
-Their evaluated output closure is included in the cache entry.
-These self-contained tasks run serially on each agent to avoid concurrent writes to shared references.
-The aggregate contains no runtime-identifier targets.
-The plugin doesn't filter frameworks by host compatibility.
-A framework requiring an unavailable SDK or workload fails when you run it.
-For consistent graphs across agents, your MSBuild conditions must declare the same frameworks on each host.
+Your `build`, `test`, and `publish` settings in the plugin options also apply to the matching
+framework targets.
+Framework build and publish targets accept extra `--verbosity`, `-v`, and `--nologo` arguments.
+If your settings change anything else, such as MSBuild properties, `env`, or the command, the
+plugin skips those framework targets with a warning and keeps your settings on the base target.
+`.env.build` files don't apply to framework targets.
 
-{% aside type="caution" title="Legacy Release dependencies" %}
-The existing `build:release` target remains an uncached, all-framework command.
-Nx can't express a dependency on a fixed aggregate configuration, so legacy `^build:release`
-dependencies don't fan out into framework tasks.
-Use `build --configuration=release` for framework scheduling.
-The plugin warns when it retains this compatibility target.
-{% /aside %}
-
-Inputs start with your `production` named input, or `default` if `production` isn't defined.
-Files evaluated as `Compile`, `EmbeddedResource`, `Content`, or `AdditionalFiles` only for another
-framework are excluded from that leaf.
-`None` items marked for copying to build or publish outputs are also tracked.
-Shared sources, project files, workspace imports, and linked resources remain inputs.
-Dependency sources are hashed conservatively across frameworks.
-Files read only by custom build tasks, outside those evaluated items, still need explicit inputs
-if they're outside the project directory.
-
-Set `tfmVariants` to `false` to keep all-framework build commands, including when you need
-custom MSBuild configurations or a replacement build command:
+Set `tfmVariants` to `false` to turn framework targets off:
 
 ```json
 // nx.json
@@ -250,25 +243,6 @@ custom MSBuild configurations or a replacement build command:
   ]
 }
 ```
-
-Build target renaming applies to the aggregate and its leaves.
-Disabling `build` suppresses both.
-Additional `build.options.args` support only logging switches: `--verbosity` or `-v` with a
-verbosity level, and `--nologo`.
-They are appended without replacing the required framework and configuration arguments.
-Other switches, MSBuild properties, and target-specific `env` or `envFile` settings can change
-evaluated items or paths and are rejected rather than guessed.
-Use `tfmVariants: false` for those customizations.
-Select `debug` or `release` through Nx rather than passing `--configuration` in those arguments.
-Source items outside the workspace or overlapping framework outputs disable leaf caching with a warning.
-The base multi-targeted `publish` command is also uncached because its selected framework isn't
-known during inference.
-It still requires a framework argument, as `dotnet publish` does.
-`pack` keeps configuration-specific caching and defaults to Release.
-
-The plugin emits `metadata.variantOf` and target groups, but shared `.env.build` ownership still
-requires support for `variantOf` in Nx core.
-Target grouping alone doesn't provide that environment inheritance.
 
 ### Test project detection
 
@@ -379,8 +353,8 @@ For example:
         "build": {
           "targetName": "compile",
           "configurations": {
-            "release": {
-              "args": ["--nologo"]
+            "production": {
+              "optimization": true
             }
           }
         },
@@ -474,46 +448,30 @@ nx build my-app --configuration debug
 
 ### Build and publish for a runtime identifier
 
-Multi-targeted executable projects get build and publish targets for each evaluated runtime
-identifier (RID).
-For example, publish one framework and RID with:
+When an executable project lists more than one runtime identifier (RID) in `RuntimeIdentifiers`,
+the plugin adds `build:<tfm>:<rid>` and `publish:<tfm>:<rid>` for each framework and RID pair.
+Projects with a single framework get them too.
 
 ```shell
 nx run my-app:publish:net10.0:linux-x64
 ```
 
-The publish task depends on `build:net10.0:linux-x64` and uses `--no-build`.
-Before an uncached RID publish, the task removes only its evaluated publish directory.
-This prevents newer files left by another build from surviving a restored older build.
-Both tasks default to Release.
-A conflicting `defaultConfiguration` in the base build or publish options is rejected.
-To publish Debug, pass `--configuration=debug`, which selects Debug for both tasks.
-Use `debug` or `release` for inferred RID tasks.
-There are no separate Release variant targets.
+`publish:<tfm>:<rid>` depends on `build:<tfm>:<rid>` and runs with `--no-build`.
+Both default to Release.
+Pass `--configuration=debug` to select Debug for both.
+`build` and `publish` don't run RID targets.
 
-Invoke a RID build explicitly with `nx run my-app:build:net10.0:linux-x64`.
-MSBuild builds framework-compatible project references within that task.
-RID builds run without other build tasks in the same workspace to avoid concurrent writes to
-shared reference outputs.
+Test projects don't get RID targets.
+The plugin also skips them with a warning when the output layout can't be scoped to one framework
+and RID:
 
-A non-empty `RuntimeIdentifiers` list takes precedence over `RuntimeIdentifier`.
-Otherwise, the evaluated singular value supplies the RID, which can be an SDK default.
-Each framework must be executable (`OutputType` is `Exe` or `WinExe`) in both Debug and Release.
-Test projects don't get RID build or publish targets.
+- `UseArtifactsOutput` is on
+- `AppendTargetFrameworkToOutputPath` or `AppendRuntimeIdentifierToOutputPath` is `false`
+- `PublishDir` is customized
+- `OutDir` differs from `OutputPath`
 
-Set `ridVariants: false` in the plugin options to keep target-framework variants without RID tasks.
-Setting `tfmVariants: false` disables both families, even with `ridVariants: true`.
-`build: false` suppresses RID build and publish tasks.
-`publish: false` removes RID publish tasks while retaining explicit RID builds.
-Custom build and publish target names also apply to their variants.
-
-RID targets require the standard appended output layout.
-The plugin warns and skips them for `UseArtifactsOutput`, disabled
-`AppendTargetFrameworkToOutputPath` or `AppendRuntimeIdentifierToOutputPath`, a custom `PublishDir`,
-or output paths that can't be scoped to the evaluated configuration, framework, and RID.
-An `OutDir` that differs from `OutputPath`, or generated OpenAPI documents outside the scoped build
-directories, also causes the plugin to skip RID targets.
-Configuration- and RID-conditioned properties are evaluated before declaring cache outputs.
+Set `ridVariants` to `false` to keep framework targets without RID targets.
+`tfmVariants: false` turns off both.
 
 ## Set up CI for your .NET monorepo
 
