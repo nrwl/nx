@@ -225,6 +225,7 @@ worker-templates:
 
 Machine setups, keyed by the name that count strings and `runs-on` refer to.
 For the template format, see [launch templates](/docs/kb/launch-templates).
+For the images you can set in `image` and what they contain, see [Nx Cloud CI images](/docs/kb/nx-cloud-ci-images).
 
 ```yaml
 # .nx/pipelines/ci.yaml
@@ -650,7 +651,7 @@ Nx Cloud CI doesn't support these yet:
 - Actions from the GitHub Marketplace and `action.yml` files, including `actions/cache` and `actions/upload-artifact`. `uses` runs Nx Cloud step templates.
 - OIDC identity tokens for cloud providers. Use secrets for now.
 - macOS and Windows. Jobs run on Linux.
-- Git LFS. The job image doesn't include it, so a repository that uses LFS checks out pointer files.
+- Git LFS on `ubuntu22.04-node24.14-v1`, the image the pre-built launch templates use. It doesn't include `git-lfs`, so a repository that uses LFS checks out pointer files. The `ubuntu24.04-node24.22-v2` and `ubuntu26.04-node24.22-v1` images include `git-lfs`.
 
 A job runs for at most 60 minutes, and that is also the default for `timeout-minutes`.
 
