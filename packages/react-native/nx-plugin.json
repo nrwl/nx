@@ -1,0 +1,8 @@
+{
+  "plugins": {
+    "./plugin": {
+      "name": "@nx/react-native/plugin",
+      "createNodes": "**/app.{json,config.js,config.ts}"
+    }
+  }
+}

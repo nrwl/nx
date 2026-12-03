@@ -1,0 +1,16 @@
+{
+  "plugins": {
+    "./typescript": {
+      "name": "@nx/js/typescript",
+      "createNodes": "**/tsconfig*.json"
+    },
+    "./node": {
+      "name": "@nx/js/node",
+      "createNodes": "{**/!(*.spec|*.test|*.stories|*.d).{js,cjs,mjs,ts,cts,mts},**/package.json,**/project.json}"
+    },
+    "./tsx": {
+      "name": "@nx/js/tsx",
+      "createNodes": "{**/!(*.spec|*.test|*.stories|*.d).{js,cjs,mjs,ts,cts,mts},**/package.json,**/project.json}"
+    }
+  }
+}

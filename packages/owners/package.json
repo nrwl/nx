@@ -6,7 +6,8 @@
   "files": [
     "dist",
     "!dist/tsconfig.tsbuildinfo",
-    "generators.json"
+    "generators.json",
+    "nx-plugin.json"
   ],
   "publishConfig": {
     "access": "public"
