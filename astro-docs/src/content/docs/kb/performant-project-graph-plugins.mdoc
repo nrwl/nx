@@ -199,6 +199,31 @@ Two patterns quietly dominate graph-creation time:
 - **Spawning a child process per file.** If your plugin shells out to a tool to read configuration, the process-startup cost is paid for every project and is especially expensive on Windows. Batch the work into a single invocation where possible, or read the configuration directly instead of shelling out.
 - **Heavy imports at module load.** Everything imported at the top of your plugin entry point is loaded every time Nx loads the plugin, even on a full cache hit. Keep top-level imports light and `await import(...)` heavy or rarely-used dependencies inside the code path that actually needs them.
 
+## Declare your hooks in `nx-plugin.json`
+
+Nx loads your plugin to learn its `createNodes` glob and which hooks it exports. With the experimental `NX_PLUGIN_CACHE=true`, your package can declare them in an `nx-plugin.json` file at its root, and Nx sets the plugin up without loading it. Nx then starts your plugin only when one of its hooks has to run. If its glob matches no files it never starts, and a task run starts it only if it declares `preTasksExecution` or `postTasksExecution`.
+
+Key each entry by the subpath users write in `nx.json`, `.` for `my-plugin` or `./plugin` for `my-plugin/plugin`:
+
+```json
+{
+  "plugins": {
+    "./plugin": {
+      "name": "my-plugin",
+      "createNodes": "**/my-tool.config.{js,ts}",
+      "hooks": ["createDependencies"],
+      "dependenciesFromCreateNodes": false
+    }
+  }
+}
+```
+
+- `name` and `createNodes` must match what your plugin exports exactly.
+- `hooks` lists whichever of `createDependencies`, `createMetadata`, `preTasksExecution` and `postTasksExecution` your plugin exports.
+- Set `dependenciesFromCreateNodes` to `false` when `createDependencies` doesn't read state that `createNodes` left in memory. Otherwise Nx assumes it does, and reruns `createNodes` before `createDependencies` whenever it answered `createNodes` from cache.
+
+Leave the manifest out when your glob or your hooks depend on plugin options or environment variables. When the loaded plugin disagrees with its manifest, Nx warns and calls only the declared hooks.
+
 ## Develop and debug your plugin
 
 While iterating, disable the caching layers that would otherwise hide your changes:

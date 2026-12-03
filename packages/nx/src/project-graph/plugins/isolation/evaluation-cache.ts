@@ -649,6 +649,11 @@ class HookCache<T, Extra extends object = object> {
     return this.readEntries()[0] ?? null;
   }
 
+  /** Whether any entry is stored that a lookup could answer from. */
+  hasEntry(): boolean {
+    return this.readEntries().length > 0;
+  }
+
   /**
    * Whether the next call can carry this entry's inputs forward, or must run
    * with plugin caches off and build them again.
