@@ -384,7 +384,11 @@ const changelogCommand: CommandModule<NxReleaseArgs, ChangelogOptions> = {
   },
 };
 
-const publishCommand: CommandModule<NxReleaseArgs, PublishOptions> = {
+type PublishCLIOptions = Omit<PublishOptions, 'parallel'> & {
+  parallel?: string;
+};
+
+const publishCommand: CommandModule<NxReleaseArgs, PublishCLIOptions> = {
   command: 'publish',
   aliases: ['p'],
   describe: 'Publish a versioned project to a registry.',
