@@ -1,5 +1,5 @@
-// Injected through DYLD_INSERT_LIBRARIES. Records successful read-opens and directory
-// listings to $FSTRACE_OUT.
+// Injected through DYLD_INSERT_LIBRARIES. Records read-opens, including ones that found
+// nothing, and directory listings to $FSTRACE_OUT.
 // Binaries dyld would strip the variable from are started as ad-hoc re-signed copies kept
 // in $FSTRACE_SIP_DIR, so tracing continues below them.
 //
