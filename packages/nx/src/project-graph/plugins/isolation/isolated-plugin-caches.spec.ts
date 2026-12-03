@@ -31,7 +31,8 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
       }
       store = mocks.loadStore;
     },
-    EvaluationCache: class {
+    CreateNodesCache: class {
+      stamp = null;
       canCarryForward() {
         return true;
       }
