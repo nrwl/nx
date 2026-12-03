@@ -9,6 +9,20 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::core::{CommandsPlan, LaunchCheck, SharedCheck};
+
+/// A task's hash after `processTask`, or why processing it failed
+#[derive(Deserialize, Debug, Clone, Default)]
+pub struct ProcessedTask {
+    pub hash: Option<String>,
+    pub error: Option<String>,
+}
+
+/// What `runTask` did once the task started: `error` if it could not launch
+#[derive(Deserialize, Debug)]
+pub struct RunTaskStart {
+    pub plan: Option<CommandsPlan>,
+    pub error: Option<String>,
+}
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 
 pub trait Host {
@@ -73,8 +87,10 @@ pub struct TaskResult {
 #[serde(rename_all = "camelCase")]
 pub struct FinalizedHit {
     pub task_id: String,
-    pub status: TaskStatus,
-    pub copy: bool,
+    /// `None`: local-cache if its outputs are copied, else kept-existing
+    pub status: Option<TaskStatus>,
+    /// Its outputs are copied unless the daemon says they already match
+    pub check: bool,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -157,8 +173,13 @@ impl HostCalls<'_> {
 
     /// `processTask`: hashes the task if it has no hash yet and fires
     /// `scheduleTask`. Resolves to its hash.
-    pub async fn process_task(&self, task_id: &str) -> anyhow::Result<Option<String>> {
-        self.call("processTask", json!({ "taskId": task_id })).await
+    /// `processTask` for each, concurrently, keyed by task id
+    pub async fn process_tasks(
+        &self,
+        task_ids: &[String],
+    ) -> anyhow::Result<HashMap<String, ProcessedTask>> {
+        self.call("processTasks", json!({ "taskIds": task_ids }))
+            .await
     }
 
     /// Hashes the tasks with their task-specific envs. `rehash` clears any
@@ -188,15 +209,17 @@ impl HostCalls<'_> {
             .await
     }
 
-    /// `postRunSteps` up to `endTasks`: prints a planned task's output
-    /// (`exited`), stamps end times, persists terminal outputs, caches
-    /// `cache` (id and code to store), and hands the daemon `record`
+    /// `postRunSteps`: prints a planned task's output (`exited`), stamps end
+    /// times, persists terminal outputs, caches `cache` (id and code to
+    /// store), hands the daemon `record`, then fires `endTasks` for `end`
     pub async fn post_run_steps(
         &self,
         results: &[TaskResult],
         exited: Option<&str>,
         cache: &[(String, i32)],
         record: &[String],
+        end: &[TaskResult],
+        group_id: usize,
     ) -> anyhow::Result<()> {
         let cache: Vec<Value> = cache
             .iter()
@@ -204,7 +227,14 @@ impl HostCalls<'_> {
             .collect();
         self.call_unit(
             "postRunSteps",
-            json!({ "results": results, "exited": exited, "cache": cache, "record": record }),
+            json!({
+                "results": results,
+                "exited": exited,
+                "cache": cache,
+                "record": record,
+                "end": end,
+                "groupId": group_id,
+            }),
         )
         .await
     }
@@ -260,10 +290,17 @@ impl HostCalls<'_> {
             .await
     }
 
-    /// Copies the hits' outputs that need it, then prints each hit's cached
-    /// terminal output, in one round trip
-    pub async fn finalize_cache_hits(&self, hits: &[FinalizedHit]) -> anyhow::Result<()> {
-        self.call_unit("finalizeCacheHits", json!({ "hits": hits }))
+    /// Fires `start`'s lifecycle, copies the outputs of the checked hits that
+    /// don't match on disk, then prints each hit's cached terminal output.
+    /// Returns the ids it copied.
+    pub async fn finalize_cache_hits(
+        &self,
+        hits: &[FinalizedHit],
+        start: Option<(usize, &[String])>,
+    ) -> anyhow::Result<Vec<String>> {
+        let start =
+            start.map(|(group_id, schedule)| json!({ "groupId": group_id, "schedule": schedule }));
+        self.call("finalizeCacheHits", json!({ "hits": hits, "start": start }))
             .await
     }
 
@@ -291,17 +328,27 @@ impl HostCalls<'_> {
             .await
     }
 
-    /// Starts a task's process, or returns the commands for this thread to
-    /// spawn. `is_last_task`: nothing else will run alongside it.
+    /// `preRunSteps` for one task, then starts its process or returns the
+    /// commands for this thread to spawn. Rejects only if `preRunSteps` does.
+    /// `is_last_task`: nothing else will run alongside it. `invocation_loop`:
+    /// reported, which exits.
     pub async fn run_task(
         &self,
         task_id: &str,
+        group_id: usize,
         extra_env: &HashMap<String, String>,
         is_last_task: bool,
-    ) -> anyhow::Result<Option<CommandsPlan>> {
+        invocation_loop: Option<&[String]>,
+    ) -> anyhow::Result<RunTaskStart> {
         self.call(
             "runTask",
-            json!({ "taskId": task_id, "extraEnv": extra_env, "isLastTask": is_last_task }),
+            json!({
+                "taskId": task_id,
+                "groupId": group_id,
+                "extraEnv": extra_env,
+                "isLastTask": is_last_task,
+                "invocationLoop": invocation_loop,
+            }),
         )
         .await
     }
@@ -315,6 +362,7 @@ impl HostCalls<'_> {
         .await
     }
 
+    /// Tells `TaskIOService`'s pid subscribers about a spawned task
     pub async fn task_process_started(&self, task_id: &str, pid: u32) -> anyhow::Result<()> {
         self.call_unit(
             "taskProcessStarted",

@@ -420,6 +420,6 @@ impl Orchestrator {
         if hits.is_empty() {
             return Ok(vec![]);
         }
-        self.finalize_cache_hits(hits).await
+        self.finalize_cache_hits(hits, None).await
     }
 }

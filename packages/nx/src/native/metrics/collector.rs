@@ -3,6 +3,7 @@ use anyhow::Result;
 use crossbeam_channel::Receiver;
 use crossbeam_channel::{Sender, unbounded};
 use dashmap::{DashMap, DashSet};
+use napi::bindgen_prelude::External;
 use napi_derive::napi;
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
@@ -959,6 +960,32 @@ pub struct ProcessMetricsCollector {
     is_collecting: Arc<AtomicBool>,
 }
 
+#[derive(Clone)]
+pub struct TaskProcessRegistrar {
+    individual_tasks: Arc<DashMap<String, IndividualTaskRegistration>>,
+    pids_needing_baseline: Arc<DashSet<i32>>,
+}
+
+impl std::fmt::Debug for TaskProcessRegistrar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TaskProcessRegistrar")
+    }
+}
+
+impl TaskProcessRegistrar {
+    pub fn register_task_process(&self, task_id: String, pid: i32) {
+        trace!("Registering task process: task_id={}, pid={}", task_id, pid);
+        self.individual_tasks
+            .entry(task_id.clone())
+            .or_insert_with(|| IndividualTaskRegistration::new(task_id.clone()))
+            .anchor_pids
+            .insert(pid);
+        // Track that this PID needs a baseline for accurate first CPU reading
+        self.pids_needing_baseline.insert(pid);
+        trace!("Task process registered: task_id={}, pid={}", task_id, pid);
+    }
+}
+
 #[napi]
 impl ProcessMetricsCollector {
     /// Create a new ProcessMetricsCollector with default configuration
@@ -1248,15 +1275,21 @@ impl ProcessMetricsCollector {
     /// Automatically creates the task if it doesn't exist
     #[napi]
     pub fn register_task_process(&self, task_id: String, pid: i32) {
-        trace!("Registering task process: task_id={}, pid={}", task_id, pid);
-        self.individual_tasks
-            .entry(task_id.clone())
-            .or_insert_with(|| IndividualTaskRegistration::new(task_id.clone()))
-            .anchor_pids
-            .insert(pid);
-        // Track that this PID needs a baseline for accurate first CPU reading
-        self.pids_needing_baseline.insert(pid);
-        trace!("Task process registered: task_id={}, pid={}", task_id, pid);
+        self.task_process_registrar_inner()
+            .register_task_process(task_id, pid);
+    }
+
+    /// Registers task processes from another thread, as `registerTaskProcess` does
+    #[napi(ts_return_type = "ExternalObject<TaskProcessRegistrar>")]
+    pub fn task_process_registrar(&self) -> External<TaskProcessRegistrar> {
+        External::new(self.task_process_registrar_inner())
+    }
+
+    fn task_process_registrar_inner(&self) -> TaskProcessRegistrar {
+        TaskProcessRegistrar {
+            individual_tasks: Arc::clone(&self.individual_tasks),
+            pids_needing_baseline: Arc::clone(&self.pids_needing_baseline),
+        }
     }
 
     /// Register a batch with multiple tasks sharing a worker
