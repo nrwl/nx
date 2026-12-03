@@ -230,12 +230,7 @@ impl PseudoTerminal {
         let spawn_result = {
             let mut inner = lock_ready_pty(self)?;
             inner.live_children += 1;
-            let spawned = inner
-                .open
-                .as_ref()
-                .expect("pty opened above")
-                .slave
-                .spawn_command(cmd);
+            let spawned = spawn_child(inner.open.as_ref().expect("pty opened above"), cmd);
             match spawned {
                 Ok(child) => {
                     let open = inner.open.as_ref().expect("pty opened above");
@@ -275,9 +270,7 @@ impl PseudoTerminal {
                 should_control_raw_mode = false;
             }
         }
-        let pid = child
-            .process_id()
-            .expect("unable to determine child process id") as i32;
+        let pid = child.pid() as i32;
         let process_killer = ProcessKiller::new(pid);
 
         trace!("Getting running clone");
@@ -353,6 +346,43 @@ impl PseudoTerminal {
             exit_to_process_rx,
         ))
     }
+}
+
+enum PtyChild {
+    Forked(Box<dyn portable_pty::Child + Send + Sync>),
+    #[cfg(target_os = "linux")]
+    Spawned(u32),
+}
+
+impl PtyChild {
+    fn pid(&self) -> u32 {
+        match self {
+            PtyChild::Forked(child) => child
+                .process_id()
+                .expect("unable to determine child process id"),
+            #[cfg(target_os = "linux")]
+            PtyChild::Spawned(pid) => *pid,
+        }
+    }
+
+    fn wait(&mut self) -> std::io::Result<portable_pty::ExitStatus> {
+        match self {
+            PtyChild::Forked(child) => child.wait(),
+            #[cfg(target_os = "linux")]
+            PtyChild::Spawned(pid) => super::posix_spawn_tty::wait(*pid).map(Into::into),
+        }
+    }
+}
+
+fn spawn_child(open: &OpenPty, cmd: CommandBuilder) -> anyhow::Result<PtyChild> {
+    #[cfg(target_os = "linux")]
+    {
+        let tty = open.master.lock().as_ref().and_then(|m| m.tty_name());
+        if let Some(spawned) = tty.and_then(|tty| super::posix_spawn_tty::spawn(&cmd, &tty)) {
+            return Ok(PtyChild::Spawned(spawned?));
+        }
+    }
+    Ok(PtyChild::Forked(open.slave.spawn_command(cmd)?))
 }
 
 impl Drop for PseudoTerminal {
