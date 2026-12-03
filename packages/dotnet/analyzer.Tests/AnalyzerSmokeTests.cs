@@ -174,7 +174,8 @@ public class AnalyzerSmokeTests : IDisposable
         Assert.Contains("!{projectRoot}/Portable.cs", StringInputs(targets, "build:net10.0"));
         Assert.Contains("!{projectRoot}/Modern.cs", StringInputs(targets, "build:netstandard2.1"));
         Assert.DoesNotContain("!{projectRoot}/Shared.cs", StringInputs(targets, "build:net10.0"));
-        var releaseOutputs = modern.GetProperty("configurations").GetProperty("release").GetProperty("nxOutputs")
+        Assert.False(modern.TryGetProperty("configurations", out _));
+        var releaseOutputs = targets["build:net10.0:release"].GetProperty("options").GetProperty("nxOutputs")
             .EnumerateObject().Select(property => property.Value.GetString()).ToArray();
         Assert.Contains("apps/Debug/products/Release/net10.0/**/*", releaseOutputs);
         Assert.DoesNotContain(releaseOutputs, path => path!.Contains("products/Debug"));
@@ -214,10 +215,10 @@ public class AnalyzerSmokeTests : IDisposable
         var result = AnalyzeWorkspace(projectFile);
         var project = result.GetProperty("nodesByFile").GetProperty("apps/App/App.csproj");
         var leaf = project.GetProperty("targets").GetProperty("build:net10.0");
-        var release = leaf.GetProperty("configurations").GetProperty("release");
-        Assert.Contains(release.GetProperty("nxOutputs").EnumerateObject(),
+        var release = project.GetProperty("targets").GetProperty("build:net10.0:release");
+        Assert.Contains(release.GetProperty("options").GetProperty("nxOutputs").EnumerateObject(),
             output => output.Value.GetString() == "apps/Common/bin/Release/netstandard2.1/**/*");
-        Assert.DoesNotContain(leaf.GetProperty("configurations").GetProperty("debug").GetProperty("nxOutputs").EnumerateObject(),
+        Assert.DoesNotContain(leaf.GetProperty("options").GetProperty("nxOutputs").EnumerateObject(),
             output => output.Value.GetString()!.Contains("apps/Common"));
         Assert.Contains(leaf.GetProperty("inputs").EnumerateArray(),
             input => input.ValueKind == JsonValueKind.String && input.GetString() == "{workspaceRoot}/shared/Linked.cs");

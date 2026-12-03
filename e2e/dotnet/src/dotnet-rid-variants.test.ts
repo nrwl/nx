@@ -73,30 +73,32 @@ describe('.NET Plugin - RID variants', () => {
     });
   }
 
-  function graph(target: string, configuration?: string): GraphFileTasks {
-    runCLI(
-      `run RidApp:${target}${configuration ? ` --configuration=${configuration}` : ''} --graph=rid-graph.json`
-    );
+  function graph(target: string): GraphFileTasks {
+    runCLI(`run RidApp:${target} --graph=rid-graph.json`);
     return readJson('rid-graph.json').tasks;
   }
 
-  it('infers colon targets by default, without separate Release targets', () => {
+  it('infers one colon target per configuration, without Nx configurations', () => {
     const project: ProjectConfiguration = JSON.parse(
       runCLI('show project RidApp --json')
     );
     const targets = project.targets!;
 
-    expect(targets['build:net8.0:linux-x64']).toBeDefined();
-    expect(targets['publish:net8.0:linux-x64']).toBeDefined();
-    expect(targets['build:net8.0:win-x64']).toBeDefined();
-    expect(targets['publish:net8.0:win-x64']).toBeDefined();
+    for (const rid of ['linux-x64', 'win-x64']) {
+      for (const name of [
+        `build:net8.0:${rid}`,
+        `build:net8.0:${rid}:release`,
+        `publish:net8.0:${rid}`,
+        `publish:net8.0:${rid}:debug`,
+      ]) {
+        expect(targets[name]).toBeDefined();
+        expect(targets[name].configurations).toBeUndefined();
+      }
+    }
     expect(targets['build:netstandard2.1:linux-x64']).toBeUndefined();
-    expect(
-      Object.keys(targets).some(
-        (name) =>
-          name.endsWith('-release') || name.endsWith(':linux-x64:release')
-      )
-    ).toBe(false);
+    expect(Object.keys(targets).some((name) => name.endsWith('-release'))).toBe(
+      false
+    );
     expect(targets['publish:net8.0:linux-x64'].metadata).toMatchObject({
       variantOf: 'publish',
       targetFramework: 'net8.0',
@@ -112,37 +114,37 @@ describe('.NET Plugin - RID variants', () => {
     ).toEqual(['build']);
   });
 
-  it.each([undefined, 'release', 'debug'])(
-    'resolves publish and its build to the same configuration (%s)',
-    (configuration) => {
-      const resolvedConfiguration = configuration ?? 'release';
-      const tasks = graph('publish:net8.0:linux-x64', configuration);
-      const publish = `RidApp:publish:net8.0:linux-x64:${resolvedConfiguration}`;
-      const build = `RidApp:build:net8.0:linux-x64:${resolvedConfiguration}`;
+  it.each([
+    ['Debug', 'publish:net8.0:linux-x64:debug', 'build:net8.0:linux-x64'],
+    ['Release', 'publish:net8.0:linux-x64', 'build:net8.0:linux-x64:release'],
+  ])(
+    'pins the %s publish to the build of the same configuration',
+    (msbuildConfiguration, publishTarget, buildTarget) => {
+      const tasks = graph(publishTarget);
+      const publish = `RidApp:${publishTarget}`;
+      const build = `RidApp:${buildTarget}`;
 
       expect(Object.keys(tasks.tasks).sort()).toEqual([build, publish].sort());
       expect(
         tasks.dependencies[publish].map((dependency) => dependency.id)
       ).toEqual([build]);
-      expect(tasks.tasks[build].target.configuration).toBe(
-        resolvedConfiguration
-      );
       expect(tasks.tasks[build].outputs).toEqual(
         expect.arrayContaining([
           expect.stringContaining(
-            `/bin/${resolvedConfiguration === 'debug' ? 'Debug' : 'Release'}/net8.0/linux-x64/`
+            `/bin/${msbuildConfiguration}/net8.0/linux-x64/`
           ),
         ])
       );
     }
   );
 
-  it.each(['release', 'debug'])(
+  it.each([
+    ['Release', 'publish:net8.0:linux-x64'],
+    ['Debug', 'publish:net8.0:linux-x64:debug'],
+  ])(
     'executes a matching no-build publish and restores only its RID/configuration (%s)',
-    (configuration) => {
-      const msbuildConfiguration =
-        configuration === 'debug' ? 'Debug' : 'Release';
-      const command = `run RidApp:publish:net8.0:linux-x64 --configuration=${configuration}`;
+    (msbuildConfiguration, publishTarget) => {
+      const command = `run RidApp:${publishTarget}`;
       runCLI(command);
       const published = `RidApp/bin/${msbuildConfiguration}/net8.0/linux-x64/publish/RidApp.dll`;
       checkFilesExist(published);
@@ -226,7 +228,11 @@ describe('.NET Plugin - RID variants', () => {
         runCLI('show project RidApp --json')
       );
       expect(project.targets!['build:net8.0:linux-x64']).toBeDefined();
+      expect(project.targets!['build:net8.0:linux-x64:release']).toBeDefined();
       expect(project.targets!['publish:net8.0:linux-x64']).toBeUndefined();
+      expect(
+        project.targets!['publish:net8.0:linux-x64:debug']
+      ).toBeUndefined();
     } finally {
       setOptions({});
     }
@@ -271,7 +277,7 @@ describe('.NET Plugin - RID variants', () => {
     }
   });
 
-  it('keeps dimensions and Release defaults when base targets are renamed and customized', () => {
+  it('keeps dimensions and the pinned chain when base targets are renamed and customized', () => {
     try {
       setOptions({
         build: {
@@ -284,13 +290,11 @@ describe('.NET Plugin - RID variants', () => {
       const project: ProjectConfiguration = JSON.parse(
         runCLI('show project RidApp --json')
       );
-      const build = project.targets!['compile:net8.0:linux-x64'];
+      const build = project.targets!['compile:net8.0:linux-x64:release'];
       const publish = project.targets!['deploy:net8.0:linux-x64'];
 
-      expect(build.defaultConfiguration).toBe('release');
-      expect(publish.defaultConfiguration).toBe('release');
-      expect(publish.dependsOn).toEqual(['compile:net8.0:linux-x64']);
-      expect(build.configurations!.release.nxArgs).toBe(
+      expect(publish.dependsOn).toEqual(['compile:net8.0:linux-x64:release']);
+      expect(build.options!.nxArgs).toBe(
         '--no-restore --framework net8.0 --runtime linux-x64 --configuration Release --verbosity minimal --nologo'
       );
       expect(build.metadata!.variantOf).toBe('compile');

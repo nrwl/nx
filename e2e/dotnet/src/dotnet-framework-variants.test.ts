@@ -55,9 +55,9 @@ describe('.NET framework variant execution and caching', () => {
         tmpProjPath(`proof/App-${tfm}-${configuration}.txt`),
         'utf8'
       );
-    const buildLeaves = (configuration = '') => {
+    const buildLeaves = (suffix = '') => {
       for (const tfm of ['net8.0', 'netstandard2.1']) {
-        runCLI(`run App:build:${tfm}${configuration}`);
+        runCLI(`run App:build:${tfm}${suffix}`);
       }
     };
     updateFile('Debug/App/bin/Debug/net8.0/linux-x64/sentinel.txt', 'original');
@@ -103,10 +103,10 @@ describe('.NET framework variant execution and caching', () => {
     expect(proof('net8.0')).not.toBe(changedModern);
     expect(proof('netstandard2.1')).not.toBe(portable);
 
-    buildLeaves(' --configuration=release');
+    buildLeaves(':release');
     const release = proof('net8.0', 'Release');
     rmSync(tmpProjPath('Debug/App/bin/Release/net8.0/App.dll'));
-    buildLeaves(' --configuration=release');
+    buildLeaves(':release');
     expect(proof('net8.0', 'Release')).toBe(release);
     expect(
       existsSync(tmpProjPath('Debug/App/bin/Release/net8.0/App.dll'))

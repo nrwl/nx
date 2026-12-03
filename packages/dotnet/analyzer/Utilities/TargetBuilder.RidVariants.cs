@@ -32,8 +32,6 @@ public static partial class TargetBuilder
             foreach (var runtime in variant.RidVariants)
             {
                 var rid = runtime.RuntimeIdentifier;
-                var buildName = BuildVariantName(options.BuildTargetName, variant.TargetFramework, rid);
-                var publishName = BuildVariantName(options.PublishTargetName, variant.TargetFramework, rid);
                 var configurations = new Dictionary<string, TargetOptions>();
                 var publishConfigurations = new Dictionary<string, TargetOptions>();
                 var cacheable = runtime.Cacheable;
@@ -141,22 +139,46 @@ public static partial class TargetBuilder
                     continue;
                 }
 
-                var build = CreateRidTarget(
-                    "build", variant, runtime with { Cacheable = cacheable }, options.BuildTargetName, configurations, fileName);
-                if (!TryAddVariant(targets, buildName, build))
+                var taken = configurations.Keys
+                    .SelectMany(configuration => new[]
+                    {
+                        VariantTargetName(options.BuildTargetName, "debug", configuration, variant.TargetFramework, rid),
+                        VariantTargetName(options.PublishTargetName, "release", configuration, variant.TargetFramework, rid)
+                    })
+                    .FirstOrDefault(targets.ContainsKey);
+                if (taken is not null)
                 {
+                    Console.Error.WriteLine(
+                        $"Warning: skipping RID variants for '{variant.TargetFramework}'/'{rid}' because a target named '{taken}' already exists.");
                     continue;
                 }
-                builds.Add(buildName);
 
-                var publish = CreateRidTarget(
-                    "publish", variant, runtime with { Cacheable = cacheable }, options.PublishTargetName, publishConfigurations, fileName) with
+                foreach (var configuration in configurations.Keys)
                 {
-                    DependsOn = [buildName]
-                };
-                if (TryAddVariant(targets, publishName, publish))
-                {
-                    publishes.Add(publishName);
+                    var properties = runtime.Configurations[configuration];
+                    var buildName = VariantTargetName(options.BuildTargetName, "debug", configuration, variant.TargetFramework, rid);
+                    var publishName = VariantTargetName(options.PublishTargetName, "release", configuration, variant.TargetFramework, rid);
+                    if (!TryAddVariant(targets, buildName, CreateRidTarget(
+                        "build", variant, runtime, cacheable, options.BuildTargetName, configuration, properties,
+                        configurations[configuration], runtime.Inputs, fileName)))
+                    {
+                        continue;
+                    }
+                    builds.Add(buildName);
+
+                    var obj = ResolvePath(properties.IntermediateOutputPath ?? "", projectDirectory, workspaceRoot);
+                    var publish = CreateRidTarget(
+                        "publish", variant, runtime, cacheable, options.PublishTargetName, configuration, properties,
+                        publishConfigurations[configuration],
+                        WithPublishDependencyOutputs(runtime.Inputs, properties, projectDirectory, workspaceRoot, obj),
+                        fileName) with
+                    {
+                        DependsOn = [buildName]
+                    };
+                    if (TryAddVariant(targets, publishName, publish))
+                    {
+                        publishes.Add(publishName);
+                    }
                 }
             }
         }
@@ -176,39 +198,30 @@ public static partial class TargetBuilder
         string command,
         FrameworkVariant variant,
         RidVariant runtime,
+        bool cacheable,
         string baseTarget,
-        Dictionary<string, TargetOptions> options,
+        string configuration,
+        EvaluatedProperties properties,
+        TargetOptions options,
+        object[] inputs,
         string fileName) => new()
         {
             Command = command == "publish"
                 ? $"node -e \"require('node:fs').rmSync(process.env.{RidPublishDirectoryVariable}, {{recursive:true,force:true}})\" && dotnet publish {{args.nxArgs}}"
                 : "dotnet build {args.nxArgs}",
-            DefaultConfiguration = "release",
-            Options = options["release"],
-            Configurations = options.ToDictionary(
-                entry => entry.Key,
-                entry => new TargetConfiguration
-                {
-                    Args = entry.Value.Args,
-                    NxArgs = entry.Value.NxArgs,
-                    NxOutputs = entry.Value.NxOutputs,
-                    Env = entry.Value.Env,
-                    ForwardAllArgs = entry.Value.ForwardAllArgs
-                }),
-            Cache = variant.Cacheable && runtime.Cacheable,
-            Parallelism = false,
-            Inputs = runtime.Inputs,
-            Outputs = options.Values.SelectMany(value => value.NxOutputs!.Keys)
-                .Distinct(StringComparer.Ordinal)
-                .Select(key => $"{(key.StartsWith("exclude", StringComparison.Ordinal) ? "!" : "")}{{options.nxOutputs.{key}}}")
-                .ToArray(),
+            Options = options,
+            Cache = variant.Cacheable && cacheable,
+            Parallelism = command == "publish" ? null : false,
+            Inputs = inputs,
+            Outputs = NxOutputReferences(options),
             Metadata = new TargetMetadata
             {
-                Description = $"{(command == "build" ? "Build" : "Publish")} the {variant.TargetFramework} target framework for {runtime.RuntimeIdentifier}",
+                Description = $"{(command == "build" ? "Build" : "Publish")} the {variant.TargetFramework} target framework for {runtime.RuntimeIdentifier} in {properties.Configuration}",
                 Technologies = ProjectUtilities.GetTechnologies(fileName),
                 VariantOf = baseTarget,
                 TargetFramework = variant.TargetFramework,
-                RuntimeIdentifier = runtime.RuntimeIdentifier
+                RuntimeIdentifier = runtime.RuntimeIdentifier,
+                Configuration = configuration
             }
         };
 }

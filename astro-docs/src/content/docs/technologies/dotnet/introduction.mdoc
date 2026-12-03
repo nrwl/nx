@@ -191,38 +191,44 @@ To have Nx wrap it anyway, opt the target in:
 ### Target individual frameworks
 
 When a project lists more than one target framework moniker (TFM) in `TargetFrameworks`, the
-plugin adds a target per framework beside the usual ones:
+plugin adds targets per framework and configuration beside the usual ones:
 
-| Target          | Runs                                                           | Added to                     |
-| --------------- | -------------------------------------------------------------- | ---------------------------- |
-| `build:<tfm>`   | `dotnet build --framework <tfm>`                               | every multi-targeted project |
-| `test:<tfm>`    | `dotnet test --no-build --framework <tfm>` after `build:<tfm>` | test projects                |
-| `publish:<tfm>` | `dotnet publish --framework <tfm>`                             | executable projects          |
+| Debug                 | Release               | Runs                                        | Added to                     |
+| --------------------- | --------------------- | ------------------------------------------- | ---------------------------- |
+| `build:<tfm>`         | `build:<tfm>:release` | `dotnet build --framework <tfm>`            | every multi-targeted project |
+| `test:<tfm>`          | `test:<tfm>:release`  | `dotnet test --no-build` after the build    | test projects                |
+| `publish:<tfm>:debug` | `publish:<tfm>`       | `dotnet publish --no-build` after the build | executable projects          |
 
 `build`, `build:release`, `test`, and `pack` still run across every framework, as plain
 `dotnet build` does.
-`publish` runs every `publish:<tfm>` target instead, because `dotnet publish` fails on a
+`publish` runs every Release `publish:<tfm>` target instead, because `dotnet publish` fails on a
 multi-targeted project without `--framework`.
 
 ```shell
 nx run <project-name>:build:net10.0
-nx run <project-name>:test:net10.0 --configuration=release
+nx run <project-name>:test:net10.0:release
 nx run <project-name>:publish:net8.0
 ```
 
-Each framework target has `debug` and `release` configurations.
-`build:<tfm>` and `test:<tfm>` default to Debug, and `publish:<tfm>` defaults to Release.
-Each one caches the output paths MSBuild evaluated for its framework, and its inputs leave out
-source files that only another framework compiles.
-`test:<tfm>` writes its results to `TestResults/<tfm>`.
+The configuration is part of each target's name, and these targets have no Nx configurations.
+That way `test:<tfm>:release` always depends on `build:<tfm>:release`, and a `dependsOn` of your
+own can name the exact build it needs.
+The unsuffixed name uses the same configuration as the base target: Debug for build and test,
+and Release for publish.
+Each target caches the output paths MSBuild evaluated for its framework and configuration, and
+its inputs leave out source files that only another framework compiles.
+`test:<tfm>` writes its results to `TestResults/<tfm>/debug`, and `test:<tfm>:release` to
+`TestResults/<tfm>/release`.
 
-Framework build and publish targets build their project references through MSBuild instead of
-depending on `^build`.
+Framework build targets build their project references through MSBuild instead of depending on
+`^build`.
 They run one at a time on each machine, so two of them never write the same reference outputs
 at once.
 
 Your `build`, `test`, and `publish` settings in the plugin options also apply to the matching
 framework targets.
+Settings under `configurations.debug` or `configurations.release` apply to the targets of that
+configuration.
 Framework build and publish targets accept extra `--verbosity`, `-v`, and `--nologo` arguments.
 If your settings change anything else, such as MSBuild properties, `env`, or the command, the
 plugin skips those framework targets with a warning and keeps your settings on the base target.
@@ -449,16 +455,20 @@ nx build my-app --configuration debug
 ### Build and publish for a runtime identifier
 
 When an executable project lists more than one runtime identifier (RID) in `RuntimeIdentifiers`,
-the plugin adds `build:<tfm>:<rid>` and `publish:<tfm>:<rid>` for each framework and RID pair.
+the plugin adds build and publish targets for each framework and RID pair, named the same way:
+
+| Debug                       | Release                     |
+| --------------------------- | --------------------------- |
+| `build:<tfm>:<rid>`         | `build:<tfm>:<rid>:release` |
+| `publish:<tfm>:<rid>:debug` | `publish:<tfm>:<rid>`       |
+
 Projects with a single framework get them too.
 
 ```shell
 nx run my-app:publish:net10.0:linux-x64
 ```
 
-`publish:<tfm>:<rid>` depends on `build:<tfm>:<rid>` and runs with `--no-build`.
-Both default to Release.
-Pass `--configuration=debug` to select Debug for both.
+Each publish depends on the build of the same configuration and runs with `--no-build`.
 `build` and `publish` don't run RID targets.
 
 Test projects don't get RID targets.

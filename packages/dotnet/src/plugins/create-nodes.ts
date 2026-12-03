@@ -295,37 +295,57 @@ function argsText(args: unknown, name: string): string {
 }
 
 /**
- * Layers the base target's user config onto a variant whose framework arguments
- * live in each configuration's `args`, keeping those arguments, its dependency
- * on the matching framework build, and its own outputs.
+ * The user config a variant takes from its base target: shared options plus the
+ * base configuration matching the variant's own. Variants carry no Nx
+ * configurations, so nothing else of `configurations` or `defaultConfiguration`
+ * applies.
+ */
+function userConfigForVariant(
+  user: Partial<TargetConfiguration>,
+  variant: TargetConfiguration
+): {
+  base: Partial<TargetConfiguration>;
+  options: Record<string, unknown> | undefined;
+  configuration: Record<string, unknown> | undefined;
+} {
+  const {
+    configurations,
+    defaultConfiguration: _defaultConfiguration,
+    ...base
+  } = user;
+  const name: unknown = variant.metadata?.configuration;
+  return {
+    base,
+    options: user.options,
+    configuration:
+      typeof name === 'string' ? configurations?.[name] : undefined,
+  };
+}
+
+/**
+ * Layers the base target's user config onto a variant whose arguments are plain
+ * `options.args`, keeping those arguments, its pinned dependency, and its outputs.
  */
 function mergeArgsVariantTarget(
   user: Partial<TargetConfiguration>,
   variant: TargetConfiguration
 ): TargetConfiguration {
-  const merged = mergeTargetConfigurations(user, variant);
-  const userArgs = argsText(user.options?.args, variant.command ?? '');
-  const configurations: NonNullable<TargetConfiguration['configurations']> = {
-    ...merged.configurations,
-  };
-  for (const [name, generated] of Object.entries(
-    variant.configurations ?? {}
-  )) {
-    configurations[name] = {
-      ...configurations[name],
-      args: [
-        ...(generated.args ?? []),
-        userArgs,
-        argsText(user.configurations?.[name]?.args, name),
-      ].filter(Boolean),
-    };
-  }
+  const { base, options, configuration } = userConfigForVariant(user, variant);
+  const merged = mergeTargetConfigurations(base, variant);
   return {
     ...merged,
     command: variant.command,
     dependsOn: variant.dependsOn,
     outputs: variant.outputs,
-    configurations,
+    options: {
+      ...merged.options,
+      ...configuration,
+      args: [
+        ...(variant.options?.args ?? []),
+        argsText(options?.args, variant.command ?? ''),
+        argsText(configuration?.args, variant.command ?? ''),
+      ].filter(Boolean),
+    },
     metadata: { ...user.metadata, ...variant.metadata },
   };
 }
@@ -335,15 +355,6 @@ function mergeVariantTarget(
   variant: TargetConfiguration,
   name: string
 ): TargetConfiguration {
-  if (
-    variant.metadata?.runtimeIdentifier &&
-    user.defaultConfiguration !== undefined &&
-    user.defaultConfiguration !== 'release'
-  ) {
-    throw new Error(
-      `RID variant '${name}' must default to release so publish and its build resolve the same configuration. Select debug explicitly, or set ridVariants: false to customize defaults.`
-    );
-  }
   if (
     user.outputs !== undefined ||
     (variant.parallelism === false && user.parallelism === true) ||
@@ -394,50 +405,13 @@ function mergeVariantTarget(
     }
     return args;
   };
-  const baseArgs = validate(user.options);
-  const generatedConfigurations = variant.configurations ?? {};
-  if (
-    user.defaultConfiguration !== undefined &&
-    !generatedConfigurations[user.defaultConfiguration]
-  ) {
-    throw new Error(
-      `Unsupported default configuration '${user.defaultConfiguration}' for .NET variant '${name}'. Only evaluated debug/release configurations are supported.`
-    );
-  }
-  const configurations: NonNullable<TargetConfiguration['configurations']> = {};
-  for (const [configuration, config] of Object.entries(
-    user.configurations ?? {}
-  )) {
-    if (!generatedConfigurations[configuration]) {
-      throw new Error(
-        `Unsupported configuration '${configuration}' for .NET variant '${name}'. Only evaluated debug/release configurations are supported; set tfmVariants: false for custom configurations.`
-      );
-    }
-    validate(config);
-  }
-  for (const [configuration, generated] of Object.entries(
-    generatedConfigurations
-  )) {
-    const custom = user.configurations?.[configuration] ?? {};
-    const customArgs = validate(custom);
-    const env = {
-      ...variantEnvironment(user.options?.env, name),
-      ...variantEnvironment(custom.env, name),
-      ...variantEnvironment(variant.options?.env, name),
-      ...variantEnvironment(generated.env, name),
-    };
-    configurations[configuration] = {
-      ...custom,
-      ...generated,
-      args: [...(generated.args ?? []), baseArgs, customArgs].filter(Boolean),
-      nxArgs: [generated.nxArgs, baseArgs, customArgs]
-        .filter(Boolean)
-        .join(' '),
-      ...(Object.keys(env).length > 0 && { env }),
-    };
-  }
+  const { base, options, configuration } = userConfigForVariant(user, variant);
+  const extraArgs = [validate(options), validate(configuration)]
+    .filter(Boolean)
+    .join(' ');
+  const merged = mergeTargetConfigurations(base, variant);
   return {
-    ...mergeTargetConfigurations(user, variant),
+    ...merged,
     command: variant.command,
     executor: variant.executor,
     dependsOn: [
@@ -458,16 +432,12 @@ function mergeVariantTarget(
     parallelism: variant.parallelism,
     cache: variant.cache === false ? false : (user.cache ?? variant.cache),
     options: {
-      ...user.options,
+      ...options,
+      ...configuration,
       ...variant.options,
-      ...((user.options?.env || variant.options?.env) && {
-        env: {
-          ...variantEnvironment(user.options?.env, name),
-          ...variantEnvironment(variant.options?.env, name),
-        },
-      }),
+      args: [...(variant.options?.args ?? []), extraArgs].filter(Boolean),
+      nxArgs: [variant.options?.nxArgs, extraArgs].filter(Boolean).join(' '),
     },
-    configurations,
     metadata: { ...user.metadata, ...variant.metadata },
   };
 }

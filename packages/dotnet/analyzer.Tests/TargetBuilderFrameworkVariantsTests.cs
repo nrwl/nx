@@ -9,7 +9,7 @@ public class TargetBuilderFrameworkVariantsTests
     private static FrameworkVariant Variant(string tfm) => new()
     {
         TargetFramework = tfm,
-        Inputs = ["production", $"!{{projectRoot}}/{tfm}-excluded.cs"],
+        Inputs = ["production", $"!{{projectRoot}}/{tfm}-excluded.cs", new { dependentTasksOutputFiles = "**/*", transitive = true }],
         Configurations = new[] { "debug", "release" }.ToDictionary(configuration => configuration, configuration =>
             new EvaluatedProperties(new()
             {
@@ -26,7 +26,7 @@ public class TargetBuilderFrameworkVariantsTests
             variants ?? [Variant("net10.0"), Variant("netstandard2.1")]);
 
     [Fact]
-    public void BaseBuild_StaysAnAllFrameworkBuildBesideTfmLeaves()
+    public void BaseBuild_StaysAnAllFrameworkBuildBesideOneLeafPerConfiguration()
     {
         var result = Build();
         var build = result.Targets["build"];
@@ -34,62 +34,104 @@ public class TargetBuilderFrameworkVariantsTests
         Assert.True(build.Cache);
         Assert.Equal(new[] { "^build" }, build.DependsOn);
         Assert.Equal("dotnet build", result.Targets["build:release"].Command);
-        Assert.Equal(new[] { "build", "build:release", "build:net10.0", "build:netstandard2.1" }, result.TargetGroups!["Build"]);
+        Assert.Equal(new[]
+        {
+            "build", "build:release",
+            "build:net10.0", "build:net10.0:release",
+            "build:netstandard2.1", "build:netstandard2.1:release"
+        }, result.TargetGroups!["Build"]);
         Assert.DoesNotContain(result.Targets.Keys, name => name.EndsWith("-release"));
     }
 
     [Fact]
-    public void BasePublish_AggregatesSelfContainedTfmPublishes()
+    public void Leaves_CarryNoNxConfigurations()
+    {
+        var result = Build(isTest: true);
+        Assert.All(result.Targets.Where(target => target.Value.Metadata?.VariantOf is not null), target =>
+        {
+            Assert.Null(target.Value.Configurations);
+            Assert.Null(target.Value.DefaultConfiguration);
+        });
+    }
+
+    [Fact]
+    public void BasePublish_AggregatesReleasePublishesPinnedToReleaseBuilds()
     {
         var result = Build();
         var publish = result.Targets["publish"];
         Assert.Equal("nx:noop", publish.Executor);
         Assert.False(publish.Cache);
         Assert.Empty(publish.Outputs!);
+        Assert.Null(publish.Configurations);
         Assert.Equal(new[] { "publish:net10.0", "publish:netstandard2.1" }, publish.DependsOn);
-        Assert.Equal(new[] { "publish", "publish:net10.0", "publish:netstandard2.1" }, result.TargetGroups!["Publish"]);
+        Assert.Equal(new[]
+        {
+            "publish",
+            "publish:net10.0:debug", "publish:net10.0",
+            "publish:netstandard2.1:debug", "publish:netstandard2.1"
+        }, result.TargetGroups!["Publish"]);
 
-        var leaf = result.Targets["publish:net10.0"];
-        Assert.Equal("dotnet publish {args.nxArgs}", leaf.Command);
-        Assert.Null(leaf.DependsOn);
-        Assert.Equal("release", leaf.DefaultConfiguration);
-        Assert.Equal("publish", leaf.Metadata!.VariantOf);
-        Assert.Contains("--framework", leaf.Configurations!["release"].Args!);
-        Assert.DoesNotContain("--no-build", leaf.Configurations["release"].Args!);
-        Assert.Contains("Debug/App/bin/release/net10.0/publish", leaf.Configurations["release"].NxOutputs!.Values);
-        Assert.DoesNotContain(leaf.Configurations["release"].NxOutputs!.Values, path => path.Contains("netstandard2.1"));
+        var release = result.Targets["publish:net10.0"];
+        Assert.Equal("dotnet publish {args.nxArgs}", release.Command);
+        Assert.Equal(new[] { "build:net10.0:release" }, release.DependsOn);
+        Assert.Equal("publish", release.Metadata!.VariantOf);
+        Assert.Equal("release", release.Metadata.Configuration);
+        Assert.Contains("--no-build", release.Options!.Args!);
+        Assert.Contains("Release", release.Options.Args!);
+        Assert.Contains("Debug/App/bin/release/net10.0/publish", release.Options.NxOutputs!.Values);
+        Assert.DoesNotContain(release.Options.NxOutputs!.Values, path => path.Contains("netstandard2.1"));
+        var dependencyOutputs = release.Inputs!
+            .Select(input => input.GetType().GetProperty("dependentTasksOutputFiles")?.GetValue(input))
+            .OfType<string>().Single();
+        Assert.StartsWith("!", dependencyOutputs);
+        Assert.Contains("PublishOutputs.*.txt", dependencyOutputs);
+
+        Assert.Equal(new[] { "build:net10.0" }, result.Targets["publish:net10.0:debug"].DependsOn);
     }
 
     [Fact]
-    public void TestProject_GetsTfmTestLeavesWithSeparateResults()
+    public void TestProject_GetsTestLeavesPinnedToTheMatchingBuild()
     {
         var result = Build(isTest: true);
         Assert.Equal("dotnet test", result.Targets["test"].Command);
-        Assert.Equal(new[] { "test", "test:net10.0", "test:netstandard2.1" }, result.TargetGroups!["Test"]);
+        Assert.Equal(new[]
+        {
+            "test",
+            "test:net10.0", "test:net10.0:release",
+            "test:netstandard2.1", "test:netstandard2.1:release"
+        }, result.TargetGroups!["Test"]);
 
-        var leaf = result.Targets["test:net10.0"];
-        Assert.Equal(new[] { "build:net10.0" }, leaf.DependsOn);
-        Assert.Equal("test", leaf.Metadata!.VariantOf);
-        Assert.Equal(new[] { "{projectRoot}/TestResults/net10.0" }, leaf.Outputs);
-        Assert.Contains("./TestResults/net10.0", leaf.Configurations!["debug"].Args!);
-        Assert.Equal("default", leaf.Inputs![0]);
+        var debug = result.Targets["test:net10.0"];
+        Assert.Equal(new[] { "build:net10.0" }, debug.DependsOn);
+        Assert.Equal("test", debug.Metadata!.VariantOf);
+        Assert.Equal(new[] { "{projectRoot}/TestResults/net10.0/debug" }, debug.Outputs);
+        Assert.Contains("./TestResults/net10.0/debug", debug.Options!.Args!);
+        Assert.Equal("default", debug.Inputs![0]);
+
+        var release = result.Targets["test:net10.0:release"];
+        Assert.Equal(new[] { "build:net10.0:release" }, release.DependsOn);
+        Assert.Contains("Release", release.Options!.Args!);
     }
 
     [Fact]
     public void Leaf_HasEvaluatedConfigurationOutputsAndBuildsCompatibleReferencesItself()
     {
-        var leaf = Build().Targets["build:net10.0"];
-        Assert.Equal("build", leaf.Metadata!.VariantOf);
-        Assert.Equal("net10.0", leaf.Metadata.TargetFramework);
-        Assert.Null(leaf.DependsOn);
-        Assert.Equal("debug", leaf.DefaultConfiguration);
-        Assert.Contains("--framework", leaf.Configurations!["release"].Args!);
-        Assert.DoesNotContain("--no-dependencies", leaf.Configurations["release"].Args!);
-        Assert.Contains("Debug/App/bin/release/net10.0/**/*", leaf.Configurations["release"].NxOutputs!.Values);
-        Assert.DoesNotContain(leaf.Configurations["release"].NxOutputs!.Values, path => path.Contains("bin/debug"));
-        Assert.Equal(Variant("net10.0").Inputs, leaf.Inputs);
-        Assert.False(leaf.Options!.ForwardAllArgs);
-        Assert.Equal("dotnet build {args.nxArgs}", leaf.Command);
+        var result = Build();
+        var debug = result.Targets["build:net10.0"];
+        var release = result.Targets["build:net10.0:release"];
+        Assert.Equal("build", release.Metadata!.VariantOf);
+        Assert.Equal("net10.0", release.Metadata.TargetFramework);
+        Assert.Equal("release", release.Metadata.Configuration);
+        Assert.Null(release.DependsOn);
+        Assert.Contains("--framework", release.Options!.Args!);
+        Assert.Contains("Release", release.Options.Args!);
+        Assert.Contains("Debug", debug.Options!.Args!);
+        Assert.DoesNotContain("--no-dependencies", release.Options.Args!);
+        Assert.Contains("Debug/App/bin/release/net10.0/**/*", release.Options.NxOutputs!.Values);
+        Assert.DoesNotContain(release.Options.NxOutputs!.Values, path => path.Contains("bin/debug"));
+        Assert.Equal(Variant("net10.0").Inputs, release.Inputs);
+        Assert.False(release.Options.ForwardAllArgs);
+        Assert.Equal("dotnet build {args.nxArgs}", release.Command);
     }
 
     [Fact]
@@ -110,8 +152,10 @@ public class TargetBuilderFrameworkVariantsTests
         Assert.Equal("compile", renamed.Targets["compile:net10.0"].Metadata!.VariantOf);
         var collision = Build(new() { PublishTargetName = "build:net10.0" });
         Assert.NotEqual("build", collision.Targets["build:net10.0"].Metadata!.VariantOf);
+        Assert.False(collision.Targets.ContainsKey("build:net10.0:release"));
         Assert.Equal("dotnet build", collision.Targets["build"].Command);
-        Assert.Equal(new[] { "build", "build:release", "build:netstandard2.1" }, collision.TargetGroups!["Build"]);
+        Assert.Equal(new[] { "build", "build:release", "build:netstandard2.1", "build:netstandard2.1:release" },
+            collision.TargetGroups!["Build"]);
     }
 
     [Fact]
@@ -131,6 +175,7 @@ public class TargetBuilderFrameworkVariantsTests
         var result = Build(variants: variants);
         Assert.False(result.Targets["build:net10.0"].Cache);
         Assert.False(result.Targets["build:netstandard2.1"].Cache);
+        Assert.False(result.Targets["build:net10.0:release"].Cache);
         Assert.False(result.Targets["publish:net10.0"].Cache);
     }
 
