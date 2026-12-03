@@ -113,6 +113,22 @@ function markTrace(kind: 'begin' | 'end', traceId: string | undefined) {
   }
 }
 
+/** `target`, recording which of its own properties are read or enumerated. */
+function recordFieldReads<T extends object>(target: T, fields: Set<string>): T {
+  return new Proxy(target, {
+    get(t, key, receiver) {
+      if (typeof key === 'string') fields.add(key);
+      return Reflect.get(t, key, receiver);
+    },
+    ownKeys(t) {
+      for (const key of Reflect.ownKeys(t)) {
+        if (typeof key === 'string') fields.add(key);
+      }
+      return Reflect.ownKeys(t);
+    },
+  });
+}
+
 /**
  * Runs a graph hook between its trace markers, recording the environment it
  * reads on top of what loading read. With `bypassPluginCaches` the plugin's own
@@ -347,12 +363,22 @@ const server = createServer((socket) => {
             bypassPluginCaches,
           }) =>
             withErrorHandling(async () => {
+              const fields = new Set<string>();
               const { result, envReads } = await traced(
                 traceId,
                 bypassPluginCaches,
-                () => requireHook(plugin, 'createDependencies')(context)
+                () =>
+                  requireHook(
+                    plugin,
+                    'createDependencies'
+                  )(traceId ? recordFieldReads(context, fields) : context)
               );
-              return { dependencies: result, envReads, success: true as const };
+              return {
+                dependencies: result,
+                envReads,
+                contextReads: traceId ? [...fields] : undefined,
+                success: true as const,
+              };
             }),
           createMetadata: async ({
             graph,

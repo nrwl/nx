@@ -613,6 +613,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
                     call,
                     startedNs,
                     bypassed,
+                    // Untraced field reads leave nothing to narrow the key to.
+                    result.contextReads ?? Object.keys(ctx),
                     stamp
                   )
           );
@@ -623,7 +625,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
           const stamp = createNodesStamp();
           return stamp === undefined
             ? undefined
-            : this.lookup(async () => depsCache.lookup(ctx, stamp));
+            : this.lookup(() => depsCache.lookup(ctx, stamp));
         }
       );
     }
@@ -657,8 +659,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
           return result.metadata;
         },
         () => ({}),
-        (graph, ctx) =>
-          this.lookup(async () => metadataCache.lookup(graph, ctx))
+        (graph, ctx) => this.lookup(() => metadataCache.lookup(graph, ctx))
       );
     }
 
