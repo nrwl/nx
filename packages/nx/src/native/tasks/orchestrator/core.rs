@@ -780,7 +780,8 @@ impl Orchestrator {
                 }),
                 task_id: f.task_id,
                 code: hit.code,
-                terminal_output: Some(hit.terminal_output),
+                // JS keeps the cached output
+                terminal_output: None,
             })
             .collect())
     }
@@ -1097,7 +1098,11 @@ impl Orchestrator {
                 .map(|r| r.task_id.clone())
                 .collect()
         };
-        let end = self.results_to_report(results.iter());
+        let mut end = self.results_to_report(results.iter());
+        // `results` already carries the output
+        for r in &mut end {
+            r.terminal_output = None;
+        }
         let ending: Vec<TaskIdx> = end
             .iter()
             .map(|r| self.graph.idx(&r.task_id).expect("result of a graph task"))
