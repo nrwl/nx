@@ -1,0 +1,8 @@
+{
+  "plugins": {
+    "./plugin": {
+      "name": "@nx/webpack/plugin",
+      "createNodes": "**/webpack.config.{js,ts,mjs,cjs}"
+    }
+  }
+}

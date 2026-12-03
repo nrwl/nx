@@ -1,0 +1,8 @@
+{
+  "plugins": {
+    "./plugin": {
+      "name": "@nx/eslint/plugin",
+      "createNodes": "{**/.eslintrc,**/.eslintrc.js,**/.eslintrc.cjs,**/.eslintrc.yaml,**/.eslintrc.yml,**/.eslintrc.json,**/eslint.config.cjs,**/eslint.config.js,**/eslint.config.mjs,**/eslint.config.cts,**/eslint.config.ts,**/eslint.config.mts,**/project.json,**/package.json}"
+    }
+  }
+}
