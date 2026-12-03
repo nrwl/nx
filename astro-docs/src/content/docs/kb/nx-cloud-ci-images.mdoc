@@ -163,3 +163,20 @@ launch-templates:
 ```
 
 Jobs and workers that name `linux-medium-js` then start from the new image.
+
+A job can also set its machine inline, with `resource-class`, `image`, and `init-steps` in place of `runs-on`.
+Set `image` on the job, and its workers start from the same image and run the same `init-steps`, unless the job's `workers` names another launch template.
+
+```yaml
+# .nx/pipelines/ci.yaml
+jobs:
+  main:
+    resource-class: 'docker_linux_amd64/medium'
+    image: 'ubuntu24.04-node24.22-v2'
+    init-steps:
+      - name: Checkout
+        uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml'
+    workers: 3
+    steps:
+      - run: npx nx affected -t lint test build
+```
