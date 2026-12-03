@@ -82,9 +82,15 @@ function graphStartupFailure(lines: string[], project: string): Evidence {
 }
 
 function extractEvidence(raw: string, project: string): Evidence {
-  const lines = stripVTControlCharacters(raw)
-    .replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /gm, '')
-    .split(/\r?\n/);
+  // Stripping takes quadratic time on unterminated OSC codes (ESC ]), so a
+  // crafted log could hang the report. Cutting the lines that have one bounds it.
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) =>
+      stripVTControlCharacters(
+        line.includes('\u001b]') ? line.slice(0, 1000) : line
+      ).replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /, '')
+    );
   const summary = lines.findLastIndex(
     (line) =>
       /^\s*NX\s+Running target e2e-(?:macos-)?local for project (\S+) (?:.* )?failed\s*$/.exec(
@@ -105,28 +111,37 @@ function extractEvidence(raw: string, project: string): Evidence {
   }
   if (tasks.length !== 1) return { tasks };
   const task = tasks[0];
-  const start = lines.findLastIndex(
-    (line, index) =>
-      index < summary &&
-      line.replaceAll('"', '').trim() === `##[group]❌ > nx run ${task}`
-  );
+  const findHeader = (header: string) =>
+    lines.findLastIndex(
+      (line, index) =>
+        index < summary && line.replaceAll('"', '').trim() === header
+    );
+  // Nx can stream the requested task under a plain header with no group.
+  // Nested Nx runs in its output close their own groups and can print errors.
+  const groupStart = findHeader(`##[group]❌ > nx run ${task}`);
+  const start = groupStart >= 0 ? groupStart : findHeader(`> nx run ${task}`);
   if (start < 0) return { tasks };
-  const end = lines.indexOf('##[endgroup]', start);
+  const grouped = start === groupStart;
+  const end = grouped ? lines.indexOf('##[endgroup]', start) : -1;
   const output = lines.slice(
     start + 1,
     end < 0 ? summary : Math.min(end, summary)
   );
+  // Jest prints suite headers at column 0 or 1 and failed-test headings at two
+  // spaces. Deeper lines are test results, messages or console output.
   const jestFailure = output.findIndex(
-    (line) => /^\s*FAIL\s+(\S+)\s+/.exec(line)?.[1] === project
+    (line) => /^ ?FAIL\s+(\S+)\s+/.exec(line)?.[1] === project
   );
   if (jestFailure >= 0) {
-    const file = /^\s*FAIL\s+\S+\s+(\S+)/.exec(output[jestFailure])?.[1];
+    const file = /^ ?FAIL\s+\S+\s+(\S+)/.exec(output[jestFailure])?.[1];
     const testOutput = output.slice(jestFailure + 1);
     const nextFile = testOutput.findIndex((line) =>
-      /^\s*(?:FAIL|PASS)\s+/.test(line)
+      /^ ?(?:FAIL|PASS)\s+/.test(line)
     );
     const block = nextFile < 0 ? testOutput : testOutput.slice(0, nextFile);
-    const test = block.findIndex((line) => /^\s*● /.test(line));
+    const test = block.findIndex(
+      (line) => /^ {2}● /.test(line) && line.trim() !== '● Console'
+    );
     const reason =
       test < 0
         ? ''
@@ -134,8 +149,18 @@ function extractEvidence(raw: string, project: string): Evidence {
             .slice(test + 1)
             .find((line) => line.trim())
             ?.trim();
-    if (file) return { tasks, detail: reason ? `${file}: ${reason}` : file };
+    const title = test < 0 ? '' : block[test].trim().slice(2);
+    // E2E utils run recorded commands through cast-tee.cjs, so this error names
+    // the wrapper and not the command that failed.
+    const cause = /^Command failed: .*cast-tee\.cjs"$/.test(reason ?? '')
+      ? ''
+      : reason;
+    const location = title ? `${file} › ${title}` : file;
+    // The cause leads, so a long test name cannot push it out of the excerpt.
+    const detail = cause ? `${file}: ${cause} (${title})` : location;
+    if (file) return { tasks, detail };
   }
+  if (!grouped) return { tasks };
   const error =
     output.find((line) => /\berror TS\d+:/.test(line)) ??
     output.findLast((line) => /^Caused by:/.test(line.trimStart())) ??
