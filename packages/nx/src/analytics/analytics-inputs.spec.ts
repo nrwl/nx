@@ -3,11 +3,11 @@ const mocks = vi.hoisted(() => ({
   getPackageManagerVersion: vi.fn(),
   getCurrentMachineId: vi.fn(),
   isCI: vi.fn(),
+  handleImport: vi.fn(),
 }));
-vi.mock('../utils/package-manager', () => ({
-  detectPackageManager: mocks.detectPackageManager,
-  getPackageManagerVersion: mocks.getPackageManagerVersion,
-}));
+// analytics-inputs.ts loads package-manager through handleImport's `require`,
+// which vi.mock does not intercept.
+vi.mock('../utils/handle-import', () => ({ handleImport: mocks.handleImport }));
 vi.mock('../utils/machine-id-cache', () => ({
   getCurrentMachineId: mocks.getCurrentMachineId,
 }));
@@ -33,6 +33,10 @@ describe('analytics inputs', () => {
     mocks.getPackageManagerVersion.mockReturnValue('10.9.0');
     mocks.getCurrentMachineId.mockResolvedValue('machine');
     mocks.isCI.mockReturnValue(false);
+    mocks.handleImport.mockResolvedValue({
+      detectPackageManager: mocks.detectPackageManager,
+      getPackageManagerVersion: mocks.getPackageManagerVersion,
+    });
   });
   afterEach(() => {
     vi.clearAllMocks();
@@ -71,6 +75,15 @@ describe('analytics inputs', () => {
     });
 
     expect(await analyticsInputs()).toEqual(resolved);
+  });
+
+  it('should not load the package manager module for a package manager it was given', async () => {
+    const packageManager = { name: 'pnpm', version: '9.9.9' };
+
+    expect((await resolveAnalyticsInputs(packageManager)).packageManager).toBe(
+      packageManager
+    );
+    expect(mocks.handleImport).not.toHaveBeenCalled();
   });
 
   it('should leave the machine id out on CI', async () => {

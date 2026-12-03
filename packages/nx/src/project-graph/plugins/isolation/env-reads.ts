@@ -1,6 +1,6 @@
 import { ANALYTICS_INPUTS_ENV } from '../../../analytics/analytics-inputs';
 import { REPO_KEY_ENV } from '../../../utils/workspace-id';
-import { PACKAGE_MANAGER_ENV } from '../../../utils/package-manager';
+import { PACKAGE_MANAGER_ENV } from '../../../utils/host-value';
 
 /** The environment variables a traced plugin read, or `all` when it enumerated them. */
 export interface EnvReads {

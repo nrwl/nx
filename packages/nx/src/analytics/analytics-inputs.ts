@@ -1,11 +1,7 @@
-import { valid } from 'semver';
+import valid = require('semver/functions/valid');
+import { handleImport } from '../utils/handle-import';
 import { isCI } from '../utils/is-ci';
 import { getCurrentMachineId } from '../utils/machine-id-cache';
-import {
-  detectPackageManager,
-  getPackageManagerVersion,
-  type PackageManager,
-} from '../utils/package-manager';
 
 /**
  * The analytics inputs read by starting a process. For traced workers the host
@@ -29,20 +25,23 @@ export async function resolveAnalyticsInputs(
   packageManager?: AnalyticsInputs['packageManager']
 ): Promise<AnalyticsInputs> {
   if (!packageManager) {
+    // Imported on use: a process with analytics off never needs the module.
+    const { detectPackageManager, getPackageManagerVersion } =
+      await handleImport<typeof import('../utils/package-manager')>(
+        '../utils/package-manager.js',
+        __dirname
+      );
     const name = detectPackageManager();
-    packageManager = { name, version: packageManagerVersion(name) };
+    // `<pm> --version` is a process spawn. The package manager that launched
+    // nx already reported its version, and child nx processes inherit ours.
+    const version = (process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION ??=
+      getInvokingPackageManagerVersion(name) ?? getPackageManagerVersion(name));
+    packageManager = { name, version };
   }
   return {
     packageManager,
     machineId: isCI() ? undefined : await getCurrentMachineId(),
   };
-}
-
-// `<pm> --version` is a process spawn. The package manager that launched nx
-// already reported its version, and child nx processes inherit ours.
-function packageManagerVersion(name: PackageManager): string {
-  return (process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION ??=
-    getInvokingPackageManagerVersion(name) ?? getPackageManagerVersion(name));
 }
 
 function getInvokingPackageManagerVersion(
