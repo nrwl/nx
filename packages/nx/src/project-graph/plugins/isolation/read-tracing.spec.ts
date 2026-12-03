@@ -18,19 +18,25 @@ describe('isPreloadSafe', () => {
     ['/tmp/my ws/node_modules/fstrace.linux.so', 'linux'],
     ['/tmp/ws:evil/fstrace.linux.so', 'linux'],
     ['/tmp/my\tws/fstrace.linux.so', 'linux'],
+    ['/tmp/$LIB/ws/fstrace.linux.so', 'linux'],
+    ['/tmp/${PLATFORM}/ws/fstrace.linux.so', 'linux'],
     ['/Users/me/ws:evil/fstrace.darwin.dylib', 'darwin'],
   ] as const)(
-    'should refuse %s on %s, which the loader would split',
+    'should refuse %s on %s, which the loader would split or expand',
     (tracer, platform) => {
       expect(isPreloadSafe(tracer, platform)).toBe(false);
     }
   );
 
-  it('should accept a path the loader keeps whole', () => {
-    expect(
-      isPreloadSafe('/home/me/ws/node_modules/fstrace.linux.so', 'linux')
-    ).toBe(true);
-  });
+  it.each([
+    ['/home/me/ws/node_modules/fstrace.linux.so', 'linux'],
+    ['/Users/me/My Projects/$ws/fstrace.darwin.dylib', 'darwin'],
+  ] as const)(
+    'should accept %s on %s, which the loader keeps whole',
+    (tracer, platform) => {
+      expect(isPreloadSafe(tracer, platform)).toBe(true);
+    }
+  );
 
   it('should accept a Windows path, which is never preloaded', () => {
     expect(isPreloadSafe('C:\\my ws\\fstrace-x64.exe', 'win32')).toBe(true);
