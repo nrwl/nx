@@ -27,6 +27,7 @@ import type { NxArgs } from '../utils/command-line-utils';
 import { getLocalDbConnection } from '../utils/db-connection';
 import { signalToCode } from '../utils/exit-codes';
 import { output, printsTaskOutput } from '../utils/output';
+import { readPerfLoggingMode } from '../utils/perf-logging-mode';
 import { workspaceRoot } from '../utils/workspace-root';
 import {
   type Cache,
@@ -113,6 +114,31 @@ const KNOWN_STATUSES = new Set<string>([
   'local-cache',
   'remote-cache',
 ] satisfies TaskStatus[]);
+
+const PERF_LOGGING = readPerfLoggingMode().enabled;
+
+// `orchestrator:js-sync:*` is the time the handler holds the JS thread before
+// its first await; `orchestrator:js:*` is until it settles
+async function timed(
+  kind: string,
+  handler: (payload: any) => Promise<unknown>,
+  payload: unknown
+) {
+  const start = performance.now();
+  const result = handler(payload);
+  performance.measure(`orchestrator:js-sync:${kind}`, {
+    start,
+    end: performance.now(),
+  });
+  try {
+    return await result;
+  } finally {
+    performance.measure(`orchestrator:js:${kind}`, {
+      start,
+      end: performance.now(),
+    });
+  }
+}
 
 /**
  * `TaskOrchestrator` with its run loop in Rust, behind `NX_NATIVE_EXPERIMENT`.
@@ -657,7 +683,9 @@ export class NativeTaskOrchestrator {
     }
     // `undefined` has no JSON form
     return Promise.resolve()
-      .then(() => handler(payload))
+      .then(() =>
+        PERF_LOGGING ? timed(kind, handler, payload) : handler(payload)
+      )
       .then((result) => result ?? null);
   }
 
