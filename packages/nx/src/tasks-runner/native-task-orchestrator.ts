@@ -11,6 +11,7 @@ import type { TaskHasher } from '../hasher/task-hasher';
 import {
   BatchStatus,
   type HostCall,
+  AppLifeCycle,
   IS_WASM,
   NativeTaskOrchestrator as RustTaskOrchestrator,
   type NativeOrchestratorTaskStatic,
@@ -40,7 +41,11 @@ import {
 import type { DefaultTasksRunnerOptions } from './default-tasks-runner';
 import { ForkedProcessTaskRunner } from './forked-process-task-runner';
 import { isTuiEnabled } from './is-tui-enabled';
-import type { TaskResult } from './life-cycle';
+import {
+  CompositeLifeCycle,
+  type LifeCycle,
+  type TaskResult,
+} from './life-cycle';
 import {
   readScheduleInitData,
   toBatch,
@@ -102,6 +107,17 @@ const DISPLAY_STATUSES = {
   Shared: NativeTaskStatus.Shared,
 };
 
+function findTui(lifeCycle: LifeCycle): AppLifeCycle | null {
+  const isTui = (l: LifeCycle) => l instanceof AppLifeCycle;
+  const tui =
+    lifeCycle instanceof CompositeLifeCycle
+      ? lifeCycle.find(isTui)
+      : isTui(lifeCycle)
+        ? lifeCycle
+        : undefined;
+  return (tui as unknown as AppLifeCycle | undefined) ?? null;
+}
+
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -148,6 +164,7 @@ async function timed(
  */
 export class NativeTaskOrchestrator {
   private readonly tuiEnabled = isTuiEnabled();
+  private readonly tui: AppLifeCycle | null;
   private readonly projects = readProjectsConfigurationFromProjectGraph(
     this.projectGraph
   ).projects;
@@ -244,6 +261,8 @@ export class NativeTaskOrchestrator {
       projectGraph
     );
     const forkedTaskExecutor = !!process.env.NX_FORKED_TASK_EXECUTOR;
+    this.tui =
+      this.tuiEnabled && !IS_WASM ? findTui(this.options.lifeCycle) : null;
     this.native = new RustTaskOrchestrator(
       graph,
       statics,
@@ -271,7 +290,8 @@ export class NativeTaskOrchestrator {
       (call) => this.host(call),
       forkedTaskExecutor
         ? null
-        : getProcessMetricsService().taskProcessRegistrar()
+        : getProcessMetricsService().taskProcessRegistrar(),
+      this.tui
     );
   }
 
@@ -528,6 +548,7 @@ export class NativeTaskOrchestrator {
       forkedProcessTaskRunner: this.forkedProcessTaskRunner,
       tasksWithPersistedOutput: this.tasksWithPersistedOutput,
       runningRunCommandsTasks: this.runningRunCommandsTasks,
+      nativeTui: !!this.tui,
     };
   }
 

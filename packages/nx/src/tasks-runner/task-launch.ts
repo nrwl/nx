@@ -19,7 +19,7 @@ import { combineOptionsForExecutor, Options } from '../utils/params';
 import { workspaceRoot } from '../utils/workspace-root';
 import type { DefaultTasksRunnerOptions } from './default-tasks-runner';
 import type { ForkedProcessTaskRunner } from './forked-process-task-runner';
-import { PseudoTtyProcess } from './pseudo-terminal';
+import { PseudoTerminal, PseudoTtyProcess } from './pseudo-terminal';
 import { getReadyWhenConfig } from './readiness/ready-when';
 import { NoopChildProcess } from './running-tasks/noop-child-process';
 import { getColor, writePrefixedLines } from './running-tasks/output-prefix';
@@ -44,6 +44,8 @@ export interface TaskLaunchContext {
   /** Tasks whose runner already owns the write to their terminal output path */
   tasksWithPersistedOutput: Set<string>;
   runningRunCommandsTasks: Map<string, RunningTask>;
+  /** The native orchestrator holds the TUI, so it can run pty tasks itself */
+  nativeTui?: boolean;
 }
 
 export interface TaskLaunchSettings {
@@ -119,8 +121,9 @@ function runCommandsOptionsForTask(
 }
 
 /**
- * `launchTask`'s run-commands path when it would spawn plain child processes,
- * as commands for the native orchestrator to spawn. Undefined otherwise.
+ * `launchTask`'s run-commands path as commands for the native orchestrator to
+ * spawn: plain child processes, or with the TUI one command on a pty.
+ * Undefined otherwise.
  */
 export function planNativeRunCommands(
   context: TaskLaunchContext,
@@ -129,9 +132,13 @@ export function planNativeRunCommands(
   env: NodeJS.ProcessEnv,
   isLastTask: boolean
 ): (PlainCommandsPlan & { streamOutput: boolean }) | undefined {
+  const pty = context.tuiEnabled;
   if (
-    context.tuiEnabled ||
-    isLastTask ||
+    (pty
+      ? !context.nativeTui ||
+        process.env.NX_NATIVE_COMMAND_RUNNER === 'false' ||
+        !PseudoTerminal.isSupported()
+      : isLastTask) ||
     task.continuous ||
     process.env.NX_RUN_COMMANDS_DIRECTLY === 'false' ||
     (streamOutput && process.env.NX_PREFIX_OUTPUT === 'true')
@@ -146,6 +153,7 @@ export function planNativeRunCommands(
     return undefined;
   }
   let plan: PlainCommandsPlan | undefined;
+  const warnings: string[] = [];
   try {
     plan = planPlainCommands(
       {
@@ -155,13 +163,19 @@ export function planNativeRunCommands(
       },
       task.id,
       workspaceRoot,
-      env
+      env,
+      pty ? (message) => warnings.push(message) : undefined
     );
   } catch {
     // `launchTask` reports it
     return undefined;
   }
   if (!plan) return undefined;
+  if (pty) {
+    // Several commands, or warnings for the task's terminal, stay in JS
+    if (plan.commands.length !== 1 || warnings.length > 0) return undefined;
+    plan.pty = true;
+  }
   if (streamOutput) {
     output.logCommand(getPrintableCommandArgsForTask(task).join(' '));
   }
