@@ -65,7 +65,11 @@ export function findMatchingProjects(
 
     // An exact project name needs no scan of the other projects. Implicit
     // dependencies are resolved once per project, so that scan is quadratic.
-    if (!isExcludePattern(stringPattern) && projects[stringPattern]) {
+    if (
+      stringPattern !== '*' &&
+      !isExcludePattern(stringPattern) &&
+      projects[stringPattern]
+    ) {
       matchedProjects.add(stringPattern);
       continue;
     }

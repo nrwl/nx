@@ -192,6 +192,19 @@ describe('findMatchingProjects', () => {
     expect(ownKeys).not.toHaveBeenCalled();
   });
 
+  it('should treat "*" as every project even when a project is named "*"', () => {
+    const projects: Record<string, ProjectGraphProjectNode> = {
+      ...projectGraph,
+      '*': { name: '*', type: 'lib', data: { root: 'lib/star', tags: [] } },
+    };
+    const allProjects = Object.keys(projects);
+
+    expect(findMatchingProjects(['*'], projects)).toEqual(allProjects);
+    expect(findMatchingProjects(['!a'], projects)).toEqual(
+      allProjects.filter((name) => name !== 'a')
+    );
+  });
+
   it('should expand "*" for tags', () => {
     expect(findMatchingProjects(['tag:*'], projectGraph)).toEqual([
       'test-project',
