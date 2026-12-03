@@ -23,7 +23,9 @@ import {
   markRootPackageJsonAsNxProjectLegacy,
   runInstall,
   updateGitIgnore,
+  writePackageJson,
 } from './utils';
+import { sortObjectByKeys } from '../../../utils/object-sort';
 import { nxVersion } from '../../../utils/versions';
 import { connectExistingRepoToNxCloudPrompt } from '../../nx-cloud/connect/connect-to-nx-cloud';
 import { MessageOptionKey } from '../../../utils/ab-testing';
@@ -150,8 +152,8 @@ function addNestPluginToPackageJson(repoRoot: string) {
   const json: NestPackageJson = readJsonFile(path);
   json.devDependencies['@nx/nest'] = nxVersion;
   json.devDependencies['@nx/jest'] = nxVersion;
-  writeJsonFile(path, json);
-  recordInitWrite(path);
+  json.devDependencies = sortObjectByKeys(json.devDependencies);
+  writePackageJson(path, json);
 }
 
 function createProjectJson(
@@ -378,8 +380,7 @@ function updatePackageJsonScripts(repoRoot: string, isJS: boolean) {
     }
   }
 
-  writeJsonFile(path, json);
-  recordInitWrite(path);
+  writePackageJson(path, json);
 }
 
 function updateTsConfig(repoRoot: string, sourceRoot: string) {

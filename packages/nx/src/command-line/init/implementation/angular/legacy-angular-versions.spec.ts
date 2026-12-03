@@ -34,18 +34,21 @@ vi.mock('../../../nx-cloud/connect/connect-to-nx-cloud', () => ({
   connectExistingRepoToNxCloudPrompt: vi.fn(),
 }));
 
-vi.mock('../utils', () => ({ initCloud: vi.fn() }));
+vi.mock('../utils', () => ({
+  initCloud: vi.fn(),
+  writePackageJson: vi.fn(),
+}));
 
 vi.mock('../format', () => ({ recordInitWrite: vi.fn() }));
 
 import { execSync } from 'child_process';
-import { writeJsonFile } from '../../../../utils/fileutils';
 import { readModulePackageJson } from '../../../../utils/package-json';
 import {
   resolvePackageVersionUsingInstallation,
   resolvePackageVersionUsingRegistry,
 } from '../../../../utils/package-manager';
 import { ensurePackageHasProvenance } from '../../../../utils/provenance';
+import { writePackageJson } from '../utils';
 import { getLegacyMigrationFunctionIfApplicable } from './legacy-angular-versions';
 
 describe('getLegacyMigrationFunctionIfApplicable', () => {
@@ -93,7 +96,7 @@ describe('getLegacyMigrationFunctionIfApplicable', () => {
       getLegacyMigrationFunctionIfApplicable('/root', options)
     ).rejects.toThrow('No attestation URL found');
 
-    expect(writeJsonFile).not.toHaveBeenCalled();
+    expect(writePackageJson).not.toHaveBeenCalled();
     expect(execSync).not.toHaveBeenCalled();
   });
 

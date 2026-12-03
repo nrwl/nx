@@ -1,6 +1,6 @@
 import { multiselectPrompt } from '../../../../utils/prompt-helpers';
 import { join } from 'path';
-import { readJsonFile, writeJsonFile } from '../../../../utils/fileutils';
+import { readJsonFile } from '../../../../utils/fileutils';
 import { nxVersion } from '../../../../utils/versions';
 import { sortObjectByKeys } from '../../../../utils/object-sort';
 import { output } from '../../../../utils/output';
@@ -14,6 +14,7 @@ import {
   initCloud,
   runInstall,
   updateGitIgnore,
+  writePackageJson,
 } from '../utils';
 import { setupIntegratedWorkspace } from './integrated-workspace';
 import { getLegacyMigrationFunctionIfApplicable } from './legacy-angular-versions';
@@ -21,7 +22,7 @@ import { setupStandaloneWorkspace } from './standalone-workspace';
 import type { AngularJsonConfig, Options } from './types';
 import { connectExistingRepoToNxCloudPrompt } from '../../../nx-cloud/connect/connect-to-nx-cloud';
 import { MessageOptionKey } from '../../../../utils/ab-testing';
-import { formatInitWrites, recordInitWrite } from '../format';
+import { formatInitWrites } from '../format';
 
 const defaultCacheableOperations: string[] = [
   'build',
@@ -154,8 +155,7 @@ function addPluginDependencies(): void {
 
   packageJson.devDependencies = sortObjectByKeys(packageJson.devDependencies);
 
-  writeJsonFile(packageJsonPath, packageJson);
-  recordInitWrite(packageJsonPath);
+  writePackageJson(packageJsonPath, packageJson);
 }
 
 async function setupWorkspace(

@@ -60,9 +60,8 @@ describe('formatInitWrites', () => {
   );
 
   it('formats a file a real init helper wrote', async () => {
-    // Guards the wiring, not just this module: `writeJsonFile` hardcodes
-    // 2-space indent and writes no trailing newline, so what init produces is
-    // unformatted no matter what the repo is configured for.
+    // Guards the wiring, not just this module: the helper keeps the file's own
+    // indentation and final newline, and this single-line file has neither.
     write('.prettierrc', JSON.stringify({ useTabs: true }));
     write('package.json', '{"name":"x","scripts":{"build":"tsc"}}');
 
