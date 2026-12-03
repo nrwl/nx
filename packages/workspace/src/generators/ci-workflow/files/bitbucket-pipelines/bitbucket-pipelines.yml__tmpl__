@@ -35,7 +35,7 @@ pipelines:
             - <%= command.command %><% } %><% } %>
 
   branches:
-    main:
+    <%= mainBranch %>:
       - step:
           name: 'Build and test affected apps on "<%= mainBranch %>" branch changes'
           script:
