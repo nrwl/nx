@@ -14,6 +14,7 @@ import {
   formatFilesTask,
   getAllProjects,
   getWorkspaceRootFileTypesInfo,
+  removeRootFromPnpmWorkspace,
   updatePackageJson,
   updateRootEsLintConfig,
   updateRootTsConfig,
@@ -26,6 +27,8 @@ export async function migrateFromAngularCli(
   options: GeneratorOptions
 ): Promise<GeneratorCallback | undefined> {
   validateWorkspace(tree);
+  // must run before anything reads the projects
+  removeRootFromPnpmWorkspace(tree);
   const projects = getAllProjects(tree);
 
   const angularJson = readJson(tree, 'angular.json') as any;
