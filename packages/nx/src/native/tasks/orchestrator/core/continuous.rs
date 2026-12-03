@@ -15,7 +15,7 @@ use crate::native::tasks::running_tasks_service::TaskReadiness;
 
 use super::super::graph::TaskIdx;
 use super::super::host::{DisplayStatus, TaskResult, TaskStatus};
-use super::{Orchestrator, SharedUnit, shared};
+use super::{Orchestrator, SharedUnit};
 
 /// Exit codes of a task ended by SIGHUP, SIGINT, SIGQUIT or SIGTERM
 const EXPECTED_TERMINATION_SIGNALS: [i32; 4] = [129, 130, 131, 143];
@@ -307,7 +307,7 @@ impl Orchestrator {
         let id = self.id(task);
         // This branch never reads the hash, so a failure to compute it is dropped
         if let Some(processed) = self.st.borrow().processed.get(&task).cloned() {
-            tokio::task::spawn_local(async move {
+            self.spawn(async move {
                 let _ = processed.await;
             });
         }
@@ -356,7 +356,7 @@ impl Orchestrator {
                 // A row already settled settles before the next schedule pass, as
                 // the first poll does in JS
                 let (first_tx, first_pass) = tokio::sync::oneshot::channel::<()>();
-                tokio::task::spawn_local(async move {
+                self.spawn(async move {
                     let first_tx = RefCell::new(Some(first_tx));
                     let polled = this
                         .poll_readiness_row(
@@ -583,7 +583,7 @@ impl Orchestrator {
         for t in unneeded {
             let this = Rc::clone(self);
             // Not awaited, as `runningTask.kill()` is not
-            tokio::task::spawn_local(async move {
+            self.spawn(async move {
                 let _ = this.calls().kill_task(this.graph.id(t)).await;
             });
         }
@@ -798,7 +798,7 @@ impl Orchestrator {
                 let this = Rc::clone(self);
                 let message = e.message().to_string();
                 let task_id = id.clone();
-                let completion = shared(async move {
+                let completion = self.shared(async move {
                     let _ = this
                         .complete(
                             &[TaskResult {
@@ -952,14 +952,24 @@ impl Orchestrator {
     }
 
     pub(super) async fn abort_readiness(&self, task: TaskIdx, reason: &str) -> anyhow::Result<()> {
-        if !self.st.borrow().readiness.contains_key(&task) {
+        let Some(flag) = self
+            .st
+            .borrow()
+            .readiness
+            .get(&task)
+            .map(|r| Rc::clone(&r.aborted))
+        else {
             return Ok(());
-        }
-        self.abort_readiness_probe(task).await?;
+        };
+        // Settled before the await, as JS rejects synchronously
+        flag.set(true);
         self.settle_readiness(
             task,
             Err(ReadinessError::not_ready(self.graph.id(task), reason)),
         );
+        self.calls()
+            .abort_readiness_probe(self.graph.id(task))
+            .await?;
         Ok(())
     }
 
