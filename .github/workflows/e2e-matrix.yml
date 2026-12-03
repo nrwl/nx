@@ -443,6 +443,7 @@ jobs:
           E2E_STARTED_AT: ${{ steps.before-e2e.outputs.timestamp }}
           E2E_OUTCOME: ${{ matrix.os == 'macos-latest' && steps.e2e-run-npm.outcome || steps.e2e-run-pnpm.outcome }}
           JOB_STATUS: ${{ job.status }}
+          CHECK_RUN_ID: ${{ job.check_run_id }}
         run: |
           duration=0
           test_started=false
@@ -459,9 +460,11 @@ jobs:
           esac
 
           mkdir -p outputs
+          # check_run_id stays a string, so an empty value cannot fail this step.
           jq --arg status "$outcome" --argjson duration "$duration" \
             --argjson test_started "$test_started" \
-            '. + {status: $status, duration: $duration, test_started: $test_started}' \
+            --arg check_run_id "$CHECK_RUN_ID" \
+            '. + {status: $status, duration: $duration, test_started: $test_started, check_run_id: $check_run_id}' \
             <<< "$MATRIX" > outputs/matrix.json
 
       - name: Upload matrix config

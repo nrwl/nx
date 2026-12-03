@@ -7,6 +7,7 @@ export interface MatrixResult extends MatrixItem {
   status: 'success' | 'failure' | 'cancelled' | 'missing';
   duration: number;
   test_started?: boolean;
+  check_run_id?: number;
 }
 
 function trimSpace(res: string): string {
@@ -34,6 +35,14 @@ function matrixKey(item: MatrixItem): string {
     item.package_manager,
     String(item.node_version),
   ]);
+}
+
+// The ID only adds links and log reads, so an invalid one is dropped instead
+// of failing the report.
+function parseCheckRunId(value: unknown) {
+  if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) return undefined;
+  const id = Number(value);
+  return Number.isSafeInteger(id) ? id : undefined;
 }
 
 function reconcileResults(
@@ -100,7 +109,10 @@ function reconcileResults(
       throw new Error(`Unexpected matrix result: ${key}`);
     if (resultsByKey.has(key))
       throw new Error(`Duplicate matrix result: ${key}`);
-    resultsByKey.set(key, item);
+    resultsByKey.set(key, {
+      ...item,
+      check_run_id: parseCheckRunId(item.check_run_id),
+    });
   }
 
   return [...expectedByKey.entries()].map(([key, item]): MatrixResult => {
@@ -113,6 +125,7 @@ function reconcileResults(
       status: result.status,
       duration: result.duration,
       test_started: result.test_started,
+      check_run_id: result.check_run_id,
     };
   });
 }

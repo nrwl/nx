@@ -17,6 +17,8 @@ const mutedFailures = new Set<string>();
 
 interface Job {
   id: number;
+  run_id: number;
+  run_attempt: number;
   name: string;
   conclusion: string;
   check_run_url?: string;
@@ -249,6 +251,12 @@ function isRateLimited(error: unknown) {
   );
 }
 
+function isRefused(error: unknown) {
+  if (isRateLimited(error)) return true;
+  const status = error instanceof Error ? httpStatus(error) : undefined;
+  return status === '401' || status === '403';
+}
+
 function findFailedStep(job?: Job) {
   return job?.steps?.find((step) => step.conclusion === 'failure');
 }
@@ -354,7 +362,9 @@ async function getJobDetails(rows: MatrixResult[]) {
     console.warn(
       `Job details unavailable for this run attempt (${lookupFailureReason(error, true)}).`
     );
-    return { jobs, evidence };
+    // Log requests use the same token, and GitHub can ban clients that keep
+    // sending requests while rate limited.
+    if (isRefused(error)) return { jobs, evidence };
   }
 
   const pending = rows.filter(
@@ -372,21 +382,51 @@ async function getJobDetails(rows: MatrixResult[]) {
     );
   });
   pending.push(...missingWithoutFailedStep.slice(0, 4));
+  // Jobs found by check-run ID go last, so no listed job waits behind them.
+  pending.push(
+    ...rows.filter(
+      (row) =>
+        row.status === 'failure' &&
+        !jobs.has(row.job_name) &&
+        row.check_run_id !== undefined
+    )
+  );
+  // The ID comes from a file the job wrote, and GitHub does not document that a
+  // check-run ID is a job ID. Use it only if GitHub says it is this run's job.
+  const findJob = async (row: MatrixResult) => {
+    const job: Job = JSON.parse(
+      await api([`repos/${GITHUB_REPOSITORY}/actions/jobs/${row.check_run_id}`])
+    );
+    if (
+      job.name !== row.job_name ||
+      String(job.run_id) !== GITHUB_RUN_ID ||
+      String(job.run_attempt) !== GITHUB_RUN_ATTEMPT
+    ) {
+      console.warn(
+        `Job ${row.check_run_id} does not belong to ${row.job_name}.`
+      );
+      return;
+    }
+    jobs.set(job.name, job);
+    return job;
+  };
   let rateLimited = false;
   const worker = async () => {
     while (!signal.aborted && pending.length) {
       const row = pending.shift()!;
       const name = row.job_name;
-      const job = jobs.get(name)!;
       try {
         if (row.status === 'missing') {
           const detail = await runnerFailureDetail(
-            job,
+            jobs.get(name)!,
             GITHUB_REPOSITORY,
             signal
           );
           if (detail) evidence.set(name, { detail });
         } else if (!rateLimited) {
+          const job = jobs.get(name) ?? (await findJob(row));
+          // Another worker can hit the rate limit during the lookup.
+          if (rateLimited || job?.conclusion !== 'failure') continue;
           const raw = await api([
             `repos/${GITHUB_REPOSITORY}/actions/jobs/${job.id}/logs`,
             '--allow-escape-sequences',
