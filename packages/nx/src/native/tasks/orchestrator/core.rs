@@ -101,7 +101,13 @@ struct State {
     continuous_start_gates: HashMap<TaskIdx, SharedUnit>,
     continuous_tasks_started: usize,
     continuous_seq: usize,
+    panic: Option<String>,
 }
+
+/// Reads a task's readiness row without a host round trip
+pub type ReadinessFn = dyn Fn(&str) -> Option<TaskReadiness>;
+pub type ReadinessSource = Box<ReadinessFn>;
+pub type ReadyUrlSource = Box<dyn Fn(&str) -> Option<String>>;
 
 pub struct Orchestrator {
     host: Rc<dyn Host>,
@@ -109,8 +115,8 @@ pub struct Orchestrator {
     config: OrchestratorConfig,
     statics: Vec<TaskStatic>,
     tracker: Option<TaskInvocationTracker>,
-    readiness_source: Option<Box<dyn Fn(&str) -> Option<TaskReadiness>>>,
-    ready_url_source: Option<Box<dyn Fn(&str) -> Option<String>>>,
+    readiness_source: Option<ReadinessSource>,
+    ready_url_source: Option<ReadyUrlSource>,
     pid: u32,
     schedule: RefCell<TasksSchedule>,
     st: RefCell<State>,
@@ -122,7 +128,7 @@ pub struct Orchestrator {
 struct StaticOracle<'a> {
     graph: &'a IndexedTaskGraph,
     statics: &'a [TaskStatic],
-    readiness_source: Option<&'a dyn Fn(&str) -> Option<TaskReadiness>>,
+    readiness_source: Option<&'a ReadinessFn>,
     holds: &'a mut Vec<String>,
 }
 
@@ -163,14 +169,12 @@ impl ScheduleOracle for StaticOracle<'_> {
     }
 }
 
-fn shared<T: Clone + 'static>(
-    f: impl std::future::Future<Output = T> + 'static,
-) -> Shared<LocalBoxFuture<'static, T>> {
-    // Spawned so it runs whether or not anything awaits it, like a promise
-    let handle = tokio::task::spawn_local(f);
-    async move { handle.await.expect("orchestrator task panicked") }
-        .boxed_local()
-        .shared()
+pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "unknown panic".to_string())
 }
 
 impl Orchestrator {
@@ -181,8 +185,8 @@ impl Orchestrator {
         config: OrchestratorConfig,
         statics: Vec<TaskStatic>,
         tracker: Option<TaskInvocationTracker>,
-        readiness_source: Option<Box<dyn Fn(&str) -> Option<TaskReadiness>>>,
-        ready_url_source: Option<Box<dyn Fn(&str) -> Option<String>>>,
+        readiness_source: Option<ReadinessSource>,
+        ready_url_source: Option<ReadyUrlSource>,
     ) -> Rc<Self> {
         let n = graph.len();
         let schedule = TasksSchedule::new(Arc::clone(&graph), config.probed_producers.clone());
@@ -237,6 +241,52 @@ impl Orchestrator {
 
     fn is_completed(&self, idx: TaskIdx) -> bool {
         self.st.borrow().completed.contains_key(&idx)
+    }
+
+    /// Spawned so it runs whether or not anything awaits it, like a promise.
+    /// A panic stops the run, and `run()` rejects with it.
+    pub(crate) fn spawn<T: 'static>(
+        self: &Rc<Self>,
+        f: impl std::future::Future<Output = T> + 'static,
+    ) -> tokio::task::JoinHandle<Result<T, String>> {
+        let this = Rc::clone(self);
+        tokio::task::spawn_local(async move {
+            std::panic::AssertUnwindSafe(f)
+                .catch_unwind()
+                .await
+                .map_err(|payload| {
+                    let message = panic_message(&*payload);
+                    this.record_panic(&message);
+                    message
+                })
+        })
+    }
+
+    /// `spawn`, awaitable many times; awaiters re-panic with the message
+    fn shared<T: Clone + 'static>(
+        self: &Rc<Self>,
+        f: impl std::future::Future<Output = T> + 'static,
+    ) -> Shared<LocalBoxFuture<'static, T>> {
+        let handle = self.spawn(f);
+        async move {
+            match handle.await {
+                Ok(Ok(value)) => value,
+                Ok(Err(message)) => panic!("{message}"),
+                Err(e) => panic!("{e}"),
+            }
+        }
+        .boxed_local()
+        .shared()
+    }
+
+    pub(crate) fn record_panic(&self, message: &str) {
+        self.st().panic.get_or_insert_with(|| message.to_string());
+        self.request_stop();
+    }
+
+    /// The first panic in the run, if any
+    pub fn panic(&self) -> Option<String> {
+        self.st.borrow().panic.clone()
     }
 
     pub fn stop_requested(&self) -> bool {
@@ -516,7 +566,7 @@ impl Orchestrator {
                 continue;
             }
             let this = Rc::clone(self);
-            let processed = shared(async move {
+            let processed = self.shared(async move {
                 let hash = this
                     .calls()
                     .process_task(this.graph.id(idx))
@@ -791,7 +841,7 @@ impl Orchestrator {
             st.next_worker_id
         };
         let this = Rc::clone(self);
-        let worker = shared(async move {
+        let worker = self.shared(async move {
             if let Err(e) = this
                 .run_task_directly(do_not_skip_cache, task, group_id)
                 .await
@@ -1101,6 +1151,7 @@ impl Orchestrator {
                     if self.config.bail {
                         // Only the tasks already running finish
                         self.st().bailed = true;
+                        self.abort_all_readiness().await?;
                     } else {
                         for &dependent in &self.graph.reverse_deps[t] {
                             let st = self.st.borrow();
@@ -1190,10 +1241,9 @@ impl Orchestrator {
             Some(cleanup) => cleanup,
             None => {
                 let this = Rc::clone(self);
-                let cleanup =
-                    shared(
-                        async move { this.perform_cleanup().await.map_err(|e| format!("{:#}", e)) },
-                    );
+                let cleanup = self.shared(async move {
+                    this.perform_cleanup().await.map_err(|e| format!("{:#}", e))
+                });
                 self.st().cleanup = Some(cleanup.clone());
                 cleanup
             }

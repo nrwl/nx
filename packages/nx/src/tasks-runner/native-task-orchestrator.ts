@@ -102,6 +102,16 @@ function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+const KNOWN_STATUSES = new Set<string>([
+  'success',
+  'failure',
+  'skipped',
+  'stopped',
+  'local-cache-kept-existing',
+  'local-cache',
+  'remote-cache',
+] satisfies TaskStatus[]);
+
 /**
  * `TaskOrchestrator` with its run loop in Rust, behind `NX_NATIVE_EXPERIMENT`.
  * The loop decides what runs when; this class does the work only JS can for
@@ -144,6 +154,7 @@ export class NativeTaskOrchestrator {
   private readinessProbes = new Set<Promise<void>>();
   private probeAborts = new Map<string, AbortController>();
   private readinessFailureReasons = new Map<string, string>();
+  private disposed = false;
   // Continuous tasks this process started and claimed a row for
   private ownedContinuousTasks = new Set<string>();
   // Rows this orchestrator claimed and has not released. A release arrives
@@ -296,8 +307,9 @@ export class NativeTaskOrchestrator {
     process.setMaxListeners(total + defaultMaxListeners);
     if (this.tuiEnabled) {
       this.options.lifeCycle.registerForcedShutdownCallback?.(() => {
+        if (this.disposed) return;
         this.stopRequested = true;
-        void this.native.stop();
+        void this.native.stop().catch(() => {});
       });
     }
 
@@ -386,6 +398,7 @@ export class NativeTaskOrchestrator {
   }
 
   async dispose() {
+    this.disposed = true;
     try {
       await this.forkedProcessTaskRunner.cleanup();
     } catch (e) {
@@ -434,7 +447,8 @@ export class NativeTaskOrchestrator {
         process.stderr.write = noop as any;
       }
       this.native.stop().finally(() => {
-        if (!this.running) {
+        // Only a run without the TUI returns after a signal
+        if (!this.running || this.tuiEnabled) {
           process.exit(signalToCode(signal));
         }
       });
@@ -564,7 +578,10 @@ export class NativeTaskOrchestrator {
             this.releaseRow(task.id);
           }
           try {
-            await this.native.continuousTaskExited(task.id, code);
+            // After dispose there is no run left to report to, as in JS
+            if (!this.disposed) {
+              await this.native.continuousTaskExited(task.id, code);
+            }
           } catch (e) {
             console.error(`Failed to handle the exit of ${task.id}:`, e);
           }
@@ -1053,7 +1070,8 @@ export class NativeTaskOrchestrator {
       this.forkedProcessTaskRunner.cleanUpBatchProcesses();
       return results.map(({ task, status, code, terminalOutput }) => ({
         taskId: task.id,
-        status,
+        // Batch executors report statuses untyped; Rust accepts only known ones
+        status: KNOWN_STATUSES.has(status) ? status : 'failure',
         code,
         terminalOutput,
       }));

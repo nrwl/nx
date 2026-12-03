@@ -184,16 +184,27 @@ impl NativeTaskOrchestrator {
         let (tx, rx) = oneshot::channel();
         let job: Job = Box::new(move |o| {
             async move {
-                let _ = tx.send(f(o).await);
+                let result = std::panic::AssertUnwindSafe(f(Rc::clone(&o)))
+                    .catch_unwind()
+                    .await
+                    .unwrap_or_else(|payload| {
+                        let message = super::core::panic_message(&*payload);
+                        o.record_panic(&message);
+                        Err(anyhow::anyhow!("The task orchestrator panicked: {message}"))
+                    });
+                let _ = tx.send(result);
             }
             .boxed_local()
         });
-        self.jobs
-            .as_ref()
-            .ok_or_else(|| Error::from_reason("The task orchestrator was disposed"))?
-            .send(job)
-            .map_err(|_| Error::from_reason("The task orchestrator has stopped"))?;
+        // Rejects rather than throws, so `.catch()` on the call sees it
+        let sent = match self.jobs.as_ref() {
+            None => Err("The task orchestrator was disposed"),
+            Some(jobs) => jobs
+                .send(job)
+                .map_err(|_| "The task orchestrator has stopped"),
+        };
         env.spawn_future(async move {
+            sent.map_err(Error::from_reason)?;
             rx.await
                 .map_err(|_| Error::from_reason("The task orchestrator has stopped"))?
                 .map_err(|e| Error::from_reason(format!("{:#}", e)))
@@ -371,13 +382,31 @@ impl NativeTaskOrchestrator {
         self.run_job(env, move |o| {
             async move {
                 o.init().await?;
-                let loops = o.run_loops(discrete as usize, continuous as usize);
-                tokio::select! {
-                    r = loops => r?,
-                    _ = o.stopped() => {}
-                }
+                let this = Rc::clone(&o);
+                // Spawned: a stop must not cancel a batch the coordinator awaits
+                let mut loops =
+                    o.spawn(
+                        async move { this.run_loops(discrete as usize, continuous as usize).await },
+                    );
+                let stopped = tokio::select! {
+                    r = &mut loops => {
+                        if let Ok(Ok(r)) = r {
+                            r?;
+                        }
+                        false
+                    }
+                    _ = o.stopped() => true,
+                };
                 o.finish().await?;
                 o.cleanup().await?;
+                if stopped {
+                    // Lets in-flight batches report their stopped tasks. Errors
+                    // after a stop are dropped, as JS's Promise.race drops them.
+                    let _ = loops.await;
+                }
+                if let Some(message) = o.panic() {
+                    anyhow::bail!("The task orchestrator panicked: {message}");
+                }
                 Ok(o.completed_tasks()
                     .into_iter()
                     .map(|(task_id, status)| NativeTaskStatusEntry {
@@ -561,7 +590,7 @@ impl NativeTaskOrchestrator {
         })
     }
 
-    /// Ends the orchestrator thread once queued calls finish
+    /// Ends the orchestrator thread; calls still in flight are cancelled and reject
     #[napi]
     pub fn dispose(&mut self) {
         self.jobs = None;
