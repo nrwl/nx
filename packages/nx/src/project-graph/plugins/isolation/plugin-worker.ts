@@ -2,6 +2,8 @@
 import '../../../utils/enable-compile-cache';
 import { performance } from 'node:perf_hooks';
 
+// Time 0 is this process's start, so this is what Node took to reach user code.
+const bootstrappedAt = performance.now();
 performance.mark(`plugin worker ${process.pid} code loading -- start`);
 
 import {
@@ -35,12 +37,28 @@ const environment: Environment = process.env as Environment;
 
 startAnalytics();
 
+// Measured here because nothing observes measures until perf-logging loads.
+performance.measure(`plugin worker ${process.pid} node bootstrap`, {
+  start: 0,
+  end: bootstrappedAt,
+});
 performance.mark(`plugin worker ${process.pid} code loading -- end`);
 performance.measure(
   `plugin worker ${process.pid} code loading`,
   `plugin worker ${process.pid} code loading -- start`,
   `plugin worker ${process.pid} code loading -- end`
 );
+
+// Measures one startup phase of this worker. Each ends now; `start` defaults
+// to the process start so the phases read as a timeline.
+function measurePhase(phase: string, start = 0): number {
+  const end = performance.now();
+  performance.measure(`plugin worker ${process.pid} ${phase}`, { start, end });
+  return end;
+}
+
+let listeningAt: number | undefined;
+let connectedAt: number | undefined;
 
 global.NX_GRAPH_CREATION = true;
 global.NX_PLUGIN_WORKER = true;
@@ -97,6 +115,7 @@ let connectErrorTimeout = setErrorTimeout(
 
 const server = createServer((socket) => {
   connectErrorTimeout?.clear();
+  connectedAt = measurePhase('waiting for host to connect', listeningAt);
 
   // Make the host-facing socket available to plugin code running in this
   // worker so it can emit log / progress notifications without having
@@ -149,6 +168,10 @@ const server = createServer((socket) => {
             shouldRegisterTSTranspiler,
           }) => {
             loadErrorTimeout?.clear();
+            const loadReceivedAt = measurePhase(
+              'waiting for load message',
+              connectedAt
+            );
             return withErrorHandling(async () => {
               // If we eagerly started importing this exact plugin, await that
               // already-in-progress promise and just bind the configuration the
@@ -181,6 +204,8 @@ const server = createServer((socket) => {
                   name
                 );
               }
+              measurePhase('handling load message', loadReceivedAt);
+              measurePhase('ready');
               logger.verbose(
                 `[plugin-worker] "${name}" (pid: ${process.pid}) loaded successfully`
               );
@@ -279,6 +304,7 @@ try {
   unlinkSync(socketPath);
 } catch {}
 server.listen(socketPath, () => {
+  listeningAt = measurePhase('until listening');
   logger.verbose(
     `[plugin-worker] "${expectedPluginName}" (pid: ${process.pid}) listening on ${socketPath}`
   );
@@ -296,6 +322,7 @@ if (eagerPluginPath) {
   eagerLoadPromise = new Promise<NxPlugin>((resolve, reject) => {
     setImmediate(async () => {
       try {
+        const importStartedAt = performance.now();
         const { importPluginModule } = require(
           require.resolve('../load-resolved-plugin')
         );
@@ -304,7 +331,9 @@ if (eagerPluginPath) {
             require('../transpiler') as typeof import('../transpiler')
           ).registerPluginTSTranspiler();
         }
-        resolve(await importPluginModule(eagerPluginPath));
+        const module = await importPluginModule(eagerPluginPath);
+        measurePhase('importing plugin', importStartedAt);
+        resolve(module);
       } catch (e) {
         reject(e);
       }
