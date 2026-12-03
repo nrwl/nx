@@ -80,8 +80,9 @@ Docker-in-Docker runs on a [dedicated compute cluster](/docs/kb/dedicated-comput
 
 The `workflows` user has passwordless `sudo`, so a step can install any Ubuntu package with `sudo apt-get install`.
 
-Put setup steps in the `init-steps` of every launch template the job and its workers use. The job's `runs-on` template and the template in its workers count can differ.
-Workers run only the `init-steps` of their launch template, not the job's `steps`.
+Put setup steps in `init-steps`, either the job's own `init-steps` or those of every launch template the job and its workers use.
+By default, workers run a job's inline `init-steps` too.
+Workers don't run the job's `steps`.
 A tool installed in a job step exists only on the main job's machine, and tasks that Nx Cloud sends to workers can't find it.
 
 ```yaml
