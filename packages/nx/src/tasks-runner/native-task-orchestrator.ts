@@ -672,6 +672,107 @@ export class NativeTaskOrchestrator {
     return this.taskGraph.tasks[taskId];
   }
 
+  // What `launchTask` does when a run-commands task exits
+  private printPlannedTaskOutput({
+    taskId,
+    code,
+    terminalOutput,
+  }: NativeTaskResult) {
+    const streamed = this.plannedStreamOutput.get(taskId);
+    this.plannedStreamOutput.delete(taskId);
+    if (!streamed) {
+      this.options.lifeCycle.printTaskTerminalOutput?.(
+        this.task(taskId),
+        code === 0 ? 'success' : 'failure',
+        terminalOutput ?? ''
+      );
+    }
+  }
+
+  // Leaves each run task's output at its terminal output path, once
+  private persistTerminalOutputs(
+    results: NativeTaskResult[],
+    writtenByCache: Set<string>
+  ) {
+    const toRecord: { hash: string; size: number }[] = [];
+    for (const { taskId, status, terminalOutput } of results) {
+      const task = this.task(taskId);
+      if (
+        terminalOutput === undefined ||
+        terminalOutput === null ||
+        // A task that failed before it was hashed has no path to write to
+        !task.hash ||
+        status === 'skipped' ||
+        status === 'local-cache' ||
+        status === 'local-cache-kept-existing' ||
+        status === 'remote-cache' ||
+        writtenByCache.has(taskId)
+      ) {
+        continue;
+      }
+      if (!this.tasksWithPersistedOutput.has(taskId)) {
+        this.tasksWithPersistedOutput.add(taskId);
+        writeFileSync(this.cache.temporaryOutputPath(task), terminalOutput);
+      }
+      toRecord.push({
+        hash: task.hash,
+        size: Buffer.byteLength(terminalOutput),
+      });
+    }
+    if (toRecord.length > 0) {
+      this.cache.recordTerminalOutputs(toRecord);
+    }
+  }
+
+  private async cachePut(
+    results: { taskId: string; code: number; terminalOutput?: string | null }[]
+  ) {
+    performance.mark('cache-results-start');
+    await Promise.all(
+      results.map(async ({ taskId, code, terminalOutput }) => {
+        const task = this.task(taskId);
+        if (terminalOutput === undefined || terminalOutput === null) {
+          throw new Error(`Task ${task.id} has no terminal output to cache.`);
+        }
+        const files = await this.cache.put(
+          task,
+          terminalOutput,
+          task.outputs,
+          code
+        );
+        if (files) this.copiedOutputFiles.set(task.id, files);
+      })
+    );
+    performance.mark('cache-results-end');
+    performance.measure(
+      'cache-results',
+      'cache-results-start',
+      'cache-results-end'
+    );
+  }
+
+  // Hands the daemon the outputs of `record`, and drops the copied file lists
+  // of `release`
+  private async recordOutputs(record: string[], release: string[]) {
+    const recorded = new Set(record);
+    const entries: TaskOutputs[] = [];
+    for (const taskId of release) {
+      const files = this.copiedOutputFiles.get(taskId);
+      this.copiedOutputFiles.delete(taskId);
+      if (recorded.has(taskId)) {
+        const task = this.task(taskId);
+        entries.push({
+          outputs: task.outputs,
+          hash: getTaskHash(task),
+          files,
+        });
+      }
+    }
+    if (entries.length > 0 && this.daemon?.enabled()) {
+      await this.daemon.recordOutputsHashBatch(entries);
+    }
+  }
+
   private host({ kind, payload }: HostCall): Promise<unknown> {
     const handler = this.handlers[kind as keyof typeof this.handlers] as
       | ((payload: any) => Promise<unknown>)
@@ -835,14 +936,6 @@ export class NativeTaskOrchestrator {
       );
     },
 
-    markEnded: async ({ taskIds }: { taskIds: string[] }) => {
-      const now = Date.now();
-      for (const id of taskIds) {
-        // Batches report their own timing
-        this.task(id).endTime ??= now;
-      }
-    },
-
     printTaskTerminalOutput: async ({
       taskId,
       status,
@@ -914,98 +1007,51 @@ export class NativeTaskOrchestrator {
       }
     },
 
+    // One call for everything `postRunSteps` does before `endTasks`
+    postRunSteps: async ({
+      results,
+      exited,
+      cache,
+      record,
+    }: {
+      results: NativeTaskResult[];
+      exited: string | null;
+      cache: { taskId: string; code: number }[];
+      record: string[];
+    }) => {
+      if (exited !== null) {
+        this.printPlannedTaskOutput(results.find((r) => r.taskId === exited)!);
+      }
+      const now = Date.now();
+      for (const { taskId } of results) {
+        // Batches report their own timing
+        this.task(taskId).endTime ??= now;
+      }
+      this.persistTerminalOutputs(
+        results,
+        new Set(cache.map(({ taskId }) => taskId))
+      );
+      if (cache.length > 0) {
+        const outputs = new Map(
+          results.map((r) => [r.taskId, r.terminalOutput])
+        );
+        await this.cachePut(
+          cache.map(({ taskId, code }) => ({
+            taskId,
+            code,
+            terminalOutput: outputs.get(taskId),
+          }))
+        );
+      }
+      await this.recordOutputs(
+        record,
+        results.map((r) => r.taskId)
+      );
+    },
+
     finishRun: async () => {
       this.cache.removeOldCacheRecords();
       sweepBatchOutputs();
-    },
-
-    persistTerminalOutputs: async ({
-      results,
-      writtenByCache,
-    }: {
-      results: NativeTaskResult[];
-      writtenByCache: string[];
-    }) => {
-      const written = new Set(writtenByCache);
-      const toRecord: { hash: string; size: number }[] = [];
-      for (const { taskId, status, terminalOutput } of results) {
-        const task = this.task(taskId);
-        if (
-          terminalOutput === undefined ||
-          terminalOutput === null ||
-          // A task that failed before it was hashed has no path to write to
-          !task.hash ||
-          status === 'skipped' ||
-          status === 'local-cache' ||
-          status === 'local-cache-kept-existing' ||
-          status === 'remote-cache' ||
-          written.has(taskId)
-        ) {
-          continue;
-        }
-        if (!this.tasksWithPersistedOutput.has(taskId)) {
-          this.tasksWithPersistedOutput.add(taskId);
-          writeFileSync(this.cache.temporaryOutputPath(task), terminalOutput);
-        }
-        toRecord.push({
-          hash: task.hash,
-          size: Buffer.byteLength(terminalOutput),
-        });
-      }
-      if (toRecord.length > 0) {
-        this.cache.recordTerminalOutputs(toRecord);
-      }
-    },
-
-    cachePut: async ({ results }: { results: NativeTaskResult[] }) => {
-      performance.mark('cache-results-start');
-      await Promise.all(
-        results.map(async ({ taskId, code, terminalOutput }) => {
-          const task = this.task(taskId);
-          if (terminalOutput === undefined || terminalOutput === null) {
-            throw new Error(`Task ${task.id} has no terminal output to cache.`);
-          }
-          const files = await this.cache.put(
-            task,
-            terminalOutput,
-            task.outputs,
-            code
-          );
-          if (files) this.copiedOutputFiles.set(task.id, files);
-        })
-      );
-      performance.mark('cache-results-end');
-      performance.measure(
-        'cache-results',
-        'cache-results-start',
-        'cache-results-end'
-      );
-    },
-
-    recordOutputs: async ({
-      record,
-      release,
-    }: {
-      record: string[];
-      release: string[];
-    }) => {
-      const recorded = new Set(record);
-      const entries: TaskOutputs[] = [];
-      for (const taskId of release) {
-        const files = this.copiedOutputFiles.get(taskId);
-        this.copiedOutputFiles.delete(taskId);
-        if (recorded.has(taskId)) {
-          const task = this.task(taskId);
-          entries.push({
-            outputs: task.outputs,
-            hash: getTaskHash(task),
-            files,
-          });
-        }
-      }
-      if (entries.length > 0 && this.daemon?.enabled()) {
-        await this.daemon.recordOutputsHashBatch(entries);
-      }
     },
 
     runTask: async ({
@@ -1077,26 +1123,6 @@ export class NativeTaskOrchestrator {
     }) => {
       if (!process.env.NX_FORKED_TASK_EXECUTOR) {
         registerTaskProcessStart(this.task(taskId), pid);
-      }
-    },
-
-    plannedTaskExited: async ({
-      taskId,
-      code,
-      terminalOutput,
-    }: {
-      taskId: string;
-      code: number;
-      terminalOutput: string;
-    }) => {
-      const streamed = this.plannedStreamOutput.get(taskId);
-      this.plannedStreamOutput.delete(taskId);
-      if (!streamed) {
-        this.options.lifeCycle.printTaskTerminalOutput?.(
-          this.task(taskId),
-          code === 0 ? 'success' : 'failure',
-          terminalOutput
-        );
       }
     },
 
