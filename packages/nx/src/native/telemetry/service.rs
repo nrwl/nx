@@ -238,7 +238,8 @@ impl TelemetryService {
             tracing::trace!("Dropping sampled-out event: {}", event_name);
             return Ok(());
         }
-        // Before the send: the background thread only queues what it can send.
+        // Before the send: the background thread drops what it holds while no
+        // client is built.
         self.ensure_client();
         let event = EventData {
             name: event_name,
@@ -855,16 +856,22 @@ mod tests {
         let service = service(old_id);
         service.session.lock().timeout = Duration::ZERO;
 
-        service
-            .track_event_impl("span".to_string(), Some(params_with_rate("0.1")))
-            .unwrap();
+        // Every track refreshes to a random id, so keep tracking until one is
+        // sampled in. Odds of missing in 500 tries are about 1e-23.
+        for _ in 0..500 {
+            service
+                .track_event_impl("span".to_string(), Some(params_with_rate("0.1")))
+                .unwrap();
 
-        let new_id = service.session.lock().session_id.clone();
-        assert_ne!(new_id, old_id);
-        assert_eq!(
-            service.client.get().is_some(),
-            is_session_within_rate(&new_id, 0.1)
-        );
+            let new_id = service.session.lock().session_id.clone();
+            assert_ne!(new_id, old_id);
+            if is_session_within_rate(&new_id, 0.1) {
+                assert!(service.client.get().is_some());
+                return;
+            }
+            assert!(service.client.get().is_none());
+        }
+        panic!("no refreshed session was sampled in");
     }
 
     #[test]
