@@ -6,6 +6,12 @@ import {
   type StringChange,
   type Tree,
 } from '@nx/devkit';
+import {
+  hasParseErrors,
+  withSourceFileChecker,
+  type SourceFileChecker,
+  type TypescriptAst,
+} from '@nx/devkit/internal';
 import { ensureTypescript } from '@nx/js/internal';
 import type {
   CallExpression,
@@ -14,7 +20,6 @@ import type {
   ObjectLiteralExpression,
   PropertyName,
   SourceFile,
-  TypeChecker,
 } from 'typescript';
 
 const HIGHLIGHT_MODULE = 'storybook/highlight';
@@ -33,9 +38,9 @@ type ImportBindings = {
   useChannel: Identifier[];
 };
 
-let tsModule: typeof import('typescript') | undefined;
+let tsModule: TypescriptAst | undefined;
 
-function getTypescript(): typeof import('typescript') {
+function getTypescript(): TypescriptAst {
   tsModule ??= ensureTypescript();
   return tsModule;
 }
@@ -91,68 +96,64 @@ export default async function addHighlightIds(tree: Tree) {
 // Any other payload can have a type that rejects the new property.
 function addIds(filePath: string, content: string): string {
   const ts = getTypescript();
-  const sourceFile = ts.createSourceFile(
+  const parsed = ts.createSourceFile(
     filePath,
     content,
     ts.ScriptTarget.Latest,
     /* setParentNodes */ true
   );
-  if (
-    (sourceFile as { parseDiagnostics?: unknown[] }).parseDiagnostics?.length
-  ) {
-    return content;
-  }
-  const imports = readImports(sourceFile);
-  if (imports.useChannel.length === 0) {
+  if (hasParseErrors(parsed) || readImports(parsed).useChannel.length === 0) {
     return content;
   }
 
-  const checker = createChecker(sourceFile);
-  const isHighlightBinding = createImportBindingCheck(
-    checker,
-    imports.highlight
-  );
-  const isUseChannelBinding = createImportBindingCheck(
-    checker,
-    imports.useChannel
-  );
-  const isHighlightEvent = (node: Node) =>
-    ts.isStringLiteralLike(node)
-      ? node.text === HIGHLIGHT_EVENT
-      : isHighlightBinding(node);
-  const isUseChannelEmitter = (callee: Node) => {
-    const declaration = checker.getSymbolAtLocation(callee)?.valueDeclaration;
-    return (
-      declaration !== undefined &&
-      ts.isVariableDeclaration(declaration) &&
-      !declaration.type &&
-      !ts.getJSDocType(declaration) &&
-      declaration.initializer !== undefined &&
-      ts.isCallExpression(declaration.initializer) &&
-      isUseChannelBinding(declaration.initializer.expression)
+  return withSourceFileChecker(filePath, content, (sourceFile, checker) => {
+    const imports = readImports(sourceFile);
+    const isHighlightBinding = createImportBindingCheck(
+      checker,
+      imports.highlight
     );
-  };
+    const isUseChannelBinding = createImportBindingCheck(
+      checker,
+      imports.useChannel
+    );
+    const isHighlightEvent = (node: Node) =>
+      ts.isStringLiteralLike(node)
+        ? node.text === HIGHLIGHT_EVENT
+        : isHighlightBinding(node);
+    const isUseChannelEmitter = (callee: Node) => {
+      const declaration = checker.getSymbolAtLocation(callee)?.valueDeclaration;
+      return (
+        declaration !== undefined &&
+        ts.isVariableDeclaration(declaration) &&
+        !declaration.type &&
+        !ts.getJSDocTags(declaration).some(ts.isJSDocTypeTag) &&
+        declaration.initializer !== undefined &&
+        ts.isCallExpression(declaration.initializer) &&
+        isUseChannelBinding(declaration.initializer.expression)
+      );
+    };
 
-  // A fixed id would make a repeated emit replace the earlier highlight.
-  const id = `\`${escapeTemplateText(filePath)}-\${Math.random().toString(36).slice(2)}\``;
-  const changes: StringChange[] = [];
-  const visit = (node: Node): void => {
-    if (ts.isCallExpression(node)) {
-      const payload = getAddablePayload(node);
-      if (
-        payload &&
-        isHighlightEvent(node.arguments[0]) &&
-        isUseChannelEmitter(node.expression) &&
-        !hasLocalMath(checker, payload)
-      ) {
-        changes.push(insertIdProperty(payload, id, sourceFile));
+    // A fixed id would make a repeated emit replace the earlier highlight.
+    const id = `\`${escapeTemplateText(filePath)}-\${Math.random().toString(36).slice(2)}\``;
+    const changes: StringChange[] = [];
+    const visit = (node: Node): void => {
+      if (ts.isCallExpression(node)) {
+        const payload = getAddablePayload(node);
+        if (
+          payload &&
+          isHighlightEvent(node.arguments[0]) &&
+          isUseChannelEmitter(node.expression) &&
+          !hasLocalMath(checker, payload)
+        ) {
+          changes.push(insertIdProperty(payload, id, sourceFile));
+        }
       }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sourceFile);
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
 
-  return applyChangesToString(content, changes);
+    return applyChangesToString(content, changes);
+  });
 }
 
 function readImports(sourceFile: SourceFile): ImportBindings {
@@ -218,7 +219,7 @@ function getPropertyName(name: PropertyName): string | undefined {
 // A local declaration can reuse an imported name, so names are compared by the
 // symbol the checker binds them to.
 function createImportBindingCheck(
-  checker: TypeChecker,
+  checker: SourceFileChecker,
   bindings: Identifier[]
 ): (node: Node) => boolean {
   const importSymbols = new Set(
@@ -230,30 +231,9 @@ function createImportBindingCheck(
   };
 }
 
-function createChecker(sourceFile: SourceFile): TypeChecker {
-  const fileName = sourceFile.fileName;
-  return getTypescript()
-    .createProgram(
-      [fileName],
-      { noLib: true, noResolve: true, allowJs: true, types: [] },
-      {
-        getSourceFile: (name) => (name === fileName ? sourceFile : undefined),
-        getDefaultLibFileName: () => 'lib.d.ts',
-        writeFile: () => {},
-        getCurrentDirectory: () => '',
-        getCanonicalFileName: (name) => name,
-        useCaseSensitiveFileNames: () => true,
-        getNewLine: () => '\n',
-        fileExists: (name) => name === fileName,
-        readFile: () => undefined,
-      }
-    )
-    .getTypeChecker();
-}
-
 // Without lib files the global `Math` has no symbol, so any match is a local
 // binding. Imports, type-only ones included, are unresolved aliases.
-function hasLocalMath(checker: TypeChecker, node: Node): boolean {
+function hasLocalMath(checker: SourceFileChecker, node: Node): boolean {
   const ts = getTypescript();
   return checker
     .getSymbolsInScope(node, ts.SymbolFlags.Value | ts.SymbolFlags.Alias)

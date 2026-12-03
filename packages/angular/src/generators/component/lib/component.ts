@@ -92,11 +92,11 @@ function shouldExportInEntryPoint(
   }
 
   ensureTypescript();
-  const { ast, query } = require('@phenomnomnominal/tsquery');
+  const { tsquery } = require('@nx/devkit/internal');
   const moduleImportPath = getRelativeImportToFile(entryPoint, modulePath);
   const entryPointContent = tree.read(entryPoint, 'utf-8');
-  const entryPointAst = ast(entryPointContent);
-  const moduleExport = query(
+  const entryPointAst = tsquery.ast(entryPointContent);
+  const moduleExport = tsquery.query(
     entryPointAst,
     `ExportDeclaration StringLiteral[value='${moduleImportPath}']`
   )[0] as StringLiteral;

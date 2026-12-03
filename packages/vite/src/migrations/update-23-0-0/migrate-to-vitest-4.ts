@@ -1,6 +1,6 @@
 import { formatFiles, type Tree, visitNotIgnoredFiles } from '@nx/devkit';
 import { ensureTypescript } from '@nx/js/internal';
-import { ast, query } from '@phenomnomnominal/tsquery';
+import { tsquery, type TypescriptAst } from '@nx/devkit/internal';
 import picomatch = require('picomatch');
 import type {
   ArrayLiteralExpression,
@@ -26,7 +26,7 @@ import {
   visitVitestConfigFiles,
 } from './lib/vitest-config-files';
 
-let ts: typeof import('typescript');
+let ts: TypescriptAst;
 
 /**
  * Hybrid migration paired with `ai-instructions-for-vitest-4.md`. Applies the
@@ -134,7 +134,7 @@ function processVitestConfig(
   // Cheap precheck: skip files that don't mention any v4 target.
   if (!mightContainV4Targets(contents)) return;
 
-  const sourceFile = ast(contents);
+  const sourceFile = tsquery.ast(contents);
   const edits: TextEdit[] = [];
 
   collectCoverageRemovalEdits(sourceFile, contents, edits);
@@ -175,7 +175,7 @@ function collectCoverageRemovalEdits(
   edits: TextEdit[]
 ): void {
   for (const optionName of COVERAGE_DEAD_OPTIONS) {
-    const identifiers = query<Identifier>(
+    const identifiers = tsquery.query<Identifier>(
       sourceFile,
       `PropertyAssignment > Identifier[name=${optionName}]`
     );
@@ -196,7 +196,7 @@ function collectWorkspaceRenameEdits(
   sourceFile: SourceFile,
   edits: TextEdit[]
 ): void {
-  const identifiers = query<Identifier>(
+  const identifiers = tsquery.query<Identifier>(
     sourceFile,
     'PropertyAssignment > Identifier[name=workspace]'
   );
@@ -214,7 +214,7 @@ function collectDepsOptimizerWebEdits(
   sourceFile: SourceFile,
   edits: TextEdit[]
 ): void {
-  const identifiers = query<Identifier>(
+  const identifiers = tsquery.query<Identifier>(
     sourceFile,
     'PropertyAssignment > Identifier[name=web]'
   );
@@ -232,7 +232,7 @@ function collectUseAtomicsRemovalEdits(
   contents: string,
   edits: TextEdit[]
 ): void {
-  const identifiers = query<Identifier>(
+  const identifiers = tsquery.query<Identifier>(
     sourceFile,
     'PropertyAssignment > Identifier[name=useAtomics]'
   );
@@ -252,7 +252,7 @@ function collectMinWorkersRemovalEdits(
   contents: string,
   edits: TextEdit[]
 ): void {
-  const identifiers = query<Identifier>(
+  const identifiers = tsquery.query<Identifier>(
     sourceFile,
     'PropertyAssignment > Identifier[name=minWorkers]'
   );
@@ -273,15 +273,17 @@ function collectReporterRenameEdits(
   contents: string,
   edits: TextEdit[]
 ): void {
-  const reportersProperties = query<PropertyAssignment>(
-    sourceFile,
-    'PropertyAssignment:has(Identifier[name=reporters])'
-  ).filter(
-    (p) =>
-      ts.isIdentifier(p.name) &&
-      p.name.text === 'reporters' &&
-      isImmediateChildOfTest(p.name)
-  );
+  const reportersProperties = tsquery
+    .query<PropertyAssignment>(
+      sourceFile,
+      'PropertyAssignment:has(Identifier[name=reporters])'
+    )
+    .filter(
+      (p) =>
+        ts.isIdentifier(p.name) &&
+        p.name.text === 'reporters' &&
+        isImmediateChildOfTest(p.name)
+    );
 
   for (const property of reportersProperties) {
     const init = property.initializer;
@@ -310,7 +312,7 @@ function collectPoolOptionDetectLogs(
   filePath: string,
   unhandled: string[]
 ): void {
-  const singleHits = query<Identifier>(
+  const singleHits = tsquery.query<Identifier>(
     sourceFile,
     'PropertyAssignment > Identifier[name=/^single(Thread|Fork)$/]'
   );
@@ -337,7 +339,7 @@ function collectPoolOptionDetectLogs(
     }
   }
 
-  const maxHits = query<Identifier>(
+  const maxHits = tsquery.query<Identifier>(
     sourceFile,
     'PropertyAssignment > Identifier[name=/^max(Threads|Forks)$/]'
   );
@@ -356,7 +358,7 @@ function collectPoolOptionDetectLogs(
   }
 
   for (const optionName of POOL_FLATTEN_OPTIONS) {
-    const ids = query<Identifier>(
+    const ids = tsquery.query<Identifier>(
       sourceFile,
       `PropertyAssignment > Identifier[name=${optionName}]`
     );
@@ -376,7 +378,7 @@ function collectPoolOptionDetectLogs(
     }
   }
 
-  const memoryLimitIds = query<Identifier>(
+  const memoryLimitIds = tsquery.query<Identifier>(
     sourceFile,
     'PropertyAssignment > Identifier[name=memoryLimit]'
   );
@@ -417,7 +419,7 @@ function collectDepsServerMoveLogs(
   unhandled: string[]
 ): void {
   for (const name of ['external', 'inline', 'fallbackCJS']) {
-    const ids = query<Identifier>(
+    const ids = tsquery.query<Identifier>(
       sourceFile,
       `PropertyAssignment > Identifier[name=${name}]`
     );
@@ -444,7 +446,7 @@ function collectMatchGlobsLogs(
   unhandled: string[]
 ): void {
   for (const name of ['poolMatchGlobs', 'environmentMatchGlobs']) {
-    const ids = query<Identifier>(
+    const ids = tsquery.query<Identifier>(
       sourceFile,
       `PropertyAssignment > Identifier[name=${name}]`
     );
@@ -467,7 +469,7 @@ function collectBrowserStringProviderLogs(
   filePath: string,
   unhandled: string[]
 ): void {
-  const providers = query<StringLiteral>(
+  const providers = tsquery.query<StringLiteral>(
     sourceFile,
     'PropertyAssignment:has(Identifier[name=provider]) > StringLiteral'
   );
@@ -490,7 +492,7 @@ function collectTesterScriptsLogs(
   filePath: string,
   unhandled: string[]
 ): void {
-  const ids = query<Identifier>(
+  const ids = tsquery.query<Identifier>(
     sourceFile,
     'PropertyAssignment > Identifier[name=testerScripts]'
   );
@@ -517,7 +519,10 @@ function collectCustomReporterCallbackLogs(
   unhandled: string[]
 ): void {
   for (const name of REMOVED_REPORTER_CALLBACKS) {
-    const ids = query<Identifier>(sourceFile, `Identifier[name=${name}]`);
+    const ids = tsquery.query<Identifier>(
+      sourceFile,
+      `Identifier[name=${name}]`
+    );
     const matchedAsName = ids.some(isPropertyOrMethodName);
     if (matchedAsName) {
       unhandled.push(
@@ -570,8 +575,11 @@ function processImportsAndCustomCode(
 
   if (!hasBrowserPackage && !hasDefineWorkspace && !hasJestSnapshot) return;
 
-  const sourceFile = ast(contents);
-  const importDecls = query<ImportDeclaration>(sourceFile, 'ImportDeclaration');
+  const sourceFile = tsquery.ast(contents);
+  const importDecls = tsquery.query<ImportDeclaration>(
+    sourceFile,
+    'ImportDeclaration'
+  );
   const edits: TextEdit[] = [];
 
   for (const decl of importDecls) {

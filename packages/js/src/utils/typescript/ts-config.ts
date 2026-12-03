@@ -5,62 +5,89 @@ import {
   updateJson,
   workspaceRoot,
 } from '@nx/devkit';
-import { existsSync, readFileSync, statSync } from 'fs';
+import {
+  getTypescriptBackend,
+  readTsConfig as readTsConfigWithBackend,
+  readTsConfigWithoutFiles,
+  unhandledTypescriptBackend,
+} from '@nx/devkit/internal';
+import { existsSync, readFileSync, realpathSync, statSync } from 'fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import type * as ts from 'typescript';
 import { ensureTypescript } from './ensure-typescript';
+import { isFileSystemCaseSensitive } from './file-system-case';
 
-let tsModule: typeof import('typescript');
-
+/**
+ * Reads a tsconfig with its `extends` chain applied. When the workspace's
+ * `typescript` is 7.1, `sys` supplies only the file reads, the existence checks
+ * and the current directory, and the source-file scan reads the disk.
+ */
 export function readTsConfig(
   tsConfigPath: string,
   sys?: ts.ParseConfigHost
 ): ts.ParsedCommandLine {
-  if (!tsModule) {
-    tsModule = require('typescript');
+  const backend = getTypescriptBackend();
+  switch (backend.kind) {
+    case 'classic': {
+      const tsModule = backend.ts;
+      // A tree-backed `sys` (readTsConfigFromTree) reads via `FsTree.read`,
+      // which re-roots an absolute path and breaks, so only absolutize the
+      // default sys.
+      const usingDefaultSys = !sys || sys === tsModule.sys;
+      sys ??= tsModule.sys;
+
+      // Resolve to absolute so `${configDir}` in `paths` expands to absolute
+      // values. A relative basePath produces the TS5090 "no baseUrl" error.
+      //
+      // Don't also pass `configPath` as `configFileName` (5th arg). It doesn't
+      // affect `${configDir}`, only shifts emit output paths (dist/src vs dist).
+      const configPath = usingDefaultSys ? resolve(tsConfigPath) : tsConfigPath;
+
+      const readResult = tsModule.readConfigFile(configPath, sys.readFile);
+      return tsModule.parseJsonConfigFileContent(
+        readResult.config,
+        sys,
+        dirname(configPath)
+      );
+    }
+    case 'api':
+      return sys
+        ? readTsConfigWithBackend(tsConfigPath, sys)
+        : readTsConfigWithBackend(resolve(tsConfigPath));
+    default:
+      return unhandledTypescriptBackend(backend);
   }
-
-  // A tree-backed `sys` (readTsConfigFromTree) reads via `FsTree.read`, which
-  // re-roots an absolute path and breaks, so only absolutize the default sys.
-  const usingDefaultSys = !sys || sys === tsModule.sys;
-  sys ??= tsModule.sys;
-
-  // Resolve to absolute so `${configDir}` in `paths` expands to absolute
-  // values. A relative basePath produces the TS5090 "no baseUrl" error.
-  //
-  // Don't also pass `configPath` as `configFileName` (5th arg). It doesn't
-  // affect `${configDir}`, only shifts emit output paths (dist/src vs dist).
-  const configPath = usingDefaultSys ? resolve(tsConfigPath) : tsConfigPath;
-
-  const readResult = tsModule.readConfigFile(configPath, sys.readFile);
-  return tsModule.parseJsonConfigFileContent(
-    readResult.config,
-    sys,
-    dirname(configPath)
-  );
 }
 
 export function readTsConfigFromTree(
   tree: Tree,
   tsConfigPath: string
 ): ts.ParsedCommandLine {
-  if (!tsModule) {
-    tsModule = ensureTypescript();
+  // Installs a temporary TypeScript when the workspace has none.
+  ensureTypescript();
+  const backend = getTypescriptBackend();
+  switch (backend.kind) {
+    case 'classic':
+      return readTsConfig(tsConfigPath, {
+        ...backend.ts.sys,
+        readFile: (path) => tree.read(path, 'utf-8') ?? undefined,
+      });
+    case 'api':
+      // The 7.1 API hands the host absolute paths, which `Tree.read` re-roots.
+      return readTsConfigWithBackend(
+        tsConfigPath,
+        createTreeParseConfigHost(tree)
+      );
+    default:
+      return unhandledTypescriptBackend(backend);
   }
-
-  const tsSysFromTree: ts.System = {
-    ...tsModule.sys,
-    readFile: (path) => tree.read(path, 'utf-8') ?? undefined,
-  };
-
-  return readTsConfig(tsConfigPath, tsSysFromTree);
 }
 
 /**
  * The members `createTreeParseConfigHost` overrides: the file system ones are
  * backed by the `Tree`, `realpath`/`getCurrentDirectory` are anchored to
- * `tree.root`, and `useCaseSensitiveFileNames` is platform-derived from
- * `ts.sys`. The returned object still spreads `ts.sys` (TypeScript duck-types
+ * `tree.root`, and `useCaseSensitiveFileNames` is platform-derived. With
+ * TypeScript 6 the returned object also spreads `ts.sys` (TypeScript duck-types
  * the host and reads members this type does not name), so the narrow type is a
  * compile-time guard on Nx callers: everything outside it is disk-backed and
  * escapes the tree.
@@ -104,12 +131,14 @@ export type TreeParseConfigHost = Required<
  * read only the merged `options`, never the file list. A config that resolves
  * its inputs through `include` (or the default glob) then reports a TS18003
  * unless it also carries `files` or `references`, so `errors.length > 0` is not
- * a usable signal; match specific codes (TS5083/TS6053) instead.
+ * a usable signal; match specific codes (TS5083/TS6053) instead. TypeScript 7.1
+ * never calls `readDirectory`: `readTsConfig` scans the disk, and
+ * `readTsConfigWithoutFiles` skips the scan.
  */
 export function createTreeParseConfigHost(tree: Tree): TreeParseConfigHost {
-  if (!tsModule) {
-    tsModule = ensureTypescript();
-  }
+  // Installs a temporary TypeScript when the workspace has none.
+  ensureTypescript();
+  const sys = getClassicSys();
 
   // Classify with `relative` rather than a string prefix: it normalizes
   // separators, so an absolute path TypeScript hands over with forward slashes
@@ -149,17 +178,17 @@ export function createTreeParseConfigHost(tree: Tree): TreeParseConfigHost {
   };
 
   return {
-    ...tsModule.sys,
+    ...sys,
+    useCaseSensitiveFileNames:
+      sys?.useCaseSensitiveFileNames ?? isFileSystemCaseSensitive(),
     readDirectory: () => [],
     getCurrentDirectory: () => tree.root,
     // A relative path anchored to the workspace instead of `process.cwd()`; an
-    // absolute one still goes through `ts.sys` so a symlinked in-root
-    // `node_modules` entry resolves to its real (out-of-root) target.
+    // absolute one resolves on disk so a symlinked in-root `node_modules` entry
+    // resolves to its real (out-of-root) target.
     realpath: (path) => {
       const absolutePath = isAbsolute(path) ? path : join(tree.root, path);
-      return tsModule.sys.realpath
-        ? tsModule.sys.realpath(absolutePath)
-        : absolutePath;
+      return sys?.realpath?.(absolutePath) ?? realpathOnDisk(absolutePath);
     },
     readFile: (path) =>
       isOutsideRoot(path)
@@ -182,6 +211,29 @@ export function createTreeParseConfigHost(tree: Tree): TreeParseConfigHost {
       return tree.exists(treePath) && !tree.isFile(treePath);
     },
   };
+}
+
+// TypeScript 7.1 has no `ts.sys`.
+function getClassicSys(): ts.System | undefined {
+  const backend = getTypescriptBackend();
+  switch (backend.kind) {
+    case 'classic':
+      return backend.ts.sys;
+    case 'api':
+      return undefined;
+    default:
+      return unhandledTypescriptBackend(backend);
+  }
+}
+
+// `ts.sys.realpath` of TypeScript 6, without its fallback for long Windows
+// paths.
+function realpathOnDisk(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
 }
 
 /**
@@ -380,24 +432,9 @@ export function readTsConfigPaths(
     let config: ts.ParsedCommandLine;
 
     if (typeof tsConfig === 'string') {
-      if (!tsModule) {
-        tsModule = ensureTypescript();
-      }
-
-      const configFile = tsModule.readConfigFile(
-        tsConfig,
-        tsModule.sys.readFile
-      );
-      // Stub `readDirectory` to skip the source-file scan — only `paths` is consumed.
-      const parseConfigHost: ts.ParseConfigHost = {
-        ...tsModule.sys,
-        readDirectory: () => [],
-      };
-      config = tsModule.parseJsonConfigFileContent(
-        configFile.config,
-        parseConfigHost,
-        dirname(tsConfig)
-      );
+      // Installs a temporary TypeScript when the workspace has none.
+      ensureTypescript();
+      config = readTsConfigWithoutFiles(tsConfig);
     } else {
       config = tsConfig;
     }

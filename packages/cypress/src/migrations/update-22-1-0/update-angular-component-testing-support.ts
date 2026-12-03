@@ -7,10 +7,14 @@ import {
   type ProjectGraph,
   type Tree,
 } from '@nx/devkit';
-import { ensureTypescript } from '@nx/js/internal';
-import { ast, query, replace } from '@phenomnomnominal/tsquery';
+import {
+  ensureTypescript,
+  tsquery,
+  printNodeUpdate,
+  type TypescriptAst,
+} from '@nx/devkit/internal';
 import { lt, valid } from 'semver';
-import type { ImportDeclaration, Printer } from 'typescript';
+import type { ImportDeclaration } from 'typescript';
 import { resolveCypressConfigObject } from '../../utils/config';
 import {
   cypressProjectConfigs,
@@ -20,8 +24,7 @@ import {
 const DEPRECATED_MAX_ANGULAR_VERSION = '18.0.0';
 const CYPRESS_ANGULAR_FALLBACK_VERSION = '^3.0.0';
 
-let printer: Printer;
-let ts: typeof import('typescript');
+let ts: TypescriptAst;
 
 export default async function updateAngularComponentTestingSupport(tree: Tree) {
   const projectGraph = await createProjectGraphAsync();
@@ -109,7 +112,6 @@ async function getMigrationInfo(
 
 function migrateProject(tree: Tree, projectConfig: ProjectConfiguration) {
   ts ??= ensureTypescript();
-  printer ??= ts.createPrinter();
 
   visitNotIgnoredFiles(tree, projectConfig.root, (filePath) => {
     if (!isJsTsFile(filePath)) {
@@ -120,8 +122,7 @@ function migrateProject(tree: Tree, projectConfig: ProjectConfiguration) {
     if (originalContent === null) {
       return;
     }
-    const sourceFile = ast(originalContent);
-    const updatedContent = replace(
+    const updatedContent = tsquery.replace(
       originalContent,
       'ImportDeclaration',
       (node) => {
@@ -143,11 +144,7 @@ function migrateProject(tree: Tree, projectConfig: ProjectConfiguration) {
           node.attributes
         );
 
-        return printer.printNode(
-          ts.EmitHint.Unspecified,
-          updatedImport,
-          sourceFile
-        );
+        return printNodeUpdate(node, updatedImport, filePath);
       }
     );
 
@@ -165,7 +162,9 @@ function resolveFramework(
 ): 'angular' | 'react' | null {
   ts ??= ensureTypescript();
 
-  const frameworkProperty = query<import('typescript').PropertyAssignment>(
+  const frameworkProperty = tsquery.query<
+    import('typescript').PropertyAssignment
+  >(
     config,
     'PropertyAssignment:has(Identifier[name=component]) PropertyAssignment:has(Identifier[name=devServer]) PropertyAssignment:has(Identifier[name=framework])'
   )[0];
@@ -176,7 +175,7 @@ function resolveFramework(
       : null;
   }
 
-  const sourceFile = ast(cypressConfig);
+  const sourceFile = tsquery.ast(cypressConfig);
   const nxPresetModuleSpecifiers = [
     '@nx/angular/plugins/component-testing',
     '@nx/react/plugins/component-testing',
@@ -184,7 +183,10 @@ function resolveFramework(
     '@nx/remix/plugins/component-testing',
   ];
 
-  const imports = query<ImportDeclaration>(sourceFile, 'ImportDeclaration');
+  const imports = tsquery.query<ImportDeclaration>(
+    sourceFile,
+    'ImportDeclaration'
+  );
 
   const nxPresetImport = imports.find((decl) => {
     const moduleSpec = decl.moduleSpecifier.getText().replace(/['"`]/g, '');

@@ -11,10 +11,11 @@ import type { Identifier, SourceFile, Statement } from 'typescript';
 import { getTsSourceFile } from '../../../utils/nx-devkit/ast-utils';
 import type { EntryPoint } from './entry-point';
 import { getModuleDeclarations } from './module-info';
+import type { TypescriptAst } from '@nx/devkit/internal';
 
-let tsModule: typeof import('typescript');
-let tsqueryAst: typeof import('@phenomnomnominal/tsquery').ast;
-let tsqueryQuery: typeof import('@phenomnomnominal/tsquery').query;
+let tsModule: TypescriptAst;
+let tsqueryAst: typeof import('@nx/devkit/internal').tsquery.ast;
+let tsqueryQuery: typeof import('@nx/devkit/internal').tsquery.query;
 
 export interface ComponentInfo {
   componentFileName: string;
@@ -114,9 +115,9 @@ export function getStandaloneComponentsInfo(
 function getStandaloneComponents(tree: Tree, filePath: string): string[] {
   if (!tsqueryAst) {
     ensureTypescript();
-    const tsqueryModule = require('@phenomnomnominal/tsquery');
-    tsqueryAst = tsqueryModule.ast;
-    tsqueryQuery = tsqueryModule.query;
+    const tsqueryModule = require('@nx/devkit/internal');
+    tsqueryAst = tsqueryModule.tsquery.ast;
+    tsqueryQuery = tsqueryModule.tsquery.query;
   }
   const fileContent = tree.read(filePath, 'utf-8');
   if (fileContent === null) {
@@ -196,9 +197,9 @@ function tryGetComponentInfo(
   try {
     if (!tsqueryQuery) {
       ensureTypescript();
-      const tsqueryModule = require('@phenomnomnominal/tsquery');
-      tsqueryAst = tsqueryModule.ast;
-      tsqueryQuery = tsqueryModule.query;
+      const tsqueryModule = require('@nx/devkit/internal');
+      tsqueryAst = tsqueryModule.tsquery.ast;
+      tsqueryQuery = tsqueryModule.tsquery.query;
     }
 
     const moduleFolderPath = dirname(moduleFilePath);

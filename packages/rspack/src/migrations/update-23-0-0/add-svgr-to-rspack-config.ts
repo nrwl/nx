@@ -1,4 +1,9 @@
-import { forEachExecutorOptions } from '@nx/devkit/internal';
+import {
+  ensureTypescript,
+  forEachExecutorOptions,
+  tsquery,
+  type TypescriptAst,
+} from '@nx/devkit/internal';
 import {
   type Tree,
   formatFiles,
@@ -6,8 +11,9 @@ import {
   ChangeType,
   type StringChange,
 } from '@nx/devkit';
-import { ast, query } from '@phenomnomnominal/tsquery';
-import * as ts from 'typescript';
+import type * as ts from 'typescript';
+
+let tsModule: TypescriptAst;
 
 const withSvgrFunctionForWithReact = `
 
@@ -100,6 +106,7 @@ function withSvgr(svgrOptions = {}) {
 `;
 
 export default async function addSvgrToRspackConfig(tree: Tree) {
+  tsModule ??= ensureTypescript();
   const projects = new Map<
     string,
     { svgrOptions?: any; isWithReact: boolean }
@@ -118,11 +125,11 @@ export default async function addSvgrToRspackConfig(tree: Tree) {
       const content = tree.read(rspackConfigPath, 'utf-8');
       if (content === null) return;
 
-      const sourceFile = ast(content);
+      const sourceFile = tsquery.ast(content);
 
       // Check if this is a withReact setup
       if (content.includes('withReact')) {
-        const withReactCalls = query(
+        const withReactCalls = tsquery.query(
           sourceFile,
           'CallExpression[expression.name=withReact]'
         );
@@ -132,35 +139,35 @@ export default async function addSvgrToRspackConfig(tree: Tree) {
           if (callExpr.arguments.length === 0) return;
 
           const arg = callExpr.arguments[0];
-          if (!ts.isObjectLiteralExpression(arg)) return;
+          if (!tsModule.isObjectLiteralExpression(arg)) return;
 
           const svgrProp = arg.properties.find(
             (prop) =>
-              ts.isPropertyAssignment(prop) &&
-              ts.isIdentifier(prop.name) &&
+              tsModule.isPropertyAssignment(prop) &&
+              tsModule.isIdentifier(prop.name) &&
               prop.name.text === 'svgr'
           ) as ts.PropertyAssignment | undefined;
 
           if (svgrProp) {
             let svgrValue: boolean | Record<string, unknown> | undefined;
-            if (ts.isObjectLiteralExpression(svgrProp.initializer)) {
+            if (tsModule.isObjectLiteralExpression(svgrProp.initializer)) {
               svgrValue = {};
               for (const prop of svgrProp.initializer.properties) {
-                if (!ts.isPropertyAssignment(prop)) continue;
-                if (!ts.isIdentifier(prop.name)) continue;
+                if (!tsModule.isPropertyAssignment(prop)) continue;
+                if (!tsModule.isIdentifier(prop.name)) continue;
 
                 const key = prop.name.text;
-                if (prop.initializer.kind === ts.SyntaxKind.TrueKeyword) {
+                if (prop.initializer.kind === tsModule.SyntaxKind.TrueKeyword) {
                   svgrValue[key] = true;
                 } else if (
-                  prop.initializer.kind === ts.SyntaxKind.FalseKeyword
+                  prop.initializer.kind === tsModule.SyntaxKind.FalseKeyword
                 ) {
                   svgrValue[key] = false;
                 }
               }
             } else {
               svgrValue =
-                svgrProp.initializer.kind === ts.SyntaxKind.TrueKeyword;
+                svgrProp.initializer.kind === tsModule.SyntaxKind.TrueKeyword;
             }
 
             projects.set(rspackConfigPath, {
@@ -172,7 +179,7 @@ export default async function addSvgrToRspackConfig(tree: Tree) {
       }
       // Otherwise check if this is NxReactRspackPlugin setup
       else if (content.includes('NxReactRspackPlugin')) {
-        const pluginCalls = query(
+        const pluginCalls = tsquery.query(
           sourceFile,
           'NewExpression[expression.name=NxReactRspackPlugin]'
         );
@@ -182,38 +189,38 @@ export default async function addSvgrToRspackConfig(tree: Tree) {
           if (!newExpr.arguments || newExpr.arguments.length === 0) return;
 
           const arg = newExpr.arguments[0];
-          if (!ts.isObjectLiteralExpression(arg)) return;
+          if (!tsModule.isObjectLiteralExpression(arg)) return;
 
           const svgrProp = arg.properties.find(
             (prop) =>
-              ts.isPropertyAssignment(prop) &&
-              ts.isIdentifier(prop.name) &&
+              tsModule.isPropertyAssignment(prop) &&
+              tsModule.isIdentifier(prop.name) &&
               prop.name.text === 'svgr'
           ) as ts.PropertyAssignment | undefined;
 
           if (svgrProp) {
             let svgrValue: boolean | Record<string, unknown> | undefined;
-            if (ts.isObjectLiteralExpression(svgrProp.initializer)) {
+            if (tsModule.isObjectLiteralExpression(svgrProp.initializer)) {
               svgrValue = {};
               for (const prop of svgrProp.initializer.properties) {
-                if (!ts.isPropertyAssignment(prop)) continue;
-                if (!ts.isIdentifier(prop.name)) continue;
+                if (!tsModule.isPropertyAssignment(prop)) continue;
+                if (!tsModule.isIdentifier(prop.name)) continue;
 
                 const key = prop.name.text;
-                if (prop.initializer.kind === ts.SyntaxKind.TrueKeyword) {
+                if (prop.initializer.kind === tsModule.SyntaxKind.TrueKeyword) {
                   svgrValue[key] = true;
                 } else if (
-                  prop.initializer.kind === ts.SyntaxKind.FalseKeyword
+                  prop.initializer.kind === tsModule.SyntaxKind.FalseKeyword
                 ) {
                   svgrValue[key] = false;
                 }
               }
             } else if (
-              svgrProp.initializer.kind === ts.SyntaxKind.TrueKeyword
+              svgrProp.initializer.kind === tsModule.SyntaxKind.TrueKeyword
             ) {
               svgrValue = true;
             } else if (
-              svgrProp.initializer.kind === ts.SyntaxKind.FalseKeyword
+              svgrProp.initializer.kind === tsModule.SyntaxKind.FalseKeyword
             ) {
               svgrValue = false;
             }
@@ -237,15 +244,15 @@ export default async function addSvgrToRspackConfig(tree: Tree) {
   for (const [rspackConfigPath, config] of projects.entries()) {
     let content = tree.read(rspackConfigPath, 'utf-8');
     if (content === null) continue;
-    const sourceFile = ast(content);
+    const sourceFile = tsquery.ast(content);
     const changes: StringChange[] = [];
 
     // Build the svgr options for this specific config
     let svgrOptionsStr = '';
 
     if (config.svgrOptions) {
-      const importStatements = query(sourceFile, 'ImportDeclaration');
-      const requireStatements = query(
+      const importStatements = tsquery.query(sourceFile, 'ImportDeclaration');
+      const requireStatements = tsquery.query(
         sourceFile,
         'VariableStatement:has(CallExpression[expression.name=require])'
       );
@@ -288,7 +295,7 @@ export default async function addSvgrToRspackConfig(tree: Tree) {
 
     // Remove svgr option based on the style (withReact OR NxReactRspackPlugin)
     if (config.isWithReact) {
-      const withReactCalls = query(
+      const withReactCalls = tsquery.query(
         sourceFile,
         'CallExpression[expression.name=withReact]'
       );
@@ -296,11 +303,11 @@ export default async function addSvgrToRspackConfig(tree: Tree) {
         const callExpr = withReactCalls[0] as ts.CallExpression;
         if (callExpr.arguments.length > 0) {
           const arg = callExpr.arguments[0];
-          if (ts.isObjectLiteralExpression(arg)) {
+          if (tsModule.isObjectLiteralExpression(arg)) {
             const svgrProp = arg.properties.find(
               (prop) =>
-                ts.isPropertyAssignment(prop) &&
-                ts.isIdentifier(prop.name) &&
+                tsModule.isPropertyAssignment(prop) &&
+                tsModule.isIdentifier(prop.name) &&
                 prop.name.text === 'svgr'
             ) as ts.PropertyAssignment | undefined;
 
@@ -344,7 +351,7 @@ export default async function addSvgrToRspackConfig(tree: Tree) {
               }
 
               if (config.svgrOptions) {
-                const composePluginsCalls = query(
+                const composePluginsCalls = tsquery.query(
                   sourceFile,
                   'CallExpression[expression.name=composePlugins]'
                 );
@@ -381,7 +388,7 @@ export default async function addSvgrToRspackConfig(tree: Tree) {
       }
     } else {
       // Remove svgr option from first NxReactRspackPlugin call
-      const pluginCalls = query(
+      const pluginCalls = tsquery.query(
         sourceFile,
         'NewExpression[expression.name=NxReactRspackPlugin]'
       );
@@ -389,11 +396,11 @@ export default async function addSvgrToRspackConfig(tree: Tree) {
         const newExpr = pluginCalls[0] as ts.NewExpression;
         if (newExpr.arguments && newExpr.arguments.length > 0) {
           const arg = newExpr.arguments[0];
-          if (ts.isObjectLiteralExpression(arg)) {
+          if (tsModule.isObjectLiteralExpression(arg)) {
             const svgrProp = arg.properties.find(
               (prop) =>
-                ts.isPropertyAssignment(prop) &&
-                ts.isIdentifier(prop.name) &&
+                tsModule.isPropertyAssignment(prop) &&
+                tsModule.isIdentifier(prop.name) &&
                 prop.name.text === 'svgr'
             ) as ts.PropertyAssignment | undefined;
 
@@ -442,21 +449,24 @@ export default async function addSvgrToRspackConfig(tree: Tree) {
 
       // For NxReactRspackPlugin style, wrap the entire module.exports or export default with withSvgr
       if (config.svgrOptions) {
-        const allAssignments = query(sourceFile, 'BinaryExpression');
+        const allAssignments = tsquery.query(sourceFile, 'BinaryExpression');
 
         const moduleExportsAssignment = allAssignments.find((node) => {
           const binaryExpr = node as ts.BinaryExpression;
           const left = binaryExpr.left;
           return (
-            ts.isPropertyAccessExpression(left) &&
-            ts.isIdentifier(left.expression) &&
+            tsModule.isPropertyAccessExpression(left) &&
+            tsModule.isIdentifier(left.expression) &&
             left.expression.text === 'module' &&
-            ts.isIdentifier(left.name) &&
+            tsModule.isIdentifier(left.name) &&
             left.name.text === 'exports'
           );
         }) as ts.BinaryExpression | undefined;
 
-        const exportDefaultStatements = query(sourceFile, 'ExportAssignment');
+        const exportDefaultStatements = tsquery.query(
+          sourceFile,
+          'ExportAssignment'
+        );
         const exportDefaultStatement = exportDefaultStatements[0] as
           | ts.ExportAssignment
           | undefined;

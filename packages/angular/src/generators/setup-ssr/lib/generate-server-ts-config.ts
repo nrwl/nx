@@ -7,7 +7,7 @@ import {
   updateJson,
   type Tree,
 } from '@nx/devkit';
-import { ensureTypescript } from '@nx/js/internal';
+import { tsEnums } from '@nx/devkit/internal';
 import { join } from 'path';
 import { readCompilerOptionsFromTsConfig } from '../../utils/tsconfig-utils';
 import { getInstalledAngularVersionInfo } from '../../utils/version-utils';
@@ -108,10 +108,9 @@ export function generateTsConfigServerJsonForBrowserBuilder(
       tsconfigServerPath
     );
 
-    const ts = ensureTypescript();
     if (
-      compilerOptions.module === ts.ModuleKind.Preserve &&
-      compilerOptions.moduleResolution === ts.ModuleResolutionKind.Bundler
+      compilerOptions.module === tsEnums.ModuleKind.Preserve &&
+      compilerOptions.moduleResolution === tsEnums.ModuleResolutionKind.Bundler
     ) {
       return;
     }

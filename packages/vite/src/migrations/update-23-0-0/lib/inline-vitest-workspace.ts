@@ -1,6 +1,6 @@
 import { joinPathFragments, type Tree, visitNotIgnoredFiles } from '@nx/devkit';
 import { ensureTypescript } from '@nx/js/internal';
-import { ast } from '@phenomnomnominal/tsquery';
+import { tsquery, type TypescriptAst } from '@nx/devkit/internal';
 import picomatch = require('picomatch');
 import type {
   Expression,
@@ -12,7 +12,7 @@ import type {
 import { applyTextEdits } from './ast-edits';
 import { isVitestWorkspaceFile } from './vitest-config-files';
 
-let ts: typeof import('typescript');
+let ts: TypescriptAst;
 
 // Mirrors vitest's own config lookup (CONFIG_NAMES x CONFIG_EXTENSIONS),
 // including its vitest-over-vite preference order.
@@ -105,7 +105,7 @@ function tryInlineWorkspaceFile(
  * Returns `null` for any other shape.
  */
 function extractStaticProjectGlobs(contents: string): string[] | null {
-  const sourceFile = ast(contents);
+  const sourceFile = tsquery.ast(contents);
   const exportAssignment = sourceFile.statements.find(
     (s) => ts.isExportAssignment(s) && !s.isExportEquals
   );
@@ -169,7 +169,7 @@ function tryAddProjectsToConfig(
 ): boolean {
   const contents = tree.read(configPath, 'utf-8');
   if (contents === null) return false;
-  const configObject = findDefaultExportConfigObject(ast(contents));
+  const configObject = findDefaultExportConfigObject(tsquery.ast(contents));
   if (!configObject) return false;
   if (hasSpreadOrUnsupportedProperty(configObject.properties, ['test'])) {
     return false;
@@ -353,7 +353,7 @@ function determineStaticProjectName(
 ): { name: string } | 'default' | undefined {
   const contents = tree.read(configPath, 'utf-8');
   if (contents === null) return undefined;
-  const configObject = findDefaultExportConfigObject(ast(contents));
+  const configObject = findDefaultExportConfigObject(tsquery.ast(contents));
   if (!configObject) return undefined;
   if (hasSpreadOrUnsupportedProperty(configObject.properties, ['test'])) {
     return undefined;

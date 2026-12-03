@@ -1,4 +1,4 @@
-import { query, replace } from '@phenomnomnominal/tsquery';
+import { tsquery } from '@nx/devkit/internal';
 import type {
   Node,
   ObjectLiteralExpression,
@@ -21,23 +21,23 @@ export function addTransformerToConfig(
   transformer: string
 ): string {
   // TODO make sure there isn't an existing matching transformer regex
-  const transformerConfig = query<ObjectLiteralExpression>(
+  const transformerConfig = tsquery.query<ObjectLiteralExpression>(
     configContents,
     `${TS_QUERY_JEST_CONFIG_PREFIX} > ObjectLiteralExpression PropertyAssignment:has(Identifier[name="transform"])`
   );
   if (transformerConfig.length === 0) {
-    return replace(
+    return tsquery.replace(
       configContents,
       `${TS_QUERY_JEST_CONFIG_PREFIX} > ObjectLiteralExpression`,
       (node: Node) => {
         return `{
-${(node as ObjectLiteralExpression).properties.map((p) => p.getText()).join(',\n')},
-transform: { ${transformer} }
+  ${(node as ObjectLiteralExpression).properties.map((p) => p.getText()).join(',\n  ')},
+  transform: { ${transformer} }
 }`;
       }
     );
   }
-  return replace(
+  return tsquery.replace(
     configContents,
     `${TS_QUERY_JEST_CONFIG_PREFIX} > ObjectLiteralExpression PropertyAssignment:has(Identifier[name="transform"])`,
     (node: Node) => {

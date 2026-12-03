@@ -3,13 +3,22 @@ import { existsSync } from 'fs';
 import type { TsConfigOptions } from 'ts-node';
 import type { CompilerOptions } from 'typescript';
 import { readJsonFile } from '../../../utils/fileutils';
-import {
-  resolveFromWorkspace,
-  resolveInstalledPackage,
-} from '../../../utils/installation-directory';
+import { resolveInstalledPackage } from '../../../utils/installation-directory';
 import { logger, NX_PREFIX, stripIndent } from '../../../utils/logger';
 import { workspaceRoot } from '../../../utils/workspace-root';
 import { getRootTsConfigPath, readTsConfigWithoutFiles } from './typescript';
+import {
+  classicTypescriptRequiredMessage,
+  getTypescriptBackend,
+  requireClassicTypescript,
+  unhandledTypescriptBackend,
+  type TypescriptBackend,
+} from './typescript-backend';
+import {
+  ModuleKind,
+  ModuleResolutionKind,
+  ScriptTarget,
+} from './typescript-enums';
 import { createRequire } from 'node:module';
 
 // Node passes a stand-in require, without a cache, require.extensions or
@@ -19,7 +28,6 @@ if (!require.cache) require = createRequire(__filename);
 
 const swcNodeInstalled = packageIsInstalled('@swc-node/register');
 const tsNodeInstalled = packageIsInstalled('ts-node/register');
-let ts: typeof import('typescript');
 
 let isTsEsmLoaderRegistered = false;
 
@@ -43,7 +51,8 @@ let isTsEsmLoaderRegistered = false;
  *
  * Idempotent: subsequent calls are no-ops.
  *
- * Throws if neither `@swc-node/register` nor `ts-node` is installed.
+ * Throws if neither `@swc-node/register` nor `ts-node` is installed, or if the
+ * workspace's `typescript` is >= 7.1, which neither loads with.
  */
 export function forceRegisterEsmLoader(): void {
   ensureEsmLoaderRegistered({ required: true });
@@ -52,6 +61,29 @@ export function forceRegisterEsmLoader(): void {
 function ensureEsmLoaderRegistered(opts: { required: boolean }): void {
   if (isTsEsmLoaderRegistered) return;
 
+  const backend = getTypescriptBackend();
+  switch (backend.kind) {
+    case 'classic':
+      registerClassicEsmLoader(opts);
+      return;
+    case 'api':
+      // swc-node and ts-node load only with the TypeScript 6 API.
+      if (opts.required) {
+        throw noEsmLoaderError();
+      }
+      return;
+    default:
+      return unhandledTypescriptBackend(backend);
+  }
+}
+
+function noEsmLoaderError(): Error {
+  return new Error(
+    `${NX_PREFIX} Cannot register an ESM TypeScript loader to fall back from native stripping. Install @swc-node/register or ts-node, or ${STRIP_TYPES_OPT_OUT_HINT}${getTypescriptApiFallbackNote()}`
+  );
+}
+
+function registerClassicEsmLoader(opts: { required: boolean }): void {
   const module = require('node:module') as typeof import('node:module');
   if (typeof module.register !== 'function') {
     if (opts.required) {
@@ -69,9 +101,7 @@ function ensureEsmLoaderRegistered(opts: { required: boolean }): void {
 
   if (!loaderPath) {
     if (opts.required) {
-      throw new Error(
-        `${NX_PREFIX} Cannot register an ESM TypeScript loader to fall back from native stripping. Install @swc-node/register or ts-node, or ${STRIP_TYPES_OPT_OUT_HINT}`
-      );
+      throw noEsmLoaderError();
     }
     isTsEsmLoaderRegistered = true;
     return;
@@ -583,7 +613,9 @@ const nodeSupportsNativeTypescript: boolean = !!(process as any).features
  * Some constructs (enum, runtime namespace, legacy decorators,
  * import = require, parameter properties, etc.) aren't supported by native
  * type stripping. `loadTsFile` catches these failures and falls back to
- * registering swc/ts-node + tsconfig-paths automatically.
+ * registering swc/ts-node + tsconfig-paths automatically. With TypeScript
+ * >= 7.1 it throws instead, since swc-node and ts-node load only with the
+ * TypeScript 6 API.
  *
  * Setting NX_PREFER_TS_NODE=true also opts out, since that flag explicitly
  * requests ts-node for transpilation.
@@ -619,6 +651,7 @@ export function isNativeStripPreferred(): boolean {
 
 /**
  * This function registers either ts-node or swc-node to transpile TypeScript files on the fly.
+ * With TypeScript >= 7.1 it registers neither, since they load only with the TypeScript 6 API.
  * It also registers tsconfig-paths to handle path mapping based on the provided tsconfig.
  *
  * The TypeScript transpiler registration is done regardless of NX_PREFER_NODE_STRIP_TYPES.
@@ -641,7 +674,7 @@ export function registerTsProject(tsConfigPath: string): () => void {
 
   // Best-effort ESM loader registration so dynamic import() of .ts/.mts
   // files goes through a transpiler. No-op if no ESM loader package is
-  // installed.
+  // installed, or with TypeScript >= 7.1.
   ensureEsmLoaderRegistered({ required: false });
   // CJS-side fallback so NodeNext `.js` specifiers in `.ts` sources resolve
   // to the matching `.ts` file when require()'d.
@@ -792,28 +825,17 @@ export function getTranspiler(
   tsConfigRaw?: unknown
 ) {
   const preferTsNode = process.env.NX_PREFER_TS_NODE === 'true';
-
-  if (!ts) {
-    ts = require(resolveFromWorkspace('typescript'));
-  }
+  const backend = getTypescriptBackend();
 
   compilerOptions.lib = ['es2021'];
-  compilerOptions.module = ts.ModuleKind.CommonJS;
-  // use NodeJs module resolution until support for TS 4.x is dropped and then
-  // we can switch to Node10
-  compilerOptions.moduleResolution = ts.ModuleResolutionKind.NodeJs;
+  compilerOptions.module = ModuleKind.CommonJS;
   // null, not undefined, so ts-node unsets an inherited value (#30477).
   const conditionOverride: { customConditions?: string[] | null } =
     compilerOptions;
   conditionOverride.customConditions = null;
-  compilerOptions.target = ts.ScriptTarget.ES2021;
+  compilerOptions.target = ScriptTarget.ES2021;
   compilerOptions.inlineSourceMap = true;
   compilerOptions.skipLibCheck = true;
-  // TS 6 hard-errors on deprecated options set above (node10 moduleResolution);
-  // ignoreDeprecations exists since TS 5.0 but the value '6.0' is rejected by TS5 (TS5103).
-  if (parseInt(ts.versionMajorMinor, 10) >= 6) {
-    compilerOptions.ignoreDeprecations = '6.0';
-  }
   // These options are different per project, and since they are not needed for transpilation, we can remove them so we have more cache hits.
   compilerOptions.outDir = undefined;
   compilerOptions.outFile = undefined;
@@ -831,24 +853,43 @@ export function getTranspiler(
       ) => (...args: unknown[]) => unknown)
     | undefined;
 
-  let registrationKey = JSON.stringify(compilerOptions);
   let tsNodeOptions: TsConfigOptions | undefined;
-  if (swcNodeInstalled && !preferTsNode) {
-    _getTranspiler = getSwcTranspiler;
-  } else if (tsNodeInstalled) {
-    // We can fall back on ts-node if it's available
-    _getTranspiler = getTsNodeTranspiler;
-    tsNodeOptions = filterRecognizedTsConfigTsNodeOptions(
-      typeof tsConfigRaw === 'object' &&
-        tsConfigRaw !== null &&
-        'ts-node' in tsConfigRaw
-        ? tsConfigRaw['ts-node']
-        : undefined
-    ).recognized;
+  switch (backend.kind) {
+    case 'classic':
+      compilerOptions.moduleResolution = ModuleResolutionKind.Node10;
+      // TS 6 hard-errors on deprecated options set above (node10 moduleResolution);
+      // ignoreDeprecations exists since TS 5.0 but the value '6.0' is rejected by TS5 (TS5103).
+      if (parseInt(backend.version, 10) >= 6) {
+        compilerOptions.ignoreDeprecations = '6.0';
+      }
+      if (swcNodeInstalled && !preferTsNode) {
+        _getTranspiler = getSwcTranspiler;
+      } else if (tsNodeInstalled) {
+        // We can fall back on ts-node if it's available
+        _getTranspiler = getTsNodeTranspiler;
+        tsNodeOptions = filterRecognizedTsConfigTsNodeOptions(
+          typeof tsConfigRaw === 'object' &&
+            tsConfigRaw !== null &&
+            'ts-node' in tsConfigRaw
+            ? tsConfigRaw['ts-node']
+            : undefined
+        ).recognized;
+      } else {
+        _getTranspiler = undefined;
+      }
+      break;
+    case 'api':
+      // swc-node and ts-node load only with the TypeScript 6 API.
+      _getTranspiler = undefined;
+      break;
+    default:
+      unhandledTypescriptBackend(backend);
+  }
+
+  let registrationKey = JSON.stringify(compilerOptions);
+  if (tsNodeOptions) {
     // include ts-node options in the registration key
     registrationKey += JSON.stringify(tsNodeOptions);
-  } else {
-    _getTranspiler = undefined;
   }
 
   // Just return if transpiler was already registered before.
@@ -992,8 +1033,10 @@ const STRIP_TYPES_OPT_OUT_HINT = `Set NX_PREFER_NODE_STRIP_TYPES=false to opt ou
  * `NX_PREFER_NODE_STRIP_TYPES=false`, the file loads directly with no
  * swc/ts-node and no tsconfig-paths registration. If Node throws on an
  * unsupported construct (enum, runtime namespace, legacy decorators, etc.),
- * this registers swc/ts-node + tsconfig-paths and retries - matching the
- * pre-v23 registration. Set `NX_DISABLE_TSCONFIG_PATHS=true` to skip
+ * this registers swc/ts-node + tsconfig-paths and retries, matching the
+ * pre-v23 registration. With TypeScript >= 7.1 it throws instead, since
+ * swc-node and ts-node load only with the TypeScript 6 API. Set
+ * `NX_DISABLE_TSCONFIG_PATHS=true` to skip
  * tsconfig-paths even on fallback (useful when relying on package manager
  * workspaces). Set `NX_VERBOSE_LOGGING=true` to log when fallback triggers.
  *
@@ -1055,16 +1098,17 @@ export function loadTsFile<T = any>(
   //     to swc/ts-node which handles `.ts` extension resolution.
   //   - ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX -> register swc/ts-node + tsconfig-paths
   // Each registration kind runs at most once, so a file recovers in at
-  // most three attempts.
+  // most three attempts. The swc/ts-node step throws when neither is
+  // installed or TypeScript is >= 7.1.
   let pathsRegistered = false;
   let transpilerRegistered = false;
   const cleanups: Array<() => void> = [];
 
   const registerTranspilerFallback = (err: unknown) => {
-    if (!swcNodeInstalled && !tsNodeInstalled) {
+    if (!isTranspilerAvailable()) {
       const original = err instanceof Error ? err.message : String(err);
       throw new Error(
-        `${NX_PREFIX} ${filePath} could not be loaded under Node's native TypeScript stripping (${original}). Install @swc-node/register and @swc/core (or ts-node) to enable the swc/ts-node fallback, or ${STRIP_TYPES_OPT_OUT_HINT}`
+        `${NX_PREFIX} ${filePath} could not be loaded under Node's native TypeScript stripping (${original}). Install @swc-node/register and @swc/core (or ts-node) to enable the swc/ts-node fallback, or ${STRIP_TYPES_OPT_OUT_HINT}${getTypescriptApiFallbackNote()}`
       );
     }
     if (!resolvedTsConfigPath) {
@@ -1242,7 +1286,8 @@ function logFallback(filePath: string, err: unknown, summary: string): void {
 }
 
 /**
- * Register ts-node or swc-node given a set of compiler options.
+ * Register ts-node or swc-node given a set of compiler options. Registers
+ * nothing when neither is installed, or with TypeScript >= 7.1.
  *
  * Note: Several options require enums from typescript. To avoid importing typescript,
  * use import type + raw values
@@ -1318,7 +1363,11 @@ function readCompilerOptions(tsConfigPath: string): {
 } {
   const preferTsNode = process.env.NX_PREFER_TS_NODE === 'true';
 
-  if (swcNodeInstalled && !preferTsNode) {
+  if (
+    swcNodeInstalled &&
+    !preferTsNode &&
+    getTypescriptBackend().kind === 'classic'
+  ) {
     return {
       compilerOptions: readCompilerOptionsWithSwc(tsConfigPath),
     };
@@ -1375,10 +1424,69 @@ function warnNoTsconfigPaths() {
 }
 
 function warnNoTranspiler() {
-  logger.warn(
-    stripIndent(`${NX_PREFIX} Unable to locate swc-node or ts-node. Nx will be unable to run local ts files without transpiling.
+  const backend = getTypescriptBackend();
+  switch (backend.kind) {
+    case 'classic':
+      logger.warn(
+        stripIndent(`${NX_PREFIX} Unable to locate swc-node or ts-node. Nx will be unable to run local ts files without transpiling.
   - To fix this, ensure @swc-node/register and @swc/core have been installed`)
-  );
+      );
+      return;
+    case 'api':
+      logger.warn(
+        `${NX_PREFIX} ${classicTypescriptRequiredMessage('Running local ts files with swc-node or ts-node', backend.version)}`
+      );
+      return;
+    default:
+      return unhandledTypescriptBackend(backend);
+  }
+}
+
+function isTranspilerAvailable(): boolean {
+  let backend: TypescriptBackend;
+  try {
+    backend = getTypescriptBackend();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code === 'MODULE_NOT_FOUND') {
+      return swcNodeInstalled || tsNodeInstalled;
+    }
+    throw e;
+  }
+  switch (backend.kind) {
+    case 'classic':
+      return swcNodeInstalled || tsNodeInstalled;
+    case 'api':
+      // swc-node and ts-node load only with the TypeScript 6 API.
+      return false;
+    default:
+      return unhandledTypescriptBackend(backend);
+  }
+}
+
+/**
+ * Appended to messages that recommend the swc/ts-node fallback, which with
+ * TypeScript >= 7.1 also needs TypeScript 6. Empty for any other
+ * `typescript`, including one that fails to load.
+ */
+export function getTypescriptApiFallbackNote(): string {
+  let backend: TypescriptBackend;
+  try {
+    backend = getTypescriptBackend();
+  } catch {
+    // Callers are reporting another error, which a setup error would replace.
+    return '';
+  }
+  switch (backend.kind) {
+    case 'classic':
+      return '';
+    case 'api':
+      return `\n\n${classicTypescriptRequiredMessage(
+        'The swc/ts-node fallback',
+        backend.version
+      )}`;
+    default:
+      return unhandledTypescriptBackend(backend);
+  }
 }
 
 function packageIsInstalled(m: string) {
@@ -1396,9 +1504,7 @@ function packageIsInstalled(m: string) {
  * unfortunately do not get any kind of type safety on this.
  */
 export function getTsNodeCompilerOptions(compilerOptions: CompilerOptions) {
-  if (!ts) {
-    ts = require(resolveFromWorkspace('typescript'));
-  }
+  const ts = requireClassicTypescript('ts-node');
 
   const flagMap: Partial<{
     [key in keyof RemoveIndex<CompilerOptions>]: Record<number, string>;

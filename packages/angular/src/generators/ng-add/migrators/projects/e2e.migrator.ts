@@ -498,7 +498,7 @@ export class E2eMigrator extends ProjectMigrator<SupportedTargets> {
 
   private updateCypressConfigFile(configFilePath: string): void {
     const { isPropertyAssignment } = ensureTypescript();
-    const { tsquery } = require('@phenomnomnominal/tsquery');
+    const { tsquery } = require('@nx/devkit/internal');
     const { nxE2EPreset } = require('@nx/cypress/plugins/cypress-preset');
     const cypressPreset: Record<string, unknown> = nxE2EPreset(configFilePath);
 
@@ -584,7 +584,7 @@ export class E2eMigrator extends ProjectMigrator<SupportedTargets> {
     cypressPreset: Record<string, unknown>
   ): void {
     ensureTypescript();
-    const { tsquery } = require('@phenomnomnominal/tsquery');
+    const { tsquery } = require('@nx/devkit/internal');
     const e2eConfig: Record<string, string | undefined> = {};
     const presetSpreadAssignment = `...nxE2EPreset(__dirname),`;
     if (!e2eNode) {

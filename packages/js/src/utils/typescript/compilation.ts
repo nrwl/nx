@@ -1,11 +1,23 @@
 import { joinPathFragments, logger } from '@nx/devkit';
+import {
+  getTypescriptBackend,
+  killChildOnHostExit,
+  killProcessTreeGraceful,
+  requireClassicTypescript,
+  unhandledTypescriptBackend,
+  type ApiTypescriptBackend,
+} from '@nx/devkit/internal';
+import { spawn, spawnSync } from 'child_process';
 import { rmSync } from 'fs';
+import { EOL } from 'os';
 import type * as ts from 'typescript';
 import type { CustomTransformers, Diagnostic, Program } from 'typescript';
+import {
+  getTscCliPath,
+  parseTscWatchStatus,
+  stripTscErrorSummary,
+} from './tsc-cli';
 import { readTsConfig } from './ts-config';
-import { ensureTypescript } from './ensure-typescript';
-
-let tsModule: typeof import('typescript');
 
 export interface TypeScriptCompilationOptions {
   outputPath: string;
@@ -16,6 +28,10 @@ export interface TypeScriptCompilationOptions {
   rootDir?: string;
   watch?: boolean;
   getCustomTransformers?(program: Program): CustomTransformers;
+}
+
+interface NormalizedTypeScriptCompilationOptions extends TypeScriptCompilationOptions {
+  rootDir: string;
 }
 
 export interface TypescriptWatchChangeEvent {
@@ -30,12 +46,20 @@ export function compileTypeScript(options: TypeScriptCompilationOptions): {
 } {
   const normalizedOptions = normalizeOptions(options);
   const tsConfig = getNormalizedTsConfig(normalizedOptions);
+  const backend = getCompilationBackend(normalizedOptions);
 
   if (normalizedOptions.deleteOutputPath) {
     rmSync(normalizedOptions.outputPath, { recursive: true, force: true });
   }
 
-  return createProgram(tsConfig, normalizedOptions);
+  switch (backend.kind) {
+    case 'classic':
+      return createProgram(backend.ts, tsConfig, normalizedOptions);
+    case 'api':
+      return compileWithTscCli(backend, tsConfig, normalizedOptions);
+    default:
+      return unhandledTypescriptBackend(backend);
+  }
 }
 
 export function compileTypeScriptWatcher(
@@ -45,18 +69,39 @@ export function compileTypeScriptWatcher(
     newLine: string,
     options: ts.CompilerOptions,
     errorCount?: number
-  ) => void | Promise<void>
-) {
-  if (!tsModule) {
-    tsModule = ensureTypescript();
-  }
+  ) => void | Promise<void>,
+  onError: (error: Error) => void
+): { close(): void } {
   const normalizedOptions = normalizeOptions(options);
   const tsConfig = getNormalizedTsConfig(normalizedOptions);
+  const backend = getCompilationBackend(normalizedOptions);
 
   if (normalizedOptions.deleteOutputPath) {
     rmSync(normalizedOptions.outputPath, { recursive: true, force: true });
   }
 
+  switch (backend.kind) {
+    case 'classic':
+      return watchWithClassicProgram(backend.ts, tsConfig, options, callback);
+    case 'api':
+      return watchWithTscCli(
+        backend,
+        tsConfig,
+        normalizedOptions,
+        callback,
+        onError
+      );
+    default:
+      return unhandledTypescriptBackend(backend);
+  }
+}
+
+function watchWithClassicProgram(
+  tsModule: typeof ts,
+  tsConfig: ts.ParsedCommandLine,
+  options: TypeScriptCompilationOptions,
+  callback: Parameters<typeof compileTypeScriptWatcher>[1]
+) {
   const host = tsModule.createWatchCompilerHost(
     tsConfig.fileNames,
     tsConfig.options,
@@ -156,12 +201,10 @@ function getNormalizedTsConfig(options: TypeScriptCompilationOptions) {
 }
 
 function createProgram(
+  tsModule: typeof ts,
   tsconfig: ts.ParsedCommandLine,
   { projectName, getCustomTransformers }: TypeScriptCompilationOptions
 ): { success: boolean } {
-  if (!tsModule) {
-    tsModule = ensureTypescript();
-  }
   const host = tsModule.createCompilerHost(tsconfig.options);
   const program = tsModule.createProgram({
     rootNames: tsconfig.fileNames,
@@ -195,9 +238,141 @@ function createProgram(
   }
 }
 
+// TypeScript 7.1 has no compiler API for custom transformers.
+function getCompilationBackend({
+  projectName,
+  getCustomTransformers,
+}: TypeScriptCompilationOptions) {
+  if (getCustomTransformers) {
+    requireClassicTypescript(
+      `Compiling project "${projectName}" with custom TypeScript transformers`
+    );
+  }
+  return getTypescriptBackend();
+}
+
+function compileWithTscCli(
+  backend: ApiTypescriptBackend,
+  tsConfig: ts.ParsedCommandLine,
+  options: NormalizedTypeScriptCompilationOptions
+): { success: boolean } {
+  const { projectName } = options;
+  logger.info(`Compiling TypeScript files for project "${projectName}"...`);
+  const result = spawnSync(
+    process.execPath,
+    [
+      getTscCliPath(backend),
+      ...getTscCliArgs(options, tsConfig.options),
+      '--pretty',
+    ],
+    {
+      encoding: 'utf8',
+      maxBuffer: Infinity,
+      stdio: ['ignore', 'pipe', 'inherit'],
+      windowsHide: true,
+    }
+  );
+  if (result.error) {
+    throw result.error;
+  }
+  if (result.status !== 0) {
+    logger.error(stripTscErrorSummary(result.stdout));
+    return { success: false };
+  }
+  logger.info(`Done compiling TypeScript files for project "${projectName}".`);
+  return { success: true };
+}
+
+function watchWithTscCli(
+  backend: ApiTypescriptBackend,
+  tsConfig: ts.ParsedCommandLine,
+  options: NormalizedTypeScriptCompilationOptions,
+  callback: Parameters<typeof compileTypeScriptWatcher>[1],
+  onError: (error: Error) => void
+): { close(): void } {
+  const args = [
+    getTscCliPath(backend),
+    ...getTscCliArgs(options, tsConfig.options),
+    '--watch',
+    // TypeScript 6's watch host prints plain text whatever `pretty` is set to.
+    '--pretty',
+    'false',
+  ];
+  const child = spawn(process.execPath, args, {
+    stdio: ['ignore', 'pipe', 'inherit'],
+    windowsHide: true,
+  });
+  killChildOnHostExit(child);
+  let closed = false;
+  child.on('error', onError);
+  child.on('exit', (code, signal) => {
+    // `tsc` exits with 0 on SIGINT and SIGTERM, as when the task is stopped.
+    if (!closed && code !== 0) {
+      onError(
+        new Error(
+          `The TypeScript compiler stopped watching (${signal ?? `exit code ${code}`}).`
+        )
+      );
+    }
+    closed = true;
+  });
+
+  let partialLine = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk: string) => {
+    process.stdout.write(chunk);
+    const lines = (partialLine + chunk).split('\n');
+    partialLine = lines.pop() ?? '';
+    for (const line of lines) {
+      const status = parseTscWatchStatus(line);
+      if (status) {
+        const diagnostic = {
+          category: backend.sync.DiagnosticCategory.Message,
+          code: status.code,
+          file: undefined,
+          start: undefined,
+          length: undefined,
+          messageText: status.text,
+        } as Diagnostic;
+        void callback(diagnostic, EOL, tsConfig.options, status.errorCount);
+      }
+    }
+  });
+
+  return {
+    close() {
+      if (closed || !child.pid) return;
+      closed = true;
+      // On Windows and where Node lacks `process.execve`, `tsc` runs the compiler
+      // as its own child.
+      killProcessTreeGraceful(child.pid).catch(() => {});
+    },
+  };
+}
+
+// `getNormalizedTsConfig`'s overrides as `tsc` flags. The status lines and
+// summary parsed from the output are English only.
+function getTscCliArgs(
+  { tsConfig, outputPath, rootDir }: NormalizedTypeScriptCompilationOptions,
+  { tsBuildInfoFile }: ts.CompilerOptions
+): string[] {
+  return [
+    '-p',
+    tsConfig,
+    '--outDir',
+    outputPath,
+    '--rootDir',
+    rootDir,
+    '--noEmitOnError',
+    ...(tsBuildInfoFile ? ['--tsBuildInfoFile', tsBuildInfoFile] : []),
+    '--locale',
+    'en',
+  ];
+}
+
 function normalizeOptions(
   options: TypeScriptCompilationOptions
-): TypeScriptCompilationOptions {
+): NormalizedTypeScriptCompilationOptions {
   return {
     ...options,
     deleteOutputPath: options.deleteOutputPath ?? true,

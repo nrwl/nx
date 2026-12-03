@@ -2,6 +2,7 @@ import {
   addBuildTargetDefaults,
   readTargetDefaultsForTarget,
   mergeTargetConfigurations,
+  tsEnums,
   type PackageJson,
 } from '@nx/devkit/internal';
 import {
@@ -28,7 +29,6 @@ import {
 } from '../../utils/package-json/update-package-json';
 import { addSwcConfig } from '../../utils/swc/add-swc-config';
 import { addSwcDependencies } from '../../utils/swc/add-swc-dependencies';
-import { ensureTypescript } from '../../utils/typescript/ensure-typescript';
 import { ensureProjectIsIncludedInPluginRegistrations } from '../../utils/typescript/plugin';
 import {
   createTreeParseConfigHost,
@@ -41,8 +41,6 @@ import {
 } from '../../utils/typescript/ts-solution-setup';
 import { nxVersion } from '../../utils/versions';
 import { SetupBuildGeneratorSchema } from './schema';
-
-let ts: typeof import('typescript');
 
 type NormalizedSetupBuildGeneratorSchema = SetupBuildGeneratorSchema &
   Required<
@@ -243,10 +241,6 @@ function updatePackageJsonForTsc(
   options: NormalizedSetupBuildGeneratorSchema,
   project: ProjectConfiguration
 ) {
-  if (!ts) {
-    ts = ensureTypescript();
-  }
-
   const tsconfig = readTsConfig(
     options.tsConfig,
     createTreeParseConfigHost(tree)
@@ -276,7 +270,7 @@ function updatePackageJsonForTsc(
     }
   }
 
-  const module = Object.entries(ts.ModuleKind).find(
+  const module = Object.entries(tsEnums.ModuleKind).find(
     ([, kind]) => kind === tsconfig.options.module
   )?.[0];
   if (!module) {
