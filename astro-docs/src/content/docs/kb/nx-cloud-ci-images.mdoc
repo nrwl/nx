@@ -104,12 +104,12 @@ launch-templates:
 
 The [`nx-cloud-workflows` repository](https://github.com/nrwl/nx-cloud-workflows/tree/main/workflow-steps) has steps that install toolchains:
 
-| Step                      | What it installs                                                                                                                                                                                                 |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `install-node`            | A Node.js version with nvm, from the `node_version` input, an `.nvmrc` file, or `volta.node` in `package.json`, in that order                                                                                    |
-| `install-mise`            | mise, then the tools in `mise.toml` or in the `tools` input                                                                                                                                                      |
-| `install-rust-if-present` | rustup and cargo, when `Cargo.toml`, `Cargo.lock`, or `rust-toolchain.toml` is at the workspace root. Installs the toolchain `rust-toolchain.toml` names                                                         |
-| `install-java-if-present` | Java through mise when `build.gradle`, `build.gradle.kts`, `settings.gradle`, `settings.gradle.kts`, or `pom.xml` is at the workspace root. Defaults to Java 21. Skips when the workspace has a mise config file |
+| Step                      | What it installs                                                                                                                                                                                                                       |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `install-node`            | A Node.js version with nvm, from the `node_version` input, an `.nvmrc` file, or `volta.node` in `package.json`, in that order                                                                                                          |
+| `install-mise`            | mise, then the tools in `mise.toml` or in the `tools` input                                                                                                                                                                            |
+| `install-rust-if-present` | rustup and cargo, when the repository tracks a `Cargo.toml`, `Cargo.lock`, or `rust-toolchain.toml` in any directory. Installs the toolchain each `rust-toolchain.toml` names                                                          |
+| `install-java-if-present` | Java through mise, when the repository tracks a `build.gradle`, `build.gradle.kts`, `settings.gradle`, `settings.gradle.kts`, or `pom.xml` in any directory. Defaults to Java 21. Skips when the workspace root has a mise config file |
 
 The `if-present` steps look for their files, so put them after checkout:
 
