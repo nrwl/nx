@@ -43,8 +43,14 @@ export async function installBrowsersExecutor(
     return { success: true };
   }
 
-  const projectRoot =
-    context.projectsConfigurations.projects[context.projectName].root;
+  const { projectName } = context;
+  if (!projectName) {
+    throw new Error(
+      'The "@nx/playwright:install-browsers" executor must be run for a project.'
+    );
+  }
+
+  const projectRoot = context.projectsConfigurations.projects[projectName].root;
   const browsers = options.browsers ?? [];
 
   const browsersFolder = await getBrowsersFolder(
