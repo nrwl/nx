@@ -10,6 +10,8 @@ import {
   IsolatedPlugin,
   LoadResultPayload,
 } from './isolated-plugin';
+import { CreateDependenciesCache, CreateNodesCache } from './evaluation-cache';
+import { isReadTracingEnabled } from './read-tracing';
 
 // We need to mock the dependencies before importing the class
 // These cover the worker lifecycle, which a cached createNodes call skips, and
@@ -26,6 +28,11 @@ vi.mock('../../../utils/installation-directory', () => ({
 
 vi.mock('../../../utils/wait-for-socket-connection', () => ({
   waitForSocketConnection: vi.fn(),
+}));
+
+vi.mock('./read-tracing', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./read-tracing')>()),
+  isReadTracingEnabled: vi.fn(() => false),
 }));
 
 vi.mock('../resolve-plugin', () => ({
@@ -609,6 +616,22 @@ describe('IsolatedPlugin', () => {
       expect(await plugin.postTasksExecution!({} as any)).toBeUndefined();
       expect(sendRequest).not.toHaveBeenCalled();
     });
+
+    it('does not replay createNodes into a worker that no longer offers it', async () => {
+      const { plugin, sendRequest } = createTestPlugin(
+        createLoadResult({
+          createNodesPattern: '**/build.gradle',
+          hasCreateDependencies: true,
+        })
+      );
+      plugin.lastCreateNodesArgs = [['build.gradle'], {}];
+      plugin.createNodesRanInWorker = false;
+      plugin.workerHooks = new Set(['createDependencies']);
+
+      await plugin.replayCreateNodes();
+
+      expect(sendRequest).not.toHaveBeenCalled();
+    });
   });
 
   describe('a released plugin', () => {
@@ -732,6 +755,80 @@ describe('IsolatedPlugin', () => {
     });
   });
 
+  describe('createDependencies after a cached createNodes', () => {
+    const context = { projects: {} } as any;
+
+    beforeEach(() => {
+      vi.mocked(isReadTracingEnabled).mockReturnValue(true);
+      vi.spyOn(CreateNodesCache.prototype, 'lookup').mockImplementation(
+        async function (this: CreateNodesCache) {
+          this.stamp = 'nodes-entry';
+          return [];
+        }
+      );
+    });
+    afterEach(() => {
+      vi.mocked(isReadTracingEnabled).mockReturnValue(false);
+      vi.restoreAllMocks();
+    });
+
+    it('should rerun createNodes in the worker before computing dependencies', async () => {
+      vi.spyOn(CreateDependenciesCache.prototype, 'lookup').mockReturnValue(
+        null
+      );
+      const { plugin, sendRequest } = createTestPlugin(
+        createLoadResult({
+          createNodesPattern: '**/*.json',
+          hasCreateDependencies: true,
+        })
+      );
+
+      await plugin.createNodes![1](['a.json'], {} as any);
+      expect(sendRequest).not.toHaveBeenCalled();
+
+      await plugin.createDependencies!(context);
+      expect(sendRequest.mock.calls.map(([type]) => type)).toEqual([
+        'createNodes',
+        'createDependencies',
+      ]);
+      expect(sendRequest.mock.calls[0][1]).toMatchObject({
+        configFiles: ['a.json'],
+      });
+    });
+
+    it('should key cached dependencies on the createNodes entry', async () => {
+      const lookup = vi
+        .spyOn(CreateDependenciesCache.prototype, 'lookup')
+        .mockReturnValue([]);
+      const { plugin, sendRequest } = createTestPlugin(
+        createLoadResult({
+          createNodesPattern: '**/*.json',
+          hasCreateDependencies: true,
+        })
+      );
+
+      await plugin.createNodes![1](['a.json'], {} as any);
+      await plugin.createDependencies!(context);
+
+      expect(lookup).toHaveBeenCalledWith(context, 'nodes-entry');
+      expect(sendRequest).not.toHaveBeenCalled();
+    });
+
+    it('should not rerun createNodes for a plugin without it', async () => {
+      vi.spyOn(CreateDependenciesCache.prototype, 'lookup').mockReturnValue(
+        null
+      );
+      const { plugin, sendRequest } = createTestPlugin(
+        createLoadResult({ hasCreateDependencies: true })
+      );
+
+      await plugin.createDependencies!(context);
+      expect(sendRequest.mock.calls.map(([type]) => type)).toEqual([
+        'createDependencies',
+      ]);
+    });
+  });
+
   describe('all hook types', () => {
     it('should set up createMetadata correctly', async () => {
       const { plugin, sendRequest } = createTestPlugin(
@@ -754,6 +851,8 @@ describe('IsolatedPlugin', () => {
       expect(sendRequest).toHaveBeenCalledWith('createMetadata', {
         graph,
         context,
+        traceId: undefined,
+        bypassPluginCaches: false,
       });
     });
 

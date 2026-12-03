@@ -28,7 +28,9 @@ vi.mock('../../../utils/workspace-context', () => ({
 }));
 
 import {
-  EvaluationCache,
+  CreateDependenciesCache,
+  CreateMetadataCache,
+  CreateNodesCache,
   LoadResultCache,
   readCallTrace,
   readLoadTrace,
@@ -342,7 +344,7 @@ describe('LoadResultCache', () => {
   });
 });
 
-describe('EvaluationCache', () => {
+describe('CreateNodesCache', () => {
   let dir: string;
   const context = { nxJsonConfiguration: {}, workspaceRoot: '/ws' };
   const results = [['plugin', 'a/config.js', { projects: {} }]] as const;
@@ -362,7 +364,7 @@ describe('EvaluationCache', () => {
     spawned: false,
     env: noEnv,
   });
-  let cache: EvaluationCache;
+  let cache: CreateNodesCache;
   let a: string;
   let b: string;
 
@@ -372,7 +374,7 @@ describe('EvaluationCache', () => {
     b = join(dir, 'b.txt');
     writeFileSync(a, 'a');
     writeFileSync(b, 'b');
-    cache = new EvaluationCache(`plugin-${Math.random()}`, 0, 'plugin');
+    cache = new CreateNodesCache(`plugin-${Math.random()}`, 0, 'plugin');
   });
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
@@ -978,6 +980,186 @@ describe('EvaluationCache', () => {
       writeFileSync(join(pluginCaches, 'new.hash'), '{}');
       expect(await cache.lookup(configFiles, context)).toEqual(results);
     });
+  });
+});
+
+describe('CreateNodesCache stamp', () => {
+  const context = { nxJsonConfiguration: {}, workspaceRoot: '/ws' };
+  const later = () => BigInt(Date.now() + 60_000) * 1_000_000n;
+  let dir: string;
+  let input: string;
+  let cache: CreateNodesCache;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'nodes-stamp-'));
+    input = join(dir, 'input.txt');
+    writeFileSync(input, 'a');
+    cache = new CreateNodesCache(`plugin-${Math.random()}`, 0, 'plugin');
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('should name the entry a call was stored as and answered from', async () => {
+    await cache.store(
+      ['a/config.js'],
+      context,
+      [],
+      reads([input]),
+      later(),
+      true
+    );
+    const stored = cache.stamp;
+    expect(stored).toEqual(expect.any(String));
+
+    cache.stamp = null;
+    expect(await cache.lookup(['a/config.js'], context)).toEqual([]);
+    expect(cache.stamp).toBe(stored);
+  });
+
+  it('should clear the stamp on a miss', async () => {
+    await cache.store(
+      ['a/config.js'],
+      context,
+      [],
+      reads([input]),
+      later(),
+      true
+    );
+    writeFileSync(input, 'changed');
+    expect(await cache.lookup(['a/config.js'], context)).toBeNull();
+    expect(cache.stamp).toBeNull();
+  });
+});
+
+describe('CreateDependenciesCache', () => {
+  const later = () => BigInt(Date.now() + 60_000) * 1_000_000n;
+  const dependencies = [{ source: 'a', target: 'b', type: 'static' }] as any[];
+  const file = (name: string, hash = '1') => ({ file: name, hash });
+  const contextWith = (
+    files: Array<{ file: string; hash: string }>,
+    filesToProcess: Array<{ file: string; hash: string }> = []
+  ) =>
+    ({
+      workspaceRoot: '/ws',
+      nxJsonConfiguration: {},
+      projects: { a: { root: 'a' }, b: { root: 'b' } },
+      externalNodes: {},
+      fileMap: { projectFileMap: { a: files }, nonProjectFiles: [] },
+      filesToProcess: {
+        projectFileMap: { a: filesToProcess },
+        nonProjectFiles: [],
+      },
+    }) as any;
+  let dir: string;
+  let input: string;
+  let cache: CreateDependenciesCache;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'deps-cache-'));
+    input = join(dir, 'input.ts');
+    writeFileSync(input, 'import "b";');
+    cache = new CreateDependenciesCache(`plugin-${Math.random()}`, 0, 'plugin');
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('should reuse dependencies until a file it read changes', async () => {
+    const context = contextWith([file('a/index.ts')]);
+    await cache.store(context, dependencies, reads([input]), later(), true);
+    expect(cache.lookup(context)).toEqual(dependencies);
+
+    writeFileSync(input, 'changed');
+    expect(cache.lookup(context)).toBeNull();
+  });
+
+  it('should keep reusing dependencies when a file it did not read changes', async () => {
+    await cache.store(
+      contextWith([file('a/index.ts'), file('a/README.md')]),
+      dependencies,
+      reads([input]),
+      later(),
+      true
+    );
+    expect(
+      cache.lookup(contextWith([file('a/index.ts'), file('a/README.md', '2')]))
+    ).toEqual(dependencies);
+  });
+
+  it('should miss when a project gains a file', async () => {
+    await cache.store(
+      contextWith([file('a/index.ts')]),
+      dependencies,
+      reads([input]),
+      later(),
+      true
+    );
+    expect(
+      cache.lookup(contextWith([file('a/index.ts'), file('a/new.ts')]))
+    ).toBeNull();
+  });
+
+  it('should miss when it is asked to process other files', async () => {
+    const files = [file('a/index.ts')];
+    await cache.store(
+      contextWith(files),
+      dependencies,
+      reads([input]),
+      later(),
+      true
+    );
+    expect(
+      cache.lookup(contextWith(files, [file('a/index.ts', '2')]))
+    ).toBeNull();
+  });
+
+  it('should miss when the createNodes entry it replayed from changes', async () => {
+    const context = contextWith([file('a/index.ts')]);
+    await cache.store(
+      context,
+      dependencies,
+      reads([input]),
+      later(),
+      true,
+      'one'
+    );
+    expect(cache.lookup(context, 'one')).toEqual(dependencies);
+    expect(cache.lookup(context, 'two')).toBeNull();
+  });
+});
+
+describe('CreateMetadataCache', () => {
+  const later = () => BigInt(Date.now() + 60_000) * 1_000_000n;
+  const context = { workspaceRoot: '/ws', nxJsonConfiguration: {} };
+  const graph = (deps: string[]) =>
+    ({
+      nodes: { a: { name: 'a', type: 'lib', data: { root: 'a' } } },
+      dependencies: {
+        a: deps.map((target) => ({ source: 'a', target, type: 'static' })),
+      },
+    }) as any;
+
+  it('should reuse metadata until the graph changes', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'metadata-cache-'));
+    try {
+      const input = join(dir, 'input.txt');
+      writeFileSync(input, 'a');
+      const cache = new CreateMetadataCache(
+        `plugin-${Math.random()}`,
+        0,
+        'plugin'
+      );
+      const metadata = { a: { metadata: { owners: ['x'] } } } as any;
+      await cache.store(
+        graph([]),
+        context,
+        metadata,
+        reads([input]),
+        later(),
+        true
+      );
+      expect(cache.lookup(graph([]), context)).toEqual(metadata);
+      expect(cache.lookup(graph(['b']), context)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
