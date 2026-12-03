@@ -1,6 +1,11 @@
 /**
- * Rewrites compiled barrel files so each module they re-export is required on
- * the first read of one of its exports, not when the barrel loads.
+ * Rewrites compiled barrel files so that, in a plugin worker, each module they
+ * re-export is required on the first read of one of its exports, not when the
+ * barrel loads.
+ *
+ * Only plugin workers get this. A process that installs packages while it runs
+ * (a generator, `nx add`, `nx migrate`) can have the package directory moved
+ * under it, and a require made after that would not find its file.
  *
  * tsc compiles `export { a } from './a'` to an eager `const a_1 = require('./a')`
  * and a getter on `exports` that reads `a_1.a`. This replaces only the require
@@ -17,9 +22,13 @@ const ES_MODULE_FLAG =
   'Object.defineProperty(exports, "__esModule", { value: true });';
 const EAGER_REQUIRE = /^(?:const|var) (\w+) = require\(("[^"]+")\);$/gm;
 
-// Stands in for a module until one of its properties is read.
+// In a plugin worker, stands in for a module until one of its properties is
+// read. Everywhere else it is the module.
 const LAZY_HELPER = `${MARKER}
 const __lazyRequire = (load) => {
+    if (!global.NX_PLUGIN_WORKER) {
+        return load();
+    }
     let loaded;
     const target = () => (loaded ??= load());
     return new Proxy({}, {
@@ -53,13 +62,20 @@ function toLazy(source, file) {
 }
 
 // Loads both files in a fresh process and fails unless they export the same
-// names bound to the same values.
+// names bound to the same values, as a plugin worker and as any other process.
 function assertSameExports(eagerFile, lazyFile) {
+  for (const pluginWorker of [true, false]) {
+    assertSameExportsAs(pluginWorker, eagerFile, lazyFile);
+  }
+}
+
+function assertSameExportsAs(pluginWorker, eagerFile, lazyFile) {
   execFileSync(
     process.execPath,
     [
       '-e',
-      `const eager = require(process.argv[1]);
+      `global.NX_PLUGIN_WORKER = ${pluginWorker};
+       const eager = require(process.argv[1]);
        const lazy = require(process.argv[2]);
        const names = (m) => Object.keys(m).sort().join(',');
        if (names(eager) !== names(lazy)) {
