@@ -1384,7 +1384,9 @@ export class DaemonClient {
   private async sendWithGraphSpinner<T extends DaemonMessage>(
     messageToDaemon: T
   ): Promise<any> {
-    const { DelayedSpinner } = await import('../../utils/delayed-spinner.js');
+    const { DelayedSpinner } = await handleImport<
+      typeof import('../../utils/delayed-spinner')
+    >('../../utils/delayed-spinner.js', __dirname);
     const spinner = new DelayedSpinner(
       'Calculating the project graph on the Nx Daemon'
     );

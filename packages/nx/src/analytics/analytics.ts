@@ -17,6 +17,7 @@ import valid = require('semver/functions/valid');
 import * as os from 'os';
 import { createHash } from 'crypto';
 import { getCurrentMachineId } from '../utils/machine-id-cache';
+import { handleImport } from '../utils/handle-import';
 import { isCI } from '../utils/is-ci';
 import { generateWorkspaceId } from '../utils/workspace-id';
 import { getDbConnection } from '../utils/db-connection';
@@ -279,8 +280,9 @@ export function flushAnalytics() {
 
 async function getPackageManagerInfo() {
   // Imported on use: a process with analytics off never needs the module.
-  const { detectPackageManager, getPackageManagerVersion } =
-    await import('../utils/package-manager.js');
+  const { detectPackageManager, getPackageManagerVersion } = await handleImport<
+    typeof import('../utils/package-manager')
+  >('../utils/package-manager.js', __dirname);
   const name = detectPackageManager();
   // `<pm> --version` is a process spawn. The package manager that launched nx
   // already reported its version, and child nx processes inherit ours.
