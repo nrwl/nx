@@ -88,7 +88,8 @@ When you place the cursor on the `Array` text, the right hand panel highlights t
 
 Second, we need to choose a selector to target this node. Just like with CSS selectors, there is an art to choosing a selector that is specific enough to target the correct nodes, but not overly tied to a certain structure. For our simple example, we can use `TypeReference` to select the parent node and check to see if it has a `typeName` of `Array` before we perform the replacement. We'll then use the `typeArguments` to get the text inside the `<>` characters.
 
-Third, install `@phenomnomnominal/tsquery` as a dependency of the package that contains your generator. Run the command from that package's directory:
+Third, install `@phenomnomnominal/tsquery` as a dependency of the package that contains your generator.
+Run the command from that package's directory:
 
 {% tabs %}
 {% tabitem label="npm" %}
