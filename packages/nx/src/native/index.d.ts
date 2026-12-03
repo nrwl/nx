@@ -221,7 +221,7 @@ export declare class NativeDaemonClient {
 export declare class NativeDaemonSubscription {
   unsubscribe(): void
 export declare class NativeTaskOrchestrator {
-  constructor(graph: OrchestratorTaskGraph, statics: Array<NativeOrchestratorTaskStatic>, options: NativeOrchestratorOptions, db: ExternalObject<NxDbConnection> | null, host: (call: HostCall) => Promise<any>, taskProcesses?: ExternalObject<TaskProcessRegistrar> | null)
+  constructor(graph: OrchestratorTaskGraph, statics: Array<NativeOrchestratorTaskStatic>, options: NativeOrchestratorOptions, db: ExternalObject<NxDbConnection> | null, host: (call: HostCall) => Promise<any>, taskProcesses?: ExternalObject<TaskProcessRegistrar> | null, tui?: AppLifeCycle | undefined | null)
   init(): Promise<undefined>
   /** `run()`: init, the loops until done or stopped, then cleanup */
   run(discrete: number, continuous: number): Promise<Array<NativeTaskStatusEntry>>

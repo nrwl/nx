@@ -12,7 +12,9 @@ use napi::{Status, bindgen_prelude::Unknown};
 
 #[cfg(not(test))]
 use crate::native::ide::nx_console::messaging::NxConsoleMessageConnection;
-use crate::native::pseudo_terminal::pseudo_terminal::{MasterArc, ParserArc, WriterArc};
+use crate::native::pseudo_terminal::pseudo_terminal::{
+    MasterArc, ParserArc, PtyHandles, WriterArc,
+};
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 use crate::native::tasks::types::{Task, TaskGraph, TaskResult};
 
@@ -336,6 +338,12 @@ fn prime_env_caches() {
 pub struct AppLifeCycle {
     app: SharedAppInstance,
     workspace_root: Arc<String>,
+}
+
+impl std::fmt::Debug for AppLifeCycle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppLifeCycle").finish_non_exhaustive()
+    }
 }
 
 impl AppLifeCycle {
@@ -693,6 +701,10 @@ impl AppLifeCycle {
         pty_handles: &External<(ParserArc, WriterArc, MasterArc)>,
     ) {
         self.with_app(|app| app.register_running_interactive_task(task_id, &**pty_handles));
+    }
+
+    pub(crate) fn register_running_pty_task(&self, task_id: String, pty_handles: &PtyHandles) {
+        self.with_app(|app| app.register_running_interactive_task(task_id, pty_handles));
     }
 
     #[napi]
