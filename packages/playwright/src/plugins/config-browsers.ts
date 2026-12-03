@@ -50,22 +50,25 @@ export function getConfigBrowsers(config: PlaywrightTestConfig): string[] {
   return [...browsers].sort();
 }
 
+type UseOptions = NonNullable<PlaywrightTestConfig['use']>;
+
 // Mirrors Playwright's `mergeObjects`: shallow, and an `undefined` value keeps
 // the config's.
 function mergeUse(
-  configUse: PlaywrightTestConfig['use'],
-  projectUse: PlaywrightTestConfig['use']
-): PlaywrightTestConfig['use'] {
-  const use = { ...configUse };
-  for (const [key, value] of Object.entries(projectUse ?? {})) {
-    if (value !== undefined) {
-      use[key] = value;
-    }
-  }
-  return use;
+  configUse: UseOptions | undefined,
+  projectUse: UseOptions | undefined
+): UseOptions {
+  return {
+    ...configUse,
+    ...Object.fromEntries(
+      Object.entries(projectUse ?? {}).filter(
+        ([, value]) => value !== undefined
+      )
+    ),
+  };
 }
 
-function getDownloadedBrowser(use: PlaywrightTestConfig['use']): string | null {
+function getDownloadedBrowser(use: UseOptions): string | null {
   // A remote browser or a custom executable needs no download.
   if (use.connectOptions || use.launchOptions?.executablePath) {
     return null;
