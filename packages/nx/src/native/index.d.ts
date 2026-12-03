@@ -1549,6 +1549,8 @@ export interface NativeOrchestratorTaskStatic {
   hasReadyWhenConfig: boolean
   hasOutputs: boolean
   overridesHash: string
+  /** Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does */
+  hash?: string
 }
 
 export interface NativeProbeVerdict {

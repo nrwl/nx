@@ -71,6 +71,8 @@ pub struct NativeOrchestratorTaskStatic {
     pub has_ready_when_config: bool,
     pub has_outputs: bool,
     pub overrides_hash: String,
+    /// Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does
+    pub hash: Option<String>,
 }
 
 #[napi(object)]
@@ -295,6 +297,7 @@ impl NativeTaskOrchestrator {
                 has_ready_when_config: s.has_ready_when_config,
                 has_outputs: s.has_outputs,
                 overrides_hash: s.overrides_hash,
+                hash: s.hash,
             })
             .collect();
         let config = OrchestratorConfig {
