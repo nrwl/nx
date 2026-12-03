@@ -210,13 +210,19 @@ impl NativeTasksSchedule {
         let next = match filter {
             None => self.schedule.next_task(None),
             Some(filter) => {
-                // A throwing filter is reported after the search, as no match
+                // A throwing filter ends the search with no match, as the
+                // throw does in JS, so no later task is taken
                 let error = std::cell::RefCell::new(None);
-                let keep = |idx: TaskIdx| match filter.call(graph.id(idx).to_string()) {
-                    Ok(keep) => keep,
-                    Err(e) => {
-                        error.borrow_mut().get_or_insert(e);
-                        false
+                let keep = |idx: TaskIdx| {
+                    if error.borrow().is_some() {
+                        return false;
+                    }
+                    match filter.call(graph.id(idx).to_string()) {
+                        Ok(keep) => keep,
+                        Err(e) => {
+                            *error.borrow_mut() = Some(e);
+                            false
+                        }
                     }
                 };
                 let next = self.schedule.next_task(Some(&keep));

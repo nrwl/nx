@@ -12,6 +12,10 @@ vi.mock('../hasher/hash-task', () => ({
     hashTasksThatDoNotDependOnOutputsOfOtherTasks(...args),
 }));
 vi.mock('../utils/dotenv', () => ({ loadRootEnvFiles: vi.fn() }));
+// White-box over TaskOrchestrator, whatever the shell exports
+vi.mock('../utils/native-experiment', () => ({
+  nativeExperimentEnabled: () => false,
+}));
 vi.mock('./run-command', () => ({
   constructLifeCycles: () => [],
   getRunner: () => ({ runnerOptions: { accessToken: 't' } }),
