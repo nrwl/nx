@@ -1,6 +1,6 @@
 //! Injected into traced processes through LD_PRELOAD. Wraps libc's open family, `opendir`
-//! and `scandir`, and appends one line per successful read-open or directory open to
-//! $FSTRACE_OUT. Children inherit the env vars, so the
+//! and `scandir`, and appends one line per read-open (including one that found nothing) or
+//! directory open to $FSTRACE_OUT. Children inherit the env vars, so the
 //! whole process tree reports into the same file. `fstrace-linux` (src/launcher.rs) runs the
 //! tree under a seccomp filter that catches what bypasses libc. macOS uses `../macos.c`.
 #![cfg(target_os = "linux")]
