@@ -24,6 +24,11 @@ import {
   NxCloudClientUnavailableError,
 } from '../../nx-cloud/update-manager';
 import { removeStaleTempInstallDirectories } from '../../utils/package-manager';
+import {
+  homeDirIsDistinctFromSharedTmp,
+  NX_HOME_TMP_DIR,
+} from '../../utils/nx-tmp-dir';
+import { pruneSharedDataRoots } from '../../utils/shared-data-roots';
 
 // Wait at max 5 seconds before giving up on a failing operation.
 const INCREMENTAL_BACKOFF_MAX_DURATION = 5000;
@@ -85,6 +90,16 @@ export async function resetHandler(args: ResetCommandOptions) {
       success: 'Removed stale temporary package installs',
       failure: 'Failed to remove stale temporary package installs.',
       run: async () => removeStaleTempInstallDirectories(),
+    });
+    await runResetStep(errors, {
+      start: 'Removing shared data of deleted workspaces',
+      success: 'Removed shared data of deleted workspaces',
+      failure: 'Failed to remove shared data of deleted workspaces.',
+      run: async () => {
+        if (NX_HOME_TMP_DIR && homeDirIsDistinctFromSharedTmp()) {
+          pruneSharedDataRoots(NX_HOME_TMP_DIR);
+        }
+      },
     });
   }
   if ((cloudEnabled && all) || args.onlyCloud) {

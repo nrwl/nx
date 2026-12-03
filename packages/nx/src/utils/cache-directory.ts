@@ -16,6 +16,7 @@ import {
   type DirRefusal,
   ensureOwnedPrivateDir,
 } from './owned-private-dir';
+import { recordSharedDataRoot } from './shared-data-roots';
 import { generateWorkspaceId } from './workspace-id';
 import { workspaceRoot } from './workspace-root';
 
@@ -409,6 +410,9 @@ export function resolveSharedDataLocation(root: string): SharedDataLocation {
   if (location === undefined) {
     location = computeSharedDataLocation(root);
     resolvedLocations.set(root, location);
+    if (location.share === 'user' && NX_HOME_TMP_DIR) {
+      recordSharedDataRoot(join(NX_HOME_TMP_DIR, location.dirName), root);
+    }
   }
   return location;
 }
