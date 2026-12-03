@@ -15,20 +15,24 @@ public static partial class Analyzer
         string workspaceRoot,
         NxJsonConfig? nxJson,
         Dictionary<string, HashSet<string>> directoryFilesByDir,
-        SortedSet<string> evaluationInputs)
+        SortedSet<string> evaluationInputs,
+        bool ridVariants)
     {
         var outer = nodes.FirstOrDefault(node =>
             !string.IsNullOrWhiteSpace(node.ProjectInstance.GetPropertyValue("TargetFrameworks")) &&
             string.IsNullOrWhiteSpace(node.ProjectInstance.GetPropertyValue("TargetFramework")));
-        if (outer is null)
-        {
-            return null;
-        }
+        var seed = outer ?? nodes.First();
 
-        var frameworks = outer.ProjectInstance.GetPropertyValue("TargetFrameworks")
+        var frameworks = (outer is null
+                ? seed.ProjectInstance.GetPropertyValue("TargetFramework")
+                : outer.ProjectInstance.GetPropertyValue("TargetFrameworks"))
             .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-        if (frameworks.Length < 2)
+
+        // A single framework only needs evaluating when it fans out to RID variants.
+        if (frameworks.Length == 0 || (frameworks.Length == 1 && !(ridVariants &&
+            HasRidVariants(nodes.FirstOrDefault(node =>
+                node.ProjectInstance.GetPropertyValue("TargetFramework") == frameworks[0]) ?? seed))))
         {
             return null;
         }
@@ -42,7 +46,7 @@ public static partial class Analyzer
             graphs[tfm] = new Dictionary<string, ProjectGraphNode>();
             foreach (var configuration in new[] { "Debug", "Release" })
             {
-                var graph = EvaluateVariantGraph(outer.ProjectInstance, tfm, configuration, collection);
+                var graph = EvaluateVariantGraph(seed.ProjectInstance, tfm, configuration, collection);
                 graphs[tfm][configuration.ToLowerInvariant()] = graph;
                 instances[tfm][configuration.ToLowerInvariant()] = graph.ProjectInstance;
             }
@@ -76,6 +80,12 @@ public static partial class Analyzer
             });
         }
         return variants;
+    }
+
+    private static bool HasRidVariants(ProjectGraphNode node)
+    {
+        var properties = CollectProperties(node.ProjectInstance);
+        return properties.IsExecutable && RidVariantUtilities.ResolveRuntimeIdentifiers(properties).Count > 1;
     }
 
     private static ProjectGraphNode EvaluateVariantGraph(

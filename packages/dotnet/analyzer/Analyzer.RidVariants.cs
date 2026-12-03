@@ -33,8 +33,13 @@ public static partial class Analyzer
                     "because OutputType is not executable in both Debug and Release.");
                 continue;
             }
+            var rids = RidVariantUtilities.ResolveRuntimeIdentifiers(framework.Properties);
+            if (rids.Count < 2)
+            {
+                continue;
+            }
             var runtimes = new Dictionary<string, Dictionary<string, ProjectGraphNode>>();
-            foreach (var rid in RidVariantUtilities.ResolveRuntimeIdentifiers(framework.Properties))
+            foreach (var rid in rids)
             {
                 runtimes[rid] = framework.Configurations.ToDictionary(
                     pair => pair.Key,

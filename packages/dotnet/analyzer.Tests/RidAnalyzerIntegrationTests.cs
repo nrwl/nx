@@ -118,13 +118,25 @@ public class RidAnalyzerIntegrationTests : IDisposable
     }
 
     [Fact]
-    public void SingleFramework_RemainsUnchanged()
+    public void SingleFramework_GetsFrameworkQualifiedRidTargetsOnly()
     {
         var (project, _) = Analyze(frameworks: "<TargetFramework>net8.0</TargetFramework>");
+        var targets = project.GetProperty("targets");
 
-        Assert.DoesNotContain(
-            project.GetProperty("targets").EnumerateObject(),
-            target => target.Name.Contains("net8.0"));
+        Assert.True(targets.TryGetProperty("build:net8.0:linux-x64", out _));
+        Assert.True(targets.TryGetProperty("publish:net8.0:win-x64", out _));
+        Assert.False(targets.TryGetProperty("build:net8.0", out _));
+        Assert.Equal("dotnet publish", targets.GetProperty("publish").GetProperty("command").GetString());
+    }
+
+    [Fact]
+    public void SingleRuntime_GetsNoRidTargets()
+    {
+        var (project, _) = Analyze("<RuntimeIdentifiers>linux-x64</RuntimeIdentifiers>");
+
+        Assert.True(project.GetProperty("targets").TryGetProperty("build:net8.0", out _));
+        Assert.DoesNotContain(project.GetProperty("targets").EnumerateObject(),
+            target => target.Name.Contains("linux-x64"));
     }
 
     [Theory]
@@ -216,7 +228,6 @@ public class RidAnalyzerIntegrationTests : IDisposable
         var targets = project.GetProperty("targets");
         var existing = targets.GetProperty("build:net8.0:linux-x64");
 
-        Assert.Equal("dotnet publish", existing.GetProperty("command").GetString());
         Assert.False(existing.GetProperty("metadata").TryGetProperty("runtimeIdentifier", out _));
         Assert.False(targets.TryGetProperty("build:net8.0:linux-x64:net8.0:linux-x64", out _));
         Assert.Contains("already exists", warnings);

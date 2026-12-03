@@ -55,24 +55,19 @@ public static partial class TargetBuilder
             AddPackTarget(targets, fileName, properties, projectDirectory, workspaceRoot, options, productionInput, directoryBuildInputs);
         }
 
+        // A single-framework variant exists only to carry RID variants.
         var groups = options.TfmVariants && frameworkVariants is { Count: > 1 }
-            ? AddFrameworkVariantTargets(targets, projectName, fileName, frameworkVariants, projectDirectory, workspaceRoot, options)
-            : null;
-        if (!isTest && options.TfmVariants && options.RidVariants && frameworkVariants is { Count: > 1 })
+            ? AddFrameworkVariantTargets(targets, projectName, isTest, fileName, frameworkVariants, projectDirectory, workspaceRoot, options)
+            : new Dictionary<string, List<string>>();
+        if (!isTest && options.TfmVariants && options.RidVariants && frameworkVariants is not null)
         {
-            var ridGroups = AddRidVariantTargets(
-                targets, fileName, frameworkVariants, projectDirectory, workspaceRoot, options);
-            if (ridGroups.Count > 0)
+            foreach (var group in AddRidVariantTargets(targets, fileName, frameworkVariants, projectDirectory, workspaceRoot, options))
             {
-                groups ??= new();
-                foreach (var group in ridGroups)
-                {
-                    groups.Add(group.Key, group.Value);
-                }
+                groups.Add(group.Key, group.Value);
             }
         }
 
-        return new BuildTargetsResult { Targets = targets, TargetGroups = groups };
+        return new BuildTargetsResult { Targets = targets, TargetGroups = groups.Count > 0 ? groups : null };
     }
 
     /// <summary>

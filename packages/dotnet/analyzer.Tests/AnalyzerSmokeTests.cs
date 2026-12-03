@@ -110,6 +110,36 @@ public class AnalyzerSmokeTests : IDisposable
     }
 
     [Fact]
+    public void MultiTfmExe_ConfigurationIsStableAndFollowsTheFirstDeclaredFramework()
+    {
+        var projectFile = WriteProject("Multi", "");
+        File.WriteAllText(projectFile, """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+                <OutputType>Library</OutputType>
+                <OutputType Condition="'$(TargetFramework)' == 'net8.0'">Exe</OutputType>
+              </PropertyGroup>
+            </Project>
+            """);
+
+        var first = AnalyzeWorkspace(projectFile).GetRawText();
+        Assert.Equal(first, AnalyzeWorkspace(projectFile).GetRawText());
+
+        var targets = JsonDocument.Parse(first).RootElement
+            .GetProperty("nodesByFile").GetProperty("apps/Multi/Multi.csproj").GetProperty("targets");
+
+        // Only the net8.0 inner build is executable, so run exists only if it was primary.
+        Assert.True(targets.TryGetProperty("run", out _));
+        Assert.Equal("nx:noop", targets.GetProperty("publish").GetProperty("executor").GetString());
+        foreach (var name in new[] { "build", "build:release" })
+        {
+            Assert.DoesNotContain(targets.GetProperty(name).GetProperty("outputs").EnumerateArray(),
+                output => output.GetString()!.Contains("net8.0") || output.GetString()!.Contains("net10.0"));
+        }
+    }
+
+    [Fact]
     public void MultiTfm_UsesEvaluatedItemsAndConfigurationPaths()
     {
         var projectFile = WriteProject("Debug", "<TargetFramework /><TargetFrameworks>net10.0;netstandard2.1</TargetFrameworks>");
@@ -137,8 +167,8 @@ public class AnalyzerSmokeTests : IDisposable
         var targets = node.GetProperty("targets").EnumerateObject().ToDictionary(property => property.Name, property => property.Value);
         Assert.Equal(new[] { "tfm:modern", "tfm:portable" },
             node.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()).ToArray());
-        Assert.Equal("nx:noop", targets["build"].GetProperty("executor").GetString());
-        Assert.Equal("release", targets["build:release"].GetProperty("defaultConfiguration").GetString());
+        Assert.Equal("dotnet build", targets["build"].GetProperty("command").GetString());
+        Assert.Equal("dotnet build", targets["build:release"].GetProperty("command").GetString());
         var modern = targets["build:net10.0"];
         var portable = targets["build:netstandard2.1"];
         Assert.Contains("!{projectRoot}/Portable.cs", StringInputs(targets, "build:net10.0"));

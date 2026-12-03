@@ -139,15 +139,19 @@ public static partial class Analyzer
             foreach (var kvp in nodesByPath)
             {
                 var projectPath = kvp.Key;
-                var nodes = kvp.Value;
+                var nodes = OrderNodes(kvp.Value);
 
                 try
                 {
-                    // For multi-targeting projects, prefer an inner build (has TargetFramework set)
-                    // over the outer build (has TargetFrameworks but no TargetFramework).
-                    // Inner builds have the actual project references.
-                    var primaryNode = nodes.FirstOrDefault(n =>
-                        !string.IsNullOrEmpty(n.ProjectInstance?.GetPropertyValue("TargetFramework")))
+                    // Inner builds carry the project references, so one of them is primary
+                    // for multi-targeting projects.
+                    var primaryTargetFramework = ProjectUtilities.SelectPrimaryTargetFramework(
+                        nodes.First().ProjectInstance.GetPropertyValue("TargetFrameworks"),
+                        nodes.Select(n => n.ProjectInstance.GetPropertyValue("TargetFramework")));
+                    var primaryNode = nodes.FirstOrDefault(n => string.Equals(
+                            n.ProjectInstance.GetPropertyValue("TargetFramework"),
+                            primaryTargetFramework,
+                            StringComparison.OrdinalIgnoreCase))
                         ?? nodes.First();
 
                     if (primaryNode.ProjectInstance is null)
@@ -219,10 +223,12 @@ public static partial class Analyzer
                     evaluationInputs.Add(relativeProjectFile);
                     evaluationInputs.UnionWith(ProjectUtilities.GetWorkspaceRelativePaths(workspaceRoot, importPaths));
 
+                    var ridVariants = !isTest && pluginOptions.RidVariants;
                     var frameworkVariants = pluginOptions.TfmVariants
-                        ? CollectFrameworkVariants(nodes, projectPath, workspaceRoot, nxJson, directoryFilesByDir, evaluationInputs)
+                        ? CollectFrameworkVariants(nodes, projectPath, workspaceRoot, nxJson, directoryFilesByDir,
+                            evaluationInputs, ridVariants)
                         : null;
-                    if (!isTest && pluginOptions.RidVariants && frameworkVariants is not null)
+                    if (ridVariants && frameworkVariants is not null)
                     {
                         frameworkVariants = CollectRidVariants(nodes, frameworkVariants, projectPath, workspaceRoot,
                             nxJson, directoryFilesByDir, evaluationInputs);
@@ -292,6 +298,19 @@ public static partial class Analyzer
             EvaluationInputs = evaluationInputs.ToList()
         };
     }
+
+    /// <summary>
+    /// MSBuild lists a project's graph nodes in an order that differs between
+    /// processes. Sorting puts the outer build first, then inner builds by
+    /// framework and global properties, so every union and first-pick is stable.
+    /// </summary>
+    private static List<ProjectGraphNode> OrderNodes(List<ProjectGraphNode> nodes) =>
+        nodes
+            .OrderBy(n => n.ProjectInstance.GetPropertyValue("TargetFramework"), StringComparer.Ordinal)
+            .ThenBy(n => string.Join(";", n.ProjectInstance.GlobalProperties
+                .OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(p => $"{p.Key}={p.Value}")), StringComparer.Ordinal)
+            .ToList();
 
     /// <summary>
     /// Evaluated item types whose includes feed the build.
