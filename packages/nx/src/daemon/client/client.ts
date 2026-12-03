@@ -33,14 +33,14 @@ import {
 import { PreTasksExecutionContext } from '../../project-graph/plugins/public-api';
 import type { MaybeStubbedPostTasksExecutionContext } from '../../project-graph/plugins/task-results-stub';
 import { getPluginResolveConditionNodeArgs } from '../../plugins/js/utils/typescript';
-import { preventRecursionInGraphConstruction } from '../../project-graph/project-graph';
+import { preventRecursionInGraphConstruction } from '../../project-graph/prevent-recursion';
 import { ConfigurationSourceMaps } from '../../project-graph/utils/project-configuration/source-maps';
 import {
   describeMessage,
   MessageFramingError,
   parseMessage,
 } from '../../utils/consume-messages-from-socket';
-import { DelayedSpinner } from '../../utils/delayed-spinner';
+import type { DelayedSpinner } from '../../utils/delayed-spinner';
 import { handleImport } from '../../utils/handle-import';
 import { isCI } from '../../utils/is-ci';
 import { isSandbox } from '../../utils/is-sandbox';
@@ -1384,6 +1384,7 @@ export class DaemonClient {
   private async sendWithGraphSpinner<T extends DaemonMessage>(
     messageToDaemon: T
   ): Promise<any> {
+    const { DelayedSpinner } = await import('../../utils/delayed-spinner.js');
     const spinner = new DelayedSpinner(
       'Calculating the project graph on the Nx Daemon'
     );

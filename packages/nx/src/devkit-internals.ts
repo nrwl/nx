@@ -216,9 +216,9 @@ export { createNxCloudOnboardingURL } from './nx-cloud/utilities/url-shorten';
 export {
   createLockFile,
   generatePrunedDeployOutput,
-  getLockFileName,
   hasTextBunLockfile,
 } from './plugins/js/lock-file/lock-file';
+export { getLockFileName } from './plugins/js/lock-file/lock-file-paths';
 export { readLockFileSnapshot } from './plugins/js/lock-file/lock-file-snapshot';
 export {
   createPackageJson,
