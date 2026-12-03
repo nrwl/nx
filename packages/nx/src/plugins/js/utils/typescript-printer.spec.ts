@@ -637,7 +637,8 @@ const updateRows: UpdateRow[] = [
         ]),
       ];
     },
-    throws: /^Unsupported node update: change of CallExpression\.expression$/,
+    throws:
+      /^Could not edit apps\/a\/file\.ts\. Unsupported node update: change of CallExpression\.expression$/,
   },
   {
     name: 'throws: a built kind no generator builds',
@@ -920,7 +921,11 @@ describe.each(['typescript', '@typescript/native'])(
     it.each(updateRows)('printNodeUpdate: $name', (row) => {
       const print = () => {
         const [original, updated] = row.edit(t, t.parse(row.source));
-        const printed = t.adapter.printNodeUpdate(original, updated);
+        const printed = t.adapter.printNodeUpdate(
+          original,
+          updated,
+          'apps/a/file.ts'
+        );
         const file = original.getSourceFile();
         return (
           file.text.slice(0, original.getStart(file)) +

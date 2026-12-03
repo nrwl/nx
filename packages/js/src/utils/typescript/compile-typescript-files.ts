@@ -46,7 +46,8 @@ export function compileTypeScriptFiles(
                   await postCompilationCallback();
                   next(getResult(errorCount === 0));
                 }
-              }
+              },
+              error
             );
 
             tearDown = () => {

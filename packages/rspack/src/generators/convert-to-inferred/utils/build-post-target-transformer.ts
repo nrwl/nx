@@ -352,7 +352,7 @@ function setOptionsInRspackConfig(
   text = `${text.slice(0, optionsVariable.getStart())}
     // These options were migrated by @nx/rspack:convert-to-inferred from
     // the project.json file and merged with the options in this file
-    ${printNodeUpdate(optionsVariable, configValuesVariable)}
+    ${printNodeUpdate(optionsVariable, configValuesVariable, rspackConfig)}
 
     // Determine the correct configValue to use based on the configuration
     const configuration = process.env.NX_TASK_TARGET_CONFIGURATION || 'default';
@@ -400,7 +400,8 @@ function setOptionsInNxRspackPlugin(
 
   text = `${text.slice(0, nxAppRspackPlugin.getStart())}${printNodeUpdate(
     nxAppRspackPlugin,
-    updatedNxAppRspackPlugin
+    updatedNxAppRspackPlugin,
+    rspackConfig
   )}${text.slice(nxAppRspackPlugin.getEnd())}`;
 
   tree.write(rspackConfig, text);
@@ -431,7 +432,8 @@ function setOptionsInLegacyNxPlugin(
 
   text = `${text.slice(0, legacyNxPlugin.getStart())}${printNodeUpdate(
     legacyNxPlugin,
-    updatedLegacyNxPlugin
+    updatedLegacyNxPlugin,
+    rspackConfig
   )}${text.slice(legacyNxPlugin.getEnd())}`;
 
   tree.write(rspackConfig, text);

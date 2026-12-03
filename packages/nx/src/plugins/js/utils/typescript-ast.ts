@@ -308,10 +308,22 @@ function isEmptySourceFile(node: ts.Node): boolean {
  * turned the parsed node `original` into `updated`, built from it with
  * `factory.update*` or `factory.create*`. Parsed code keeps its text,
  * comments and layout. Supports the edits Nx's generators and migrations make
- * and throws `Unsupported node update: ...` for every other.
+ * and throws an error that names `file` for every other.
  */
-export function printNodeUpdate(original: ts.Node, updated: ts.Node): string {
-  return getTypescriptPrinter().printNodeUpdate(original, updated);
+export function printNodeUpdate(
+  original: ts.Node,
+  updated: ts.Node,
+  file: string
+): string {
+  const printer = getTypescriptPrinter();
+  try {
+    return printer.printNodeUpdate(original, updated);
+  } catch (e) {
+    throw new Error(
+      `Could not edit ${file}. ${e instanceof Error ? e.message : String(e)}`,
+      { cause: e }
+    );
+  }
 }
 
 /**

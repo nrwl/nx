@@ -1424,10 +1424,22 @@ function warnNoTsconfigPaths() {
 }
 
 function warnNoTranspiler() {
-  logger.warn(
-    stripIndent(`${NX_PREFIX} Unable to locate swc-node or ts-node. Nx will be unable to run local ts files without transpiling.
+  const backend = getTypescriptBackend();
+  switch (backend.kind) {
+    case 'classic':
+      logger.warn(
+        stripIndent(`${NX_PREFIX} Unable to locate swc-node or ts-node. Nx will be unable to run local ts files without transpiling.
   - To fix this, ensure @swc-node/register and @swc/core have been installed`)
-  );
+      );
+      return;
+    case 'api':
+      logger.warn(
+        `${NX_PREFIX} ${classicTypescriptRequiredMessage('Running local ts files with swc-node or ts-node', backend.version)}`
+      );
+      return;
+    default:
+      return unhandledTypescriptBackend(backend);
+  }
 }
 
 function isTranspilerAvailable(): boolean {

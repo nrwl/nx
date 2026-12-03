@@ -118,7 +118,7 @@ export function updateNextConfig(
 
       updatedCode =
         updatedCode.slice(0, nxNode.getStart()) +
-        printNodeUpdate(nxNode, updatedNxNode) +
+        printNodeUpdate(nxNode, updatedNxNode, nextConfigPath) +
         updatedCode.slice(nxNode.getEnd());
     }
 

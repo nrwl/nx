@@ -130,7 +130,7 @@ function processFile(tree: Tree, filePath: string): boolean {
     );
     recorder.replace(
       namedBindingsNode,
-      printNodeUpdate(namedBindingsNode, updatedNamedBindingsNode)
+      printNodeUpdate(namedBindingsNode, updatedNamedBindingsNode, filePath)
     );
   } else {
     /**
@@ -160,7 +160,7 @@ function processFile(tree: Tree, filePath: string): boolean {
     );
     recorder.replace(
       namedBindingsNode,
-      printNodeUpdate(namedBindingsNode, updatedNamedBindingsNode)
+      printNodeUpdate(namedBindingsNode, updatedNamedBindingsNode, filePath)
     );
   } else {
     recorder.remove(

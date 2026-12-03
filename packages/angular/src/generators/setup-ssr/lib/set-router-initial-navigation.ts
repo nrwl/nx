@@ -69,7 +69,8 @@ function processFileWithStandaloneSetup(tree: Tree, filePath: string) {
 
   const updatedProvideRouterCallExpression = printNodeUpdate(
     provideRouterCallExpression,
-    updateProvideRouterCallExpression(provideRouterCallExpression)
+    updateProvideRouterCallExpression(provideRouterCallExpression),
+    filePath
   );
 
   content = `${content.slice(
@@ -178,7 +179,8 @@ function processFileWithNgModuleSetup(tree: Tree, filePath: string) {
 
   const updatedRouterModuleForRootCallExpression = printNodeUpdate(
     routerModuleForRootCallExpression,
-    updateRouterModuleForRootCallExpression(routerModuleForRootCallExpression)
+    updateRouterModuleForRootCallExpression(routerModuleForRootCallExpression),
+    filePath
   );
 
   tree.write(

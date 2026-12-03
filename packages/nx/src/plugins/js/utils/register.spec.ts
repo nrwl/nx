@@ -891,6 +891,28 @@ describe('with TypeScript 7.1 as typescript', () => {
       ),
     });
   }, 60_000);
+
+  it('should warn that swc-node needs TypeScript 6 when Node cannot strip types', async () => {
+    expect(
+      await runInWorkspace(
+        fs,
+        `{
+          const warnings = [];
+          console.warn = (message) => warnings.push(message);
+          require(process.argv[3]).registerTranspiler({});
+          return warnings;
+        }`,
+        { stripTypes: false }
+      )
+    ).toEqual({
+      ok: true,
+      value: [
+        expect.stringContaining(
+          'Running local ts files with swc-node or ts-node needs the TypeScript 6 API'
+        ),
+      ],
+    });
+  }, 60_000);
 });
 
 describe('with TypeScript 7.0 as typescript', () => {
@@ -982,6 +1004,21 @@ describe('without TypeScript', () => {
       ),
     });
   }, 60_000);
+
+  it('should ask for typescript in the workspace when Nx needs it', async () => {
+    expect(
+      await runInWorkspace(
+        fs,
+        `require(process.argv[3]).registerTranspiler({})`,
+        { hide: 'loaders-and-typescript' }
+      )
+    ).toEqual({
+      ok: false,
+      message: expect.stringContaining(
+        `Could not find TypeScript in ${fs.tempDir}. Install "typescript" in the workspace.`
+      ),
+    });
+  }, 60_000);
 });
 
 // The vitest setup compiles every required .ts file with swc-node, so the
@@ -993,9 +1030,11 @@ async function runInWorkspace(
   {
     hide,
     keepSwcNode = false,
+    stripTypes = true,
   }: {
     hide?: 'loaders' | 'loaders-and-typescript';
     keepSwcNode?: boolean;
+    stripTypes?: boolean;
   } = {}
 ): Promise<unknown> {
   const { fork } = require('node:child_process');
@@ -1004,7 +1043,10 @@ async function runInWorkspace(
 const Module = require('node:module');
 const findPath = Module._findPath;
 // Nx looks packages up with Module._findPath, which require() also uses.
-const { hide, keepSwcNode } = JSON.parse(process.argv[5]);
+const { hide, keepSwcNode, stripTypes } = JSON.parse(process.argv[5]);
+if (!stripTypes) {
+  Object.defineProperty(process.features, 'typescript', { value: false });
+}
 let hidden = hide ? /^(@swc-node\\/register|ts-node)(\\/|$)/ : null;
 Module._findPath = function (request, ...rest) {
   return hidden?.test(request) ? false : findPath.call(this, request, ...rest);
@@ -1033,7 +1075,7 @@ Promise.resolve()
       require.resolve('@swc-node/register/register'),
       require.resolve('./register'),
       require.resolve('../../../utils/handle-import'),
-      JSON.stringify({ hide, keepSwcNode }),
+      JSON.stringify({ hide, keepSwcNode, stripTypes }),
     ],
     {
       cwd: process.cwd(),

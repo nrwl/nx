@@ -1,12 +1,29 @@
 import { logger } from '@nx/devkit';
-import { getTypescriptBackend } from '@nx/devkit/internal';
+import {
+  getTypescriptBackend,
+  killProcessTreeGraceful,
+} from '@nx/devkit/internal';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
+import { spawn, type SpawnOptions } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { stripVTControlCharacters } from 'node:util';
 import { dirname, join, relative } from 'path';
 import type { NormalizedExecutorOptions } from '../schema';
 import { compileTypeScriptFiles } from './compile-typescript-files';
 import { compileTypeScript, compileTypeScriptWatcher } from './compilation';
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  return {
+    ...actual,
+    // A process group per compiler lets `afterEach` kill one that outlived the
+    // `tsc` launcher.
+    spawn: vi.fn((command: string, args: string[], options: SpawnOptions) =>
+      actual.spawn(command, args, { ...options, detached: true })
+    ),
+  };
+});
 
 // Real installs: the repo's `typescript` is TS 6, and 7.1 is aliased.
 const typescriptInstalls = [
@@ -54,6 +71,15 @@ describe.each(typescriptInstalls)(
     });
 
     afterEach(() => {
+      for (const { value: child } of vi.mocked(spawn).mock.results) {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch {
+          // The whole group already exited.
+        }
+      }
+      vi.mocked(spawn).mockClear();
+      vi.unstubAllEnvs();
       vi.restoreAllMocks();
       fs.cleanup();
     });
@@ -67,6 +93,24 @@ describe.each(typescriptInstalls)(
         tsConfig,
         ...overrides,
       });
+    }
+
+    function watch() {
+      vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      return compileTypeScriptFiles(
+        {
+          watch: true,
+          mainOutputPath: join(outputPath, 'src/index.js'),
+        } as NormalizedExecutorOptions,
+        {
+          outputPath,
+          projectName: 'a',
+          projectRoot,
+          rootDir: projectRoot,
+          tsConfig,
+        },
+        () => {}
+      );
     }
 
     it('should emit into the output path relative to the rootDir', () => {
@@ -178,6 +222,9 @@ describe.each(typescriptInstalls)(
               diagnostic.messageText,
               errorCount,
             ]);
+          },
+          (error) => {
+            throw error;
           }
         );
         await vi.waitFor(
@@ -225,21 +272,7 @@ describe.each(typescriptInstalls)(
         join(projectRoot, 'src/index.ts'),
         `export const value: number = 'one';`
       );
-      vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-      const compilation = compileTypeScriptFiles(
-        {
-          watch: true,
-          mainOutputPath: join(outputPath, 'src/index.js'),
-        } as NormalizedExecutorOptions,
-        {
-          outputPath,
-          projectName: 'a',
-          projectRoot,
-          rootDir: projectRoot,
-          tsConfig,
-        },
-        () => {}
-      );
+      const compilation = watch();
       const results: boolean[] = [];
       const consumed = (async () => {
         for await (const { success } of compilation.iterator) {
@@ -269,5 +302,49 @@ describe.each(typescriptInstalls)(
 
       expect(results[0]).toBe(false);
     });
+
+    it.runIf(backendKind === 'api')(
+      'should report a killed compiler as a failure of the watched compilation',
+      async () => {
+        const { iterator } = watch();
+
+        await expect(
+          (async () => {
+            for await (const { success } of iterator) {
+              expect(success).toBe(true);
+              const child = vi.mocked(spawn).mock.results[0].value;
+              await killProcessTreeGraceful(child.pid, 'SIGKILL');
+            }
+          })()
+        ).rejects.toThrow('The TypeScript compiler stopped watching');
+      }
+    );
+
+    // On Windows, `afterEach` can't kill a compiler that outlived its launcher.
+    it.runIf(backendKind === 'api' && process.platform !== 'win32')(
+      'should stop a compiler that runs as a child of the tsc launcher',
+      async () => {
+        // `tsc` does that on Windows and where Node lacks `process.execve`.
+        fs.createFileSync('no-execve.cjs', 'process.execve = undefined;');
+        const preload = JSON.stringify(join(workspaceRoot, 'no-execve.cjs'));
+        vi.stubEnv(
+          'NODE_OPTIONS',
+          `${process.env.NODE_OPTIONS ?? ''} --require ${preload}`
+        );
+        const { iterator, close } = watch();
+
+        for await (const { success } of iterator) {
+          expect(success).toBe(true);
+          // Fires once no process holds the compiler's output.
+          const stopped = once(
+            vi.mocked(spawn).mock.results[0].value,
+            'close',
+            { signal: AbortSignal.timeout(10_000) }
+          );
+          close();
+          await stopped;
+        }
+      }
+    );
   }
 );

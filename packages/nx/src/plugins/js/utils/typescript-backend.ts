@@ -87,8 +87,8 @@ let activeFileSystem: ActiveFileSystem | undefined;
  * TypeScript < 7 loads the classic API, >= 7.1 the `typescript/sync` API, and
  * 7.0, whose API is only under `typescript/unstable`, throws a
  * {@link TypescriptSetupError}. A missing install falls back to the copy passed
- * to {@link useTemporaryTypescript}, and without one throws the module
- * resolution error.
+ * to {@link useTemporaryTypescript}, and without one throws an error with the
+ * code `MODULE_NOT_FOUND`.
  */
 export function getTypescriptBackend(): TypescriptBackend {
   const lookupPaths = [...getNxRequirePaths(), __dirname];
@@ -120,13 +120,19 @@ function resolveTypescriptPackageJson(lookupPaths: string[]): string {
   try {
     return resolveInstalledPackage('typescript/package.json', lookupPaths);
   } catch (e) {
-    if (
-      (e as NodeJS.ErrnoException)?.code === 'MODULE_NOT_FOUND' &&
-      temporaryPackageJsonPath
-    ) {
+    if ((e as NodeJS.ErrnoException)?.code !== 'MODULE_NOT_FOUND') {
+      throw e;
+    }
+    if (temporaryPackageJsonPath) {
       return temporaryPackageJsonPath;
     }
-    throw e;
+    throw Object.assign(
+      new Error(
+        `Could not find TypeScript in ${workspaceRoot}. Install "typescript" in the workspace.`,
+        { cause: e }
+      ),
+      { code: 'MODULE_NOT_FOUND' }
+    );
   }
 }
 
@@ -157,7 +163,11 @@ export function classicTypescriptRequiredMessage(
   feature: string,
   version: string
 ): string {
-  return `${feature} needs the TypeScript 6 API, but the workspace's "typescript" is ${version}. Install TypeScript 6 as "typescript" and TypeScript ${version} under an alias, e.g. "@typescript/native": "npm:typescript@${version}".`;
+  return `${feature} needs the TypeScript 6 API, but the workspace's "typescript" is ${version}. ${installBesideTypescript6(version)}`;
+}
+
+function installBesideTypescript6(version: string): string {
+  return `Install TypeScript 6 as "typescript" and TypeScript ${version} under an alias, e.g. "@typescript/native": "npm:typescript@${version}".`;
 }
 
 /**
@@ -310,7 +320,7 @@ function loadBackend(
 
   if (major === 7 && minor === 0) {
     throw new TypescriptSetupError(
-      `TypeScript ${version} has no stable API, which Nx needs. Install typescript@>=7.1, or install TypeScript 6 as "typescript" and TypeScript 7.0 under an alias, e.g. "@typescript/native": "npm:typescript@${version}".`
+      `TypeScript ${version} has no stable API, which Nx needs. ${installBesideTypescript6(version)}`
     );
   }
 

@@ -144,7 +144,7 @@ function migrateProject(tree: Tree, projectConfig: ProjectConfiguration) {
           node.attributes
         );
 
-        return printNodeUpdate(node, updatedImport);
+        return printNodeUpdate(node, updatedImport, filePath);
       }
     );
 

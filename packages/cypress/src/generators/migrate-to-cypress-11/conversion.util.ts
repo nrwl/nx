@@ -308,7 +308,7 @@ export function updateImports(
       ) {
         return `'${node.text.replace(oldImportPath, newImportPath)}'`;
       }
-      return node.text;
+      return null;
     }
   );
   tree.write(filePath, newContent);

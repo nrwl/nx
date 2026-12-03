@@ -1074,7 +1074,11 @@ function addBlockToFlatConfigExportESM(
     {
       type: ChangeType.Insert,
       index: exportArrayLiteral.getStart(),
-      text: printNodeUpdate(exportArrayLiteral, updatedArrayLiteral),
+      text: printNodeUpdate(
+        exportArrayLiteral,
+        updatedArrayLiteral,
+        'the ESLint config'
+      ),
     },
   ]);
 }

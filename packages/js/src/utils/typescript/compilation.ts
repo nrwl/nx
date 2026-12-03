@@ -1,6 +1,8 @@
 import { joinPathFragments, logger } from '@nx/devkit';
 import {
   getTypescriptBackend,
+  killChildOnHostExit,
+  killProcessTreeGraceful,
   requireClassicTypescript,
   unhandledTypescriptBackend,
   type ApiTypescriptBackend,
@@ -67,7 +69,8 @@ export function compileTypeScriptWatcher(
     newLine: string,
     options: ts.CompilerOptions,
     errorCount?: number
-  ) => void | Promise<void>
+  ) => void | Promise<void>,
+  onError: (error: Error) => void
 ): { close(): void } {
   const normalizedOptions = normalizeOptions(options);
   const tsConfig = getNormalizedTsConfig(normalizedOptions);
@@ -81,7 +84,13 @@ export function compileTypeScriptWatcher(
     case 'classic':
       return watchWithClassicProgram(backend.ts, tsConfig, options, callback);
     case 'api':
-      return watchWithTscCli(backend, tsConfig, normalizedOptions, callback);
+      return watchWithTscCli(
+        backend,
+        tsConfig,
+        normalizedOptions,
+        callback,
+        onError
+      );
     default:
       return unhandledTypescriptBackend(backend);
   }
@@ -278,7 +287,8 @@ function watchWithTscCli(
   backend: ApiTypescriptBackend,
   tsConfig: ts.ParsedCommandLine,
   options: NormalizedTypeScriptCompilationOptions,
-  callback: Parameters<typeof compileTypeScriptWatcher>[1]
+  callback: Parameters<typeof compileTypeScriptWatcher>[1],
+  onError: (error: Error) => void
 ): { close(): void } {
   const args = [
     getTscCliPath(backend),
@@ -292,17 +302,19 @@ function watchWithTscCli(
     stdio: ['ignore', 'pipe', 'inherit'],
     windowsHide: true,
   });
+  killChildOnHostExit(child);
   let closed = false;
-  const kill = () => child.kill();
-  process.on('exit', kill);
+  child.on('error', onError);
   child.on('exit', (code, signal) => {
-    process.off('exit', kill);
     // `tsc` exits with 0 on SIGINT and SIGTERM, as when the task is stopped.
     if (!closed && code !== 0) {
-      throw new Error(
-        `The TypeScript compiler stopped watching (${signal ?? `exit code ${code}`}).`
+      onError(
+        new Error(
+          `The TypeScript compiler stopped watching (${signal ?? `exit code ${code}`}).`
+        )
       );
     }
+    closed = true;
   });
 
   let partialLine = '';
@@ -329,9 +341,11 @@ function watchWithTscCli(
 
   return {
     close() {
+      if (closed || !child.pid) return;
       closed = true;
-      process.off('exit', kill);
-      child.kill();
+      // On Windows and where Node lacks `process.execve`, `tsc` runs the compiler
+      // as its own child.
+      killProcessTreeGraceful(child.pid).catch(() => {});
     },
   };
 }

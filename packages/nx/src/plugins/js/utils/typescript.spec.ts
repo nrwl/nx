@@ -327,8 +327,7 @@ describe('getTypescriptBackend', () => {
       '7.0.2',
       [
         'TypeScript 7.0.2 has no stable API',
-        'Install typescript@>=7.1',
-        'install TypeScript 6 as "typescript"',
+        'Install TypeScript 6 as "typescript"',
         '"@typescript/native": "npm:typescript@7.0.2"',
       ],
     ],

@@ -167,7 +167,7 @@ function processFile(tree: Tree, filePath: string): void {
 
   recorder.replace(
     providersArray,
-    printNodeUpdate(providersArray, updatedProvidersArray)
+    printNodeUpdate(providersArray, updatedProvidersArray, filePath)
   );
 
   const importDecl = sourceFile.statements.find(
@@ -206,7 +206,7 @@ function processFile(tree: Tree, filePath: string): void {
 
       recorder.replace(
         namedBindings,
-        printNodeUpdate(namedBindings, updatedNamedBindings)
+        printNodeUpdate(namedBindings, updatedNamedBindings, filePath)
       );
     }
   }

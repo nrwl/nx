@@ -357,7 +357,7 @@ function setOptionsInWebpackConfig(
   text = `${text.slice(0, optionsVariable.getStart())}
     // These options were migrated by @nx/webpack:convert-to-inferred from
     // the project.json file and merged with the options in this file
-    ${printNodeUpdate(optionsVariable, configValuesVariable)}
+    ${printNodeUpdate(optionsVariable, configValuesVariable, webpackConfig)}
 
     // Determine the correct configValue to use based on the configuration
     const configuration = process.env.NX_TASK_TARGET_CONFIGURATION || 'default';
@@ -405,7 +405,8 @@ function setOptionsInNxWebpackPlugin(
 
   text = `${text.slice(0, nxAppWebpackPlugin.getStart())}${printNodeUpdate(
     nxAppWebpackPlugin,
-    updatedNxAppWebpackPlugin
+    updatedNxAppWebpackPlugin,
+    webpackConfig
   )}${text.slice(nxAppWebpackPlugin.getEnd())}`;
 
   tree.write(webpackConfig, text);
@@ -436,7 +437,8 @@ function setOptionsInLegacyNxPlugin(
 
   text = `${text.slice(0, legacyNxPlugin.getStart())}${printNodeUpdate(
     legacyNxPlugin,
-    updatedLegacyNxPlugin
+    updatedLegacyNxPlugin,
+    webpackConfig
   )}${text.slice(legacyNxPlugin.getEnd())}`;
 
   tree.write(webpackConfig, text);

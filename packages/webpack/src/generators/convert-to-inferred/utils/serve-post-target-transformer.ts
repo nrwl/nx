@@ -356,7 +356,8 @@ function setOptionsInWebpackConfig(
 
   text = `${text.slice(0, configValuesObject.getStart())}${printNodeUpdate(
     configValuesObject,
-    updatedConfigValuesObject
+    updatedConfigValuesObject,
+    webpackConfigPath
   )}${text.slice(configValuesObject.getEnd())}`;
 
   tree.write(webpackConfigPath, text);
@@ -432,7 +433,8 @@ function setDevServerOptionsInWebpackConfig(
 
   text = `${text.slice(0, webpackConfig.getStart())}${printNodeUpdate(
     webpackConfig,
-    updatedWebpackConfig
+    updatedWebpackConfig,
+    webpackConfigPath
   )}${text.slice(webpackConfig.getEnd())}`;
 
   tree.write(webpackConfigPath, text);

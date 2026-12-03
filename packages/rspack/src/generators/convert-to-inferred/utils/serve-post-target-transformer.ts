@@ -315,7 +315,8 @@ function setOptionsInRspackConfig(
 
   text = `${text.slice(0, configValuesObject.getStart())}${printNodeUpdate(
     configValuesObject,
-    updatedConfigValuesObject
+    updatedConfigValuesObject,
+    rspackConfigPath
   )}${text.slice(configValuesObject.getEnd())}`;
 
   tree.write(rspackConfigPath, text);
@@ -391,7 +392,8 @@ function setDevServerOptionsInRspackConfig(
 
   text = `${text.slice(0, rspackConfig.getStart())}${printNodeUpdate(
     rspackConfig,
-    updatedRspackConfig
+    updatedRspackConfig,
+    rspackConfigPath
   )}${text.slice(rspackConfig.getEnd())}`;
 
   tree.write(rspackConfigPath, text);

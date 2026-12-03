@@ -22,7 +22,7 @@ export default defineConfig({
 
       export default defineConfig({
         e2e: nxE2EPreset(__filename),
-        component: nxComponentTestingPreset(import.meta.url)
+        component: nxComponentTestingPreset(import.meta.url),
       });
       "
     `);
@@ -56,7 +56,48 @@ export default defineConfig({
             on('file:preprocessor', createBundler({ plugins: [] }));
           },
         },
-        component: nxComponentTestingPreset(import.meta.url)
+        component: nxComponentTestingPreset(import.meta.url),
+      });
+      "
+    `);
+  });
+
+  it('should keep the comments and indentation of the existing options', async () => {
+    const actual = await addDefaultE2EConfig(
+      `import { defineConfig } from 'cypress';
+
+export default defineConfig({
+    // Shared by every suite.
+    video: false, // Slow on CI.
+
+    /* Flaky below this. */
+    viewportWidth: 1280,
+    env: { label: '__nxConfigValue__' },
+    // retries: 2,
+});
+`,
+      {
+        cypressDir: 'cypress',
+      },
+      undefined
+    );
+    expect(actual).toMatchInlineSnapshot(`
+      "import { nxE2EPreset } from '@nx/cypress/plugins/cypress-preset';
+      import { defineConfig } from 'cypress';
+
+      export default defineConfig({
+          // Shared by every suite.
+          video: false, // Slow on CI.
+
+          /* Flaky below this. */
+          viewportWidth: 1280,
+          env: { label: '__nxConfigValue__' },
+          e2e: {
+          ...nxE2EPreset(import.meta.url, {
+            "cypressDir": "cypress"
+          })
+        },
+          // retries: 2,
       });
       "
     `);
