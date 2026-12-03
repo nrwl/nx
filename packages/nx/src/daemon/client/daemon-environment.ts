@@ -60,6 +60,9 @@ const DAEMON_ENV_VARS_EXCLUSIONS = new Set([
   // Analytics dimension only. Differs between a run launched through a
   // package manager and one launched from the bin. Pinned at spawn instead.
   'NX_ANALYTICS_PACKAGE_MANAGER_VERSION',
+  // Identifies the repository and cannot affect the graph. Pinned at spawn
+  // instead, so the daemon and its plugin workers do not derive it again.
+  'NX_WORKSPACE_REPO_KEY',
 
   // Nx UI/logging vars (don't affect graph structure)
   'NX_TUI',
@@ -387,6 +390,9 @@ export function getDaemonSpawnEnv() {
   if (process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION !== undefined) {
     env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION =
       process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION;
+  }
+  if (process.env.NX_WORKSPACE_REPO_KEY !== undefined) {
+    env.NX_WORKSPACE_REPO_KEY = process.env.NX_WORKSPACE_REPO_KEY;
   }
   const { reportDir } = readPerfLoggingMode();
   if (reportDir) {

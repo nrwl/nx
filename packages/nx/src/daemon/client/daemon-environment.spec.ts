@@ -418,6 +418,19 @@ describe('daemon environment', () => {
         'NX_ANALYTICS_PACKAGE_MANAGER_VERSION' in getDaemonSpawnEnv()
       ).toBe(false);
     });
+
+    it('should keep NX_WORKSPACE_REPO_KEY in the spawn env but not reflect it', () => {
+      delete process.env.NX_WORKSPACE_REPO_KEY;
+      const base = hashDaemonClientEnv();
+      process.env.NX_WORKSPACE_REPO_KEY = 'key|/workspace';
+
+      expect(getDaemonSpawnEnv().NX_WORKSPACE_REPO_KEY).toBe('key|/workspace');
+      expect(getDaemonEnv().NX_WORKSPACE_REPO_KEY).toBeUndefined();
+      expect(hashDaemonClientEnv()).toEqual(base);
+
+      delete process.env.NX_WORKSPACE_REPO_KEY;
+      expect('NX_WORKSPACE_REPO_KEY' in getDaemonSpawnEnv()).toBe(false);
+    });
   });
 
   describe('applyDaemonEnvFromClient', () => {
