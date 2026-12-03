@@ -1273,6 +1273,40 @@ describe.each([true, false])('@nx/jest/plugin', (disableJestRuntime) => {
       ]);
     });
 
+    it('reports a mapped config that infers the name of an atomized target of another config', async () => {
+      mockJestConfig(
+        { testMatch: ['**/*.spec.ts'], testPathIgnorePatterns: ['ignore'] },
+        context
+      );
+
+      let error: AggregateCreateNodesError;
+      try {
+        await createNodesFunction(
+          ['proj/jest.config.js', 'proj/jest.config.e2e.js'],
+          {
+            targetName: 'test',
+            ciTargetName: 'test-ci',
+            configFiles: { 'jest.config.e2e.js': 'test-ci--src/unit.spec.ts' },
+            disableJestRuntime,
+          },
+          context
+        );
+      } catch (e) {
+        error = e;
+      }
+
+      expect(error).toBeInstanceOf(AggregateCreateNodesError);
+      expect(error.errors.map(([file, e]) => [file, e.message])).toEqual([
+        [
+          'proj/jest.config.e2e.js',
+          '@nx/jest/plugin: "proj/jest.config.e2e.js" and "proj/jest.config.js" in "proj" both infer the "test-ci--src/unit.spec.ts" target. Give each config file its own target name.',
+        ],
+      ]);
+      expect(
+        Object.keys(error.partialResults[0][1].projects['proj'].targets).sort()
+      ).toEqual(['test', 'test-ci', 'test-ci--src/unit.spec.ts']);
+    });
+
     it('warns once about an entry the plugin can never read', async () => {
       const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
       const fileName = `jest.${disableJestRuntime}.config.js`;

@@ -90,10 +90,11 @@ export interface JestPluginOptions {
   /**
    * Maps a config file name in a project root to the targets that run it,
    * e.g. `{ "jest.config.e2e.ts": { "target": "e2e", "ci": "e2e-ci" } }`. A
-   * string value is shorthand for `{ "target": <value> }` and infers no CI
-   * target. An entry for `jest.config.<ext>` overrides `targetName` and
-   * `ciTargetName` for that file. Names must match
-   * `jest.config*.{cjs,mjs,js,cts,mts,ts}`.
+   * string value is shorthand for `{ "target": <value> }`. A file other than
+   * `jest.config.<ext>` infers a CI target only from its entry's `ci`. An entry
+   * for `jest.config.<ext>` overrides `targetName` and `ciTargetName` for that
+   * file, and a field it leaves out falls back to the top-level option. Names
+   * must match `jest.config*.{cjs,mjs,js,cts,mts,ts}`.
    */
   configFiles?: Record<string, string | ConfigFileEntry>;
 }
@@ -146,7 +147,7 @@ export const createNodes: CreateNodes<JestPluginOptions> = [
     const projectRoots: string[] = [];
     const validConfigFiles: string[] = [];
     const configFileTargets: JestConfigFileTargets[] = [];
-    const configFileTargetsByRoot = new Map<string, JestConfigFileTargets[]>();
+    const configFileIndexesByRoot = new Map<string, number[]>();
     for (const configFile of configFiles) {
       const fileTargets = getConfigFileTargets(
         configFile,
@@ -165,15 +166,15 @@ export const createNodes: CreateNodes<JestPluginOptions> = [
       ) {
         continue;
       }
+      let rootIndexes = configFileIndexesByRoot.get(potentialRoot);
+      if (!rootIndexes) {
+        rootIndexes = [];
+        configFileIndexesByRoot.set(potentialRoot, rootIndexes);
+      }
+      rootIndexes.push(validConfigFiles.length);
       projectRoots.push(potentialRoot);
       validConfigFiles.push(configFile);
       configFileTargets.push(fileTargets);
-      let rootTargets = configFileTargetsByRoot.get(potentialRoot);
-      if (!rootTargets) {
-        rootTargets = [];
-        configFileTargetsByRoot.set(potentialRoot, rootTargets);
-      }
-      rootTargets.push(fileTargets);
     }
 
     const lockFilePattern = getLockFileName(packageManager);
@@ -237,42 +238,69 @@ export const createNodes: CreateNodes<JestPluginOptions> = [
       ])
     );
 
+    const builtTargets = new Map<number, Promise<JestTargets>>();
+    const getTargets = (idx: number): Promise<JestTargets> => {
+      let targets = builtTargets.get(idx);
+      if (!targets) {
+        targets = buildOrReadCachedTargets(idx);
+        builtTargets.set(idx, targets);
+      }
+      return targets;
+    };
+    const buildOrReadCachedTargets = async (
+      idx: number
+    ): Promise<JestTargets> => {
+      const configFilePath = validConfigFiles[idx];
+      const fileTargets = configFileTargets[idx];
+      // Config files in one root share the root's hash
+      const hash = hashes[idx] + configFilePath;
+      const loadedConfig = loadedConfigs[idx];
+      if ('error' in loadedConfig) {
+        throw loadedConfig.error;
+      }
+      let jestTargets = targetsCache.get(hash);
+      if (!jestTargets) {
+        jestTargets = await buildJestTargets(
+          loadedConfig.rawConfig,
+          loadedConfig.needsDtsInputs,
+          configFilePath,
+          projectRoots[idx],
+          fileTargets.options,
+          fileTargets.jestCommand,
+          context,
+          presetCache,
+          pmc
+        );
+        targetsCache.set(hash, jestTargets);
+      }
+      return jestTargets;
+    };
+    // A failed sibling reports its own error, so it infers nothing here.
+    const getInferredTargets = async (
+      idx: number
+    ): Promise<ConfigFileTargets> => ({
+      configFile: validConfigFiles[idx],
+      isDefault: configFileTargets[idx].isDefault,
+      targetNames: Object.keys(
+        (await getTargets(idx).catch(() => null))?.targets ?? {}
+      ),
+    });
+
     try {
       return await createNodesFromFiles(
-        async (configFilePath, _options, context, idx) => {
+        async (_configFilePath, _options, _context, idx) => {
           const projectRoot = projectRoots[idx];
-          const fileTargets = configFileTargets[idx];
           assertUniqueConfigTargetNames(
             '@nx/jest/plugin',
             projectRoot,
-            fileTargets,
-            configFileTargetsByRoot.get(projectRoot) ?? []
+            await getInferredTargets(idx),
+            await Promise.all(
+              (configFileIndexesByRoot.get(projectRoot) ?? []).map(
+                getInferredTargets
+              )
+            )
           );
-          // Config files in one root share the root's hash
-          const hash = hashes[idx] + configFilePath;
-          const loadedConfig = loadedConfigs[idx];
-          if ('error' in loadedConfig) {
-            throw loadedConfig.error;
-          }
-          const { rawConfig, needsDtsInputs } = loadedConfig;
-
-          let jestTargets = targetsCache.get(hash);
-          if (!jestTargets) {
-            jestTargets = await buildJestTargets(
-              rawConfig,
-              needsDtsInputs,
-              configFilePath,
-              projectRoot,
-              fileTargets.options,
-              fileTargets.jestCommand,
-              context,
-              presetCache,
-              pmc
-            );
-            targetsCache.set(hash, jestTargets);
-          }
-
-          const { targets, metadata } = jestTargets;
+          const { targets, metadata } = await getTargets(idx);
 
           return {
             projects: {
@@ -296,7 +324,8 @@ export const createNodes: CreateNodes<JestPluginOptions> = [
 
 export const createNodesV2 = createNodes;
 
-interface JestConfigFileTargets extends ConfigFileTargets {
+interface JestConfigFileTargets {
+  isDefault: boolean;
   options: NormalizedJestPluginOptions;
   jestCommand: string;
 }
@@ -313,11 +342,7 @@ function getConfigFileTargets(
     return undefined;
   }
   return {
-    configFile,
     isDefault: names.isDefault,
-    targetNames: [names.target, names.ci].filter(
-      (name): name is string => !!name
-    ),
     options: {
       ...options,
       targetName: names.target,
