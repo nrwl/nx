@@ -253,7 +253,8 @@ With the pool set, don't add cleanup that deletes claims or the `nx-e2e-port-loc
 when a test, suite, or parent process finishes.
 A child server or pending startup task can still need the port.
 Those claims stay until the shared directory is discarded.
-The configured pool contains 22,768 ports.
+The allocator skips port 10080 because browsers and Node's `fetch()` refuse it.
+The configured pool has 22,767 other ports.
 When no port remains available, `reservePort()` throws `No available ports`.
 `reservePorts(count)` throws `No available run of N consecutive ports` when no suitable block remains,
 even if individual ports are still available.

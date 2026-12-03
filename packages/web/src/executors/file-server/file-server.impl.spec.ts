@@ -55,7 +55,7 @@ function listen(port: number, host: string): Promise<Server> {
   });
 }
 
-// fetch refuses some ports a CI reservation can return, such as 10080
+// fetch refuses port 10080, which listen(0) can return on some hosts
 const getText = (url: string) =>
   new Promise<string>((resolve, reject) =>
     get(url, (res) => {
