@@ -104,14 +104,12 @@ describe('.NET Plugin - RID variants', () => {
     });
   });
 
-  it('keeps RID tasks outside the ordinary build aggregate', () => {
+  it('keeps the base build a single all-framework task', () => {
     const tasks = graph('build');
 
     expect(
-      Object.values(tasks.tasks)
-        .map((task) => task.target.target)
-        .sort()
-    ).toEqual(['build', 'build:net8.0', 'build:netstandard2.1']);
+      Object.values(tasks.tasks).map((task) => task.target.target)
+    ).toEqual(['build']);
   });
 
   it.each([undefined, 'release', 'debug'])(

@@ -170,8 +170,7 @@ export function mergeUserTargetConfigurations(
   ) {
     for (const [name, target] of Object.entries(mergedTargets)) {
       if (target.metadata?.runtimeIdentifier && target.metadata?.variantOf) {
-        delete mergedTargets[name];
-        removeFromDependsOn(mergedTargets, name);
+        removeTarget(mergedTargets, name);
       }
     }
   }
@@ -181,11 +180,9 @@ export function mergeUserTargetConfigurations(
       for (const [name, target] of Object.entries(mergedTargets)) {
         if (
           name === defaultTargetName ||
-          name === `${defaultTargetName}:release` ||
           target.metadata?.variantOf === defaultTargetName
         ) {
-          delete mergedTargets[name];
-          removeFromDependsOn(mergedTargets, name);
+          removeTarget(mergedTargets, name);
         }
       }
       continue;
@@ -200,18 +197,26 @@ export function mergeUserTargetConfigurations(
     const generatedTarget =
       mergedTargets[actualTargetName] ?? mergedTargets[defaultTargetName];
 
-    const variants = Object.entries(mergedTargets).filter(
-      ([, target]) =>
-        target.metadata?.variantOf === actualTargetName ||
-        target.metadata?.variantOf === defaultTargetName
-    );
-    if (variants.length > 0) {
-      for (const [name, variant] of variants) {
-        mergedTargets[name] = mergeVariantTarget(
-          userSpecifiedConfig,
-          variant,
-          name
-        );
+    const hasUserConfig = Object.keys(userSpecifiedConfig).length > 0;
+
+    if (hasUserConfig) {
+      for (const [name, variant] of Object.entries(mergedTargets)) {
+        if (
+          variant.metadata?.variantOf !== actualTargetName &&
+          variant.metadata?.variantOf !== defaultTargetName
+        ) {
+          continue;
+        }
+        try {
+          mergedTargets[name] = variant.command?.includes('{args.nxArgs}')
+            ? mergeVariantTarget(userSpecifiedConfig, variant, name)
+            : mergeArgsVariantTarget(userSpecifiedConfig, variant);
+        } catch (e) {
+          logger.warn(
+            `${(e as Error).message} Skipping '${name}' on ${node.root}; '${actualTargetName}' still applies your configuration.`
+          );
+          removeTarget(mergedTargets, name);
+        }
       }
     }
 
@@ -219,15 +224,11 @@ export function mergeUserTargetConfigurations(
       continue;
     }
 
-    const hasUserConfig = Object.keys(userSpecifiedConfig).length > 0;
     const isRenamed = actualTargetName !== defaultTargetName;
 
     // Merge user config with generated target if user config is provided
-    if (
-      hasUserConfig &&
-      generatedTarget.executor === 'nx:noop' &&
-      variants.length > 0
-    ) {
+    if (hasUserConfig && generatedTarget.executor === 'nx:noop') {
+      // An aggregate runs nothing itself, so only its graph-facing fields take user config.
       mergedTargets[actualTargetName] = {
         ...generatedTarget,
         metadata: {
@@ -243,21 +244,10 @@ export function mergeUserTargetConfigurations(
           generatedTarget.defaultConfiguration,
       };
     } else if (hasUserConfig) {
-      mergedTargets[actualTargetName] = generatedTarget.command?.includes(
-        '{args.nxArgs}'
-      )
-        ? mergeVariantTarget(
-            userSpecifiedConfig,
-            generatedTarget,
-            actualTargetName
-          )
-        : pluginOptions.tfmVariants === false || pluginOptions.build === false
-          ? mergeTargetConfigurations(userSpecifiedConfig, generatedTarget)
-          : mergeCommandTarget(userSpecifiedConfig, generatedTarget);
-      if (defaultTargetName === 'publish' && generatedTarget.cache === false) {
-        mergedTargets[actualTargetName].cache = false;
-        mergedTargets[actualTargetName].outputs = generatedTarget.outputs;
-      }
+      mergedTargets[actualTargetName] = mergeTargetConfigurations(
+        userSpecifiedConfig as TargetConfiguration,
+        generatedTarget
+      );
     } else if (isRenamed) {
       // If only renaming (no config to merge), just copy the target to the new name
       mergedTargets[actualTargetName] = { ...generatedTarget };
@@ -286,6 +276,14 @@ export function mergeUserTargetConfigurations(
   };
 }
 
+function removeTarget(
+  targets: Record<string, TargetConfiguration>,
+  name: string
+): void {
+  delete targets[name];
+  removeFromDependsOn(targets, name);
+}
+
 function argsText(args: unknown, name: string): string {
   if (args === undefined) return '';
   if (typeof args === 'string') return args;
@@ -296,53 +294,40 @@ function argsText(args: unknown, name: string): string {
   );
 }
 
-function mergeCommandTarget(
+/**
+ * Layers the base target's user config onto a variant whose framework arguments
+ * live in each configuration's `args`, keeping those arguments, its dependency
+ * on the matching framework build, and its own outputs.
+ */
+function mergeArgsVariantTarget(
   user: Partial<TargetConfiguration>,
-  generated: TargetConfiguration
+  variant: TargetConfiguration
 ): TargetConfiguration {
-  const result = mergeTargetConfigurations(user, generated);
-  if (
-    (user.command && user.command !== generated.command) ||
-    (user.executor && user.executor !== generated.executor) ||
-    user.options?.command !== undefined ||
-    user.options?.commands !== undefined
-  ) {
-    return result;
-  }
-  const baseArgs = argsText(user.options?.args, generated.command ?? '');
-  if (
-    generated.options?.args !== undefined &&
-    user.options?.args !== undefined
-  ) {
-    result.options = {
-      ...result.options,
+  const merged = mergeTargetConfigurations(user, variant);
+  const userArgs = argsText(user.options?.args, variant.command ?? '');
+  const configurations: NonNullable<TargetConfiguration['configurations']> = {
+    ...merged.configurations,
+  };
+  for (const [name, generated] of Object.entries(
+    variant.configurations ?? {}
+  )) {
+    configurations[name] = {
+      ...configurations[name],
       args: [
-        argsText(generated.options.args, generated.command ?? ''),
-        baseArgs,
+        ...(generated.args ?? []),
+        userArgs,
+        argsText(user.configurations?.[name]?.args, name),
       ].filter(Boolean),
     };
   }
-  for (const [name, configuration] of Object.entries(
-    generated.configurations ?? {}
-  )) {
-    if (
-      configuration.args !== undefined &&
-      (baseArgs || user.configurations?.[name]?.args !== undefined)
-    ) {
-      result.configurations = {
-        ...result.configurations,
-        [name]: {
-          ...result.configurations?.[name],
-          args: [
-            argsText(configuration.args, name),
-            baseArgs,
-            argsText(user.configurations?.[name]?.args, name),
-          ].filter(Boolean),
-        },
-      };
-    }
-  }
-  return result;
+  return {
+    ...merged,
+    command: variant.command,
+    dependsOn: variant.dependsOn,
+    outputs: variant.outputs,
+    configurations,
+    metadata: { ...user.metadata, ...variant.metadata },
+  };
 }
 
 function mergeVariantTarget(

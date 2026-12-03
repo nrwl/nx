@@ -3,6 +3,7 @@ import {
   ProjectGraph,
   TargetConfiguration,
   getOutputsForTargetAndConfiguration,
+  logger,
 } from '@nx/devkit';
 import { createTaskGraph } from '@nx/devkit/internal-testing-utils';
 import {
@@ -53,12 +54,16 @@ function project(): ProjectConfiguration {
     },
     targets: {
       build: {
-        executor: 'nx:noop',
-        cache: false,
-        defaultConfiguration: 'debug',
-        configurations: { debug: {}, release: {} },
-        outputs: [],
-        dependsOn: ['build:net10.0', 'build:netstandard2.1'],
+        executor: 'nx:run-commands',
+        command: 'dotnet build',
+        options: { cwd: '{projectRoot}', args: ['--no-restore'] },
+        configurations: {
+          debug: { args: ['--no-restore', '--configuration', 'Debug'] },
+          release: { args: ['--no-restore', '--configuration', 'Release'] },
+        },
+        dependsOn: ['^build'],
+        cache: true,
+        outputs: ['{projectRoot}/bin'],
       },
       'build:net10.0': leaf('net10.0'),
       'build:netstandard2.1': leaf('netstandard2.1'),
@@ -67,24 +72,45 @@ function project(): ProjectConfiguration {
   };
 }
 
+function expectSkipped(merge: () => ProjectConfiguration, message: RegExp) {
+  const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+  try {
+    const result = merge();
+    const skipped = warn.mock.calls
+      .map(([text]) => /Skipping '([^']+)'/.exec(String(text))?.[1])
+      .filter(Boolean);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(message));
+    expect(skipped.length).toBeGreaterThan(0);
+    for (const name of skipped) {
+      expect(result.targets![name!]).toBeUndefined();
+    }
+    expect(result.targets!.build.command).toBe('dotnet build');
+  } finally {
+    warn.mockRestore();
+  }
+}
+
 describe('TFM variant integration with Nx', () => {
-  it('rejects an empty unevaluated default configuration instead of losing required arguments', () => {
-    expect(() =>
-      mergeUserTargetConfigurations(project(), {
-        build: { defaultConfiguration: '' },
-      })
-    ).toThrow(/Unsupported default configuration/);
+  it('skips variants for an empty unevaluated default configuration instead of losing required arguments', () => {
+    expectSkipped(
+      () =>
+        mergeUserTargetConfigurations(project(), {
+          build: { defaultConfiguration: '' },
+        }),
+      /Unsupported default configuration/
+    );
   });
 
   it.each([undefined, 'debug', 'release'])(
-    'schedules the aggregate and every matching %s leaf configuration',
+    'schedules the all-framework build alone and each %s leaf on its own',
     (configuration) => {
       const data = mergeUserTargetConfigurations(project(), {});
       const graph: ProjectGraph = {
         nodes: { app: { name: 'app', type: 'lib', data } },
         dependencies: { app: [] },
       };
-      const tasks = createTaskGraph(
+      const config = configuration ?? 'debug';
+      const base = createTaskGraph(
         graph,
         {},
         ['app'],
@@ -92,30 +118,24 @@ describe('TFM variant integration with Nx', () => {
         configuration,
         {}
       );
-      const config = configuration ?? 'debug';
-      expect(Object.keys(tasks.tasks).sort()).toEqual(
-        [
-          `app:build:${config}`,
-          `app:build:net10.0:${config}`,
-          `app:build:netstandard2.1:${config}`,
-        ].sort()
-      );
-      expect(tasks.tasks[`app:build:${config}`].cache).toBe(false);
-      expect(
-        tasks.dependencies[`app:build:${config}`].map((edge) => edge.id).sort()
-      ).toEqual(
-        [
-          `app:build:net10.0:${config}`,
-          `app:build:netstandard2.1:${config}`,
-        ].sort()
-      );
+      expect(Object.keys(base.tasks)).toEqual([
+        configuration ? `app:build:${configuration}` : 'app:build',
+      ]);
       for (const tfm of ['net10.0', 'netstandard2.1']) {
+        const tasks = createTaskGraph(
+          graph,
+          {},
+          ['app'],
+          [`build:${tfm}`],
+          configuration,
+          {}
+        );
         const task = tasks.tasks[`app:build:${tfm}:${config}`];
+        expect(Object.keys(tasks.tasks)).toEqual([task.id]);
         expect(task.outputs).toEqual([
           `Debug/app/bin/${config}/${tfm}/**/*`,
           `!Debug/app/bin/${config}/${tfm}/**/publish/**/*`,
         ]);
-        expect(tasks.dependencies[task.id]).toEqual([]);
       }
     }
   );
@@ -141,7 +161,10 @@ describe('TFM variant integration with Nx', () => {
     );
     expect(command).not.toContain('nxOutputs');
     expect(leaf.options.color).toBe(true);
-    expect(result.targets!.build.executor).toBe('nx:noop');
+    expect(result.targets!.build.options.args).toEqual([
+      '--verbosity',
+      'quiet',
+    ]);
   });
 
   it.each([
@@ -170,30 +193,36 @@ describe('TFM variant integration with Nx', () => {
     '--property:Optimize=true',
     '"--property" "EnableExtra=true"',
     '--p:EnableExtra=true',
-  ])('rejects contradictory user arguments: %s', (args) => {
-    expect(() =>
-      mergeUserTargetConfigurations(project(), {
-        build: { options: { args } },
-      })
-    ).toThrow(/Cannot override/);
+  ])('skips variants for contradictory user arguments: %s', (args) => {
+    expectSkipped(
+      () =>
+        mergeUserTargetConfigurations(project(), {
+          build: { options: { args } },
+        }),
+      /Cannot override/
+    );
   });
 
-  it('rejects properties that could reintroduce an excluded conditional source', () => {
+  it('skips variants for properties that could reintroduce an excluded conditional source', () => {
     const data = project();
     data.targets!['build:net10.0'].inputs = [
       'default',
       '!{projectRoot}/Conditional.cs',
     ];
-    expect(() =>
-      mergeUserTargetConfigurations(data, {
-        build: { options: { args: ['-p:EnableExtra=true'] } },
-      })
-    ).toThrow(/Only --verbosity/);
-    expect(() =>
-      mergeUserTargetConfigurations(data, {
-        build: { options: { property: 'EnableExtra=true' } },
-      })
-    ).toThrow(/Only --verbosity/);
+    expectSkipped(
+      () =>
+        mergeUserTargetConfigurations(data, {
+          build: { options: { args: ['-p:EnableExtra=true'] } },
+        }),
+      /Only --verbosity/
+    );
+    expectSkipped(
+      () =>
+        mergeUserTargetConfigurations(data, {
+          build: { options: { property: 'EnableExtra=true' } },
+        }),
+      /Only --verbosity/
+    );
   });
 
   it('keeps user execution options, additional CLI options, inputs, and non-build prerequisites', () => {
@@ -222,25 +251,31 @@ describe('TFM variant integration with Nx', () => {
     '--ucr',
     '--version-suffix custom',
     '--unknown-switch',
-  ])('rejects non-logging SDK or unknown arguments: %s', (args) => {
-    expect(() =>
-      mergeUserTargetConfigurations(project(), { build: { options: { args } } })
-    ).toThrow(/Only --verbosity/);
+  ])('skips variants for non-logging SDK or unknown arguments: %s', (args) => {
+    expectSkipped(
+      () =>
+        mergeUserTargetConfigurations(project(), {
+          build: { options: { args } },
+        }),
+      /Only --verbosity/
+    );
   });
 
   it.each([{ env: { EnableExtra: 'true' } }, { envFile: 'conditional.env' }])(
-    'rejects target environments that were not evaluated: %j',
+    'skips variants for target environments that were not evaluated: %j',
     (options) => {
-      expect(() =>
-        mergeUserTargetConfigurations(project(), { build: { options } })
-      ).toThrow(/target environment/);
+      expectSkipped(
+        () => mergeUserTargetConfigurations(project(), { build: { options } }),
+        /target environment/
+      );
     }
   );
 
   it.each([{ parallelism: true }, { outputs: ['{projectRoot}/bin'] }])(
-    'rejects unsafe ownership overrides %j',
+    'skips variants for unsafe ownership overrides %j',
     (build) => {
-      expect(() => mergeUserTargetConfigurations(project(), { build })).toThrow(
+      expectSkipped(
+        () => mergeUserTargetConfigurations(project(), { build }),
         /execution\/cache safety/
       );
     }
@@ -249,38 +284,75 @@ describe('TFM variant integration with Nx', () => {
   it('does not re-enable caching disabled for evaluated safety reasons', () => {
     const data = project();
     data.targets!['build:net10.0'].cache = false;
-    expect(() =>
-      mergeUserTargetConfigurations(data, { build: { cache: true } })
-    ).toThrow(/execution\/cache safety/);
+    expectSkipped(
+      () => mergeUserTargetConfigurations(data, { build: { cache: true } }),
+      /execution\/cache safety/
+    );
   });
 
-  it('rejects hidden unparsed executor arguments', () => {
-    expect(() =>
-      mergeUserTargetConfigurations(project(), {
-        build: { options: { __unparsed__: ['--nxArgs=--no-restore'] } },
-      })
-    ).toThrow(/Cannot override/);
+  it('skips variants for hidden unparsed executor arguments', () => {
+    expectSkipped(
+      () =>
+        mergeUserTargetConfigurations(project(), {
+          build: { options: { __unparsed__: ['--nxArgs=--no-restore'] } },
+        }),
+      /Cannot override/
+    );
   });
 
-  it('uses the same default Release configuration on aggregate and leaves', () => {
+  it('applies a base default configuration to the base build and its leaves', () => {
     const data = mergeUserTargetConfigurations(project(), {
       build: { defaultConfiguration: 'release' },
     });
-    const graph: ProjectGraph = {
-      nodes: { app: { name: 'app', type: 'lib', data } },
-      dependencies: { app: [] },
-    };
-    const result = createTaskGraph(
-      graph,
-      {},
-      ['app'],
-      ['build'],
-      undefined,
-      {}
+    expect(data.targets!.build.defaultConfiguration).toBe('release');
+    expect(data.targets!['build:net10.0'].defaultConfiguration).toBe('release');
+    expect(data.targets!['build:netstandard2.1'].defaultConfiguration).toBe(
+      'release'
     );
-    expect(
-      Object.values(result.tasks).map((task) => task.target.configuration)
-    ).toEqual(['release', 'release', 'release']);
+  });
+
+  it('layers base test config onto test leaves without dropping their framework arguments', () => {
+    const node = project();
+    node.targets!['test:net10.0'] = {
+      command: 'dotnet test',
+      defaultConfiguration: 'debug',
+      options: { cwd: '{projectRoot}' },
+      configurations: {
+        debug: {
+          args: [
+            '--no-build',
+            '--framework',
+            'net10.0',
+            '--configuration',
+            'Debug',
+          ],
+        },
+      },
+      dependsOn: ['build:net10.0'],
+      outputs: ['{projectRoot}/TestResults/net10.0'],
+      metadata: { variantOf: 'test', targetFramework: 'net10.0' },
+    };
+
+    const result = mergeUserTargetConfigurations(node, {
+      test: {
+        options: { args: ['--filter', 'Category=Unit'] },
+        dependsOn: ['lint'],
+        outputs: ['{projectRoot}/elsewhere'],
+      },
+    });
+
+    const leaf = result.targets!['test:net10.0'];
+    expect(leaf.configurations!.debug.args).toEqual([
+      '--no-build',
+      '--framework',
+      'net10.0',
+      '--configuration',
+      'Debug',
+      '--filter Category=Unit',
+    ]);
+    expect(leaf.dependsOn).toEqual(['build:net10.0']);
+    expect(leaf.outputs).toEqual(['{projectRoot}/TestResults/net10.0']);
+    expect(result.targets!.test.dependsOn).toEqual(['lint']);
   });
 
   it('removes disabled variants and keeps independent target groups', () => {
