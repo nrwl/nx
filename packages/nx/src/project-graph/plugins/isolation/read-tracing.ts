@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -22,6 +23,7 @@ import { workspaceRoot } from '../../../utils/workspace-root';
 import { readNxJson } from '../../../config/nx-json';
 import { isAnalyticsEnabled } from '../../../utils/analytics-enabled';
 import { hostValue, PACKAGE_MANAGER_ENV } from '../../../utils/host-value';
+import { logger } from '../../../utils/logger';
 import {
   detectPackageManager,
   getPackageManagerVersion,
@@ -82,23 +84,46 @@ function tracerFileName(): string | null {
   }
 }
 
-/** The platform packages that ship a tracer for this process, in lookup order. */
-function tracerPackages(): string[] {
+/** The platform package that ships a tracer for this process. */
+function tracerPackage(): string | null {
   switch (process.platform) {
     case 'darwin':
-      return [`@nx/nx-darwin-${process.arch}`];
+      return `@nx/nx-darwin-${process.arch}`;
     case 'linux':
       return process.arch === 'arm'
-        ? ['@nx/nx-linux-arm-gnueabihf']
-        : [
-            `@nx/nx-linux-${process.arch}-gnu`,
-            `@nx/nx-linux-${process.arch}-musl`,
-          ];
+        ? '@nx/nx-linux-arm-gnueabihf'
+        : `@nx/nx-linux-${process.arch}-${isMusl() ? 'musl' : 'gnu'}`;
     case 'win32':
-      return [`@nx/nx-win32-${process.arch}-msvc`];
+      return `@nx/nx-win32-${process.arch}-msvc`;
     default:
-      return [];
+      return null;
   }
+}
+
+// How native-bindings.js decides, without its child-process fallback.
+function isMusl(): boolean {
+  try {
+    return readFileSync('/usr/bin/ldd', 'utf-8').includes('musl');
+  } catch {
+    // Skips the network lookups that make a report slow.
+    (process.report as { excludeNetwork?: boolean }).excludeNetwork = true;
+    const report = process.report.getReport() as {
+      header?: { glibcVersionRuntime?: string };
+    };
+    return !report.header?.glibcVersionRuntime;
+  }
+}
+
+/**
+ * Whether the loader would preload `tracer` and nothing else. It splits
+ * LD_PRELOAD on whitespace and colons, and DYLD_INSERT_LIBRARIES on colons, so
+ * each piece of a path containing one is preloaded as a library of its own.
+ */
+export function isPreloadSafe(
+  tracer: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  return platform === 'win32' || !/[\s:]/.test(tracer);
 }
 
 let tracerPath: string | null | undefined;
@@ -114,7 +139,8 @@ export function findTracer(): string | null {
     return tracerPath;
   }
   const candidates = [join(nativeDir, file)];
-  for (const pkg of tracerPackages()) {
+  const pkg = tracerPackage();
+  if (pkg) {
     try {
       candidates.push(
         join(dirname(require.resolve(`${pkg}/package.json`)), file)
@@ -123,7 +149,13 @@ export function findTracer(): string | null {
       // Not installed for this platform variant.
     }
   }
-  tracerPath = candidates.find(isComplete) ?? null;
+  const complete = candidates.filter(isComplete);
+  tracerPath = complete.find((tracer) => isPreloadSafe(tracer)) ?? null;
+  if (!tracerPath && complete.length) {
+    logger.verbose(
+      `[read-tracing] not tracing plugin workers: the tracer path ${complete[0]} contains a character the dynamic loader splits on`
+    );
+  }
   return tracerPath;
 }
 
