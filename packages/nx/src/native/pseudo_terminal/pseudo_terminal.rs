@@ -425,6 +425,7 @@ fn create_open_pty(
     let master_arc: MasterArc = Arc::new(Mutex::new(Some(master)));
     let reader_finished = spawn_output_reader(
         reader,
+        writer_arc.clone(),
         is_within_nx_tui,
         parser,
         stdout_tx,
@@ -460,8 +461,55 @@ fn close_open_pty(open: OpenPty, live_writer: &LiveWriter) {
     *open.writer.lock() = closed;
 }
 
+/// Finds `ESC[6n` in pty output, including one split across reads.
+#[derive(Default)]
+struct CursorQueryScanner {
+    matched: usize,
+}
+
+impl CursorQueryScanner {
+    const QUERY: &'static [u8] = b"\x1b[6n";
+
+    fn feed(&mut self, chunk: &[u8]) -> bool {
+        let mut found = false;
+        for &byte in chunk {
+            self.matched = if byte == Self::QUERY[self.matched] {
+                self.matched + 1
+            } else {
+                usize::from(byte == Self::QUERY[0])
+            };
+            if self.matched == Self::QUERY.len() {
+                found = true;
+                self.matched = 0;
+            }
+        }
+        found
+    }
+}
+
+/// ConPTY asks its host where the cursor is and holds the child's console
+/// attach until it is told, so the command never starts without this reply.
+fn report_cursor_position(writer: &WriterArc, parser: &ParserArc, is_within_nx_tui: bool) {
+    let (row, col) = if is_within_nx_tui {
+        parser.read().screen().cursor_position()
+    } else {
+        crossterm::cursor::position()
+            .map(|(col, row)| (row, col))
+            .unwrap_or((0, 0))
+    };
+    let report = format!("\x1b[{};{}R", row + 1, col + 1);
+    let mut writer = writer.lock();
+    if let Err(e) = writer
+        .write_all(report.as_bytes())
+        .and_then(|_| writer.flush())
+    {
+        debug!("Failed to report the cursor position to the pty: {}", e);
+    }
+}
+
 fn spawn_output_reader(
     mut reader: impl Read + Send + 'static,
+    writer: WriterArc,
     is_within_nx_tui: bool,
     parser: ParserArc,
     stdout_tx: Sender<PtyOutput>,
@@ -495,9 +543,16 @@ fn spawn_output_reader(
         // raw bytes, so a running child still talks to the real terminal.
         let mut capture_filter = super::strip_queries::QueryFilter::new();
         let mut capture_decoder = super::utf8_carry::Utf8Carry::default();
+        let mut cursor_queries = CursorQueryScanner::default();
 
         'read_loop: loop {
             if let Ok(len) = reader.read(&mut buf) {
+                // Only on Windows: ConPTY answers a child's own queries, so
+                // any that reach us are its own. A unix pty passes the
+                // child's through for the real terminal to answer.
+                if cfg!(windows) && cursor_queries.feed(&buf[..len]) {
+                    report_cursor_position(&writer, &parser, is_within_nx_tui);
+                }
                 if len == 0 {
                     // EOF — flush any remaining buffered data before exiting
                     if is_within_nx_tui && !pending_tui_buf.is_empty() {
@@ -636,7 +691,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore] // hangs on Windows
     fn can_run_commands() {
         let mut i = 0;
         let mut pseudo_terminal = PseudoTerminal::new(PseudoTerminalOptions::default()).unwrap();
@@ -645,10 +699,38 @@ mod tests {
             let cp1 = pseudo_terminal
                 .run_command(String::from("whoami"), None, None, None, None, None, None)
                 .unwrap();
-            cp1.wait_receiver.recv().unwrap();
+            let exit = cp1
+                .wait_receiver
+                .recv_timeout(Duration::from_secs(30))
+                .expect("command did not exit");
+            assert_eq!(exit, "Success");
             i += 1;
         }
         drop(pseudo_terminal);
+    }
+}
+
+#[cfg(test)]
+mod cursor_query_tests {
+    use super::*;
+
+    #[test]
+    fn finds_a_query_split_across_reads() {
+        let mut scanner = CursorQueryScanner::default();
+        assert!(!scanner.feed(b"output\x1b["));
+        assert!(scanner.feed(b"6n"));
+    }
+
+    #[test]
+    fn restarts_on_an_escape_inside_a_partial_match() {
+        let mut scanner = CursorQueryScanner::default();
+        assert!(scanner.feed(b"\x1b[\x1b[6n"));
+    }
+
+    #[test]
+    fn ignores_other_sequences() {
+        let mut scanner = CursorQueryScanner::default();
+        assert!(!scanner.feed(b"\x1b[6m\x1b[5n\x1b[?6n"));
     }
 }
 
