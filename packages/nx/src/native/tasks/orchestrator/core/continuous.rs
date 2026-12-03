@@ -1004,7 +1004,7 @@ impl Orchestrator {
 }
 
 /// A future that resolves once the sender sends or drops
-fn gate() -> (tokio::sync::oneshot::Sender<()>, SharedUnit) {
+pub(super) fn gate() -> (tokio::sync::oneshot::Sender<()>, SharedUnit) {
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     (
         tx,
