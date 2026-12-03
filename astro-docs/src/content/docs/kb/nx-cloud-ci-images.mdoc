@@ -10,7 +10,7 @@ topics:
 ---
 
 Every Nx Cloud CI job and every worker runs in the image its launch template sets under [`image`](/docs/kb/launch-templates#launch-templatestemplate-nameimage).
-The `ubuntu24.04-node24.22-v2` and `ubuntu26.04-node24.22-v1` images include many of the command-line tools that steps written for GitHub-hosted Ubuntu runners call, such as `jq`, `yq`, `gh`, and `zip`.
+The `ubuntu24.04-node24.22-v2` and `ubuntu26.04-node24.22-v1` images include common command-line tools such as `jq`, `yq`, `gh`, and `zip`.
 
 {% aside type="caution" title="Pre-built templates use an older image" %}
 The pre-built launch templates, such as `linux-medium-js`, use `ubuntu22.04-node24.14-v1`, which was built before these command-line tools were added. Commands such as `jq` aren't in it.
@@ -145,7 +145,7 @@ Install them with `install-mise` or one of the `if-present` steps.
 ## Switch a launch template to a new image
 
 Set `image` in your launch template to `ubuntu24.04-node24.22-v2` or `ubuntu26.04-node24.22-v1`.
-Pick the image whose Ubuntu release matches the runner your steps were written for.
+Pick the image for the Ubuntu release your steps need.
 
 To keep a pre-built template's name and steps, copy it from the [pre-built templates](https://github.com/nrwl/nx-cloud-workflows/blob/main/launch-templates/linux.yaml) into `.nx/pipelines/ci.yaml` and change `image`.
 A template defined in `ci.yaml` is used instead of a pre-built template with the same name.
