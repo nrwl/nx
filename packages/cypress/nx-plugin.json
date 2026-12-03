@@ -1,0 +1,8 @@
+{
+  "plugins": {
+    "./plugin": {
+      "name": "@nx/cypress/plugin",
+      "createNodes": "**/cypress.config.{js,ts,mjs,cjs}"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "plugins": {
+    "./plugin": {
+      "name": "@nx/rspack/plugin",
+      "createNodes": "**/rspack.config.{js,ts,mjs,mts,cjs,cts}"
+    }
+  }
+}

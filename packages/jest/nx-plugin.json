@@ -1,0 +1,8 @@
+{
+  "plugins": {
+    "./plugin": {
+      "name": "@nx/jest/plugin",
+      "createNodes": "**/jest.config.{cjs,mjs,js,cts,mts,ts}"
+    }
+  }
+}
