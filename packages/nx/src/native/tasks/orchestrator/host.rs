@@ -188,34 +188,23 @@ impl HostCalls<'_> {
             .await
     }
 
-    pub async fn cache_put(&self, results: &[TaskResult]) -> anyhow::Result<()> {
-        self.call_unit("cachePut", json!({ "results": results }))
-            .await
-    }
-
-    /// Leaves each run task's output at its terminal output path, once
-    pub async fn persist_terminal_outputs(
+    /// `postRunSteps` up to `endTasks`: prints a planned task's output
+    /// (`exited`), stamps end times, persists terminal outputs, caches
+    /// `cache` (id and code to store), and hands the daemon `record`
+    pub async fn post_run_steps(
         &self,
         results: &[TaskResult],
-        written_by_cache: &[String],
-    ) -> anyhow::Result<()> {
-        self.call_unit(
-            "persistTerminalOutputs",
-            json!({ "results": results, "writtenByCache": written_by_cache }),
-        )
-        .await
-    }
-
-    /// Hands the daemon the outputs of `record`, and drops the copied file
-    /// lists of `release`
-    pub async fn record_outputs(
-        &self,
+        exited: Option<&str>,
+        cache: &[(String, i32)],
         record: &[String],
-        release: &[String],
     ) -> anyhow::Result<()> {
+        let cache: Vec<Value> = cache
+            .iter()
+            .map(|(id, code)| json!({ "taskId": id, "code": code }))
+            .collect();
         self.call_unit(
-            "recordOutputs",
-            json!({ "record": record, "release": release }),
+            "postRunSteps",
+            json!({ "results": results, "exited": exited, "cache": cache, "record": record }),
         )
         .await
     }
@@ -302,12 +291,6 @@ impl HostCalls<'_> {
             .await
     }
 
-    /// `task.endTime ??= now`
-    pub async fn mark_ended(&self, task_ids: &[String]) -> anyhow::Result<()> {
-        self.call_unit("markEnded", json!({ "taskIds": task_ids }))
-            .await
-    }
-
     /// Starts a task's process, or returns the commands for this thread to
     /// spawn. `is_last_task`: nothing else will run alongside it.
     pub async fn run_task(
@@ -336,20 +319,6 @@ impl HostCalls<'_> {
         self.call_unit(
             "taskProcessStarted",
             json!({ "taskId": task_id, "pid": pid }),
-        )
-        .await
-    }
-
-    /// What `launchTask` does when a run-commands task exits
-    pub async fn planned_task_exited(
-        &self,
-        task_id: &str,
-        code: i32,
-        terminal_output: &str,
-    ) -> anyhow::Result<()> {
-        self.call_unit(
-            "plannedTaskExited",
-            json!({ "taskId": task_id, "code": code, "terminalOutput": terminal_output }),
         )
         .await
     }
