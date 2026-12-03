@@ -745,14 +745,31 @@ export class NativeTaskOrchestrator {
       );
     },
 
-    copyFilesFromCache: async ({ taskId }: { taskId: string }) => {
-      const task = this.task(taskId);
-      const files = await this.cache.copyFilesFromCache(
-        task.hash!,
-        this.cachedResults.get(taskId)!,
-        task.outputs
+    finalizeCacheHits: async ({
+      hits,
+    }: {
+      hits: { taskId: string; status: TaskStatus; copy: boolean }[];
+    }) => {
+      await Promise.all(
+        hits
+          .filter(({ copy }) => copy)
+          .map(async ({ taskId }) => {
+            const task = this.task(taskId);
+            const files = await this.cache.copyFilesFromCache(
+              task.hash!,
+              this.cachedResults.get(taskId)!,
+              task.outputs
+            );
+            if (files) this.copiedOutputFiles.set(taskId, files);
+          })
       );
-      if (files) this.copiedOutputFiles.set(taskId, files);
+      for (const { taskId, status } of hits) {
+        this.options.lifeCycle.printTaskTerminalOutput?.(
+          this.task(taskId),
+          status,
+          this.cachedResults.get(taskId)!.terminalOutput
+        );
+      }
     },
 
     startTasks: async ({
@@ -822,8 +839,12 @@ export class NativeTaskOrchestrator {
       );
     },
 
-    scheduleTask: async ({ taskId }: { taskId: string }) => {
-      await this.options.lifeCycle.scheduleTask?.(this.task(taskId));
+    scheduleTasks: async ({ taskIds }: { taskIds: string[] }) => {
+      await Promise.all(
+        taskIds.map((id) =>
+          this.options.lifeCycle.scheduleTask?.(this.task(id))
+        )
+      );
     },
 
     onReadinessHold: async ({ producerIds }: { producerIds: string[] }) => {
