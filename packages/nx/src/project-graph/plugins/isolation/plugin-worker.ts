@@ -113,6 +113,45 @@ function markTrace(kind: 'begin' | 'end', traceId: string | undefined) {
   }
 }
 
+/**
+ * Runs a graph hook between its trace markers, recording the environment it
+ * reads on top of what loading read. With `bypassPluginCaches` the plugin's own
+ * result caches are off for the call, so it reads every input.
+ */
+async function traced<T>(
+  traceId: string | undefined,
+  bypassPluginCaches: boolean | undefined,
+  call: () => T | Promise<T>
+): Promise<{ result: T; envReads: EnvReads | undefined }> {
+  const pluginCaches = process.env.NX_CACHE_PROJECT_GRAPH;
+  if (bypassPluginCaches) {
+    process.env.NX_CACHE_PROJECT_GRAPH = 'false';
+  }
+  markTrace('begin', traceId);
+  const envRecorder = traceId ? recordEnvReads() : null;
+  try {
+    const result = await call();
+    const callEnvReads = envRecorder?.stop();
+    return {
+      result,
+      envReads: callEnvReads && {
+        names: [...(loadEnvReads?.names ?? []), ...callEnvReads.names],
+        all: !!loadEnvReads?.all || callEnvReads.all,
+      },
+    };
+  } finally {
+    envRecorder?.stop();
+    markTrace('end', traceId);
+    if (bypassPluginCaches) {
+      if (pluginCaches === undefined) {
+        delete process.env.NX_CACHE_PROJECT_GRAPH;
+      } else {
+        process.env.NX_CACHE_PROJECT_GRAPH = pluginCaches;
+      }
+    }
+  }
+}
+
 const socketPath = process.argv[2];
 const expectedPluginName = process.argv[3];
 // The host's root, passed explicitly rather than re-resolved: a host that set
@@ -294,56 +333,40 @@ const server = createServer((socket) => {
             bypassPluginCaches,
           }) =>
             withErrorHandling(async () => {
-              const pluginCaches = process.env.NX_CACHE_PROJECT_GRAPH;
-              if (bypassPluginCaches) {
-                process.env.NX_CACHE_PROJECT_GRAPH = 'false';
-              }
-              markTrace('begin', traceId);
-              const envRecorder = traceId ? recordEnvReads() : null;
-              try {
-                const result = await requireHook(plugin, 'createNodes')[1](
-                  configFiles,
-                  context
-                );
-                const callEnvReads = envRecorder?.stop();
-                return {
-                  result,
-                  envReads: callEnvReads && {
-                    names: [
-                      ...(loadEnvReads?.names ?? []),
-                      ...callEnvReads.names,
-                    ],
-                    all: !!loadEnvReads?.all || callEnvReads.all,
-                  },
-                  success: true as const,
-                };
-              } finally {
-                envRecorder?.stop();
-                markTrace('end', traceId);
-                if (bypassPluginCaches) {
-                  if (pluginCaches === undefined) {
-                    delete process.env.NX_CACHE_PROJECT_GRAPH;
-                  } else {
-                    process.env.NX_CACHE_PROJECT_GRAPH = pluginCaches;
-                  }
-                }
-              }
-            }),
-          createDependencies: async ({ context }) =>
-            withErrorHandling(async () => {
-              const result = await requireHook(
-                plugin,
-                'createDependencies'
-              )(context);
-              return { dependencies: result, success: true as const };
-            }),
-          createMetadata: async ({ graph, context }) =>
-            withErrorHandling(async () => {
-              const result = await requireHook(plugin, 'createMetadata')(
-                graph,
-                context
+              const { result, envReads } = await traced(
+                traceId,
+                bypassPluginCaches,
+                () =>
+                  requireHook(plugin, 'createNodes')[1](configFiles, context)
               );
-              return { metadata: result, success: true as const };
+              return { result, envReads, success: true as const };
+            }),
+          createDependencies: async ({
+            context,
+            traceId,
+            bypassPluginCaches,
+          }) =>
+            withErrorHandling(async () => {
+              const { result, envReads } = await traced(
+                traceId,
+                bypassPluginCaches,
+                () => requireHook(plugin, 'createDependencies')(context)
+              );
+              return { dependencies: result, envReads, success: true as const };
+            }),
+          createMetadata: async ({
+            graph,
+            context,
+            traceId,
+            bypassPluginCaches,
+          }) =>
+            withErrorHandling(async () => {
+              const { result, envReads } = await traced(
+                traceId,
+                bypassPluginCaches,
+                () => requireHook(plugin, 'createMetadata')(graph, context)
+              );
+              return { metadata: result, envReads, success: true as const };
             }),
           preTasksExecution: async ({ context }) =>
             withErrorHandling(async () => {
