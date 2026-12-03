@@ -125,6 +125,8 @@ pub fn spawn(cmd: &CommandBuilder, tty: &Path) -> Option<io::Result<u32>> {
                 libc::SIGQUIT,
                 libc::SIGTERM,
                 libc::SIGALRM,
+                // Node ignores it; std's Command resets it for every child too
+                libc::SIGPIPE,
             ] {
                 libc::sigaddset(&mut defaults, signo);
             }
@@ -238,5 +240,12 @@ mod tests {
         use std::os::unix::process::ExitStatusExt;
         let (_, status) = run("kill -TERM $$", "/");
         assert_eq!(status.signal(), Some(libc::SIGTERM));
+    }
+
+    #[test]
+    fn dies_of_sigpipe_although_the_parent_ignores_it() {
+        use std::os::unix::process::ExitStatusExt;
+        let (_, status) = run("kill -PIPE $$", "/");
+        assert_eq!(status.signal(), Some(libc::SIGPIPE));
     }
 }
