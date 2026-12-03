@@ -39,7 +39,7 @@ export function syncHandler(options: SyncOptions): Promise<number> {
     const syncGenerators = Array.from(
       new Set([...globalGenerators, ...taskGenerators])
     );
-    const results = await getSyncGeneratorChanges(syncGenerators);
+    const results = await getSyncGeneratorChanges(syncGenerators, projectGraph);
 
     if (!results.length) {
       output.success({
