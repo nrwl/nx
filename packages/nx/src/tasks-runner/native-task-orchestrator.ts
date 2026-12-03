@@ -166,6 +166,11 @@ export class NativeTaskOrchestrator {
   private copiedOutputFiles = new Map<string, OutputFile[]>();
   private tasksWithPersistedOutput = new Set<string>();
   private runningTasks = new Map<string, RunningTask>();
+  // Taken at launch: a RunningTask drops onExit listeners added after it exits
+  private taskResults = new Map<
+    string,
+    Promise<{ code: number; terminalOutput: string }>
+  >();
   private runningRunCommandsTasks = new Map<string, RunningTask>();
   private waitingLogged = new Set<string>();
   private readonly runningTasksService = getProcessRunningTasksService();
@@ -852,6 +857,10 @@ export class NativeTaskOrchestrator {
       () => isLastTask
     );
     this.runningTasks.set(taskId, runningTask);
+    const results = runningTask.getResults();
+    // Awaited by taskOutcome
+    results.catch(() => {});
+    this.taskResults.set(taskId, results);
     return null;
   }
 
@@ -1236,11 +1245,10 @@ export class NativeTaskOrchestrator {
     },
 
     taskOutcome: async ({ taskId }: { taskId: string }) => {
-      const runningTask = this.runningTasks.get(taskId);
       try {
         // Rejects if run-commands cannot start or a forked child died before
         // writing its log, so postRunSteps writes the log instead
-        return await runningTask!.getResults();
+        return await this.taskResults.get(taskId)!;
       } catch (e) {
         this.tasksWithPersistedOutput.delete(taskId);
         return {
@@ -1249,6 +1257,7 @@ export class NativeTaskOrchestrator {
         };
       } finally {
         this.runningTasks.delete(taskId);
+        this.taskResults.delete(taskId);
       }
     },
 
