@@ -257,7 +257,6 @@ const learnGroups: SidebarItems = [
             link: 'enterprise/publish-conformance-rules-to-nx-cloud',
           },
           { label: 'Custom workflows', link: 'enterprise/custom-workflows' },
-          { label: 'Activate license', link: 'enterprise/activate-license' },
           {
             label: 'Single tenant',
             collapsed: true,
