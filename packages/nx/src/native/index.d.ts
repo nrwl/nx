@@ -233,7 +233,7 @@ export declare class NativeTaskOrchestrator {
   /** A continuous task's process exited; resolves once that is handled */
   continuousTaskExited(taskId: string, code: number): Promise<undefined>
   readinessVerdict(taskId: string, verdict: NativeProbeVerdict): Promise<undefined>
-  /** Ends the orchestrator thread once queued calls finish */
+  /** Ends the orchestrator thread; calls still in flight are cancelled and reject */
   dispose(): void
 }
 
