@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify, stripVTControlCharacters } from 'node:util';
 import type { MatrixResult } from './process-result';
 
@@ -170,7 +171,44 @@ function extractEvidence(raw: string, project: string): Evidence {
   return { tasks, detail: error?.trim() };
 }
 
-function lookupFailureReason(error: unknown): string {
+function ghStderr(error: Error) {
+  return 'stderr' in error && typeof error.stderr === 'string'
+    ? error.stderr
+    : '';
+}
+
+function httpStatus(error: Error) {
+  return /(?:^gh: |\()HTTP (\d{3})\b/m.exec(ghStderr(error))?.[1];
+}
+
+// gh's error text can quote a request URL and its query string, so warnings
+// name a known error instead of copying the text.
+const ghErrorKinds: [RegExp, string][] = [
+  [/rate limit/i, 'rate limit'],
+  [/\bstream error: stream ID \d+; CANCEL\b/, 'HTTP/2 stream cancelled'],
+  [/\bstream error: stream ID \d+; /, 'HTTP/2 stream error'],
+  [
+    /connection reset by peer|unexpected EOF|: EOF$|sent GOAWAY/m,
+    'connection closed',
+  ],
+  [
+    /i\/o timeout|TLS handshake timeout|Client\.Timeout exceeded|context deadline exceeded/,
+    'network timeout',
+  ],
+  [/^error connecting to |connection refused/m, 'connection failed'],
+  // gh parses REST JSON only from error responses, so these mean GitHub sent
+  // an error status with an empty, cut-off or non-JSON body.
+  [
+    /unexpected end of JSON input|^invalid character /m,
+    'unreadable error response',
+  ],
+];
+
+function ghErrorKind(stderr: string) {
+  return ghErrorKinds.find(([pattern]) => pattern.test(stderr))?.[1];
+}
+
+function lookupFailureReason(error: unknown, withErrorKind = false): string {
   if (!(error instanceof Error)) return 'unexpected error';
   if (error instanceof SyntaxError) return 'invalid JSON';
   if (error.name === 'AbortError' || error.name === 'TimeoutError')
@@ -178,13 +216,37 @@ function lookupFailureReason(error: unknown): string {
   if ('code' in error && error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
     return 'response exceeded the size limit';
   if ('killed' in error && error.killed) return 'command timed out';
-  if ('stderr' in error && typeof error.stderr === 'string') {
-    const status = /(?:^gh: |\()HTTP (\d{3})\b/m.exec(error.stderr)?.[1];
-    if (status) return `HTTP ${status}`;
+  const status = httpStatus(error);
+  if (status) return `HTTP ${status}`;
+  if ('code' in error && typeof error.code === 'number') {
+    const kind = withErrorKind && ghErrorKind(ghStderr(error));
+    return `gh exited with code ${error.code}${kind ? `: ${kind}` : ''}`;
   }
-  if ('code' in error && typeof error.code === 'number')
-    return `gh exited with code ${error.code}`;
   return 'unexpected error';
+}
+
+function isRetryable(error: unknown) {
+  if (!(error instanceof Error)) return false;
+  if (!('code' in error) || typeof error.code !== 'number') return false;
+  const status = httpStatus(error);
+  if (status !== undefined) {
+    const code = Number(status);
+    return code === 408 || code >= 500;
+  }
+  // A rate limit asks for a wait that can outlast the deadline. gh omits the
+  // status for some error bodies, so its message is the only sign of one.
+  return ghErrorKind(ghStderr(error)) !== 'rate limit';
+}
+
+function isRateLimited(error: unknown) {
+  if (!(error instanceof Error)) return false;
+  const status = httpStatus(error);
+  // A 403 without rate-limit text can come from the storage that serves a log.
+  return (
+    status === '429' ||
+    ((!status || status === '403') &&
+      ghErrorKind(ghStderr(error)) === 'rate limit')
+  );
 }
 
 function findFailedStep(job?: Job) {
@@ -269,18 +331,28 @@ async function getJobDetails(rows: MatrixResult[]) {
         maxBuffer: 10 * 1024 * 1024,
       })
     ).stdout;
-  try {
-    const data = await api([
-      `repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100`,
+  // GitHub ends requests that take over 10 seconds. 100-job pages come close.
+  const listJobs = () =>
+    api([
+      `repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=50`,
       '--paginate',
       '--slurp',
     ]);
+  try {
+    const data = await listJobs().catch(async (error: unknown) => {
+      if (!isRetryable(error)) throw error;
+      console.warn(
+        `Retrying the job lookup (${lookupFailureReason(error, true)}).`
+      );
+      await delay(1000, undefined, { signal });
+      return listJobs();
+    });
     for (const page of JSON.parse(data) as { jobs: Job[] }[]) {
       for (const job of page.jobs) jobs.set(job.name, job);
     }
   } catch (error) {
     console.warn(
-      `Job details unavailable for this run attempt (${lookupFailureReason(error)}).`
+      `Job details unavailable for this run attempt (${lookupFailureReason(error, true)}).`
     );
     return { jobs, evidence };
   }
@@ -300,6 +372,7 @@ async function getJobDetails(rows: MatrixResult[]) {
     );
   });
   pending.push(...missingWithoutFailedStep.slice(0, 4));
+  let rateLimited = false;
   const worker = async () => {
     while (!signal.aborted && pending.length) {
       const row = pending.shift()!;
@@ -313,7 +386,7 @@ async function getJobDetails(rows: MatrixResult[]) {
             signal
           );
           if (detail) evidence.set(name, { detail });
-        } else {
+        } else if (!rateLimited) {
           const raw = await api([
             `repos/${GITHUB_REPOSITORY}/actions/jobs/${job.id}/logs`,
             '--allow-escape-sequences',
@@ -326,6 +399,8 @@ async function getJobDetails(rows: MatrixResult[]) {
         console.warn(
           `${source} unavailable for ${name} (${lookupFailureReason(error)}).`
         );
+        // Annotation lookups send no token, so they continue after a rate limit.
+        if (isRateLimited(error)) rateLimited = true;
       }
     }
   };
