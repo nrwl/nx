@@ -22,7 +22,8 @@ import {
   getNxRequirePaths,
   resolveNxBinFrom,
 } from '../src/utils/installation-directory';
-import { major } from 'semver';
+// Not the semver index: it loads 40 more modules, and `nx --version` runs this.
+import major = require('semver/functions/major');
 import { stripIndents } from '../src/utils/strip-indents';
 import { loadWorkspaceEnv } from './workspace-env';
 import { execSync } from 'child_process';
