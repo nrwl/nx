@@ -73,6 +73,15 @@ pub enum DisplayStatus {
     Shared,
 }
 
+/// The TUI's status for a task: `display` when given, else its run status
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusUpdate {
+    pub task_id: String,
+    pub status: TaskStatus,
+    pub display: Option<DisplayStatus>,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskResult {
@@ -218,6 +227,7 @@ impl HostCalls<'_> {
         cache: &[(String, i32)],
         record: &[String],
         end: &[TaskResult],
+        statuses: &[StatusUpdate],
         group_id: usize,
     ) -> anyhow::Result<()> {
         let cache: Vec<Value> = cache
@@ -232,6 +242,7 @@ impl HostCalls<'_> {
                 "cache": cache,
                 "record": record,
                 "end": end,
+                "statuses": statuses,
                 "groupId": group_id,
             }),
         )
@@ -248,10 +259,16 @@ impl HostCalls<'_> {
     }
 
     /// `endTasks` for results not yet reported
-    pub async fn end_tasks(&self, results: &[TaskResult], group_id: usize) -> anyhow::Result<()> {
+    /// `statuses` are set after `endTasks`, as TaskOrchestrator sets them
+    pub async fn end_tasks(
+        &self,
+        results: &[TaskResult],
+        statuses: &[StatusUpdate],
+        group_id: usize,
+    ) -> anyhow::Result<()> {
         self.call_unit(
             "endTasks",
-            json!({ "results": results, "groupId": group_id }),
+            json!({ "results": results, "statuses": statuses, "groupId": group_id }),
         )
         .await
     }
@@ -269,18 +286,23 @@ impl HostCalls<'_> {
         .await
     }
 
-    /// The TUI's status for a task: `display` when given, else its run status
     pub async fn set_task_status(
         &self,
         task_id: &str,
         status: TaskStatus,
         display: Option<DisplayStatus>,
     ) -> anyhow::Result<()> {
-        self.call_unit(
-            "setTaskStatus",
-            json!({ "taskId": task_id, "status": status, "display": display }),
-        )
+        self.set_task_statuses(&[StatusUpdate {
+            task_id: task_id.to_string(),
+            status,
+            display,
+        }])
         .await
+    }
+
+    pub async fn set_task_statuses(&self, statuses: &[StatusUpdate]) -> anyhow::Result<()> {
+        self.call_unit("setTaskStatuses", json!({ "statuses": statuses }))
+            .await
     }
 
     /// `scheduleTask` for each, concurrently, in one round trip
