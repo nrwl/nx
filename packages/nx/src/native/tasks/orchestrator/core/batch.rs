@@ -4,8 +4,6 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use futures::future::join_all;
-
 use crate::native::tasks::types::TaskGraphEdge;
 
 use super::super::graph::{IndexedTaskGraph, TaskIdx};
@@ -240,9 +238,7 @@ impl Orchestrator {
             .filter(|&t| !self.is_completed(t))
             .collect();
         if !tasks_to_run.is_empty() {
-            for scheduled in join_all(tasks_to_run.iter().map(|&t| self.schedule_task(t))).await {
-                scheduled?;
-            }
+            self.schedule_tasks(&tasks_to_run).await?;
             self.pre_run_steps(&tasks_to_run, group_id).await?;
         }
 
@@ -391,10 +387,7 @@ impl Orchestrator {
                     .iter()
                     .filter_map(|r| self.graph.idx(&r.task_id))
                     .collect();
-                for scheduled in join_all(cached_tasks.iter().map(|&t| self.schedule_task(t))).await
-                {
-                    scheduled?;
-                }
+                self.schedule_tasks(&cached_tasks).await?;
                 self.pre_run_steps(&cached_tasks, group_id).await?;
                 // Replayed from the cache, so not written back
                 self.post_run_steps(&hits, false, group_id).await?;
