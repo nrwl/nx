@@ -15,6 +15,13 @@ vi.mock('../utils/package-manager', () => ({
   detectPackageManager: () => 'npm',
   getPackageManagerVersion,
 }));
+// handleImport loads through `require`, which skips the vi.mock above.
+vi.mock('../utils/handle-import', () => ({
+  handleImport: async (path: string, relativeTo?: string) =>
+    import(
+      relativeTo ? (await import('node:path')).resolve(relativeTo, path) : path
+    ),
+}));
 
 // analytics.ts reads the binding through `require`, which vi.mock does not
 // intercept, so patch the loaded module before analytics.ts captures it.

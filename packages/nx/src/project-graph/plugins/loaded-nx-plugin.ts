@@ -16,7 +16,7 @@ import type {
   ProjectsMetadata,
 } from './public-api';
 import { isIsolationEnabled } from './isolation/enabled';
-import { isDaemonEnabled } from '../../daemon/client/client';
+import { handleImport } from '../../utils/handle-import';
 import {
   rehydrateTerminalOutputs,
   type MaybeStubbedPostTasksExecutionContext,
@@ -173,7 +173,17 @@ export class LoadedNxPlugin {
       this.preTasksExecution = async (context: PreTasksExecutionContext) => {
         const updates = {};
         let originalEnv = process.env;
-        if (isIsolationEnabled() || isDaemonEnabled()) {
+        // Imported on use: the client is a large module, and a plugin worker
+        // has its answer from `isIsolationEnabled` first.
+        if (
+          isIsolationEnabled() ||
+          (
+            await handleImport<typeof import('../../daemon/client/client')>(
+              '../../daemon/client/client.js',
+              __dirname
+            )
+          ).isDaemonEnabled()
+        ) {
           process.env = new Proxy<NodeJS.ProcessEnv>(originalEnv, {
             set: (target, key: string, value) => {
               target[key] = value;

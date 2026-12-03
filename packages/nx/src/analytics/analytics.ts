@@ -12,14 +12,12 @@ import type {
   getEventDimensions as GetEventDimensionsType,
   EventDimensions,
 } from '../native';
-import {
-  getPackageManagerVersion,
-  detectPackageManager,
-} from '../utils/package-manager';
-import { parse, valid } from 'semver';
+import parse = require('semver/functions/parse');
+import valid = require('semver/functions/valid');
 import * as os from 'os';
 import { createHash } from 'crypto';
 import { getCurrentMachineId } from '../utils/machine-id-cache';
+import { handleImport } from '../utils/handle-import';
 import { isCI } from '../utils/is-ci';
 import { generateWorkspaceId } from '../utils/workspace-id';
 import { getDbConnection } from '../utils/db-connection';
@@ -92,7 +90,7 @@ export async function startAnalytics() {
     // uid would collapse whole fleets into one GA "user" (and trip per-user
     // collection caps). GA falls back to cid = workspace for CI traffic.
     const userId = isCI() ? undefined : await getTelemetryUserId(workspaceId);
-    const packageManagerInfo = getPackageManagerInfo();
+    const packageManagerInfo = await getPackageManagerInfo();
 
     const nodeVersion = parse(process.version);
     const nodeVersionString = nodeVersion
@@ -275,7 +273,11 @@ export function flushAnalytics() {
   }
 }
 
-function getPackageManagerInfo() {
+async function getPackageManagerInfo() {
+  // Imported on use: a process with analytics off never needs the module.
+  const { detectPackageManager, getPackageManagerVersion } = await handleImport<
+    typeof import('../utils/package-manager')
+  >('../utils/package-manager.js', __dirname);
   const name = detectPackageManager();
   // `<pm> --version` is a process spawn. The package manager that launched nx
   // already reported its version, and child nx processes inherit ours.
