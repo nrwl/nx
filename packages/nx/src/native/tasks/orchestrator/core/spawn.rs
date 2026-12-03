@@ -223,7 +223,12 @@ impl Orchestrator {
         std::thread::spawn(move || {
             let _ = exit_tx.send(child.wait());
         });
-        calls.task_process_started(id, pid).await?;
+        if let Some(task_processes) = &self.config.task_processes {
+            task_processes.register_task_process(id.to_string(), pid as i32);
+        }
+        if self.config.notify_task_pids {
+            calls.task_process_started(id, pid).await?;
+        }
 
         let mut pending = [Vec::new(), Vec::new()];
         let mut on_chunk = async |event: Event, output: &mut String| -> anyhow::Result<()> {

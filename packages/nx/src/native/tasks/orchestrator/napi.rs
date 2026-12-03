@@ -1,3 +1,4 @@
+use crate::native::metrics::collector::TaskProcessRegistrar;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -74,6 +75,8 @@ pub struct NativeOrchestratorTaskStatic {
 
 #[napi(object)]
 pub struct NativeOrchestratorOptions {
+    /// Something in JS listens for task pids; see `TaskIOService`
+    pub notify_task_pids: bool,
     pub parallel: u32,
     pub bail: bool,
     pub do_not_skip_cache: bool,
@@ -267,6 +270,9 @@ impl NativeTaskOrchestrator {
             &External<Arc<Mutex<NxDbConnection>>>,
         >,
         #[napi(ts_arg_type = "(call: HostCall) => Promise<any>")] host: HostFn,
+        #[napi(ts_arg_type = "ExternalObject<TaskProcessRegistrar> | null")] task_processes: Option<
+            &External<TaskProcessRegistrar>,
+        >,
     ) -> Result<Self> {
         let graph =
             Arc::new(IndexedTaskGraph::new(graph).map_err(|e| Error::from_reason(e.to_string()))?);
@@ -292,6 +298,8 @@ impl NativeTaskOrchestrator {
             })
             .collect();
         let config = OrchestratorConfig {
+            task_processes: task_processes.map(|r| (**r).clone()),
+            notify_task_pids: options.notify_task_pids,
             parallel: options.parallel as usize,
             bail: options.bail,
             do_not_skip_cache: options.do_not_skip_cache,
