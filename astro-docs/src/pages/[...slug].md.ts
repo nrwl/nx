@@ -3,7 +3,8 @@ import { getCollection } from 'astro:content';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expandSidebarGroupCards } from '../utils/llms';
+import { sidebar } from '../../sidebar.mts';
+import { expandSidebarGroupCards, type SidebarConfigItem } from '../utils/llms';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const contentDocsDir = join(__dirname, '../content/docs');
@@ -69,7 +70,12 @@ export const getStaticPaths: GetStaticPaths = async () => {
     paths.push({
       params: { slug },
       props: {
-        rawContent: expandSidebarGroupCards(rawContent, descriptions, siteUrl),
+        rawContent: expandSidebarGroupCards(
+          rawContent,
+          sidebar as SidebarConfigItem[],
+          descriptions,
+          siteUrl
+        ),
       },
     });
   }

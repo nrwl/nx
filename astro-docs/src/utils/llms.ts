@@ -1,5 +1,4 @@
 import { getCollection } from 'astro:content';
-import { sidebar } from '../../sidebar.mts';
 
 export interface DocEntry {
   slug: string;
@@ -81,7 +80,7 @@ export function slugifySidebarLabel(label: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
-type SidebarConfigItem = {
+export type SidebarConfigItem = {
   label?: string;
   link?: string;
   items?: SidebarConfigItem[];
@@ -93,6 +92,7 @@ type SidebarConfigItem = {
  */
 export function expandSidebarGroupCards(
   content: string,
+  sidebar: SidebarConfigItem[],
   descriptions: Map<string, string | undefined>,
   siteUrl: string
 ): string {
@@ -100,7 +100,7 @@ export function expandSidebarGroupCards(
     /\{%\s*sidebar_group_cards\s+group="([^"]+)"\s*\/%\}/g,
     (tag, group: string) => {
       const segments = group.split('/');
-      let items = sidebar as SidebarConfigItem[];
+      let items = sidebar;
       for (const segment of segments) {
         const match = items.find((i) => i.items && i.label === segment);
         if (!match?.items) return tag;
