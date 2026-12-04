@@ -12,6 +12,13 @@
       "implementation": "./dist/src/migrations/update-24-0-0/remove-deprecated-executors",
       "prompt": "./dist/src/migrations/update-24-0-0/finish-inferred-conversion.md",
       "documentation": "./dist/src/migrations/update-24-0-0/remove-deprecated-executors.md"
+    },
+    "update-24-2-0-turn-off-browser-install": {
+      "version": "24.2.0-beta.3",
+      "description": "Turns off the inferred Playwright browser install in `nx.json`; an AI prompt turns it back on when it can match how the workspace installs the browsers today.",
+      "implementation": "./dist/src/migrations/update-24-2-0/turn-off-browser-install",
+      "prompt": "./dist/src/migrations/update-24-2-0/turn-on-browser-install-when-safe.md",
+      "documentation": "./dist/src/migrations/update-24-2-0/turn-off-browser-install.md"
     }
   }
 }
