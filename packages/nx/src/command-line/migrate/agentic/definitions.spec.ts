@@ -171,3 +171,26 @@ describe('antigravity definition', () => {
     }
   );
 });
+
+describe('grok definition', () => {
+  const grok = AGENT_DEFINITIONS.find((d) => d.id === 'grok')!;
+  const originalPlatform = process.platform;
+
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: originalPlatform });
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ['darwin', undefined, join(homedir(), '.grok', 'bin', 'grok')],
+    ['win32', undefined, join(homedir(), '.grok', 'bin', 'grok.exe')],
+    ['darwin', '/opt/grok', join('/opt/grok', 'bin', 'grok')],
+  ])(
+    'returns the well-known path on %s with GROK_HOME %s',
+    (platform, grokHome, expected) => {
+      Object.defineProperty(process, 'platform', { value: platform });
+      vi.stubEnv('GROK_HOME', grokHome);
+      expect(grok.wellKnownPaths()).toEqual([expected]);
+    }
+  );
+});

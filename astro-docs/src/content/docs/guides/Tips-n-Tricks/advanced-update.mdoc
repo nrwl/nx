@@ -209,7 +209,7 @@ Pass `--no-validate` or `--no-agentic` to skip the review instructions.
 Some migrations ship an AI prompt that an installed agent applies for you. The [agentic flow](/docs/features/automate-updating-dependencies#step-2-run-migrations) is interactive by default, but you can control it with flags:
 
 - `--agentic` enables it and resolves the installed agent.
-  Use `--agentic=claude-code` (or `codex`, `opencode`, `copilot`, or `antigravity`) to prefer a specific agent.
+  Use `--agentic=claude-code` (or `codex`, `opencode`, `copilot`, `antigravity`, or `grok`) to prefer a specific agent.
   If the preferred agent is unavailable, Nx warns before falling back to another usable agent.
   If no usable agent is available, Nx exits with an error.
   Use `--no-agentic` to disable the flow.

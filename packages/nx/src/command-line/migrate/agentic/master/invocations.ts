@@ -180,6 +180,18 @@ const builders: Record<
       },
     ],
   }),
+  grok: (ctx) => {
+    // Grok Build takes Claude Code's permission rule syntax.
+    const allowRule = claudeCodeHandoffAllowedTools(ctx.runId);
+    return {
+      args: [
+        ...(allowRule ? ['--allow', allowRule] : []),
+        '--rules',
+        masterInvariant(ctx),
+        masterBootstrapPrompt(ctx),
+      ],
+    };
+  },
 };
 
 export function buildMasterInvocation(

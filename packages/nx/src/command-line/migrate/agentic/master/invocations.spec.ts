@@ -176,4 +176,16 @@ describe('buildMasterInvocation', () => {
       masterBootstrapPrompt(ctx),
     ]);
   });
+
+  it('grok pre-allows the run-scoped handoff write and appends the invariant ahead of the bootstrap', () => {
+    expect(buildMasterInvocation({ id: 'grok' }, ctx)).toEqual({
+      args: [
+        '--allow',
+        `Edit(.nx/migrate-runs/${runId}/handoffs/**)`,
+        '--rules',
+        masterInvariant(ctx),
+        masterBootstrapPrompt(ctx),
+      ],
+    });
+  });
 });
