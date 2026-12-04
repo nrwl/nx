@@ -26,6 +26,8 @@ use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedul
 
 mod batch;
 mod continuous;
+#[cfg(unix)]
+mod plain_child;
 mod spawn;
 #[cfg(all(test, unix))]
 mod tests;

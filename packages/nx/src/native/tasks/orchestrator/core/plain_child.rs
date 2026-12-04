@@ -1,0 +1,384 @@
+//! Starts a plain child as libuv does for `RunningNodeProcess`: `/bin/sh -c`
+//! in a session of its own, stdin inherited, output piped. It uses
+//! posix_spawn where libc allows, since a fork copies the page tables of the
+//! whole Node process.
+
+use std::collections::HashMap;
+use std::ffi::{CStr, CString};
+use std::io;
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
+use std::os::raw::{c_char, c_int};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::process::{ExitStatus, Stdio};
+use std::sync::OnceLock;
+
+use nix::libc;
+
+pub(super) struct PlainChild {
+    pub pid: u32,
+    pub stdout: OwnedFd,
+    pub stderr: OwnedFd,
+}
+
+/// fd 0, if it is open
+pub(super) fn inherited_stdin() -> Option<BorrowedFd<'static>> {
+    // SAFETY: fd 0 stays open for the process's life once it is open here
+    (unsafe { libc::fcntl(0, libc::F_GETFD) } != -1).then(|| unsafe { BorrowedFd::borrow_raw(0) })
+}
+
+pub(super) fn spawn(
+    command: &str,
+    cwd: &str,
+    env: &HashMap<String, String>,
+    stdin: Option<BorrowedFd>,
+) -> io::Result<PlainChild> {
+    let (stdout, stdout_w) = io::pipe()?;
+    let (stderr, stderr_w) = io::pipe()?;
+    // libuv's child makes it blocking, which the parent shares: the open file
+    // is the same. A dup put onto fd 0 drops `uv_tty_init`'s close-on-exec.
+    let stdin = stdin.and_then(|fd| {
+        clear_non_blocking(fd);
+        fd.try_clone_to_owned().ok()
+    });
+    let pid = match posix_spawn(command, cwd, env, stdin.as_ref(), &stdout_w, &stderr_w) {
+        Some(spawned) => spawned?,
+        None => fork(command, cwd, env, stdin, stdout_w, stderr_w)?,
+    };
+    Ok(PlainChild {
+        pid,
+        stdout: stdout.into(),
+        stderr: stderr.into(),
+    })
+}
+
+fn clear_non_blocking(fd: BorrowedFd) {
+    use nix::fcntl::{FcntlArg, OFlag, fcntl};
+    if let Ok(flags) = fcntl(fd, FcntlArg::F_GETFL) {
+        let blocking = OFlag::from_bits_truncate(flags) - OFlag::O_NONBLOCK;
+        let _ = fcntl(fd, FcntlArg::F_SETFL(blocking));
+    }
+}
+
+/// Blocks until `pid` exits, leaving it to [`reap`]: its pid stays taken
+/// until then
+pub(super) fn wait_exit(pid: u32) -> io::Result<()> {
+    loop {
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let flags = libc::WEXITED | libc::WNOWAIT;
+        if unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, flags) } == 0 {
+            return Ok(());
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() != io::ErrorKind::Interrupted {
+            return Err(err);
+        }
+    }
+}
+
+pub(super) fn reap(pid: u32) -> io::Result<ExitStatus> {
+    let mut status: c_int = 0;
+    loop {
+        if unsafe { libc::waitpid(pid as libc::pid_t, &mut status, 0) } != -1 {
+            return Ok(ExitStatus::from_raw(status));
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() != io::ErrorKind::Interrupted {
+            return Err(err);
+        }
+    }
+}
+
+/// `std::process::Command` forks once it has a `pre_exec`
+fn fork(
+    command: &str,
+    cwd: &str,
+    env: &HashMap<String, String>,
+    stdin: Option<OwnedFd>,
+    stdout: io::PipeWriter,
+    stderr: io::PipeWriter,
+) -> io::Result<u32> {
+    let mut sh = std::process::Command::new("/bin/sh");
+    sh.arg("-c")
+        .arg(command)
+        .current_dir(cwd)
+        .env_clear()
+        .envs(env)
+        .stdin(stdin.map_or_else(Stdio::inherit, Stdio::from))
+        .stdout(stdout)
+        .stderr(stderr);
+    unsafe {
+        sh.pre_exec(|| nix::unistd::setsid().map(drop).map_err(io::Error::from));
+    }
+    // Dropping a std Child neither waits nor kills
+    Ok(sh.spawn()?.id())
+}
+
+type FileActionPath =
+    unsafe extern "C" fn(*mut libc::posix_spawn_file_actions_t, *const c_char) -> c_int;
+
+fn lookup(name: &CStr) -> Option<usize> {
+    let p = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
+    (!p.is_null()).then_some(p as usize)
+}
+
+/// Looked up at runtime: the published binary links an older glibc
+fn addchdir() -> Option<FileActionPath> {
+    static F: OnceLock<Option<usize>> = OnceLock::new();
+    let f = *F.get_or_init(|| {
+        lookup(c"posix_spawn_file_actions_addchdir")
+            .or_else(|| lookup(c"posix_spawn_file_actions_addchdir_np"))
+    });
+    f.map(|p| unsafe { std::mem::transmute::<usize, FileActionPath>(p) })
+}
+
+#[cfg(target_os = "linux")]
+const POSIX_SPAWN_SETSID: c_int = libc::POSIX_SPAWN_SETSID;
+/// `sys/spawn.h`; the libc crate has no Apple value
+#[cfg(target_vendor = "apple")]
+const POSIX_SPAWN_SETSID: c_int = 0x0400;
+
+#[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
+fn posix_spawn(
+    _: &str,
+    _: &str,
+    _: &HashMap<String, String>,
+    _: Option<&OwnedFd>,
+    _: &io::PipeWriter,
+    _: &io::PipeWriter,
+) -> Option<io::Result<u32>> {
+    None
+}
+
+/// `None` when libc can't set the child up this way; [`fork`] then does
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+fn posix_spawn(
+    command: &str,
+    cwd: &str,
+    env: &HashMap<String, String>,
+    stdin: Option<&OwnedFd>,
+    stdout: &io::PipeWriter,
+    stderr: &io::PipeWriter,
+) -> Option<io::Result<u32>> {
+    let addchdir = addchdir()?;
+    let program = c"/bin/sh";
+    let args = [
+        program.to_owned(),
+        c"-c".to_owned(),
+        CString::new(command).ok()?,
+    ];
+    let env = env
+        .iter()
+        .map(|(key, value)| CString::new(format!("{key}={value}")).ok())
+        .collect::<Option<Vec<_>>>()?;
+    let cwd = CString::new(cwd).ok()?;
+    let mut argv: Vec<*mut c_char> = args.iter().map(|a| a.as_ptr() as *mut _).collect();
+    argv.push(std::ptr::null_mut());
+    let mut envp: Vec<*mut c_char> = env.iter().map(|e| e.as_ptr() as *mut _).collect();
+    envp.push(std::ptr::null_mut());
+
+    unsafe {
+        let mut attr: libc::posix_spawnattr_t = std::mem::zeroed();
+        let mut actions: libc::posix_spawn_file_actions_t = std::mem::zeroed();
+        if libc::posix_spawnattr_init(&mut attr) != 0 {
+            return None;
+        }
+        if libc::posix_spawn_file_actions_init(&mut actions) != 0 {
+            libc::posix_spawnattr_destroy(&mut attr);
+            return None;
+        }
+        let result = (|| {
+            // libuv's child resets signals 1-31 and unblocks them all
+            let mut defaults: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut defaults);
+            for signo in 1..32 {
+                if signo != libc::SIGKILL && signo != libc::SIGSTOP {
+                    libc::sigaddset(&mut defaults, signo);
+                }
+            }
+            let mut mask: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut mask);
+            #[allow(unused_mut)]
+            let mut flags = POSIX_SPAWN_SETSID
+                | libc::POSIX_SPAWN_SETSIGDEF as c_int
+                | libc::POSIX_SPAWN_SETSIGMASK as c_int;
+            // As libuv's posix_spawn on macOS: only the fds set up here survive
+            #[cfg(target_vendor = "apple")]
+            {
+                flags |= libc::POSIX_SPAWN_CLOEXEC_DEFAULT as c_int;
+            }
+            let dup2 = |actions: &mut libc::posix_spawn_file_actions_t, fd: c_int, to: c_int| {
+                libc::posix_spawn_file_actions_adddup2(actions, fd, to) != 0
+            };
+            if libc::posix_spawnattr_setflags(&mut attr, flags as _) != 0
+                || libc::posix_spawnattr_setsigdefault(&mut attr, &defaults) != 0
+                || libc::posix_spawnattr_setsigmask(&mut attr, &mask) != 0
+                || stdin.is_some_and(|fd| dup2(&mut actions, fd.as_raw_fd(), 0))
+                || dup2(&mut actions, stdout.as_raw_fd(), 1)
+                || dup2(&mut actions, stderr.as_raw_fd(), 2)
+                || addchdir(&mut actions, cwd.as_ptr()) != 0
+            {
+                return None;
+            }
+            let mut pid: libc::pid_t = 0;
+            match libc::posix_spawn(
+                &mut pid,
+                program.as_ptr(),
+                &actions,
+                &attr,
+                argv.as_ptr(),
+                envp.as_ptr(),
+            ) {
+                0 => Some(Ok(pid as u32)),
+                // A libc without POSIX_SPAWN_SETSID
+                libc::EINVAL => None,
+                e => Some(Err(io::Error::from_raw_os_error(e))),
+            }
+        })();
+        libc::posix_spawn_file_actions_destroy(&mut actions);
+        libc::posix_spawnattr_destroy(&mut attr);
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    use std::os::fd::AsFd;
+    use std::time::{Duration, Instant};
+
+    fn env() -> HashMap<String, String> {
+        HashMap::from([("PATH".into(), std::env::var("PATH").unwrap_or_default())])
+    }
+
+    fn finish(child: PlainChild) -> (String, ExitStatus) {
+        wait_exit(child.pid).unwrap();
+        let status = reap(child.pid).unwrap();
+        let mut out = String::new();
+        std::fs::File::from(child.stdout)
+            .read_to_string(&mut out)
+            .unwrap();
+        (out, status)
+    }
+
+    /// As `uv_tty_init` leaves a terminal stdin
+    fn close_on_exec_non_blocking_pipe() -> (io::PipeReader, io::PipeWriter) {
+        let (reader, writer) = io::pipe().unwrap();
+        let fd = reader.as_raw_fd();
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFL);
+            assert_ne!(libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK), -1);
+        }
+        (reader, writer)
+    }
+
+    const READS_BLOCKING_STDIN: &str = "python3 -c 'import fcntl, os; exit(1 if fcntl.fcntl(0, fcntl.F_GETFL) & os.O_NONBLOCK else 0)'";
+
+    #[test]
+    fn a_child_leads_a_session_of_its_own() {
+        let child = spawn("sleep 5", "/", &env(), None).unwrap();
+        let pid = nix::unistd::Pid::from_raw(child.pid as i32);
+        let session = nix::unistd::getsid(Some(pid));
+        nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL).unwrap();
+        finish(child);
+        assert_eq!(session, Ok(pid));
+    }
+
+    #[test]
+    fn a_child_runs_in_its_cwd_with_its_env() {
+        let cwd = std::env::temp_dir().canonicalize().unwrap();
+        let env = HashMap::from([("NX_PLAIN".into(), "42".into())]);
+        let child = spawn(
+            r#"pwd; echo "$NX_PLAIN" >&2; exit 3"#,
+            cwd.to_str().unwrap(),
+            &env,
+            None,
+        )
+        .unwrap();
+        let stderr = child.stderr.try_clone().unwrap();
+        let (out, status) = finish(child);
+        let mut err = String::new();
+        std::fs::File::from(stderr)
+            .read_to_string(&mut err)
+            .unwrap();
+        assert_eq!(status.code(), Some(3), "{out}");
+        assert_eq!(out, format!("{}\n", cwd.display()));
+        assert_eq!(err, "42\n");
+    }
+
+    #[test]
+    fn a_child_reads_a_close_on_exec_non_blocking_stdin_as_blocking() {
+        let (reader, _writer) = close_on_exec_non_blocking_pipe();
+        let child = spawn(READS_BLOCKING_STDIN, "/", &env(), Some(reader.as_fd())).unwrap();
+        assert!(finish(child).1.success());
+    }
+
+    #[test]
+    fn a_forked_child_reads_a_close_on_exec_non_blocking_stdin_as_blocking() {
+        let (reader, _writer) = close_on_exec_non_blocking_pipe();
+        clear_non_blocking(reader.as_fd());
+        let (_, stdout_w) = io::pipe().unwrap();
+        let (_, stderr_w) = io::pipe().unwrap();
+        let stdin = reader.as_fd().try_clone_to_owned().unwrap();
+        let pid = fork(
+            READS_BLOCKING_STDIN,
+            "/",
+            &env(),
+            Some(stdin),
+            stdout_w,
+            stderr_w,
+        )
+        .unwrap();
+        wait_exit(pid).unwrap();
+        assert!(reap(pid).unwrap().success());
+    }
+
+    #[test]
+    fn the_exit_is_seen_while_a_descendant_holds_the_pipes() {
+        let child = spawn("(sleep 3) & exit 0", "/", &env(), None).unwrap();
+        let start = Instant::now();
+        wait_exit(child.pid).unwrap();
+        assert!(reap(child.pid).unwrap().success());
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn the_pid_stays_taken_until_it_is_reaped() {
+        let child = spawn("exit 0", "/", &env(), None).unwrap();
+        wait_exit(child.pid).unwrap();
+        // A zombie: still signalable, so a kill now can't reach a reused pid
+        assert_eq!(unsafe { libc::kill(child.pid as libc::pid_t, 0) }, 0);
+        reap(child.pid).unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+    #[test]
+    fn posix_spawns_where_libc_allows() {
+        if cfg!(target_os = "linux") && addchdir().is_none() {
+            return;
+        }
+        let (_, stdout) = io::pipe().unwrap();
+        let (_, stderr) = io::pipe().unwrap();
+        let pid = posix_spawn("exit 0", "/", &env(), None, &stdout, &stderr)
+            .expect("no fork")
+            .unwrap();
+        wait_exit(pid).unwrap();
+        assert!(reap(pid).unwrap().success());
+    }
+
+    #[test]
+    fn reports_a_signal_exit() {
+        let child = spawn("kill -TERM $$", "/", &env(), None).unwrap();
+        assert_eq!(finish(child).1.signal(), Some(libc::SIGTERM));
+    }
+
+    #[test]
+    fn dies_of_sigpipe_although_the_parent_ignores_it() {
+        let child = spawn("kill -PIPE $$", "/", &env(), None).unwrap();
+        assert_eq!(finish(child).1.signal(), Some(libc::SIGPIPE));
+    }
+}
