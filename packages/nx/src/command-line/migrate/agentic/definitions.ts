@@ -149,7 +149,8 @@ const codexDefinition: AgentDefinition = {
   // Prints `codex-cli 0.53.0`, and other npm packages install a `codex`
   // binary. 0.53.0 is the first release to read `developer_instructions`.
   readVersionOutput: (stdout) => {
-    const match = /^codex-cli (\S+)/.exec(firstLine(stdout));
+    const line = firstLine(stdout);
+    const match = /^codex-cli (\S+)/.exec(line);
     return match === null
       ? { kind: 'unrecognized' }
       : readMinimumVersion('OpenAI Codex', match[1], '0.53.0');
@@ -251,7 +252,8 @@ const copilotCliDefinition: AgentDefinition = {
   // `--allow-tool`. Earlier ones ask before each handoff, or below 0.0.396
   // allow every write.
   readVersionOutput: (stdout) => {
-    const match = /^GitHub Copilot CLI (\S+)/.exec(firstLine(stdout));
+    const line = firstLine(stdout);
+    const match = /^GitHub Copilot CLI (\S+)/.exec(line);
     return match === null
       ? { kind: 'unrecognized' }
       : readMinimumVersion(
@@ -292,7 +294,8 @@ function grokWellKnownPaths(): string[] {
 // replaces installs a `grok` binary too, and so do unrelated products. 2.0.5
 // is the first Grok Build release its changelog lists.
 function readGrokVersionOutput(stdout: string): VersionOutputReading {
-  const match = /^grok (\S+) \(/.exec(firstLine(stdout));
+  const line = firstLine(stdout);
+  const match = /^grok (\S+) \(/.exec(line);
   return match === null
     ? { kind: 'unrecognized' }
     : readMinimumVersion(
