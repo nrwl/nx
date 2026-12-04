@@ -127,8 +127,7 @@ export async function* devServerExecutor(
 
   // Lazy-loaded: optional peers absent during project-graph discovery.
   const webpack = require('webpack') as typeof import('webpack');
-  const WebpackDevServer =
-    require('webpack-dev-server') as typeof import('webpack-dev-server');
+  const WebpackDevServer = require('webpack-dev-server');
 
   return yield* eachValueFrom(
     runWebpackDevServer(config, webpack, WebpackDevServer).pipe(

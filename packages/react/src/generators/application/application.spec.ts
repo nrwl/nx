@@ -650,6 +650,35 @@ describe('app', () => {
     expect(appTree.read('my-app/webpack.config.js', 'utf-8')).toMatchSnapshot();
   });
 
+  it.each([
+    [{ '@types/webpack': '4.41.40' }, '^5.2.1', '^0.5.7'],
+    [
+      { '@types/webpack': '4.41.40', 'webpack-dev-server': '^6.1.0' },
+      '^6.1.0',
+      expect.stringMatching(/^\^0\.6\./),
+    ],
+  ])(
+    'should pick the React Refresh plugin for the webpack-dev-server major with @types/webpack 4 declared (%j)',
+    async (declared, webpackDevServer, reactRefreshPlugin) => {
+      updateJson(appTree, 'package.json', (json) => {
+        json.devDependencies = { ...json.devDependencies, ...declared };
+        return json;
+      });
+
+      await applicationGenerator(appTree, {
+        ...schema,
+        directory: 'my-app',
+        bundler: 'webpack',
+      });
+
+      const { devDependencies } = readJson(appTree, 'package.json');
+      expect(devDependencies['webpack-dev-server']).toEqual(webpackDevServer);
+      expect(devDependencies['@pmmmwh/react-refresh-webpack-plugin']).toEqual(
+        reactRefreshPlugin
+      );
+    }
+  );
+
   it('should setup vite if bundler is vite', async () => {
     await applicationGenerator(appTree, {
       ...schema,

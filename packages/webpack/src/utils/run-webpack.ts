@@ -2,10 +2,17 @@ import type { Stats } from 'webpack';
 import type { Configuration as WebpackDevServerConfiguration } from 'webpack-dev-server';
 import { Observable } from 'rxjs';
 
+// webpack-dev-server 5 types the module as the class and 6 as its default
+// export, so `typeof import('webpack-dev-server')` only constructs on 5.
+type WebpackDevServerConstructor = new (
+  options: WebpackDevServerConfiguration,
+  compiler: any
+) => { start(): Promise<void>; stop(): Promise<void> };
+
 export function runWebpackDevServer(
   config: any,
   webpack: typeof import('webpack'),
-  WebpackDevServer: typeof import('webpack-dev-server')
+  WebpackDevServer: WebpackDevServerConstructor
 ): Observable<{ stats: any; baseUrl: string }> {
   return new Observable((subscriber) => {
     const webpackCompiler: any = webpack(config);
