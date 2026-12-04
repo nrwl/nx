@@ -1,8 +1,11 @@
+import type { DaemonRequest } from './generated/daemon-messages';
+
 export const GET_PLUGIN_CAPABILITIES = 'GET_PLUGIN_CAPABILITIES' as const;
 
-export type HandleGetPluginCapabilitiesMessage = {
-  type: typeof GET_PLUGIN_CAPABILITIES;
-};
+export type HandleGetPluginCapabilitiesMessage = Extract<
+  DaemonRequest,
+  { type: typeof GET_PLUGIN_CAPABILITIES }
+>;
 
 export function isHandleGetPluginCapabilitiesMessage(
   message: unknown

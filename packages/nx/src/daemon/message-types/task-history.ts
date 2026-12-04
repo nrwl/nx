@@ -1,23 +1,21 @@
-import type { TaskRun, TaskTarget } from '../../native';
+import type { DaemonRequest } from './generated/daemon-messages';
 
 export const GET_FLAKY_TASKS = 'GET_FLAKY_TASKS' as const;
 export const GET_ESTIMATED_TASK_TIMINGS = 'GET_ESTIMATED_TASK_TIMINGS' as const;
 export const RECORD_TASK_RUNS = 'RECORD_TASK_RUNS' as const;
 
-export type HandleGetFlakyTasks = {
-  type: typeof GET_FLAKY_TASKS;
-  hashes: string[];
-};
-
-export type HandleGetEstimatedTaskTimings = {
-  type: typeof GET_ESTIMATED_TASK_TIMINGS;
-  targets: TaskTarget[];
-};
-
-export type HandleRecordTaskRunsMessage = {
-  type: typeof RECORD_TASK_RUNS;
-  taskRuns: TaskRun[];
-};
+export type HandleGetFlakyTasks = Extract<
+  DaemonRequest,
+  { type: typeof GET_FLAKY_TASKS }
+>;
+export type HandleGetEstimatedTaskTimings = Extract<
+  DaemonRequest,
+  { type: typeof GET_ESTIMATED_TASK_TIMINGS }
+>;
+export type HandleRecordTaskRunsMessage = Extract<
+  DaemonRequest,
+  { type: typeof RECORD_TASK_RUNS }
+>;
 
 export function isHandleGetFlakyTasksMessage(
   message: unknown

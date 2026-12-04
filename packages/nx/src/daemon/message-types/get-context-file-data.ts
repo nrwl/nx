@@ -1,8 +1,11 @@
+import type { DaemonRequest } from './generated/daemon-messages';
+
 export const GET_CONTEXT_FILE_DATA = 'GET_CONTEXT_FILE_DATA' as const;
 
-export type HandleContextFileDataMessage = {
-  type: typeof GET_CONTEXT_FILE_DATA;
-};
+export type HandleContextFileDataMessage = Extract<
+  DaemonRequest,
+  { type: typeof GET_CONTEXT_FILE_DATA }
+>;
 
 export function isHandleContextFileDataMessage(
   message: unknown

@@ -1,9 +1,13 @@
+import type { DaemonPush } from './generated/daemon-messages';
+
+export type { EmitLogLevel } from './generated/daemon-messages';
+
 export const UPDATE_PROGRESS_MESSAGE = 'UPDATE_PROGRESS_MESSAGE' as const;
 
-export type UpdateProgressMessage = {
-  type: typeof UPDATE_PROGRESS_MESSAGE;
-  message: string;
-};
+export type UpdateProgressMessage = Extract<
+  DaemonPush,
+  { type: typeof UPDATE_PROGRESS_MESSAGE }
+>;
 
 export function isUpdateProgressMessage(
   message: unknown
@@ -18,13 +22,7 @@ export function isUpdateProgressMessage(
 
 export const EMIT_LOG = 'EMIT_LOG' as const;
 
-export type EmitLogLevel = 'log' | 'warn' | 'error';
-
-export type EmitLogMessage = {
-  type: typeof EMIT_LOG;
-  level: EmitLogLevel;
-  message: string;
-};
+export type EmitLogMessage = Extract<DaemonPush, { type: typeof EMIT_LOG }>;
 
 export function isEmitLogMessage(message: unknown): message is EmitLogMessage {
   return (

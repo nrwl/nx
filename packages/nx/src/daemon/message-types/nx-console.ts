@@ -1,23 +1,24 @@
+import type { DaemonRequest } from './generated/daemon-messages';
+
+export type {
+  NxConsoleStatusResponse,
+  SetNxConsolePreferenceAndInstallResponse,
+} from './generated/daemon-messages';
+
 export const GET_NX_CONSOLE_STATUS = 'GET_NX_CONSOLE_STATUS' as const;
+
+export type HandleGetNxConsoleStatusMessage = Extract<
+  DaemonRequest,
+  { type: typeof GET_NX_CONSOLE_STATUS }
+>;
+
 export const SET_NX_CONSOLE_PREFERENCE_AND_INSTALL =
   'SET_NX_CONSOLE_PREFERENCE_AND_INSTALL' as const;
 
-export type HandleGetNxConsoleStatusMessage = {
-  type: typeof GET_NX_CONSOLE_STATUS;
-};
-
-export type NxConsoleStatusResponse = {
-  shouldPrompt: boolean;
-};
-
-export type HandleSetNxConsolePreferenceAndInstallMessage = {
-  type: typeof SET_NX_CONSOLE_PREFERENCE_AND_INSTALL;
-  preference: boolean;
-};
-
-export type SetNxConsolePreferenceAndInstallResponse = {
-  installed: boolean;
-};
+export type HandleSetNxConsolePreferenceAndInstallMessage = Extract<
+  DaemonRequest,
+  { type: typeof SET_NX_CONSOLE_PREFERENCE_AND_INSTALL }
+>;
 
 export function isHandleGetNxConsoleStatusMessage(
   message: unknown
