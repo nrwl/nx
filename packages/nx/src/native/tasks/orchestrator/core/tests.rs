@@ -226,6 +226,14 @@ const FORKED: &str = r#"
     exit 3
 "#;
 
+const FORKED_ON_PTY: &str = r#"
+    read -r line <&3
+    [ "$line" = '{"run":1}' ] && [ "$NODE_CHANNEL_FD" = 3 ] || exit 9
+    [ -t 1 ] && : > /dev/tty && echo on-its-tty
+    echo '{"custom":1}' >&3
+    exit 3
+"#;
+
 /// Tasks named `slow*` take a while, `fork*` are forked executors (see
 /// `fork_plan`); the rest exit at once
 fn plan(id: &str) -> Value {
@@ -248,10 +256,12 @@ fn plan(id: &str) -> Value {
     })
 }
 
-/// `fork` runs `FORKED`, and `fork-streamed` streams it; the rest are named
-/// for what goes wrong
+/// `fork` runs `FORKED`, `fork-streamed` streams it and `fork-pty*` run on a
+/// pty; the rest are named for what goes wrong
 fn fork_plan(id: &str) -> Value {
     let script = match id {
+        "fork-pty" => FORKED_ON_PTY,
+        "fork-pty-interrupted" => r#"read -r line <&3; echo '{"custom":2}' >&3; kill -INT $$"#,
         "fork-garbled" => "echo nope >&3",
         "fork-deaf" => "exit 0",
         // Keeps the channel open past the exit
@@ -274,6 +284,8 @@ fn fork_plan(id: &str) -> Value {
         "env": { "PATH": "/usr/bin:/bin" },
         "message": message,
         "streamOutput": id == "fork-streamed",
+        "pty": id.starts_with("fork-pty"),
+        "commandLabel": format!("nx run {id}:build"),
     })
 }
 
@@ -1164,6 +1176,53 @@ fn a_forked_executor_is_told_what_to_run_and_its_messages_go_to_the_parent() {
     // Printed once it exits, as it streamed nothing
     assert!(calls_of(&host, "writeTaskOutput").is_empty());
     assert_eq!(host.post_runs.borrow()[0]["exited"], "fork");
+}
+
+#[test]
+fn a_fork_on_a_pty_has_it_as_its_terminal_and_its_channel_on_fd3() {
+    let _real_pty = crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty();
+    let host = run_on(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("fork-pty", NONE)],
+        1,
+        false,
+    );
+    let results = post_run_results(&host);
+    let result = &results["fork-pty"].0;
+    assert_eq!(result["code"], 3);
+    let output = result["terminalOutput"].as_str().unwrap();
+    assert!(
+        output.starts_with("> nx run fork-pty:build") && output.contains("on-its-tty\r\n"),
+        "{output:?}"
+    );
+    assert_eq!(
+        calls_of(&host, "sendToParent"),
+        [json!({ "message": r#"{"custom":1}"# })]
+    );
+    assert!(calls_of(&host, "exitProcess").is_empty());
+}
+
+#[test]
+fn nx_exits_with_a_pty_fork_a_signal_ended() {
+    let _real_pty = crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty();
+    let host = run_on(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("fork-pty-interrupted", NONE)],
+        1,
+        false,
+    );
+    assert_eq!(calls_of(&host, "exitProcess"), [json!({ "code": 130 })]);
+    // What it sent before it went still reaches the parent
+    assert_eq!(
+        calls_of(&host, "sendToParent"),
+        [json!({ "message": r#"{"custom":2}"# })]
+    );
 }
 
 #[test]

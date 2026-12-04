@@ -515,6 +515,11 @@ impl HostCalls<'_> {
             .await
     }
 
+    /// `process.exit(code)`: nx follows a pty fork killed by a signal out
+    pub async fn exit_process(&self, code: i32) -> anyhow::Result<()> {
+        self.call_unit("exitProcess", json!({ "code": code })).await
+    }
+
     /// Tells `TaskIOService`'s pid subscribers about a spawned task
     pub async fn task_process_started(&self, task_id: &str, pid: u32) -> anyhow::Result<()> {
         self.call_unit(
