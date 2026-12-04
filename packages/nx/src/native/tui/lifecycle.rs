@@ -739,11 +739,11 @@ impl AppLifeCycle {
         Ok(())
     }
 
-    // Rust-only lifecycle method
+    // Rust-only lifecycle method. Not async: napi holds an async method's borrow
+    // until it resolves, so the `&mut self` calls after it would throw.
     #[napi(js_name = "__setCloudMessage")]
-    pub async fn __set_cloud_message(&self, message: String) -> napi::Result<()> {
+    pub fn __set_cloud_message(&self, message: String) {
         self.with_app(|app| app.set_cloud_message(Some(message)));
-        Ok(())
     }
 
     #[napi]
