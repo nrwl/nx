@@ -38,8 +38,22 @@ pub(super) const ROOT_TSCONFIG_FILES: [&str; 2] = ["tsconfig.base.json", "tsconf
 /// Hashed by the always-on workspace fileset every plan carries.
 pub(super) const ALWAYS_ON_FILES: [&str; 3] = ["nx.json", ".gitignore", ".nxignore"];
 
+/// Shares its state, memos included, with clones such as the native orchestrator's
 #[napi]
+#[derive(Clone)]
 pub struct HashPlanner {
+    state: Arc<HashPlannerState>,
+}
+
+impl std::ops::Deref for HashPlanner {
+    type Target = HashPlannerState;
+
+    fn deref(&self) -> &HashPlannerState {
+        &self.state
+    }
+}
+
+pub struct HashPlannerState {
     nx_json: NxJson,
     project_graph: Arc<ProjectGraph>,
     /// Each external node mapped to its transitive project-node deps, memoized per instance.
@@ -81,19 +95,21 @@ impl HashPlanner {
         >,
     ) -> Self {
         Self {
-            nx_json,
-            project_graph: Arc::clone(project_graph),
-            external_deps_mapped: OnceLock::new(),
-            external_node_names: OnceLock::new(),
-            subtree_memo: Default::default(),
-            local_inputs_memo: OnceLock::new(),
-            acyclic_dependency_projects: OnceLock::new(),
-            cycle_groups: Default::default(),
-            workspace_root_project: OnceLock::new(),
-            project_by_root: OnceLock::new(),
-            project_roots: OnceLock::new(),
-            instruction_pool: Arc::new(InstructionPool::new()),
-            plan_memo: PlanMemo::default(),
+            state: Arc::new(HashPlannerState {
+                nx_json,
+                project_graph: Arc::clone(project_graph),
+                external_deps_mapped: OnceLock::new(),
+                external_node_names: OnceLock::new(),
+                subtree_memo: Default::default(),
+                local_inputs_memo: OnceLock::new(),
+                acyclic_dependency_projects: OnceLock::new(),
+                cycle_groups: Default::default(),
+                workspace_root_project: OnceLock::new(),
+                project_by_root: OnceLock::new(),
+                project_roots: OnceLock::new(),
+                instruction_pool: Arc::new(InstructionPool::new()),
+                plan_memo: PlanMemo::default(),
+            }),
         }
     }
 
