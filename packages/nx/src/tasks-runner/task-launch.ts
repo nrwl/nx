@@ -19,7 +19,7 @@ import { combineOptionsForExecutor, Options } from '../utils/params';
 import { workspaceRoot } from '../utils/workspace-root';
 import type { DefaultTasksRunnerOptions } from './default-tasks-runner';
 import type { ForkedProcessTaskRunner } from './forked-process-task-runner';
-import { PseudoTerminal, PseudoTtyProcess } from './pseudo-terminal';
+import { PseudoTtyProcess } from './pseudo-terminal';
 import { getReadyWhenConfig } from './readiness/ready-when';
 import { NoopChildProcess } from './running-tasks/noop-child-process';
 import { getColor, writePrefixedLines } from './running-tasks/output-prefix';
@@ -44,8 +44,6 @@ export interface TaskLaunchContext {
   /** Tasks whose runner already owns the write to their terminal output path */
   tasksWithPersistedOutput: Set<string>;
   runningRunCommandsTasks: Map<string, RunningTask>;
-  /** The native orchestrator holds the TUI, so it can run pty tasks itself */
-  nativeTui?: boolean;
 }
 
 export interface TaskLaunchSettings {
@@ -121,26 +119,19 @@ function runCommandsOptionsForTask(
 }
 
 /**
- * `launchTask`'s run-commands path as commands for the native orchestrator to
- * spawn: plain child processes, or with the TUI one command on a pty.
- * Undefined otherwise. `ahead`: planned before the task starts, so a task whose
- * planning warns is left to plan again at its start.
+ * `launchTask`'s run-commands path as commands for the native orchestrator,
+ * which picks a pty or plain child processes to run them. Undefined otherwise.
+ * `ahead`: planned before the task starts, so a task whose planning warns is
+ * left to plan again at its start.
  */
 export function planNativeRunCommands(
   context: TaskLaunchContext,
   task: Task,
   streamOutput: boolean,
   env: NodeJS.ProcessEnv,
-  isLastTask: boolean,
   ahead = false
 ): (PlainCommandsPlan & { streamOutput: boolean }) | undefined {
-  const pty = context.tuiEnabled;
   if (
-    (pty
-      ? !context.nativeTui ||
-        process.env.NX_NATIVE_COMMAND_RUNNER === 'false' ||
-        !PseudoTerminal.isSupported()
-      : isLastTask) ||
     task.continuous ||
     process.env.NX_RUN_COMMANDS_DIRECTLY === 'false' ||
     (streamOutput && process.env.NX_PREFIX_OUTPUT === 'true')
@@ -154,6 +145,7 @@ export function planNativeRunCommands(
   if (targetConfiguration?.executor !== 'nx:run-commands') {
     return undefined;
   }
+  const collectWarnings = context.tuiEnabled || ahead;
   let plan: PlainCommandsPlan | undefined;
   const warnings: string[] = [];
   try {
@@ -166,19 +158,15 @@ export function planNativeRunCommands(
       task.id,
       workspaceRoot,
       env,
-      pty || ahead ? (message) => warnings.push(message) : undefined
+      collectWarnings ? (message) => warnings.push(message) : undefined
     );
   } catch {
     // `launchTask` reports it
     return undefined;
   }
   if (!plan) return undefined;
-  if (ahead && warnings.length > 0) return undefined;
-  if (pty) {
-    // Several commands, or warnings for the task's terminal, stay in JS
-    if (plan.commands.length !== 1 || warnings.length > 0) return undefined;
-    plan.pty = true;
-  }
+  // Left to `launchTask`, which shows them in the task's terminal
+  if (collectWarnings && warnings.length > 0) return undefined;
   if (streamOutput) {
     output.logCommand(getPrintableCommandArgsForTask(task).join(' '));
   }

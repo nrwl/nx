@@ -308,6 +308,7 @@ impl NativeTaskOrchestrator {
             bail: options.bail,
             do_not_skip_cache: options.do_not_skip_cache,
             tui_enabled: options.tui_enabled,
+            pty_supported: pty_supported(),
             cache_failures: options.cache_failures,
             uses_db_cache: options.uses_db_cache,
             batch_option: options.batch,
@@ -509,8 +510,9 @@ impl NativeTaskOrchestrator {
         self.run_job(env, move |o| {
             async move {
                 let idx = o.task_idx(&task_id)?;
+                let is_last_task = o.is_last_task();
                 let result = o
-                    .run_task_directly(do_not_skip_cache, idx, group_id as usize)
+                    .run_task_directly(do_not_skip_cache, idx, group_id as usize, is_last_task)
                     .await?;
                 Ok(to_native_result(result))
             }
@@ -624,4 +626,14 @@ impl NativeTaskOrchestrator {
     pub fn dispose(&mut self) {
         self.jobs = None;
     }
+}
+
+/// `PseudoTerminal.isSupported()` and `NX_NATIVE_COMMAND_RUNNER`, read on the
+/// JS thread, which may still write the env
+fn pty_supported() -> bool {
+    use std::io::IsTerminal;
+    let env_is = |name: &str, value: &str| std::env::var(name).is_ok_and(|v| v == value);
+    (!cfg!(windows) || env_is("NX_WINDOWS_PTY_SUPPORT", "true"))
+        && std::io::stdout().is_terminal()
+        && !env_is("NX_NATIVE_COMMAND_RUNNER", "false")
 }

@@ -1,17 +1,9 @@
 import type { ProjectGraph } from '../config/project-graph';
 import type { Task } from '../config/task-graph';
 import { logger } from '../utils/logger';
-import { PseudoTerminal } from './pseudo-terminal';
 import { planNativeRunCommands, type TaskLaunchContext } from './task-launch';
 
 describe('planNativeRunCommands', () => {
-  let ptySupported = true;
-  beforeEach(() => {
-    ptySupported = true;
-    vi.spyOn(PseudoTerminal, 'isSupported').mockImplementation(
-      () => ptySupported
-    );
-  });
   afterEach(() => vi.restoreAllMocks());
 
   const projectWith = (options: Record<string, unknown>) => ({
@@ -43,47 +35,31 @@ describe('planNativeRunCommands', () => {
   } as unknown as Task;
   const plan = (
     options: Record<string, unknown>,
-    overrides: Partial<TaskLaunchContext> = {},
-    isLastTask = false
-  ) =>
-    planNativeRunCommands(
-      contextFor(options, overrides),
-      task,
-      false,
-      {},
-      isLastTask
-    );
+    overrides: Partial<TaskLaunchContext> = {}
+  ) => planNativeRunCommands(contextFor(options, overrides), task, false, {});
 
-  it('plans plain commands without the TUI', () => {
+  it('plans a lone command', () => {
     expect(plan({ command: 'echo hi' })).toMatchObject({
       commands: ['echo hi'],
-    });
-    expect(plan({ command: 'echo hi' })?.pty).toBeUndefined();
-  });
-
-  it('leaves the only task to JS without the TUI, for its pty', () => {
-    expect(plan({ command: 'echo hi' }, {}, true)).toBeUndefined();
-  });
-
-  it('plans a lone command on a pty when the native orchestrator holds the TUI', () => {
-    const tui = { tuiEnabled: true, nativeTui: true };
-    expect(plan({ command: 'echo hi' }, tui, true)).toMatchObject({
-      commands: ['echo hi'],
-      pty: true,
+      parallel: false,
     });
   });
 
-  it('leaves the TUI to JS when the native orchestrator does not hold it', () => {
-    expect(
-      plan({ command: 'echo hi' }, { tuiEnabled: true, nativeTui: false })
-    ).toBeUndefined();
-  });
-
-  it('leaves several commands under the TUI to JS', () => {
+  it('plans several commands under the TUI, for the orchestrator to run on a pty', () => {
     expect(
       plan(
-        { commands: ['echo one', 'echo two'] },
-        { tuiEnabled: true, nativeTui: true }
+        { commands: ['echo one', 'echo two'], parallel: false },
+        { tuiEnabled: true }
+      )
+    ).toMatchObject({ commands: ['echo one', 'echo two'] });
+  });
+
+  it('leaves a task whose planning warns under the TUI to JS', () => {
+    vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    expect(
+      plan(
+        { command: 'echo hi', extra: { not: 'forwarded' } },
+        { tuiEnabled: true }
       )
     ).toBeUndefined();
   });
@@ -94,7 +70,7 @@ describe('planNativeRunCommands', () => {
     const context = contextFor(options);
 
     expect(
-      planNativeRunCommands(context, task, false, {}, false, true)
+      planNativeRunCommands(context, task, false, {}, true)
     ).toBeUndefined();
     expect(warn).not.toHaveBeenCalled();
 
@@ -111,16 +87,9 @@ describe('planNativeRunCommands', () => {
       overrides: { __overrides_unparsed__: ['src/a.spec.ts'] },
     } as Task;
     const commands = () =>
-      planNativeRunCommands(context, withArgs, false, {}, false)?.commands;
+      planNativeRunCommands(context, withArgs, false, {})?.commands;
 
     expect(commands()).toEqual(['jest src/a.spec.ts']);
     expect(commands()).toEqual(['jest src/a.spec.ts']);
-  });
-
-  it('leaves the TUI to JS where a pty is unsupported', () => {
-    ptySupported = false;
-    expect(
-      plan({ command: 'echo hi' }, { tuiEnabled: true, nativeTui: true })
-    ).toBeUndefined();
   });
 });
