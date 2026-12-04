@@ -4,6 +4,15 @@ fn main() {
     static_vcruntime::metabuild();
     napi_build::setup();
 
+    // napi references N-API symbols from code every binary links, and a
+    // `cargo test` binary has no Node to provide them, so resolve them lazily.
+    // https://github.com/napi-rs/napi-rs/issues/2585
+    match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("macos") => println!("cargo:rustc-link-arg=-Wl,-undefined,dynamic_lookup"),
+        Ok("linux") => println!("cargo:rustc-link-arg=-Wl,--warn-unresolved-symbols"),
+        _ => {}
+    }
+
     // Embed Windows resource metadata to establish binary legitimacy
     // and reduce false positive detections from security software
     #[cfg(windows)]
