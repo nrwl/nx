@@ -2,8 +2,10 @@ import { type TargetConfiguration, type Tree } from '@nx/devkit';
 import {
   processTargetOutputs,
   resolveNxTokensInOptions,
+  toMappedConfigPath,
 } from '@nx/devkit/internal';
 import { posix } from 'node:path';
+import { vitestConfigFileNamePatterns } from '../../../utils/config-file-names';
 import { toProjectRelativePath } from './utils';
 
 export function testPostTargetTransformer(
@@ -12,15 +14,28 @@ export function testPostTargetTransformer(
   projectDetails: { projectName: string; root: string },
   inferredTargetConfiguration: TargetConfiguration
 ) {
+  const mappedConfigFile = toMappedConfigPath(
+    target.options?.configFile,
+    vitestConfigFileNamePatterns
+  );
+
   if (target.options) {
-    removePropertiesFromTargetOptions(target.options, projectDetails);
+    removePropertiesFromTargetOptions(
+      target.options,
+      projectDetails,
+      mappedConfigFile
+    );
   }
 
   const { configurations } = target;
   if (configurations) {
     for (const configurationName in configurations) {
       const configuration = configurations[configurationName];
-      removePropertiesFromTargetOptions(configuration, projectDetails);
+      removePropertiesFromTargetOptions(
+        configuration,
+        projectDetails,
+        mappedConfigFile
+      );
     }
 
     if (Object.keys(configurations).length === 0) {
@@ -62,10 +77,17 @@ export function testPostTargetTransformer(
 
 function removePropertiesFromTargetOptions(
   targetOptions: any,
-  projectDetails: { projectName: string; root: string }
+  projectDetails: { projectName: string; root: string },
+  mappedConfigFile: string | undefined
 ) {
   const projectRoot = projectDetails.root;
-  if ('configFile' in targetOptions) {
+  if (
+    mappedConfigFile &&
+    'configFile' in targetOptions &&
+    posix.normalize(targetOptions.configFile) === mappedConfigFile
+  ) {
+    delete targetOptions.configFile;
+  } else if ('configFile' in targetOptions) {
     targetOptions.config = toProjectRelativePath(
       targetOptions.configFile,
       projectRoot

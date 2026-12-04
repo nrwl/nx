@@ -112,6 +112,7 @@ function addProject(tree: Tree, name: string, project: ProjectConfiguration) {
     name: name,
     type: project.projectType === 'application' ? 'app' : 'lib',
     data: {
+      name,
       projectType: project.projectType,
       root: project.root,
       targets: project.targets,
@@ -325,7 +326,7 @@ describe('remove-deprecated-executors', () => {
       shape: string;
       targetDefaults?: NxJsonConfiguration['targetDefaults'];
       target: TargetConfiguration;
-      expected?: Partial<TargetConfiguration>;
+      expected: TargetConfiguration;
     }>([
       {
         shape: 'with its test settings in target defaults',
@@ -348,7 +349,7 @@ describe('remove-deprecated-executors', () => {
         },
         expected: {
           cache: true,
-          inputs: ['default', '^production', '{workspaceRoot}/jest.preset.js'],
+          outputs: ['{workspaceRoot}/coverage/{projectName}'],
         },
       },
       {
@@ -363,9 +364,26 @@ describe('remove-deprecated-executors', () => {
           },
           configurations: { ci: { ci: true, codeCoverage: true } },
         },
+        expected: {
+          outputs: ['{workspaceRoot}/coverage/{projectName}'],
+          options: { passWithNoTests: true },
+          configurations: { ci: { ci: true, coverage: true } },
+        },
+      },
+      {
+        shape: 'with a target-name default a rewrite would be held back for',
+        targetDefaults: { test: { options: { codeCoverage: true } } },
+        target: {
+          executor: '@nx/jest:jest',
+          outputs: ['{workspaceRoot}/coverage/{projectName}'],
+          options: { jestConfig: 'jest.config.app.ts' },
+        },
+        expected: {
+          outputs: ['{workspaceRoot}/coverage/{projectName}'],
+        },
       },
     ])(
-      'runs Jest with the renamed config of a root project $shape',
+      'infers the renamed config of a root project through configFiles $shape',
       async ({ targetDefaults, target, expected }) => {
         if (targetDefaults) {
           updateNxJson(tree, { ...readNxJson(tree), targetDefaults });
@@ -386,17 +404,16 @@ describe('remove-deprecated-executors', () => {
 
         const result = await update(tree);
 
-        expect(readProjectConfiguration(tree, 'my-app').targets?.test).toEqual({
-          ...expected,
-          executor: 'nx:run-commands',
-          outputs: ['{workspaceRoot}/coverage/{projectName}'],
+        expect(readProjectConfiguration(tree, 'my-app').targets?.test).toEqual(
+          expected
+        );
+        expect(readNxJson(tree)?.plugins).toContainEqual({
+          plugin: '@nx/jest/plugin',
           options: {
-            command: 'jest --config ./jest.config.app.ts',
-            cwd: '.',
-            env: tsNodeEnv,
-            passWithNoTests: true,
+            targetName: 'test',
+            configFiles: { 'jest.config.app.ts': 'test' },
           },
-          configurations: { ci: { ci: true, coverage: true } },
+          include: ['*'],
         });
         expect(
           readTestProject(tree, 'lib1').targets.test?.executor
@@ -615,6 +632,40 @@ describe('remove-deprecated-executors', () => {
         );
       }
     );
+
+    it.each<{ configFileName: string; target: Partial<TargetConfiguration> }>(
+      ['jest.config.js', 'jest.config.e2e.js'].flatMap((configFileName) => [
+        {
+          configFileName,
+          target: { options: { runInBand: true, maxWorkers: 2 } },
+        },
+        {
+          configFileName,
+          target: {
+            options: { runInBand: true },
+            configurations: { ci: { maxWorkers: 2 } },
+          },
+        },
+      ])
+    )(
+      'keeps a target running the inferred $configFileName on its executor when Jest would reject runInBand with maxWorkers',
+      async ({ configFileName, target: { options, ...fields } }) => {
+        createTestProject(tree);
+        addApp2(configFileName);
+        const project = readTestProject(tree, 'app2');
+        Object.assign(project.targets.test, fields);
+        Object.assign(project.targets.test.options, options);
+        updateProjectConfiguration(tree, 'app2', project);
+        const target = structuredClone(project.targets.test);
+
+        const { app2, nextSteps } = await runUpdate();
+
+        expect(app2?.test).toEqual(target);
+        expect(nextSteps).toContain(
+          'These targets still use removed executors: app2:test (@nx/jest:jest). Replace each one before running them.'
+        );
+      }
+    );
   });
 
   it('skips the prompt when no project uses the removed executors', async () => {
@@ -648,7 +699,7 @@ describe('remove-deprecated-executors', () => {
     projectGraph.nodes.pkg = {
       name: 'pkg',
       type: 'lib',
-      data: { root: 'libs/pkg', targets },
+      data: { name: 'pkg', root: 'libs/pkg', targets },
     };
 
     await update(tree);
