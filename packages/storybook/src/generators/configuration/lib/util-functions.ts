@@ -663,7 +663,10 @@ export function isUsingReactNative(projectName: string): boolean {
   try {
     const projectGraph = readCachedProjectGraph();
     return projectGraph?.dependencies?.[projectName]?.some(
-      (dep) => dep.target === 'npm:react-native'
+      (dep) =>
+        dep.target === 'npm:react-native' ||
+        projectGraph.externalNodes?.[dep.target]?.data.packageName ===
+          'react-native'
     );
   } catch {
     return false;
