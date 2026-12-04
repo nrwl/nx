@@ -221,7 +221,7 @@ export async function runCommands(
   }
 }
 
-/** Commands the native orchestrator spawns itself, without a pseudo terminal */
+/** Commands the native orchestrator runs itself, on a pty or plain processes */
 export interface PlainCommandsPlan {
   commands: string[];
   /** The `> command` line `RunningNodeProcess` prints first */
@@ -230,6 +230,8 @@ export interface PlainCommandsPlan {
   env: Record<string, string>;
   /** `ParallelRunningTasks` runs a lone command and reports failure as 1 */
   parallel: boolean;
+  /** For a pty, as `runSingleCommandWithPseudoTerminal` passes it */
+  tty?: boolean;
 }
 
 /**
@@ -287,6 +289,7 @@ export function planPlainCommands(
     cwd,
     env: plainEnv,
     parallel,
+    tty: options.tty,
   };
 }
 

@@ -44,6 +44,8 @@ export interface TaskLaunchContext {
   /** Tasks whose runner already owns the write to their terminal output path */
   tasksWithPersistedOutput: Set<string>;
   runningRunCommandsTasks: Map<string, RunningTask>;
+  /** The native orchestrator holds the TUI, so it can show the tasks it runs */
+  nativeTui?: boolean;
 }
 
 export interface TaskLaunchSettings {
@@ -132,6 +134,7 @@ export function planNativeRunCommands(
   ahead = false
 ): (PlainCommandsPlan & { streamOutput: boolean }) | undefined {
   if (
+    (context.tuiEnabled && !context.nativeTui) ||
     task.continuous ||
     process.env.NX_RUN_COMMANDS_DIRECTLY === 'false' ||
     (streamOutput && process.env.NX_PREFIX_OUTPUT === 'true')
@@ -165,7 +168,8 @@ export function planNativeRunCommands(
     return undefined;
   }
   if (!plan) return undefined;
-  // Left to `launchTask`, which shows them in the task's terminal
+  // Left to `launchTask`, which shows them in the TUI or, planned ahead,
+  // plans again at the start and logs them
   if (collectWarnings && warnings.length > 0) return undefined;
   if (streamOutput) {
     output.logCommand(getPrintableCommandArgsForTask(task).join(' '));

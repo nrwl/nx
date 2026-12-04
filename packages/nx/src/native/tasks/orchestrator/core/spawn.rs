@@ -48,6 +48,9 @@ pub struct CommandsPlan {
     pub stream_output: bool,
     /// `ParallelRunningTasks` reports any failure as 1
     pub parallel: bool,
+    /// run-commands' `tty` option, for a pseudo terminal
+    #[serde(default)]
+    pub tty: Option<bool>,
 }
 
 /// Pids of the children running, for a synchronous kill on process exit
@@ -199,6 +202,12 @@ impl Orchestrator {
     ) -> anyhow::Result<RunOutcome> {
         let id = self.id(task);
         let lone_pty = pty && plan.commands.len() == 1;
+        // As `launchTask` does for a `RunningNodeProcess`
+        let pane = self.config.tui.as_ref().filter(|_| !pty);
+        if let Some(tui) = pane {
+            tui.register_running_plain_task(id.clone());
+        }
+        let pane = pane.map(|_| id.as_str());
         let mut output = String::new();
         // One terminal for all of the task's commands, so the TUI keeps them all
         let mut terminal = None;
@@ -214,7 +223,7 @@ impl Orchestrator {
             } else {
                 // `RunningNodeProcess` prints it before the TUI listens
                 self.emit(header, false, plan, &mut output).await?;
-                self.run_command(&id, command, plan, handle, &mut output)
+                self.run_command(&id, pane, command, plan, handle, &mut output)
                     .await?
             };
             if code != 0 {
@@ -240,6 +249,7 @@ impl Orchestrator {
     async fn run_command(
         &self,
         _: &str,
+        _: Option<&str>,
         _: &str,
         _: &CommandsPlan,
         _: &SpawnedTask,
@@ -252,6 +262,7 @@ impl Orchestrator {
     async fn run_command(
         &self,
         id: &str,
+        pane: Option<&str>,
         command: &str,
         plan: &CommandsPlan,
         handle: &SpawnedTask,
@@ -298,8 +309,8 @@ impl Orchestrator {
         let status = loop {
             tokio::select! {
                 biased;
-                text = stdout.read(), if stdout.open() => self.emit(&text, false, plan, output).await?,
-                text = stderr.read(), if stderr.open() => self.emit(&text, true, plan, output).await?,
+                text = stdout.read(), if stdout.open() => self.emit_output(pane, &text, false, plan, output).await?,
+                text = stderr.read(), if stderr.open() => self.emit_output(pane, &text, true, plan, output).await?,
                 _ = &mut exited => {
                     let status = plain_child::reap(pid);
                     // Reaped: its pid may be reused from here on
@@ -315,17 +326,35 @@ impl Orchestrator {
         while stdout.open() || stderr.open() {
             tokio::select! {
                 biased;
-                text = stdout.read(), if stdout.open() => self.emit(&text, false, plan, output).await?,
-                text = stderr.read(), if stderr.open() => self.emit(&text, true, plan, output).await?,
+                text = stdout.read(), if stdout.open() => self.emit_output(pane, &text, false, plan, output).await?,
+                text = stderr.read(), if stderr.open() => self.emit_output(pane, &text, true, plan, output).await?,
                 _ = &mut drain => break,
             }
         }
         // A descendant still holds a pipe: keep what arrived
-        self.emit(&stdout.carry.flush(), false, plan, output)
+        self.emit_output(pane, &stdout.carry.flush(), false, plan, output)
             .await?;
-        self.emit(&stderr.carry.flush(), true, plan, output).await?;
+        self.emit_output(pane, &stderr.carry.flush(), true, plan, output)
+            .await?;
 
         Ok(status.map_or(1, |status| signal_to_code(&status)))
+    }
+
+    /// A child's output, which the TUI shows in the task's pane as it comes
+    async fn emit_output(
+        &self,
+        pane: Option<&str>,
+        text: &str,
+        stderr: bool,
+        plan: &CommandsPlan,
+        output: &mut String,
+    ) -> anyhow::Result<()> {
+        if let (Some(id), Some(tui)) = (pane, &self.config.tui) {
+            if !text.is_empty() {
+                tui.append_plain_task_output(id.to_string(), text.to_string());
+            }
+        }
+        self.emit(text, stderr, plan, output).await
     }
 
     async fn emit(
@@ -358,11 +387,12 @@ impl Orchestrator {
             return Ok(143);
         }
         let spawn_start = profiler::start();
-        let (command, cwd, env, quiet) = (
+        let (command, cwd, env, quiet, tty) = (
             command.to_string(),
             plan.cwd.clone(),
             plan.env.clone(),
             !plan.stream_output,
+            plan.tty,
         );
         let opened = terminal.take();
         // Opening a pty costs ~1ms: off this thread, so tasks start in parallel
@@ -377,7 +407,7 @@ impl Orchestrator {
                 Some(env),
                 None,
                 Some(quiet),
-                None,
+                tty,
                 None,
             )?;
             napi::Result::Ok((terminal, child.parts()))
@@ -424,9 +454,13 @@ impl Orchestrator {
             }
             let _ = tx.send(PtyEvent::Exited(exit));
         });
+        let mut last = String::new();
         let code = loop {
             match rx.recv().await {
-                Some(PtyEvent::Chunk(text)) => output.push_str(&text),
+                Some(PtyEvent::Chunk(text)) => {
+                    output.push_str(&text);
+                    last = text;
+                }
                 Some(PtyEvent::Exited(message)) => {
                     break message.as_deref().map_or(1, message_to_code);
                 }
@@ -435,6 +469,11 @@ impl Orchestrator {
         };
         handle.pid.set(None);
         self.live_pids().lock().unwrap().remove(&pid);
+        // The pty wrote to stdout itself, as `PseudoTtyProcess` tells `output`
+        if !quiet && !last.is_empty() {
+            let end = last.char_indices().last().map_or(0, |(i, _)| i);
+            self.calls().note_external_write(&last[end..]).await?;
+        }
         Ok(code)
     }
 
@@ -465,6 +504,7 @@ mod tests {
             env: Default::default(),
             stream_output: false,
             parallel,
+            tty: None,
         }
     }
 
