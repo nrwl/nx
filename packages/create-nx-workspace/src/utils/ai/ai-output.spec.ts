@@ -113,7 +113,7 @@ describe('success output', () => {
   });
 });
 
-describe('Antigravity detection', () => {
+describe('Antigravity and Grok Build detection', () => {
   const aiEnvVars = [
     'CLAUDECODE',
     'CLAUDE_CODE',
@@ -127,6 +127,8 @@ describe('Antigravity detection', () => {
     'COMPOSER_NO_INTERACTION',
     'GEMINI_CLI',
     'ANTIGRAVITY_AGENT',
+    'GROK_SESSION_ID',
+    'GROK_AGENT',
   ];
 
   beforeEach(() => {
@@ -158,5 +160,25 @@ describe('Antigravity detection', () => {
     expect(isAntigravity()).toBe(true);
     expect(isAiAgent()).toBe(true);
     expect(detectAiAgentName()).toBe('antigravity');
+  });
+
+  it('detects Grok Build when GROK_SESSION_ID is set', async () => {
+    vi.stubEnv('GROK_SESSION_ID', 'session-abc');
+    const { isGrok, isAiAgent, detectAiAgentName } =
+      await import('./ai-output');
+
+    expect(isGrok()).toBe(true);
+    expect(isAiAgent()).toBe(true);
+    expect(detectAiAgentName()).toBe('grok');
+  });
+
+  it('does not detect Grok Build from a GROK_AGENT the user set', async () => {
+    vi.stubEnv('GROK_AGENT', 'my-agent');
+    const { isGrok, isAiAgent, detectAiAgentName } =
+      await import('./ai-output');
+
+    expect(isGrok()).toBe(false);
+    expect(isAiAgent()).toBe(false);
+    expect(detectAiAgentName()).toBeNull();
   });
 });
