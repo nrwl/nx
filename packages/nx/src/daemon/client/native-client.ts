@@ -1,4 +1,8 @@
 import { ProjectGraphError } from '../../project-graph/error-types';
+import {
+  describeMessage,
+  parseMessage,
+} from '../../utils/consume-messages-from-socket';
 import type { DelayedSpinner } from '../../utils/delayed-spinner';
 import { isSandbox } from '../../utils/is-sandbox';
 import { output } from '../../utils/output';
@@ -25,6 +29,7 @@ import {
   DaemonClient,
   daemonPermissionException,
   daemonProcessException,
+  errorMessage,
   type UnregisterCallback,
   WatcherFailedError,
 } from './client';
@@ -41,7 +46,6 @@ interface NativeErrorDetails {
   message: string;
   socketPath?: string;
   detail?: string;
-  daemonError?: unknown;
   tail?: string;
 }
 
@@ -75,16 +79,35 @@ export class NativeDaemonClient extends DaemonClient {
     messageToDaemon: T,
     spinner?: DelayedSpinner
   ): Promise<any> {
+    let response: Buffer;
     try {
-      const response = await this.binding().send(
+      response = await this.binding().send(
         messageToDaemon.type,
         JSON.stringify(messageToDaemon),
         spinner ? (message) => spinner.setMessage(message) : undefined
       );
-      return JSON.parse(response);
     } catch (e) {
       throw toClientError(e);
     }
+    let parsed: any;
+    try {
+      parsed = parseMessage<any>(response);
+    } catch (e) {
+      throw daemonProcessException(
+        [
+          'Could not deserialize response from Nx daemon.',
+          `Message: ${errorMessage(e)}`,
+          '\n',
+          'Received:',
+          describeMessage(response, { from: 'end' }),
+          '\n',
+        ].join('\n')
+      );
+    }
+    if (parsed?.error) {
+      throw parsed.error;
+    }
+    return parsed;
   }
 
   override async registerFileWatcher(
@@ -221,8 +244,6 @@ function toClientError(e: unknown): unknown {
     return e;
   }
   switch (details.code) {
-    case 'DAEMON_ERROR':
-      return details.daemonError;
     case 'DAEMON_VERSION_MISMATCH':
       return new VersionMismatchError();
     case 'DAEMON_CONNECT_PERMISSION_DENIED':
@@ -265,6 +286,7 @@ function toClientError(e: unknown): unknown {
     case 'DAEMON_CONNECT_FAILED':
     case 'DAEMON_CONNECTION_CLOSED':
     case 'DAEMON_FRAMING':
+    case 'DAEMON_IO':
     case 'DAEMON_PLUGIN_CONNECTION_LOST':
       return daemonProcessException(details.message);
     default:

@@ -154,9 +154,9 @@ export declare class NativeDaemonClient {
   constructor(options: NativeDaemonClientOptions, spawnEnv?: () => Promise<Record<string, string>>, clientEnv?: () => Promise<Record<string, string>>, onLog?: (log: NativeDaemonLog) => void, onConnected?: (pid: number | null) => void)
   /**
    * Sends a message, a JSON object without `workspaceRoot` or `env`, and
-   * resolves with the response JSON.
+   * resolves with the response bytes, which `parseMessage` reads.
    */
-  send(messageType: string, message: string, onProgress?: (message: string) => void): Promise<string>
+  send(messageType: string, message: string, onProgress?: (message: string) => void): Promise<Buffer>
   isServerAvailable(): Promise<boolean>
   startInBackground(): Promise<number>
   stop(): void

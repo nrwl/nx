@@ -79,16 +79,28 @@ fn judge_socket_dir(socket_path: &Path) -> Result<()> {
         DirRefusal, describe_refusal, is_owned_private_dir, is_safe_ancestry,
     };
 
-    let Some(dir) = socket_path.parent() else {
-        return Ok(());
+    let Some(dir) = socket_path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+    else {
+        return Err(DaemonClientError::Connect {
+            failure: ConnectFailure::NotFound,
+            socket_path: socket_path.to_path_buf(),
+            message: format!("{} has no directory to judge", socket_path.display()),
+        });
     };
     is_safe_ancestry(dir.parent().unwrap_or(dir))
         .and_then(|()| is_owned_private_dir(dir))
         .map_err(|refusal| {
+            // `connectToDaemonSocket` fails with the directory's errno when it
+            // cannot be inspected, and ENOENT otherwise.
             let failure = match &refusal {
                 DirRefusal::NotInspectable {
                     code: Some(code), ..
                 } if code == "EACCES" || code == "EPERM" => ConnectFailure::PermissionDenied,
+                DirRefusal::NotInspectable {
+                    code: Some(code), ..
+                } if code != "ENOENT" => ConnectFailure::Other,
                 _ => ConnectFailure::NotFound,
             };
             DaemonClientError::Connect {
@@ -151,6 +163,17 @@ mod tests {
         assert!(matches!(
             socket_path(temp.path(), "1.0.0"),
             Err(DaemonClientError::NotRunning)
+        ));
+    }
+
+    #[tokio::test]
+    async fn refuses_a_socket_path_with_no_directory() {
+        assert!(matches!(
+            dial(Path::new("/")).await.unwrap_err(),
+            DaemonClientError::Connect {
+                failure: ConnectFailure::NotFound,
+                ..
+            }
         ));
     }
 
