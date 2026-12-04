@@ -1,5 +1,5 @@
 // Injected through DYLD_INSERT_LIBRARIES. Records read-opens, including ones that found
-// nothing, and directory listings to $FSTRACE_OUT.
+// nothing, existence checks and directory listings to $FSTRACE_OUT.
 // Binaries dyld would strip the variable from are started as ad-hoc re-signed copies kept
 // in $FSTRACE_SIP_DIR, so tracing continues below them.
 //
@@ -485,6 +485,43 @@ static FILE *my_fopen(const char *path, const char *mode) {
 }
 
 // ---------------------------------------------------------------------------------------
+// Existence checks, logged whatever they found. An empty path asks about the fd itself.
+
+static void record_probe(int dirfd, const char *path) {
+  if (path && *path) record_as("!probe ", dirfd, path);
+}
+
+static int my_stat(const char *path, struct stat *st) {
+  record_probe(AT_FDCWD, path);
+  return stat(path, st);
+}
+
+static int my_lstat(const char *path, struct stat *st) {
+  record_probe(AT_FDCWD, path);
+  return lstat(path, st);
+}
+
+static int my_fstatat(int dirfd, const char *path, struct stat *st, int flags) {
+  record_probe(dirfd, path);
+  return fstatat(dirfd, path, st, flags);
+}
+
+static int my_access(const char *path, int mode) {
+  record_probe(AT_FDCWD, path);
+  return access(path, mode);
+}
+
+static int my_faccessat(int dirfd, const char *path, int mode, int flags) {
+  record_probe(dirfd, path);
+  return faccessat(dirfd, path, mode, flags);
+}
+
+static int my_getattrlist(const char *path, void *attrs, void *buf, size_t n, unsigned int opts) {
+  record_probe(AT_FDCWD, path);
+  return getattrlist(path, attrs, buf, n, opts);
+}
+
+// ---------------------------------------------------------------------------------------
 // Directory listings. readdir, scandir and fts all read entries through __getdirentries64,
 // which libsystem_c imports from libsystem_kernel, so interposing it covers them.
 
@@ -557,4 +594,10 @@ __attribute__((used, section("__DATA,__interpose"))) static const interpose_t in
     {(const void *)my_posix_spawnp, (const void *)posix_spawnp},
     {(const void *)my_getdirentries64, (const void *)__getdirentries64},
     {(const void *)my_getattrlistbulk, (const void *)getattrlistbulk},
+    {(const void *)my_stat, (const void *)stat},
+    {(const void *)my_lstat, (const void *)lstat},
+    {(const void *)my_fstatat, (const void *)fstatat},
+    {(const void *)my_access, (const void *)access},
+    {(const void *)my_faccessat, (const void *)faccessat},
+    {(const void *)my_getattrlist, (const void *)getattrlist},
 };

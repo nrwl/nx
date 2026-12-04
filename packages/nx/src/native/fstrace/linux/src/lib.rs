@@ -1,6 +1,6 @@
-//! Injected into traced processes through LD_PRELOAD. Wraps libc's open family, `opendir`
-//! and `scandir`, and appends one line per read-open (including one that found nothing) or
-//! directory open to $FSTRACE_OUT. Children inherit the env vars, so the
+//! Injected into traced processes through LD_PRELOAD. Wraps libc's open family, `opendir`,
+//! `scandir` and `syscall`, and appends one line per read-open (including one that found
+//! nothing), directory open or existence check to $FSTRACE_OUT. Children inherit the env vars, so the
 //! whole process tree reports into the same file. `fstrace-linux` (src/launcher.rs) runs the
 //! tree under a seccomp filter that catches what bypasses libc. macOS uses `../macos.c`.
 #![cfg(target_os = "linux")]
@@ -64,6 +64,8 @@ unsafe fn dir_of_fd(fd: c_int, buf: &mut [u8]) -> usize {
 
 const LISTED: &[u8] = b"!list ";
 const WRITTEN: &[u8] = b"!write ";
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+const PROBED: &[u8] = b"!probe ";
 
 const UNRECORDABLE: &[u8] = b"!untraced a path the log cannot hold\n";
 
@@ -192,7 +194,7 @@ static INIT: extern "C" fn() = init;
 /// already reported costs no supervisor round trip.
 mod real {
     use crate::magic::MAGIC;
-    use libc::{c_char, c_int, c_uint, FILE};
+    use libc::{c_char, c_int, c_long, c_uint, FILE};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     pub unsafe fn open(path: *const c_char, flags: c_int, mode: c_uint) -> c_int {
@@ -200,15 +202,28 @@ mod real {
     }
     pub unsafe fn openat(dirfd: c_int, path: *const c_char, flags: c_int, mode: c_uint) -> c_int {
         // Truncated on 32-bit targets, where the launcher installs no filter.
-        libc::syscall(
+        syscall(
             libc::SYS_openat,
-            dirfd,
-            path,
-            flags,
-            mode,
-            0 as libc::c_long,
-            MAGIC as libc::c_long,
+            [
+                dirfd as c_long,
+                path as c_long,
+                flags as c_long,
+                mode as c_long,
+                0,
+                MAGIC as c_long,
+            ],
         ) as c_int
+    }
+    /// libc's, past the shim's own `syscall`.
+    pub unsafe fn syscall(nr: c_long, a: [c_long; 6]) -> c_long {
+        type SyscallFn = unsafe extern "C" fn(c_long, ...) -> c_long;
+        static REAL: AtomicUsize = AtomicUsize::new(0);
+        let mut p = REAL.load(Ordering::Relaxed);
+        if p == 0 {
+            p = libc::dlsym(libc::RTLD_NEXT, c"syscall".as_ptr()) as usize;
+            REAL.store(p, Ordering::Relaxed);
+        }
+        std::mem::transmute::<usize, SyscallFn>(p)(nr, a[0], a[1], a[2], a[3], a[4], a[5])
     }
     pub unsafe fn fopen(path: *const c_char, mode: *const c_char) -> *mut FILE {
         type FopenFn = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut FILE;
@@ -220,6 +235,31 @@ mod real {
         }
         std::mem::transmute::<usize, FopenFn>(p)(path, mode)
     }
+}
+
+/// libuv checks paths with `syscall(SYS_statx, ...)`, which no libc wrapper sees. Those
+/// checks are logged here and passed on marked. Every other syscall passes through as is.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+unsafe fn traced_syscall(nr: libc::c_long, a: [libc::c_long; 6]) -> libc::c_long {
+    let probe = if magic::PATH_PROBES.contains(&nr) {
+        Some((libc::AT_FDCWD, a[0]))
+    } else if magic::AT_PROBES.contains(&nr) {
+        Some((a[0] as c_int, a[1]))
+    } else {
+        None
+    };
+    let Some((dirfd, path)) = probe else {
+        return real::syscall(nr, a);
+    };
+    let path = path as *const c_char;
+    // An empty path asks about the fd itself, as `fstat` does.
+    if !path.is_null() && *path != 0 {
+        record(PROBED, dirfd, path);
+    }
+    real::syscall(
+        nr,
+        [a[0], a[1], a[2], a[3], a[4], magic::MAGIC as libc::c_long],
+    )
 }
 
 unsafe fn traced_open(path: *const c_char, flags: c_int, mode: libc::c_uint) -> c_int {
@@ -412,6 +452,19 @@ mod exports {
         compare: ScandirCompare,
     ) -> c_int {
         traced_scandir(path, namelist, filter, compare)
+    }
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    #[no_mangle]
+    pub unsafe extern "C" fn syscall(
+        nr: libc::c_long,
+        a0: libc::c_long,
+        a1: libc::c_long,
+        a2: libc::c_long,
+        a3: libc::c_long,
+        a4: libc::c_long,
+        a5: libc::c_long,
+    ) -> libc::c_long {
+        traced_syscall(nr, [a0, a1, a2, a3, a4, a5])
     }
     #[cfg(target_pointer_width = "64")]
     #[no_mangle]
