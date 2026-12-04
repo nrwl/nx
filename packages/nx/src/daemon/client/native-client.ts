@@ -7,6 +7,7 @@ import { nxVersion } from '../../utils/versions';
 import { workspaceRoot } from '../../utils/workspace-root';
 import {
   NativeDaemonClient as NativeBinding,
+  type NativeDaemonLauncher,
   type NativeDaemonSubscriptionEvent,
 } from '../../native';
 import { join } from 'path';
@@ -59,17 +60,9 @@ export class NativeDaemonClient extends DaemonClient {
         daemonDir: DAEMON_DIR_FOR_CURRENT_WORKSPACE,
         nxVersion,
         isPluginWorker: !!global.NX_PLUGIN_WORKER,
+        launcher: global.NX_PLUGIN_WORKER ? undefined : daemonLauncher(),
       },
-      async () => ({
-        program: process.execPath,
-        args: [
-          ...getPluginResolveConditionNodeArgs(),
-          join(__dirname, '../server/start.js'),
-        ],
-        env: definedEntries(getDaemonSpawnEnv()),
-        cwd: workspaceRoot,
-        logFile: DAEMON_OUTPUT_LOG_FILE,
-      }),
+      async () => definedEntries(getDaemonSpawnEnv()),
       async () => definedEntries(getDaemonEnv()),
       ({ level, message }) =>
         console[level as 'log' | 'warn' | 'error'](message),
@@ -169,6 +162,19 @@ export class NativeDaemonClient extends DaemonClient {
     super.reset();
     void this.native?.reset();
   }
+}
+
+/** How to start a daemon. None of it changes during a run. */
+function daemonLauncher(): NativeDaemonLauncher {
+  return {
+    program: process.execPath,
+    args: [
+      ...getPluginResolveConditionNodeArgs(),
+      join(__dirname, '../server/start.js'),
+    ],
+    cwd: workspaceRoot,
+    logFile: DAEMON_OUTPUT_LOG_FILE,
+  };
 }
 
 function forward<T>(

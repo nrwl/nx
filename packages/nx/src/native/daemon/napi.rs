@@ -20,13 +20,14 @@ pub struct NativeDaemonClientOptions {
     pub daemon_dir: String,
     pub nx_version: String,
     pub is_plugin_worker: bool,
+    /// How to start a daemon. Without one, the client only connects.
+    pub launcher: Option<NativeDaemonLauncher>,
 }
 
 #[napi(object)]
 pub struct NativeDaemonLauncher {
     pub program: String,
     pub args: Vec<String>,
-    pub env: HashMap<String, String>,
     pub cwd: String,
     pub log_file: String,
 }
@@ -49,7 +50,6 @@ pub struct NativeDaemonSubscriptionEvent {
 /// Held weakly: the client lives for the whole process and must not keep it
 /// alive.
 type Weak<T, R> = ThreadsafeFunction<T, R, T, Status, false, true>;
-type LauncherCallback = Weak<(), Promise<NativeDaemonLauncher>>;
 type EnvCallback = Weak<(), Promise<HashMap<String, String>>>;
 type LogCallback = Weak<NativeDaemonLog, Unknown<'static>>;
 type ConnectedCallback = Weak<Option<u32>, Unknown<'static>>;
@@ -74,8 +74,8 @@ impl NativeDaemonClient {
     #[napi(constructor)]
     pub fn new(
         options: NativeDaemonClientOptions,
-        #[napi(ts_arg_type = "() => Promise<NativeDaemonLauncher>")] launcher: Option<
-            LauncherCallback,
+        #[napi(ts_arg_type = "() => Promise<Record<string, string>>")] spawn_env: Option<
+            EnvCallback,
         >,
         #[napi(ts_arg_type = "() => Promise<Record<string, string>>")] client_env: Option<
             EnvCallback,
@@ -85,27 +85,20 @@ impl NativeDaemonClient {
             ConnectedCallback,
         >,
     ) -> Self {
-        let launcher = launcher.map(Arc::new).map(|callback| {
+        let client_env = client_env.map(Arc::new).map(|callback| {
             Arc::new(move || {
                 let callback = callback.clone();
                 Box::pin(async move {
-                    let launcher = callback
+                    callback
                         .call_async(())
                         .await
                         .map_err(callback_error)?
                         .await
-                        .map_err(callback_error)?;
-                    Ok(DaemonLauncher {
-                        program: launcher.program.into(),
-                        args: launcher.args,
-                        env: launcher.env,
-                        cwd: launcher.cwd.into(),
-                        log_file: launcher.log_file.into(),
-                    })
+                        .map_err(callback_error)
                 }) as super::client::BoxFuture<_>
-            }) as super::client::LauncherProvider
+            }) as super::client::EnvProvider
         });
-        let client_env = client_env.map(Arc::new).map(|callback| {
+        let spawn_env = spawn_env.map(Arc::new).map(|callback| {
             Arc::new(move || {
                 let callback = callback.clone();
                 Box::pin(async move {
@@ -146,7 +139,13 @@ impl NativeDaemonClient {
                 daemon_dir: options.daemon_dir.into(),
                 nx_version: options.nx_version,
                 is_plugin_worker: options.is_plugin_worker,
-                launcher,
+                launcher: options.launcher.map(|launcher| DaemonLauncher {
+                    program: launcher.program.into(),
+                    args: launcher.args,
+                    cwd: launcher.cwd.into(),
+                    log_file: launcher.log_file.into(),
+                }),
+                spawn_env,
                 client_env,
                 on_log,
                 on_connected,
