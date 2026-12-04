@@ -986,13 +986,20 @@ impl TaskProcessRegistrar {
         trace!("Task process registered: task_id={}, pid={}", task_id, pid);
     }
 
-    /// As [`ProcessMetricsCollector::register_batch`]
     pub fn register_batch(&self, batch_id: String, task_ids: Vec<String>, pid: i32) {
+        trace!(
+            "Registering batch: batch_id={}, task_count={}, pid={}",
+            batch_id,
+            task_ids.len(),
+            pid
+        );
         self.batches.insert(
             batch_id.clone(),
-            BatchRegistration::new(batch_id, task_ids, pid),
+            BatchRegistration::new(batch_id.clone(), task_ids, pid),
         );
+        // Track that this PID needs a baseline for accurate first CPU reading
         self.pids_needing_baseline.insert(pid);
+        trace!("Batch registered: batch_id={}, pid={}", batch_id, pid);
     }
 }
 
@@ -1306,19 +1313,8 @@ impl ProcessMetricsCollector {
     /// Register a batch with multiple tasks sharing a worker
     #[napi]
     pub fn register_batch(&self, batch_id: String, task_ids: Vec<String>, pid: i32) {
-        trace!(
-            "Registering batch: batch_id={}, task_count={}, pid={}",
-            batch_id,
-            task_ids.len(),
-            pid
-        );
-        self.batches.insert(
-            batch_id.clone(),
-            BatchRegistration::new(batch_id.clone(), task_ids, pid),
-        );
-        // Track that this PID needs a baseline for accurate first CPU reading
-        self.pids_needing_baseline.insert(pid);
-        trace!("Batch registered: batch_id={}, pid={}", batch_id, pid);
+        self.task_process_registrar_inner()
+            .register_batch(batch_id, task_ids, pid);
     }
 
     /// Subscribe to push-based metrics notifications from TypeScript

@@ -101,7 +101,7 @@ impl LocalCache for FakeCache {
     }
 }
 
-/// Answers as `NativeTaskOrchestrator` does for plain run-commands tasks, and
+/// Answers as `NativeTaskOrchestrator` does for tasks Rust runs itself, and
 /// logs each call as `<kind> <task ids>`
 #[derive(Default)]
 struct FakeHost {
@@ -121,6 +121,8 @@ struct FakeHost {
     task_hashes: RefCell<HashMap<String, String>>,
     /// Every call with its payload
     calls: RefCell<Vec<(String, Value)>>,
+    /// What `startBatch` answers
+    batch_start: Value,
 }
 
 /// Hashes `id` as `p-{id}`, and keeps the envs it was given
@@ -224,18 +226,11 @@ const FORKED: &str = r#"
     exit 3
 "#;
 
-/// Tasks named `slow*` take a while, `fork*` are forked executors (`*streamed`
-/// streams); the rest exit at once
+/// Tasks named `slow*` take a while, `fork*` are forked executors (see
+/// `fork_plan`); the rest exit at once
 fn plan(id: &str) -> Value {
     if id.starts_with("fork") {
-        return json!({
-            "kind": "fork",
-            "argv": ["/bin/sh", "-c", FORKED],
-            "cwd": std::env::temp_dir(),
-            "env": { "PATH": "/usr/bin:/bin" },
-            "message": r#"{"run":1}"#,
-            "streamOutput": id.ends_with("streamed"),
-        });
+        return fork_plan(id);
     }
     let command = if id.starts_with("slow") {
         "sleep 0.5"
@@ -250,6 +245,35 @@ fn plan(id: &str) -> Value {
         "env": { "PATH": "/usr/bin:/bin" },
         "streamOutput": false,
         "parallel": false,
+    })
+}
+
+/// `fork` runs `FORKED`, and `fork-streamed` streams it; the rest are named
+/// for what goes wrong
+fn fork_plan(id: &str) -> Value {
+    let script = match id {
+        "fork-garbled" => "echo nope >&3",
+        "fork-deaf" => "exit 0",
+        // Keeps the channel open past the exit
+        "fork-lingering" => "sleep 3 >/dev/null 2>&1 & exit 0",
+        _ => FORKED,
+    };
+    let argv = match id {
+        "fork-missing" => json!(["/nonexistent/node"]),
+        _ => json!(["/bin/sh", "-c", script]),
+    };
+    // More than a socket buffer holds
+    let message = match id {
+        "fork-deaf" => format!("\"{}\"", "x".repeat(1 << 20)),
+        _ => r#"{"run":1}"#.to_string(),
+    };
+    json!({
+        "kind": "fork",
+        "argv": argv,
+        "cwd": std::env::temp_dir(),
+        "env": { "PATH": "/usr/bin:/bin" },
+        "message": message,
+        "streamOutput": id == "fork-streamed",
     })
 }
 
@@ -366,6 +390,8 @@ impl Host for FakeHost {
                     self.set_hashes.borrow_mut().extend(hashes.iter().cloned());
                     Value::Null
                 }
+                "startBatch" => self.batch_start.clone(),
+                "finishBatch" => json!([{ "taskId": "a", "status": "success", "code": 0 }]),
                 "planTasks" => each(&plan),
                 "runTask" => json!({ "plan": plan(&ids[0]) }),
                 "postRunSteps" => {
@@ -1133,11 +1159,73 @@ fn a_forked_executor_is_told_what_to_run_and_its_messages_go_to_the_parent() {
     );
     assert_eq!(
         calls_of(&host, "sendToParent"),
-        [json!({ "message": { "custom": 1 } })]
+        [json!({ "message": r#"{"custom":1}"# })]
     );
     // Printed once it exits, as it streamed nothing
     assert!(calls_of(&host, "writeTaskOutput").is_empty());
     assert_eq!(host.post_runs.borrow()[0]["exited"], "fork");
+}
+
+#[test]
+fn a_fork_that_sends_what_is_not_json_says_so_in_its_output() {
+    let host = run_on(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("fork-garbled", NONE)],
+        1,
+        false,
+    );
+    let results = post_run_results(&host);
+    let output = results["fork-garbled"].0["terminalOutput"]
+        .as_str()
+        .unwrap();
+    assert!(
+        output.starts_with("Error: the executor sent a message that is not JSON"),
+        "{output:?}"
+    );
+    assert!(calls_of(&host, "sendToParent").is_empty());
+}
+
+#[test]
+fn a_fork_that_cannot_start_fails_its_task() {
+    let host = run_on(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("fork-missing", NONE)],
+        1,
+        false,
+    );
+    let results = post_run_results(&host);
+    let result = &results["fork-missing"].0;
+    assert_eq!(result["code"], 1);
+    let output = result["terminalOutput"].as_str().unwrap();
+    assert!(
+        output.starts_with("Error: spawn /nonexistent/node"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn a_fork_ends_without_reading_its_message_or_closing_its_channel() {
+    let started = std::time::Instant::now();
+    let host = run_on(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("fork-deaf", NONE), ("fork-lingering", NONE)],
+        2,
+        false,
+    );
+    let results = post_run_results(&host);
+    assert_eq!(results["fork-deaf"].0["status"], "success");
+    assert_eq!(results["fork-lingering"].0["status"], "success");
+    // The grandchild holds the channel 3s; the drain lets it go after 1s
+    assert!(started.elapsed() < Duration::from_millis(2500));
 }
 
 #[test]
@@ -1165,6 +1253,95 @@ fn a_streamed_fork_writes_its_non_empty_lines_as_they_come() {
         .as_str()
         .unwrap();
     assert!(output.contains("out\r\n\n"), "{output:?}");
+}
+
+fn worker_json(script: &str) -> Value {
+    json!({
+        "argv": ["/bin/sh", "-c", script],
+        "cwd": "/",
+        "env": { "PATH": std::env::var("PATH").unwrap_or_default() },
+        "message": r#"{"type":0}"#,
+        "capturePath": null,
+    })
+}
+
+#[test]
+fn a_batch_js_ran_hands_back_its_results_without_a_worker() {
+    let host = FakeHost {
+        batch_start: json!({ "results": [{ "taskId": "a", "status": "success", "code": 0, "terminalOutput": "js" }] }),
+        ..Default::default()
+    };
+    let (host, o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+    let results = block_on(o.run_batch_worker(&batch_of(&[0]))).unwrap();
+    assert_eq!(results[0].terminal_output.as_deref(), Some("js"));
+    assert!(calls_of(&host, "finishBatch").is_empty());
+}
+
+#[test]
+fn a_batch_stopped_while_it_starts_forks_no_worker() {
+    let host = FakeHost {
+        batch_start: json!({ "fork": worker_json(REPORTS) }),
+        ..Default::default()
+    };
+    let (host, o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+    o.request_stop();
+    let results = block_on(o.run_batch_worker(&batch_of(&[0]))).unwrap();
+    assert_eq!(results[0].status, TaskStatus::Stopped);
+    assert!(o.live_pids().lock().unwrap().is_empty());
+    assert!(calls_of(&host, "finishBatch").is_empty());
+}
+
+#[test]
+fn a_forked_batch_hands_its_end_to_finish_batch() {
+    let host = FakeHost {
+        batch_start: json!({ "fork": worker_json(REPORTS) }),
+        ..Default::default()
+    };
+    let (host, o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+    let results = block_on(async {
+        let results = o.run_batch_worker(&batch_of(&[0])).await;
+        until(|| o.batch_pids.lock().unwrap().is_empty()).await;
+        results
+    })
+    .unwrap();
+    assert_eq!(results[0].status, TaskStatus::Success);
+    let finished = calls_of(&host, "finishBatch");
+    assert_eq!(
+        finished[0]["end"],
+        json!({
+            "message": r#"{"type":2,"results":{"a":{"success":true}}}"#,
+            "error": null,
+            "capturedOutputPath": null,
+        })
+    );
+}
+
+#[test]
+fn a_batch_worker_that_sends_what_is_not_json_fails_the_batch() {
+    // Ends once it is disconnected
+    let script = r#"read -r line <&3; echo '{"type":1,"task":"a"' >&3; cat <&3 >/dev/null"#;
+    let (_, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    let end = block_on(async {
+        let end = o
+            .fork_batch_worker(&batch_of(&[0]), worker(script, None))
+            .await;
+        until(|| o.batch_pids.lock().unwrap().is_empty()).await;
+        end
+    });
+    assert_eq!(end.message, None);
+    let error = end.error.unwrap();
+    assert!(
+        error.starts_with(r#""exec" sent a message that is not JSON"#),
+        "{error}"
+    );
 }
 
 const REPORTS: &str = r#"
@@ -1197,10 +1374,15 @@ fn a_batch_worker_reports_over_its_channel_and_its_output_is_captured() {
             .fork_batch_worker(&batch_of(&[0]), worker(REPORTS, Some(&capture)))
             .await;
         assert_eq!(end.error, None);
-        assert_eq!(end.results, Some(json!({ "a": { "success": true } })));
+        assert_eq!(
+            end.message.as_deref(),
+            Some(r#"{"type":2,"results":{"a":{"success":true}}}"#)
+        );
         assert_eq!(end.captured_output_path.as_deref(), capture.to_str());
         // Disconnected, the worker ends, and is reaped
         until(|| o.batch_pids.lock().unwrap().is_empty()).await;
+        // The watcher read its pipes to the end
+        until(|| Rc::strong_count(&o) == 1).await;
     });
     let captured = std::fs::read_to_string(&capture).unwrap();
     assert!(
@@ -1211,11 +1393,11 @@ fn a_batch_worker_reports_over_its_channel_and_its_output_is_captured() {
     assert!(!captured.contains("after"), "{captured}");
     assert_eq!(
         calls_of(&host, "batchTaskResult"),
-        [json!({ "taskId": "a", "result": { "success": true } })]
+        [json!({ "message": r#"{"type":1,"task":"a","result":{"success":true}}"# })]
     );
     assert_eq!(
         calls_of(&host, "sendToParent"),
-        [json!({ "message": { "custom": 1 } })]
+        [json!({ "message": r#"{"custom":1}"# })]
     );
     assert!(calls_of(&host, "writeTaskOutput").is_empty());
     assert!(o.live_pids().lock().unwrap().is_empty());
@@ -1266,7 +1448,7 @@ fn a_batch_worker_that_exits_without_results_fails_the_batch() {
         false,
     );
     let end = block_on(o.fork_batch_worker(&batch_of(&[0]), worker(script, Some(&capture))));
-    assert_eq!(end.results, None);
+    assert_eq!(end.message, None);
     assert_eq!(
         end.error.as_deref(),
         Some(r#""exec" exited unexpectedly with code: 3"#)
@@ -1311,7 +1493,7 @@ fn cleanup_kills_a_batch_worker_that_outlives_its_results() {
         let end = o
             .fork_batch_worker(&batch_of(&[0]), worker(script, None))
             .await;
-        assert_eq!(end.results, Some(json!({})));
+        assert_eq!(end.message.as_deref(), Some(r#"{"type":2,"results":{}}"#));
         assert_eq!(o.batch_pids.lock().unwrap().len(), 1);
         o.cleanup().await.unwrap();
         until(|| o.batch_pids.lock().unwrap().is_empty()).await;

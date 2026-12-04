@@ -1,7 +1,7 @@
-//! Starts a plain child as libuv does for `RunningNodeProcess`: `/bin/sh -c`
-//! in a session of its own, stdin inherited, output piped. It uses
-//! posix_spawn where libc allows, since a fork copies the page tables of the
-//! whole Node process.
+//! Starts a plain child as libuv does: stdin inherited, output piped,
+//! optionally in a session of its own and with an fd on 3. `spawn` is
+//! `RunningNodeProcess`'s `/bin/sh -c`. It uses posix_spawn where libc
+//! allows, since a fork copies the page tables of the whole Node process.
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
@@ -22,7 +22,7 @@ pub(super) struct PlainChild {
 
 /// What a child runs and how it starts
 pub(super) struct Launch<'a> {
-    /// `argv[0]` is the program's path; nothing searches `PATH`
+    /// `argv[0]` is the program's path: posix_spawn searches no `PATH`
     pub argv: Vec<CString>,
     pub cwd: &'a str,
     pub env: &'a HashMap<String, String>,
@@ -156,10 +156,10 @@ fn fork(
             if new_session {
                 nix::unistd::setsid().map_err(io::Error::from)?;
             }
-            if let Some(fd) = fd3 {
-                if libc::dup2(fd, 3) == -1 {
-                    return Err(io::Error::last_os_error());
-                }
+            if let Some(fd) = fd3
+                && libc::dup2(fd, 3) == -1
+            {
+                return Err(io::Error::last_os_error());
             }
             Ok(())
         });
@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn a_child_runs_in_its_cwd_with_its_env() {
-        let cwd = std::env::temp_dir().canonicalize().unwrap();
+        let cwd = dunce::canonicalize(std::env::temp_dir()).unwrap();
         let env = HashMap::from([("NX_PLAIN".into(), "42".into())]);
         let child = spawn(
             r#"pwd; echo "$NX_PLAIN" >&2; exit 3"#,
