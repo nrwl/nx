@@ -16,7 +16,8 @@ function _findCycle(
   },
   id: string,
   visited: { [taskId: string]: boolean },
-  path: string[]
+  path: string[],
+  onPath: Set<string>
 ): string[] | null {
   if (visited[id]) return null;
   visited[id] = true;
@@ -25,8 +26,12 @@ function _findCycle(
     ...graph.dependencies[id],
     ...(graph.continuousDependencies?.[id] ?? []),
   ].map(edgeId)) {
-    if (path.includes(d)) return [...path, d];
-    const cycle = _findCycle(graph, d, visited, [...path, d]);
+    if (onPath.has(d)) return [...path, d];
+    path.push(d);
+    onPath.add(d);
+    const cycle = _findCycle(graph, d, visited, path, onPath);
+    path.pop();
+    onPath.delete(d);
     if (cycle) return cycle;
   }
   return null;
@@ -46,7 +51,7 @@ export function findCycle(graph: {
   }
 
   for (const t of Object.keys(graph.dependencies)) {
-    const cycle = _findCycle(graph, t, visited, [t]);
+    const cycle = _findCycle(graph, t, visited, [t], new Set([t]));
     if (cycle) return cycle;
   }
 
@@ -68,7 +73,7 @@ export function findCycles(graph: {
   }
 
   for (const t of Object.keys(graph.dependencies)) {
-    const cycle = _findCycle(graph, t, visited, [t]);
+    const cycle = _findCycle(graph, t, visited, [t], new Set([t]));
     if (cycle) {
       cycle.forEach((t) => cycles.add(t));
     }
