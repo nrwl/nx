@@ -42,3 +42,38 @@ describe('isPreloadSafe', () => {
     expect(isPreloadSafe('C:\\my ws\\fstrace-x64.exe', 'win32')).toBe(true);
   });
 });
+
+describe('traceWorkerCommand', () => {
+  const env = process.env.NX_CREATE_NODES_CACHE;
+  beforeEach(() => {
+    vi.resetModules();
+    process.env.NX_CREATE_NODES_CACHE = 'true';
+  });
+  afterEach(() => {
+    vi.doUnmock('node:fs');
+    if (env === undefined) delete process.env.NX_CREATE_NODES_CACHE;
+    else process.env.NX_CREATE_NODES_CACHE = env;
+  });
+
+  it('runs the worker untraced when its read log cannot be created', async () => {
+    vi.doMock('node:fs', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('node:fs')>()),
+      existsSync: () => true,
+      accessSync: () => undefined,
+      readdirSync: () => [],
+      mkdirSync: () => undefined,
+      writeFileSync: () => {
+        throw new Error('EROFS: read-only file system');
+      },
+    }));
+    const { findTracer, traceWorkerCommand } = await import('./read-tracing');
+    expect(findTracer()).not.toBeNull();
+
+    expect(
+      traceWorkerCommand(
+        { command: 'node', args: ['worker.js'], env: {} },
+        'id'
+      )
+    ).toBeNull();
+  });
+});

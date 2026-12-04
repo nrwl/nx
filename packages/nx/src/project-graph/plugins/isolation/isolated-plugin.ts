@@ -201,7 +201,13 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       instance.setupHooks(loadResult);
       const trace = instance.readTrace && readLoadTrace(instance.readTrace);
       if (loadCache && trace && envReads && startedNs) {
-        loadCache.store(loadResult, { ...trace, env: envReads }, startedNs);
+        try {
+          loadCache.store(loadResult, { ...trace, env: envReads }, startedNs);
+        } catch (e) {
+          logger.verbose(
+            `[isolated-plugin] could not cache the load result for "${name}": ${e}`
+          );
+        }
       }
       return instance;
     } catch (e) {
@@ -487,8 +493,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       );
 
     if (loadResult.createNodesPattern) {
-      // Used only while the cache is enabled, which is checked per call so
-      // turning it off reaches a running daemon.
+      // Looked up and stored only while the cache is enabled, which is checked
+      // per call so turning it off reaches a running daemon.
       const evaluationCache = new EvaluationCache(
         this.name,
         this.index,
@@ -504,32 +510,38 @@ export class IsolatedPlugin implements LoadedNxPlugin {
           ? this.generateTxId('createNodesTrace')
           : undefined;
         const startedNs = readTrace ? startStamp() : null;
-        // The first entry has no inputs to carry forward, so it needs a
-        // run that reads everything.
+        // With no inputs to carry forward, the call must read everything.
         const bypassPluginCaches =
-          !!startedNs && !evaluationCache.hasEntry();
-        const result = await this.sendRequest('createNodes', {
-          configFiles,
-          context: ctx,
-          traceId,
-          bypassPluginCaches,
-        });
-        if (result.success === false) {
-          throw result.error;
-        }
-        if (readTrace && traceId && startedNs && result.envReads) {
-          await this.storeEvaluation(
+          !!startedNs && !evaluationCache.canCarryForward();
+        let stored = false;
+        try {
+          const result = await this.sendRequest('createNodes', {
             configFiles,
-            ctx,
-            result.result,
-            result.envReads,
-            readTrace,
+            context: ctx,
             traceId,
-            startedNs,
-            bypassPluginCaches
-          );
+            bypassPluginCaches,
+          });
+          if (result.success === false) {
+            throw result.error;
+          }
+          if (readTrace && traceId && startedNs && result.envReads) {
+            stored = await this.storeEvaluation(
+              configFiles,
+              ctx,
+              result.result,
+              result.envReads,
+              readTrace,
+              traceId,
+              startedNs,
+              bypassPluginCaches
+            );
+          }
+          return result.result;
+        } finally {
+          // The call may have filled the plugin's caches with results
+          // whose reads the entry does not hold.
+          if (!stored) evaluationCache.forget();
         }
-        return result.result;
       };
       const cachedCreateNodes = (
         configFiles: string[],
@@ -652,27 +664,30 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     traceId: string,
     startedNs: bigint,
     bypassPluginCaches: boolean
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
       const trace = readCallTrace(readTrace, traceId);
       if (!trace) {
         logger.verbose(
           `[isolated-plugin] not caching createNodes results for "${this.name}": the read trace is incomplete`
         );
-        return;
+        return false;
       }
-      await this.evaluationCache?.store(
-        configFiles,
-        ctx,
-        results,
-        { ...trace, env: envReads },
-        startedNs,
-        bypassPluginCaches
+      return (
+        (await this.evaluationCache?.store(
+          configFiles,
+          ctx,
+          results,
+          { ...trace, env: envReads },
+          startedNs,
+          bypassPluginCaches
+        )) ?? false
       );
     } catch (e) {
       logger.verbose(
         `[isolated-plugin] could not cache createNodes results for "${this.name}": ${e}`
       );
+      return false;
     }
   }
 
