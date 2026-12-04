@@ -200,7 +200,8 @@ mod tests {
     use portable_pty::{NativePtySystem, PtySize, PtySystem};
     use std::io::Read;
 
-    fn run(script: &str, cwd: &str) -> (String, std::process::ExitStatus) {
+    /// `None` where libc can't posix_spawn the child, as glibc < 2.34 can't
+    fn run(script: &str, cwd: &str) -> Option<(String, std::process::ExitStatus)> {
         run_with(script, cwd, |_| {})
     }
 
@@ -208,7 +209,7 @@ mod tests {
         script: &str,
         cwd: &str,
         configure: impl FnOnce(&mut CommandBuilder),
-    ) -> (String, std::process::ExitStatus) {
+    ) -> Option<(String, std::process::ExitStatus)> {
         let _real_pty = super::super::pseudo_terminal::lock_real_pty();
         let pair = NativePtySystem::default()
             .openpty(PtySize::default())
@@ -220,7 +221,7 @@ mod tests {
         cmd.cwd(cwd);
         cmd.env("NX_SPAWN_TEST", "42");
         configure(&mut cmd);
-        let pid = spawn(&cmd, &tty).expect("posix_spawn available").unwrap();
+        let pid = spawn(&cmd, &tty)?.unwrap();
         let mut reader = pair.master.try_clone_reader().unwrap();
         drop(pair.slave);
         let status = wait(pid).unwrap();
@@ -233,15 +234,17 @@ mod tests {
             }
             out.push_str(&String::from_utf8_lossy(&buf[..n]));
         }
-        (out.replace('\r', ""), status)
+        Some((out.replace('\r', ""), status))
     }
 
     #[test]
     fn child_leads_a_session_on_its_controlling_tty() {
-        let (out, status) = run(
+        let Some((out, status)) = run(
             r#"[ "$(ps -o sid= -p $$ | tr -d ' ')" = "$$" ] && echo leader; [ "$(ps -o tpgid= -p $$ | tr -d ' ')" = "$$" ] && echo foreground; : > /dev/tty && echo ctty; echo "cwd=$(pwd) env=$NX_SPAWN_TEST"; exit 3"#,
             "/tmp",
-        );
+        ) else {
+            return;
+        };
         assert_eq!(status.code(), Some(3), "{out}");
         for line in ["leader", "foreground", "ctty", "cwd=/tmp env=42"] {
             assert!(
@@ -254,24 +257,30 @@ mod tests {
     #[test]
     fn reports_a_signal_exit() {
         use std::os::unix::process::ExitStatusExt;
-        let (_, status) = run("kill -TERM $$", "/");
+        let Some((_, status)) = run("kill -TERM $$", "/") else {
+            return;
+        };
         assert_eq!(status.signal(), Some(libc::SIGTERM));
     }
 
     #[test]
     fn dies_of_sigpipe_although_the_parent_ignores_it() {
         use std::os::unix::process::ExitStatusExt;
-        let (_, status) = run("kill -PIPE $$", "/");
+        let Some((_, status)) = run("kill -PIPE $$", "/") else {
+            return;
+        };
         assert_eq!(status.signal(), Some(libc::SIGPIPE));
     }
 
     #[test]
     fn sets_shell_as_portable_pty_does_when_the_env_has_none() {
         let mut expected = String::new();
-        let (out, _) = run_with(r#"echo "shell=$SHELL""#, "/", |cmd| {
+        let Some((out, _)) = run_with(r#"echo "shell=$SHELL""#, "/", |cmd| {
             cmd.env_remove("SHELL");
             expected = cmd.get_shell();
-        });
+        }) else {
+            return;
+        };
         assert!(!expected.is_empty());
         assert!(
             out.lines().any(|l| l == format!("shell={expected}")),
@@ -286,10 +295,12 @@ mod tests {
         let fd = file.as_raw_fd();
         // Inheritable, as a library might leave one
         assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETFD, 0) }, 0);
-        let (out, _) = run(
+        let Some((out, _)) = run(
             &format!("[ -e /proc/self/fd/{fd} ] && echo leaked || echo closed"),
             "/",
-        );
+        ) else {
+            return;
+        };
         assert!(out.lines().any(|l| l == "closed"), "{out:?}");
     }
 }
