@@ -1,6 +1,7 @@
 //! Port of the continuous-task and readiness regions of `TaskOrchestrator`.
-//! Probes, the ready-signal server and the running-tasks rows stay in JS;
-//! their verdicts and exits come back as `readiness_verdict` and
+//! Probes, the ready-signal server and the running-tasks rows stay in JS, and
+//! probe verdicts come back as `readiness_verdict`. A server the host plans
+//! runs here; the host reports the exit of one it starts to
 //! `handle_continuous_task_exit`.
 
 use std::cell::{Cell, RefCell};
@@ -15,6 +16,7 @@ use crate::native::tasks::running_tasks_service::TaskReadiness;
 
 use super::super::graph::TaskIdx;
 use super::super::host::{DisplayStatus, TaskResult, TaskStatus};
+use super::run_commands::SpawnedTask;
 use super::{Orchestrator, SharedUnit, TaskPlan};
 
 /// Exit codes of a task ended by SIGHUP, SIGINT, SIGQUIT or SIGTERM
@@ -261,9 +263,8 @@ impl Orchestrator {
             self.check_task_invocation_loop(task).await?;
             let is_last_task = !self.schedule.borrow().has_tasks()
                 && self.st.borrow().running_continuous.is_empty();
-            // Armed first: the host starts the probe with the process, so
-            // output printed right away is not missed, and a verdict can come
-            // back before the call returns
+            // Armed first: the host starts the probe in this call, before or
+            // with the process, and a verdict can come back before it returns
             if check.probe {
                 self.arm_readiness(task);
             }
@@ -271,10 +272,18 @@ impl Orchestrator {
                 .calls()
                 .start_continuous(&id, is_last_task, may_plan)
                 .await?;
+            let planned = start.plan.is_some();
             if let Some(plan) = start.plan {
+                let handle = self.spawned_handle(task);
+                // A stop during the call found nothing to kill: it never starts
+                if self.stop_requested() || self.st.borrow().cleaning_up {
+                    handle.killed.set(true);
+                }
                 let this = Rc::clone(self);
+                let warning = check.unchecked_reason.clone();
                 let run = self.shared(async move {
-                    this.run_continuous(task, plan, is_last_task).await;
+                    this.run_continuous(task, plan, is_last_task, handle, warning)
+                        .await;
                 });
                 self.st().continuous_runs.insert(task, run);
             }
@@ -282,7 +291,10 @@ impl Orchestrator {
                 .borrow_mut()
                 .mark_continuous_task_started(task);
             if let Some(reason) = &check.unchecked_reason {
-                self.calls().warn_unchecked_readiness(&id, reason).await?;
+                // A planned run warns once its pane exists
+                if !planned {
+                    self.calls().warn_unchecked_readiness(&id, reason).await?;
+                }
                 // No probe settles the row, and a waiter elsewhere polls it
                 self.calls()
                     .service_publish_readiness(&id, TaskReadiness::Failed, None)
@@ -300,8 +312,13 @@ impl Orchestrator {
         if let Err(e) = started {
             self.st().continuous_start_gates.remove(&task);
             let _ = gate_tx.send(());
-            // Nothing releases the claim until the entry below exists
-            self.calls().service_remove_running_task(&id).await?;
+            if self.st.borrow().continuous_runs.contains_key(&task) {
+                // Its run releases the claim as it ends
+                self.kill_spawned(task).await;
+            } else {
+                // Nothing releases the claim until the entry below exists
+                self.calls().service_remove_running_task(&id).await?;
+            }
             return Err(e);
         }
         self.insert_running_continuous(task, group_id, true);
@@ -436,21 +453,52 @@ impl Orchestrator {
     }
 
     /// Runs a planned continuous task, then hands its exit on as the host's
-    /// exit handlers do
-    async fn run_continuous(self: &Rc<Self>, task: TaskIdx, plan: TaskPlan, is_last_task: bool) {
+    /// exit handlers do. `unchecked`: the reason to warn it has no readiness
+    /// check, once the TUI has its pane, which would drop an earlier warning.
+    async fn run_continuous(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        plan: TaskPlan,
+        is_last_task: bool,
+        handle: Rc<SpawnedTask>,
+        unchecked: Option<String>,
+    ) {
         let id = self.id(task);
-        let (code, output) = match self.run_planned(task, plan, is_last_task).await {
+        let warn = async {
+            if let Some(reason) = &unchecked {
+                handle.wait_started().await;
+                self.calls().warn_unchecked_readiness(&id, reason).await?;
+            }
+            anyhow::Ok(())
+        };
+        let (ran, warned) = futures::join!(
+            self.run_spawned(task, plan, is_last_task, Rc::clone(&handle)),
+            warn
+        );
+        let (code, output) = match ran {
             Ok(outcome) => (outcome.code, outcome.terminal_output),
             Err(e) => (1, format!("{e:#}")),
         };
         let handled: anyhow::Result<()> = async {
+            if let Err(e) = warned {
+                self.calls()
+                    .log_error(&format!("Failed to warn about {id}: {e:#}"))
+                    .await?;
+            }
+            // Released first, as `trackContinuousExit` does
+            self.calls().service_remove_running_task(&id).await?;
             // The reason it failed is appended to the output
             self.readiness_failure_settled(task).await;
-            self.calls()
+            // Its exit is handled even when its output is lost
+            if let Err(e) = self
+                .calls()
                 .continuous_task_output(&id, code, &output)
-                .await?;
-            // Released before the exit is handled, as `trackContinuousExit` does
-            self.calls().service_remove_running_task(&id).await?;
+                .await
+            {
+                self.calls()
+                    .log_error(&format!("Failed to keep the output of {id}: {e:#}"))
+                    .await?;
+            }
             self.handle_continuous_task_exit(task, code).await
         }
         .await;
@@ -467,7 +515,8 @@ impl Orchestrator {
 
     // region exit
 
-    /// `handleContinuousTaskExit`, run when the host reports an exit
+    /// `handleContinuousTaskExit`, for an exit the host reports or a planned
+    /// run's
     pub async fn handle_continuous_task_exit(
         self: &Rc<Self>,
         task: TaskIdx,

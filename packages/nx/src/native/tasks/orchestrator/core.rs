@@ -148,8 +148,10 @@ struct State {
     panic: Option<String>,
     /// Resolves once the batch the coordinator is running has reported
     running_batch: Option<SharedUnit>,
-    /// Discrete tasks whose processes this thread spawned
+    /// Tasks whose processes this thread spawns, from their plan until they end
     spawned: HashMap<TaskIdx, Rc<run_commands::SpawnedTask>>,
+    /// `perform_cleanup` has begun
+    cleaning_up: bool,
     /// Plans made ahead for queued tasks; `None` starts through `runTask`
     plans: HashMap<TaskIdx, Option<TaskPlan>>,
     /// In-flight `planTasks` calls, by task
@@ -2118,6 +2120,7 @@ impl Orchestrator {
         let calls = self.calls();
         let probes_stopped = calls.stop_readiness_probes();
 
+        self.st().cleaning_up = true;
         let reason = if self.stop_requested() {
             StopReason::Interrupted
         } else {
@@ -2135,7 +2138,15 @@ impl Orchestrator {
             continuous.sort_unstable_by_key(|(_, entry)| entry.seq);
             continuous
         };
-        let running: Vec<TaskIdx> = self.st.borrow().running_discrete.keys().copied().collect();
+        let running: Vec<TaskIdx> = {
+            let st = self.st.borrow();
+            // A planned server is running before its entry exists
+            let planned = st
+                .continuous_runs
+                .keys()
+                .filter(|t| !continuous.iter().any(|(c, _)| c == *t));
+            st.running_discrete.keys().chain(planned).copied().collect()
+        };
 
         // Completed here: an exit may never come while a grandchild holds the pty
         for (task, entry) in &continuous {

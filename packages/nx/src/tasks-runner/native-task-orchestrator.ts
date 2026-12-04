@@ -745,6 +745,70 @@ export class NativeTaskOrchestrator {
     }
   }
 
+  private async startContinuous({
+    taskId,
+    isLastTask,
+    mayPlan,
+  }: {
+    taskId: string;
+    isLastTask: boolean;
+    mayPlan: boolean;
+  }): Promise<{ plan: NativePlan | null }> {
+    const task = this.task(taskId);
+    const launch = this.pendingLaunches.get(taskId)!;
+    // A log check reads the output of a process JS started
+    const plan =
+      mayPlan && launch.readyWhen?.kind !== 'logMatches'
+        ? this.plan(task, launch.streamOutput, launch.env)
+        : undefined;
+    if (plan) {
+      this.plannedStreamOutput.set(taskId, plan.streamOutput);
+      this.ownedContinuousTasks.add(taskId);
+      if (launch.readyWhen) {
+        this.startReadinessProbe(taskId);
+      }
+      return { plan };
+    }
+    const runningTask = await launchTask(
+      this.launchContext(),
+      task,
+      launch.streamOutput,
+      launch.env,
+      launch.temporaryOutputPath,
+      launch.pipeOutput,
+      () => isLastTask
+    );
+    this.runningTasks.set(taskId, runningTask);
+    this.ownedContinuousTasks.add(taskId);
+    this.trackContinuousExit(task, runningTask, true);
+    // With the launch, so output printed right away reaches the probe
+    if (launch.readyWhen) {
+      this.startReadinessProbe(taskId);
+    }
+    return { plan: null };
+  }
+
+  // What `launchTask` and `trackContinuousExit` do when a continuous task
+  // Rust ran exits
+  private continuousTaskOutput({
+    taskId,
+    code,
+    terminalOutput,
+  }: {
+    taskId: string;
+    code: number;
+    terminalOutput: string;
+  }) {
+    const task = this.task(taskId);
+    this.printPlannedTaskOutput({ taskId, code, terminalOutput });
+    if (task.hash) {
+      writeFileSync(this.cache.temporaryOutputPath(task), terminalOutput);
+      this.tasksWithPersistedOutput.add(taskId);
+    }
+    this.ownedContinuousTasks.delete(taskId);
+    this.recordContinuousTerminalOutput(task);
+  }
+
   private recordContinuousTerminalOutput(task: Task) {
     if (!task.hash) return;
     try {
@@ -1730,69 +1794,17 @@ export class NativeTaskOrchestrator {
       };
     },
 
-    startContinuous: async ({
-      taskId,
-      isLastTask,
-      mayPlan,
-    }: {
+    startContinuous: (args: {
       taskId: string;
       isLastTask: boolean;
       mayPlan: boolean;
-    }): Promise<{ plan: NativePlan | null }> => {
-      const task = this.task(taskId);
-      const launch = this.pendingLaunches.get(taskId)!;
-      // A log check reads the output of a process JS started
-      const plan =
-        mayPlan && launch.readyWhen?.kind !== 'logMatches'
-          ? this.plan(task, launch.streamOutput, launch.env)
-          : undefined;
-      if (plan) {
-        this.plannedStreamOutput.set(taskId, plan.streamOutput);
-        this.ownedContinuousTasks.add(taskId);
-        if (launch.readyWhen) {
-          this.startReadinessProbe(taskId);
-        }
-        return { plan };
-      }
-      const runningTask = await launchTask(
-        this.launchContext(),
-        task,
-        launch.streamOutput,
-        launch.env,
-        launch.temporaryOutputPath,
-        launch.pipeOutput,
-        () => isLastTask
-      );
-      this.runningTasks.set(taskId, runningTask);
-      this.ownedContinuousTasks.add(taskId);
-      this.trackContinuousExit(task, runningTask, true);
-      // With the launch, so output printed right away reaches the probe
-      if (launch.readyWhen) {
-        this.startReadinessProbe(taskId);
-      }
-      return { plan: null };
-    },
+    }) => this.startContinuous(args),
 
-    // What `launchTask` and `trackContinuousExit` do when a continuous task
-    // Rust ran exits
-    continuousTaskOutput: async ({
-      taskId,
-      code,
-      terminalOutput,
-    }: {
+    continuousTaskOutput: async (args: {
       taskId: string;
       code: number;
       terminalOutput: string;
-    }) => {
-      const task = this.task(taskId);
-      this.printPlannedTaskOutput({ taskId, code, terminalOutput });
-      if (task.hash) {
-        writeFileSync(this.cache.temporaryOutputPath(task), terminalOutput);
-        this.tasksWithPersistedOutput.add(taskId);
-      }
-      this.ownedContinuousTasks.delete(taskId);
-      this.recordContinuousTerminalOutput(task);
-    },
+    }) => this.continuousTaskOutput(args),
 
     startSharedTask: async ({ taskId }: { taskId: string }) => {
       const runningTask = new SharedRunningTask(
@@ -1817,8 +1829,8 @@ export class NativeTaskOrchestrator {
       };
     },
 
-    // Called after the start: the TUI replaces the task's terminal when it
-    // starts, dropping output appended before
+    // Called once the task's process has started: the TUI replaces the task's
+    // terminal when it starts, dropping output appended before
     warnUncheckedReadiness: async ({
       taskId,
       reason,
