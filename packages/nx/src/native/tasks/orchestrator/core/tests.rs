@@ -1,6 +1,7 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -9,7 +10,7 @@ use futures::future::LocalBoxFuture;
 use serde_json::{Value, json};
 
 use super::super::graph::{IndexedTaskGraph, OrchestratorTask, OrchestratorTaskGraph};
-use super::super::host::Host;
+use super::super::host::{Host, TaskResult, TaskStatus};
 use super::{
     EstimatesSource, LocalCache, Orchestrator, OrchestratorConfig, RemoteCache, RemoteCacheSource,
     TaskStatic,
@@ -26,6 +27,9 @@ struct FakeCache {
     put_delay: Duration,
     /// Shared with the host, to order writes among host calls
     events: Option<Arc<Mutex<Vec<String>>>>,
+    apply_delay: Duration,
+    applying: AtomicUsize,
+    most_applying: AtomicUsize,
 }
 
 impl LocalCache for FakeCache {
@@ -40,6 +44,10 @@ impl LocalCache for FakeCache {
         result: CachedResult,
         _outputs: Vec<String>,
     ) -> anyhow::Result<Option<String>> {
+        let applying = self.applying.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most_applying.fetch_max(applying, Ordering::SeqCst);
+        std::thread::sleep(self.apply_delay);
+        self.applying.fetch_sub(1, Ordering::SeqCst);
         Ok(result
             .terminal_output
             .filter(|_| !hash.starts_with("h-linked")))
@@ -113,7 +121,14 @@ struct FakeRemote {
     hits: HashMap<String, (i16, String)>,
     /// Every retrieve fails with this status
     retrieve_failure: Option<napi::Status>,
+    retrieves: RefCell<Vec<String>>,
+    /// Each attempt
     stores: RefCell<Vec<String>>,
+    /// The first this many stores fail
+    store_failures: Cell<usize>,
+    store_delay: Duration,
+    storing: Rc<Cell<usize>>,
+    most_storing: Rc<Cell<usize>>,
 }
 
 impl RemoteCache for FakeRemote {
@@ -122,6 +137,7 @@ impl RemoteCache for FakeRemote {
         hash: String,
         cache_directory: String,
     ) -> LocalBoxFuture<'static, napi::Result<Option<CachedResult>>> {
+        self.retrieves.borrow_mut().push(hash.clone());
         let result = match self.retrieve_failure {
             Some(status) => Err(napi::Error::new(status, "the server is down")),
             None => Ok(self.hits.get(&hash).map(|(code, output)| CachedResult {
@@ -142,7 +158,24 @@ impl RemoteCache for FakeRemote {
         _code: u32,
     ) -> LocalBoxFuture<'static, napi::Result<bool>> {
         self.stores.borrow_mut().push(hash);
-        futures::future::ready(Ok(true)).boxed_local()
+        let failures = self.store_failures.get();
+        self.store_failures.set(failures.saturating_sub(1));
+        let (delay, storing, most) = (
+            self.store_delay,
+            Rc::clone(&self.storing),
+            Rc::clone(&self.most_storing),
+        );
+        async move {
+            storing.set(storing.get() + 1);
+            most.set(most.get().max(storing.get()));
+            tokio::time::sleep(delay).await;
+            storing.set(storing.get() - 1);
+            if failures > 0 {
+                return Err(napi::Error::from_reason("the server is busy"));
+            }
+            Ok(true)
+        }
+        .boxed_local()
     }
 }
 
@@ -284,6 +317,26 @@ fn run_on(
     parallel: usize,
     bail: bool,
 ) -> Rc<FakeHost> {
+    let (host, o) = orchestrator(host, cache, cacheable, has_outputs, tasks, parallel, bail);
+    block_on(async {
+        o.init().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), o.run_loops(parallel, 0))
+            .await
+            .expect("the run finishes")
+            .unwrap();
+    });
+    host
+}
+
+fn orchestrator(
+    host: FakeHost,
+    cache: Arc<FakeCache>,
+    cacheable: bool,
+    has_outputs: bool,
+    tasks: &[(&str, &[&str])],
+    parallel: usize,
+    bail: bool,
+) -> (Rc<FakeHost>, Rc<Orchestrator>) {
     let ids: Vec<&str> = tasks.iter().map(|(id, _)| *id).collect();
     let edges = |deps: &[&str]| -> Vec<TaskGraphEdge> {
         deps.iter()
@@ -338,12 +391,6 @@ fn run_on(
         do_not_skip_cache: true,
         ..Default::default()
     };
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .enable_io()
-        .build()
-        .unwrap();
-    let local = tokio::task::LocalSet::new();
     let o = Orchestrator::new(
         Rc::clone(&host) as Rc<dyn Host>,
         Arc::new(graph),
@@ -356,14 +403,17 @@ fn run_on(
         cache,
         http_cache_source,
     );
-    local.block_on(&runtime, async {
-        o.init().await.unwrap();
-        tokio::time::timeout(Duration::from_secs(10), o.run_loops(parallel, 0))
-            .await
-            .expect("the run finishes")
-            .unwrap();
-    });
-    host
+    (host, o)
+}
+
+/// Runs `future` on a runtime like the orchestrator thread's
+fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .enable_io()
+        .build()
+        .unwrap();
+    tokio::task::LocalSet::new().block_on(&runtime, future)
 }
 
 fn position(log: &[String], line: &str) -> usize {
@@ -707,6 +757,10 @@ fn http_cache_misses_are_fetched_and_stored_without_the_host() {
         ["Ignoring the remote cache result for linked"]
     );
 
+    // Only local misses are fetched
+    let mut fetched = remote.retrieves.borrow().clone();
+    fetched.sort();
+    assert_eq!(fetched, ["h-b", "h-c", "h-linked"]);
     let mut stored = remote.stores.borrow().clone();
     stored.sort();
     assert_eq!(stored, ["h-c", "h-linked"]);
@@ -737,6 +791,8 @@ fn http_cache_read_failures_warn_and_run_the_task() {
         ["Failed to read from the remote cache for a"]
     );
     assert_eq!(post_run_results(&host)["a"].0["status"], "success");
+    // A failed read isn't retried
+    assert_eq!(*remote.retrieves.borrow(), ["h-a"]);
     assert_eq!(*remote.stores.borrow(), ["h-a"]);
 }
 
@@ -751,4 +807,79 @@ fn a_fatal_http_cache_error_stops_the_run() {
         ..Default::default()
     };
     run_on(host, Arc::default(), true, false, &[("a", NONE)], 1, false);
+}
+
+#[test]
+fn http_cache_hits_are_applied_one_at_a_time() {
+    let cache = Arc::new(FakeCache {
+        apply_delay: Duration::from_millis(50),
+        ..Default::default()
+    });
+    let remote = Rc::new(FakeRemote {
+        hits: ["a", "b", "c"]
+            .map(|id| (format!("h-{id}"), (0, format!("remote {id}"))))
+            .into(),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        http: Some(remote),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::clone(&cache),
+        true,
+        false,
+        &[("a", NONE), ("b", NONE), ("c", NONE)],
+        3,
+        false,
+    );
+    assert_eq!(post_run_results(&host)["c"].0["status"], "remote-cache");
+    // Outputs may nest, as `dist` and `dist/docs`
+    assert_eq!(cache.most_applying.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_failed_upload_is_retried() {
+    let remote = Rc::new(FakeRemote {
+        store_failures: Cell::new(2),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        http: Some(Rc::clone(&remote)),
+        ..Default::default()
+    };
+    let host = run_on(host, Arc::default(), true, false, &[("a", NONE)], 1, false);
+    assert_eq!(*remote.stores.borrow(), ["h-a", "h-a", "h-a"]);
+    assert!(host.warnings.borrow().is_empty());
+}
+
+#[test]
+fn uploads_are_not_capped_by_parallel() {
+    let remote = Rc::new(FakeRemote {
+        store_delay: Duration::from_millis(50),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        http: Some(Rc::clone(&remote)),
+        ..Default::default()
+    };
+    let tasks = [("a", NONE), ("b", NONE), ("c", NONE)];
+    let (_host, o) = orchestrator(host, Arc::default(), true, false, &tasks, 1, false);
+    let results: Vec<TaskResult> = tasks
+        .iter()
+        .map(|(id, _)| TaskResult {
+            task_id: id.to_string(),
+            status: TaskStatus::Success,
+            code: 0,
+            terminal_output: Some(String::new()),
+        })
+        .collect();
+    let cached = block_on(async {
+        o.init().await.unwrap();
+        o.cache_results(&results).await.unwrap()
+    });
+    assert_eq!(cached.len(), 3);
+    // As a batch's would, with JS's Promise.all
+    assert_eq!(remote.most_storing.get(), 3);
 }
