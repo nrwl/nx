@@ -39,6 +39,10 @@ import {
   type UltracacheConfigurationOutcome,
 } from '../ultracache/store';
 import {
+  createNxKeyLicenseeInformation,
+  getNxKeyInformation,
+} from '../utils/nx-key';
+import {
   isLogGroupingEnabled,
   isStaticOutputStyle,
   output,
@@ -600,6 +604,11 @@ export async function runTasksForCommand(
   taskStatuses?: Record<string, TaskStatus>;
   completed: boolean;
 }> {
+  // Kick off the license lookup in the background so it overlaps with task
+  // execution. The log itself is deferred to the print site below so it
+  // never lands in the middle of task output.
+  const nxKeyPromise = getNxKeyInformation().catch(() => null);
+
   const { projectGraph, taskGraph } = await ensureWorkspaceIsInSyncAndGetGraphs(
     currentProjectGraph,
     nxJson,
@@ -663,6 +672,9 @@ export async function runTasksForCommand(
     }
 
     await printConfigureAiAgentsDisclaimer();
+
+    const nxKey = await nxKeyPromise;
+    if (nxKey) logger.log(createNxKeyLicenseeInformation(nxKey));
 
     return {
       taskResults,

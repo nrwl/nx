@@ -29,6 +29,12 @@ import { ProjectGraphError } from '../../project-graph/error-types';
 import { reverse } from '../../project-graph/operators';
 import { nxVersion } from '../../utils/versions';
 import {
+  getNxKeyInformation,
+  NxKeyNotInstalledError,
+  createNxKeyLicenseeInformation,
+} from '../../utils/nx-key';
+import { type NxKey } from '@nx/key';
+import {
   DbCache,
   dbCacheEnabled,
   formatCacheSize,
@@ -71,7 +77,10 @@ export async function reportHandler() {
   const {
     pm,
     pmVersion,
+    nxKey,
+    nxKeyError,
     localPlugins,
+    powerpackPlugins,
     communityPlugins,
     registeredPlugins,
     packageVersionsWeCareAbout,
@@ -113,6 +122,69 @@ export async function reportHandler() {
       `${pc.green(p.package.padEnd(padding))} : ${pc.bold(p.version)}`
     );
   });
+
+  if (nxKey) {
+    bodyLines.push('');
+    bodyLines.push(LINE_SEPARATOR);
+    bodyLines.push(pc.green('Nx key licensed packages'));
+
+    bodyLines.push(createNxKeyLicenseeInformation(nxKey));
+
+    const expiresAt = nxKey.realExpiresAt ?? nxKey.expiresAt;
+    if (expiresAt) {
+      const licenseExpiryDate = new Date(expiresAt * 1000);
+
+      // license is not expired
+      if (licenseExpiryDate.getTime() >= Date.now()) {
+        if ('perpetualNxVersion' in nxKey) {
+          bodyLines.push(
+            `License expires on ${licenseExpiryDate.toLocaleDateString()}, but will continue to work with Nx ${
+              nxKey.perpetualNxVersion
+            } and below.`
+          );
+        } else {
+          bodyLines.push(
+            `License expires on ${licenseExpiryDate.toLocaleDateString()}.`
+          );
+        }
+      } else {
+        if ('perpetualNxVersion' in nxKey) {
+          bodyLines.push(
+            `License expired on ${licenseExpiryDate.toLocaleDateString()}, but will continue to work with Nx ${
+              nxKey.perpetualNxVersion
+            } and below.`
+          );
+        } else {
+          bodyLines.push(
+            `License expired on ${licenseExpiryDate.toLocaleDateString()}.`
+          );
+        }
+      }
+    }
+
+    bodyLines.push('');
+
+    padding =
+      Math.max(
+        ...powerpackPlugins.map(
+          (powerpackPlugin) => powerpackPlugin.name.length
+        )
+      ) + 1;
+    for (const powerpackPlugin of powerpackPlugins) {
+      bodyLines.push(
+        `${pc.green(powerpackPlugin.name.padEnd(padding))} : ${pc.bold(
+          powerpackPlugin.version
+        )}`
+      );
+    }
+    bodyLines.push('');
+  } else if (nxKeyError) {
+    bodyLines.push('');
+    bodyLines.push(pc.red('Nx key'));
+    bodyLines.push(LINE_SEPARATOR);
+    bodyLines.push(nxKeyError.message);
+    bodyLines.push('');
+  }
 
   if (registeredPlugins.length) {
     bodyLines.push(LINE_SEPARATOR);
@@ -231,6 +303,9 @@ export function cacheSectionLines(
 export interface ReportData {
   pm: PackageManager;
   pmVersion: string;
+  nxKey: NxKey | null;
+  nxKeyError: Error | null;
+  powerpackPlugins: PackageJson[];
   localPlugins: string[];
   communityPlugins: PackageJson[];
   registeredPlugins: string[];
@@ -338,6 +413,7 @@ export async function getReportData(): Promise<ReportData> {
 
   const nxJson = readNxJson();
   const localPlugins = await findLocalPlugins(graph, nxJson);
+  const powerpackPlugins = findInstalledPowerpackPlugins();
   const communityPlugins = findInstalledCommunityPlugins();
   const registeredPlugins = findRegisteredPluginsBeingUsed(nxJson);
 
@@ -361,6 +437,16 @@ export async function getReportData(): Promise<ReportData> {
 
   const native = isNativeAvailable();
 
+  let nxKey: NxKey | null = null;
+  let nxKeyError: Error | null = null;
+  try {
+    nxKey = await getNxKeyInformation();
+  } catch (e) {
+    if (!(e instanceof NxKeyNotInstalledError)) {
+      nxKeyError = e instanceof Error ? e : new Error(String(e));
+    }
+  }
+
   let cache = dbCacheEnabled()
     ? {
         max: resolveMaxCacheSize(nxJson),
@@ -371,6 +457,9 @@ export async function getReportData(): Promise<ReportData> {
 
   return {
     pm,
+    nxKey,
+    nxKeyError,
+    powerpackPlugins,
     pmVersion,
     localPlugins,
     communityPlugins,
@@ -489,6 +578,13 @@ export function findMisalignedPackagesForPackage(
         migrateTarget: `${base.name}@${migrateTarget}`,
       }
     : undefined;
+}
+
+export function findInstalledPowerpackPlugins(): PackageJson[] {
+  const installedPlugins = findInstalledPlugins();
+  return installedPlugins.filter((dep) =>
+    new RegExp('@nx/powerpack*|@nx/(.+)-cache|@nx/enterprise*').test(dep.name)
+  );
 }
 
 export function findInstalledCommunityPlugins(): PackageJson[] {
