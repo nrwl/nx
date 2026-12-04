@@ -1,0 +1,869 @@
+{
+  "DaemonEnvelope": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "The fields every message carries beside its `type`.",
+    "properties": {
+      "env": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "description": "The client environment, sent on a client's first message.",
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "workspaceRoot": {
+        "description": "The sender's workspace root. The daemon refuses a message from another\nworkspace; an unstamped message is accepted.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "title": "DaemonEnvelope",
+    "type": "object"
+  },
+  "DaemonPush": {
+    "$defs": {
+      "EmitLogLevel": {
+        "enum": [
+          "log",
+          "warn",
+          "error"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "Messages the daemon pushes that do not answer a request, discriminated by\n`type`.",
+    "oneOf": [
+      {
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "type": {
+            "const": "UPDATE_PROGRESS_MESSAGE",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "message"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "level": {
+            "$ref": "#/$defs/EmitLogLevel"
+          },
+          "message": {
+            "type": "string"
+          },
+          "type": {
+            "const": "EMIT_LOG",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "level",
+          "message"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "registrationId": {
+            "type": "string"
+          },
+          "type": {
+            "const": "FILE_WATCHER_REGISTERED",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "registrationId"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "registrationId": {
+            "type": "string"
+          },
+          "type": {
+            "const": "FILE_WATCHER_REGISTRATION_FAILED",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "registrationId",
+          "message"
+        ],
+        "type": "object"
+      }
+    ],
+    "title": "DaemonPush"
+  },
+  "DaemonRequest": {
+    "$defs": {
+      "AllProjects": {
+        "enum": [
+          "all"
+        ],
+        "type": "string"
+      },
+      "FileWatcherConfig": {
+        "properties": {
+          "allowPartialGraph": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "excludeFiles": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "includeDependencies": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "includeFiles": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "includeGlobalWorkspaceFiles": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "watchProjects": {
+            "$ref": "#/$defs/WatchProjects"
+          }
+        },
+        "required": [
+          "watchProjects"
+        ],
+        "type": "object"
+      },
+      "HashTasksRequest": {
+        "properties": {
+          "collectInputs": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "perTaskEnvs": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "object"
+          },
+          "runnerOptions": true,
+          "taskGraph": true,
+          "tasks": true,
+          "ultracacheConfigurationsVersion": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/UltracacheConfigurationVersion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "runnerOptions",
+          "perTaskEnvs",
+          "tasks",
+          "taskGraph",
+          "cwd"
+        ],
+        "type": "object"
+      },
+      "UltracacheConfigurationVersion": {
+        "description": "One stored version of a commit's Ultracache configurations, sent in place\nof the handle that cannot cross the socket.",
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "fetchedAt": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "commit",
+          "fetchedAt"
+        ],
+        "type": "object"
+      },
+      "WatchProjects": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/AllProjects"
+          },
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "Every message a client sends the daemon, discriminated by `type`.",
+    "oneOf": [
+      {
+        "properties": {
+          "type": {
+            "const": "PING",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "type": {
+            "const": "REQUEST_PROJECT_GRAPH",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "type": {
+            "const": "REQUEST_SHUTDOWN",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "type": {
+            "const": "FORCE_SHUTDOWN",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "$ref": "#/$defs/HashTasksRequest",
+        "properties": {
+          "type": {
+            "const": "HASH_TASKS",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "$ref": "#/$defs/HashTasksRequest",
+        "properties": {
+          "type": {
+            "const": "HASH_TASKS_UPFRONT",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "data": true,
+          "requirePath": {
+            "type": "string"
+          },
+          "type": {
+            "const": "PROCESS_IN_BACKGROUND",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "requirePath",
+          "data"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "data": true,
+          "type": {
+            "const": "RECORD_OUTPUTS_HASH_BATCH",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "data"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "data": true,
+          "type": {
+            "const": "OUTPUTS_HASHES_MATCH_BATCH",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "data"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "exclude": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "globs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": {
+            "const": "GLOB",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "globs"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "exclude": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "globs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": {
+            "const": "MULTI_GLOB",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "globs"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "plugins": true,
+          "type": {
+            "const": "GLOB_PLUGIN_FILES",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "plugins"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "type": {
+            "const": "GET_CONTEXT_FILE_DATA",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "projectRootMap": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": {
+            "const": "GET_NX_WORKSPACE_FILES",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "projectRootMap"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "dir": {
+            "type": "string"
+          },
+          "type": {
+            "const": "GET_FILES_IN_DIRECTORY",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "dir"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "exclude": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "globs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": {
+            "const": "HASH_GLOB",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "globs"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "globGroups": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "type": {
+            "const": "HASH_MULTI_GLOB",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "globGroups"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "hashes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": {
+            "const": "GET_FLAKY_TASKS",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "hashes"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "targets": true,
+          "type": {
+            "const": "GET_ESTIMATED_TASK_TIMINGS",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "targets"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "taskRuns": true,
+          "type": {
+            "const": "RECORD_TASK_RUNS",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "taskRuns"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "generators": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": {
+            "const": "GET_SYNC_GENERATOR_CHANGES",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "generators"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "generators": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": {
+            "const": "CLEAR_CACHED_SYNC_GENERATOR_CHANGES",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "generators"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "type": {
+            "const": "GET_REGISTERED_SYNC_GENERATORS",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "type": {
+            "const": "GET_PLUGIN_CAPABILITIES",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "request": true,
+          "type": {
+            "const": "SELECT_AFFECTED_TASKS",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "request"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "createdFiles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "deletedFiles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": {
+            "const": "UPDATE_WORKSPACE_CONTEXT",
+            "type": "string"
+          },
+          "updatedFiles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "type",
+          "createdFiles",
+          "updatedFiles",
+          "deletedFiles"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "context": true,
+          "type": {
+            "const": "PRE_TASKS_EXECUTION",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "context"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "context": true,
+          "type": {
+            "const": "POST_TASKS_EXECUTION",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "context"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "type": {
+            "const": "SHOULD_RUN_POST_TASKS_EXECUTION",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "type": {
+            "const": "GET_NX_CONSOLE_STATUS",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "preference": {
+            "type": "boolean"
+          },
+          "type": {
+            "const": "SET_NX_CONSOLE_PREFERENCE_AND_INSTALL",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "preference"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "type": {
+            "const": "GET_CONFIGURE_AI_AGENTS_STATUS",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "type": {
+            "const": "RESET_CONFIGURE_AI_AGENTS_STATUS",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "config": {
+            "$ref": "#/$defs/FileWatcherConfig"
+          },
+          "registrationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "const": "REGISTER_FILE_WATCHER",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "config"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "type": {
+            "const": "REGISTER_PROJECT_GRAPH_LISTENER",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      }
+    ],
+    "title": "DaemonRequest"
+  },
+  "FileWatcherChanges": {
+    "$defs": {
+      "ChangeType": {
+        "enum": [
+          "create",
+          "update",
+          "delete"
+        ],
+        "type": "string"
+      },
+      "ChangedFile": {
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/ChangeType"
+          }
+        },
+        "required": [
+          "path",
+          "type"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "What a file watcher registration receives when files change.",
+    "properties": {
+      "changedFiles": {
+        "items": {
+          "$ref": "#/$defs/ChangedFile"
+        },
+        "type": "array"
+      },
+      "changedProjects": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "changedProjects",
+      "changedFiles"
+    ],
+    "title": "FileWatcherChanges",
+    "type": "object"
+  }
+}

@@ -1,14 +1,13 @@
+import type { DaemonRequest } from '../message-types/generated/daemon-messages';
 import { HandlerResult } from './server';
 import { serverLogger } from '../logger';
 import { getNxRequirePaths } from '../../utils/installation-directory';
 import { serializeResult } from '../socket-utils';
 import { requireWithNativeJsLoader } from './native-js-loader';
 
-export async function handleProcessInBackground(payload: {
-  type: string;
-  requirePath: string;
-  data: any;
-}): Promise<HandlerResult> {
+export async function handleProcessInBackground(
+  payload: Extract<DaemonRequest, { type: 'PROCESS_IN_BACKGROUND' }>
+): Promise<HandlerResult> {
   let fn;
   try {
     fn = requireWithNativeJsLoader(

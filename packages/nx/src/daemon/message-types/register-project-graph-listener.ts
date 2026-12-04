@@ -1,9 +1,12 @@
-export const REGISTER_PROJECT_GRAPH_LISTENER =
-  'REGISTER_PROJECT_GRAPH_LISTENER';
+import type { DaemonRequest } from './generated/daemon-messages';
 
-export type RegisterProjectGraphListenerMessage = {
-  type: typeof REGISTER_PROJECT_GRAPH_LISTENER;
-};
+export const REGISTER_PROJECT_GRAPH_LISTENER =
+  'REGISTER_PROJECT_GRAPH_LISTENER' as const;
+
+export type RegisterProjectGraphListenerMessage = Extract<
+  DaemonRequest,
+  { type: typeof REGISTER_PROJECT_GRAPH_LISTENER }
+>;
 
 export function isRegisterProjectGraphListenerMessage(
   message: unknown

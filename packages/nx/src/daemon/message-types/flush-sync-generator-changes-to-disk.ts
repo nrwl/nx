@@ -1,10 +1,12 @@
+import type { DaemonRequest } from './generated/daemon-messages';
+
 export const FLUSH_SYNC_GENERATOR_CHANGES_TO_DISK =
   'CLEAR_CACHED_SYNC_GENERATOR_CHANGES' as const;
 
-export type HandleFlushSyncGeneratorChangesToDiskMessage = {
-  type: typeof FLUSH_SYNC_GENERATOR_CHANGES_TO_DISK;
-  generators: string[];
-};
+export type HandleFlushSyncGeneratorChangesToDiskMessage = Extract<
+  DaemonRequest,
+  { type: typeof FLUSH_SYNC_GENERATOR_CHANGES_TO_DISK }
+>;
 
 export function isHandleFlushSyncGeneratorChangesToDiskMessage(
   message: unknown
