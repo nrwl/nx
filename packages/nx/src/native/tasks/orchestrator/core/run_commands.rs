@@ -298,8 +298,9 @@ impl Orchestrator {
             let _ = plain_child::wait_exit(pid);
             // Nothing waits for it any more
             if exited_tx.send(()).is_err() {
-                let _ = plain_child::reap(pid);
+                // Before the reap, while the zombie still holds the pid
                 live_pids.lock().unwrap().remove(&pid);
+                let _ = plain_child::reap(pid);
             }
         });
         if self.config.notify_task_pids {
