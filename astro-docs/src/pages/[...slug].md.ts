@@ -3,6 +3,7 @@ import { getCollection } from 'astro:content';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { expandSidebarGroupCards } from '../utils/llms';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const contentDocsDir = join(__dirname, '../content/docs');
@@ -20,6 +21,10 @@ export const getStaticPaths: GetStaticPaths = async () => {
 
   // Get all docs from the content collection (static .mdoc/.mdx files)
   const docs = await getCollection('docs');
+  const siteUrl = new URL(import.meta.env.SITE ?? 'https://nx.dev').origin;
+  const descriptions = new Map(
+    docs.map((doc) => [doc.id, doc.data.description])
+  );
 
   for (const doc of docs) {
     // doc.id is the path without extension (e.g., "getting-started/intro")
@@ -63,7 +68,9 @@ export const getStaticPaths: GetStaticPaths = async () => {
 
     paths.push({
       params: { slug },
-      props: { rawContent },
+      props: {
+        rawContent: expandSidebarGroupCards(rawContent, descriptions, siteUrl),
+      },
     });
   }
 
@@ -79,11 +86,14 @@ export const getStaticPaths: GetStaticPaths = async () => {
   // Get all plugin docs from the generated collection
   try {
     const pluginDocs = await getCollection('plugin-docs');
+    // Plugin overviews share their slug with the hand-written introduction
+    // page but have no body, so they must not replace it.
+    const existingSlugs = new Set(paths.map((p) => p.params.slug));
     for (const doc of pluginDocs) {
-      if (doc.data.slug) {
+      if (doc.data.slug && doc.body && !existingSlugs.has(doc.data.slug)) {
         paths.push({
           params: { slug: doc.data.slug },
-          props: { rawContent: doc.body || '' },
+          props: { rawContent: doc.body },
         });
       }
     }
