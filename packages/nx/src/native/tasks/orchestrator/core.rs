@@ -27,6 +27,8 @@ use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedul
 mod batch;
 mod continuous;
 mod spawn;
+#[cfg(all(test, unix))]
+mod tests;
 pub use batch::BatchGraph;
 use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason, gate};
 pub use continuous::{
@@ -91,6 +93,10 @@ struct State {
     completed: HashMap<TaskIdx, TaskStatus>,
     completed_order: Vec<TaskIdx>,
     pending_workers: HashMap<u64, SharedUnit>,
+    /// Each coordinator worker's group, by task, until it gives its slot back
+    worker_slots: HashMap<TaskIdx, usize>,
+    /// Pending workers that gave their slot back and only finish post-run steps
+    finishing_workers: usize,
     next_worker_id: u64,
     groups: Vec<bool>,
     overflow_group_start: usize,
@@ -492,7 +498,10 @@ impl Orchestrator {
             }
 
             // 5. Dispatch cache misses as individual workers
-            while self.st.borrow().pending_workers.len() < parallelism {
+            while {
+                let st = self.st.borrow();
+                st.pending_workers.len() - st.finishing_workers < parallelism
+            } {
                 let next = {
                     let graph = &self.graph;
                     let discrete = |t: TaskIdx| !graph.tasks[t].continuous;
@@ -884,6 +893,7 @@ impl Orchestrator {
         let worker_id = {
             let mut st = self.st();
             st.next_worker_id += 1;
+            st.worker_slots.insert(task, group_id);
             st.next_worker_id
         };
         let this = Rc::clone(self);
@@ -901,7 +911,12 @@ impl Orchestrator {
                     )
                     .await;
             }
-            this.open_group(group_id);
+            let held_slot = this.st().worker_slots.remove(&task).is_some();
+            if held_slot {
+                this.open_group(group_id);
+            } else {
+                this.st().finishing_workers -= 1;
+            }
             this.st().pending_workers.remove(&worker_id);
             // The removal may satisfy the coordinator's exit condition
             this.release_threads();
@@ -1046,6 +1061,11 @@ impl Orchestrator {
             },
             terminal_output: Some(outcome.terminal_output),
         };
+        // A failure keeps its slot until skipping its dependents applies. With
+        // bail, so does a success, or another task starts before a failure bails.
+        if result.status == TaskStatus::Success && !self.config.bail {
+            self.release_worker_slot(task);
+        }
         self.post_run_steps_after(
             std::slice::from_ref(&result),
             planned.then_some(result.task_id.as_str()),
@@ -1054,6 +1074,21 @@ impl Orchestrator {
         )
         .await?;
         Ok(result)
+    }
+
+    /// Lets the coordinator start another task while this one's post-run steps
+    /// finish. Their host call is queued first, so JS still sees them first.
+    fn release_worker_slot(&self, task: TaskIdx) {
+        let group_id = {
+            let mut st = self.st();
+            let Some(group_id) = st.worker_slots.remove(&task) else {
+                return;
+            };
+            st.finishing_workers += 1;
+            group_id
+        };
+        self.open_group(group_id);
+        self.release_threads();
     }
 
     // endregion
