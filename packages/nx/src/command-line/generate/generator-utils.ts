@@ -32,7 +32,9 @@ export function getGeneratorInformation(
   collectionName: string,
   generatorName: string,
   root: string | null,
-  projects: Record<string, ProjectConfiguration>
+  projects: Record<string, ProjectConfiguration>,
+  // The lookUpGenerator result for this collection and generator, if known.
+  found?: FoundGenerator
 ): GeneratorInformation {
   try {
     const {
@@ -40,7 +42,9 @@ export function getGeneratorInformation(
       generatorsJson,
       resolvedCollectionName,
       normalizedGeneratorName,
-    } = readGeneratorsJson(collectionName, generatorName, root, projects);
+    } =
+      found ??
+      readGeneratorsJson(collectionName, generatorName, root, projects);
     const generatorsDir = dirname(generatorsFilePath);
     const generatorConfig =
       generatorsJson.generators?.[normalizedGeneratorName] ||
@@ -116,42 +120,99 @@ type FoundGenerator = {
   resolvedCollectionName: string;
 };
 
+type GeneratorClaim = { collectionName: string; hidden: boolean };
+
 export function readGeneratorsJson(
   collectionName: string,
   generator: string,
   root: string | null,
   projects: Record<string, ProjectConfiguration>
 ): FoundGenerator {
+  const { generatorsFilePath, found, readVisibleGenerators } = lookUpGenerator(
+    collectionName,
+    generator,
+    root,
+    projects
+  );
+  if (found) {
+    return found;
+  }
+
+  const suggestionLines = formatSuggestions(
+    findClosestMatches(generator, [...readVisibleGenerators().keys()]).map(
+      (name) => `${collectionName}:${name}`
+    )
+  );
+  throw new Error(
+    [
+      `Cannot find generator '${generator}' in ${generatorsFilePath}.`,
+      ...(suggestionLines.length ? ['', ...suggestionLines] : []),
+    ].join('\n')
+  );
+}
+
+// Each id names the collection that defines the generator, as
+// `nx generate <name>` resolves it. Ids sharing a name keep the given order.
+export function getGeneratorSuggestionLines(
+  generator: string,
+  visibleGeneratorsPerCollection: Map<string, string>[]
+): string[] {
+  const idsByName = new Map<string, Set<string>>();
+  for (const visibleGenerators of visibleGeneratorsPerCollection) {
+    for (const [name, definedIn] of visibleGenerators) {
+      idsByName.set(
+        name,
+        (idsByName.get(name) ?? new Set()).add(`${definedIn}:${name}`)
+      );
+    }
+  }
+  return formatSuggestions(
+    findClosestMatches(generator, [...idsByName.keys()])
+      .flatMap((name) => [...idsByName.get(name)!])
+      .slice(0, 3)
+  );
+}
+
+function formatSuggestions(ids: string[]): string[] {
+  return ids.length
+    ? ['Did you mean one of these?', ...ids.map((id) => `  - ${id}`)]
+    : [];
+}
+
+export function lookUpGenerator(
+  collectionName: string,
+  generator: string,
+  root: string | null,
+  projects: Record<string, ProjectConfiguration>
+) {
   const collection = readGeneratorsCollection(collectionName, root, projects);
-  const resolvesToHidden = new Map<string, boolean>();
+  const claims = new Map<string, GeneratorClaim>();
   const found = findGenerator(
     collection,
     generator,
     root,
     projects,
     new Set(),
-    resolvesToHidden
+    claims
   );
-  if (found) {
-    return found;
-  }
-
-  const suggestions = findClosestMatches(
-    generator,
-    [...resolvesToHidden].filter(([, hidden]) => !hidden).map(([name]) => name)
-  );
-  throw new Error(
-    [
-      `Cannot find generator '${generator}' in ${collection.generatorsFilePath}.`,
-      ...(suggestions.length
-        ? [
-            '',
-            'Did you mean one of these?',
-            ...suggestions.map((s) => `  - ${collectionName}:${s}`),
-          ]
-        : []),
-    ].join('\n')
-  );
+  return {
+    generatorsFilePath: collection.generatorsFilePath,
+    found,
+    readVisibleGenerators: () => {
+      // A match ends the walk early, so walk again with nothing to match.
+      if (found) {
+        claims.clear();
+        findGenerator(collection, undefined, root, projects, new Set(), claims);
+      }
+      const visibleGenerators = new Map<string, string>();
+      for (const [name, claim] of claims) {
+        if (!claim.hidden) {
+          visibleGenerators.set(name, claim.collectionName);
+        }
+      }
+      return visibleGenerators;
+    },
+  };
 }
 
 function readGeneratorsCollection(
@@ -194,19 +255,20 @@ function readGeneratorsCollection(
 }
 
 // A name belongs to the first entry that claims it, so record each name on
-// first sight, hidden or not.
+// first sight, hidden or not. Without a generator, the walk covers every entry.
 function findGenerator(
   { collectionName, generatorsFilePath, generatorsJson }: GeneratorsCollection,
-  generator: string,
+  generator: string | undefined,
   root: string | null,
   projects: Record<string, ProjectConfiguration>,
   visited: Set<string>,
-  resolvesToHidden: Map<string, boolean>
+  claims: Map<string, GeneratorClaim>
 ): FoundGenerator | undefined {
   visited.add(generatorsFilePath);
   const normalizedGeneratorName =
-    findFullGeneratorName(generator, generatorsJson.generators) ||
-    findFullGeneratorName(generator, generatorsJson.schematics);
+    generator !== undefined &&
+    (findFullGeneratorName(generator, generatorsJson.generators) ||
+      findFullGeneratorName(generator, generatorsJson.schematics));
   if (normalizedGeneratorName) {
     return {
       generatorsFilePath,
@@ -222,8 +284,8 @@ function findGenerator(
   ]) {
     for (const [name, entry] of Object.entries(generators ?? {})) {
       for (const n of [name, ...(entry.aliases ?? [])]) {
-        if (!resolvesToHidden.has(n)) {
-          resolvesToHidden.set(n, !!entry.hidden);
+        if (!claims.has(n)) {
+          claims.set(n, { collectionName, hidden: !!entry.hidden });
         }
       }
     }
@@ -241,7 +303,7 @@ function findGenerator(
         root,
         projects,
         visited,
-        resolvesToHidden
+        claims
       );
       if (found) {
         return found;
