@@ -123,14 +123,16 @@ function runCommandsOptionsForTask(
 /**
  * `launchTask`'s run-commands path as commands for the native orchestrator to
  * spawn: plain child processes, or with the TUI one command on a pty.
- * Undefined otherwise.
+ * Undefined otherwise. `ahead`: planned before the task starts, so a task whose
+ * planning warns is left to plan again at its start.
  */
 export function planNativeRunCommands(
   context: TaskLaunchContext,
   task: Task,
   streamOutput: boolean,
   env: NodeJS.ProcessEnv,
-  isLastTask: boolean
+  isLastTask: boolean,
+  ahead = false
 ): (PlainCommandsPlan & { streamOutput: boolean }) | undefined {
   const pty = context.tuiEnabled;
   if (
@@ -164,13 +166,14 @@ export function planNativeRunCommands(
       task.id,
       workspaceRoot,
       env,
-      pty ? (message) => warnings.push(message) : undefined
+      pty || ahead ? (message) => warnings.push(message) : undefined
     );
   } catch {
     // `launchTask` reports it
     return undefined;
   }
   if (!plan) return undefined;
+  if (ahead && warnings.length > 0) return undefined;
   if (pty) {
     // Several commands, or warnings for the task's terminal, stay in JS
     if (plan.commands.length !== 1 || warnings.length > 0) return undefined;
