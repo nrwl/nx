@@ -34,6 +34,15 @@ struct Capture {
 }
 
 impl Capture {
+    fn new(path: String) -> Self {
+        Capture {
+            path,
+            file: None,
+            failed: false,
+            closed: false,
+        }
+    }
+
     fn write(&mut self, text: &str) -> std::io::Result<()> {
         if self.file.is_none() {
             let path = std::path::Path::new(&self.path);
@@ -94,12 +103,14 @@ impl Orchestrator {
         let this = Rc::clone(self);
         self.spawn(async move {
             let mut end_tx = Some(end_tx);
+            let mut capture = fork.capture_path.clone().map(Capture::new);
             let watched = this
-                .watch_batch_worker(&worker, node, fork, &mut end_tx)
+                .watch_batch_worker(&worker, node, fork, &mut capture, &mut end_tx)
                 .await;
             if let (Err(e), Some(tx)) = (watched, end_tx) {
                 let _ = tx.send(BatchEnd {
                     error: Some(format!("{e:#}")),
+                    captured_output_path: capture.as_ref().and_then(Capture::opened_path),
                     ..Default::default()
                 });
             }
@@ -115,6 +126,7 @@ impl Orchestrator {
         batch: &WorkerBatch,
         node: NodeChild,
         fork: BatchFork,
+        capture: &mut Option<Capture>,
         end_tx: &mut Option<oneshot::Sender<BatchEnd>>,
     ) -> anyhow::Result<()> {
         let NodeChild {
@@ -139,12 +151,6 @@ impl Orchestrator {
 
         let mut stdout = Pipe::new(Receiver::from_owned_fd(child.stdout).ok());
         let mut stderr = Pipe::new(Receiver::from_owned_fd(child.stderr).ok());
-        let mut capture = fork.capture_path.map(|path| Capture {
-            path,
-            file: None,
-            failed: false,
-            closed: false,
-        });
         // Sent while the output is read: a worker blocked writing a full pipe
         // reads no messages
         let message = fork.message;
@@ -164,30 +170,34 @@ impl Orchestrator {
                 biased;
                 // A worker reports a task, then goes straight on to the next one's output
                 message = messages.recv(), if messages.open() => {
-                    let Some(message) = message else { continue };
-                    match message["type"].as_u64() {
-                        Some(COMPLETE_TASK) => {
-                            let task = message["task"].as_str().unwrap_or_default();
-                            self.calls().batch_task_result(task, &message["result"]).await?;
+                    let message = match message {
+                        Some(Ok(message)) => message,
+                        Some(Err(e)) => {
+                            // Node would throw: the batch fails, not waits on a message it lost
+                            let error = format!(
+                                "\"{}\" sent a message that is not JSON: {e}",
+                                batch.executor_name
+                            );
+                            self.end_batch(batch, [&mut stdout, &mut stderr], capture, end_tx, BatchEnd {
+                                error: Some(error),
+                                ..Default::default()
+                            })
+                            .await?;
+                            if let Some(sender) = sender.as_mut() {
+                                sender.disconnect();
+                            }
+                            continue;
                         }
+                        None => continue,
+                    };
+                    match message.kind {
+                        Some(COMPLETE_TASK) => self.calls().batch_task_result(&message.json).await?,
                         Some(COMPLETE_BATCH_EXECUTION) => {
-                            // What the worker wrote before it sent these belongs in the capture
-                            for (pipe, is_stderr) in [(&mut stdout, false), (&mut stderr, true)] {
-                                while pipe.open() {
-                                    let Some(text) = pipe.read().now_or_never() else { break };
-                                    self.batch_output(batch, &text, is_stderr, &mut capture).await?;
-                                }
-                            }
-                            if let Some(capture) = capture.as_mut() {
-                                capture.closed = true;
-                            }
-                            if let Some(tx) = end_tx.take() {
-                                let _ = tx.send(BatchEnd {
-                                    results: Some(message["results"].clone()),
-                                    error: None,
-                                    captured_output_path: capture.as_ref().and_then(Capture::opened_path),
-                                });
-                            }
+                            self.end_batch(batch, [&mut stdout, &mut stderr], capture, end_tx, BatchEnd {
+                                message: Some(message.json),
+                                ..Default::default()
+                            })
+                            .await?;
                             // One batch per worker; an open channel would keep it alive
                             if let Some(sender) = sender.as_mut() {
                                 sender.disconnect();
@@ -195,14 +205,14 @@ impl Orchestrator {
                             messages.close();
                         }
                         Some(RUN_TASKS) => {}
-                        _ => self.calls().send_to_parent(&message).await?,
+                        _ => self.calls().send_to_parent(&message.json).await?,
                     }
                 }
                 text = stdout.read(), if stdout.open() => {
-                    self.batch_output(batch, &text, false, &mut capture).await?;
+                    self.batch_output(batch, &text, false, capture).await?;
                 }
                 text = stderr.read(), if stderr.open() => {
-                    self.batch_output(batch, &text, true, &mut capture).await?;
+                    self.batch_output(batch, &text, true, capture).await?;
                 }
                 sent = &mut sending, if sender.is_none() => {
                     sender = Some(sent);
@@ -211,10 +221,10 @@ impl Orchestrator {
                     }
                 }
                 _ = &mut exited, if code.is_none() => {
-                    let status = plain_child::reap(pid);
-                    // Reaped: its pid may be reused from here on
+                    // Before the reap frees the pid for reuse
                     self.live_pids().lock().unwrap().remove(&pid);
                     self.batch_pids.lock().unwrap().remove(&pid);
+                    let status = plain_child::reap(pid);
                     code = Some(status.map_or(1, |status| signal_to_code(&status)));
                     // A descendant can hold the pipes, or the channel, open
                     drain.as_mut().reset(tokio::time::Instant::now() + DRAIN_AFTER_EXIT);
@@ -224,19 +234,48 @@ impl Orchestrator {
         }
         for (pipe, is_stderr) in [(&mut stdout, false), (&mut stderr, true)] {
             let text = pipe.carry.flush();
-            self.batch_output(batch, &text, is_stderr, &mut capture)
-                .await?;
+            self.batch_output(batch, &text, is_stderr, capture).await?;
         }
 
         if let Some(tx) = end_tx.take() {
             let code = code.unwrap_or(1);
             let _ = tx.send(BatchEnd {
-                results: None,
+                message: None,
                 error: Some(format!(
                     "\"{}\" exited unexpectedly with code: {code}",
                     batch.executor_name
                 )),
                 captured_output_path: capture.as_ref().and_then(Capture::opened_path),
+            });
+        }
+        Ok(())
+    }
+
+    /// Hands JS the batch's end once what the worker wrote before it is
+    /// captured; JS owns the capture from then on
+    async fn end_batch(
+        &self,
+        batch: &WorkerBatch,
+        pipes: [&mut Pipe<Receiver>; 2],
+        capture: &mut Option<Capture>,
+        end_tx: &mut Option<oneshot::Sender<BatchEnd>>,
+        end: BatchEnd,
+    ) -> anyhow::Result<()> {
+        for (pipe, is_stderr) in pipes.into_iter().zip([false, true]) {
+            while pipe.open() {
+                let Some(text) = pipe.read().now_or_never() else {
+                    break;
+                };
+                self.batch_output(batch, &text, is_stderr, capture).await?;
+            }
+        }
+        if let Some(capture) = capture.as_mut() {
+            capture.closed = true;
+        }
+        if let Some(tx) = end_tx.take() {
+            let _ = tx.send(BatchEnd {
+                captured_output_path: capture.as_ref().and_then(Capture::opened_path),
+                ..end
             });
         }
         Ok(())

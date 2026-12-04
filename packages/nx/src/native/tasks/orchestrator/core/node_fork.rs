@@ -6,6 +6,8 @@ use std::ffi::CString;
 use std::io;
 use std::os::fd::AsFd;
 
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
@@ -21,6 +23,23 @@ pub(super) struct NodeChild {
 pub(super) struct IpcReceiver(Option<Lines<BufReader<OwnedReadHalf>>>);
 
 pub(super) struct IpcSender(Option<OwnedWriteHalf>);
+
+/// A message from the child, kept as the JSON it sent: serde_json rejects a
+/// lone surrogate `JSON.parse` takes, and would sort its keys
+#[derive(Debug)]
+pub(super) struct Message {
+    pub json: String,
+    /// Its `type`, when that is a number
+    pub kind: Option<u64>,
+}
+
+/// The fields routing reads; the rest are skipped unchecked
+#[derive(Deserialize, Default)]
+struct Head {
+    #[serde(rename = "type")]
+    kind: Option<Value>,
+    cmd: Option<Value>,
+}
 
 /// `fork(argv[last], { execArgv, stdio: ['inherit', 'pipe', 'pipe', 'ipc'] })`.
 /// Not in a session of its own, as Node's fork isn't detached.
@@ -66,18 +85,25 @@ impl IpcReceiver {
     }
 
     /// The next message the child sends as `process.send` delivers it; `None`
-    /// once the channel closes
-    pub async fn recv(&mut self) -> Option<Value> {
+    /// once the channel closes. A line that is not JSON closes it too, where
+    /// Node would throw.
+    pub async fn recv(&mut self) -> Option<io::Result<Message>> {
         loop {
             let lines = self.0.as_mut()?;
-            match lines.next_line().await {
-                Ok(Some(line)) => match serde_json::from_str::<Value>(&line) {
-                    Ok(message) if !is_internal(&message) => return Some(message),
-                    _ => continue,
-                },
-                _ => {
+            let read = match lines.next_line().await {
+                Ok(Some(line)) => parse(line),
+                Ok(None) => {
                     self.0 = None;
                     return None;
+                }
+                Err(e) => Err(e),
+            };
+            match read {
+                Ok(Some(message)) => return Some(Ok(message)),
+                Ok(None) => continue,
+                Err(e) => {
+                    self.0 = None;
+                    return Some(Err(e));
                 }
             }
         }
@@ -100,18 +126,45 @@ impl IpcSender {
     }
 }
 
-/// Node keeps `{ cmd: 'NODE_…' }` messages from `'message'` listeners
-fn is_internal(message: &Value) -> bool {
-    message
-        .get("cmd")
+/// `None` for a message Node keeps from `'message'` listeners
+fn parse(line: String) -> io::Result<Option<Message>> {
+    // serde would read an array as the struct's fields in order
+    let head = if line.starts_with('{') {
+        serde_json::from_str::<Head>(&line).ok()
+    } else {
+        None
+    };
+    let head = match head {
+        Some(head) => head,
+        // Not an object, or a lone surrogate in a routed field: forwarded as is
+        None => {
+            serde_json::from_str::<IgnoredAny>(&line)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            Head::default()
+        }
+    };
+    if head
+        .cmd
+        .as_ref()
         .and_then(Value::as_str)
-        .is_some_and(|cmd| cmd.len() > 4 && cmd.starts_with("NODE_"))
+        .is_some_and(is_internal)
+    {
+        return Ok(None);
+    }
+    Ok(Some(Message {
+        kind: head.kind.as_ref().and_then(Value::as_u64),
+        json: line,
+    }))
+}
+
+/// Node's internal prefix, past which a `cmd` must go on
+fn is_internal(cmd: &str) -> bool {
+    cmd.len() > "NODE_".len() && cmd.starts_with("NODE_")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use std::io::Read;
 
     fn env() -> HashMap<String, String> {
@@ -143,16 +196,37 @@ mod tests {
             "#;
             let mut node = fork(&sh(script), "/", &env()).unwrap();
             node.sender.send(r#"{"type":0}"#).await.unwrap();
-            assert_eq!(
-                node.messages.recv().await,
-                Some(json!({ "got": { "type": 0 } }))
-            );
-            assert_eq!(node.messages.recv().await, Some(json!({ "type": 2 })));
-            assert_eq!(node.messages.recv().await, None);
+            let got = node.messages.recv().await.unwrap().unwrap();
+            assert_eq!(got.json, r#"{"got":{"type":0}}"#);
+            assert_eq!(got.kind, None);
+            let bad = node.messages.recv().await.unwrap();
+            assert_eq!(bad.unwrap_err().kind(), io::ErrorKind::InvalidData);
+            // Untrusted once a line is not JSON
             assert!(!node.messages.open());
+            assert!(node.messages.recv().await.is_none());
             plain_child::wait_exit(node.child.pid).unwrap();
             assert!(plain_child::reap(node.child.pid).unwrap().success());
         });
+    }
+
+    #[test]
+    fn a_message_keeps_the_json_node_sent() {
+        let routed = |line: &str| parse(line.into()).unwrap();
+        // `JSON.parse` takes a lone surrogate, and keeps key order
+        let m = routed(
+            r#"{"type":1,"task":"b:build","result":{"terminalOutput":"ok \ud83c","z":1,"a":2}}"#,
+        )
+        .unwrap();
+        assert_eq!(m.kind, Some(1));
+        assert!(m.json.contains(r#"ok \ud83c","z":1,"a":2"#), "{}", m.json);
+        let m = routed(r#"{"type":"\ud83c","cmd":5}"#).unwrap();
+        assert_eq!(m.kind, None);
+        // Read as `[type, task, cmd]`, it would be a task result
+        assert_eq!(routed(r#"[1,"a"]"#).unwrap().kind, None);
+        assert_eq!(routed(r#""text""#).unwrap().json, r#""text""#);
+        assert!(routed(r#"{"cmd":"NODE_HANDLE_ACK"}"#).is_none());
+        assert!(routed(r#"{"cmd":"NODE_"}"#).is_some());
+        assert!(parse(r#"{"type":1"#.into()).is_err());
     }
 
     #[test]
