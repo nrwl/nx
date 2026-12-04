@@ -1,0 +1,173 @@
+//! Finding and dialing the daemon: `daemon/cache.ts` and `connectToDaemonSocket`.
+
+use interprocess::local_socket::{
+    GenericFilePath, ToFsName,
+    tokio::{Stream, prelude::*},
+};
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
+
+use super::error::{ConnectFailure, DaemonClientError, Result};
+use crate::native::utils::native_experiment::native_experiment_enabled;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DaemonProcessJson {
+    process_id: Option<u32>,
+    socket_path: Option<String>,
+    nx_version: Option<String>,
+    native_experiment: Option<bool>,
+}
+
+pub fn server_process_json(daemon_dir: &Path) -> PathBuf {
+    daemon_dir.join("server-process.json")
+}
+
+fn read(daemon_dir: &Path) -> Option<DaemonProcessJson> {
+    let contents = std::fs::read(server_process_json(daemon_dir)).ok()?;
+    serde_json::from_slice(&contents).ok()
+}
+
+/// The recorded daemon's socket. A daemon on another nx version, or started
+/// on the other side of `NX_NATIVE_EXPERIMENT`, is a version mismatch.
+pub fn socket_path(daemon_dir: &Path, nx_version: &str) -> Result<PathBuf> {
+    let Some(process) = read(daemon_dir) else {
+        return Err(DaemonClientError::NotRunning);
+    };
+    if process.nx_version.as_deref() != Some(nx_version) {
+        tracing::debug!(
+            "[Cache] Version mismatch: daemon={:?}, client={nx_version}",
+            process.nx_version
+        );
+        return Err(DaemonClientError::VersionMismatch);
+    }
+    if process.native_experiment != Some(native_experiment_enabled()) {
+        tracing::debug!(
+            "[Cache] NX_NATIVE_EXPERIMENT mismatch: daemon={:?}, client={}",
+            process.native_experiment,
+            native_experiment_enabled()
+        );
+        return Err(DaemonClientError::VersionMismatch);
+    }
+    match process.socket_path {
+        Some(path) if !path.is_empty() => Ok(PathBuf::from(path)),
+        _ => Err(DaemonClientError::NotRunning),
+    }
+}
+
+/// The recorded daemon's pid, whatever version it runs.
+pub fn process_id(daemon_dir: &Path) -> Option<u32> {
+    read(daemon_dir)?.process_id
+}
+
+/// Dials the socket only if its directory is ours and owner-only and every
+/// level above it is safe, as `connectToDaemonSocket` does.
+pub async fn dial(socket_path: &Path) -> Result<Stream> {
+    #[cfg(unix)]
+    judge_socket_dir(socket_path)?;
+    let name = socket_path
+        .to_fs_name::<GenericFilePath>()
+        .map_err(|e| DaemonClientError::from_io_on(socket_path, e))?;
+    Stream::connect(name)
+        .await
+        .map_err(|e| DaemonClientError::from_io_on(socket_path, e))
+}
+
+#[cfg(unix)]
+fn judge_socket_dir(socket_path: &Path) -> Result<()> {
+    use crate::native::utils::owned_dir::{
+        DirRefusal, describe_refusal, is_owned_private_dir, is_safe_ancestry,
+    };
+
+    let Some(dir) = socket_path.parent() else {
+        return Ok(());
+    };
+    is_safe_ancestry(dir.parent().unwrap_or(dir))
+        .and_then(|()| is_owned_private_dir(dir))
+        .map_err(|refusal| {
+            let failure = match &refusal {
+                DirRefusal::NotInspectable {
+                    code: Some(code), ..
+                } if code == "EACCES" || code == "EPERM" => ConnectFailure::PermissionDenied,
+                _ => ConnectFailure::NotFound,
+            };
+            DaemonClientError::Connect {
+                failure,
+                socket_path: socket_path.to_path_buf(),
+                message: describe_refusal(&refusal),
+            }
+        })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    fn record(dir: &Path, record: serde_json::Value) {
+        std::fs::write(server_process_json(dir), record.to_string()).unwrap();
+    }
+
+    #[test]
+    fn reads_the_socket_of_a_daemon_in_this_mode() {
+        let temp = TempDir::new().unwrap();
+        record(
+            temp.path(),
+            json!({ "processId": 7, "socketPath": "/s/d.sock", "nxVersion": "1.0.0", "nativeExperiment": native_experiment_enabled() }),
+        );
+
+        assert_eq!(
+            socket_path(temp.path(), "1.0.0").unwrap(),
+            PathBuf::from("/s/d.sock")
+        );
+        assert_eq!(process_id(temp.path()), Some(7));
+    }
+
+    #[test]
+    fn refuses_a_daemon_on_another_version_or_mode() {
+        let temp = TempDir::new().unwrap();
+        let mode = native_experiment_enabled();
+        for (version, experiment) in [("2.0.0", mode), ("1.0.0", !mode)] {
+            record(
+                temp.path(),
+                json!({ "socketPath": "/s/d.sock", "nxVersion": version, "nativeExperiment": experiment }),
+            );
+            assert!(matches!(
+                socket_path(temp.path(), "1.0.0"),
+                Err(DaemonClientError::VersionMismatch)
+            ));
+        }
+    }
+
+    #[test]
+    fn reports_no_daemon_without_a_readable_record() {
+        let temp = TempDir::new().unwrap();
+        assert!(matches!(
+            socket_path(temp.path(), "1.0.0"),
+            Err(DaemonClientError::NotRunning)
+        ));
+        std::fs::write(server_process_json(temp.path()), "{").unwrap();
+        assert!(matches!(
+            socket_path(temp.path(), "1.0.0"),
+            Err(DaemonClientError::NotRunning)
+        ));
+    }
+
+    #[tokio::test]
+    async fn refuses_a_socket_other_users_can_reach() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = TempDir::new().unwrap();
+        let dir = temp.path().join("s");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let error = dial(&dir.join("d.sock")).await.unwrap_err();
+
+        assert!(matches!(
+            error,
+            DaemonClientError::Connect { failure: ConnectFailure::NotFound, ref message, .. }
+                if message.contains("reachable by other users")
+        ));
+    }
+}

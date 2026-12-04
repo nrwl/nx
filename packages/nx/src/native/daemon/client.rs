@@ -1,0 +1,702 @@
+//! A client for the Nx daemon with the behavior of `daemon/client/client.ts`:
+//! one request in flight at a time, the daemon started when none answers, a
+//! dropped connection reconnected and its request replayed, and file watcher
+//! and project graph listener subscriptions.
+
+use futures::FutureExt;
+use interprocess::local_socket::tokio::{RecvHalf, SendHalf, prelude::*};
+use serde::Deserialize;
+use serde::de::{DeserializeOwned, IgnoredAny};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, BufReader};
+
+use super::discovery;
+use super::error::{ConnectFailure, DaemonClientError, Result};
+use super::framing::{is_json, max_message_size, read_frame, write_frame};
+use super::messages::{DaemonEnvelope, DaemonMessage, DaemonPush, DaemonRequest, EmitLogLevel};
+use super::subscription::{SubscriptionKind, Subscriptions};
+
+pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+
+/// How to start a daemon. Asked for at start time, so it reflects the
+/// environment then rather than when the client was built.
+#[derive(Debug, Clone)]
+pub struct DaemonLauncher {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub env: HashMap<String, String>,
+    pub cwd: PathBuf,
+    pub log_file: PathBuf,
+}
+
+pub type LauncherProvider = Arc<dyn Fn() -> BoxFuture<Result<DaemonLauncher>> + Send + Sync>;
+pub type EnvProvider = Arc<dyn Fn() -> BoxFuture<Result<HashMap<String, String>>> + Send + Sync>;
+pub type LogHandler = Arc<dyn Fn(EmitLogLevel, String) + Send + Sync>;
+pub type ConnectedHandler = Arc<dyn Fn(Option<u32>) + Send + Sync>;
+pub type ProgressHandler = Box<dyn FnMut(String) + Send>;
+
+pub struct DaemonClientOptions {
+    pub workspace_root: String,
+    /// `<workspace data>/d`, which holds `server-process.json`.
+    pub daemon_dir: PathBuf,
+    pub nx_version: String,
+    /// A plugin worker never starts a daemon or reflects its environment, and
+    /// a lost connection is final for it.
+    pub is_plugin_worker: bool,
+    pub launcher: Option<LauncherProvider>,
+    /// The environment reflected into the daemon on this client's first message.
+    pub client_env: Option<EnvProvider>,
+    pub on_log: Option<LogHandler>,
+    pub on_connected: Option<ConnectedHandler>,
+}
+
+pub const SERVER_POLL_INTERVAL: Duration = Duration::from_millis(10);
+pub const SERVER_POLL_ATTEMPTS: u32 = 6000;
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+const SOCKET_REFUSED_EXIT_CODE: i32 = 78;
+
+pub(crate) struct Connection {
+    reader: BufReader<RecvHalf>,
+    writer: SendHalf,
+    socket_path: PathBuf,
+}
+
+impl Connection {
+    pub(crate) async fn open(socket_path: &Path) -> Result<Self> {
+        let (reader, writer) = discovery::dial(socket_path).await?.split();
+        Ok(Self {
+            reader: BufReader::new(reader),
+            writer,
+            socket_path: socket_path.to_path_buf(),
+        })
+    }
+
+    /// Whether the daemon closed this idle connection, or left bytes on it
+    /// that no request asked for. Either way it cannot carry a request.
+    fn is_stale(&mut self) -> bool {
+        self.reader.fill_buf().now_or_never().is_some()
+    }
+
+    pub(crate) fn into_halves(self) -> (BufReader<RecvHalf>, SendHalf) {
+        (self.reader, self.writer)
+    }
+
+    pub(crate) async fn write(&mut self, payload: &[u8]) -> Result<()> {
+        write_frame(&mut self.writer, payload)
+            .await
+            .map_err(|e| self.on_io(e))
+    }
+
+    /// `Ok(None)` is the daemon closing the connection between frames.
+    pub(crate) async fn read(&mut self, max_message_size: u64) -> Result<Option<Vec<u8>>> {
+        read_frame(&mut self.reader, max_message_size)
+            .await
+            .map_err(|e| self.on_io(e))
+    }
+
+    /// A reset reads as the TS client's `read ECONNRESET`; EOF mid-frame
+    /// stays a closed connection.
+    fn on_io(&self, error: DaemonClientError) -> DaemonClientError {
+        match error {
+            DaemonClientError::Io(e) if matches!(ConnectFailure::of(&e), ConnectFailure::Reset) => {
+                DaemonClientError::from_io_on(&self.socket_path, e)
+            }
+            other => other,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct RequestState {
+    connection: Option<Connection>,
+    env_reflected: bool,
+}
+
+pub(crate) struct Inner {
+    pub(crate) options: DaemonClientOptions,
+    pub(crate) max_message_size: u64,
+    pub(crate) server_poll_attempts: u32,
+    state: tokio::sync::Mutex<RequestState>,
+    plugin_connection_lost: Mutex<Option<String>>,
+    pub(crate) file_watchers: Subscriptions,
+    pub(crate) graph_listeners: Subscriptions,
+}
+
+#[derive(Clone)]
+pub struct DaemonClient {
+    pub(crate) inner: Arc<Inner>,
+}
+
+impl DaemonClient {
+    pub fn new(options: DaemonClientOptions) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                options,
+                max_message_size: max_message_size(),
+                server_poll_attempts: SERVER_POLL_ATTEMPTS,
+                state: tokio::sync::Mutex::new(RequestState::default()),
+                plugin_connection_lost: Mutex::new(None),
+                file_watchers: Subscriptions::new(SubscriptionKind::FileWatcher),
+                graph_listeners: Subscriptions::new(SubscriptionKind::ProjectGraphListener),
+            }),
+        }
+    }
+
+    /// Sends a typed request and parses its response.
+    pub async fn request<T: DeserializeOwned>(
+        &self,
+        request: DaemonRequest,
+        on_progress: Option<ProgressHandler>,
+    ) -> Result<T> {
+        let message_type = request_type(&request);
+        let body = serde_json::to_vec(&DaemonMessage {
+            request,
+            envelope: DaemonEnvelope::default(),
+        })?;
+        let response = self.send(&message_type, body, on_progress).await?;
+        Ok(serde_json::from_slice(&response)?)
+    }
+
+    /// Sends a JSON message without its envelope and returns the response
+    /// bytes. The workspace root, and on the first message the client
+    /// environment, are added here.
+    pub async fn send(
+        &self,
+        message_type: &str,
+        message: Vec<u8>,
+        mut on_progress: Option<ProgressHandler>,
+    ) -> Result<Vec<u8>> {
+        let mut state = self.inner.state.lock().await;
+        self.check_plugin_connection()?;
+
+        let mut envelope = DaemonEnvelope {
+            workspace_root: Some(self.inner.options.workspace_root.clone()),
+            env: None,
+        };
+        if !state.env_reflected && !self.inner.options.is_plugin_worker {
+            if let Some(provider) = &self.inner.options.client_env {
+                envelope.env = Some(provider().await?);
+            }
+            state.env_reflected = true;
+        }
+        let payload = with_envelope(&message, &envelope)?;
+
+        self.ensure_connected(&mut state).await?;
+        let mut redialed = false;
+        loop {
+            let connection = state
+                .connection
+                .as_mut()
+                .expect("connected before the round trip");
+            // A write that fails never reached the daemon, so it is safe to
+            // send once more on a fresh connection.
+            if let Err(error) = connection.write(&payload).await {
+                state.connection = None;
+                if redialed {
+                    return Err(error);
+                }
+                redialed = true;
+                self.ensure_connected(&mut state).await?;
+                continue;
+            }
+            let connection = state.connection.as_mut().expect("written above");
+            let result = tokio::time::timeout(
+                RESPONSE_TIMEOUT,
+                self.read_response(connection, &mut on_progress),
+            )
+            .await
+            .unwrap_or_else(|_| Err(DaemonClientError::Timeout(message_type.to_string())));
+
+            match result {
+                Ok(response) => return Ok(response),
+                Err(error) if error.is_connection_loss() => {
+                    state.connection = None;
+                    self.reconnect(&mut state).await?;
+                }
+                Err(error) => {
+                    if error.breaks_connection() {
+                        state.connection = None;
+                    }
+                    return Err(error);
+                }
+            }
+        }
+    }
+
+    async fn read_response(
+        &self,
+        connection: &mut Connection,
+        on_progress: &mut Option<ProgressHandler>,
+    ) -> Result<Vec<u8>> {
+        loop {
+            let frame = connection
+                .read(self.inner.max_message_size)
+                .await?
+                .ok_or(DaemonClientError::ConnectionClosed)?;
+            // The daemon falls back to v8 when JSON cannot hold a response.
+            if !is_json(&frame) {
+                return Err(DaemonClientError::Deserialize {
+                    message: "The Nx daemon sent a v8-serialized response, which the native client cannot read".into(),
+                    tail: String::new(),
+                });
+            }
+            match classify(&frame)? {
+                Frame::Push(DaemonPush::UpdateProgress { message }) => {
+                    if let Some(handler) = on_progress.as_mut() {
+                        handler(message);
+                    }
+                }
+                Frame::Push(DaemonPush::EmitLog { level, message }) => {
+                    if let Some(handler) = &self.inner.options.on_log {
+                        handler(level, message);
+                    }
+                }
+                Frame::Push(_) => {}
+                Frame::Error(error) => return Err(DaemonClientError::Daemon(error)),
+                Frame::Response => return Ok(frame),
+            }
+        }
+    }
+
+    /// `handleConnectionError`: a plugin worker's loss is final; anyone else
+    /// waits for a daemon to answer again.
+    async fn reconnect(&self, state: &mut RequestState) -> Result<()> {
+        if self.inner.options.is_plugin_worker {
+            let reason = DaemonClientError::ConnectionClosed.to_string();
+            *self.inner.plugin_connection_lost.lock().unwrap() = Some(reason.clone());
+            return Err(DaemonClientError::PluginConnectionLost(reason));
+        }
+        match self.wait_for_server(false, None).await? {
+            Poll::Connected(connection) => {
+                state.connection = Some(connection);
+                Ok(())
+            }
+            Poll::Unavailable { .. } => Err(DaemonClientError::ConnectionClosed),
+        }
+    }
+
+    /// Holds the request queue, as the TS client's subscriptions do while
+    /// they connect.
+    pub(crate) async fn queue(&self) -> tokio::sync::MutexGuard<'_, RequestState> {
+        self.inner.state.lock().await
+    }
+
+    fn check_plugin_connection(&self) -> Result<()> {
+        match &*self.inner.plugin_connection_lost.lock().unwrap() {
+            Some(reason) => Err(DaemonClientError::PluginConnectionLost(reason.clone())),
+            None => Ok(()),
+        }
+    }
+
+    /// `startDaemonIfNecessary`.
+    async fn ensure_connected(&self, state: &mut RequestState) -> Result<()> {
+        // A daemon that exits while this client is idle leaves the socket
+        // closed; the TS client resets on that close and starts over.
+        if state.connection.as_mut().is_some_and(Connection::is_stale) {
+            state.connection = None;
+        }
+        if state.connection.is_some() {
+            return Ok(());
+        }
+        let (connection, pid) = self.connect_or_start().await?;
+        state.connection = Some(connection);
+        if let Some(handler) = &self.inner.options.on_connected {
+            handler(pid.or_else(|| discovery::process_id(&self.inner.options.daemon_dir)));
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn connect_or_start(&self) -> Result<(Connection, Option<u32>)> {
+        let probe_refusal = match self.socket_path() {
+            Ok(path) => match Connection::open(&path).await {
+                Ok(connection) => return Ok((connection, None)),
+                Err(error @ DaemonClientError::Connect { .. }) => Some(error),
+                Err(error) => return Err(error),
+            },
+            Err(DaemonClientError::VersionMismatch | DaemonClientError::NotRunning) => None,
+            Err(error) => return Err(error),
+        };
+        let (connection, pid) = self.start_daemon(probe_refusal).await?;
+        Ok((connection, Some(pid)))
+    }
+
+    fn socket_path(&self) -> Result<PathBuf> {
+        discovery::socket_path(
+            &self.inner.options.daemon_dir,
+            &self.inner.options.nx_version,
+        )
+    }
+
+    /// Whether a daemon on this version answers. A daemon on another version
+    /// is an error, as in `isServerAvailable`.
+    pub async fn is_server_available(&self) -> Result<bool> {
+        match self.socket_path() {
+            Ok(path) => Ok(Connection::open(&path).await.is_ok()),
+            Err(DaemonClientError::VersionMismatch) => Err(DaemonClientError::VersionMismatch),
+            Err(_) => Ok(false),
+        }
+    }
+
+    /// Starts a daemon and waits for it to answer, as `nx daemon --start` does.
+    pub async fn start_in_background(&self) -> Result<u32> {
+        let (_, pid) = self.start_daemon(None).await?;
+        Ok(pid)
+    }
+
+    async fn start_daemon(
+        &self,
+        probe_refusal: Option<DaemonClientError>,
+    ) -> Result<(Connection, u32)> {
+        if self.inner.options.is_plugin_worker {
+            return Err(DaemonClientError::PluginWorkerCannotStart);
+        }
+        let Some(launcher) = &self.inner.options.launcher else {
+            return Err(DaemonClientError::StartFailed {
+                refused_bind: false,
+            });
+        };
+        let launcher = launcher().await?;
+        let mut child = spawn_detached(&launcher, &self.inner.options.daemon_dir)?;
+        let pid = child.id();
+
+        let poll = self.wait_for_server(true, Some(&mut child)).await?;
+        let refused_bind = matches!(
+            child.try_wait(),
+            Ok(Some(status)) if status.code() == Some(SOCKET_REFUSED_EXIT_CODE)
+        );
+        // Reaps the daemon whenever it exits, as Node does for the TS client's.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        match poll {
+            Poll::Connected(connection) => Ok((connection, pid)),
+            Poll::Unavailable { refusal } => {
+                // A permission refusal from either source wins, then the
+                // poll's errno, then the probe's.
+                let refusal =
+                    [refusal, probe_refusal]
+                        .into_iter()
+                        .flatten()
+                        .reduce(|first, second| {
+                            if is_permission_denied(&first) || !is_permission_denied(&second) {
+                                first
+                            } else {
+                                second
+                            }
+                        });
+                match refusal {
+                    Some(error) if is_permission_denied(&error) => Err(error),
+                    _ => Err(DaemonClientError::StartFailed { refused_bind }),
+                }
+            }
+        }
+    }
+
+    /// `waitForServerToBeAvailable`: polls for 60s, stopping early on a
+    /// permission refusal, which retrying cannot change.
+    pub(crate) async fn wait_for_server(
+        &self,
+        ignore_version_mismatch: bool,
+        mut child: Option<&mut std::process::Child>,
+    ) -> Result<Poll> {
+        let mut refusal = None;
+        for _ in 0..self.inner.server_poll_attempts {
+            tokio::time::sleep(SERVER_POLL_INTERVAL).await;
+            if let Some(child) = child.as_deref_mut() {
+                let _ = child.try_wait();
+            }
+            let path = match self.socket_path() {
+                Ok(path) => path,
+                Err(DaemonClientError::VersionMismatch) if !ignore_version_mismatch => {
+                    return Err(DaemonClientError::VersionMismatch);
+                }
+                Err(_) => continue,
+            };
+            match Connection::open(&path).await {
+                Ok(connection) => return Ok(Poll::Connected(connection)),
+                Err(error) => {
+                    let stop = is_permission_denied(&error);
+                    refusal = Some(error);
+                    if stop {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(Poll::Unavailable { refusal })
+    }
+
+    /// Stops the recorded daemon and removes its socket directory.
+    pub fn stop(&self) -> Result<()> {
+        let killed = match discovery::process_id(&self.inner.options.daemon_dir) {
+            Some(pid) => terminate(pid),
+            None => Ok(()),
+        };
+        remove_socket_dir(&self.inner.options.workspace_root);
+        killed
+    }
+
+    /// Drops every connection and subscription and forgets a plugin worker's
+    /// lost connection.
+    pub async fn reset(&self) {
+        *self.inner.plugin_connection_lost.lock().unwrap() = None;
+        self.inner.file_watchers.close_all();
+        self.inner.graph_listeners.close_all();
+        self.inner.state.lock().await.connection = None;
+    }
+}
+
+pub(crate) enum Poll {
+    Connected(Connection),
+    Unavailable { refusal: Option<DaemonClientError> },
+}
+
+#[derive(Debug)]
+enum Frame {
+    Push(DaemonPush),
+    Error(String),
+    Response,
+}
+
+#[derive(Deserialize)]
+struct Probe {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    error: Option<IgnoredAny>,
+}
+
+/// Sorts a response from a push without parsing a large payload into values.
+fn classify(frame: &[u8]) -> Result<Frame> {
+    let deserialize_error = |e: serde_json::Error| DaemonClientError::Deserialize {
+        message: e.to_string(),
+        tail: String::from_utf8_lossy(&frame[frame.len().saturating_sub(300)..]).into_owned(),
+    };
+    let is_object = frame
+        .iter()
+        .find(|b| !b.is_ascii_whitespace())
+        .is_some_and(|b| *b == b'{');
+    if !is_object {
+        serde_json::from_slice::<IgnoredAny>(frame).map_err(deserialize_error)?;
+        return Ok(Frame::Response);
+    }
+
+    let probe: Probe = serde_json::from_slice(frame).map_err(deserialize_error)?;
+    if matches!(
+        probe.kind.as_deref(),
+        Some(
+            "UPDATE_PROGRESS_MESSAGE"
+                | "EMIT_LOG"
+                | "FILE_WATCHER_REGISTERED"
+                | "FILE_WATCHER_REGISTRATION_FAILED"
+        )
+    ) {
+        return Ok(Frame::Push(
+            serde_json::from_slice(frame).map_err(deserialize_error)?,
+        ));
+    }
+    if probe.error.is_some() {
+        let value: Value = serde_json::from_slice(frame).map_err(deserialize_error)?;
+        if is_truthy(&value["error"]) {
+            return Ok(Frame::Error(value["error"].to_string()));
+        }
+    }
+    Ok(Frame::Response)
+}
+
+/// The TS client rejects on `if (parsedResult.error)`.
+pub(crate) fn is_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().is_some_and(|n| n != 0.0),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+fn is_permission_denied(error: &DaemonClientError) -> bool {
+    matches!(
+        error,
+        DaemonClientError::Connect {
+            failure: ConnectFailure::PermissionDenied,
+            ..
+        }
+    )
+}
+
+/// Puts the envelope's fields at the front of a JSON object.
+pub(crate) fn with_envelope(message: &[u8], envelope: &DaemonEnvelope) -> Result<Vec<u8>> {
+    let start = message
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .filter(|&i| message[i] == b'{')
+        .ok_or_else(|| {
+            DaemonClientError::Callback("A daemon message must be a JSON object".into())
+        })?;
+    let body = &message[start + 1..];
+    let envelope = serde_json::to_vec(envelope)?;
+    let fields = &envelope[1..envelope.len() - 1];
+
+    let mut out = Vec::with_capacity(message.len() + envelope.len());
+    out.push(b'{');
+    out.extend_from_slice(fields);
+    let body_is_empty = body
+        .iter()
+        .find(|b| !b.is_ascii_whitespace())
+        .is_some_and(|b| *b == b'}');
+    if !fields.is_empty() && !body_is_empty {
+        out.push(b',');
+    }
+    out.extend_from_slice(body);
+    Ok(out)
+}
+
+fn request_type(request: &DaemonRequest) -> String {
+    serde_json::to_value(request)
+        .ok()
+        .and_then(|value| value["type"].as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+fn spawn_detached(launcher: &DaemonLauncher, daemon_dir: &Path) -> Result<std::process::Child> {
+    use std::process::{Command, Stdio};
+
+    std::fs::create_dir_all(daemon_dir)?;
+    let log = || {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&launcher.log_file)
+    };
+    let mut command = Command::new(&launcher.program);
+    command
+        .args(&launcher.args)
+        .env_clear()
+        .envs(&launcher.env)
+        .current_dir(&launcher.cwd)
+        .stdin(Stdio::null())
+        .stdout(log()?)
+        .stderr(log()?);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // A session of its own, as `detached: true` gives the TS client's
+        // daemon, so the terminal's signals do not reach it.
+        unsafe {
+            command.pre_exec(|| nix::unistd::setsid().map(|_| ()).map_err(Into::into));
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+    Ok(command.spawn()?)
+}
+
+#[cfg(unix)]
+fn terminate(pid: u32) -> Result<()> {
+    use nix::errno::Errno;
+    use nix::sys::signal::{Signal, kill};
+    use nix::unistd::Pid;
+
+    match kill(Pid::from_raw(pid as i32), Signal::SIGTERM) {
+        Ok(()) | Err(Errno::ESRCH) => Ok(()),
+        Err(errno) => Err(std::io::Error::from(errno).into()),
+    }
+}
+
+#[cfg(windows)]
+fn terminate(pid: u32) -> Result<()> {
+    use winapi::um::handleapi::CloseHandle;
+    use winapi::um::processthreadsapi::{OpenProcess, TerminateProcess};
+    use winapi::um::winnt::PROCESS_TERMINATE;
+
+    unsafe {
+        let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if handle.is_null() {
+            return Ok(());
+        }
+        let terminated = TerminateProcess(handle, 1);
+        CloseHandle(handle);
+        if terminated == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+    }
+    Ok(())
+}
+
+fn remove_socket_dir(workspace_root: &str) {
+    use crate::native::utils::socket_path::{SocketKind, resolve_socket_path};
+
+    if let Ok(resolution) = resolve_socket_path(SocketKind::Daemon, workspace_root, None) {
+        let _ = std::fs::remove_dir_all(resolution.dir);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn with_envelope_puts_the_envelope_first() {
+        let envelope = DaemonEnvelope {
+            workspace_root: Some("/repo".into()),
+            env: None,
+        };
+        let out = with_envelope(br#"{"type":"GLOB","globs":[]}"#, &envelope).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            r#"{"workspaceRoot":"/repo","type":"GLOB","globs":[]}"#
+        );
+    }
+
+    #[test]
+    fn with_envelope_handles_an_empty_object_and_an_empty_envelope() {
+        let root = DaemonEnvelope {
+            workspace_root: Some("/repo".into()),
+            env: None,
+        };
+        assert_eq!(
+            with_envelope(b" { } ", &root).unwrap(),
+            br#"{"workspaceRoot":"/repo" } "#.to_vec()
+        );
+        assert_eq!(
+            with_envelope(br#"{"type":"PING"}"#, &DaemonEnvelope::default()).unwrap(),
+            br#"{"type":"PING"}"#.to_vec()
+        );
+        assert!(with_envelope(b"[]", &root).is_err());
+    }
+
+    #[test]
+    fn classify_separates_pushes_errors_and_responses() {
+        assert!(matches!(
+            classify(br#"{"type":"UPDATE_PROGRESS_MESSAGE","message":"Hashing"}"#).unwrap(),
+            Frame::Push(DaemonPush::UpdateProgress { .. })
+        ));
+        assert!(matches!(
+            classify(br#"{ "error": {"message":"boom"}, "projectGraph": null }"#).unwrap(),
+            Frame::Error(e) if e.contains("boom")
+        ));
+        for response in [
+            &br#"{"error":null,"projectGraph":{}}"#[..],
+            br#"["a"]"#,
+            br#""1234""#,
+            br#"{"type":"something-else"}"#,
+        ] {
+            assert!(matches!(classify(response).unwrap(), Frame::Response));
+        }
+        assert!(matches!(
+            classify(b"{nope").unwrap_err(),
+            DaemonClientError::Deserialize { .. }
+        ));
+    }
+}
