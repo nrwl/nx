@@ -339,6 +339,7 @@ impl NativeTaskOrchestrator {
             .spawn(move || {
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_time()
+                    .enable_io()
                     .build()
                     .expect("the task orchestrator runtime");
                 let local = tokio::task::LocalSet::new();
