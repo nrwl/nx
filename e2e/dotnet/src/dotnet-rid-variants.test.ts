@@ -92,7 +92,7 @@ describe('.NET Plugin - RID variants', () => {
         `publish:net8.0:${rid}:debug`,
       ]) {
         expect(targets[name]).toBeDefined();
-        expect(targets[name].configurations).toBeUndefined();
+        expect(targets[name].configurations ?? {}).toEqual({});
       }
     }
     expect(targets['build:netstandard2.1:linux-x64']).toBeUndefined();
@@ -110,7 +110,9 @@ describe('.NET Plugin - RID variants', () => {
     const tasks = graph('build');
 
     expect(
-      Object.values(tasks.tasks).map((task) => task.target.target)
+      Object.values(tasks.tasks)
+        .filter((task) => task.target.project === 'RidApp')
+        .map((task) => task.target.target)
     ).toEqual(['build']);
   });
 

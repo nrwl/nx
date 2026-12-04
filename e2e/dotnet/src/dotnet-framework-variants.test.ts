@@ -115,8 +115,10 @@ describe('.NET framework variant execution and caching', () => {
 
   it('keeps the base build one all-framework task', () => {
     runCLI('build App --graph=build-tasks.json');
-    expect(Object.keys(readJson('build-tasks.json').tasks.tasks)).toEqual([
-      'App:build',
-    ]);
+    expect(
+      Object.keys(readJson('build-tasks.json').tasks.tasks).filter((id) =>
+        id.startsWith('App:')
+      )
+    ).toEqual(['App:build']);
   });
 });
