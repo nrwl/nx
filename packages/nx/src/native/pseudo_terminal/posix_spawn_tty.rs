@@ -66,8 +66,15 @@ fn env_of(cmd: &CommandBuilder) -> Option<Vec<CString>> {
     keys.extend(cmd.iter_extra_env_as_str().map(|(k, _)| OsString::from(k)));
     let mut env = Vec::with_capacity(keys.len());
     for key in keys {
-        let Some(value) = cmd.get_env(&key) else {
-            continue;
+        let shell;
+        let value = match cmd.get_env(&key) {
+            Some(value) => value,
+            // portable_pty's default when the env has none
+            None if key == "SHELL" => {
+                shell = OsString::from(cmd.get_shell());
+                &shell
+            }
+            None => continue,
         };
         let mut entry = key.as_bytes().to_vec();
         entry.push(b'=');
@@ -81,6 +88,8 @@ fn env_of(cmd: &CommandBuilder) -> Option<Vec<CString>> {
 /// the caller then forks with portable_pty
 pub fn spawn(cmd: &CommandBuilder, tty: &Path) -> Option<io::Result<u32>> {
     let addchdir = addchdir()?;
+    // portable_pty's fork closes every fd from 3 up
+    let addclosefrom = addclosefrom()?;
     let argv0 = cmd.get_argv().first()?;
     let cwd = Path::new(cmd.get_cwd()?);
     if !cwd.is_dir() {
@@ -145,11 +154,9 @@ pub fn spawn(cmd: &CommandBuilder, tty: &Path) -> Option<io::Result<u32>> {
                 || libc::posix_spawn_file_actions_adddup2(&mut actions, 0, 1) != 0
                 || libc::posix_spawn_file_actions_adddup2(&mut actions, 0, 2) != 0
                 || addchdir(&mut actions, cwd.as_ptr()) != 0
+                || addclosefrom(&mut actions, 3) != 0
             {
                 return None;
-            }
-            if let Some(closefrom) = addclosefrom() {
-                closefrom(&mut actions, 3);
             }
             let mut pid: libc::pid_t = 0;
             match libc::posix_spawn(
@@ -194,6 +201,14 @@ mod tests {
     use std::io::Read;
 
     fn run(script: &str, cwd: &str) -> (String, std::process::ExitStatus) {
+        run_with(script, cwd, |_| {})
+    }
+
+    fn run_with(
+        script: &str,
+        cwd: &str,
+        configure: impl FnOnce(&mut CommandBuilder),
+    ) -> (String, std::process::ExitStatus) {
         let _real_pty = super::super::pseudo_terminal::lock_real_pty();
         let pair = NativePtySystem::default()
             .openpty(PtySize::default())
@@ -204,6 +219,7 @@ mod tests {
         cmd.arg(script);
         cmd.cwd(cwd);
         cmd.env("NX_SPAWN_TEST", "42");
+        configure(&mut cmd);
         let pid = spawn(&cmd, &tty).expect("posix_spawn available").unwrap();
         let mut reader = pair.master.try_clone_reader().unwrap();
         drop(pair.slave);
@@ -247,5 +263,33 @@ mod tests {
         use std::os::unix::process::ExitStatusExt;
         let (_, status) = run("kill -PIPE $$", "/");
         assert_eq!(status.signal(), Some(libc::SIGPIPE));
+    }
+
+    #[test]
+    fn sets_shell_as_portable_pty_does_when_the_env_has_none() {
+        let mut expected = String::new();
+        let (out, _) = run_with(r#"echo "shell=$SHELL""#, "/", |cmd| {
+            cmd.env_remove("SHELL");
+            expected = cmd.get_shell();
+        });
+        assert!(!expected.is_empty());
+        assert!(
+            out.lines().any(|l| l == format!("shell={expected}")),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn closes_inherited_fds_as_portable_pty_does() {
+        use std::os::fd::AsRawFd;
+        let file = std::fs::File::open("/dev/null").unwrap();
+        let fd = file.as_raw_fd();
+        // Inheritable, as a library might leave one
+        assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETFD, 0) }, 0);
+        let (out, _) = run(
+            &format!("[ -e /proc/self/fd/{fd} ] && echo leaked || echo closed"),
+            "/",
+        );
+        assert!(out.lines().any(|l| l == "closed"), "{out:?}");
     }
 }
