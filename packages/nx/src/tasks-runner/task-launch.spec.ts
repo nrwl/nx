@@ -1,5 +1,6 @@
 import type { ProjectGraph } from '../config/project-graph';
 import type { Task } from '../config/task-graph';
+import { logger } from '../utils/logger';
 import { PseudoTerminal } from './pseudo-terminal';
 import { planNativeRunCommands, type TaskLaunchContext } from './task-launch';
 
@@ -85,6 +86,22 @@ describe('planNativeRunCommands', () => {
         { tuiEnabled: true, nativeTui: true }
       )
     ).toBeUndefined();
+  });
+
+  it('leaves a task whose planning warns to its start when planning ahead', () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    const options = { command: 'echo hi', extra: { not: 'forwarded' } };
+    const context = contextFor(options);
+
+    expect(
+      planNativeRunCommands(context, task, false, {}, false, true)
+    ).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+
+    expect(plan(options)).toMatchObject({ commands: ['echo hi'] });
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('Option "extra" was not forwarded')
+    );
   });
 
   it('leaves the TUI to JS where a pty is unsupported', () => {
