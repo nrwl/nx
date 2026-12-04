@@ -402,12 +402,8 @@ export declare class UltracacheConfigurationStore {
   constructor(db: ExternalObject<NxDbConnection>)
   /** Compatibility with consumers of the original native JSON importer. */
   import(options: UltracacheConfigurationImportOptions): UltracacheConfigurations
-  /**
-   * Imports the older Cloud API one JS property at a time.
-   * The folder-state switch is the manifest's `hashFolderState`; it
-   * defaults to `false`.
-   */
-  importEntries(requestedCommit: string, configurations: Readonly<Record<string, { commit: string; inputs: readonly string[] }>>, hashFolderState?: boolean | undefined | null): UltracacheConfigurations
+  /** Imports the older Cloud API one JS property at a time. */
+  importEntries(requestedCommit: string, configurations: Readonly<Record<string, { commit: string; inputs: readonly string[] }>>): UltracacheConfigurations
   /**
    * Verifies and imports the immutable manifest and its referenced objects,
    * unless `get` already returns the set this manifest stored.
