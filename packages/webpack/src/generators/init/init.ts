@@ -11,9 +11,9 @@ import { createNodesV2 } from '../../plugins/plugin';
 import {
   nxVersion,
   webpackCliVersion,
-  webpackDevServerVersion,
   webpackVersion,
   assertSupportedWebpackVersion,
+  versions,
 } from '../../utils/versions';
 import { Schema } from './schema';
 
@@ -80,7 +80,7 @@ export async function webpackInitGeneratorInternal(tree: Tree, schema: Schema) {
       '@nx/webpack': nxVersion,
       '@nx/web': nxVersion,
       webpack: webpackVersion,
-      'webpack-dev-server': webpackDevServerVersion,
+      'webpack-dev-server': versions(tree).webpackDevServerVersion,
       // The inferred plugin runs the `webpack-cli` binary.
       'webpack-cli': webpackCliVersion,
     };

@@ -20,10 +20,16 @@ The `@nx/webpack` plugin supports the following package versions.
 | Package              | Supported Versions             |
 | -------------------- | ------------------------------ |
 | `webpack`            | ^5.0.0                         |
-| `webpack-dev-server` | ^5.0.0                         |
+| `webpack-dev-server` | ^5.0.0 \|\| ^6.0.0             |
 | `webpack-cli`        | ^5.0.0 \|\| ^6.0.0 \|\| ^7.0.0 |
 
 [Nx generators](/docs/features/generate-code) install the latest supported versions automatically when scaffolding new projects.
+When a generator first adds `webpack-dev-server`, it installs 5 instead of 6 if the workspace has `webpack` below 5.101.0, `webpack-cli` below 7.2.0, `@pmmmwh/react-refresh-webpack-plugin` below 0.6.3, or Cypress below 16.4.0.
+Those versions don't support 6.
+It also installs 5 when the workspace has `@types/webpack` 4.
+The `@pmmmwh/react-refresh-webpack-plugin` versions that support 6 accept only `@types/webpack` 5.
+If your workspace declares `webpack-dev-server` 5 or 6 in `package.json`, Nx keeps that major.
+`webpack-dev-server` 6 also requires Node.js 22.15.0 or later, and its [migration guide](https://github.com/webpack/webpack-dev-server/blob/main/migration-v6.md) lists the changes to make when you move a workspace to it.
 
 ## Setting up a new Nx workspace with Webpack
 
