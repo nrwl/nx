@@ -933,6 +933,26 @@ To hash specific unstable files without the rest, turn it off and declare an [`i
 
 With it off, a recording never makes a task wait for another task. That includes a read of a committed file that another task also writes, such as a generated file checked into the repository: Nx hashes the committed copy. To hash what the other task writes in the current run, declare a [`dependentTasksOutputFiles`](/docs/reference/inputs#outputs-of-dependent-tasks) input for it.
 
+#### Exclude the folder state hash
+
+A recording only covers the files the task read, so a new file it never read, such as an `eslint.config.mjs` added to a project, wouldn't change its hash. When Nx Cloud turns on folder state hashing for your workspace, Nx also hashes which kinds of files each folder of the task's project holds. The kind is the part of the name after the first dot, such as `ts`, `spec.ts` or `config.mjs`. Adding a file of a new kind, or removing the last file of a kind, then re-runs the task. Editing files, or adding more files of a kind a folder already holds, doesn't.
+
+For a target whose project gains and loses kinds of files often without changing what the target does, such as a single project that holds the whole repository, set `excludeFolderStateHash: true`. It defaults to `false`. Changing it re-runs the task.
+
+```json
+{
+  "targets": {
+    "lint": {
+      "ultracache": {
+        "excludeFolderStateHash": true
+      }
+    }
+  }
+}
+```
+
+To set it for several targets at once, use [`targetDefaults`](/docs/reference/nx-json#target-defaults) in `nx.json`.
+
 {% aside type="note" title="Nx Cloud only" %}
 Nothing outside Nx Cloud records or applies IO, so every mode behaves as `off` without it.
 Applying a recording needs a recording for the task in question, which [Ultracache](/docs/features/ci-features/remote-cache#ultracache) makes when the task runs on Workers. Nx 24 and later apply it in CI by default ([Ultracache and Nx versions](/docs/kb/ultracache-nx-versions)).
