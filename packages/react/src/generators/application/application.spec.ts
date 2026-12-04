@@ -655,7 +655,7 @@ describe('app', () => {
     [
       { '@types/webpack': '4.41.40', 'webpack-dev-server': '^6.1.0' },
       '^6.1.0',
-      expect.stringMatching(/^\^0\.6\./),
+      '^0.6.3',
     ],
   ])(
     'should pick the React Refresh plugin for the webpack-dev-server major with @types/webpack 4 declared (%j)',
