@@ -620,10 +620,12 @@ impl Orchestrator {
         }
         let this = Rc::clone(self);
         let ids = self.ids(&pending);
+        // Each task's future gets a copy of this, so it is shared, not cloned
         let batch = self.shared(async move {
             this.calls()
                 .process_tasks(&ids)
                 .await
+                .map(Rc::new)
                 .map_err(|e| e.to_string())
         });
         for idx in pending {
