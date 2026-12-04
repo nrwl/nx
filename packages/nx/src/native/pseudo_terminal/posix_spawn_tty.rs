@@ -485,9 +485,9 @@ mod tests {
         use std::os::unix::net::UnixStream;
         let file = std::fs::File::open("/dev/null").unwrap();
         // Clear of fd 3, and inheritable, as F_DUPFD leaves it
-        let other =
-            unsafe { OwnedFd::from_raw_fd(libc::fcntl(file.as_raw_fd(), libc::F_DUPFD, 10)) };
-        let other = other.as_raw_fd();
+        let other = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD, 10) };
+        assert!(other >= 0, "{}", io::Error::last_os_error());
+        let _other = unsafe { OwnedFd::from_raw_fd(other) };
         let cmd = sh(
             &format!("[ -e /dev/fd/{other} ] && echo leaked; echo through3 >&3; exit 4"),
             "/",
