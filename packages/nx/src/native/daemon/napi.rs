@@ -1,7 +1,8 @@
-//! `NativeDaemonClient`, the JS face of the Rust daemon client. Messages and
-//! responses cross as JSON strings so a project graph is not converted value
-//! by value. Errors carry their details as JSON in the message; see
-//! `daemon/client/native-client.ts`.
+//! `NativeDaemonClient`, the JS face of the Rust daemon client. Messages cross
+//! as JSON strings; responses and subscription data cross as the bytes the
+//! daemon sent, which `parseMessage` reads, so a project graph is not
+//! converted value by value. Errors carry their details as JSON in the
+//! message; see `daemon/client/native-client.ts`.
 
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
@@ -20,6 +21,7 @@ pub struct NativeDaemonClientOptions {
     pub daemon_dir: String,
     pub nx_version: String,
     pub is_plugin_worker: bool,
+    pub native_experiment: bool,
     /// How to start a daemon. Without one, the client only connects.
     pub launcher: Option<NativeDaemonLauncher>,
 }
@@ -42,7 +44,7 @@ pub struct NativeDaemonLog {
 pub struct NativeDaemonSubscriptionEvent {
     /// `data`, `error`, `watcherFailed`, `reconnecting`, `reconnected` or `closed`.
     pub kind: String,
-    pub data: Option<String>,
+    pub data: Option<Buffer>,
     pub code: Option<String>,
     pub message: Option<String>,
 }
@@ -139,6 +141,7 @@ impl NativeDaemonClient {
                 daemon_dir: options.daemon_dir.into(),
                 nx_version: options.nx_version,
                 is_plugin_worker: options.is_plugin_worker,
+                native_experiment: options.native_experiment,
                 launcher: options.launcher.map(|launcher| DaemonLauncher {
                     program: launcher.program.into(),
                     args: launcher.args,
@@ -156,25 +159,24 @@ impl NativeDaemonClient {
     }
 
     /// Sends a message, a JSON object without `workspaceRoot` or `env`, and
-    /// resolves with the response JSON.
+    /// resolves with the response bytes, which `parseMessage` reads.
     #[napi]
     pub async fn send(
         &self,
         message_type: String,
         message: String,
         #[napi(ts_arg_type = "(message: string) => void")] on_progress: Option<ProgressCallback>,
-    ) -> Result<String> {
+    ) -> Result<Buffer> {
         let on_progress = on_progress.map(|callback| {
             Box::new(move |message: String| {
                 callback.call(message, ThreadsafeFunctionCallMode::NonBlocking);
             }) as super::client::ProgressHandler
         });
-        let response = self
-            .client
+        self.client
             .send(&message_type, message.into_bytes(), on_progress)
             .await
-            .map_err(to_napi)?;
-        String::from_utf8(response).map_err(|e| to_napi(DaemonClientError::Callback(e.to_string())))
+            .map(Buffer::from)
+            .map_err(to_napi)
     }
 
     #[napi]
@@ -249,12 +251,7 @@ impl NativeDaemonClient {
 fn forward(callback: EventCallback) -> super::subscription::SubscriptionCallback {
     Arc::new(move |event: SubscriptionEvent| {
         let (kind, data, code, message) = match event {
-            SubscriptionEvent::Data(data) => (
-                "data",
-                Some(String::from_utf8_lossy(&data).into_owned()),
-                None,
-                None,
-            ),
+            SubscriptionEvent::Data(data) => ("data", Some(Buffer::from(data)), None, None),
             SubscriptionEvent::Error { code, message } => {
                 ("error", None, Some(code), Some(message))
             }
@@ -296,9 +293,6 @@ fn to_napi(error: DaemonClientError) -> napi::Error {
         } => {
             details["socketPath"] = json!(socket_path);
             details["detail"] = json!(message);
-        }
-        DaemonClientError::Daemon(raw) => {
-            details["daemonError"] = serde_json::from_str(raw).unwrap_or(json!(raw));
         }
         DaemonClientError::Deserialize { tail, .. } => {
             details["tail"] = json!(tail);

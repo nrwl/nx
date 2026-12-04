@@ -10,14 +10,15 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use super::client::{Connection, DaemonClient, Inner, Poll, is_truthy, with_envelope};
+use super::discovery;
 use super::error::{DaemonClientError, Result};
 use super::framing::{is_json, write_frame};
-use super::messages::{DaemonEnvelope, DaemonPush};
+use super::messages::{DaemonEnvelope, DaemonPush, DaemonRequest, FileWatcherConfig};
 
 /// A framing failure repeats on every redial, so a channel stops re-dialing
 /// once this many land back to back without a message in between.
 const MAX_CONSECUTIVE_FRAMING_FAILURES: u32 = 3;
-const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubscriptionKind {
@@ -27,7 +28,8 @@ pub enum SubscriptionKind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SubscriptionEvent {
-    /// A notification, as the JSON the daemon sent.
+    /// A notification, as the bytes the daemon sent: JSON for a file watcher,
+    /// JSON or v8 for a project graph listener.
     Data(Vec<u8>),
     Error {
         code: String,
@@ -44,7 +46,7 @@ pub type SubscriptionCallback = Arc<dyn Fn(SubscriptionEvent) + Send + Sync>;
 
 struct Subscriber {
     callback: SubscriptionCallback,
-    config: Option<Value>,
+    config: Option<FileWatcherConfig>,
 }
 
 #[derive(Default)]
@@ -94,6 +96,13 @@ impl Subscriptions {
         let mut state = self.state.lock().unwrap();
         state.subscribers.clear();
         Self::close_channel(&mut state);
+    }
+
+    /// Leaves the channel without a connection, as a reconnect in flight
+    /// does, without starting one.
+    #[cfg(test)]
+    pub(crate) fn drop_connection(&self) {
+        Self::close_channel(&mut self.state.lock().unwrap());
     }
 
     fn close_channel(state: &mut State) {
@@ -162,18 +171,63 @@ impl Subscriptions {
         writer
     }
 
+    fn emit_except(&self, id: u64, event: SubscriptionEvent) {
+        let callbacks: Vec<SubscriptionCallback> = self
+            .state
+            .lock()
+            .unwrap()
+            .subscribers
+            .iter()
+            .filter(|(other, _)| **other != id)
+            .map(|(_, s)| s.callback.clone())
+            .collect();
+        for callback in callbacks {
+            callback(event.clone());
+        }
+    }
+
+    /// Registers the subscribers other than `id` on a channel a new
+    /// subscription just installed, as the reconnect it replaced would have.
+    async fn take_over_reconnect(
+        &self,
+        writer: &tokio::sync::Mutex<SendHalf>,
+        client: &DaemonClient,
+        id: u64,
+    ) -> Result<()> {
+        let configs: Vec<Option<FileWatcherConfig>> = self
+            .state
+            .lock()
+            .unwrap()
+            .subscribers
+            .iter()
+            .filter(|(other, _)| **other != id)
+            .map(|(_, s)| s.config.clone())
+            .collect();
+        if configs.is_empty() {
+            return Ok(());
+        }
+        if self.kind == SubscriptionKind::FileWatcher {
+            for config in configs.into_iter().flatten() {
+                send(writer, client, &register_message(config, None)?).await?;
+            }
+        }
+        self.emit_except(id, SubscriptionEvent::Reconnected);
+        Ok(())
+    }
+
     fn on_frame(&self, inner: &Inner, frame: &[u8]) {
+        // A recomputed graph is only forwarded, so it is not parsed here; JS
+        // reads it, including when the daemon fell back to v8 for it.
+        if self.kind == SubscriptionKind::ProjectGraphListener {
+            self.state.lock().unwrap().framing_failures = 0;
+            self.emit(SubscriptionEvent::Data(frame.to_vec()));
+            return;
+        }
         if !is_json(frame) {
             self.emit(SubscriptionEvent::Error {
                 code: "DAEMON_DESERIALIZE".into(),
                 message: "The Nx daemon sent a v8-serialized message, which the native client cannot read.".into(),
             });
-            return;
-        }
-        // A recomputed graph is large and only forwarded, so it is not parsed here.
-        if self.kind == SubscriptionKind::ProjectGraphListener {
-            self.state.lock().unwrap().framing_failures = 0;
-            self.emit(SubscriptionEvent::Data(frame.to_vec()));
             return;
         }
 
@@ -301,7 +355,8 @@ impl Subscriptions {
     async fn reconnect(&self, client: &DaemonClient) {
         let generation = {
             let mut state = self.state.lock().unwrap();
-            if state.reconnecting || state.subscribers.is_empty() {
+            // A writer means a new registration already replaced the channel.
+            if state.reconnecting || state.subscribers.is_empty() || state.writer.is_some() {
                 return;
             }
             if state.framing_failures >= MAX_CONSECUTIVE_FRAMING_FAILURES {
@@ -320,12 +375,30 @@ impl Subscriptions {
                     Resubscribed::Failed => self.finish(SubscriptionEvent::Closed),
                 }
             }
-            Ok(Poll::Unavailable { .. }) => self.finish(SubscriptionEvent::Closed),
-            Err(error) => self.finish(SubscriptionEvent::Error {
-                code: error.code().into(),
-                message: error.to_string(),
-            }),
+            Ok(Poll::Unavailable { .. }) => {
+                self.finish_if_current(generation, SubscriptionEvent::Closed)
+            }
+            Err(error) => self.finish_if_current(
+                generation,
+                SubscriptionEvent::Error {
+                    code: error.code().into(),
+                    message: error.to_string(),
+                },
+            ),
         }
+    }
+
+    /// `finish`, unless a newer channel replaced the one this reconnect
+    /// began for.
+    fn finish_if_current(&self, generation: u64, event: SubscriptionEvent) {
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.generation != generation {
+                state.reconnecting = false;
+                return;
+            }
+        }
+        self.finish(event);
     }
 
     /// Installs the new channel unless the subscriptions ended or another
@@ -346,8 +419,10 @@ impl Subscriptions {
                 SubscriptionKind::FileWatcher => state
                     .subscribers
                     .values()
-                    .map(|s| json!({ "type": "REGISTER_FILE_WATCHER", "config": s.config }))
-                    .collect(),
+                    .filter_map(|s| s.config.clone())
+                    .map(|config| register_message(config, None))
+                    .collect::<Result<_>>()
+                    .unwrap_or_default(),
                 SubscriptionKind::ProjectGraphListener => {
                     vec![json!({ "type": "REGISTER_PROJECT_GRAPH_LISTENER" })]
                 }
@@ -370,6 +445,13 @@ enum Resubscribed {
     Done,
     Abandoned,
     Failed,
+}
+
+fn register_message(config: FileWatcherConfig, registration_id: Option<String>) -> Result<Value> {
+    Ok(serde_json::to_value(DaemonRequest::RegisterFileWatcher {
+        config,
+        registration_id,
+    })?)
 }
 
 fn channel_of(inner: &Inner, kind: SubscriptionKind) -> &Subscriptions {
@@ -412,7 +494,7 @@ impl DaemonClient {
     /// acknowledged the registration when this returns.
     pub async fn register_file_watcher(
         &self,
-        config: Value,
+        config: FileWatcherConfig,
         callback: SubscriptionCallback,
     ) -> Result<SubscriptionHandle> {
         self.subscribe(SubscriptionKind::FileWatcher, Some(config), callback)
@@ -430,7 +512,7 @@ impl DaemonClient {
     async fn subscribe(
         &self,
         kind: SubscriptionKind,
-        config: Option<Value>,
+        config: Option<FileWatcherConfig>,
         callback: SubscriptionCallback,
     ) -> Result<SubscriptionHandle> {
         let channel = channel_of(&self.inner, kind);
@@ -465,15 +547,22 @@ impl DaemonClient {
         channel: &Subscriptions,
         kind: SubscriptionKind,
         id: u64,
-        config: Option<Value>,
+        config: Option<FileWatcherConfig>,
     ) -> Result<()> {
         let queue = self.queue().await;
         let existing = channel.state.lock().unwrap().writer.clone();
         let writer = match existing {
             Some(writer) => writer,
             None => {
-                let (connection, _) = self.connect_or_start().await?;
-                channel.install(connection, self)
+                let (connection, pid) = self.connect_or_start().await?;
+                if let Some(handler) = &self.inner.options.on_connected {
+                    handler(pid.or_else(|| discovery::process_id(&self.inner.options.daemon_dir)));
+                }
+                let writer = channel.install(connection, self);
+                // Other subscribers here mean a reconnect is under way, and
+                // this connection replaces the one it would have made.
+                channel.take_over_reconnect(&writer, self, id).await?;
+                writer
             }
         };
         drop(queue);
@@ -496,11 +585,12 @@ impl DaemonClient {
                     .unwrap()
                     .pending
                     .insert(registration_id.clone(), tx);
-                let message = json!({
-                    "type": "REGISTER_FILE_WATCHER",
-                    "config": config,
-                    "registrationId": registration_id,
-                });
+                let Some(config) = config else {
+                    return Err(DaemonClientError::Callback(
+                        "A file watcher registration needs a config".into(),
+                    ));
+                };
+                let message = register_message(config, Some(registration_id.clone()))?;
                 if let Err(error) = send(&writer, self, &message).await {
                     channel
                         .state
@@ -510,7 +600,7 @@ impl DaemonClient {
                         .remove(&registration_id);
                     return Err(error);
                 }
-                match tokio::time::timeout(REGISTRATION_TIMEOUT, rx).await {
+                match tokio::time::timeout(self.inner.registration_timeout, rx).await {
                     Ok(Ok(result)) => result,
                     Ok(Err(_)) => Err(DaemonClientError::RegistrationInterrupted),
                     Err(_) => {

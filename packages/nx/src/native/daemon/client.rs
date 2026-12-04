@@ -46,6 +46,9 @@ pub struct DaemonClientOptions {
     /// A plugin worker never starts a daemon or reflects its environment, and
     /// a lost connection is final for it.
     pub is_plugin_worker: bool,
+    /// Whether this client runs under `NX_NATIVE_EXPERIMENT`; a daemon started
+    /// in the other mode is refused.
+    pub native_experiment: bool,
     pub launcher: Option<DaemonLauncher>,
     /// The environment a started daemon gets, asked for at start time.
     /// Without it the daemon inherits this process's environment.
@@ -122,6 +125,7 @@ pub(crate) struct Inner {
     pub(crate) options: DaemonClientOptions,
     pub(crate) max_message_size: u64,
     pub(crate) server_poll_attempts: u32,
+    pub(crate) registration_timeout: Duration,
     state: tokio::sync::Mutex<RequestState>,
     plugin_connection_lost: Mutex<Option<String>>,
     pub(crate) file_watchers: Subscriptions,
@@ -140,6 +144,7 @@ impl DaemonClient {
                 options,
                 max_message_size: max_message_size(),
                 server_poll_attempts: SERVER_POLL_ATTEMPTS,
+                registration_timeout: super::subscription::REGISTRATION_TIMEOUT,
                 state: tokio::sync::Mutex::new(RequestState::default()),
                 plugin_connection_lost: Mutex::new(None),
                 file_watchers: Subscriptions::new(SubscriptionKind::FileWatcher),
@@ -160,12 +165,22 @@ impl DaemonClient {
             envelope: DaemonEnvelope::default(),
         })?;
         let response = self.send(&message_type, body, on_progress).await?;
+        if !is_json(&response) {
+            return Err(DaemonClientError::Deserialize {
+                message: "The Nx daemon sent a v8-serialized response, which only Node can read"
+                    .into(),
+                tail: String::new(),
+            });
+        }
+        if let Some(error) = response_error(&response)? {
+            return Err(DaemonClientError::Daemon(error));
+        }
         Ok(serde_json::from_slice(&response)?)
     }
 
     /// Sends a JSON message without its envelope and returns the response
-    /// bytes. The workspace root, and on the first message the client
-    /// environment, are added here.
+    /// bytes as the daemon sent them, error or not. The workspace root, and on
+    /// the first message the client environment, are added here.
     pub async fn send(
         &self,
         message_type: &str,
@@ -239,38 +254,35 @@ impl DaemonClient {
                 .read(self.inner.max_message_size)
                 .await?
                 .ok_or(DaemonClientError::ConnectionClosed)?;
-            // The daemon falls back to v8 when JSON cannot hold a response.
-            if !is_json(&frame) {
-                return Err(DaemonClientError::Deserialize {
-                    message: "The Nx daemon sent a v8-serialized response, which the native client cannot read".into(),
-                    tail: String::new(),
-                });
-            }
-            match classify(&frame)? {
-                Frame::Push(DaemonPush::UpdateProgress { message }) => {
+            match as_push(&frame)? {
+                Some(DaemonPush::UpdateProgress { message }) => {
                     if let Some(handler) = on_progress.as_mut() {
                         handler(message);
                     }
                 }
-                Frame::Push(DaemonPush::EmitLog { level, message }) => {
+                Some(DaemonPush::EmitLog { level, message }) => {
                     if let Some(handler) = &self.inner.options.on_log {
                         handler(level, message);
                     }
                 }
-                Frame::Push(_) => {}
-                Frame::Error(error) => return Err(DaemonClientError::Daemon(error)),
-                Frame::Response => return Ok(frame),
+                Some(_) => {}
+                None => return Ok(frame),
             }
         }
     }
 
-    /// `handleConnectionError`: a plugin worker's loss is final; anyone else
-    /// waits for a daemon to answer again.
+    /// `handleConnectionError`: a plugin worker's loss is final. A daemon that
+    /// shut down cleanly removed its process file, and is replaced, as the TS
+    /// client does after resetting on an idle close; one still recorded is
+    /// waited for.
     async fn reconnect(&self, state: &mut RequestState) -> Result<()> {
         if self.inner.options.is_plugin_worker {
             let reason = DaemonClientError::ConnectionClosed.to_string();
             *self.inner.plugin_connection_lost.lock().unwrap() = Some(reason.clone());
             return Err(DaemonClientError::PluginConnectionLost(reason));
+        }
+        if matches!(self.socket_path(), Err(DaemonClientError::NotRunning)) {
+            return self.ensure_connected(state).await;
         }
         match self.wait_for_server(false, None).await? {
             Poll::Connected(connection) => {
@@ -330,6 +342,7 @@ impl DaemonClient {
         discovery::socket_path(
             &self.inner.options.daemon_dir,
             &self.inner.options.nx_version,
+            self.inner.options.native_experiment,
         )
     }
 
@@ -437,7 +450,7 @@ impl DaemonClient {
 
     /// Stops the recorded daemon and removes its socket directory.
     pub fn stop(&self) -> Result<()> {
-        let killed = match discovery::process_id(&self.inner.options.daemon_dir) {
+        let killed = match signalable_pid(discovery::process_id(&self.inner.options.daemon_dir)) {
             Some(pid) => terminate(pid),
             None => Ok(()),
         };
@@ -460,13 +473,6 @@ pub(crate) enum Poll {
     Unavailable { refusal: Option<DaemonClientError> },
 }
 
-#[derive(Debug)]
-enum Frame {
-    Push(DaemonPush),
-    Error(String),
-    Response,
-}
-
 #[derive(Deserialize)]
 struct Probe {
     #[serde(rename = "type")]
@@ -474,42 +480,40 @@ struct Probe {
     error: Option<IgnoredAny>,
 }
 
-/// Sorts a response from a push without parsing a large payload into values.
-fn classify(frame: &[u8]) -> Result<Frame> {
-    let deserialize_error = |e: serde_json::Error| DaemonClientError::Deserialize {
+fn is_object(frame: &[u8]) -> bool {
+    frame
+        .iter()
+        .find(|b| !b.is_ascii_whitespace())
+        .is_some_and(|b| *b == b'{')
+}
+
+/// Recognises the pushes the daemon streams during a request. Reads only the
+/// `type` field; a v8 frame is never a push, since pushes follow the format
+/// the client writes.
+fn as_push(frame: &[u8]) -> Result<Option<DaemonPush>> {
+    if !is_json(frame) || !is_object(frame) {
+        return Ok(None);
+    }
+    let failed = |e: serde_json::Error| DaemonClientError::Deserialize {
         message: e.to_string(),
         tail: String::from_utf8_lossy(&frame[frame.len().saturating_sub(300)..]).into_owned(),
     };
-    let is_object = frame
-        .iter()
-        .find(|b| !b.is_ascii_whitespace())
-        .is_some_and(|b| *b == b'{');
-    if !is_object {
-        serde_json::from_slice::<IgnoredAny>(frame).map_err(deserialize_error)?;
-        return Ok(Frame::Response);
-    }
-
-    let probe: Probe = serde_json::from_slice(frame).map_err(deserialize_error)?;
-    if matches!(
-        probe.kind.as_deref(),
-        Some(
-            "UPDATE_PROGRESS_MESSAGE"
-                | "EMIT_LOG"
-                | "FILE_WATCHER_REGISTERED"
-                | "FILE_WATCHER_REGISTRATION_FAILED"
-        )
-    ) {
-        return Ok(Frame::Push(
-            serde_json::from_slice(frame).map_err(deserialize_error)?,
-        ));
-    }
-    if probe.error.is_some() {
-        let value: Value = serde_json::from_slice(frame).map_err(deserialize_error)?;
-        if is_truthy(&value["error"]) {
-            return Ok(Frame::Error(value["error"].to_string()));
+    let probe: Probe = serde_json::from_slice(frame).map_err(failed)?;
+    match probe.kind.as_deref() {
+        Some("UPDATE_PROGRESS_MESSAGE" | "EMIT_LOG") => {
+            serde_json::from_slice(frame).map(Some).map_err(failed)
         }
+        _ => Ok(None),
     }
-    Ok(Frame::Response)
+}
+
+/// The `error` a JSON response carries, as the TS client reads it.
+fn response_error(response: &[u8]) -> Result<Option<String>> {
+    if !is_object(response) || serde_json::from_slice::<Probe>(response)?.error.is_none() {
+        return Ok(None);
+    }
+    let value: Value = serde_json::from_slice(response)?;
+    Ok(is_truthy(&value["error"]).then(|| value["error"].to_string()))
 }
 
 /// The TS client rejects on `if (parsedResult.error)`.
@@ -610,26 +614,35 @@ fn spawn_detached(
     Ok(command.spawn()?)
 }
 
+/// A recorded pid that is safe to signal. 0 or one past `i32::MAX` would
+/// signal a whole process group or every process the user owns; the TS
+/// client skips a falsy pid.
+fn signalable_pid(recorded: Option<u32>) -> Option<i32> {
+    recorded
+        .and_then(|pid| i32::try_from(pid).ok())
+        .filter(|pid| *pid > 0)
+}
+
 #[cfg(unix)]
-fn terminate(pid: u32) -> Result<()> {
+fn terminate(pid: i32) -> Result<()> {
     use nix::errno::Errno;
     use nix::sys::signal::{Signal, kill};
     use nix::unistd::Pid;
 
-    match kill(Pid::from_raw(pid as i32), Signal::SIGTERM) {
+    match kill(Pid::from_raw(pid), Signal::SIGTERM) {
         Ok(()) | Err(Errno::ESRCH) => Ok(()),
         Err(errno) => Err(std::io::Error::from(errno).into()),
     }
 }
 
 #[cfg(windows)]
-fn terminate(pid: u32) -> Result<()> {
+fn terminate(pid: i32) -> Result<()> {
     use winapi::um::handleapi::CloseHandle;
     use winapi::um::processthreadsapi::{OpenProcess, TerminateProcess};
     use winapi::um::winnt::PROCESS_TERMINATE;
 
     unsafe {
-        let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        let handle = OpenProcess(PROCESS_TERMINATE, 0, pid as u32);
         if handle.is_null() {
             return Ok(());
         }
@@ -653,6 +666,14 @@ fn remove_socket_dir(workspace_root: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signalable_pid_refuses_pids_that_reach_more_than_one_process() {
+        assert_eq!(signalable_pid(Some(1234)), Some(1234));
+        for pid in [None, Some(0), Some(u32::MAX), Some(i32::MAX as u32 + 1)] {
+            assert_eq!(signalable_pid(pid), None, "{pid:?}");
+        }
+    }
 
     #[test]
     fn with_envelope_puts_the_envelope_first() {
@@ -685,26 +706,40 @@ mod tests {
     }
 
     #[test]
-    fn classify_separates_pushes_errors_and_responses() {
+    fn as_push_recognises_only_the_pushes_the_daemon_streams() {
         assert!(matches!(
-            classify(br#"{"type":"UPDATE_PROGRESS_MESSAGE","message":"Hashing"}"#).unwrap(),
-            Frame::Push(DaemonPush::UpdateProgress { .. })
+            as_push(br#"{"type":"UPDATE_PROGRESS_MESSAGE","message":"Hashing"}"#).unwrap(),
+            Some(DaemonPush::UpdateProgress { .. })
         ));
         assert!(matches!(
-            classify(br#"{ "error": {"message":"boom"}, "projectGraph": null }"#).unwrap(),
-            Frame::Error(e) if e.contains("boom")
+            as_push(br#"{"type":"EMIT_LOG","level":"warn","message":"x"}"#).unwrap(),
+            Some(DaemonPush::EmitLog { .. })
         ));
         for response in [
+            &br#"{ "error": {"message":"boom"}, "projectGraph": null }"#[..],
+            br#"["a"]"#,
+            br#"{"type":"something-else"}"#,
+            &[0xff, 0x0f],
+        ] {
+            assert!(as_push(response).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn response_error_reads_a_truthy_error_only() {
+        assert!(
+            response_error(br#"{ "error": {"message":"boom"} }"#)
+                .unwrap()
+                .unwrap()
+                .contains("boom")
+        );
+        for response in [
             &br#"{"error":null,"projectGraph":{}}"#[..],
+            br#"{"error":""}"#,
             br#"["a"]"#,
             br#""1234""#,
-            br#"{"type":"something-else"}"#,
         ] {
-            assert!(matches!(classify(response).unwrap(), Frame::Response));
+            assert_eq!(response_error(response).unwrap(), None);
         }
-        assert!(matches!(
-            classify(b"{nope").unwrap_err(),
-            DaemonClientError::Deserialize { .. }
-        ));
     }
 }

@@ -14,10 +14,9 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 use super::client::{DaemonClient, DaemonClientOptions, DaemonLauncher};
-use super::error::DaemonClientError;
+use super::error::{ConnectFailure, DaemonClientError};
 use super::messages::{DaemonRequest, EmitLogLevel};
 use super::subscription::{SubscriptionCallback, SubscriptionEvent};
-use crate::native::utils::native_experiment::native_experiment_enabled;
 
 const NX_VERSION: &str = "23.0.0";
 
@@ -55,7 +54,7 @@ impl Fake {
                 "processId": pid,
                 "socketPath": self.socket_path,
                 "nxVersion": version,
-                "nativeExperiment": native_experiment_enabled(),
+                "nativeExperiment": false,
             })
             .to_string(),
         )
@@ -81,6 +80,7 @@ impl Fake {
             daemon_dir: self.daemon_dir.clone(),
             nx_version: NX_VERSION.into(),
             is_plugin_worker: false,
+            native_experiment: false,
             launcher: None,
             spawn_env: None,
             client_env: None,
@@ -108,6 +108,10 @@ async fn join(server: JoinHandle<()>) {
     tokio::task::spawn_blocking(move || server.join().unwrap())
         .await
         .unwrap();
+}
+
+fn watch(config: Value) -> super::messages::FileWatcherConfig {
+    serde_json::from_value(config).unwrap()
 }
 
 fn read_request(stream: &mut UnixStream) -> Value {
@@ -275,11 +279,20 @@ async fn returns_the_daemon_error_and_keeps_the_connection() {
 #[tokio::test]
 async fn queues_concurrent_requests_one_at_a_time() {
     let fake = Fake::new();
-    let in_flight = Arc::new(AtomicUsize::new(0));
-    let server = fake.serve(vec![Box::new(|s| {
+    let pipelined = Arc::new(AtomicUsize::new(0));
+    let seen = pipelined.clone();
+    let server = fake.serve(vec![Box::new(move |s| {
         for _ in 0..3 {
             let request = read_request(s);
-            std::thread::sleep(Duration::from_millis(20));
+            // A client that pipelined would have the next request's bytes
+            // waiting here before this one is answered.
+            std::thread::sleep(Duration::from_millis(30));
+            s.set_nonblocking(true).unwrap();
+            let mut byte = [0u8; 1];
+            if matches!(s.read(&mut byte), Ok(n) if n > 0) {
+                seen.fetch_add(1, Ordering::SeqCst);
+            }
+            s.set_nonblocking(false).unwrap();
             respond(s, json!([request["globs"][0]]));
         }
     })]);
@@ -287,9 +300,7 @@ async fn queues_concurrent_requests_one_at_a_time() {
 
     let sends = ["a", "b", "c"].map(|g| {
         let client = client.clone();
-        let in_flight = in_flight.clone();
         tokio::spawn(async move {
-            in_flight.fetch_add(1, Ordering::SeqCst);
             let files: Vec<String> = client.request(glob(&[g]), None).await.unwrap();
             (g, files)
         })
@@ -300,6 +311,75 @@ async fn queues_concurrent_requests_one_at_a_time() {
     }
 
     join(server).await;
+    assert_eq!(pipelined.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn routes_progress_to_the_in_flight_request_not_one_queued_behind_it() {
+    let fake = Fake::new();
+    let server = fake.serve(vec![Box::new(|s| {
+        read_request(s);
+        std::thread::sleep(Duration::from_millis(50));
+        respond(
+            s,
+            json!({ "type": "UPDATE_PROGRESS_MESSAGE", "message": "first" }),
+        );
+        respond(s, json!(["a"]));
+        read_request(s);
+        respond(s, json!(["b"]));
+    })]);
+    let client = fake.client();
+    let progress = |sink: Arc<Mutex<Vec<String>>>| -> super::client::ProgressHandler {
+        Box::new(move |m| sink.lock().unwrap().push(m))
+    };
+    let (first, second) = (
+        Arc::new(Mutex::new(Vec::new())),
+        Arc::new(Mutex::new(Vec::new())),
+    );
+
+    let a = {
+        let (client, sink) = (client.clone(), first.clone());
+        tokio::spawn(async move {
+            client
+                .request::<Vec<String>>(glob(&["a"]), Some(progress(sink)))
+                .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    let b = {
+        let (client, sink) = (client.clone(), second.clone());
+        tokio::spawn(async move {
+            client
+                .request::<Vec<String>>(glob(&["b"]), Some(progress(sink)))
+                .await
+        })
+    };
+    a.await.unwrap().unwrap();
+    b.await.unwrap().unwrap();
+
+    join(server).await;
+    assert_eq!(*first.lock().unwrap(), vec!["first"]);
+    assert!(second.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn does_not_wedge_concurrent_callers_when_the_first_connect_fails() {
+    let fake = Fake::new();
+    let client = fake.client();
+
+    let calls = [glob(&["a"]), glob(&["b"])].map(|request| {
+        let client = client.clone();
+        tokio::spawn(async move { client.request::<Value>(request, None).await })
+    });
+    for call in calls {
+        let result = tokio::time::timeout(Duration::from_secs(5), call)
+            .await
+            .expect("a caller was left waiting");
+        assert!(matches!(
+            result.unwrap(),
+            Err(DaemonClientError::StartFailed { .. })
+        ));
+    }
 }
 
 #[tokio::test]
@@ -387,7 +467,7 @@ fn daemon_after_launch(fake: &Fake, marker: PathBuf, script: Script) -> JoinHand
                 "processId": 1,
                 "socketPath": socket_path,
                 "nxVersion": NX_VERSION,
-                "nativeExperiment": native_experiment_enabled(),
+                "nativeExperiment": false,
             })
             .to_string(),
         )
@@ -428,6 +508,39 @@ async fn starts_a_new_daemon_when_the_last_one_exited_while_idle() {
         (first, second),
         (vec!["first".to_string()], vec!["second".to_string()])
     );
+}
+
+#[tokio::test]
+async fn starts_a_new_daemon_when_the_daemon_shuts_down_under_a_request() {
+    let fake = Fake::new();
+    let daemon_dir = fake.daemon_dir.clone();
+    let server = fake.serve(vec![Box::new(move |s| {
+        read_request(s);
+        // A clean shutdown removes the process file before the socket closes.
+        std::fs::remove_file(daemon_dir.join("server-process.json")).unwrap();
+    })]);
+    let (launcher, marker) = marking_launcher(&fake);
+    let (requests, record) = received();
+    let restarted = daemon_after_launch(
+        &fake,
+        marker,
+        Box::new(move |s| {
+            record(read_request(s));
+            respond(s, json!(["replayed"]));
+        }),
+    );
+    let mut options = fake.options();
+    options.launcher = Some(launcher);
+
+    let files: Vec<String> = quick(DaemonClient::new(options))
+        .request(glob(&["x"]), None)
+        .await
+        .unwrap();
+
+    join(server).await;
+    join(restarted).await;
+    assert_eq!(files, vec!["replayed"]);
+    assert_eq!(requests.lock().unwrap()[0]["globs"], json!(["x"]));
 }
 
 #[tokio::test]
@@ -588,7 +701,7 @@ async fn a_version_change_while_reconnecting_fails_the_request() {
         read_request(s);
         std::fs::write(
             daemon_dir.join("server-process.json"),
-            json!({ "socketPath": socket_path, "nxVersion": "99.0.0", "nativeExperiment": native_experiment_enabled() })
+            json!({ "socketPath": socket_path, "nxVersion": "99.0.0", "nativeExperiment": false })
                 .to_string(),
         )
         .unwrap();
@@ -689,7 +802,7 @@ async fn a_file_watcher_is_registered_and_sorts_what_the_watch_socket_carries() 
     let (log, callback) = events();
 
     let handle = client
-        .register_file_watcher(json!({ "watchProjects": "all" }), callback)
+        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
         .await
         .unwrap();
     wait_for(&log, 3).await;
@@ -728,7 +841,7 @@ async fn a_refused_file_watcher_registration_fails() {
 
     let error = fake
         .client()
-        .register_file_watcher(json!({ "watchProjects": ["app"] }), callback)
+        .register_file_watcher(watch(json!({ "watchProjects": ["app"] })), callback)
         .await
         .err()
         .unwrap();
@@ -754,7 +867,7 @@ async fn a_dropped_watch_socket_reconnects_and_registers_every_config_again() {
     let client = fake.client();
 
     let handle = client
-        .register_file_watcher(json!({ "watchProjects": "all" }), callback)
+        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
         .await
         .unwrap();
     wait_for(&log, 3).await;
@@ -791,7 +904,7 @@ async fn repeated_framing_failures_close_the_watch_channel() {
     let client = fake.client();
 
     let _handle = client
-        .register_file_watcher(json!({ "watchProjects": "all" }), callback)
+        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
         .await
         .unwrap();
     join(server).await;
@@ -871,4 +984,425 @@ async fn a_project_graph_listener_receives_recomputed_graphs() {
     ));
     handle.unsubscribe();
     join(server).await;
+}
+
+#[tokio::test]
+async fn a_refused_registration_leaves_the_other_watchers_registered() {
+    let fake = Fake::new();
+    let server = fake.serve(vec![Box::new(|s| {
+        ack(s);
+        let refused = read_request(s);
+        respond(
+            s,
+            json!({ "type": "FILE_WATCHER_REGISTRATION_FAILED", "registrationId": refused["registrationId"], "message": "no graph" }),
+        );
+        respond(s, json!({ "changedProjects": ["app"], "changedFiles": [] }));
+        std::thread::sleep(Duration::from_millis(200));
+    })]);
+    let client = fake.client();
+    let (log, callback) = events();
+    let (_, refused_callback) = events();
+
+    let kept = client
+        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
+        .await
+        .unwrap();
+    let refused = client
+        .register_file_watcher(watch(json!({ "watchProjects": ["app"] })), refused_callback)
+        .await;
+    wait_for(&log, 1).await;
+
+    assert!(matches!(
+        refused,
+        Err(DaemonClientError::RegistrationFailed(_))
+    ));
+    assert!(matches!(log.lock().unwrap()[0], SubscriptionEvent::Data(_)));
+    kept.unsubscribe();
+    join(server).await;
+}
+
+#[tokio::test]
+async fn a_pending_registration_fails_when_the_daemon_disconnects() {
+    let fake = Fake::new();
+    let server = fake.serve(vec![Box::new(|s| {
+        read_request(s);
+    })]);
+    let (_, callback) = events();
+
+    let result = fake
+        .client()
+        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
+        .await;
+
+    join(server).await;
+    assert!(matches!(
+        result,
+        Err(DaemonClientError::RegistrationInterrupted)
+    ));
+}
+
+#[tokio::test]
+async fn a_pending_registration_fails_when_the_client_resets() {
+    let fake = Fake::new();
+    let (received, arrived) = std::sync::mpsc::channel();
+    let server = fake.serve(vec![Box::new(move |s| {
+        read_request(s);
+        received.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+    })]);
+    let client = fake.client();
+    let (_, callback) = events();
+
+    let registering = {
+        let client = client.clone();
+        tokio::spawn(async move {
+            client
+                .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
+                .await
+        })
+    };
+    tokio::task::spawn_blocking(move || arrived.recv().unwrap())
+        .await
+        .unwrap();
+    client.reset().await;
+
+    assert!(matches!(
+        registering.await.unwrap(),
+        Err(DaemonClientError::RegistrationInterrupted)
+    ));
+    join(server).await;
+}
+
+#[tokio::test]
+async fn a_registration_the_daemon_never_acknowledges_times_out() {
+    let fake = Fake::new();
+    let server = fake.serve(vec![Box::new(|s| {
+        read_request(s);
+        std::thread::sleep(Duration::from_millis(300));
+    })]);
+    let mut client = fake.client();
+    Arc::get_mut(&mut client.inner)
+        .unwrap()
+        .registration_timeout = Duration::from_millis(50);
+    let (_, callback) = events();
+
+    let result = client
+        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
+        .await;
+
+    join(server).await;
+    assert!(matches!(
+        result,
+        Err(DaemonClientError::RegistrationTimeout)
+    ));
+}
+
+/// Reads one request, or `None` once the client hangs up.
+fn try_read_request(stream: &mut UnixStream) -> Option<Value> {
+    let mut header = Vec::new();
+    let mut byte = [0u8; 1];
+    while byte[0] != b':' {
+        if stream.read(&mut byte).ok()? == 0 {
+            return None;
+        }
+        header.push(byte[0]);
+    }
+    let length: usize = String::from_utf8(header).ok()?["NX_MSG_".len()..]
+        .trim_end_matches(':')
+        .parse()
+        .ok()?;
+    let mut payload = vec![0u8; length];
+    stream.read_exact(&mut payload).ok()?;
+    serde_json::from_slice(&payload).ok()
+}
+
+/// Records a daemon on a fresh socket that serves every connection on its
+/// own thread, as a real daemon does.
+fn serve_every_connection(
+    fake: &Fake,
+    serve: impl Fn(usize, UnixStream) + Send + Sync + Clone + 'static,
+) {
+    fake.record(NX_VERSION, 1);
+    let _ = std::fs::remove_file(&fake.socket_path);
+    let listener = UnixListener::bind(&fake.socket_path).unwrap();
+    std::thread::spawn(move || {
+        for (index, stream) in listener.incoming().flatten().enumerate() {
+            let serve = serve.clone();
+            std::thread::spawn(move || serve(index, stream));
+        }
+    });
+}
+
+#[tokio::test]
+async fn a_registration_that_replaces_a_reconnect_registers_every_watcher() {
+    let fake = Fake::new();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let sink = requests.clone();
+    serve_every_connection(&fake, move |connection, mut s| {
+        while let Some(request) = try_read_request(&mut s) {
+            if request.get("registrationId").is_some() {
+                respond(
+                    &mut s,
+                    json!({ "type": "FILE_WATCHER_REGISTERED", "registrationId": request["registrationId"] }),
+                );
+            }
+            sink.lock().unwrap().push((connection, request));
+        }
+    });
+    let client = fake.client();
+    let (first_log, first) = events();
+    let (_, second) = events();
+
+    let first_handle = client
+        .register_file_watcher(watch(json!({ "watchProjects": ["one"] })), first)
+        .await
+        .unwrap();
+    client.inner.file_watchers.drop_connection();
+    let second_handle = client
+        .register_file_watcher(watch(json!({ "watchProjects": ["two"] })), second)
+        .await
+        .unwrap();
+
+    let on_second_connection: Vec<Value> = requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(connection, _)| *connection == 1)
+        .map(|(_, request)| request["config"]["watchProjects"].clone())
+        .collect();
+    assert_eq!(on_second_connection, vec![json!(["one"]), json!(["two"])]);
+    assert_eq!(
+        first_log.lock().unwrap()[..],
+        [SubscriptionEvent::Reconnected]
+    );
+    first_handle.unsubscribe();
+    second_handle.unsubscribe();
+}
+
+#[tokio::test]
+async fn a_new_registration_fails_when_a_reconnected_socket_closes() {
+    let fake = Fake::new();
+    let server = fake.serve(vec![
+        Box::new(|s| {
+            ack(s);
+        }),
+        Box::new(|s| {
+            read_request(s);
+            read_request(s);
+        }),
+    ]);
+    let client = fake.client();
+    let (log, first) = events();
+    let (_, second) = events();
+
+    let _first_handle = client
+        .register_file_watcher(watch(json!({ "watchProjects": ["one"] })), first)
+        .await
+        .unwrap();
+    wait_for(&log, 2).await;
+    let result = client
+        .register_file_watcher(watch(json!({ "watchProjects": ["two"] })), second)
+        .await;
+
+    join(server).await;
+    assert_eq!(
+        log.lock().unwrap()[..2],
+        [
+            SubscriptionEvent::Reconnecting,
+            SubscriptionEvent::Reconnected
+        ]
+    );
+    assert!(matches!(
+        result,
+        Err(DaemonClientError::RegistrationInterrupted)
+    ));
+}
+
+#[tokio::test]
+async fn a_watcher_that_starts_the_daemon_reports_it_for_metrics() {
+    let fake = Fake::new();
+    let (launcher, marker) = marking_launcher(&fake);
+    let daemon = daemon_after_launch(
+        &fake,
+        marker,
+        Box::new(|s| {
+            ack(s);
+            std::thread::sleep(Duration::from_millis(100));
+        }),
+    );
+    let mut options = fake.options();
+    options.launcher = Some(launcher);
+    let connected = Arc::new(Mutex::new(Vec::new()));
+    let sink = connected.clone();
+    options.on_connected = Some(Arc::new(move |pid| sink.lock().unwrap().push(pid)));
+    let client = DaemonClient::new(options);
+    let (_, callback) = events();
+
+    let handle = client
+        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
+        .await
+        .unwrap();
+
+    let connected = connected.lock().unwrap().clone();
+    assert_eq!(connected.len(), 1);
+    assert!(connected[0].is_some());
+    handle.unsubscribe();
+    join(daemon).await;
+}
+
+/// A socket the OS refuses to connect to, as another user's would be.
+fn refused_socket(fake: &Fake) -> UnixListener {
+    let listener = UnixListener::bind(&fake.socket_path).unwrap();
+    std::fs::set_permissions(&fake.socket_path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    fake.record(NX_VERSION, 1);
+    listener
+}
+
+#[tokio::test]
+async fn reports_the_permission_refusal_instead_of_a_start_failure() {
+    let fake = Fake::new();
+    let _listener = refused_socket(&fake);
+    let mut options = fake.options();
+    options.launcher = Some(launcher(&fake, "exit 1"));
+
+    let error = quick(DaemonClient::new(options))
+        .request::<Value>(glob(&["*"]), None)
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            DaemonClientError::Connect {
+                failure: ConnectFailure::PermissionDenied,
+                ref socket_path,
+                ..
+            } if *socket_path == fake.socket_path
+        ),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn does_not_report_a_refusal_an_earlier_attempt_produced() {
+    let fake = Fake::new();
+    let listener = refused_socket(&fake);
+    let mut options = fake.options();
+    options.launcher = Some(launcher(&fake, "exit 1"));
+    let client = quick(DaemonClient::new(options));
+
+    let first = client
+        .request::<Value>(glob(&["*"]), None)
+        .await
+        .unwrap_err();
+    drop(listener);
+    std::fs::remove_file(&fake.socket_path).unwrap();
+    std::fs::remove_file(fake.daemon_dir.join("server-process.json")).unwrap();
+    let second = client
+        .request::<Value>(glob(&["*"]), None)
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(first, DaemonClientError::Connect { .. }),
+        "{first}"
+    );
+    assert!(
+        matches!(
+            second,
+            DaemonClientError::StartFailed {
+                refused_bind: false
+            }
+        ),
+        "{second}"
+    );
+}
+
+#[tokio::test]
+async fn a_project_graph_listener_forwards_a_graph_the_daemon_sent_as_v8() {
+    let fake = Fake::new();
+    let v8_graph = [0xff, 0x0f, 0x6f, 0x22, 0x00];
+    let server = fake.serve(vec![Box::new(move |s| {
+        read_request(s);
+        write_frame(s, &v8_graph);
+        std::thread::sleep(Duration::from_millis(100));
+    })]);
+    let (log, callback) = events();
+    let client = fake.client();
+
+    let handle = client
+        .register_project_graph_listener(callback)
+        .await
+        .unwrap();
+    wait_for(&log, 1).await;
+
+    assert_eq!(
+        log.lock().unwrap()[0],
+        SubscriptionEvent::Data(v8_graph.to_vec())
+    );
+    handle.unsubscribe();
+    join(server).await;
+}
+
+#[tokio::test]
+async fn reports_the_probes_refusal_when_the_poll_finds_no_daemon() {
+    let fake = Fake::new();
+    let _listener = refused_socket(&fake);
+    let record = fake.daemon_dir.join("server-process.json");
+    let mut options = fake.options();
+    // The "daemon" empties its process file and exits, so the poll reads no
+    // socket and produces no errno of its own.
+    options.launcher = Some(launcher(&fake, &format!(": > '{}'", record.display())));
+
+    let error = quick(DaemonClient::new(options))
+        .request::<Value>(glob(&["*"]), None)
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            DaemonClientError::Connect {
+                failure: ConnectFailure::PermissionDenied,
+                ref socket_path,
+                ..
+            } if *socket_path == fake.socket_path
+        ),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn the_experiment_mode_comes_from_the_options_not_the_environment() {
+    let fake = Fake::new();
+    let server = fake.serve(vec![Box::new(|s| {
+        read_request(s);
+        respond(s, json!(["native"]));
+    })]);
+    std::fs::write(
+        fake.daemon_dir.join("server-process.json"),
+        json!({
+            "processId": 1,
+            "socketPath": fake.socket_path,
+            "nxVersion": NX_VERSION,
+            "nativeExperiment": true,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut native = fake.options();
+    native.native_experiment = true;
+
+    let files: Vec<String> = DaemonClient::new(native)
+        .request(glob(&["*"]), None)
+        .await
+        .unwrap();
+    let other_mode = fake.client().request::<Value>(glob(&["*"]), None).await;
+
+    join(server).await;
+    assert_eq!(files, vec!["native"]);
+    assert!(
+        matches!(other_mode, Err(DaemonClientError::StartFailed { .. })),
+        "{other_mode:?}"
+    );
 }
