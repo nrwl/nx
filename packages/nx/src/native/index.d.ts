@@ -157,6 +157,23 @@ export declare class LogMatcher {
   feed(chunk: string): boolean
 }
 
+export declare class NativeDaemonClient {
+  constructor(options: NativeDaemonClientOptions, launcher?: () => Promise<NativeDaemonLauncher>, clientEnv?: () => Promise<Record<string, string>>, onLog?: (log: NativeDaemonLog) => void, onConnected?: (pid: number | null) => void)
+  /**
+   * Sends a message, a JSON object without `workspaceRoot` or `env`, and
+   * resolves with the response JSON.
+   */
+  send(messageType: string, message: string, onProgress?: (message: string) => void): Promise<string>
+  isServerAvailable(): Promise<boolean>
+  startInBackground(): Promise<number>
+  stop(): void
+  reset(): Promise<void>
+  /** Resolves with an id for `unsubscribe` once the daemon acknowledges. */
+  registerFileWatcher(config: string, callback: (event: NativeDaemonSubscriptionEvent) => void): Promise<number>
+  registerProjectGraphListener(callback: (event: NativeDaemonSubscriptionEvent) => void): Promise<number>
+  unsubscribe(id: number): void
+}
+
 export declare class NxCache {
   cacheDirectory: string
   constructor(workspaceRoot: string, cachePath: string, dbConnection: ExternalObject<NxDbConnection>, linkTaskDetails?: boolean | undefined | null, maxCacheSize?: number | undefined | null)
@@ -1129,6 +1146,34 @@ export interface MetricsUpdate {
   timestamp: number
   processes: Array<ProcessMetrics>
   metadata: Metadata
+}
+
+export interface NativeDaemonClientOptions {
+  workspaceRoot: string
+  daemonDir: string
+  nxVersion: string
+  isPluginWorker: boolean
+}
+
+export interface NativeDaemonLauncher {
+  program: string
+  args: Array<string>
+  env: Record<string, string>
+  cwd: string
+  logFile: string
+}
+
+export interface NativeDaemonLog {
+  level: string
+  message: string
+}
+
+export interface NativeDaemonSubscriptionEvent {
+  /** `data`, `error`, `watcherFailed`, `reconnecting`, `reconnected` or `closed`. */
+  kind: string
+  data?: string
+  code?: string
+  message?: string
 }
 
 /**
