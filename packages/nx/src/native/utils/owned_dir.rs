@@ -39,6 +39,7 @@ pub enum DirRefusal {
     ForeignSharedContainer { dir: PathBuf, uid: u32 },
     ForeignAncestor { dir: PathBuf, uid: u32 },
     NotTightenable { dir: PathBuf, mode: u32 },
+    NotPrivate { dir: PathBuf, mode: u32 },
     PeerWritableNotSticky { dir: PathBuf, mode: u32 },
 }
 
@@ -92,6 +93,11 @@ pub fn describe_refusal(refusal: &DirRefusal) -> String {
         ),
         DirRefusal::NotTightenable { dir, mode } => format!(
             "{} is reachable by other users (mode {}) and could not be tightened to 0700",
+            dir.display(),
+            as_mode(*mode)
+        ),
+        DirRefusal::NotPrivate { dir, mode } => format!(
+            "{} is reachable by other users (mode {})",
             dir.display(),
             as_mode(*mode)
         ),
@@ -151,6 +157,7 @@ pub fn remedy_for(refusal: &DirRefusal) -> Option<String> {
         DirRefusal::NotADirectory { symlink: false, .. }
         | DirRefusal::NotCreated { .. }
         | DirRefusal::NotInspectable { .. }
+        | DirRefusal::NotPrivate { .. }
         | DirRefusal::PeerWritableNotSticky { .. } => None,
     }
 }
@@ -494,7 +501,20 @@ fn is_safe_ancestor(dir: &Path, uid: u32, mode: u32) -> GuardResult<()> {
 /// only in a level already judged, and a link is followed only when it is ours
 /// or root's.
 pub fn ensure_safe_ancestry(dir: &Path) -> GuardResult<()> {
+    walk_ancestry(dir, true)
+}
+
+/// `ensure_safe_ancestry` without creating anything, for a path some other
+/// process made.
+pub fn is_safe_ancestry(dir: &Path) -> GuardResult<()> {
+    walk_ancestry(dir, false)
+}
+
+fn walk_ancestry(dir: &Path, create: bool) -> GuardResult<()> {
     if !HAS_OWNERSHIP {
+        if !create {
+            return Ok(());
+        }
         return mkdir(dir, 0o755, true).map_err(|e| not_created(dir, &e));
     }
 
@@ -529,10 +549,12 @@ pub fn ensure_safe_ancestry(dir: &Path) -> GuardResult<()> {
             let next = judged.join(name);
             // An explicit mode, so a level made under umask `000` is not
             // world-writable and refused by the check below.
-            match mkdir(&next, 0o755, false) {
-                Ok(()) => {}
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(not_created(&next, &e)),
+            if create {
+                match mkdir(&next, 0o755, false) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(not_created(&next, &e)),
+                }
             }
 
             let not_inspectable = |e: io::Error| DirRefusal::NotInspectable {
@@ -627,6 +649,36 @@ pub fn ensure_owned_private_dir(dir: &Path) -> GuardResult<()> {
         }
     }
 
+    Ok(())
+}
+
+/// Whether an existing `dir` is a real directory owned by us with no group or
+/// other bits. Judges only: nothing is created or re-locked.
+pub fn is_owned_private_dir(dir: &Path) -> GuardResult<()> {
+    let metadata = std::fs::symlink_metadata(dir).map_err(|e| DirRefusal::NotInspectable {
+        dir: dir.to_path_buf(),
+        code: error_code(&e),
+    })?;
+    if !metadata.is_dir() {
+        return Err(not_a_directory(dir, &metadata));
+    }
+    if !HAS_OWNERSHIP {
+        return Ok(());
+    }
+    let uid = uid_of(&metadata);
+    if uid != current_uid() {
+        return Err(DirRefusal::ForeignOwner {
+            dir: dir.to_path_buf(),
+            uid,
+        });
+    }
+    let mode = mode_of(&metadata);
+    if mode & PEER_BITS != 0 {
+        return Err(DirRefusal::NotPrivate {
+            dir: dir.to_path_buf(),
+            mode,
+        });
+    }
     Ok(())
 }
 
@@ -785,6 +837,43 @@ mod tests {
         ensure_safe_ancestry(&dir).expect("should establish");
 
         assert_eq!(mode_bits(&temp.path().join("one")), 0o755);
+        assert_eq!(mode_bits(&dir), 0o755);
+    }
+
+    #[cfg(all(not(windows), not(target_family = "wasm")))]
+    #[test]
+    fn is_safe_ancestry_refuses_a_missing_level_without_creating_it() {
+        let temp = TempDir::new().unwrap();
+        let dir = temp.path().join("one").join("two");
+
+        let refusal = is_safe_ancestry(&dir).expect_err("should refuse");
+
+        assert!(matches!(refusal, DirRefusal::NotInspectable { .. }));
+        assert!(!temp.path().join("one").exists());
+    }
+
+    #[cfg(all(not(windows), not(target_family = "wasm")))]
+    #[test]
+    fn is_owned_private_dir_accepts_a_directory_locked_to_the_owner() {
+        let temp = TempDir::new().unwrap();
+        let dir = temp.path().join("private");
+        std::fs::create_dir(&dir).unwrap();
+        chmod_real_directory(&dir, 0o700);
+
+        assert_eq!(is_owned_private_dir(&dir), Ok(()));
+    }
+
+    #[cfg(all(not(windows), not(target_family = "wasm")))]
+    #[test]
+    fn is_owned_private_dir_refuses_a_readable_directory_without_re_locking_it() {
+        let temp = TempDir::new().unwrap();
+        let dir = temp.path().join("loose");
+        std::fs::create_dir(&dir).unwrap();
+        chmod_real_directory(&dir, 0o755);
+
+        let refusal = is_owned_private_dir(&dir).expect_err("should refuse");
+
+        assert!(matches!(refusal, DirRefusal::NotPrivate { mode, .. } if mode & 0o777 == 0o755));
         assert_eq!(mode_bits(&dir), 0o755);
     }
 
