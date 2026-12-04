@@ -577,6 +577,34 @@ describe('IsolatedPlugin', () => {
       // Now should shutdown
       expect(shutdown).toHaveBeenCalledTimes(2);
     });
+
+    it('answers empty for hooks a restarted worker no longer offers', async () => {
+      const { plugin, spawnAndConnect, sendRequest } = createTestPlugin(
+        createLoadResult({
+          createNodesPattern: '**/build.gradle',
+          hasCreateDependencies: true,
+          hasCreateMetadata: true,
+          hasPreTasksExecution: true,
+          hasPostTasksExecution: true,
+        })
+      );
+      await plugin.shutdown();
+
+      // e.g. NX_GRADLE_DISABLE=true reached the daemon before the respawn
+      spawnAndConnect.mockImplementation(async () => {
+        plugin._alive = true;
+        return createLoadResult({});
+      });
+
+      expect(await plugin.createNodes![1](['build.gradle'], {} as any)).toEqual(
+        []
+      );
+      expect(await plugin.createDependencies!({} as any)).toEqual([]);
+      expect(await plugin.createMetadata!({} as any, {} as any)).toEqual({});
+      expect(await plugin.preTasksExecution!({} as any)).toEqual({});
+      expect(await plugin.postTasksExecution!({} as any)).toBeUndefined();
+      expect(sendRequest).not.toHaveBeenCalled();
+    });
   });
 
   describe('a released plugin', () => {
