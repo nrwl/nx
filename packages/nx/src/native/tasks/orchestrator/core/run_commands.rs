@@ -36,7 +36,8 @@ use super::Orchestrator;
 #[cfg(unix)]
 use super::{node_fork, plain_child};
 
-/// Matches `whenStdioClosed`: a descendant can hold the pipes open
+/// As `whenStdioClosed`: a descendant can hold the pipes open. JS waits on a
+/// fork's 'close' with no limit
 #[cfg(unix)]
 pub(super) const DRAIN_AFTER_EXIT: Duration = Duration::from_secs(1);
 /// Matches `RunningNodeProcess.kill`'s wait for the streams to close
@@ -85,6 +86,7 @@ enum Stream {
     Off,
     Raw,
     /// `addPrefixTransformer()`: non-empty lines only
+    #[cfg_attr(not(unix), allow(dead_code))]
     Lines,
 }
 
@@ -451,8 +453,8 @@ impl Orchestrator {
         anyhow::bail!("JS forks executors on this platform")
     }
 
-    /// Reads a spawned child until it exits and its pipes close, or a
-    /// descendant holds them past the drain. Returns its exit code.
+    /// Reads a spawned child until it exits and its pipes and IPC channel
+    /// close, or a descendant holds them past the drain. Returns its exit code.
     #[cfg(unix)]
     #[allow(clippy::too_many_arguments)]
     async fn watch_child(
@@ -524,8 +526,14 @@ impl Orchestrator {
                 text = stderr.read(), if stderr.open() => self.emit_output(pane, &text, true, stream, output).await?,
                 message = async { messages.as_mut().unwrap().recv().await }, if messages_open(&messages) => {
                     // Re-emitted, as `NodeChildProcessWithNonDirectOutput` does
-                    if let Some(message) = message {
-                        self.calls().send_to_parent(&message).await?;
+                    match message {
+                        Some(Ok(message)) => self.calls().send_to_parent(&message.json).await?,
+                        // Node would throw
+                        Some(Err(e)) => {
+                            let error = format!("Error: the executor sent a message that is not JSON: {e}\n");
+                            self.emit(&error, true, stream, output).await?;
+                        }
+                        None => {}
                     }
                 }
                 sender = async { sending.as_mut().unwrap().await }, if sending.is_some() => {
@@ -533,12 +541,12 @@ impl Orchestrator {
                     _sender = Some(sender);
                 }
                 _ = &mut exited, if code.is_none() => {
-                    let status = plain_child::reap(pid);
-                    // Reaped: its pid may be reused from here on
+                    // Before the reap frees the pid for reuse
                     handle.pid.set(None);
                     self.live_pids().lock().unwrap().remove(&pid);
+                    let status = plain_child::reap(pid);
                     code = Some(status.map_or(1, |status| signal_to_code(&status)));
-                    // Matches `whenStdioClosed`: a descendant can hold the pipes open
+                    // A descendant can hold the pipes, or the channel, open
                     drain.as_mut().reset(tokio::time::Instant::now() + DRAIN_AFTER_EXIT);
                 }
                 _ = &mut drain, if code.is_some() => break,

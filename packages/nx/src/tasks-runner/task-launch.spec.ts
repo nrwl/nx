@@ -1,6 +1,7 @@
 import type { ProjectGraph } from '../config/project-graph';
 import type { Task } from '../config/task-graph';
 import { logger } from '../utils/logger';
+import { output } from '../utils/output';
 import {
   planNativeFork,
   planNativeRunCommands,
@@ -109,8 +110,13 @@ describe('planNativeRunCommands', () => {
 });
 
 describe('planNativeFork', () => {
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
 
+  const ptyArgs: unknown[][] = [];
+  beforeEach(() => (ptyArgs.length = 0));
   const contextFor = (
     executor: string,
     overrides: Partial<TaskLaunchContext> = {},
@@ -128,7 +134,10 @@ describe('planNativeFork', () => {
       forkedProcessTaskRunner: {
         cliPath: '/nx/bin/run-executor.js',
         verbose: false,
-        forksOnPseudoTerminal: () => onPseudoTerminal,
+        forksOnPseudoTerminal: (...args: unknown[]) => {
+          ptyArgs.push(args);
+          return onPseudoTerminal;
+        },
       },
       ...overrides,
     } as unknown as TaskLaunchContext;
@@ -160,6 +169,46 @@ describe('planNativeFork', () => {
 
   it('leaves an executor forked on a pseudo terminal to JS', () => {
     expect(plan(contextFor('@scratch/x:build', {}, true))).toBeUndefined();
+  });
+
+  it('asks the pty rule as forkProcess does: streaming, then whether the pty is off', () => {
+    vi.spyOn(output, 'logCommand').mockImplementation(() => {});
+    const parsed = { ...task, overrides: { __overrides_unparsed__: [] } };
+    plan(contextFor('@scratch/x:build'));
+    planNativeFork(
+      contextFor('@scratch/x:build', { initiatingProject: 'proj' }),
+      parsed,
+      true,
+      {},
+      () => '{}'
+    );
+
+    // A run-many turns the pty off; a run-one leaves it on
+    expect(ptyArgs).toEqual([
+      [false, true],
+      [true, false],
+    ]);
+  });
+
+  it('leaves continuous tasks, Windows and a TUI it does not hold to JS', () => {
+    const context = contextFor('@scratch/x:build');
+    expect(
+      planNativeFork(
+        context,
+        { ...task, continuous: true },
+        false,
+        {},
+        () => '{}'
+      )
+    ).toBeUndefined();
+    expect(
+      plan(
+        contextFor('@scratch/x:build', { tuiEnabled: true, nativeTui: false })
+      )
+    ).toBeUndefined();
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    expect(plan(context)).toBeUndefined();
+    expect(ptyArgs).toEqual([]);
   });
 
   it('leaves run-commands and noop alone, unless run-commands is forked', () => {

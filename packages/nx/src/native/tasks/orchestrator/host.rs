@@ -271,8 +271,8 @@ pub struct BatchFork {
 #[derive(Serialize, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchEnd {
-    /// `CompleteBatchExecution`'s results
-    pub results: Option<Value>,
+    /// The worker's `CompleteBatchExecution` message, as the JSON it sent
+    pub message: Option<String>,
     /// Why there are none
     pub error: Option<String>,
     /// The capture, once it was opened
@@ -500,7 +500,7 @@ impl HostCalls<'_> {
         self.call("planTasks", json!({ "taskIds": task_ids })).await
     }
 
-    /// Writes a planned task's streamed output to the terminal
+    /// Writes a planned task's or a batch worker's output to the terminal
     pub async fn write_task_output(&self, chunk: &str, stderr: bool) -> anyhow::Result<()> {
         self.call_unit(
             "writeTaskOutput",
@@ -567,19 +567,16 @@ impl HostCalls<'_> {
         .await
     }
 
-    /// Forks the batch's worker, renders its output and resolves to its results
     /// Logs the batch's start and readies its worker, or runs it in JS
     pub async fn start_batch(&self, batch: &BatchGraphPayload) -> anyhow::Result<BatchStart> {
         self.call("startBatch", json!({ "batch": batch })).await
     }
 
-    /// A `CompleteTask` message: the life cycle hears of the task
-    pub async fn batch_task_result(&self, task_id: &str, result: &Value) -> anyhow::Result<()> {
-        self.call_unit(
-            "batchTaskResult",
-            json!({ "taskId": task_id, "result": result }),
-        )
-        .await
+    /// A `CompleteTask` message, as the JSON the worker sent: the life cycle
+    /// hears of the task
+    pub async fn batch_task_result(&self, message: &str) -> anyhow::Result<()> {
+        self.call_unit("batchTaskResult", json!({ "message": message }))
+            .await
     }
 
     /// Renders the batch's results and its captured output
@@ -604,8 +601,9 @@ impl HostCalls<'_> {
         .await
     }
 
-    /// `process.send`, for a worker's message that isn't the batch protocol's
-    pub async fn send_to_parent(&self, message: &Value) -> anyhow::Result<()> {
+    /// `process.send`, for a child's message that isn't the batch protocol's,
+    /// as the JSON it sent
+    pub async fn send_to_parent(&self, message: &str) -> anyhow::Result<()> {
         self.call_unit("sendToParent", json!({ "message": message }))
             .await
     }
