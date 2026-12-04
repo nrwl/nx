@@ -598,5 +598,10 @@
     "name": "@loomweaver/devkit",
     "description": "Nx generators for LoomWeaver, an open-source plugin platform for Angular workbenches: weavers, distributions, frame plugins and integration seams.",
     "url": "https://github.com/yesbert/loomweaver/tree/main/platform/libs/tooling/devkit"
+  },
+  {
+    "name": "@geekvetica/nx-astro",
+    "description": "Nx plugin for Astro: inferred build, dev, preview, check, sync and test tasks, and generators to create, import and extend Astro apps in an Nx workspace.",
+    "url": "https://github.com/Geekvetica/nx-astro/tree/main/nx-astro"
   }
 ]
