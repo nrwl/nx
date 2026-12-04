@@ -228,16 +228,24 @@ export interface PlainCommandsPlan {
   headers: string[];
   cwd: string;
   env: Record<string, string>;
-  /** `ParallelRunningTasks` runs a lone command and reports failure as 1 */
+  /** `ParallelRunningTasks` runs them, or `SeriallyRunningTasks` */
   parallel: boolean;
   /** For a pty, as `runSingleCommandWithPseudoTerminal` passes it */
   tty?: boolean;
+  /** Each command's `addColorAndPrefix` options */
+  styles: Pick<
+    RunCommandsCommandOptions,
+    'prefix' | 'prefixColor' | 'color' | 'bgColor'
+  >[];
+  readyWhen: string[];
+  /** `NX_PREFIX_OUTPUT`: the project whose name starts each streamed line */
+  prefix?: string;
 }
 
 /**
- * What `runCommands` would run through `SeriallyRunningTasks`, or a lone
- * command through `ParallelRunningTasks`, when `usePty` is off. Undefined when
- * it would take any other path.
+ * What `runCommands` would run through `ParallelRunningTasks` or
+ * `SeriallyRunningTasks` when `usePty` is off. Undefined on Windows, or when
+ * it would throw or has nothing to run.
  */
 export function planPlainCommands(
   options: RunCommandsOptions,
@@ -246,24 +254,12 @@ export function planPlainCommands(
   baseEnv: NodeJS.ProcessEnv,
   warn: (message: string) => void = (message) => logger.warn(message)
 ): PlainCommandsPlan | undefined {
-  if (process.platform === 'win32' || options.usePty || options.readyWhen) {
+  if (process.platform === 'win32' || options.usePty) {
     return undefined;
   }
   const commands =
     options.command !== undefined ? [options.command] : options.commands;
-  if (
-    !commands?.length ||
-    commands.some(
-      (c) =>
-        typeof c === 'object' &&
-        !Array.isArray(c) &&
-        (c.prefix || c.prefixColor || c.color || c.bgColor)
-    )
-  ) {
-    return undefined;
-  }
-  const parallel = options.command === undefined && !!options.parallel;
-  if (parallel && commands.length > 1) {
+  if (!commands?.length) {
     return undefined;
   }
   const cwd = calculateCwd(options.cwd, { root } as ExecutorContext);
@@ -277,6 +273,25 @@ export function planPlainCommands(
       baseEnv
     ));
   const normalized = normalizeOptions(options, childEnv, taskId, warn);
+  // `normalizeOptions` sets it for a lone `command`
+  const parallel = !!normalized.parallel;
+  const readyWhen = normalized.readyWhenStatus.map((s) => s.stringToMatch);
+  const styles = normalized.commands.map(
+    ({ prefix, prefixColor, color, bgColor }) => ({
+      prefix,
+      prefixColor,
+      color,
+      bgColor,
+    })
+  );
+  // `runCommands` throws for these
+  if (
+    !parallel &&
+    (readyWhen.length > 0 ||
+      styles.some((s) => s.prefix || s.prefixColor || s.color || s.bgColor))
+  ) {
+    return undefined;
+  }
   const plainEnv: Record<string, string> = {};
   for (const [key, value] of Object.entries(childEnv())) {
     if (value !== undefined) plainEnv[key] = String(value);
@@ -290,6 +305,8 @@ export function planPlainCommands(
     env: plainEnv,
     parallel,
     tty: options.tty,
+    styles,
+    readyWhen,
   };
 }
 

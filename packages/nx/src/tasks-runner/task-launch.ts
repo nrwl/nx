@@ -137,8 +137,7 @@ export function planNativeRunCommands(
   | undefined {
   if (
     (context.tuiEnabled && !context.nativeTui) ||
-    process.env.NX_RUN_COMMANDS_DIRECTLY === 'false' ||
-    (streamOutput && process.env.NX_PREFIX_OUTPUT === 'true')
+    process.env.NX_RUN_COMMANDS_DIRECTLY === 'false'
   ) {
     return undefined;
   }
@@ -175,7 +174,25 @@ export function planNativeRunCommands(
   if (streamOutput) {
     output.logCommand(getPrintableCommandArgsForTask(task).join(' '));
   }
-  return { ...plan, kind: 'commands', streamOutput };
+  return {
+    ...plan,
+    kind: 'commands',
+    streamOutput,
+    prefix: prefixedProject(context, task, streamOutput),
+  };
+}
+
+/** `NX_PREFIX_OUTPUT`'s project, as `launchTask` prefixes its output */
+function prefixedProject(
+  context: TaskLaunchContext,
+  task: Task,
+  streamOutput: boolean
+): string | undefined {
+  return streamOutput &&
+    process.env.NX_PREFIX_OUTPUT === 'true' &&
+    !context.tuiEnabled
+    ? task.target.project
+    : undefined;
 }
 
 export interface NativeForkPlan {
@@ -189,6 +206,8 @@ export interface NativeForkPlan {
   /** Run on a pseudo terminal, which prints `commandLabel` as its header */
   pty: boolean;
   commandLabel?: string;
+  /** `NX_PREFIX_OUTPUT`: the project whose name starts each streamed line */
+  prefix?: string;
 }
 
 /**
@@ -206,8 +225,7 @@ export function planNativeFork(
   if (
     process.platform === 'win32' ||
     (context.tuiEnabled && !context.nativeTui) ||
-    process.env.NX_NATIVE_COMMAND_RUNNER === 'false' ||
-    (streamOutput && process.env.NX_PREFIX_OUTPUT === 'true')
+    process.env.NX_NATIVE_COMMAND_RUNNER === 'false'
   ) {
     return undefined;
   }
@@ -246,6 +264,7 @@ export function planNativeFork(
     streamOutput,
     pty,
     commandLabel: pty ? `nx ${args()}` : undefined,
+    prefix: prefixedProject(context, task, streamOutput),
   };
 }
 

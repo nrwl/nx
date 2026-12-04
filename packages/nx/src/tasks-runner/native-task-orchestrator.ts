@@ -1,4 +1,5 @@
 import { appendFileSync, statSync, writeFileSync } from 'fs';
+import * as pc from 'picocolors';
 import { defaultMaxListeners } from 'events';
 import { performance } from 'perf_hooks';
 import type { OutputStyle } from '../command-line/yargs-utils/shared-options';
@@ -338,6 +339,7 @@ export class NativeTaskOrchestrator {
         doNotSkipCache:
           options.skipNxCache === false || options.skipNxCache === undefined,
         tuiEnabled: this.tuiEnabled,
+        colorSupported: pc.isColorSupported,
         cacheFailures: process.env.NX_CACHE_FAILURES == 'true',
         batch: options.batch,
         initiatingTaskIds: [...initiatingTaskIds],
