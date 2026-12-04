@@ -1,7 +1,10 @@
 //! `NX_MSG_<length>:<payload>` framing, as `utils/consume-messages-from-socket.ts`
 //! reads and writes it.
 
+use serde::de::DeserializeOwned;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+use crate::native::utils::message_pack::MESSAGE_PACK_MARKER;
 
 use super::error::{DaemonClientError, Result};
 
@@ -105,9 +108,67 @@ pub async fn read_frame<R: AsyncRead + Unpin>(
     Ok(Some(payload))
 }
 
-/// v8-serialized payloads begin with 0xFF, which no JSON document can.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Json,
+    MessagePack,
+    V8,
+}
+
+/// v8 payloads begin with 0xFF and MessagePack payloads with
+/// `MESSAGE_PACK_MARKER`; no JSON document begins with either.
+pub fn format_of(payload: &[u8]) -> Format {
+    match payload.first() {
+        Some(0xff) => Format::V8,
+        Some(&MESSAGE_PACK_MARKER) => Format::MessagePack,
+        _ => Format::Json,
+    }
+}
+
 pub fn is_json(payload: &[u8]) -> bool {
-    payload.first() != Some(&0xff)
+    format_of(payload) == Format::Json
+}
+
+/// Whether a payload is a JSON object or a MessagePack map.
+pub fn is_map(payload: &[u8]) -> bool {
+    match format_of(payload) {
+        Format::Json => payload
+            .iter()
+            .find(|b| !b.is_ascii_whitespace())
+            .is_some_and(|b| *b == b'{'),
+        // fixmap, map16 and map32.
+        Format::MessagePack => payload
+            .get(1)
+            .is_some_and(|b| matches!(b, 0x80..=0x8f | 0xde | 0xdf)),
+        Format::V8 => false,
+    }
+}
+
+/// Reads a JSON or MessagePack payload. A v8 payload is refused: only Node
+/// can read it.
+pub fn deserialize<T: DeserializeOwned>(payload: &[u8]) -> Result<T> {
+    let failed = |message: String| DaemonClientError::Deserialize {
+        message,
+        tail: describe_tail(payload),
+    };
+    match format_of(payload) {
+        Format::Json => serde_json::from_slice(payload).map_err(|e| failed(e.to_string())),
+        Format::MessagePack => {
+            rmp_serde::from_slice(&payload[1..]).map_err(|e| failed(e.to_string()))
+        }
+        Format::V8 => Err(failed(
+            "The Nx daemon sent a v8-serialized message, which only Node can read".into(),
+        )),
+    }
+}
+
+/// The last bytes of a payload, for an error message.
+pub fn describe_tail(payload: &[u8]) -> String {
+    let tail = &payload[payload.len().saturating_sub(300)..];
+    match format_of(payload) {
+        Format::Json => String::from_utf8_lossy(tail).into_owned(),
+        Format::MessagePack | Format::V8 => tail.iter().map(|b| format!("{b:02x}")).collect(),
+    }
 }
 
 #[cfg(test)]

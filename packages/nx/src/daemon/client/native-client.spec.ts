@@ -37,6 +37,50 @@ describe('NativeDaemonClient', () => {
     }
   });
 
+  describe('MessagePack', () => {
+    const { encodeMessagePack, decodeMessagePack } =
+      require('../../native') as typeof import('../../native');
+
+    beforeEach(() => {
+      process.env.NX_NATIVE_EXPERIMENT = 'true';
+    });
+
+    afterEach(() => {
+      delete process.env.NX_NATIVE_EXPERIMENT;
+    });
+
+    it('sends a request JSON cannot hold as MessagePack', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      binding.send.mockResolvedValue(Buffer.from('[]'));
+
+      await (new NativeDaemonClient() as any).sendToDaemonViaQueue({
+        type: 'GLOB',
+        globs: ['*'],
+        size: 1n,
+      } as any);
+
+      const sent: Buffer = binding.send.mock.calls[0][1];
+      expect(sent[0]).toBe(0xc1);
+      expect(decodeMessagePack(sent)).toEqual({
+        type: 'GLOB',
+        globs: ['*'],
+        size: 1n,
+      });
+      warn.mockRestore();
+    });
+
+    it('parses a MessagePack response', async () => {
+      binding.send.mockResolvedValue(encodeMessagePack({ files: ['a.ts'] }));
+
+      await expect(
+        (new NativeDaemonClient() as any).sendToDaemonViaQueue({
+          type: 'GLOB',
+          globs: ['*'],
+        } as any)
+      ).resolves.toEqual({ files: ['a.ts'] });
+    });
+  });
+
   describe('responses', () => {
     it('parses a JSON response', async () => {
       binding.send.mockResolvedValue(Buffer.from('["a.ts"]'));
@@ -214,7 +258,7 @@ describe('NativeDaemonClient', () => {
 
       expect(binding.send).toHaveBeenCalledWith(
         'REQUEST_PROJECT_GRAPH',
-        expect.any(String),
+        expect.any(Buffer),
         expect.any(Function)
       );
       expect(binding.send.mock.invocationCallOrder[0]).toBeLessThan(

@@ -201,7 +201,10 @@ unsafe fn read_object(env: sys::napi_env, object: sys::napi_value, depth: usize)
         let mut item = ptr::null_mut();
         check_status!(unsafe { sys::napi_get_property(env, object, key, &mut item) })?;
         if let Some(item) = unsafe { read(env, item, depth + 1) }? {
-            entries.push((Mp::from(unsafe { String::from_napi_value(env, key) }?), item));
+            entries.push((
+                Mp::from(unsafe { String::from_napi_value(env, key) }?),
+                item,
+            ));
         }
     }
     Ok(Mp::Map(entries))
@@ -253,10 +256,14 @@ unsafe fn write(env: sys::napi_env, value: &Mp) -> Result<sys::napi_value> {
         }
         Mp::Ext(BIGINT_EXTENSION, bytes) => {
             let Some((&sign, words)) = bytes.split_first() else {
-                return Err(Error::from_reason("Malformed BigInt in MessagePack payload"));
+                return Err(Error::from_reason(
+                    "Malformed BigInt in MessagePack payload",
+                ));
             };
             if words.len() % 8 != 0 {
-                return Err(Error::from_reason("Malformed BigInt in MessagePack payload"));
+                return Err(Error::from_reason(
+                    "Malformed BigInt in MessagePack payload",
+                ));
             }
             let words = words
                 .chunks_exact(8)

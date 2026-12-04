@@ -160,10 +160,11 @@ export declare class LogMatcher {
 export declare class NativeDaemonClient {
   constructor(options: NativeDaemonClientOptions, spawnEnv?: () => Promise<Record<string, string>>, clientEnv?: () => Promise<Record<string, string>>, onLog?: (log: NativeDaemonLog) => void, onConnected?: (pid: number | null) => void)
   /**
-   * Sends a message, a JSON object without `workspaceRoot` or `env`, and
-   * resolves with the response bytes, which `parseMessage` reads.
+   * Sends a message, serialized without `workspaceRoot` or `env` as JSON or
+   * MessagePack, and resolves with the response bytes, which
+   * `parseMessage` reads.
    */
-  send(messageType: string, message: string, onProgress?: (message: string) => void): Promise<Buffer>
+  send(messageType: string, message: Buffer, onProgress?: (message: string) => void): Promise<Buffer>
   isServerAvailable(): Promise<boolean>
   startInBackground(): Promise<number>
   stop(): void
@@ -711,6 +712,8 @@ export declare function connectToNxDb(cacheDir: string, dbName?: string | undefi
 
 export declare function copy(src: string, dest: string): number
 
+export declare function decodeMessagePack(payload: Uint8Array): unknown
+
 export interface DepsOutputsInput {
   dependentTasksOutputFiles: string
   transitive?: boolean
@@ -734,6 +737,8 @@ export declare function diffJson(lhs: string, rhs: string): Array<JsonChange> | 
  * order. `nx release` version plans ignore implicit and config-derived touches.
  */
 export declare function directlyTouchedProjects(projectGraph: ExternalObject<ProjectGraph>, touchedFiles: Array<string>): Array<string>
+
+export declare function encodeMessagePack(value: unknown): Buffer
 
 export interface EnvironmentInput {
   env: string
