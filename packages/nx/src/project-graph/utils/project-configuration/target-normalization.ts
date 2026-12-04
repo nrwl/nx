@@ -49,7 +49,8 @@ export function validateProject(
     } catch {
       throw new ProjectWithNoNameError(project.root);
     }
-  } else if (
+  }
+  if (
     knownProjects[project.name] &&
     knownProjects[project.name].root !== project.root
   ) {

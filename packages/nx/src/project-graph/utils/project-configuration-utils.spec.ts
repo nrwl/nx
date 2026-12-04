@@ -2829,6 +2829,33 @@ describe('project-configuration-utils', () => {
 
         expect(projects['libs/a'].name).toEqual('pkg-a');
       });
+
+      it('should validate that names read from package.json are unique', async () => {
+        await fs.createFiles({
+          'libs/a/package.json': JSON.stringify({ name: 'same-name' }),
+          'libs/b/package.json': JSON.stringify({ name: 'same-name' }),
+        });
+
+        const error = await createUnnamedProjects([
+          'libs/a/project.json',
+          'libs/b/project.json',
+        ]).catch((e) => e);
+
+        const isErrorType = isProjectConfigurationsError(error);
+        expect(isErrorType).toBe(true);
+        if (isErrorType) {
+          expect(error.errors).toMatchInlineSnapshot(`
+            [
+              [MultipleProjectsWithSameNameError: The following projects are defined in multiple locations:
+            - same-name: 
+              - libs/a
+              - libs/b
+
+            To fix this, set a unique name for each project in a project.json inside the project's root. If the project does not currently have a project.json, you can create one that contains only a name.],
+            ]
+          `);
+        }
+      });
     });
 
     it('should provide helpful error if project has task containing cache and continuous', async () => {
