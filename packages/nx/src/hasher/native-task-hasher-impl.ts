@@ -208,7 +208,7 @@ const nativeTaskGraphs = new WeakMap<
  * each wave against the whole graph. Pruned first, since N-API would convert
  * each task's result fields too, which the planner never reads.
  */
-function nativeTaskGraph(taskGraph: TaskGraph) {
+export function nativeTaskGraph(taskGraph: TaskGraph) {
   const pruned = pruneTaskGraph(taskGraph);
   let ref = nativeTaskGraphs.get(pruned);
   if (!ref) {

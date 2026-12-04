@@ -10,6 +10,7 @@ use futures::future::LocalBoxFuture;
 use serde_json::{Value, json};
 
 use super::super::graph::{IndexedTaskGraph, OrchestratorTask, OrchestratorTaskGraph};
+use super::super::hashing::{PartialHash, TaskHashing};
 use super::super::host::{Host, TaskResult, TaskStatus};
 use super::{
     EstimatesSource, LocalCache, Orchestrator, OrchestratorConfig, RemoteCache, RemoteCacheSource,
@@ -113,6 +114,38 @@ struct FakeHost {
     events: Option<Arc<Mutex<Vec<String>>>>,
     http: Option<Rc<FakeRemote>>,
     warnings: RefCell<Vec<String>>,
+    hashing: Option<Arc<FakeHashing>>,
+    set_hashes: RefCell<Vec<Value>>,
+    /// Set by `hashTasks` and `setTaskHashes`, as on JS's tasks
+    task_hashes: RefCell<HashMap<String, String>>,
+}
+
+/// Hashes `id` as `p-{id}`, and keeps the envs it was given
+#[derive(Default)]
+struct FakeHashing {
+    envs: Mutex<HashMap<String, HashMap<String, String>>>,
+}
+
+impl TaskHashing for FakeHashing {
+    fn hash(
+        &self,
+        task_ids: Vec<String>,
+        envs: HashMap<String, HashMap<String, String>>,
+        _collect_inputs: bool,
+    ) -> anyhow::Result<HashMap<String, PartialHash>> {
+        self.envs.lock().unwrap().extend(envs);
+        Ok(task_ids
+            .into_iter()
+            .map(|id| {
+                let hash = PartialHash {
+                    value: format!("p-{id}"),
+                    details: json!({ "node": "v" }),
+                    inputs: None,
+                };
+                (id, hash)
+            })
+            .collect())
+    }
 }
 
 /// The HTTP cache: entries by hash, `(code, terminal output)`
@@ -213,6 +246,7 @@ fn task_ids(payload: &Value) -> Vec<String> {
     }
     payload
         .get("results")
+        .or_else(|| payload.get("hashes"))
         .and_then(Value::as_array)
         .map(|results| {
             results
@@ -273,7 +307,38 @@ impl Host for FakeHost {
                         })
                         .collect()
                 }
-                "processTasks" => each(&|id| json!({ "hash": format!("h-{id}") })),
+                "processTasks" => each(&|id| {
+                    let known = self.task_hashes.borrow().get(id).cloned();
+                    json!({ "hash": known.unwrap_or_else(|| format!("h-{id}")) })
+                }),
+                "hashTasks" => {
+                    let hashes = each(&|id| json!(format!("js-{id}")));
+                    for (id, hash) in hashes.as_object().unwrap() {
+                        let hash = hash.as_str().unwrap().to_string();
+                        self.task_hashes.borrow_mut().insert(id.clone(), hash);
+                    }
+                    hashes
+                }
+                "taskEnvs" => json!({
+                    "base": { "A": "1", "B": "2" },
+                    "overlays": Value::Object(
+                        ids.iter()
+                            .map(|id| (id.clone(), json!({ "set": { "C": id }, "unset": ["B"] })))
+                            .collect()
+                    ),
+                    "collectInputs": false,
+                }),
+                "setTaskHashes" => {
+                    let hashes = payload["hashes"].as_array().unwrap();
+                    for hash in hashes {
+                        self.task_hashes.borrow_mut().insert(
+                            hash["taskId"].as_str().unwrap().to_string(),
+                            hash["value"].as_str().unwrap().to_string(),
+                        );
+                    }
+                    self.set_hashes.borrow_mut().extend(hashes.iter().cloned());
+                    Value::Null
+                }
                 "planTasks" => each(&plan),
                 "runTask" => json!({ "plan": plan(&ids[0]) }),
                 "postRunSteps" => {
@@ -378,12 +443,18 @@ fn orchestrator(
             has_ready_when_config: false,
             has_outputs,
             overrides_hash: String::new(),
-            hash: Some(format!("h-{id}")),
+            hash: (!id.starts_with("unhashed") && !id.starts_with("custom"))
+                .then(|| format!("h-{id}")),
+            command_hash: id.starts_with("unhashed").then(|| format!("cmd-{id}")),
         })
         .collect();
     let http_cache_source = host.http.clone().map(|remote| {
         Box::new(move || Rc::clone(&remote) as Rc<dyn RemoteCache>) as RemoteCacheSource
     });
+    let hashing = host
+        .hashing
+        .clone()
+        .map(|hashing| hashing as Arc<dyn TaskHashing>);
     let host = Rc::new(host);
     let config = OrchestratorConfig {
         parallel,
@@ -402,6 +473,7 @@ fn orchestrator(
         None,
         cache,
         http_cache_source,
+        hashing,
     );
     (host, o)
 }
@@ -518,6 +590,7 @@ fn estimates_come_from_task_history_not_the_host() {
         has_outputs: false,
         overrides_hash: String::new(),
         hash: Some("h".into()),
+        command_hash: None,
     }];
     let host = Rc::new(FakeHost::default());
     let asked = Rc::new(RefCell::new(vec![]));
@@ -538,6 +611,7 @@ fn estimates_come_from_task_history_not_the_host() {
         None,
         Some(source),
         Arc::new(FakeCache::default()),
+        None,
         None,
     );
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -882,4 +956,54 @@ fn uploads_are_not_capped_by_parallel() {
     assert_eq!(cached.len(), 3);
     // As a batch's would, with JS's Promise.all
     assert_eq!(remote.most_storing.get(), 3);
+}
+
+#[test]
+fn tasks_without_a_custom_hasher_hash_in_rust() {
+    let cache = Arc::new(FakeCache::default());
+    let hashing = Arc::new(FakeHashing::default());
+    let host = FakeHost {
+        hashing: Some(Arc::clone(&hashing)),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::clone(&cache),
+        true,
+        false,
+        &[("unhashed", NONE), ("custom", NONE)],
+        2,
+        false,
+    );
+    let log = host.log.borrow();
+    position(&log, "taskEnvs unhashed");
+    position(&log, "setTaskHashes unhashed");
+    position(&log, "hashTasks custom");
+
+    // `createHashDetails`: the command hash folds into the planned hash
+    let value = crate::native::hasher::hash_array(vec![
+        Some("p-unhashed".to_string()),
+        Some("cmd-unhashed".to_string()),
+    ]);
+    assert_eq!(
+        *host.set_hashes.borrow(),
+        [json!({
+            "taskId": "unhashed",
+            "value": value,
+            "details": { "node": "v" },
+            "inputs": null,
+        })]
+    );
+    assert_eq!(
+        hashing.envs.lock().unwrap()["unhashed"],
+        HashMap::from([
+            ("A".to_string(), "1".to_string()),
+            ("C".to_string(), "unhashed".to_string()),
+        ])
+    );
+    let mut puts = cache.puts.lock().unwrap().clone();
+    puts.sort();
+    let mut expected = vec!["js-custom".to_string(), value];
+    expected.sort();
+    assert_eq!(puts, expected);
 }
