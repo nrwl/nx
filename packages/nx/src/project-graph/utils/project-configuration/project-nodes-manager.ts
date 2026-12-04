@@ -263,7 +263,7 @@ export function readProjectConfigurationsFromRootMap(
     }
 
     try {
-      validateProject(project, projects);
+      validateProject(project, projects, workspaceRoot);
       projects[project.name] = project;
     } catch (e) {
       if (isProjectWithNoNameError(e)) {

@@ -24,6 +24,7 @@ import type {
   SourceInformation,
 } from './project-configuration/source-maps';
 import { readTargetsFromPackageJson } from '../../utils/package-json';
+import { TempFs } from '../../internal-testing-utils/temp-fs';
 
 describe('findMatchingConfigFiles', () => {
   const files = [
@@ -2789,6 +2790,45 @@ describe('project-configuration-utils', () => {
           ]
         `);
       }
+    });
+
+    describe('unnamed projects with a package.json', () => {
+      let fs: TempFs;
+
+      beforeEach(() => {
+        // Keep the global workspaceRoot, so only the root passed in finds the package.json files
+        fs = new TempFs('unnamed-projects', false);
+      });
+
+      afterEach(() => fs.cleanup());
+
+      const createUnnamedProjects = (projectFiles: string[]) =>
+        createProjectConfigurationsWithPlugins(
+          fs.tempDir,
+          {},
+          {
+            specifiedPluginFiles: [],
+            defaultPluginFiles: [projectFiles],
+          },
+          {
+            specifiedPlugins: [],
+            defaultPlugins: [
+              new LoadedNxPlugin(fakeTargetsPlugin, 'fake-targets-plugin'),
+            ],
+          }
+        );
+
+      it('should read the name from the package.json under the workspace root', async () => {
+        await fs.createFiles({
+          'libs/a/package.json': JSON.stringify({ name: 'pkg-a' }),
+        });
+
+        const { projects } = await createUnnamedProjects([
+          'libs/a/project.json',
+        ]);
+
+        expect(projects['libs/a'].name).toEqual('pkg-a');
+      });
     });
 
     it('should provide helpful error if project has task containing cache and continuous', async () => {
