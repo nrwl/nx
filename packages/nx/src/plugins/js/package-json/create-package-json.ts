@@ -1066,9 +1066,22 @@ function recursivelyCollectPeerDependencies(
       return npmDeps;
     }
 
+    // The manifest is found by name, so it can be another version of the host,
+    // whose peer ranges don't apply to the selected one.
+    const isSelectedHost = packageJson.version === npmPackage.data.version;
     Object.entries(packageJson.peerDependencies)
-      .map(([dependencyName, range]) =>
-        findPeerNode(graph, projectName, dependencyName, range, root)
+      .map(
+        ([dependencyName, range]) =>
+          getExternalNodes(graph)[`npm:${dependencyName}`] ??
+          (isSelectedHost
+            ? findVersionedPeerNode(
+                graph,
+                projectName,
+                dependencyName,
+                range,
+                root
+              )
+            : undefined)
       )
       .filter((node): node is ProjectGraphExternalNode => !!node)
       .forEach((node) => {
@@ -1124,7 +1137,7 @@ function readDependencyPackageJson(
 // A peer with several versions can have only versioned nodes. Then the copy the
 // host resolves stands in for the bare one, else the copy at the workspace root,
 // if it satisfies the host's range.
-function findPeerNode(
+function findVersionedPeerNode(
   graph: ProjectGraph,
   hostNodeName: string,
   peerName: string,
@@ -1132,10 +1145,6 @@ function findPeerNode(
   root: string
 ): ProjectGraphExternalNode | undefined {
   const externalNodes = getExternalNodes(graph);
-  const bareNode = externalNodes[`npm:${peerName}`];
-  if (bareNode) {
-    return bareNode;
-  }
   const inRange = (node: ProjectGraphExternalNode | undefined) =>
     node && npmAcceptsVersion(node.data.version, range) ? node : undefined;
   // Peer variants of one host version share a node, so it can have an edge to

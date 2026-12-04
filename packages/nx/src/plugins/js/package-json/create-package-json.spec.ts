@@ -2260,6 +2260,15 @@ describe('createPackageJson', () => {
         '2.0.0',
         { 'fixture-versioned-peer': '2.0.0' },
       ],
+      [
+        'no copy when the manifest nx reads is another host version',
+        'fixture-other-version-host',
+        '*',
+        ['1.0.0'],
+        '2.0.0',
+        undefined,
+        '2.0.0',
+      ],
     ])(
       'collects %s for a peer with only versioned nodes',
       (
@@ -2268,7 +2277,8 @@ describe('createPackageJson', () => {
         range,
         hostPeerVersions,
         rootVersion,
-        expectedPeerDependencies
+        expectedPeerDependencies,
+        hostManifestVersion = '1.0.0'
       ) => {
         vi.mocked(readModulePackageJson).mockImplementation(
           (moduleSpecifier, requirePaths) => {
@@ -2276,7 +2286,7 @@ describe('createPackageJson', () => {
               return {
                 packageJson: {
                   name: moduleSpecifier,
-                  version: '1.0.0',
+                  version: hostManifestVersion,
                   peerDependencies: { 'fixture-versioned-peer': range },
                 },
                 path: '',
