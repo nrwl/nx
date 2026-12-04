@@ -141,7 +141,7 @@ struct State {
     plans: HashMap<TaskIdx, Option<CommandsPlan>>,
     /// In-flight `planTasks` calls, by task
     plan_requests: HashMap<TaskIdx, SharedUnit>,
-    /// From `init`: where misses go
+    /// From `init`: the remote cache, if any
     remote: Option<Remote>,
     /// From `init`: the daemon checks and records outputs
     daemon: bool,
@@ -160,7 +160,8 @@ pub type EstimatesSource = Box<dyn Fn(Vec<TaskTarget>) -> anyhow::Result<HashMap
 pub trait LocalCache: Send + Sync {
     fn cache_directory(&self) -> String;
     fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>>;
-    /// Indexes an entry the remote cache extracted; `None` if an output links outside
+    /// Indexes an entry the remote cache extracted and restores its outputs; `None`
+    /// if an output links outside
     fn apply_remote(
         &self,
         hash: String,
@@ -272,7 +273,7 @@ fn on_napi_runtime<T: Send + 'static>(
     .boxed_local()
 }
 
-/// Where local misses go
+/// Where local misses are fetched from and new entries uploaded to
 #[derive(Clone)]
 enum Remote {
     Http(Rc<dyn RemoteCache>),
@@ -1634,6 +1635,12 @@ impl Orchestrator {
 
     /// Writes each result to the local cache, in parallel
     async fn cache_results(&self, results: &[TaskResult]) -> anyhow::Result<Vec<CachedTask>> {
+        let remote = self.st.borrow().remote.clone();
+        let http = match remote {
+            Some(Remote::Http(http)) => Some(http),
+            _ => None,
+        };
+        let upload_in_js = http.is_none();
         let puts = futures::stream::iter(results).map(|r| async move {
             let t = self.graph.idx(&r.task_id).expect("result of a graph task");
             let terminal_output = r
@@ -1651,47 +1658,62 @@ impl Orchestrator {
                 move || cache.put(hash.clone(), terminal_output.clone(), outputs.clone(), code)
             })
             .await?;
-            let remote = {
+            {
                 let mut st = self.st();
                 if st.daemon {
                     st.output_files.insert(t, written.files);
                 }
-                st.remote.clone()
-            };
-            let http = match remote {
-                Some(Remote::Http(http)) => Some(http),
-                _ => None,
-            };
-            if let Some(http) = &http
-                && written.outputs_below_a_link.is_empty()
-            {
-                let cache_directory = self.cache.cache_directory();
-                let stored = retrying(|| {
-                    http.store(
-                        hash.clone(),
-                        cache_directory.clone(),
-                        terminal_output.clone(),
-                        r.code as u32,
-                    )
-                })
-                .await;
-                if let Err(e) = stored {
-                    self.remote_cache_failed(e, "write to", &r.task_id).await?;
-                }
             }
-            Ok(CachedTask {
+            let upload = written
+                .outputs_below_a_link
+                .is_empty()
+                .then_some((hash, terminal_output));
+            let cached = CachedTask {
                 task_id: r.task_id.clone(),
                 code: r.code,
                 expanded_outputs: written.expanded_outputs,
                 outputs_below_a_link: written.outputs_below_a_link,
-                upload: http.is_none(),
-            })
+                upload: upload_in_js,
+            };
+            Ok((cached, upload))
         });
-        puts.buffer_unordered(self.cache_concurrency())
+        let written: Vec<(CachedTask, Option<(String, String)>)> = puts
+            .buffer_unordered(self.cache_concurrency())
             .collect::<Vec<_>>()
             .await
             .into_iter()
-            .collect()
+            .collect::<anyhow::Result<_>>()?;
+        if let Some(http) = &http {
+            // Uncapped, as JS's Promise.all over finishPut
+            let cache_directory = self.cache.cache_directory();
+            let uploads = written.iter().filter_map(|(cached, upload)| {
+                let (hash, terminal_output) = upload.as_ref()?;
+                let cache_directory = &cache_directory;
+                Some(async move {
+                    let stored = retrying(|| {
+                        http.store(
+                            hash.clone(),
+                            cache_directory.clone(),
+                            terminal_output.clone(),
+                            cached.code as u32,
+                        )
+                    })
+                    .await;
+                    match stored {
+                        Ok(_) => Ok(()),
+                        Err(e) => {
+                            self.remote_cache_failed(e, "write to", &cached.task_id)
+                                .await
+                        }
+                    }
+                })
+            });
+            join_all(uploads)
+                .await
+                .into_iter()
+                .collect::<anyhow::Result<Vec<()>>>()?;
+        }
+        Ok(written.into_iter().map(|(cached, _)| cached).collect())
     }
 
     /// `remoteCacheRetrieveConcurrency`: `--parallel`, 10 when unset, at most 16
@@ -1709,6 +1731,8 @@ impl Orchestrator {
         misses: &[TaskIdx],
     ) -> anyhow::Result<Vec<(TaskIdx, CacheHit)>> {
         let cache_directory = self.cache.cache_directory();
+        // One at a time, as JS's sync applyRemoteCacheResults: outputs may nest
+        let applying = &tokio::sync::Mutex::new(());
         let lookups = futures::stream::iter(misses).map(|&t| {
             let cache_directory = cache_directory.clone();
             async move {
@@ -1722,7 +1746,11 @@ impl Orchestrator {
                 let code = result.code.into();
                 let cache = Arc::clone(&self.cache);
                 let outputs = self.graph.tasks[t].outputs.clone();
-                match blocking(move || cache.apply_remote(hash, result, outputs)).await? {
+                let applied = {
+                    let _one = applying.lock().await;
+                    blocking(move || cache.apply_remote(hash, result, outputs)).await?
+                };
+                match applied {
                     Some(terminal_output) => Ok(Some((
                         t,
                         CacheHit {
@@ -1744,7 +1772,7 @@ impl Orchestrator {
                 }
             }
         });
-        // Stops at a fatal error, as mapWithConcurrency does
+        // Stops at the first fatal error, where mapWithConcurrency's promise rejects
         let found: Vec<_> = lookups
             .buffer_unordered(self.cache_concurrency())
             .try_collect()
