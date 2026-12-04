@@ -156,6 +156,10 @@ static_vcruntime = '3.0'
 assert_fs = "1.0.10"
 criterion = { version = "0.5", features = ["html_reports"] }
 insta = "1.42.2"
+# Test binaries have no Node to link N-API against, so load its symbols at runtime.
+napi = { version = "3.16.3", default-features = false, features = [
+  "dyn-symbols",
+] }
 swc_ecma_parser = "45.1.5"
 swc_ecma_visit = "29.0.0"
 tempfile = "3.13.0"
