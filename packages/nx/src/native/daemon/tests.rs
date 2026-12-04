@@ -82,6 +82,7 @@ impl Fake {
             nx_version: NX_VERSION.into(),
             is_plugin_worker: false,
             launcher: None,
+            spawn_env: None,
             client_env: None,
             on_log: None,
             on_connected: None,
@@ -344,43 +345,55 @@ async fn a_framing_failure_fails_the_request_and_the_next_one_redials() {
     assert_eq!(files, vec!["after"]);
 }
 
-/// A launcher whose "daemon" comes up on a thread and serves `script`.
-fn launching(fake: &Fake, script: Script) -> super::client::LauncherProvider {
-    let script = Arc::new(Mutex::new(Some(script)));
+/// A launcher that runs `script` in `sh`, using only shell builtins.
+fn launcher(fake: &Fake, script: &str) -> DaemonLauncher {
+    DaemonLauncher {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), script.into()],
+        cwd: fake.root.clone(),
+        log_file: fake.daemon_dir.join("daemon.log"),
+    }
+}
+
+/// A launcher that leaves `marker` behind when it runs.
+fn marking_launcher(fake: &Fake) -> (DaemonLauncher, PathBuf) {
+    let marker = fake.daemon_dir.join("launched");
+    (
+        launcher(fake, &format!(": > '{}'", marker.display())),
+        marker,
+    )
+}
+
+/// Brings a "daemon" up once `marker` shows the launcher ran, then serves
+/// `script` on its first connection.
+fn daemon_after_launch(fake: &Fake, marker: PathBuf, script: Script) -> JoinHandle<()> {
     let socket_path = fake.socket_path.clone();
     let daemon_dir = fake.daemon_dir.clone();
-    let log_file = fake.daemon_dir.join("daemon.log");
-    let cwd = fake.root.clone();
-    Arc::new(move || {
-        let script = script.lock().unwrap().take().expect("launched once");
-        let socket_path = socket_path.clone();
-        let daemon_dir = daemon_dir.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(50));
-            let _ = std::fs::remove_file(&socket_path);
-            let listener = UnixListener::bind(&socket_path).unwrap();
-            std::fs::write(
-                daemon_dir.join("server-process.json"),
-                json!({
-                    "processId": 1,
-                    "socketPath": socket_path,
-                    "nxVersion": NX_VERSION,
-                    "nativeExperiment": native_experiment_enabled(),
-                })
-                .to_string(),
-            )
-            .unwrap();
-            let (mut s, _) = listener.accept().unwrap();
-            script(&mut s);
-        });
-        let launcher = DaemonLauncher {
-            program: "/bin/sh".into(),
-            args: vec!["-c".into(), "true".into()],
-            env: HashMap::new(),
-            cwd: cwd.clone(),
-            log_file: log_file.clone(),
-        };
-        Box::pin(async move { Ok(launcher) })
+    std::thread::spawn(move || {
+        for _ in 0..500 {
+            if marker.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if !marker.exists() {
+            return;
+        }
+        let _ = std::fs::remove_file(&socket_path);
+        let listener = UnixListener::bind(&socket_path).unwrap();
+        std::fs::write(
+            daemon_dir.join("server-process.json"),
+            json!({
+                "processId": 1,
+                "socketPath": socket_path,
+                "nxVersion": NX_VERSION,
+                "nativeExperiment": native_experiment_enabled(),
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let (mut s, _) = listener.accept().unwrap();
+        script(&mut s);
     })
 }
 
@@ -393,19 +406,23 @@ async fn starts_a_new_daemon_when_the_last_one_exited_while_idle() {
         respond(s, json!(["first"]));
         std::fs::remove_file(daemon_dir.join("server-process.json")).unwrap();
     })]);
-    let mut options = fake.options();
-    options.launcher = Some(launching(
+    let (launcher, marker) = marking_launcher(&fake);
+    let restarted = daemon_after_launch(
         &fake,
+        marker,
         Box::new(|s| {
             read_request(s);
             respond(s, json!(["second"]));
         }),
-    ));
+    );
+    let mut options = fake.options();
+    options.launcher = Some(launcher);
     let client = quick(DaemonClient::new(options));
 
     let first: Vec<String> = client.request(glob(&["*"]), None).await.unwrap();
     join(server).await;
     let second: Vec<String> = client.request(glob(&["*"]), None).await.unwrap();
+    join(restarted).await;
 
     assert_eq!(
         (first, second),
@@ -489,14 +506,10 @@ async fn a_plugin_worker_that_loses_its_daemon_fails_now_and_later() {
 #[tokio::test]
 async fn a_plugin_worker_never_starts_a_daemon() {
     let fake = Fake::new();
-    let launched = Arc::new(AtomicUsize::new(0));
-    let count = launched.clone();
+    let (launcher, marker) = marking_launcher(&fake);
     let mut options = fake.options();
     options.is_plugin_worker = true;
-    options.launcher = Some(Arc::new(move || {
-        count.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async { Err(DaemonClientError::Callback("unreachable".into())) })
-    }));
+    options.launcher = Some(launcher);
 
     let error = DaemonClient::new(options)
         .request::<Value>(glob(&["*"]), None)
@@ -504,49 +517,33 @@ async fn a_plugin_worker_never_starts_a_daemon() {
         .unwrap_err();
 
     assert!(matches!(error, DaemonClientError::PluginWorkerCannotStart));
-    assert_eq!(launched.load(Ordering::SeqCst), 0);
+    assert!(!marker.exists());
 }
 
 #[tokio::test]
-async fn starts_a_daemon_when_none_answers_and_waits_for_it() {
+async fn starts_a_daemon_with_the_spawn_env_and_waits_for_it() {
     let fake = Fake::new();
     let (requests, record) = received();
-    let socket_path = fake.socket_path.clone();
-    let daemon_dir = fake.daemon_dir.clone();
-    let log_file = fake.daemon_dir.join("daemon.log");
-    let cwd = fake.root.clone();
+    // The marker's path reaches the launcher only through the spawn env.
+    let marker = fake.daemon_dir.join("launched");
+    let launcher = launcher(&fake, r#": > "$NX_TEST_MARKER""#);
+    let spawn_env = HashMap::from([(
+        "NX_TEST_MARKER".to_string(),
+        marker.to_string_lossy().into_owned(),
+    )]);
+    let daemon = daemon_after_launch(
+        &fake,
+        marker,
+        Box::new(move |s| {
+            record(read_request(s));
+            respond(s, json!(["started"]));
+        }),
+    );
     let mut options = fake.options();
-    options.launcher = Some(Arc::new(move || {
-        let socket_path = socket_path.clone();
-        let daemon_dir = daemon_dir.clone();
-        let record = record.clone();
-        // The "daemon" comes up on a thread once the launcher has run.
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(50));
-            let listener = UnixListener::bind(&socket_path).unwrap();
-            std::fs::write(
-                daemon_dir.join("server-process.json"),
-                json!({
-                    "processId": 1,
-                    "socketPath": socket_path,
-                    "nxVersion": NX_VERSION,
-                    "nativeExperiment": native_experiment_enabled(),
-                })
-                .to_string(),
-            )
-            .unwrap();
-            let (mut s, _) = listener.accept().unwrap();
-            record(read_request(&mut s));
-            respond(&mut s, json!(["started"]));
-        });
-        let launcher = DaemonLauncher {
-            program: "/bin/sh".into(),
-            args: vec!["-c".into(), "true".into()],
-            env: HashMap::new(),
-            cwd: cwd.clone(),
-            log_file: log_file.clone(),
-        };
-        Box::pin(async move { Ok(launcher) })
+    options.launcher = Some(launcher);
+    options.spawn_env = Some(Arc::new(move || {
+        let env = spawn_env.clone();
+        Box::pin(async move { Ok(env) })
     }));
     let connected = Arc::new(Mutex::new(Vec::new()));
     let sink = connected.clone();
@@ -557,6 +554,7 @@ async fn starts_a_daemon_when_none_answers_and_waits_for_it() {
         .await
         .unwrap();
 
+    join(daemon).await;
     assert_eq!(files, vec!["started"]);
     assert_eq!(requests.lock().unwrap().len(), 1);
     let connected = connected.lock().unwrap();
@@ -567,19 +565,8 @@ async fn starts_a_daemon_when_none_answers_and_waits_for_it() {
 #[tokio::test]
 async fn reports_a_daemon_that_exits_refused_its_bind() {
     let fake = Fake::new();
-    let log_file = fake.daemon_dir.join("daemon.log");
-    let cwd = fake.root.clone();
     let mut options = fake.options();
-    options.launcher = Some(Arc::new(move || {
-        let launcher = DaemonLauncher {
-            program: "/bin/sh".into(),
-            args: vec!["-c".into(), "exit 78".into()],
-            env: HashMap::new(),
-            cwd: cwd.clone(),
-            log_file: log_file.clone(),
-        };
-        Box::pin(async move { Ok(launcher) })
-    }));
+    options.launcher = Some(launcher(&fake, "exit 78"));
 
     let error = quick(DaemonClient::new(options))
         .request::<Value>(glob(&["*"]), None)
