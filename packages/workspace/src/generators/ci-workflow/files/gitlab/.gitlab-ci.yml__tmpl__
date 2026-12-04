@@ -24,7 +24,7 @@ variables:
     # - <%= packageManagerPreInstallPrefix %> nx-cloud start-workers
 
     - <%= packageManagerInstall %><% if(hasCypress){ %>
-    - <%= packageManagerPrefix %> cypress install<% } %><% if(hasPlaywright){ %>
+    - <%= packageManagerPrefix %> cypress install<% } %><% if(needsPlaywrightInstallStep){ %>
     - <%= packageManagerPrefix %> playwright install --with-deps<% } %><% if(!useRunMany){ %>
     - export NX_HEAD=$CI_COMMIT_SHA
     - export NX_BASE=${CI_MERGE_REQUEST_DIFF_BASE_SHA:-$(git rev-parse HEAD~1 2>/dev/null || git rev-parse HEAD)}<% } %>
