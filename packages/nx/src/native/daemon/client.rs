@@ -24,18 +24,15 @@ use super::subscription::{SubscriptionKind, Subscriptions};
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
-/// How to start a daemon. Asked for at start time, so it reflects the
-/// environment then rather than when the client was built.
+/// How to start a daemon.
 #[derive(Debug, Clone)]
 pub struct DaemonLauncher {
     pub program: PathBuf,
     pub args: Vec<String>,
-    pub env: HashMap<String, String>,
     pub cwd: PathBuf,
     pub log_file: PathBuf,
 }
 
-pub type LauncherProvider = Arc<dyn Fn() -> BoxFuture<Result<DaemonLauncher>> + Send + Sync>;
 pub type EnvProvider = Arc<dyn Fn() -> BoxFuture<Result<HashMap<String, String>>> + Send + Sync>;
 pub type LogHandler = Arc<dyn Fn(EmitLogLevel, String) + Send + Sync>;
 pub type ConnectedHandler = Arc<dyn Fn(Option<u32>) + Send + Sync>;
@@ -49,7 +46,10 @@ pub struct DaemonClientOptions {
     /// A plugin worker never starts a daemon or reflects its environment, and
     /// a lost connection is final for it.
     pub is_plugin_worker: bool,
-    pub launcher: Option<LauncherProvider>,
+    pub launcher: Option<DaemonLauncher>,
+    /// The environment a started daemon gets, asked for at start time.
+    /// Without it the daemon inherits this process's environment.
+    pub spawn_env: Option<EnvProvider>,
     /// The environment reflected into the daemon on this client's first message.
     pub client_env: Option<EnvProvider>,
     pub on_log: Option<LogHandler>,
@@ -361,8 +361,11 @@ impl DaemonClient {
                 refused_bind: false,
             });
         };
-        let launcher = launcher().await?;
-        let mut child = spawn_detached(&launcher, &self.inner.options.daemon_dir)?;
+        let env = match &self.inner.options.spawn_env {
+            Some(provider) => Some(provider().await?),
+            None => None,
+        };
+        let mut child = spawn_detached(launcher, env.as_ref(), &self.inner.options.daemon_dir)?;
         let pid = child.id();
 
         let poll = self.wait_for_server(true, Some(&mut child)).await?;
@@ -564,7 +567,11 @@ fn request_type(request: &DaemonRequest) -> String {
         .unwrap_or_default()
 }
 
-fn spawn_detached(launcher: &DaemonLauncher, daemon_dir: &Path) -> Result<std::process::Child> {
+fn spawn_detached(
+    launcher: &DaemonLauncher,
+    env: Option<&HashMap<String, String>>,
+    daemon_dir: &Path,
+) -> Result<std::process::Child> {
     use std::process::{Command, Stdio};
 
     std::fs::create_dir_all(daemon_dir)?;
@@ -577,12 +584,13 @@ fn spawn_detached(launcher: &DaemonLauncher, daemon_dir: &Path) -> Result<std::p
     let mut command = Command::new(&launcher.program);
     command
         .args(&launcher.args)
-        .env_clear()
-        .envs(&launcher.env)
         .current_dir(&launcher.cwd)
         .stdin(Stdio::null())
         .stdout(log()?)
         .stderr(log()?);
+    if let Some(env) = env {
+        command.env_clear().envs(env);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

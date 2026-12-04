@@ -158,7 +158,7 @@ export declare class LogMatcher {
 }
 
 export declare class NativeDaemonClient {
-  constructor(options: NativeDaemonClientOptions, launcher?: () => Promise<NativeDaemonLauncher>, clientEnv?: () => Promise<Record<string, string>>, onLog?: (log: NativeDaemonLog) => void, onConnected?: (pid: number | null) => void)
+  constructor(options: NativeDaemonClientOptions, spawnEnv?: () => Promise<Record<string, string>>, clientEnv?: () => Promise<Record<string, string>>, onLog?: (log: NativeDaemonLog) => void, onConnected?: (pid: number | null) => void)
   /**
    * Sends a message, a JSON object without `workspaceRoot` or `env`, and
    * resolves with the response JSON.
@@ -1153,12 +1153,13 @@ export interface NativeDaemonClientOptions {
   daemonDir: string
   nxVersion: string
   isPluginWorker: boolean
+  /** How to start a daemon. Without one, the client only connects. */
+  launcher?: NativeDaemonLauncher
 }
 
 export interface NativeDaemonLauncher {
   program: string
   args: Array<string>
-  env: Record<string, string>
   cwd: string
   logFile: string
 }
