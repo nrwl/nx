@@ -39,6 +39,8 @@ import type { EnvReads } from './env-reads';
  *   each project root it produced (names only);
  * - every file the worker and its children opened for reading while loading
  *   the plugin and during the call, by fingerprint;
+ * - whether each path they checked with `stat` or `access` exists, and as
+ *   what;
  * - the entry names of every directory they listed, but not those entries'
  *   contents unless they were also read.
  *
@@ -62,6 +64,7 @@ interface EvaluationEntry {
   listingHash: string;
   inputs: Array<[path: string, fingerprint: string]>;
   listings: Array<[dir: string, names: string]>;
+  probes: Array<[path: string, kind: string]>;
   env: EnvReads;
   /** The plugin's own cache files, as the call that stored this entry left them. */
   pluginCaches: Array<[path: string, fingerprint: string]>;
@@ -72,6 +75,8 @@ interface EvaluationEntry {
 export interface CallTrace {
   reads: string[];
   listings: string[];
+  /** Paths it checked for with `stat` or `access` without reading them. */
+  probes: string[];
   writes: string[];
   /** Whether it started a child process, whose environment reads go untraced. */
   spawned: boolean;
@@ -141,6 +146,16 @@ function fingerprint(path: string): string {
   }
 }
 
+/** What the path is, as `stat` reports it: `f`ile, `d`irectory, `o`ther or `-` for absent. */
+function existence(path: string): string {
+  try {
+    const s = statSync(path);
+    return s.isFile() ? 'f' : s.isDirectory() ? 'd' : 'o';
+  } catch {
+    return '-';
+  }
+}
+
 /** The directory's entry names, or `-` when it cannot be listed. */
 function listingFingerprint(dir: string): string {
   try {
@@ -169,6 +184,16 @@ function isWorkspaceIndex(path: string): boolean {
 
 function isPluginCache(path: string): boolean {
   return isUnder(path, workspaceDataDirectory) && !isWorkspaceIndex(path);
+}
+
+/** A plugin cache file's fingerprint, or `null` for a directory, which every write to it touches. */
+function cacheFingerprint(path: string): string | null {
+  try {
+    const s = statSync(path, { bigint: true });
+    return s.isDirectory() ? null : describe(s);
+  } catch {
+    return '-';
+  }
 }
 
 /** Files that change for reasons unrelated to what a plugin computes. */
@@ -215,6 +240,7 @@ function readTrace(
   }
   const reads = new Set<string>();
   const listings = new Set<string>();
+  const probes = new Set<string>();
   const writes = new Set<string>();
   let spawned = false;
   // Reads before any call marker are the worker loading the plugin.
@@ -242,6 +268,11 @@ function readTrace(
       if (!isNoise(dir)) listings.add(dir);
       continue;
     }
+    if (line.startsWith('!probe ')) {
+      const path = resolve(line.slice(7));
+      if (!isNoise(path)) probes.add(path);
+      continue;
+    }
     if (line.startsWith('!write ')) {
       writes.add(resolve(line.slice(7)));
       continue;
@@ -259,6 +290,7 @@ function readTrace(
     ? {
         reads: [...reads],
         listings: [...listings],
+        probes: [...probes],
         writes: [...writes],
         spawned,
       }
@@ -314,12 +346,12 @@ function mergeEnvReads(a: EnvReads | undefined, b: EnvReads): EnvReads {
     : b;
 }
 
-type Fingerprints = Pick<EvaluationEntry, 'inputs' | 'listings'>;
+type Fingerprints = Pick<EvaluationEntry, 'inputs' | 'listings' | 'probes'>;
 
-/** Whether every recorded file and listing still matches. */
+/** Whether every recorded file, listing and probed path still matches. */
 function unchanged(
   plugin: string,
-  { inputs, listings }: Fingerprints
+  { inputs, listings, probes }: Fingerprints
 ): boolean {
   for (const [path, fp] of inputs) {
     if (fingerprint(path) !== fp) {
@@ -327,10 +359,18 @@ function unchanged(
       return false;
     }
   }
-  for (const [dir, names] of listings ?? []) {
+  for (const [dir, names] of listings) {
     if (listingFingerprint(dir) !== names) {
       logger.verbose(
         `[plugin-evaluation-cache] ${plugin}: ${dir} entries changed`
+      );
+      return false;
+    }
+  }
+  for (const [path, kind] of probes) {
+    if (existence(path) !== kind) {
+      logger.verbose(
+        `[plugin-evaluation-cache] ${plugin}: ${path} was added, removed or replaced`
       );
       return false;
     }
@@ -339,13 +379,15 @@ function unchanged(
 }
 
 /**
- * Fingerprints what a traced run read and listed, or `null` when any of it
- * changed at or after `startedNs`, because the run may have seen either version.
+ * Fingerprints what a traced run read, listed and probed, or `null` when any of
+ * it changed at or after `startedNs`, because the run may have seen either
+ * version.
  */
 function fingerprintTrace(
   plugin: string,
-  paths: Iterable<string>,
+  paths: ReadonlySet<string>,
   dirs: Iterable<string>,
+  probed: Iterable<string>,
   written: ReadonlySet<string>,
   startedNs: bigint
 ): Fingerprints | null {
@@ -358,9 +400,8 @@ function fingerprintTrace(
   const changedDuringCall = (s: BigIntStats) =>
     s.mtimeNs >= startedNs || (ownCtime(s) ?? 0n) >= startedNs;
 
-  // A missing path may have been removed during the call. Removing it
-  // touched its nearest surviving ancestor.
-  const removedDuringCall = (path: string): boolean => {
+  // Creating or removing a path touches its nearest surviving ancestor.
+  const addedOrRemovedDuringCall = (path: string): boolean => {
     for (let dir = dirname(path); ; dir = dirname(dir)) {
       try {
         return changedDuringCall(statSync(dir, { bigint: true }));
@@ -381,7 +422,8 @@ function fingerprintTrace(
       fp = describe(s);
     } catch {
       // Gone because the run removed what it wrote: absent is what it left.
-      if (!written.has(path) && removedDuringCall(path)) return changed(path);
+      if (!written.has(path) && addedOrRemovedDuringCall(path))
+        return changed(path);
     }
     inputs.push([path, fp]);
   }
@@ -394,11 +436,20 @@ function fingerprintTrace(
       if (changedDuringCall(statSync(dir, { bigint: true })))
         return changed(dir);
     } catch {
-      if (removedDuringCall(dir)) return changed(dir);
+      if (addedOrRemovedDuringCall(dir)) return changed(dir);
     }
     listings.push([dir, fp]);
   }
-  return { inputs, listings };
+
+  const probes: EvaluationEntry['probes'] = [];
+  for (const path of [...probed].sort()) {
+    // A read already fingerprints more than whether the path exists.
+    if (paths.has(path)) continue;
+    if (!written.has(path) && addedOrRemovedDuringCall(path))
+      return changed(path);
+    probes.push([path, existence(path)]);
+  }
+  return { inputs, listings, probes };
 }
 
 /**
@@ -441,8 +492,9 @@ export class LoadResultCache<T> {
   store(result: T, call: CallReads, startedNs: bigint): void {
     const fingerprints = fingerprintTrace(
       this.identity[3],
-      call.reads.filter((p) => !isPluginCache(p)),
+      new Set(call.reads.filter((p) => !isPluginCache(p))),
       call.listings.filter((d) => !isUnder(d, workspaceDataDirectory)),
+      call.probes.filter((p) => !isPluginCache(p)),
       new Set(call.writes),
       startedNs
     );
@@ -610,6 +662,13 @@ export class EvaluationCache {
     for (const [path] of previous?.inputs ?? []) paths.add(path);
     for (const [path] of previous?.pluginCaches ?? []) pluginCaches.add(path);
 
+    const probes = new Set<string>();
+    for (const path of call.probes) {
+      if (isPluginCache(path)) pluginCaches.add(path);
+      else probes.add(path);
+    }
+    for (const [path] of previous?.probes ?? []) probes.add(path);
+
     const dirs = new Set<string>();
     for (const dir of call.listings) {
       // Plugin caches list their own directory as they rewrite it.
@@ -621,6 +680,7 @@ export class EvaluationCache {
       this.identity[2],
       paths,
       dirs,
+      probes,
       new Set(call.writes),
       callStartedNs
     );
@@ -637,9 +697,10 @@ export class EvaluationCache {
       ),
       ...fingerprints,
       env,
-      pluginCaches: [...pluginCaches]
-        .sort()
-        .map((path) => [path, fingerprint(path)]),
+      pluginCaches: [...pluginCaches].sort().flatMap((path) => {
+        const fp = cacheFingerprint(path);
+        return fp ? [[path, fp] as [string, string]] : [];
+      }),
       results,
     };
     mkdirSync(CACHE_DIR, { recursive: true });
