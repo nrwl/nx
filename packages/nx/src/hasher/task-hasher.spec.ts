@@ -1,5 +1,3 @@
-// This must come before the Hasher import
-
 import { NativeTaskHasherImpl } from './native-task-hasher-impl';
 import {
   DaemonBasedTaskHasher,

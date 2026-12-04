@@ -101,8 +101,9 @@ pub struct RemoteCacheHit {
     pub terminal_output: String,
 }
 
-/// Task envs as one base and each task's changes to it, since most tasks share one
-#[derive(Deserialize, Debug)]
+/// Task envs as one base and each task's changes to it, since most tasks share one.
+/// No `Debug`: the values may be secrets.
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskEnvs {
     pub base: HashMap<String, String>,
@@ -111,7 +112,7 @@ pub struct TaskEnvs {
     pub collect_inputs: bool,
 }
 
-#[derive(Deserialize, Debug, Default)]
+#[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct EnvOverlay {
     pub set: HashMap<String, String>,
@@ -141,6 +142,8 @@ impl TaskEnvs {
 pub struct HashedTask {
     pub task_id: String,
     pub value: String,
+    /// `hashTaskCommand`, folded into `value`
+    pub command: String,
     /// `hashDetails.nodes`
     pub details: Value,
     pub inputs: Option<Value>,
