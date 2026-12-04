@@ -7,7 +7,7 @@
 //! report POLLHUP once no process uses the filter. Elsewhere the program runs with only the
 //! shim, and the log says it is untraced.
 
-use crate::magic::MAGIC;
+use crate::magic::{AT_PROBES, MAGIC, PATH_PROBES};
 use libc::{c_int, c_long, c_void, sock_filter};
 use std::ffi::{CString, OsString};
 use std::mem::{size_of, zeroed};
@@ -174,9 +174,10 @@ const AUDIT_ARCH: u32 = 0xc000_00b7;
 #[cfg(target_arch = "x86_64")]
 const X32_SYSCALL_BIT: u32 = 0x4000_0000;
 
-/// Notifies on read-capable opens, execs and directory rewinds, and on every syscall from an
-/// ABI the supervisor cannot decode (32-bit and x32). Write-only and O_PATH opens are allowed
-/// in-kernel, and so are opens the shim marked as already logged.
+/// Notifies on read-capable opens, existence checks (`stat` and `access` in their forms),
+/// execs and directory rewinds, and on every syscall from an ABI the supervisor cannot decode
+/// (32-bit and x32). Write-only and O_PATH opens are allowed in-kernel, and so are opens and
+/// checks the shim marked as already logged.
 ///
 /// Listing a directory needs a readable fd to it, so a listing is logged when the directory
 /// is opened, once, rather than on each getdents64 call. `lseek(fd, 0, SEEK_SET)` is how a
@@ -220,6 +221,17 @@ fn filter() -> Option<Vec<sock_filter>> {
     open_like(libc::SYS_open, 1, false);
     open_like(libc::SYS_openat, 2, true);
 
+    for nr in AT_PROBES.into_iter().chain(PATH_PROBES) {
+        f.extend([
+            insn(JEQ, 0, 6, nr as u32),
+            insn(LD_ABS, 0, 0, off_arg(5)),
+            insn(JEQ, 0, 3, MAGIC as u32),
+            insn(LD_ABS, 0, 0, off_arg(5) + 4),
+            insn(JEQ, 0, 1, (MAGIC >> 32) as u32),
+            insn(RET, 0, 0, SECCOMP_RET_ALLOW),
+            insn(RET, 0, 0, SECCOMP_RET_USER_NOTIF),
+        ]);
+    }
     for nr in [libc::SYS_openat2, libc::SYS_execve, libc::SYS_execveat] {
         f.extend([
             insn(JEQ, 0, 1, nr as u32),
@@ -498,6 +510,7 @@ unsafe fn exit_like(status: c_int) -> ! {
 
 enum Event {
     Read(Vec<u8>),
+    Probe(Vec<u8>),
     Exec(Vec<u8>),
     Listed(Vec<u8>),
     Unreadable,
@@ -522,6 +535,7 @@ unsafe fn serve(listener: c_int, log: c_int, root: libc::pid_t) {
     if libc::ioctl(listener, SECCOMP_IOCTL_NOTIF_ID_VALID, &req.id) == 0 {
         match event {
             Some(Event::Read(path)) => write_line(log, b"", &path),
+            Some(Event::Probe(path)) => write_line(log, b"!probe ", &path),
             Some(Event::Exec(path)) => {
                 write_line(log, b"", &path);
                 if req.pid as libc::pid_t != root {
@@ -560,6 +574,12 @@ unsafe fn event(pid: u32, nr: c_long, a: &[u64; 6]) -> Option<Event> {
     #[cfg(target_arch = "x86_64")]
     if nr == libc::SYS_open {
         return open_event(pid, libc::AT_FDCWD, a[0], a[1] as c_int);
+    }
+    if PATH_PROBES.contains(&nr) {
+        return probe_event(pid, libc::AT_FDCWD, a[0]);
+    }
+    if AT_PROBES.contains(&nr) {
+        return probe_event(pid, a[0] as c_int, a[1]);
     }
     if nr == libc::SYS_openat {
         return open_event(pid, a[0] as c_int, a[1], a[2] as c_int);
@@ -613,6 +633,16 @@ unsafe fn open_event(pid: u32, dirfd: c_int, addr: u64, flags: c_int) -> Option<
 unsafe fn path_event(pid: u32, dirfd: c_int, addr: u64) -> Option<Event> {
     match read_cstr(pid, addr) {
         Ok(path) => resolve(pid, dirfd, path).map(Event::Read),
+        Err(e) if denied(e) => Some(Event::Unreadable),
+        Err(_) => None,
+    }
+}
+
+/// An empty path asks about the fd itself, as `fstat` does, so it probes no path.
+unsafe fn probe_event(pid: u32, dirfd: c_int, addr: u64) -> Option<Event> {
+    match read_cstr(pid, addr) {
+        Ok(path) if path.is_empty() => None,
+        Ok(path) => resolve(pid, dirfd, path).map(Event::Probe),
         Err(e) if denied(e) => Some(Event::Unreadable),
         Err(_) => None,
     }

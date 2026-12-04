@@ -36,9 +36,10 @@ import {
 } from './evaluation-cache';
 
 const noEnv = { names: [], all: false };
-const reads = (files: string[]) => ({
+const reads = (files: string[], probes: string[] = []) => ({
   reads: files,
   listings: [],
+  probes,
   writes: [],
   spawned: false,
   env: noEnv,
@@ -111,6 +112,7 @@ describe('readCallTrace', () => {
     expect(readCallTrace(markers(), 'a')).toEqual({
       reads: [workerScript, resolve('/ws/libs/a.js')],
       listings: [resolve('/ws/libs')],
+      probes: [],
       writes: [],
       spawned: false,
     });
@@ -127,7 +129,25 @@ describe('readCallTrace', () => {
     expect(readCallTrace(markers(), 'a')).toEqual({
       reads: [workerScript, resolve('/ws/tmp.mjs')],
       listings: [],
+      probes: [],
       writes: [resolve('/ws/tmp.mjs')],
+      spawned: false,
+    });
+  });
+
+  it('should separate probed paths from reads', () => {
+    write(
+      workerScript,
+      '!begin a',
+      '!probe /ws/pnpm-workspace.yaml',
+      '/ws/libs/a.js',
+      '!end a'
+    );
+    expect(readCallTrace(markers(), 'a')).toEqual({
+      reads: [workerScript, resolve('/ws/libs/a.js')],
+      listings: [],
+      probes: [resolve('/ws/pnpm-workspace.yaml')],
+      writes: [],
       spawned: false,
     });
   });
@@ -137,6 +157,7 @@ describe('readCallTrace', () => {
     expect(readCallTrace(markers(), 'a')).toEqual({
       reads: [workerScript],
       listings: [],
+      probes: [],
       writes: [],
       spawned: true,
     });
@@ -268,6 +289,15 @@ describe('LoadResultCache', () => {
     expect(cache.lookup()).toBeNull();
   });
 
+  it('should miss when a path probed while loading appears', () => {
+    const flag = join(dir, 'FLAG');
+    cache.store(result, reads([pluginFile], [flag]), later());
+    expect(cache.lookup()).toEqual(result);
+
+    writeFileSync(flag, '');
+    expect(cache.lookup()).toBeNull();
+  });
+
   it('should miss when the NX_ environment changes', () => {
     cache.store(result, reads([pluginFile]), later());
     process.env.NX_LOAD_TEST = '1';
@@ -322,10 +352,12 @@ describe('EvaluationCache', () => {
   const t = (
     reads: string[],
     listings: string[] = [],
-    writes: string[] = []
+    writes: string[] = [],
+    probes: string[] = []
   ) => ({
     reads,
     listings,
+    probes,
     writes,
     spawned: false,
     env: noEnv,
@@ -483,6 +515,105 @@ describe('EvaluationCache', () => {
 
     writeFileSync(b, 'changed');
     expect(await cache.lookup(configFiles, context)).toBeNull();
+  });
+
+  describe('probes', () => {
+    it('should miss when a probed path appears', async () => {
+      const flag = join(dir, 'FLAG');
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a], [], [], [flag]),
+        later(),
+        true
+      );
+      expect(await cache.lookup(configFiles, context)).toEqual(results);
+
+      writeFileSync(flag, '');
+      expect(await cache.lookup(configFiles, context)).toBeNull();
+    });
+
+    it('should miss when a probed file becomes a directory', async () => {
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([], [], [], [b]),
+        later(),
+        true
+      );
+      rmSync(b);
+      mkdirSync(b);
+      expect(await cache.lookup(configFiles, context)).toBeNull();
+    });
+
+    it('should ignore content changes to a path that was only probed', async () => {
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a], [], [], [b]),
+        later(),
+        true
+      );
+      writeFileSync(b, 'changed');
+      expect(await cache.lookup(configFiles, context)).toEqual(results);
+    });
+
+    it('should carry probes forward from the previous entry', async () => {
+      const flag = join(dir, 'FLAG');
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a], [], [], [flag]),
+        later(),
+        true
+      );
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a]),
+        later(),
+        false
+      );
+      writeFileSync(flag, '');
+      expect(await cache.lookup(configFiles, context)).toBeNull();
+    });
+
+    it('should not store when a probed path appeared during the call', async () => {
+      const flag = join(dir, 'FLAG');
+      const started = await stampAfter(a);
+      writeFileSync(flag, '');
+      expect(
+        await cache.store(
+          configFiles,
+          context,
+          [...results],
+          t([a], [], [], [flag]),
+          started,
+          true
+        )
+      ).toBe(false);
+    });
+
+    it('should watch a probed plugin cache rather than key on it', async () => {
+      const pluginCache = join(dataDir, 'jest-options.hash');
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a], [], [], [pluginCache]),
+        later(),
+        true
+      );
+      writeFileSync(pluginCache, '{}');
+      expect(await cache.lookup(configFiles, context)).toEqual(results);
+      expect(cache.canCarryForward()).toBe(false);
+      rmSync(pluginCache);
+    });
   });
 
   it('should miss when the matched config files change', async () => {
