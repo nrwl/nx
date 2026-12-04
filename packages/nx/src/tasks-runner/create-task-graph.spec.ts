@@ -3141,8 +3141,48 @@ describe('createTaskGraph', () => {
     );
 
     expect(findCycle(taskGraph)).toBeNull();
-    expect(taskGraph.dependencies['b:serve']).toEqual([{ id: 'a:build' }]);
-    expect(taskGraph.continuousDependencies['a:build']).toEqual([]);
+    expect(taskGraph.continuousDependencies['a:build']).toEqual([
+      { id: 'b:serve' },
+    ]);
+    expect(taskGraph.dependencies['b:serve']).toEqual([]);
+  });
+
+  it('should keep the same edges of a cycle through projects without the target whichever task the run starts from', () => {
+    const node = (name: string, targets: any): ProjectGraphProjectNode => ({
+      name,
+      type: 'lib',
+      data: { root: `${name}-root`, targets },
+    });
+    const edge = (source: string, target: string) => ({
+      source,
+      target,
+      type: 'static',
+    });
+    const build = { executor: 'nx:run-commands', dependsOn: ['^build'] };
+    projectGraph = {
+      nodes: {
+        a: node('a', { build }),
+        x: node('x', {}),
+        b: node('b', { build }),
+        y: node('y', {}),
+      },
+      dependencies: {
+        a: [edge('a', 'x')],
+        x: [edge('x', 'b')],
+        b: [edge('b', 'y')],
+        y: [edge('y', 'a')],
+      },
+    };
+    const run = (project: string) =>
+      createTaskGraph(projectGraph, {}, [project], ['build'], undefined, {
+        __overrides_unparsed__: [],
+      }).dependencies;
+
+    expect(run('a')).toEqual({
+      'a:build': [{ id: 'b:build' }],
+      'b:build': [],
+    });
+    expect(run('b')).toEqual(run('a'));
   });
 
   it('should break a continuous cycle reached only through projects without the target at the edge that closes it', () => {

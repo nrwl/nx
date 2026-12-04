@@ -140,6 +140,121 @@ export function stronglyConnectedComponents(
   return component;
 }
 
+/**
+ * A graph that refuses any edge closing a cycle, kept in a dynamic topological
+ * order (Pearce and Kelly) so each check only searches between the two ends.
+ * Cycles in the initial edges are condensed: they only block edges among their
+ * own members.
+ */
+export class AcyclicGraph {
+  private readonly component: Map<string, number>;
+  /** Each component's place in the order; an edge's source comes first. */
+  private readonly position: number[] = [];
+  private readonly out: Set<number>[] = [];
+  private readonly into: Set<number>[] = [];
+
+  /**
+   * @param nodes not in `dependencies` are placed after them in this order, so
+   * edges later added from earlier nodes start out pointing forward.
+   */
+  constructor(dependencies: Record<string, Edge[]>, nodes: string[] = []) {
+    this.component = stronglyConnectedComponents(dependencies);
+    const count = new Set(this.component.values()).size;
+    for (let c = 0; c < count; c++) {
+      // Tarjan numbers a component after every component it depends on.
+      this.position.push(count - 1 - c);
+      this.out.push(new Set());
+      this.into.push(new Set());
+    }
+    for (const [from, edges] of Object.entries(dependencies)) {
+      for (const edge of edges) {
+        this.link(this.node(from), this.node(edgeId(edge)));
+      }
+    }
+    for (const id of nodes) this.node(id);
+  }
+
+  /**
+   * Adds `from -> to` unless `to` already reaches `from`.
+   * @returns whether the edge was added.
+   */
+  addEdge(from: string, to: string): boolean {
+    const u = this.node(from);
+    const v = this.node(to);
+    if (u === v) return false;
+    const { position } = this;
+    if (position[u] > position[v]) {
+      const forward = this.search(
+        v,
+        this.out,
+        (c) => position[c] < position[u],
+        u
+      );
+      if (!forward) return false;
+      const backward = this.search(
+        u,
+        this.into,
+        (c) => position[c] > position[v]
+      )!;
+      this.reorder([...backward], [...forward]);
+    }
+    this.link(u, v);
+    return true;
+  }
+
+  private node(id: string): number {
+    let c = this.component.get(id);
+    if (c === undefined) {
+      c = this.position.length;
+      this.component.set(id, c);
+      this.position.push(c);
+      this.out.push(new Set());
+      this.into.push(new Set());
+    }
+    return c;
+  }
+
+  private link(u: number, v: number) {
+    if (u === v) return;
+    this.out[u].add(v);
+    this.into[v].add(u);
+  }
+
+  /**
+   * @returns the components reached from `start` through `within`, or
+   * undefined once one of them has an edge to `target`.
+   */
+  private search(
+    start: number,
+    edges: Set<number>[],
+    within: (c: number) => boolean,
+    target?: number
+  ): Set<number> | undefined {
+    const found = new Set([start]);
+    const queue = [start];
+    while (queue.length) {
+      const c = queue.pop()!;
+      if (target !== undefined && edges[c].has(target)) return undefined;
+      for (const next of edges[c]) {
+        if (!found.has(next) && within(next)) {
+          found.add(next);
+          queue.push(next);
+        }
+      }
+    }
+    return found;
+  }
+
+  /** Moves `backward` ahead of `forward`, reusing the places they held. */
+  private reorder(backward: number[], forward: number[]) {
+    const byPosition = (a: number, b: number) =>
+      this.position[a] - this.position[b];
+    const moved = [...backward.sort(byPosition), ...forward.sort(byPosition)];
+    const places = moved.map((c) => this.position[c]).sort((a, b) => a - b);
+    moved.forEach((c, i) => (this.position[c] = places[i]));
+  }
+}
+
 function _makeAcyclic(
   graph: {
     dependencies: Record<string, Edge[]>;

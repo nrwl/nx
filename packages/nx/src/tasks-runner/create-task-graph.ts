@@ -17,7 +17,7 @@ import { Task, TaskGraph, TaskGraphEdge } from '../config/task-graph';
 import { TargetDependencies } from '../config/nx-json';
 import { output } from '../utils/output';
 import { TargetDependencyConfig } from '../config/workspace-json-project-json';
-import { stronglyConnectedComponents } from './task-graph-utils';
+import { AcyclicGraph, stronglyConnectedComponents } from './task-graph-utils';
 
 const DUMMY_TASK_TARGET = '__nx_dummy_task__';
 
@@ -728,43 +728,29 @@ function dropEdgesClosingCycles(
   const sources = new Set(pending.flatMap((p) => [...p.keys()]));
   if (!sources.size) return;
 
-  const dependents = new Map<string, string[]>();
-  const addDependent = (from: string, to: string) => {
-    if (!dependents.has(to)) dependents.set(to, []);
-    dependents.get(to)!.push(from);
-  };
+  const fixed: Dependencies = {};
   graphs.forEach(({ dependencies }, i) => {
     for (const [from, edges] of Object.entries(dependencies)) {
-      for (const { id: to } of edges) {
-        if (sameComponent(from, to) && !pending[i].get(from)?.has(to)) {
-          addDependent(from, to);
+      for (const edge of edges) {
+        if (
+          sameComponent(from, edge.id) &&
+          !pending[i].get(from)?.has(edge.id)
+        ) {
+          (fixed[from] ??= []).push(edge);
         }
       }
     }
   });
-
-  // Keeping from -> to only adds paths that start at `from`, so the set of
-  // tasks reaching `from` holds for all of its pending edges.
-  for (const from of sources) {
-    const reachesFrom = new Set([from]);
-    const queue = [from];
-    while (queue.length) {
-      for (const dependent of dependents.get(queue.pop()!) ?? []) {
-        if (!reachesFrom.has(dependent)) {
-          reachesFrom.add(dependent);
-          queue.push(dependent);
-        }
-      }
-    }
+  // Sorted so the edges kept don't depend on which tasks the run started from.
+  const order = [...sources].sort();
+  const acyclic = new AcyclicGraph(fixed, order);
+  for (const from of order) {
     graphs.forEach(({ dependencies }, i) => {
       const targets = pending[i].get(from);
       if (!targets) return;
       dependencies[from] = dependencies[from].filter(
-        (d) => !targets.has(d.id) || !reachesFrom.has(d.id)
+        (d) => !targets.has(d.id) || acyclic.addEdge(from, d.id)
       );
-      for (const to of targets) {
-        if (!reachesFrom.has(to)) addDependent(from, to);
-      }
     });
   }
 }

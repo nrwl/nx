@@ -2,6 +2,7 @@ import type { MockInstance } from 'vitest';
 import '../internal-testing-utils/mock-fs';
 
 import {
+  AcyclicGraph,
   assertTaskGraphDoesNotContainInvalidTargets,
   findCycle,
   findCycles,
@@ -128,6 +129,53 @@ describe('task graph utils', () => {
       dependencies[100_000] = ['0'];
       const component = stronglyConnectedComponents(dependencies);
       expect(new Set(component.values()).size).toBe(1);
+    });
+  });
+
+  describe('AcyclicGraph', () => {
+    it('refuses an edge whose target reaches its source', () => {
+      const graph = new AcyclicGraph({});
+      expect(graph.addEdge('c', 'd')).toBe(true);
+      expect(graph.addEdge('a', 'b')).toBe(true);
+      expect(graph.addEdge('b', 'c')).toBe(true);
+      expect(graph.addEdge('d', 'a')).toBe(false);
+      expect(graph.addEdge('a', 'd')).toBe(true);
+    });
+
+    it('only lets an initial cycle block edges that would join it', () => {
+      const graph = new AcyclicGraph({ a: ['b'], b: ['a'], c: [] });
+      expect(graph.addEdge('a', 'b')).toBe(false);
+      expect(graph.addEdge('c', 'a')).toBe(true);
+      expect(graph.addEdge('b', 'c')).toBe(false);
+    });
+
+    it('agrees with a plain reachability check', () => {
+      let seed = 1;
+      const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+      const kept: Record<string, string[]> = {};
+      for (let i = 0; i < 40; i++) kept[i] = [String(random(30))];
+      const graph = new AcyclicGraph(structuredClone(kept));
+      const reaches = (from: string, to: string) => {
+        const seen = new Set([from]);
+        const queue = [from];
+        while (queue.length) {
+          for (const next of kept[queue.pop()!] ?? []) {
+            if (!seen.has(next)) {
+              seen.add(next);
+              queue.push(next);
+            }
+          }
+        }
+        return seen.has(to);
+      };
+
+      for (let i = 0; i < 2000; i++) {
+        const from = String(random(40));
+        const to = String(random(40));
+        const added = !reaches(to, from);
+        expect(graph.addEdge(from, to)).toBe(added);
+        if (added) kept[from].push(to);
+      }
     });
   });
 
