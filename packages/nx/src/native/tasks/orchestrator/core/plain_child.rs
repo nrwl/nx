@@ -20,35 +20,74 @@ pub(super) struct PlainChild {
     pub stderr: OwnedFd,
 }
 
+/// What a child runs and how it starts
+pub(super) struct Launch<'a> {
+    /// `argv[0]` is the program's path; nothing searches `PATH`
+    pub argv: Vec<CString>,
+    pub cwd: &'a str,
+    pub env: &'a HashMap<String, String>,
+    pub stdin: Option<BorrowedFd<'a>>,
+    /// libuv's `detached`
+    pub new_session: bool,
+    /// Placed on fd 3, as Node's `ipc` stdio is
+    pub fd3: Option<BorrowedFd<'a>>,
+}
+
 /// fd 0, if it is open
 pub(super) fn inherited_stdin() -> Option<BorrowedFd<'static>> {
     // SAFETY: fd 0 stays open for the process's life once it is open here
     (unsafe { libc::fcntl(0, libc::F_GETFD) } != -1).then(|| unsafe { BorrowedFd::borrow_raw(0) })
 }
 
+/// `/bin/sh -c command` in a session of its own
 pub(super) fn spawn(
     command: &str,
     cwd: &str,
     env: &HashMap<String, String>,
     stdin: Option<BorrowedFd>,
 ) -> io::Result<PlainChild> {
+    spawn_with(Launch {
+        argv: vec![
+            c"/bin/sh".to_owned(),
+            c"-c".to_owned(),
+            CString::new(command).map_err(io::Error::other)?,
+        ],
+        cwd,
+        env,
+        stdin,
+        new_session: true,
+        fd3: None,
+    })
+}
+
+pub(super) fn spawn_with(launch: Launch) -> io::Result<PlainChild> {
     let (stdout, stdout_w) = io::pipe()?;
     let (stderr, stderr_w) = io::pipe()?;
     // libuv's child makes it blocking, which the parent shares: the open file
     // is the same. A dup put onto fd 0 drops `uv_tty_init`'s close-on-exec.
-    let stdin = stdin.and_then(|fd| {
+    let stdin = launch.stdin.and_then(|fd| {
         clear_non_blocking(fd);
         fd.try_clone_to_owned().ok()
     });
-    let pid = match posix_spawn(command, cwd, env, stdin.as_ref(), &stdout_w, &stderr_w) {
+    // Off fd 3, where a dup2 onto itself would keep close-on-exec
+    let fd3 = launch.fd3.map(above_fd3).transpose()?;
+    let pid = match posix_spawn(&launch, stdin.as_ref(), fd3.as_ref(), &stdout_w, &stderr_w) {
         Some(spawned) => spawned?,
-        None => fork(command, cwd, env, stdin, stdout_w, stderr_w)?,
+        None => fork(&launch, stdin, fd3, stdout_w, stderr_w)?,
     };
     Ok(PlainChild {
         pid,
         stdout: stdout.into(),
         stderr: stderr.into(),
     })
+}
+
+/// A close-on-exec dup of `fd` numbered above 3
+pub(super) fn above_fd3(fd: BorrowedFd) -> io::Result<OwnedFd> {
+    use nix::fcntl::{FcntlArg, fcntl};
+    let raw = fcntl(fd, FcntlArg::F_DUPFD_CLOEXEC(10)).map_err(io::Error::from)?;
+    // SAFETY: fcntl just returned it, and nothing else owns it
+    Ok(unsafe { <OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(raw) })
 }
 
 fn clear_non_blocking(fd: BorrowedFd) {
@@ -90,27 +129,43 @@ pub(super) fn reap(pid: u32) -> io::Result<ExitStatus> {
 
 /// `std::process::Command` forks once it has a `pre_exec`
 fn fork(
-    command: &str,
-    cwd: &str,
-    env: &HashMap<String, String>,
+    launch: &Launch,
     stdin: Option<OwnedFd>,
+    fd3: Option<OwnedFd>,
     stdout: io::PipeWriter,
     stderr: io::PipeWriter,
 ) -> io::Result<u32> {
-    let mut sh = std::process::Command::new("/bin/sh");
-    sh.arg("-c")
-        .arg(command)
-        .current_dir(cwd)
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let [program, args @ ..] = launch.argv.as_slice() else {
+        return Err(io::Error::other("no program to run"));
+    };
+    let mut command = std::process::Command::new(OsStr::from_bytes(program.as_bytes()));
+    command
+        .args(args.iter().map(|a| OsStr::from_bytes(a.as_bytes())))
+        .current_dir(launch.cwd)
         .env_clear()
-        .envs(env)
+        .envs(launch.env)
         .stdin(stdin.map_or_else(Stdio::inherit, Stdio::from))
         .stdout(stdout)
         .stderr(stderr);
+    let new_session = launch.new_session;
+    let fd3 = fd3.as_ref().map(|fd| fd.as_raw_fd());
     unsafe {
-        sh.pre_exec(|| nix::unistd::setsid().map(drop).map_err(io::Error::from));
+        command.pre_exec(move || {
+            if new_session {
+                nix::unistd::setsid().map_err(io::Error::from)?;
+            }
+            if let Some(fd) = fd3 {
+                if libc::dup2(fd, 3) == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
     }
     // Dropping a std Child neither waits nor kills
-    Ok(sh.spawn()?.id())
+    Ok(command.spawn()?.id())
 }
 
 type FileActionPath =
@@ -139,9 +194,8 @@ const POSIX_SPAWN_SETSID: c_int = 0x0400;
 
 #[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
 fn posix_spawn(
-    _: &str,
-    _: &str,
-    _: &HashMap<String, String>,
+    _: &Launch,
+    _: Option<&OwnedFd>,
     _: Option<&OwnedFd>,
     _: &io::PipeWriter,
     _: &io::PipeWriter,
@@ -152,26 +206,21 @@ fn posix_spawn(
 /// `None` when libc can't set the child up this way; [`fork`] then does
 #[cfg(any(target_os = "linux", target_vendor = "apple"))]
 fn posix_spawn(
-    command: &str,
-    cwd: &str,
-    env: &HashMap<String, String>,
+    launch: &Launch,
     stdin: Option<&OwnedFd>,
+    fd3: Option<&OwnedFd>,
     stdout: &io::PipeWriter,
     stderr: &io::PipeWriter,
 ) -> Option<io::Result<u32>> {
     let addchdir = addchdir()?;
-    let program = c"/bin/sh";
-    let args = [
-        program.to_owned(),
-        c"-c".to_owned(),
-        CString::new(command).ok()?,
-    ];
-    let env = env
+    let program = launch.argv.first()?;
+    let env = launch
+        .env
         .iter()
         .map(|(key, value)| CString::new(format!("{key}={value}")).ok())
         .collect::<Option<Vec<_>>>()?;
-    let cwd = CString::new(cwd).ok()?;
-    let mut argv: Vec<*mut c_char> = args.iter().map(|a| a.as_ptr() as *mut _).collect();
+    let cwd = CString::new(launch.cwd).ok()?;
+    let mut argv: Vec<*mut c_char> = launch.argv.iter().map(|a| a.as_ptr() as *mut _).collect();
     argv.push(std::ptr::null_mut());
     let mut envp: Vec<*mut c_char> = env.iter().map(|e| e.as_ptr() as *mut _).collect();
     envp.push(std::ptr::null_mut());
@@ -197,10 +246,11 @@ fn posix_spawn(
             }
             let mut mask: libc::sigset_t = std::mem::zeroed();
             libc::sigemptyset(&mut mask);
-            #[allow(unused_mut)]
-            let mut flags = POSIX_SPAWN_SETSID
-                | libc::POSIX_SPAWN_SETSIGDEF as c_int
-                | libc::POSIX_SPAWN_SETSIGMASK as c_int;
+            let mut flags =
+                libc::POSIX_SPAWN_SETSIGDEF as c_int | libc::POSIX_SPAWN_SETSIGMASK as c_int;
+            if launch.new_session {
+                flags |= POSIX_SPAWN_SETSID;
+            }
             // As libuv's posix_spawn on macOS: only the fds set up here survive
             #[cfg(target_vendor = "apple")]
             {
@@ -215,6 +265,7 @@ fn posix_spawn(
                 || stdin.is_some_and(|fd| dup2(&mut actions, fd.as_raw_fd(), 0))
                 || dup2(&mut actions, stdout.as_raw_fd(), 1)
                 || dup2(&mut actions, stderr.as_raw_fd(), 2)
+                || fd3.is_some_and(|fd| dup2(&mut actions, fd.as_raw_fd(), 3))
                 || addchdir(&mut actions, cwd.as_ptr()) != 0
             {
                 return None;
@@ -249,6 +300,29 @@ mod tests {
 
     fn env() -> HashMap<String, String> {
         HashMap::from([("PATH".into(), std::env::var("PATH").unwrap_or_default())])
+    }
+
+    fn shell<'a>(command: &str, env: &'a HashMap<String, String>) -> Launch<'a> {
+        Launch {
+            argv: vec![
+                c"/bin/sh".to_owned(),
+                c"-c".to_owned(),
+                CString::new(command).unwrap(),
+            ],
+            cwd: "/",
+            env,
+            stdin: None,
+            new_session: true,
+            fd3: None,
+        }
+    }
+
+    fn sh(command: &str) -> Vec<CString> {
+        vec![
+            c"/bin/sh".to_owned(),
+            c"-c".to_owned(),
+            CString::new(command).unwrap(),
+        ]
     }
 
     fn finish(child: PlainChild) -> (String, ExitStatus) {
@@ -320,11 +394,11 @@ mod tests {
         let (_, stdout_w) = io::pipe().unwrap();
         let (_, stderr_w) = io::pipe().unwrap();
         let stdin = reader.as_fd().try_clone_to_owned().unwrap();
+        let env = env();
         let pid = fork(
-            READS_BLOCKING_STDIN,
-            "/",
-            &env(),
+            &shell(READS_BLOCKING_STDIN, &env),
             Some(stdin),
+            None,
             stdout_w,
             stderr_w,
         )
@@ -363,7 +437,8 @@ mod tests {
         }
         let (_, stdout) = io::pipe().unwrap();
         let (_, stderr) = io::pipe().unwrap();
-        let pid = posix_spawn("exit 0", "/", &env(), None, &stdout, &stderr)
+        let env = env();
+        let pid = posix_spawn(&shell("exit 0", &env), None, None, &stdout, &stderr)
             .expect("no fork")
             .unwrap();
         wait_exit(pid).unwrap();
@@ -380,5 +455,59 @@ mod tests {
     fn dies_of_sigpipe_although_the_parent_ignores_it() {
         let child = spawn("kill -PIPE $$", "/", &env(), None).unwrap();
         assert_eq!(finish(child).1.signal(), Some(libc::SIGPIPE));
+    }
+
+    #[test]
+    fn a_child_put_in_no_session_of_its_own_shares_this_one() {
+        let env = env();
+        let child = spawn_with(Launch {
+            argv: sh("sleep 5"),
+            new_session: false,
+            ..shell("", &env)
+        })
+        .unwrap();
+        let pid = nix::unistd::Pid::from_raw(child.pid as i32);
+        let session = nix::unistd::getsid(Some(pid));
+        nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL).unwrap();
+        finish(child);
+        assert_eq!(session, nix::unistd::getsid(None));
+    }
+
+    /// Node's IPC stdio: the child reads and writes fd 3
+    fn round_trip(fork_it: bool) -> String {
+        let (parent, child_end) = std::os::unix::net::UnixStream::pair().unwrap();
+        let env = env();
+        let launch = Launch {
+            argv: sh("read line <&3; echo \"got $line\" >&3"),
+            fd3: Some(child_end.as_fd()),
+            ..shell("", &env)
+        };
+        let pid = if fork_it {
+            let (_, stdout) = io::pipe().unwrap();
+            let (_, stderr) = io::pipe().unwrap();
+            let fd3 = Some(above_fd3(child_end.as_fd()).unwrap());
+            fork(&launch, None, fd3, stdout, stderr).unwrap()
+        } else {
+            spawn_with(launch).unwrap().pid
+        };
+        drop(child_end);
+        let mut parent = parent;
+        use std::io::Write;
+        parent.write_all(b"ping\n").unwrap();
+        let mut reply = String::new();
+        parent.read_to_string(&mut reply).unwrap();
+        wait_exit(pid).unwrap();
+        assert!(reap(pid).unwrap().success());
+        reply
+    }
+
+    #[test]
+    fn a_child_reads_and_writes_the_fd_put_on_3() {
+        assert_eq!(round_trip(false), "got ping\n");
+    }
+
+    #[test]
+    fn a_forked_child_reads_and_writes_the_fd_put_on_3() {
+        assert_eq!(round_trip(true), "got ping\n");
     }
 }
