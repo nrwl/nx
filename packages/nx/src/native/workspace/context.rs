@@ -68,7 +68,7 @@ pub struct WorkspaceContextOptions {
 
 #[napi]
 pub struct WorkspaceContext {
-    pub workspace_root: String,
+    workspace_root: String,
     workspace_root_path: PathBuf,
     /// Retained so a re-walk can re-gather through the same files archive the
     /// initial gather used, keeping the walk incremental.
@@ -1398,6 +1398,13 @@ impl WorkspaceContext {
                 self.batches.publish(Ok(self.pending_changes()));
             }
         }
+    }
+
+    // A `&self` getter, not a pub field: napi field getters borrow exclusively,
+    // which throws while `ready()` holds its borrow.
+    #[napi(getter)]
+    pub fn workspace_root(&self) -> String {
+        self.workspace_root.clone()
     }
 
     /// Bumped once per applied batch that changed anything. Equal values
