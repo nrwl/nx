@@ -211,16 +211,28 @@ impl Revisions<'_> {
         let directory = self.workspace_root.join(folder);
         let mut walker = create_walker(&directory, true);
         walker.max_depth(Some(1));
-        // The walk starts below the workspace root, so it does not read the
-        // root `.nxignore` on its own.
-        let (nx_ignore, _) = Gitignore::new(self.workspace_root.join(".nxignore"));
+        // The walk reads the folder's own `.nxignore`, not those of the folders
+        // above it, which the file map's walk from the root applies.
+        let mut above = vec![self.workspace_root.to_path_buf()];
+        if let Some((parents, _)) = folder.rsplit_once('/') {
+            for part in parents.split('/') {
+                let next = above.last().unwrap().join(part);
+                above.push(next);
+            }
+        }
+        let nx_ignores: Vec<Gitignore> = above
+            .iter()
+            .map(|dir| Gitignore::new(dir.join(".nxignore")).0)
+            .collect();
         let mut kinds: HashMap<String, HashSet<String>> = HashMap::new();
         for entry in walker.build().flatten() {
             if entry.depth() != 1
                 || !entry.file_type().is_some_and(|t| t.is_file())
-                || nx_ignore
-                    .matched_path_or_any_parents(entry.path(), false)
-                    .is_ignore()
+                || nx_ignores.iter().any(|ignore| {
+                    ignore
+                        .matched_path_or_any_parents(entry.path(), false)
+                        .is_ignore()
+                })
             {
                 continue;
             }

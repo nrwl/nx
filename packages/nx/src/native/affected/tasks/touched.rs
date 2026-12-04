@@ -665,6 +665,8 @@ mod tests {
             "libs/a/new/d.ts",
             "libs/a/lib/out.js",
             "libs/a/lib/new.js",
+            "libs/a/gen/out.mjs",
+            "libs/a/gen/new.mjs",
             "libs/a/nested/x.ts",
         ] {
             let path = dir.path().join(file);
@@ -672,6 +674,7 @@ mod tests {
             std::fs::write(path, "").unwrap();
         }
         std::fs::write(dir.path().join(".nxignore"), "libs/a/lib/out.js\n").unwrap();
+        std::fs::write(dir.path().join("libs/a/.nxignore"), "gen/out.mjs\n").unwrap();
         let root = dir.path().to_str().unwrap();
         let p = plans(
             "a:build",
@@ -697,6 +700,7 @@ mod tests {
         );
         // An ignored file is not in the file map, so it cannot hide a new kind.
         assert_eq!(touched(&["libs/a/lib/new.js"]), vec!["a:build"]);
+        assert_eq!(touched(&["libs/a/gen/new.mjs"]), vec!["a:build"]);
         // Nested projects and other folders have their own state.
         assert!(touched(&["libs/a/nested/x.ts"]).is_empty());
         assert!(touched(&["README.md"]).is_empty());
