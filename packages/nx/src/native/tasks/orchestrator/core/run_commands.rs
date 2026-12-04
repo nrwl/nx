@@ -1,6 +1,7 @@
 //! Runs the tasks the host planned: `nx:run-commands` on a pseudo terminal or
 //! as plain child processes, as `runCommands` does, and JS executors forked
-//! over pipes, as `forkProcessWithPrefixAndNotTTY` does.
+//! over pipes or on a pseudo terminal, as `forkProcessWithPrefixAndNotTTY`
+//! and `forkProcessWithPseudoTerminal` do.
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -383,8 +384,9 @@ impl Orchestrator {
         }
     }
 
-    /// `forkProcessWithPrefixAndNotTTY`: the executor in its own Node, told
-    /// what to run over IPC
+    /// `forkProcessWithPrefixAndNotTTY`, or `forkProcessWithPseudoTerminal`
+    /// for a plan on a pty: the executor in its own Node, told what to run
+    /// over IPC
     #[cfg(unix)]
     async fn run_fork(
         &self,
@@ -724,6 +726,9 @@ impl Orchestrator {
                         Some(PtyEvent::Exited(message)) => message.as_deref().map_or(1, message_to_code),
                         None => 1,
                     };
+                    // The pty's wait thread reaped it: the pid is free for reuse
+                    handle.pid.set(None);
+                    self.live_pids().lock().unwrap().remove(&pid);
                     code = Some(exited);
                     // A descendant can hold the channel open
                     drain.as_mut().reset(tokio::time::Instant::now() + DRAIN_AFTER_EXIT);
