@@ -604,7 +604,10 @@ impl NativeTaskOrchestrator {
             async move {
                 let idx = o.task_idx(&task_id)?;
                 Ok(
-                    match o.start_continuous_task(idx, group_id as usize).await? {
+                    match o
+                        .start_continuous_task(idx, group_id as usize, false)
+                        .await?
+                    {
                         StartOutcome::Started => NativeStartOutcome {
                             started: true,
                             terminal_output: String::new(),

@@ -138,7 +138,6 @@ export function planNativeRunCommands(
   | undefined {
   if (
     (context.tuiEnabled && !context.nativeTui) ||
-    task.continuous ||
     process.env.NX_RUN_COMMANDS_DIRECTLY === 'false' ||
     (streamOutput && process.env.NX_PREFIX_OUTPUT === 'true')
   ) {
@@ -208,7 +207,6 @@ export function planNativeFork(
   if (
     process.platform === 'win32' ||
     (context.tuiEnabled && !context.nativeTui) ||
-    task.continuous ||
     process.env.NX_NATIVE_COMMAND_RUNNER === 'false' ||
     (streamOutput && process.env.NX_PREFIX_OUTPUT === 'true')
   ) {

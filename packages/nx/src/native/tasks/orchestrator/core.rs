@@ -138,6 +138,8 @@ struct State {
     continuous_exit_senders: HashMap<TaskIdx, tokio::sync::oneshot::Sender<()>>,
     /// Open until a starting task's entry exists
     continuous_start_gates: HashMap<TaskIdx, SharedUnit>,
+    /// Continuous tasks this thread runs, until their exit is handled
+    continuous_runs: HashMap<TaskIdx, SharedUnit>,
     continuous_tasks_started: usize,
     continuous_seq: usize,
     panic: Option<String>,
@@ -2161,6 +2163,10 @@ impl Orchestrator {
         for killed in killed {
             killed?;
         }
+        // Killed above; their exits leave their output, unless a grandchild
+        // holds the pty open
+        let runs: Vec<SharedUnit> = self.st.borrow().continuous_runs.values().cloned().collect();
+        let _ = tokio::time::timeout(run_commands::CLOSE_AFTER_KILL, join_all(runs)).await;
         // Lets endTasks finish before run() returns
         let exits: Vec<SharedUnit> = self
             .st
