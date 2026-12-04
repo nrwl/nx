@@ -129,6 +129,10 @@ struct State {
     running_batch: Option<SharedUnit>,
     /// Discrete tasks whose commands this thread spawned
     spawned: HashMap<TaskIdx, Rc<spawn::SpawnedTask>>,
+    /// Commands planned ahead for queued tasks; `None` starts through `runTask`
+    plans: HashMap<TaskIdx, Option<CommandsPlan>>,
+    /// In-flight `planTasks` calls, by task
+    plan_requests: HashMap<TaskIdx, SharedUnit>,
 }
 
 /// Reads a task's readiness row without a host round trip
@@ -511,6 +515,7 @@ impl Orchestrator {
                 let group_id = self.close_group();
                 self.dispatch_discrete_worker(do_not_skip_cache, task, group_id);
             }
+            self.prefetch_plans(parallelism);
 
             // 6. Nothing left to dispatch and nothing in flight
             if !self.schedule.borrow().has_tasks() && self.st.borrow().pending_workers.is_empty() {
@@ -654,6 +659,69 @@ impl Orchestrator {
             });
             self.st().processed.insert(idx, processed);
         }
+    }
+
+    /// Plans the commands of queued discrete tasks before workers take them,
+    /// so a worker spawns without waiting on `runTask`. Once one of the next
+    /// `count` is unplanned, plans up to `2 * count` in one call.
+    fn prefetch_plans(self: &Rc<Self>, count: usize) {
+        if self.config.tui_enabled {
+            return;
+        }
+        let tasks: Vec<TaskIdx> = {
+            let schedule = self.schedule.borrow();
+            let st = self.st.borrow();
+            if st.bailed || st.stop_requested {
+                return;
+            }
+            let unplanned =
+                |t: &TaskIdx| !st.plans.contains_key(t) && !st.plan_requests.contains_key(t);
+            let queued: Vec<TaskIdx> = schedule
+                .scheduled_tasks()
+                .iter()
+                .copied()
+                .filter(|&t| !self.graph.tasks[t].continuous)
+                .take(2 * count)
+                .collect();
+            if !queued.iter().take(count).any(unplanned) {
+                return;
+            }
+            queued
+                .into_iter()
+                .filter(|t| {
+                    // Planning reads the hash and the env `processTask` sets
+                    unplanned(t) && st.processed.contains_key(t) && st.hashes[*t].is_some()
+                })
+                .collect()
+        };
+        if tasks.is_empty() {
+            return;
+        }
+        let this = Rc::clone(self);
+        let planned = tasks.clone();
+        let request = self.shared(async move {
+            let ids = this.ids(&planned);
+            // A failed call leaves the tasks to `runTask`, which reports why
+            let mut plans = this.calls().plan_tasks(&ids).await.unwrap_or_default();
+            let mut st = this.st();
+            for (t, id) in planned.iter().zip(&ids) {
+                st.plan_requests.remove(t);
+                st.plans.insert(*t, plans.remove(id).flatten());
+            }
+        });
+        let mut st = self.st();
+        for t in tasks {
+            st.plan_requests.insert(t, request.clone());
+        }
+    }
+
+    /// The task's prefetched plan, once its `planTasks` call settles
+    async fn take_plan(&self, task: TaskIdx) -> Option<CommandsPlan> {
+        let request = self.st.borrow().plan_requests.get(&task).cloned();
+        if let Some(request) = request {
+            request.await;
+        }
+        self.st().plans.remove(&task).flatten()
     }
 
     /// Awaits a task's `processTask`, if it was processed
@@ -1022,31 +1090,46 @@ impl Orchestrator {
         let is_last_task =
             !self.schedule.borrow().has_tasks() && self.st.borrow().running_continuous.is_empty();
         let url_env = self.ready_url_env(task);
-        let started = self
-            .calls()
-            .run_task(
-                &id,
-                group_id,
-                &url_env,
-                is_last_task,
-                invocation_loop.as_deref(),
-            )
-            .await?;
-        if let Some(message) = started.error {
-            // Recorded before the exit settles: cleanup awaits the exit
-            self.handle_discrete_worker_failure(do_not_skip_cache, task, group_id, &message)
+        let plan = self
+            .take_plan(task)
+            .await
+            .filter(|_| url_env.is_empty() && !is_last_task && invocation_loop.is_none());
+        let (outcome, planned) = if let Some(plan) = plan {
+            self.st().running_discrete.insert(task, false);
+            // Spawns without awaiting `startTasks`; the host queue still runs it first
+            let starting = [task];
+            let (started, outcome) = futures::join!(
+                self.pre_run_steps(&starting, group_id),
+                self.run_planned(task, plan)
+            );
+            (started.and(outcome)?, true)
+        } else {
+            let started = self
+                .calls()
+                .run_task(
+                    &id,
+                    group_id,
+                    &url_env,
+                    is_last_task,
+                    invocation_loop.as_deref(),
+                )
                 .await?;
-            return Ok(TaskResult {
-                task_id: id,
-                status: TaskStatus::Failure,
-                code: 1,
-                terminal_output: Some(message),
-            });
-        }
-        self.st().running_discrete.insert(task, false);
-        let (outcome, planned) = match started.plan {
-            Some(plan) => (self.run_planned(task, plan).await?, true),
-            None => (self.calls().task_outcome(&id).await?, false),
+            if let Some(message) = started.error {
+                // Recorded before the exit settles: cleanup awaits the exit
+                self.handle_discrete_worker_failure(do_not_skip_cache, task, group_id, &message)
+                    .await?;
+                return Ok(TaskResult {
+                    task_id: id,
+                    status: TaskStatus::Failure,
+                    code: 1,
+                    terminal_output: Some(message),
+                });
+            }
+            self.st().running_discrete.insert(task, false);
+            match started.plan {
+                Some(plan) => (self.run_planned(task, plan).await?, true),
+                None => (self.calls().task_outcome(&id).await?, false),
+            }
         };
         let stopping = self.st().running_discrete.remove(&task).unwrap_or(false);
         let result = TaskResult {
