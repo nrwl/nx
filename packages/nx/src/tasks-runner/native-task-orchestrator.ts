@@ -555,7 +555,6 @@ export class NativeTaskOrchestrator {
       forkedProcessTaskRunner: this.forkedProcessTaskRunner,
       tasksWithPersistedOutput: this.tasksWithPersistedOutput,
       runningRunCommandsTasks: this.runningRunCommandsTasks,
-      nativeTui: !!this.tui,
     };
   }
 
@@ -880,8 +879,7 @@ export class NativeTaskOrchestrator {
       this.launchContext(),
       task,
       streamOutput,
-      env,
-      isLastTask
+      env
     );
     if (plan) {
       this.plannedStreamOutput.set(taskId, plan.streamOutput);
@@ -1283,7 +1281,6 @@ export class NativeTaskOrchestrator {
               task,
               false,
               env,
-              false,
               true
             ) ?? null);
       }

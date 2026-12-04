@@ -230,8 +230,6 @@ export interface PlainCommandsPlan {
   env: Record<string, string>;
   /** `ParallelRunningTasks` runs a lone command and reports failure as 1 */
   parallel: boolean;
-  /** Run on a pty, as `runSingleCommandWithPseudoTerminal` does */
-  pty?: boolean;
 }
 
 /**
