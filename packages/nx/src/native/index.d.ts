@@ -964,7 +964,7 @@ export interface HashInputs {
 /**
  * Initialize telemetry using a DB connection.
  * Gets/creates the session ID from the DB, stores the connection
- * for persisting session refreshes on flush, and returns the session ID
+ * for persisting session refreshes, and returns the session ID
  * so the caller can set it as an env var for child processes.
  * Used by CLI and daemon.
  */
