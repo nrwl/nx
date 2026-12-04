@@ -175,6 +175,7 @@ impl SharedStrMap {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn iter(&self) -> Box<dyn Iterator<Item = (&str, &str)> + '_> {
         match &self.0 {
             SharedStrMapEntries::Owned(entries) => {

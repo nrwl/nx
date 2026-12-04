@@ -990,6 +990,7 @@ fn tasks_without_a_custom_hasher_hash_in_rust() {
         [json!({
             "taskId": "unhashed",
             "value": value,
+            "command": "cmd-unhashed",
             "details": { "node": "v" },
             "inputs": null,
         })]
@@ -1006,4 +1007,36 @@ fn tasks_without_a_custom_hasher_hash_in_rust() {
     let mut expected = vec!["js-custom".to_string(), value];
     expected.sort();
     assert_eq!(puts, expected);
+}
+
+#[test]
+fn a_hashed_task_hashes_in_rust_again_only_when_asked_to() {
+    let host = FakeHost {
+        hashing: Some(Arc::default()),
+        ..Default::default()
+    };
+    let (host, o) = orchestrator(
+        host,
+        Arc::default(),
+        true,
+        false,
+        &[("unhashed", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        o.hash_tasks(&[0], false).await.unwrap();
+        o.hash_tasks(&[0], false).await.unwrap();
+        // As after a batch, once its dependencies' outputs are on disk
+        o.hash_tasks(&[0], true).await.unwrap();
+    });
+    let hashed = host
+        .log
+        .borrow()
+        .iter()
+        .filter(|c| c.starts_with("setTaskHashes"))
+        .count();
+    assert_eq!(hashed, 2);
+    assert!(!host.log.borrow().iter().any(|c| c.starts_with("hashTasks")));
 }

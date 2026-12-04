@@ -930,11 +930,12 @@ impl Orchestrator {
                 let hash = partial
                     .remove(id)
                     .ok_or_else(|| anyhow!("The native hasher returned no hash for {id}"))?;
-                let command = self.statics[t].command_hash.clone();
+                let command = self.statics[t].command_hash.clone().unwrap_or_default();
                 Ok(HashedTask {
                     task_id: id.to_string(),
                     // `createHashDetails`
-                    value: hash_array(vec![Some(hash.value), command]),
+                    value: hash_array(vec![Some(hash.value), Some(command.clone())]),
+                    command,
                     details: hash.details,
                     inputs: hash.inputs,
                 })
