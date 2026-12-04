@@ -130,7 +130,6 @@ export { interpolate } from './tasks-runner/utils';
 export {
   getEnvFilesForTask,
   getGraphTimeDotEnvForTask,
-  getInvocationAncestorPids,
 } from './tasks-runner/task-env';
 export { getEnvPathsForTask } from './tasks-runner/task-env-paths';
 export {

@@ -44,20 +44,6 @@ vi.mock('node:child_process', async (importOriginal) => {
   return { ...actual, spawnSync: vi.fn(actual.spawnSync) };
 });
 
-// Stand-ins for the Linux /proc files that identify an nx run.
-const procFiles = vi.hoisted(() => new Map<string, string>());
-vi.mock('node:fs', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:fs')>();
-  const readFileSync = ((path: unknown, ...rest: unknown[]) =>
-    typeof path === 'string' && procFiles.has(path)
-      ? procFiles.get(path)
-      : (actual.readFileSync as (...args: unknown[]) => unknown)(
-          path,
-          ...rest
-        )) as typeof actual.readFileSync;
-  return { ...actual, readFileSync };
-});
-
 const PLAYWRIGHT_ENV = [
   'PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD',
   'npm_config_playwright_skip_browser_download',
@@ -68,11 +54,7 @@ const PLAYWRIGHT_ENV = [
   'npm_package_config_playwright_browsers_path',
   'PLAYWRIGHT_SKIP_BROWSER_GC',
   'npm_config_playwright_skip_browser_gc',
-  'PLAYWRIGHT_HOST_PLATFORM_OVERRIDE',
   'INIT_CWD',
-  'NX_INVOCATION_ANCESTOR_PIDS',
-  'TZ',
-  'LC_ALL',
 ];
 
 describe('installBrowsersExecutor', () => {
@@ -136,7 +118,6 @@ describe('installBrowsersExecutor', () => {
     }
     vi.mocked(runCommandsExecutor).mockReset();
     vi.mocked(spawnSync).mockClear();
-    procFiles.clear();
     vi.restoreAllMocks();
     rmSync(root, { recursive: true, force: true });
   });
@@ -382,21 +363,6 @@ describe('installBrowsersExecutor', () => {
       );
     });
 
-    it('keeps unused browsers without the lock', async () => {
-      refuseFolder(nxFolders.user);
-      refuseFolder(nxFolders.home);
-      process.env.PLAYWRIGHT_SKIP_BROWSER_GC = '0';
-
-      await installBrowsersExecutor({ browsers: ['chromium'] }, context);
-
-      expect(vi.mocked(runCommandsExecutor).mock.calls[0][0].env).toEqual({
-        PLAYWRIGHT_SKIP_BROWSER_GC: '1',
-      });
-      expect(logger.warn).toHaveBeenCalledWith(
-        'Installing the Playwright browsers without removing unused ones: the install lock is unavailable.'
-      );
-    });
-
     // The ancestry walk judges modes only where process.getuid exists.
     it.skipIf(process.platform === 'win32')(
       'skips the home folder when other accounts can write a folder above it',
@@ -601,249 +567,7 @@ describe('installBrowsersExecutor', () => {
       );
     });
   });
-
-  describe('within one nx run', () => {
-    const fullInstall = [
-      'playwright install-deps --dry-run chromium',
-      'playwright install chromium',
-    ];
-    let admin: ExecutorContext;
-
-    beforeEach(() => {
-      setPlatform('linux');
-      vi.mocked(isCI).mockReturnValue(true);
-      mockHostCommands({ aptGet: true });
-      mockDepsDryRun('confirmed');
-      process.env.NX_INVOCATION_ANCESTOR_PIDS = '4242,4250';
-      startRun(4242, 500);
-      startRun(4250, 1000);
-      addPlaywrightCli(root);
-      admin = {
-        ...context,
-        projectName: 'admin-e2e',
-        projectsConfigurations: {
-          version: 2,
-          projects: {
-            ...context.projectsConfigurations.projects,
-            'admin-e2e': { root: 'apps/admin-e2e' },
-          },
-        },
-      };
-    });
-
-    it("skips another project's install with the same Playwright, browsers and settings", async () => {
-      await installBrowsersExecutor({ browsers: ['chromium'] }, context);
-      const result = await installBrowsersExecutor(
-        { browsers: ['chromium'] },
-        admin
-      );
-
-      expect(result).toEqual({ success: true });
-      expect(commands()).toEqual(fullInstall);
-    });
-
-    it.each([
-      [
-        'a later run reuses the pid',
-        () => startRun(4250, 2000),
-        { browsers: ['chromium'] },
-      ],
-      [
-        'another nx command runs inside the same outer nx process',
-        () => {
-          process.env.NX_INVOCATION_ANCESTOR_PIDS = '4242,4260';
-          startRun(4260, 1000);
-        },
-        { browsers: ['chromium'] },
-      ],
-      ['the browsers differ', () => {}, { browsers: ['firefox'] }],
-      [
-        'withDeps differs',
-        () => {},
-        { browsers: ['chromium'], withDeps: true },
-      ],
-      [
-        'the project has its own Playwright',
-        () => addPlaywrightCli(join(root, 'apps/admin-e2e')),
-        { browsers: ['chromium'] },
-      ],
-      [
-        'npm config turns on removing unused browsers',
-        () => {
-          process.env.npm_config_playwright_skip_browser_gc = '0';
-        },
-        { browsers: ['chromium'] },
-      ],
-      [
-        'the host platform override differs',
-        () => {
-          process.env.PLAYWRIGHT_HOST_PLATFORM_OVERRIDE = 'mac14-arm64';
-        },
-        { browsers: ['chromium'] },
-      ],
-    ])('checks again when %s', async (_, change, options) => {
-      await installBrowsersExecutor({ browsers: ['chromium'] }, context);
-      change();
-      await installBrowsersExecutor(options, admin);
-
-      expect(commands().slice(fullInstall.length)).toContain(
-        `playwright install ${options.browsers.join(' ')}`
-      );
-    });
-
-    it("keeps a run's record while another run installs", async () => {
-      vi.spyOn(process, 'kill').mockReturnValue(true);
-
-      await installBrowsersExecutor({ browsers: ['chromium'] }, context);
-      process.env.NX_INVOCATION_ANCESTOR_PIDS = '4260';
-      startRun(4260, 3000);
-      await installBrowsersExecutor({ browsers: ['chromium'] }, context);
-      process.env.NX_INVOCATION_ANCESTOR_PIDS = '4242,4250';
-      await installBrowsersExecutor({ browsers: ['chromium'] }, admin);
-
-      expect(commands()).toEqual([...fullInstall, ...fullInstall]);
-    });
-
-    it('checks again after an install that removes unused browsers', async () => {
-      await installBrowsersExecutor({ browsers: ['chromium'] }, context);
-      // Outside the run, so it has no record of its own.
-      delete process.env.NX_INVOCATION_ANCESTOR_PIDS;
-      process.env.PLAYWRIGHT_SKIP_BROWSER_GC = '0';
-      await installBrowsersExecutor({ browsers: ['chromium'] }, admin);
-      process.env.NX_INVOCATION_ANCESTOR_PIDS = '4242,4250';
-      delete process.env.PLAYWRIGHT_SKIP_BROWSER_GC;
-      await installBrowsersExecutor({ browsers: ['chromium'] }, admin);
-
-      expect(commands()).toEqual([
-        ...fullInstall,
-        ...fullInstall,
-        ...fullInstall,
-      ]);
-    });
-
-    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-      'keeps unused browsers until it can remove the records',
-      async () => {
-        await installBrowsersExecutor({ browsers: ['chromium'] }, context);
-        // Owner-only, so the folder guard accepts it as is.
-        chmodSync(nxFolders.user, 0o500);
-        try {
-          process.env.PLAYWRIGHT_SKIP_BROWSER_GC = '0';
-          await installBrowsersExecutor({ browsers: ['firefox'] }, admin);
-          delete process.env.PLAYWRIGHT_SKIP_BROWSER_GC;
-          await installBrowsersExecutor({ browsers: ['chromium'] }, admin);
-        } finally {
-          chmodSync(nxFolders.user, 0o700);
-        }
-        process.env.PLAYWRIGHT_SKIP_BROWSER_GC = '0';
-        await installBrowsersExecutor({ browsers: ['firefox'] }, admin);
-
-        const firefoxInstalls = vi
-          .mocked(runCommandsExecutor)
-          .mock.calls.filter(
-            ([options]) => options.command === 'playwright install firefox'
-          );
-        expect(firefoxInstalls.map(([options]) => options.env)).toEqual([
-          { PLAYWRIGHT_SKIP_BROWSER_GC: '1' },
-          undefined,
-        ]);
-        expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining('without removing unused ones')
-        );
-        expect(commands()).toEqual([
-          ...fullInstall,
-          'playwright install-deps --dry-run firefox',
-          'playwright install firefox',
-          'playwright install-deps --dry-run firefox',
-          'playwright install firefox',
-        ]);
-      }
-    );
-
-    it('identifies the run the same way whatever time zone and locale a task sets', async () => {
-      setPlatform('darwin');
-      vi.mocked(spawnSync).mockImplementation(((
-        command: string,
-        _args: string[],
-        options?: { env?: NodeJS.ProcessEnv }
-      ) => {
-        if (command !== 'ps') {
-          throw new Error(`Unexpected command: ${command}`);
-        }
-        // ps prints the start time in the time zone and locale it runs with.
-        const env = options?.env ?? process.env;
-        return { status: 0, stdout: `${env.LC_ALL} ${env.TZ}\n` };
-      }) as unknown as typeof spawnSync);
-
-      process.env.TZ = 'America/Los_Angeles';
-      process.env.LC_ALL = 'fr_FR.UTF-8';
-      await installBrowsersExecutor({ browsers: ['chromium'] }, context);
-      process.env.TZ = 'Asia/Tokyo';
-      process.env.LC_ALL = 'de_DE.UTF-8';
-      await installBrowsersExecutor({ browsers: ['chromium'] }, admin);
-
-      expect(commands()).toEqual(['playwright install chromium']);
-    });
-
-    it('checks again after a failed install', async () => {
-      vi.mocked(runCommandsExecutor).mockImplementationOnce(
-        async () => depsDryRuns.confirmed
-      );
-      vi.mocked(runCommandsExecutor).mockImplementationOnce(async () => ({
-        success: false,
-        terminalOutput: '',
-      }));
-      await installBrowsersExecutor({ browsers: ['chromium'] }, context);
-      await installBrowsersExecutor({ browsers: ['chromium'] }, admin);
-
-      expect(commands()).toEqual([...fullInstall, ...fullInstall]);
-    });
-
-    it('installs in full when the record is unreadable, then records again', async () => {
-      mkdirSync(nxFolders.user, { recursive: true, mode: 0o700 });
-      writeFileSync(join(nxFolders.user, 'playwright-install-run.json'), '{');
-
-      const result = await installBrowsersExecutor(
-        { browsers: ['chromium'] },
-        context
-      );
-      await installBrowsersExecutor({ browsers: ['chromium'] }, admin);
-
-      expect(result).toEqual({ success: true });
-      expect(commands()).toEqual(fullInstall);
-    });
-
-    it('checks every install outside an nx run', async () => {
-      delete process.env.NX_INVOCATION_ANCESTOR_PIDS;
-      startRun(process.pid, 1000);
-
-      await installBrowsersExecutor({ browsers: ['chromium'] }, context);
-      await installBrowsersExecutor({ browsers: ['chromium'] }, admin);
-
-      expect(commands()).toEqual([...fullInstall, ...fullInstall]);
-    });
-  });
 });
-
-// Field 22 of /proc/<pid>/stat is the start time. The process name in field 2
-// can hold spaces.
-function startRun(pid: number, startTicks: number): void {
-  procFiles.set('/proc/sys/kernel/random/boot_id', 'boot-1\n');
-  procFiles.set(
-    `/proc/${pid}/stat`,
-    [
-      `${pid} (node nx) S`,
-      ...Array(18).fill('0'),
-      String(startTicks),
-      '0 0\n',
-    ].join(' ')
-  );
-}
-
-function addPlaywrightCli(folder: string): void {
-  mkdirSync(join(folder, 'node_modules', '.bin'), { recursive: true });
-  writeFileSync(join(folder, 'node_modules', '.bin', 'playwright'), '');
-}
 
 // Playwright 1.60 and later confirm the packages, or list the missing ones and
 // exit 1. Older versions print the apt command. run-commands output can end
