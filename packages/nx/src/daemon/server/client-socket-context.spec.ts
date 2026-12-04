@@ -20,7 +20,7 @@ function fakeSocket() {
 
 describe('client formats', () => {
   it('pushes JSON to a client that wrote JSON even when the daemon prefers v8', () => {
-    withEnvironmentVariables({ NX_USE_V8_SERIALIZER: 'true' }, () => {
+    withEnvironmentVariables({ NX_USE_BINARY_SERIALIZER: 'true' }, () => {
       const { socket, payload } = fakeSocket();
       recordClientFormat(socket, 'json');
 
@@ -44,10 +44,10 @@ describe('client formats', () => {
   it("falls back to the daemon's format for a client that has not written", () => {
     const { socket } = fakeSocket();
 
-    withEnvironmentVariables({ NX_USE_V8_SERIALIZER: 'true' }, () => {
+    withEnvironmentVariables({ NX_USE_BINARY_SERIALIZER: 'true' }, () => {
       expect(clientFormat(socket)).toBe('v8');
     });
-    withEnvironmentVariables({ NX_USE_V8_SERIALIZER: 'false' }, () => {
+    withEnvironmentVariables({ NX_USE_BINARY_SERIALIZER: 'false' }, () => {
       expect(clientFormat(socket)).toBe('json');
     });
   });

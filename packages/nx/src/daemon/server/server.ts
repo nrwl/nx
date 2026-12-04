@@ -11,7 +11,7 @@ import { fileSignature } from '../../utils/file-signature';
 import {
   consumeMessagesFromSocket,
   describeMessage,
-  isJsonMessage,
+  messageFormat,
   parseMessage,
 } from '../../utils/consume-messages-from-socket';
 import '../../utils/perf-logging';
@@ -90,6 +90,7 @@ import { isSetNxConsolePreferenceAndInstallRequest } from '../generated/message-
 import { isShouldRunPostTasksExecutionRequest } from '../generated/message-types/should-run-post-tasks-execution';
 import { isUpdateWorkspaceContextRequest } from '../generated/message-types/update-workspace-context';
 import type { HandlerResult, RequestResult } from './handler-result';
+import type { SerializationFormat } from '../is-binary-serializer-enabled';
 import { handleGetFilesInDirectory } from './handle-get-files-in-directory';
 import { handleGetRegisteredSyncGenerators } from './handle-get-registered-sync-generators';
 import { handleGetPluginCapabilities } from './handle-get-plugin-capabilities';
@@ -244,7 +245,7 @@ export async function handleMessage(socket: Socket, data: Buffer) {
 
   const unparsedPayload = data;
   // Reply in the format the client used.
-  const mode: 'json' | 'v8' = isJsonMessage(unparsedPayload) ? 'json' : 'v8';
+  const mode = messageFormat(unparsedPayload);
   recordClientFormat(socket, mode);
 
   serverLogger.log(`Received raw message of length ${unparsedPayload.length}`);
@@ -543,7 +544,7 @@ function handleRequest<K extends DaemonRequestType>(
   socket: Socket,
   request: { type: K },
   hrFn: () => Promise<RequestResult<NoInfer<K>>>,
-  mode: 'json' | 'v8',
+  mode: SerializationFormat,
   respondToError = respondWithErrorAndExit
 ) {
   return handleResult(socket, request.type, hrFn, mode, respondToError);
@@ -552,7 +553,7 @@ function handleRequest<K extends DaemonRequestType>(
 async function handleRegisterFileWatcher(
   socket: Socket,
   payload: RegisterFileWatcherRequest,
-  mode: 'json' | 'v8'
+  mode: SerializationFormat
 ) {
   const { registrationId } = payload;
   // Registration throws on an invalid include/exclude glob. That is the
@@ -611,7 +612,7 @@ export async function handleResult(
   socket: Socket,
   type: string,
   hrFn: () => Promise<HandlerResult>,
-  mode: 'json' | 'v8',
+  mode: SerializationFormat,
   respondToError = respondWithErrorAndExit
 ) {
   let hr: HandlerResult;
