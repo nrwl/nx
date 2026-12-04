@@ -4,16 +4,10 @@ fn main() {
     static_vcruntime::metabuild();
     napi_build::setup();
 
-    // napi references N-API symbols from code every binary links, and a
-    // `cargo test` binary has no Node to provide them, so resolve them lazily.
-    // https://github.com/napi-rs/napi-rs/issues/2585
-    match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
-        Ok("macos") => println!("cargo:rustc-link-arg=-Wl,-undefined,dynamic_lookup"),
-        Ok("linux") => println!("cargo:rustc-link-arg=-Wl,--warn-unresolved-symbols"),
-        // napi-build exports emnapi v2's `emnapi_{create,delete}_env`, which emnapi 1.x lacks.
-        // rustc stopped passing this to wasm-ld in 1.97; restore it so the missing exports are skipped.
-        Ok("wasi") => println!("cargo:rustc-link-arg=--allow-undefined"),
-        _ => {}
+    // napi-build exports emnapi v2's `emnapi_{create,delete}_env`, which emnapi 1.x lacks.
+    // rustc stopped passing this to wasm-ld in 1.97; restore it so the missing exports are skipped.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("wasi") {
+        println!("cargo:rustc-link-arg=--allow-undefined");
     }
 
     // Embed Windows resource metadata to establish binary legitimacy
