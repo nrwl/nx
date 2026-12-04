@@ -1153,6 +1153,7 @@ export interface NativeDaemonClientOptions {
   daemonDir: string
   nxVersion: string
   isPluginWorker: boolean
+  nativeExperiment: boolean
   /** How to start a daemon. Without one, the client only connects. */
   launcher?: NativeDaemonLauncher
 }

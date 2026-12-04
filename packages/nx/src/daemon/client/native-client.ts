@@ -7,6 +7,7 @@ import type { DelayedSpinner } from '../../utils/delayed-spinner';
 import { isSandbox } from '../../utils/is-sandbox';
 import { output } from '../../utils/output';
 import { getPluginResolveConditionNodeArgs } from '../../plugins/js/utils/typescript';
+import { nativeExperimentEnabled } from '../../utils/native-experiment';
 import { nxVersion } from '../../utils/versions';
 import { workspaceRoot } from '../../utils/workspace-root';
 import {
@@ -64,6 +65,7 @@ export class NativeDaemonClient extends DaemonClient {
         daemonDir: DAEMON_DIR_FOR_CURRENT_WORKSPACE,
         nxVersion,
         isPluginWorker: !!global.NX_PLUGIN_WORKER,
+        nativeExperiment: nativeExperimentEnabled(),
         launcher: global.NX_PLUGIN_WORKER ? undefined : daemonLauncher(),
       },
       async () => definedEntries(getDaemonSpawnEnv()),
