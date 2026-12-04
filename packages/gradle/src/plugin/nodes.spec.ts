@@ -104,4 +104,71 @@ describe('@nx/gradle/plugin/nodes', () => {
     );
     expect(results).toMatchSnapshot();
   });
+
+  it('rewrites Windows backslashes in inferred inputs and outputs to forward slashes', async () => {
+    gradleReport = {
+      nodes: {
+        proj: {
+          name: 'my-app',
+          targets: {
+            compileJava: {
+              cache: true,
+              executor: '@nx/gradle:gradle',
+              inputs: [
+                {
+                  fileset: '{projectRoot}\\src\\main\\java/**/*',
+                  includeIgnored: true,
+                },
+                {
+                  fileset: '!{projectRoot}\\build/**',
+                  includeIgnored: true,
+                },
+                '{workspaceRoot}\\gradle.properties',
+                {
+                  dependentTasksOutputFiles: '**/*.class',
+                  transitive: true,
+                },
+              ],
+              outputs: [
+                '{workspaceRoot}\\tmp\\apps\\my-app\\classes\\java\\main',
+              ],
+            },
+          },
+        },
+      },
+      dependencies: [],
+      externalNodes: {},
+      buildFileByProjectRoot: {
+        proj: 'proj/build.gradle',
+      },
+    };
+
+    const results = await createNodesFunction(
+      ['proj/build.gradle'],
+      {
+        buildTargetName: 'build',
+      },
+      context
+    );
+
+    const compileJava = results[0][1].projects?.['proj']?.targets?.compileJava;
+    expect(compileJava?.inputs).toEqual([
+      {
+        fileset: '{projectRoot}/src/main/java/**/*',
+        includeIgnored: true,
+      },
+      {
+        fileset: '!{projectRoot}/build/**',
+        includeIgnored: true,
+      },
+      '{workspaceRoot}/gradle.properties',
+      {
+        dependentTasksOutputFiles: '**/*.class',
+        transitive: true,
+      },
+    ]);
+    expect(compileJava?.outputs).toEqual([
+      '{workspaceRoot}/tmp/apps/my-app/classes/java/main',
+    ]);
+  });
 });

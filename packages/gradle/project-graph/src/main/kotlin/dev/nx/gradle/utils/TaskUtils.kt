@@ -8,7 +8,6 @@ import dev.nx.gradle.data.ExternalNode
 import java.io.File
 import java.util.Collections
 import java.util.WeakHashMap
-import kotlin.io.path.Path
 import org.gradle.api.Action
 import org.gradle.api.Project
 import org.gradle.api.Task
@@ -170,7 +169,7 @@ private val GRADLE_INPUT_FILES =
  */
 fun getGradleFilesInputs(workspaceRoot: String): List<String> {
   return GRADLE_INPUT_FILES.filter { relativePath -> File("$workspaceRoot/$relativePath").exists() }
-      .map { relativePath -> Path("{workspaceRoot}", relativePath).toString() }
+      .map { relativePath -> nxFileset("workspaceRoot", relativePath) }
 }
 
 /**
@@ -826,8 +825,14 @@ fun getExternalDepFromInputFile(
   }
 }
 
+/** Nx matches filesets with `/` only. `\` is a separator on Windows and matches nothing. */
+internal fun toNxPath(path: String): String = path.replace('\\', '/')
+
+internal fun nxFileset(rootToken: String, relativePath: String): String =
+    "{$rootToken}/${toNxPath(relativePath)}"
+
 /**
- * Replace the projectRoot with {projectRoot} and workspaceRoot with {workspaceRoot}
+ * Replace projectRoot with {projectRoot} and workspaceRoot with {workspaceRoot}, always using `/`.
  *
  * @param path the path to process
  * @param projectRoot the project root path
@@ -835,13 +840,16 @@ fun getExternalDepFromInputFile(
  * @return mapped path if inside workspace, null if outside workspace
  */
 fun replaceRootInPath(path: String, projectRoot: String, workspaceRoot: String): String? {
+  val normalizedPath = toNxPath(path)
+  val normalizedProjectRoot = toNxPath(projectRoot)
+  val normalizedWorkspaceRoot = toNxPath(workspaceRoot)
   return when {
-    path.startsWith(projectRoot + File.separator) -> path.replaceFirst(projectRoot, "{projectRoot}")
-    path == projectRoot -> "{projectRoot}"
-    path.startsWith(workspaceRoot + File.separator) ->
-        path.replaceFirst(workspaceRoot, "{workspaceRoot}")
-
-    path == workspaceRoot -> "{workspaceRoot}"
+    normalizedPath.startsWith(normalizedProjectRoot + "/") ->
+        normalizedPath.replaceFirst(normalizedProjectRoot, "{projectRoot}")
+    normalizedPath == normalizedProjectRoot -> "{projectRoot}"
+    normalizedPath.startsWith(normalizedWorkspaceRoot + "/") ->
+        normalizedPath.replaceFirst(normalizedWorkspaceRoot, "{workspaceRoot}")
+    normalizedPath == normalizedWorkspaceRoot -> "{workspaceRoot}"
     else -> null
   }
 }
