@@ -18,6 +18,7 @@ use super::{
     TaskStatic,
 };
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
+use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::types::{TaskGraphEdge, TaskTarget};
 use crate::native::workspace::outputs_tracking::OutputFile;
 
@@ -125,6 +126,8 @@ struct FakeHost {
     batch_start: Value,
     start_continuous_delay: Duration,
     continuous_output_delay: Duration,
+    /// Given to the orchestrator
+    tracker: RefCell<Option<TaskInvocationTracker>>,
     /// Each `writeTaskOutput` takes this long
     write_delay: Duration,
 }
@@ -636,12 +639,13 @@ fn orchestrator(
         notify_task_pids: ids.iter().any(|id| id.contains("unchecked")),
         ..Default::default()
     };
+    let tracker = host.tracker.take();
     let o = Orchestrator::new(
         Rc::clone(&host) as Rc<dyn Host>,
         Arc::new(graph),
         config,
         statics,
-        None,
+        tracker,
         None,
         None,
         None,
@@ -1332,6 +1336,40 @@ fn nx_exits_with_a_pty_fork_a_signal_ended() {
         calls_of(&host, "sendToParent"),
         [json!({ "message": r#"{"custom":2}"# })]
     );
+}
+
+#[test]
+fn a_planned_task_in_an_invocation_loop_is_reported_once_it_has_started() {
+    use crate::native::tasks::task_invocation_tracker::tests::{ROOT_PID, in_memory_db, tracker};
+    let db = in_memory_db();
+    // A parent nx process runs `b` already
+    let parent = 7;
+    tracker(&db, vec![ROOT_PID])
+        .register_task(parent, "b".into(), String::new())
+        .unwrap();
+    let host = FakeHost {
+        tracker: RefCell::new(Some(tracker(&db, vec![ROOT_PID, parent]))),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE), ("b", NONE)],
+        1,
+        false,
+    );
+    let log = host.log.borrow().clone();
+    // Queued, so planned ahead, and not left to `runTask`
+    position(&log, "planTasks b");
+    assert!(!log.contains(&"runTask b".to_string()), "{log:#?}");
+    assert!(
+        position(&log, "startTasks b") < position(&log, "reportInvocationLoop b"),
+        "{log:#?}"
+    );
+    let [report] = calls_of(&host, "reportInvocationLoop").try_into().unwrap();
+    assert_eq!(report["chain"], json!(["b"]));
 }
 
 #[test]

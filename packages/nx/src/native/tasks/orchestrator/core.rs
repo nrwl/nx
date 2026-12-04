@@ -1517,19 +1517,23 @@ impl Orchestrator {
         let id = self.id(task);
         let invocation_loop = self.detect_task_invocation_loop(task);
         let url_env = self.ready_url_env(task);
-        let plan = self
-            .take_plan(task)
-            .await
-            .filter(|_| url_env.is_empty() && invocation_loop.is_none());
+        let plan = self.take_plan(task).await.filter(|_| url_env.is_empty());
         let (outcome, planned) = if let Some(plan) = plan {
             self.st().running_discrete.insert(task, false);
-            // Spawns without awaiting `startTasks`; the host queue still runs it first
             let starting = [task];
-            let (started, outcome) = futures::join!(
-                self.pre_run_steps(&starting, group_id),
-                self.run_planned(task, plan, is_last_task)
-            );
-            (started.and(outcome)?, true)
+            if let Some(chain) = &invocation_loop {
+                // After `startTasks`, as `runTask` reports it; the host exits
+                self.pre_run_steps(&starting, group_id).await?;
+                self.calls().report_invocation_loop(chain, &id).await?;
+                (self.run_planned(task, plan, is_last_task).await?, true)
+            } else {
+                // Spawns without awaiting `startTasks`; the host queue still runs it first
+                let (started, outcome) = futures::join!(
+                    self.pre_run_steps(&starting, group_id),
+                    self.run_planned(task, plan, is_last_task)
+                );
+                (started.and(outcome)?, true)
+            }
         } else {
             let started = self
                 .calls()
