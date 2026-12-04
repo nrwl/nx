@@ -25,7 +25,7 @@ import {
 } from '../native';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import type { NxArgs } from '../utils/command-line-utils';
-import { getLocalDbConnection } from '../utils/db-connection';
+import { getDbConnection, getLocalDbConnection } from '../utils/db-connection';
 import { signalToCode } from '../utils/exit-codes';
 import { output, printsTaskOutput } from '../utils/output';
 import { readPerfLoggingMode } from '../utils/perf-logging-mode';
@@ -293,6 +293,7 @@ export class NativeTaskOrchestrator {
         invocationAncestorPids: IS_WASM ? [] : getInvocationAncestorPids(),
       },
       IS_WASM ? null : getLocalDbConnection(),
+      IS_WASM ? null : getDbConnection(),
       (call) => this.host(call),
       forkedTaskExecutor
         ? null
