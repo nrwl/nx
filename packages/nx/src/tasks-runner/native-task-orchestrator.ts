@@ -897,7 +897,7 @@ export class NativeTaskOrchestrator {
       ]);
       return {
         projectDependencies,
-        remoteCache: this.cache.hasRemoteCache(),
+        remoteCache: this.cache.remoteCacheKind(),
         daemon: !!this.daemon?.enabled(),
       };
     },
@@ -1118,6 +1118,7 @@ export class NativeTaskOrchestrator {
       cached: (Pick<CachedOutputs, 'expandedOutputs' | 'outputsBelowALink'> & {
         taskId: string;
         code: number;
+        upload: boolean;
       })[];
       record: { taskId: string; files?: OutputFile[] }[];
       end: NativeTaskResult[];
@@ -1143,12 +1144,13 @@ export class NativeTaskOrchestrator {
           results.map((r) => [r.taskId, r.terminalOutput])
         );
         await Promise.all(
-          cached.map(({ taskId, code, ...written }) =>
+          cached.map(({ taskId, code, upload, ...written }) =>
             this.cache.finishPut(
               this.task(taskId),
               outputs.get(taskId)!,
               code,
-              written
+              written,
+              upload
             )
           )
         );
@@ -1605,6 +1607,16 @@ export class NativeTaskOrchestrator {
 
     setEndTime: async ({ taskId }: { taskId: string }) => {
       this.task(taskId).endTime = Date.now();
+    },
+
+    warn: async ({
+      title,
+      bodyLines,
+    }: {
+      title: string;
+      bodyLines: string[];
+    }) => {
+      output.warn({ title, bodyLines });
     },
 
     log: async ({ message, error }: { message: string; error: boolean }) => {

@@ -1,5 +1,5 @@
 //! The JS side of the orchestrator. The run loop decides; the host does the
-//! work only JS can: hashing, the remote cache, life cycles, executors and output.
+//! work only JS can: hashing, the JS remote caches, life cycles, executors and output.
 
 use std::collections::HashMap;
 
@@ -102,7 +102,7 @@ pub struct RemoteCacheHit {
 }
 
 /// A result written to the local cache, for JS to finish: the outputs notice,
-/// the linked-outputs warning and the remote upload
+/// the linked-outputs warning and, with `upload`, the remote upload
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct CachedTask {
@@ -110,6 +110,8 @@ pub struct CachedTask {
     pub code: i32,
     pub expanded_outputs: Vec<String>,
     pub outputs_below_a_link: Vec<String>,
+    /// False when Rust uploaded it to the HTTP cache
+    pub upload: bool,
 }
 
 /// Outputs for the daemon to record, with the files the cache wrote for them
@@ -148,8 +150,16 @@ pub struct RunOutcome {
 #[serde(rename_all = "camelCase")]
 pub struct InitData {
     pub project_dependencies: HashMap<String, f64>,
-    pub remote_cache: bool,
+    pub remote_cache: Option<RemoteCacheKind>,
     pub daemon: bool,
+}
+
+/// The remote cache JS chose: the self-hosted HTTP one, or one only JS can call
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RemoteCacheKind {
+    Http,
+    Js,
 }
 
 /// Typed calls over [`Host::call`]
@@ -635,6 +645,12 @@ impl HostCalls<'_> {
     }
 
     // endregion
+
+    /// `output.warn`
+    pub async fn warn(&self, title: &str, body_lines: &[String]) -> anyhow::Result<()> {
+        self.call_unit("warn", json!({ "title": title, "bodyLines": body_lines }))
+            .await
+    }
 
     pub async fn log(&self, message: &str) -> anyhow::Result<()> {
         self.call_unit("log", json!({ "message": message, "error": false }))

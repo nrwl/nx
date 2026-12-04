@@ -11,12 +11,14 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::native::cache::cache::NxCache;
+use crate::native::cache::http_remote_cache::HttpRemoteCache;
 use crate::native::db::connection::NxDbConnection;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 
 use super::core::{
     BatchGraph, EstimatesSource, LivePids, Orchestrator, OrchestratorConfig, ProbeVerdict,
-    ProducerWait, ReadyWait, StartOutcome, TaskStatic, kill_live_pids,
+    ProducerWait, ReadyWait, RemoteCache, RemoteCacheSource, StartOutcome, TaskStatic,
+    kill_live_pids,
 };
 use super::graph::{IndexedTaskGraph, OrchestratorTaskGraph};
 use super::host::{Host, TaskResult};
@@ -393,6 +395,9 @@ impl NativeTaskOrchestrator {
                         ready_url_source,
                         estimates_source,
                         cache,
+                        Some(Box::new(|| {
+                            Rc::new(Arc::new(HttpRemoteCache::new())) as Rc<dyn RemoteCache>
+                        }) as RemoteCacheSource),
                     );
                     while let Some(job) = jobs_rx.recv().await {
                         tokio::task::spawn_local(job(Rc::clone(&orchestrator)));
