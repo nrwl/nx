@@ -1,5 +1,6 @@
-//! Runs the `nx:run-commands` tasks the host planned, on a pseudo terminal or
-//! as plain child processes, as `runCommands` does.
+//! Runs the tasks the host planned: `nx:run-commands` on a pseudo terminal or
+//! as plain child processes, as `runCommands` does, and JS executors forked
+//! over pipes, as `forkProcessWithPrefixAndNotTTY` does.
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -11,6 +12,8 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[cfg(unix)]
+use futures::FutureExt;
 use napi::Either;
 use serde::Deserialize;
 #[cfg(unix)]
@@ -30,6 +33,8 @@ use crate::native::pseudo_terminal::utf8_carry::Utf8Carry;
 use super::super::graph::TaskIdx;
 use super::super::host::RunOutcome;
 use super::Orchestrator;
+#[cfg(unix)]
+use super::{node_fork, plain_child};
 
 /// Matches `whenStdioClosed`: a descendant can hold the pipes open
 #[cfg(unix)]
@@ -53,6 +58,75 @@ pub struct CommandsPlan {
     pub tty: Option<bool>,
 }
 
+/// What the host planned for a task Rust runs itself
+#[derive(Deserialize, Debug)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TaskPlan {
+    Commands(CommandsPlan),
+    Fork(ForkPlan),
+}
+
+/// A JS executor run in `run-executor.js`, forked with an IPC channel
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ForkPlan {
+    /// `[execPath, ...execArgv, cli]`
+    pub argv: Vec<String>,
+    pub cwd: String,
+    pub env: HashMap<String, String>,
+    /// `{ targetDescription, overrides, taskGraph, isVerbose }`, as JSON
+    pub message: String,
+    pub stream_output: bool,
+}
+
+/// How a child's output reaches the terminal as it comes
+#[derive(Clone, Copy)]
+enum Stream {
+    Off,
+    Raw,
+    /// `addPrefixTransformer()`: non-empty lines only
+    Lines,
+}
+
+impl Stream {
+    fn of(stream_output: bool) -> Self {
+        if stream_output {
+            Stream::Raw
+        } else {
+            Stream::Off
+        }
+    }
+}
+
+/// `formatPrefixedLines` without a prefix: each non-empty line, ended by EOL
+fn format_lines(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 1);
+    let mut push = |line: &str| {
+        if !line.is_empty() {
+            out.push_str(line);
+            out.push('\n');
+        }
+    };
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        let end = match c {
+            '\r' if matches!(chars.peek(), Some((_, '\n'))) => {
+                chars.next();
+                i + 2
+            }
+            '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}' => {
+                i + c.len_utf8()
+            }
+            _ => continue,
+        };
+        push(&text[start..i]);
+        start = end;
+    }
+    push(&text[start..]);
+    out
+}
+
 /// Pids of the children running, for a synchronous kill on process exit
 pub type LivePids = Arc<Mutex<HashSet<u32>>>;
 
@@ -64,6 +138,14 @@ pub fn kill_live_pids(live: &LivePids) {
     for pid in pids {
         kill_process_tree_internal(pid as i32, None);
     }
+}
+
+/// A forked child's channel and the message that starts it
+#[cfg(unix)]
+struct Ipc<'a> {
+    messages: node_fork::IpcReceiver,
+    sender: node_fork::IpcSender,
+    message: &'a str,
 }
 
 pub(super) struct SpawnedTask {
@@ -170,7 +252,7 @@ impl Orchestrator {
     pub(super) async fn run_planned(
         &self,
         task: TaskIdx,
-        plan: CommandsPlan,
+        plan: TaskPlan,
         is_last_task: bool,
     ) -> anyhow::Result<RunOutcome> {
         let handle = Rc::new(SpawnedTask {
@@ -179,13 +261,18 @@ impl Orchestrator {
             done: watch::Sender::new(false),
         });
         self.st().spawned.insert(task, Rc::clone(&handle));
-        let pty = uses_pty(
-            self.config.pty_supported,
-            self.config.tui_enabled,
-            is_last_task,
-            &plan,
-        );
-        let outcome = self.run_commands(task, &plan, pty, &handle).await;
+        let outcome = match &plan {
+            TaskPlan::Commands(plan) => {
+                let pty = uses_pty(
+                    self.config.pty_supported,
+                    self.config.tui_enabled,
+                    is_last_task,
+                    plan,
+                );
+                self.run_commands(task, plan, pty, &handle).await
+            }
+            TaskPlan::Fork(plan) => self.run_fork(task, plan, &handle).await,
+        };
         self.st().spawned.remove(&task);
         handle.done.send_replace(true);
         outcome
@@ -222,7 +309,8 @@ impl Orchestrator {
                     .await?
             } else {
                 // `RunningNodeProcess` prints it before the TUI listens
-                self.emit(header, false, plan, &mut output).await?;
+                self.emit(header, false, Stream::of(plan.stream_output), &mut output)
+                    .await?;
                 self.run_command(&id, pane, command, plan, handle, &mut output)
                     .await?
             };
@@ -230,7 +318,8 @@ impl Orchestrator {
                 if !lone_pty {
                     let warning =
                         format!("Warning: command \"{command}\" exited with non-zero status code");
-                    self.emit(&warning, true, plan, &mut output).await?;
+                    self.emit(&warning, true, Stream::of(plan.stream_output), &mut output)
+                        .await?;
                     if plan.parallel {
                         code = 1;
                     }
@@ -268,22 +357,117 @@ impl Orchestrator {
         handle: &SpawnedTask,
         output: &mut String,
     ) -> anyhow::Result<i32> {
-        use super::plain_child;
-        use tokio::net::unix::pipe::Receiver;
-        use tokio::sync::oneshot;
-
+        let stream = Stream::of(plan.stream_output);
         let spawn_start = profiler::start();
         let stdin = plain_child::inherited_stdin();
         let spawned = plain_child::spawn(command, &plan.cwd, &plan.env, stdin);
         profiler::record("orchestrator:spawn", spawn_start);
-        let child = match spawned {
-            Ok(child) => child,
+        match spawned {
+            Ok(child) => {
+                self.watch_child(id, pane, child, None, stream, handle, output)
+                    .await
+            }
             Err(e) => {
                 let message = format!("Error: spawn /bin/sh {e}");
-                self.emit(&message, true, plan, output).await?;
-                return Ok(1);
+                self.emit(&message, true, stream, output).await?;
+                Ok(1)
+            }
+        }
+    }
+
+    /// `forkProcessWithPrefixAndNotTTY`: the executor in its own Node, told
+    /// what to run over IPC
+    #[cfg(unix)]
+    async fn run_fork(
+        &self,
+        task: TaskIdx,
+        plan: &ForkPlan,
+        handle: &SpawnedTask,
+    ) -> anyhow::Result<RunOutcome> {
+        let id = self.id(task);
+        // As `launchTask` does for a forked task without a pty
+        let pane = self.config.tui.as_ref().map(|tui| {
+            tui.register_running_plain_task(id.clone());
+            id.as_str()
+        });
+        let stream = if plan.stream_output {
+            Stream::Lines
+        } else {
+            Stream::Off
+        };
+        let mut output = String::new();
+        if handle.killed.get() {
+            return Ok(RunOutcome {
+                code: 143,
+                terminal_output: output,
+            });
+        }
+        let spawn_start = profiler::start();
+        let forked = node_fork::fork(&plan.argv, &plan.cwd, &plan.env);
+        profiler::record("orchestrator:spawn", spawn_start);
+        let code = match forked {
+            Ok(node) => {
+                let ipc = Ipc {
+                    messages: node.messages,
+                    sender: node.sender,
+                    message: &plan.message,
+                };
+                self.watch_child(
+                    &id,
+                    pane,
+                    node.child,
+                    Some(ipc),
+                    stream,
+                    handle,
+                    &mut output,
+                )
+                .await?
+            }
+            Err(e) => {
+                let program = plan.argv.first().map_or("", String::as_str);
+                self.emit(
+                    &format!("Error: spawn {program} {e}"),
+                    true,
+                    stream,
+                    &mut output,
+                )
+                .await?;
+                1
             }
         };
+        Ok(RunOutcome {
+            code,
+            terminal_output: output,
+        })
+    }
+
+    #[cfg(not(unix))]
+    async fn run_fork(
+        &self,
+        _: TaskIdx,
+        _: &ForkPlan,
+        _: &SpawnedTask,
+    ) -> anyhow::Result<RunOutcome> {
+        anyhow::bail!("JS forks executors on this platform")
+    }
+
+    /// Reads a spawned child until it exits and its pipes close, or a
+    /// descendant holds them past the drain. Returns its exit code.
+    #[cfg(unix)]
+    #[allow(clippy::too_many_arguments)]
+    async fn watch_child(
+        &self,
+        id: &str,
+        pane: Option<&str>,
+        child: plain_child::PlainChild,
+        ipc: Option<Ipc<'_>>,
+        stream: Stream,
+        handle: &SpawnedTask,
+        output: &mut String,
+    ) -> anyhow::Result<i32> {
+        use tokio::net::unix::pipe::Receiver;
+        use tokio::sync::oneshot;
+
         let pid = child.pid;
         handle.pid.set(Some(pid));
         self.live_pids().lock().unwrap().insert(pid);
@@ -307,40 +491,65 @@ impl Orchestrator {
             self.calls().task_process_started(id, pid).await?;
         }
 
+        let (mut messages, mut sending) = match ipc {
+            Some(Ipc {
+                messages,
+                mut sender,
+                message,
+            }) => {
+                // Sent while the output is read: a child blocked writing a
+                // full pipe reads no messages. The sender is kept, as closing
+                // the channel would fail the child's `process.send`.
+                let sending = async move {
+                    let _ = sender.send(message).await;
+                    sender
+                }
+                .boxed_local();
+                (Some(messages), Some(sending))
+            }
+            None => (None, None),
+        };
+        let mut _sender = None;
         let mut stdout = Pipe::new(Receiver::from_owned_fd(child.stdout).ok());
         let mut stderr = Pipe::new(Receiver::from_owned_fd(child.stderr).ok());
-        let status = loop {
+        let messages_open =
+            |m: &Option<node_fork::IpcReceiver>| m.as_ref().is_some_and(|m| m.open());
+        let mut code = None;
+        let drain = tokio::time::sleep(Duration::MAX);
+        tokio::pin!(drain);
+        while code.is_none() || stdout.open() || stderr.open() || messages_open(&messages) {
             tokio::select! {
                 biased;
-                text = stdout.read(), if stdout.open() => self.emit_output(pane, &text, false, plan, output).await?,
-                text = stderr.read(), if stderr.open() => self.emit_output(pane, &text, true, plan, output).await?,
-                _ = &mut exited => {
+                text = stdout.read(), if stdout.open() => self.emit_output(pane, &text, false, stream, output).await?,
+                text = stderr.read(), if stderr.open() => self.emit_output(pane, &text, true, stream, output).await?,
+                message = async { messages.as_mut().unwrap().recv().await }, if messages_open(&messages) => {
+                    // Re-emitted, as `NodeChildProcessWithNonDirectOutput` does
+                    if let Some(message) = message {
+                        self.calls().send_to_parent(&message).await?;
+                    }
+                }
+                sender = async { sending.as_mut().unwrap().await }, if sending.is_some() => {
+                    sending = None;
+                    _sender = Some(sender);
+                }
+                _ = &mut exited, if code.is_none() => {
                     let status = plain_child::reap(pid);
                     // Reaped: its pid may be reused from here on
                     handle.pid.set(None);
                     self.live_pids().lock().unwrap().remove(&pid);
-                    break status;
+                    code = Some(status.map_or(1, |status| signal_to_code(&status)));
+                    // Matches `whenStdioClosed`: a descendant can hold the pipes open
+                    drain.as_mut().reset(tokio::time::Instant::now() + DRAIN_AFTER_EXIT);
                 }
-            }
-        };
-
-        let drain = tokio::time::sleep(DRAIN_AFTER_EXIT);
-        tokio::pin!(drain);
-        while stdout.open() || stderr.open() {
-            tokio::select! {
-                biased;
-                text = stdout.read(), if stdout.open() => self.emit_output(pane, &text, false, plan, output).await?,
-                text = stderr.read(), if stderr.open() => self.emit_output(pane, &text, true, plan, output).await?,
-                _ = &mut drain => break,
+                _ = &mut drain, if code.is_some() => break,
             }
         }
         // A descendant still holds a pipe: keep what arrived
-        self.emit_output(pane, &stdout.carry.flush(), false, plan, output)
+        self.emit_output(pane, &stdout.carry.flush(), false, stream, output)
             .await?;
-        self.emit_output(pane, &stderr.carry.flush(), true, plan, output)
+        self.emit_output(pane, &stderr.carry.flush(), true, stream, output)
             .await?;
-
-        Ok(status.map_or(1, |status| signal_to_code(&status)))
+        Ok(code.unwrap_or(1))
     }
 
     /// A child's output, which the TUI shows in the task's pane as it comes
@@ -350,7 +559,7 @@ impl Orchestrator {
         pane: Option<&str>,
         text: &str,
         stderr: bool,
-        plan: &CommandsPlan,
+        stream: Stream,
         output: &mut String,
     ) -> anyhow::Result<()> {
         if let (Some(id), Some(tui)) = (pane, &self.config.tui) {
@@ -358,21 +567,28 @@ impl Orchestrator {
                 tui.append_plain_task_output(id.to_string(), text.to_string());
             }
         }
-        self.emit(text, stderr, plan, output).await
+        self.emit(text, stderr, stream, output).await
     }
 
     async fn emit(
         &self,
         text: &str,
         stderr: bool,
-        plan: &CommandsPlan,
+        stream: Stream,
         output: &mut String,
     ) -> anyhow::Result<()> {
         if text.is_empty() {
             return Ok(());
         }
-        if plan.stream_output {
-            self.calls().write_task_output(text, stderr).await?;
+        match stream {
+            Stream::Off => {}
+            Stream::Raw => self.calls().write_task_output(text, stderr).await?,
+            Stream::Lines => {
+                let lines = format_lines(text);
+                if !lines.is_empty() {
+                    self.calls().write_task_output(&lines, stderr).await?;
+                }
+            }
         }
         output.push_str(text);
         Ok(())
@@ -498,6 +714,16 @@ impl Orchestrator {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lines_split_as_add_prefix_transformer_splits_them() {
+        assert_eq!(
+            super::format_lines("a\r\nb\n\nc\rd\u{0B}e\u{0C}f\u{85}g\u{2028}h\u{2029}i"),
+            "a\nb\nc\nd\ne\nf\ng\nh\ni\n"
+        );
+        assert_eq!(super::format_lines("\n\r\n"), "");
+        assert_eq!(super::format_lines("no end"), "no end\n");
+    }
+
     use super::{CommandsPlan, message_to_code, uses_pty};
 
     fn plan(commands: usize, parallel: bool) -> CommandsPlan {
