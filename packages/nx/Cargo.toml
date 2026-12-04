@@ -73,7 +73,10 @@ vt100-ctt = { git = "https://github.com/JamesHenry/vt100-rust", rev = "b15dc3b0f
 serde = "1.0.219"
 serde_json = "1.0.140"
 schemars = "1.2.3"
-ts-rs = { version = "12.0.1", features = ["serde-json-impl", "no-serde-warnings"] }
+ts-rs = { version = "12.0.1", features = [
+  "serde-json-impl",
+  "no-serde-warnings",
+] }
 static_assertions = "1.1"
 wrap-ansi = "0.1"
 
