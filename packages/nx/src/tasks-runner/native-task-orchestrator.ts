@@ -7,7 +7,12 @@ import type { ProjectGraph } from '../config/project-graph';
 import type { Task, TaskGraph } from '../config/task-graph';
 import type { DaemonClient } from '../daemon/client/client';
 import { getTaskDetails, hashTask, hashTasks } from '../hasher/hash-task';
-import type { TaskHasher } from '../hasher/task-hasher';
+import { nativeTaskGraph } from '../hasher/native-task-hasher-impl';
+import {
+  hashTaskCommand,
+  nativeHashingOf,
+  type TaskHasher,
+} from '../hasher/task-hasher';
 import {
   BatchStatus,
   type CachedOutputs,
@@ -23,6 +28,7 @@ import {
   type NativeProducerWait,
   TaskReadiness,
   type TaskOutputs,
+  type HashInputs,
 } from '../native';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import type { NxArgs } from '../utils/command-line-utils';
@@ -93,6 +99,7 @@ import {
   getExecutorNameForTask,
   getTaskHash,
   hashTaskOverrides,
+  getCustomHasher,
 } from './utils';
 
 const DISPLAY_STATUSES = {
@@ -241,9 +248,10 @@ export class NativeTaskOrchestrator {
     private readonly fullTaskGraph: TaskGraph = taskGraph,
     private readonly hashingDeferredTaskIds?: ReadonlySet<string>
   ) {
+    const nativeHashing = nativeHashingOf(hasher);
     const graph = toOrchestratorTaskGraph(taskGraph);
     const statics = graph.tasks.map(({ id }) =>
-      this.readTaskStatic(taskGraph.tasks[id])
+      this.readTaskStatic(taskGraph.tasks[id], !!nativeHashing)
     );
     const readyProducers: Record<string, string[]> = {};
     for (const task of Object.values(taskGraph.tasks)) {
@@ -293,6 +301,9 @@ export class NativeTaskOrchestrator {
       IS_WASM ? null : getLocalDbConnection(),
       IS_WASM ? null : getDbConnection(),
       this.cache.nativeCache,
+      nativeHashing?.hasher ?? null,
+      nativeHashing?.planner ?? null,
+      nativeHashing ? nativeTaskGraph(fullTaskGraph) : null,
       (call) => this.host(call),
       forkedTaskExecutor
         ? null
@@ -303,7 +314,10 @@ export class NativeTaskOrchestrator {
 
   // What the schedule asks about a task, read once; a lookup that throws is
   // reported where the schedule asks, as `TasksSchedule` does
-  private readTaskStatic(task: Task): NativeOrchestratorTaskStatic {
+  private readTaskStatic(
+    task: Task,
+    hashesInRust: boolean
+  ): NativeOrchestratorTaskStatic {
     const result: NativeOrchestratorTaskStatic = {
       hasBatchImplementation: false,
       preferBatch: false,
@@ -327,6 +341,15 @@ export class NativeTaskOrchestrator {
       result.preferBatch = !!preferBatch;
     } catch (e) {
       result.batchInfoError = errorMessage(e);
+    }
+    if (hashesInRust) {
+      try {
+        if (!getCustomHasher(task, this.projects)) {
+          result.commandHash = hashTaskCommand(task);
+        }
+      } catch {
+        // Left to `hashTasks`, which reports it
+      }
     }
     return result;
   }
@@ -958,6 +981,52 @@ export class NativeTaskOrchestrator {
       }
       return Object.fromEntries(
         tasks.filter((t) => t.hash).map((t) => [t.id, t.hash])
+      );
+    },
+
+    taskEnvs: async ({ taskIds }: { taskIds: string[] }) => {
+      const envs = taskIds.map((id) =>
+        getTaskSpecificEnv(this.task(id), this.projectGraph)
+      );
+      const base = envs[0] ?? {};
+      return {
+        base,
+        overlays: Object.fromEntries(
+          taskIds.map((id, i) => [id, envOverlay(base, envs[i])])
+        ),
+        collectInputs: getTaskIOService().hasTaskInputSubscribers(),
+      };
+    },
+
+    setTaskHashes: async ({
+      hashes,
+    }: {
+      hashes: {
+        taskId: string;
+        value: string;
+        details: Record<string, string>;
+        inputs: HashInputs | null;
+      }[];
+    }) => {
+      const io = getTaskIOService();
+      for (const { taskId, value, details, inputs } of hashes) {
+        const task = this.task(taskId);
+        task.hash = value;
+        task.hashDetails = {
+          command: hashTaskCommand(task),
+          nodes: details,
+          implicitDeps: {},
+          runtime: {},
+        };
+        if (inputs) {
+          io.notifyTaskInputs(taskId, inputs);
+        }
+      }
+      this.taskDetails?.recordTaskDetails(
+        hashes.map(({ taskId, value }) => {
+          const { project, target, configuration } = this.task(taskId).target;
+          return { hash: value, project, target, configuration };
+        })
       );
     },
 
@@ -1649,4 +1718,14 @@ export class NativeTaskOrchestrator {
       process.exit(1);
     },
   };
+}
+
+/** `env` as changes to `base`, so a wave's shared env crosses to Rust once */
+export function envOverlay(base: NodeJS.ProcessEnv, env: NodeJS.ProcessEnv) {
+  const set: Record<string, string> = {};
+  for (const key in env) {
+    if (env[key] !== base[key]) set[key] = env[key]!;
+  }
+  const unset = Object.keys(base).filter((key) => !(key in env));
+  return { set, unset };
 }

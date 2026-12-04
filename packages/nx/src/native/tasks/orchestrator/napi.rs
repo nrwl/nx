@@ -13,7 +13,10 @@ use tokio::sync::{mpsc, oneshot};
 use crate::native::cache::cache::NxCache;
 use crate::native::cache::http_remote_cache::HttpRemoteCache;
 use crate::native::db::connection::NxDbConnection;
+use crate::native::tasks::hash_planner::HashPlanner;
+use crate::native::tasks::task_hasher::TaskHasher;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
+use crate::native::tasks::types::TaskGraph;
 
 use super::core::{
     BatchGraph, EstimatesSource, LivePids, Orchestrator, OrchestratorConfig, ProbeVerdict,
@@ -21,6 +24,7 @@ use super::core::{
     kill_live_pids,
 };
 use super::graph::{IndexedTaskGraph, OrchestratorTaskGraph};
+use super::hashing::{NativeHasher, TaskHashing};
 use super::host::{Host, TaskResult};
 use super::schedule_napi::NativeScheduledBatch;
 use crate::native::tasks::running_tasks_service::RunningTasksService;
@@ -78,6 +82,8 @@ pub struct NativeOrchestratorTaskStatic {
     pub overrides_hash: String,
     /// Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does
     pub hash: Option<String>,
+    /// `hashTaskCommand`, for a task without a custom hasher
+    pub command_hash: Option<String>,
 }
 
 #[napi(object)]
@@ -280,6 +286,12 @@ impl NativeTaskOrchestrator {
             &External<Arc<Mutex<NxDbConnection>>>,
         >,
         cache: &NxCache,
+        // The in-process hasher's, so tasks without a custom hasher hash here
+        hasher: Option<&TaskHasher>,
+        planner: Option<&HashPlanner>,
+        #[napi(ts_arg_type = "ExternalObject<TaskGraph> | null")] hash_graph: Option<
+            &External<TaskGraph>,
+        >,
         #[napi(ts_arg_type = "(call: HostCall) => Promise<any>")] host: HostFn,
         #[napi(ts_arg_type = "ExternalObject<TaskProcessRegistrar> | null")] task_processes: Option<
             &External<TaskProcessRegistrar>,
@@ -308,6 +320,7 @@ impl NativeTaskOrchestrator {
                 has_outputs: s.has_outputs,
                 overrides_hash: s.overrides_hash,
                 hash: s.hash,
+                command_hash: s.command_hash,
             })
             .collect();
         let config = OrchestratorConfig {
@@ -340,6 +353,16 @@ impl NativeTaskOrchestrator {
         let db = db.map(|db| Arc::clone(db));
         let history_db = history_db.map(|db| Arc::clone(db));
         let cache = Arc::new(cache.clone());
+        let hashing = match (hasher, planner, hash_graph) {
+            (Some(hasher), Some(planner), Some(graph)) => Some(Arc::new(NativeHasher {
+                hasher: hasher.clone(),
+                planner: planner.clone(),
+                graph: (**graph).clone(),
+                cwd: std::env::current_dir()?.to_string_lossy().into_owned(),
+            })
+                as Arc<dyn TaskHashing>),
+            _ => None,
+        };
         let tracker_ids = options
             .invocation_root_pid
             .map(|root| (root, options.invocation_ancestor_pids));
@@ -398,6 +421,7 @@ impl NativeTaskOrchestrator {
                         Some(Box::new(|| {
                             Rc::new(Arc::new(HttpRemoteCache::new())) as Rc<dyn RemoteCache>
                         }) as RemoteCacheSource),
+                        hashing,
                     );
                     while let Some(job) = jobs_rx.recv().await {
                         tokio::task::spawn_local(job(Rc::clone(&orchestrator)));

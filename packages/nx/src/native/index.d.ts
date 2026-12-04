@@ -115,6 +115,7 @@ export declare class HashPlanInspector {
   inspectInputs(hashPlans: ExternalObject<Record<string, Array<HashInstruction>>>): Record<string, HashInputs>
 }
 
+/** Shares its state, memos included, with clones such as the native orchestrator's */
 export declare class HashPlanner {
   constructor(nxJson: NxJson, projectGraph: ExternalObject<ProjectGraph>)
   /**
@@ -159,7 +160,7 @@ export declare class LogMatcher {
 }
 
 export declare class NativeTaskOrchestrator {
-  constructor(graph: OrchestratorTaskGraph, statics: Array<NativeOrchestratorTaskStatic>, options: NativeOrchestratorOptions, db: ExternalObject<NxDbConnection> | null, historyDb: ExternalObject<NxDbConnection> | null, cache: NxCache, host: (call: HostCall) => Promise<any>, taskProcesses?: ExternalObject<TaskProcessRegistrar> | null, tui?: AppLifeCycle | undefined | null)
+  constructor(graph: OrchestratorTaskGraph, statics: Array<NativeOrchestratorTaskStatic>, options: NativeOrchestratorOptions, db: ExternalObject<NxDbConnection> | null, historyDb: ExternalObject<NxDbConnection> | null, cache: NxCache, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, taskProcesses?: ExternalObject<TaskProcessRegistrar> | null, tui?: AppLifeCycle | undefined | null)
   init(): Promise<undefined>
   /** `run()`: init, the loops until done or stopped, then cleanup */
   run(discrete: number, continuous: number): Promise<Array<NativeTaskStatusEntry>>
@@ -370,6 +371,7 @@ export declare class TaskDetails {
   recordTaskDetails(tasks: Array<HashedTask>): void
 }
 
+/** Shares its state, caches included, with clones such as the native orchestrator's */
 export declare class TaskHasher {
   constructor(workspaceRoot: string, projectGraph: ExternalObject<ProjectGraph>, projectFileMap: ExternalObject<Record<string, Array<FileData>>>, allWorkspaceFiles: ExternalObject<Array<FileData>>, tsConfig: Buffer, tsConfigPaths: Record<string, Array<string>>, rootTsconfigPath: string | undefined | null, options: HasherOptions | undefined | null, ignoredIndex: ExternalObject<IgnoredIndexReader>)
   /**
@@ -1235,6 +1237,8 @@ export interface NativeOrchestratorTaskStatic {
   overridesHash: string
   /** Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does */
   hash?: string
+  /** `hashTaskCommand`, for a task without a custom hasher */
+  commandHash?: string
 }
 
 export interface NativeProbeVerdict {

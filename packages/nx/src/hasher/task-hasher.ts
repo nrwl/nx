@@ -229,6 +229,31 @@ export class DaemonBasedTaskHasher implements TaskHasher {
   }
 }
 
+/** Hashers that only forward to an in-process hasher, as `run-command`'s does */
+const forwarders = new WeakMap<TaskHasher, InProcessTaskHasher>();
+
+export function forwardsTo<T extends TaskHasher>(
+  forwarder: T,
+  hasher: TaskHasher
+): T {
+  if (hasher.constructor === InProcessTaskHasher) {
+    forwarders.set(forwarder, hasher as InProcessTaskHasher);
+  }
+  return forwarder;
+}
+
+/**
+ * The native hasher and planner behind `hasher`, when Rust hashes as it would.
+ * Only the plain in-process hasher: a subclass may hash differently.
+ */
+export function nativeHashingOf(hasher: TaskHasher) {
+  const inProcess =
+    hasher.constructor === InProcessTaskHasher
+      ? (hasher as InProcessTaskHasher)
+      : forwarders.get(hasher);
+  return inProcess?.nativeHashing() ?? null;
+}
+
 export class InProcessTaskHasher implements TaskHasher {
   private taskHasher: TaskHasherImpl;
 
@@ -254,6 +279,23 @@ export class InProcessTaskHasher implements TaskHasher {
       },
       this.planningContext
     );
+  }
+
+  /**
+   * The native hasher and planner, for the native orchestrator to hash with
+   * off the JS thread. Null with Ultracache configurations, which plan in JS.
+   */
+  nativeHashing(): {
+    hasher: NativeTaskHasherImpl['hasher'];
+    planner: NativeTaskHasherImpl['planner'];
+  } | null {
+    if (
+      this.ultracacheConfigurations ||
+      !(this.taskHasher instanceof NativeTaskHasherImpl)
+    ) {
+      return null;
+    }
+    return { hasher: this.taskHasher.hasher, planner: this.taskHasher.planner };
   }
 
   async hashTasks(
@@ -322,7 +364,7 @@ export class InProcessTaskHasher implements TaskHasher {
   }
 
   private createHashDetails(task: Task, res: PartialHash): Hash {
-    const command = this.hashCommand(task);
+    const command = hashTaskCommand(task);
     return {
       value: hashArray([res.value, command]),
       details: {
@@ -334,22 +376,23 @@ export class InProcessTaskHasher implements TaskHasher {
       inputs: res.inputs,
     };
   }
+}
 
-  private hashCommand(task: Task): string {
-    const overrides = { ...task.overrides };
-    delete overrides['__overrides_unparsed__'];
-    const sortedOverrides: Record<string, unknown> = {};
-    for (let k of Object.keys(overrides).sort()) {
-      sortedOverrides[k] = overrides[k];
-    }
-
-    return hashArray([
-      task.target.project ?? '',
-      task.target.target ?? '',
-      task.target.configuration ?? '',
-      JSON.stringify(sortedOverrides),
-    ]);
+/** The part of a task's hash that `createHashDetails` adds to the planned hash */
+export function hashTaskCommand(task: Task): string {
+  const overrides = { ...task.overrides };
+  delete overrides['__overrides_unparsed__'];
+  const sortedOverrides: Record<string, unknown> = {};
+  for (let k of Object.keys(overrides).sort()) {
+    sortedOverrides[k] = overrides[k];
   }
+
+  return hashArray([
+    task.target.project ?? '',
+    task.target.target ?? '',
+    task.target.configuration ?? '',
+    JSON.stringify(sortedOverrides),
+  ]);
 }
 
 export type ExpandedSelfInput =

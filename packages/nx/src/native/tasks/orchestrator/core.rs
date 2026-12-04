@@ -17,15 +17,17 @@ use tokio::sync::Notify;
 
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult, NxCache};
 use crate::native::cache::http_remote_cache::HttpRemoteCache;
+use crate::native::hasher::hash_array;
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::types::TaskTarget;
 use crate::native::workspace::outputs_tracking::OutputFile;
 
 use super::graph::{IndexedTaskGraph, OrchestratorTask, TaskIdx};
+use super::hashing::TaskHashing;
 use super::host::{
-    CachedTask, DisplayStatus, Host, HostCalls, PostRun, RecordedOutputs, RemoteCacheKind,
-    StatusUpdate, TaskResult, TaskStatus,
+    CachedTask, DisplayStatus, HashedTask, Host, HostCalls, PostRun, RecordedOutputs,
+    RemoteCacheKind, StatusUpdate, TaskResult, TaskStatus,
 };
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
 
@@ -55,6 +57,8 @@ pub struct TaskStatic {
     /// `hashTaskOverrides`
     pub overrides_hash: String,
     pub hash: Option<String>,
+    /// `hashTaskCommand`, set when the task has no custom hasher and may hash in Rust
+    pub command_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -370,6 +374,8 @@ pub struct Orchestrator {
     cache: Arc<dyn LocalCache>,
     /// Without one, the HTTP cache is reached through the host
     http_cache_source: Option<RemoteCacheSource>,
+    /// Without one, every task hashes through the host
+    hashing: Option<Arc<dyn TaskHashing>>,
     pid: u32,
     schedule: RefCell<TasksSchedule>,
     st: RefCell<State>,
@@ -443,6 +449,7 @@ impl Orchestrator {
         estimates_source: Option<EstimatesSource>,
         cache: Arc<dyn LocalCache>,
         http_cache_source: Option<RemoteCacheSource>,
+        hashing: Option<Arc<dyn TaskHashing>>,
     ) -> Rc<Self> {
         let schedule = TasksSchedule::new(Arc::clone(&graph), config.probed_producers.clone());
         Rc::new(Self {
@@ -461,6 +468,7 @@ impl Orchestrator {
             estimates_source,
             cache,
             http_cache_source,
+            hashing,
             pid: std::process::id(),
             wake: Notify::new(),
             stop: Notify::new(),
@@ -879,10 +887,63 @@ impl Orchestrator {
     // region processing
 
     async fn hash_tasks(&self, tasks: &[TaskIdx], rehash: bool) -> anyhow::Result<()> {
-        let hashes = self.calls().hash_tasks(&self.ids(tasks), rehash).await?;
+        let (native, js): (Vec<TaskIdx>, Vec<TaskIdx>) = tasks
+            .iter()
+            .partition(|&&t| self.hashing.is_some() && self.statics[t].command_hash.is_some());
+        let in_js = async {
+            if js.is_empty() {
+                return Ok(());
+            }
+            let hashes = self.calls().hash_tasks(&self.ids(&js), rehash).await?;
+            let mut st = self.st();
+            for &t in &js {
+                st.hashes[t] = hashes.get(self.graph.id(t)).cloned();
+            }
+            Ok(())
+        };
+        let (in_js, natively) = futures::join!(in_js, self.hash_natively(&native, rehash));
+        in_js.and(natively)
+    }
+
+    /// JS builds the envs and takes the results; planning and hashing run here
+    async fn hash_natively(&self, tasks: &[TaskIdx], rehash: bool) -> anyhow::Result<()> {
+        let to_hash: Vec<TaskIdx> = {
+            let st = self.st.borrow();
+            tasks
+                .iter()
+                .copied()
+                .filter(|&t| rehash || st.hashes[t].is_none())
+                .collect()
+        };
+        let Some(hashing) = self.hashing.clone().filter(|_| !to_hash.is_empty()) else {
+            return Ok(());
+        };
+        let ids = self.ids(&to_hash);
+        let envs = self.calls().task_envs(&ids).await?;
+        let collect_inputs = envs.collect_inputs;
+        let envs = envs.per_task();
+        let mut partial = blocking(move || hashing.hash(ids, envs, collect_inputs)).await?;
+        let hashed = to_hash
+            .iter()
+            .map(|&t| {
+                let id = self.graph.id(t);
+                let hash = partial
+                    .remove(id)
+                    .ok_or_else(|| anyhow!("The native hasher returned no hash for {id}"))?;
+                let command = self.statics[t].command_hash.clone();
+                Ok(HashedTask {
+                    task_id: id.to_string(),
+                    // `createHashDetails`
+                    value: hash_array(vec![Some(hash.value), command]),
+                    details: hash.details,
+                    inputs: hash.inputs,
+                })
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        self.calls().set_task_hashes(&hashed).await?;
         let mut st = self.st();
-        for &t in tasks {
-            st.hashes[t] = hashes.get(self.graph.id(t)).cloned();
+        for (&t, hashed) in to_hash.iter().zip(hashed) {
+            st.hashes[t] = Some(hashed.value);
         }
         Ok(())
     }
