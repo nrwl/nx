@@ -2,6 +2,8 @@ mod find_matching_projects;
 mod get_mod_time;
 pub mod json;
 pub mod json_diff;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod message_pack;
 pub mod native_experiment;
 mod normalize_trait;
 pub mod owned_dir;

@@ -264,7 +264,7 @@ describe('serialize', () => {
   });
 
   it('uses v8 when the v8 serializer is enabled', () => {
-    vi.stubEnv('NX_USE_V8_SERIALIZER', 'true');
+    vi.stubEnv('NX_USE_BINARY_SERIALIZER', 'true');
 
     expect(v8_deserialize(serialize({ a: 1 }))).toEqual({ a: 1 });
   });
