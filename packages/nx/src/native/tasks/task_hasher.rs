@@ -18,14 +18,14 @@ use crate::native::{
 };
 use crate::native::{
     tasks::hashers::{
-        DiskBatch, FilesExpansion, FilesExpansionCache, JsonHashResult, FolderStateCache,
-        ProjectFileIndicesCache, ProjectFileSetCache, Source, TrackedBatch,
-        WorkspaceFileIndex, WorkspaceFileIndicesCache, WorkspaceFileSetCache,
-        collect_project_file_paths_cached, collect_project_files,
-        collect_workspace_file_paths_cached, expand_cached, expand_globs, expand_task_outputs,
-        file_hashes, fold_file_hashes, hash_all_externals, hash_external, hash_files,
-        hash_folder_state_cached, hash_json_files, hash_project_config, hash_project_files_cached,
-        hash_task_output, hash_tsconfig_selectively, hash_workspace_files_cached, output_prefixes,
+        DiskBatch, FilesExpansion, FilesExpansionCache, FolderStateCache, JsonHashResult,
+        ProjectFileIndicesCache, ProjectFileSetCache, Source, TrackedBatch, WorkspaceFileIndex,
+        WorkspaceFileIndicesCache, WorkspaceFileSetCache, collect_project_file_paths_cached,
+        collect_project_files, collect_workspace_file_paths_cached, expand_cached, expand_globs,
+        expand_task_outputs, file_hashes, fold_file_hashes, hash_all_externals, hash_external,
+        hash_files, hash_folder_state_cached, hash_json_files, hash_project_config,
+        hash_project_files_cached, hash_task_output, hash_tsconfig_selectively,
+        hash_workspace_files_cached, output_prefixes,
     },
     types::FileData,
     walker::{PathPredicate, is_normalized_disk_root},

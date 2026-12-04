@@ -3,6 +3,7 @@
 //! file counts as changed whenever it is in the diff. Each is read at both
 //! revisions only when some instruction asks about it.
 
+use ignore::gitignore::Gitignore;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
@@ -12,11 +13,12 @@ use std::sync::{Arc, OnceLock};
 
 use crate::native::project_graph::types::ProjectGraph;
 use crate::native::project_graph::utils::{create_project_root_mappings, find_project_for_path};
-use crate::native::tasks::hashers::OnceCache;
+use crate::native::tasks::hashers::{OnceCache, file_kind};
 use crate::native::tasks::types::JsonFileSetInput;
 use crate::native::utils::command::create_command;
 use crate::native::utils::json_diff::{MODIFIED, Ordered, json_changes, parse_ordered};
 use crate::native::utils::path::normalize_js_path;
+use crate::native::walker::create_walker;
 
 const ROOT_TSCONFIG_FILES: [&str; 2] = ["tsconfig.base.json", "tsconfig.json"];
 
@@ -37,6 +39,9 @@ pub(crate) struct ChangedContents<'a> {
     selective: bool,
     json: OnceCache<Option<Vec<Vec<String>>>>,
     ts_config: OnceLock<TsConfigTouch>,
+    /// Per folder, the names of the files directly in it, by kind.
+    folders: OnceCache<HashMap<String, HashSet<String>>>,
+    changed: OnceLock<HashSet<String>>,
 }
 
 /// Which `TsConfiguration` instructions a root tsconfig change reaches.
@@ -62,6 +67,8 @@ impl Default for ChangedContents<'_> {
             selective: false,
             json: OnceCache::new(),
             ts_config: OnceLock::new(),
+            folders: OnceCache::new(),
+            changed: OnceLock::new(),
         }
     }
 }
@@ -84,7 +91,40 @@ impl<'a> ChangedContents<'a> {
             selective,
             json: OnceCache::new(),
             ts_config: OnceLock::new(),
+            folders: OnceCache::new(),
+            changed: OnceLock::new(),
         }
+    }
+
+    /// Whether the change to `file` can move its folder's state, the kinds of
+    /// files the folder holds. A file still there moves it when every file of
+    /// its kind in the folder changed: the kind may be new. A deleted one when
+    /// no file of its kind is left. An edit to the only file of its kind
+    /// counts too, since the diff does not say whether the file is new.
+    pub(crate) fn moves_folder_state(&self, file: &str) -> bool {
+        let (folder, name) = file.rsplit_once('/').unwrap_or(("", file));
+        let Ok(folder_kinds) = self.folders.get_or_try_init(folder.to_string(), || {
+            Ok::<_, Infallible>(self.files.kinds_in(folder))
+        });
+        let Some(names) = folder_kinds.get(file_kind(name)) else {
+            return true;
+        };
+        if !names.contains(name) {
+            return false;
+        }
+        let changed = self.changed.get_or_init(|| {
+            self.changed_files
+                .iter()
+                .map(|file| normalize_js_path(file))
+                .collect()
+        });
+        names.iter().all(|other| {
+            changed.contains(&if folder.is_empty() {
+                other.clone()
+            } else {
+                format!("{folder}/{other}")
+            })
+        })
     }
 
     /// Whether `file`, read through `json`'s field filters, can hash differently.
@@ -165,6 +205,34 @@ impl<'a> ChangedContents<'a> {
 }
 
 impl Revisions<'_> {
+    /// The files directly in `folder` that Nx's file map holds, by kind: the
+    /// walk that builds the file map, from the workspace's ignore files.
+    fn kinds_in(&self, folder: &str) -> HashMap<String, HashSet<String>> {
+        let directory = self.workspace_root.join(folder);
+        let mut walker = create_walker(&directory, true);
+        walker.max_depth(Some(1));
+        // The walk starts below the workspace root, so it does not read the
+        // root `.nxignore` on its own.
+        let (nx_ignore, _) = Gitignore::new(self.workspace_root.join(".nxignore"));
+        let mut kinds: HashMap<String, HashSet<String>> = HashMap::new();
+        for entry in walker.build().flatten() {
+            if entry.depth() != 1
+                || !entry.file_type().is_some_and(|t| t.is_file())
+                || nx_ignore
+                    .matched_path_or_any_parents(entry.path(), false)
+                    .is_ignore()
+            {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            kinds
+                .entry(file_kind(&name).to_string())
+                .or_default()
+                .insert(name);
+        }
+        kinds
+    }
+
     /// Both versions of `file`, or `None` when there is no diff to read or a
     /// version is missing.
     fn both(&self, file: &str) -> Option<(Vec<u8>, Vec<u8>)> {
