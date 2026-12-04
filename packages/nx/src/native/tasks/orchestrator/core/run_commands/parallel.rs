@@ -258,11 +258,8 @@ impl Orchestrator {
             };
             let pid = process.pid;
             child.pid.set(Some(pid));
+            // Before its watcher runs, so a kill finds it
             handle.pids.borrow_mut().insert(pid);
-            // A kill that came before this command started
-            if handle.killed.get() {
-                self.kill_command(pid);
-            }
             let (this, handle, prefixer, events) = (
                 Rc::clone(self),
                 Rc::clone(handle),

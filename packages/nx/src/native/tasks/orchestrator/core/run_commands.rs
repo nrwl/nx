@@ -546,6 +546,10 @@ impl Orchestrator {
         let pid = child.pid;
         handle.pids.borrow_mut().insert(pid);
         self.live_pids().lock().unwrap().insert(pid);
+        // A kill during an await before the spawn found no pid to signal
+        if handle.killed.get() {
+            kill_process_tree_graceful(pid as i32, Some(Either::A("SIGTERM".into())), None).await;
+        }
         if let Some(task_processes) = &self.config.task_processes {
             task_processes.register_task_process(id.to_string(), pid as i32);
         }
