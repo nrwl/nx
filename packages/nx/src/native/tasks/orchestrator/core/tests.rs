@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use super::super::graph::{IndexedTaskGraph, OrchestratorTask, OrchestratorTaskGraph};
 use super::super::host::Host;
 use super::{Orchestrator, OrchestratorConfig, TaskStatic};
+use crate::native::tasks::types::TaskGraphEdge;
 
 /// Answers as `NativeTaskOrchestrator` does for plain run-commands tasks, and
 /// logs each call as `<kind> <task ids>`
@@ -18,9 +19,15 @@ struct FakeHost {
     post_run_delay: Duration,
 }
 
-fn plan() -> Value {
+/// Tasks named `slow*` take a while; the rest exit at once
+fn plan(id: &str) -> Value {
+    let command = if id.starts_with("slow") {
+        "sleep 0.5"
+    } else {
+        "true"
+    };
     json!({
-        "commands": ["true"],
+        "commands": [command],
         "headers": [""],
         "cwd": std::env::temp_dir(),
         "env": { "PATH": "/usr/bin:/bin" },
@@ -66,8 +73,8 @@ impl Host for FakeHost {
             Ok(match kind {
                 "init" => json!({ "estimatedTaskTimings": {}, "projectDependencies": {} }),
                 "processTasks" => each(&|id| json!({ "hash": format!("h-{id}") })),
-                "planTasks" => each(&|_| plan()),
-                "runTask" => json!({ "plan": plan() }),
+                "planTasks" => each(&plan),
+                "runTask" => json!({ "plan": plan(&ids[0]) }),
                 "postRunSteps" => {
                     tokio::time::sleep(self.post_run_delay).await;
                     self.log
@@ -82,8 +89,23 @@ impl Host for FakeHost {
     }
 }
 
-/// Runs independent tasks one at a time and returns the host calls in order
-fn run(ids: &[&str], bail: bool, post_run_delay: Duration) -> Vec<String> {
+/// Runs `(task, dependencies)` and returns the host calls in order
+fn run(
+    tasks: &[(&str, &[&str])],
+    parallel: usize,
+    bail: bool,
+    post_run_delay: Duration,
+) -> Vec<String> {
+    let ids: Vec<&str> = tasks.iter().map(|(id, _)| *id).collect();
+    let edges = |deps: &[&str]| -> Vec<TaskGraphEdge> {
+        deps.iter()
+            .map(|d| TaskGraphEdge {
+                id: d.to_string(),
+                wait_for: None,
+                inputs: None,
+            })
+            .collect()
+    };
     let graph = IndexedTaskGraph::new(OrchestratorTaskGraph {
         tasks: ids
             .iter()
@@ -96,8 +118,12 @@ fn run(ids: &[&str], bail: bool, post_run_delay: Duration) -> Vec<String> {
                 cache: false,
             })
             .collect(),
-        roots: ids.iter().map(|id| id.to_string()).collect(),
-        dependencies: ids.iter().map(|_| vec![]).collect(),
+        roots: tasks
+            .iter()
+            .filter(|(_, deps)| deps.is_empty())
+            .map(|(id, _)| id.to_string())
+            .collect(),
+        dependencies: tasks.iter().map(|(_, deps)| edges(deps)).collect(),
         continuous_dependencies: ids.iter().map(|_| vec![]).collect(),
     })
     .unwrap();
@@ -117,7 +143,7 @@ fn run(ids: &[&str], bail: bool, post_run_delay: Duration) -> Vec<String> {
         post_run_delay,
     });
     let config = OrchestratorConfig {
-        parallel: 1,
+        parallel,
         bail,
         ..Default::default()
     };
@@ -137,7 +163,7 @@ fn run(ids: &[&str], bail: bool, post_run_delay: Duration) -> Vec<String> {
     );
     local.block_on(&runtime, async {
         o.init().await.unwrap();
-        tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 0))
+        tokio::time::timeout(Duration::from_secs(10), o.run_loops(parallel, 0))
             .await
             .expect("the run finishes")
             .unwrap();
@@ -151,34 +177,74 @@ fn position(log: &[String], line: &str) -> usize {
         .unwrap_or_else(|| panic!("no \"{line}\" in {log:#?}"))
 }
 
+/// Where the task's process was started from: `runTask`, or a plan and `startTasks`
+fn started(log: &[String], id: &str) -> usize {
+    log.iter()
+        .position(|l| *l == format!("runTask {id}") || *l == format!("startTasks {id}"))
+        .unwrap_or_else(|| panic!("{id} never started in {log:#?}"))
+}
+
+const NONE: &[&str] = &[];
+const POST_RUN: Duration = Duration::from_millis(200);
+
 #[test]
-fn a_succeeded_task_frees_its_slot_before_its_post_run_steps_settle() {
-    let log = run(&["a", "b"], false, Duration::from_millis(200));
+fn a_finished_task_frees_its_slot_before_its_post_run_steps_settle() {
+    let log = run(&[("a", NONE), ("b", NONE), ("c", NONE)], 2, false, POST_RUN);
+    let first_done =
+        position(&log, "postRunSteps-done a").min(position(&log, "postRunSteps-done b"));
+    assert!(started(&log, "c") < first_done, "{log:#?}");
+}
+
+#[test]
+fn a_task_keeps_its_slot_until_its_post_run_steps_settle_at_parallel_1() {
+    let log = run(&[("a", NONE), ("b", NONE)], 1, false, POST_RUN);
     assert!(
-        position(&log, "runTask b") < position(&log, "postRunSteps-done a"),
+        position(&log, "postRunSteps-done a") < started(&log, "b"),
         "{log:#?}"
     );
 }
 
 #[test]
 fn with_bail_a_task_keeps_its_slot_until_its_post_run_steps_settle() {
-    let log = run(&["a", "b"], true, Duration::from_millis(200));
-    assert!(
-        position(&log, "postRunSteps-done a") < position(&log, "runTask b"),
-        "{log:#?}"
+    let log = run(&[("a", NONE), ("b", NONE), ("c", NONE)], 2, true, POST_RUN);
+    let first_done =
+        position(&log, "postRunSteps-done a").min(position(&log, "postRunSteps-done b"));
+    assert!(first_done < started(&log, "c"), "{log:#?}");
+}
+
+#[test]
+fn a_task_with_dependents_hands_its_slot_to_the_one_it_unblocks() {
+    // a unblocks d, which ranks above x for having a dependent of its own
+    let log = run(
+        &[
+            ("a", NONE),
+            ("slow", NONE),
+            ("x", NONE),
+            ("d", &["a"]),
+            ("e", &["d"]),
+        ],
+        2,
+        false,
+        POST_RUN,
     );
+    assert!(started(&log, "d") < started(&log, "x"), "{log:#?}");
 }
 
 #[test]
 fn queued_tasks_spawn_from_plans_fetched_ahead() {
-    let log = run(&["a", "b", "c"], false, Duration::ZERO);
+    let log = run(
+        &[("a", NONE), ("b", NONE), ("c", NONE)],
+        1,
+        false,
+        Duration::ZERO,
+    );
     let run_tasks: Vec<&String> = log.iter().filter(|l| l.starts_with("runTask")).collect();
     // The first task is dispatched before any plan, and the last one runs
     // through `runTask` to get a pseudo terminal
     assert_eq!(run_tasks, ["runTask a", "runTask c"], "{log:#?}");
     position(&log, "planTasks b,c");
     assert!(
-        position(&log, "startTasks b") < position(&log, "postRunSteps b"),
+        started(&log, "b") < position(&log, "postRunSteps b"),
         "{log:#?}"
     );
 }
