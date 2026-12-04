@@ -133,6 +133,48 @@ describe('createPackageJson', () => {
       ).toEqual({ tslib: '1.14.1' });
     });
 
+    it('should add the version the project resolves when it does not depend on it', () => {
+      vi.mocked(readModulePackageJson).mockImplementation(
+        (moduleSpecifier, requirePaths) => {
+          if (requirePaths?.[0] !== '/ws/libs/lib1') {
+            throw new Error(`${moduleSpecifier} is not installed there`);
+          }
+          return {
+            packageJson: { name: 'fixture-helper', version: '1.0.0' },
+            path: '',
+          };
+        }
+      );
+      const helperNodes = Object.fromEntries(
+        ['1.0.0', '2.0.0'].map((version) => [
+          `npm:fixture-helper@${version}`,
+          {
+            type: 'npm' as const,
+            name: `npm:fixture-helper@${version}` as const,
+            data: { version, hash: '', packageName: 'fixture-helper' },
+          },
+        ])
+      );
+
+      expect(
+        createPackageJson(
+          'lib1',
+          {
+            nodes: {
+              lib1: {
+                type: 'lib',
+                name: 'lib1',
+                data: { targets: {}, root: 'libs/lib1' },
+              },
+            },
+            externalNodes: helperNodes,
+            dependencies: {},
+          },
+          { helperDependencies: ['npm:fixture-helper'], root: '/ws' }
+        ).dependencies
+      ).toEqual({ 'fixture-helper': '1.0.0' });
+    });
+
     it('should add the highest version when the project does not depend on it', () => {
       expect(
         createPackageJson(
@@ -2181,6 +2223,108 @@ describe('createPackageJson', () => {
           peerDependencies: { 'fixture-shared-peer': '1.0.0' },
           peerDependenciesMeta: expectedPeerDependenciesMeta,
         });
+      }
+    );
+
+    // Package manifests are cached across calls, so each case has its own host.
+    it.each([
+      [
+        'the root copy in range',
+        'fixture-root-host',
+        '*',
+        [],
+        '1.0.0',
+        { 'fixture-versioned-peer': '1.0.0' },
+      ],
+      [
+        'no root copy out of range',
+        'fixture-narrow-host',
+        '^2.0.0',
+        [],
+        '1.0.0',
+        undefined,
+      ],
+      [
+        'the copy the host resolves first',
+        'fixture-resolving-host',
+        '*',
+        ['2.0.0'],
+        '1.0.0',
+        { 'fixture-versioned-peer': '2.0.0' },
+      ],
+      [
+        'the root copy when the host resolves several',
+        'fixture-ambiguous-host',
+        '*',
+        ['1.0.0', '2.0.0'],
+        '2.0.0',
+        { 'fixture-versioned-peer': '2.0.0' },
+      ],
+    ])(
+      'collects %s for a peer with only versioned nodes',
+      (
+        _,
+        host,
+        range,
+        hostPeerVersions,
+        rootVersion,
+        expectedPeerDependencies
+      ) => {
+        vi.mocked(readModulePackageJson).mockImplementation(
+          (moduleSpecifier, requirePaths) => {
+            if (moduleSpecifier === host) {
+              return {
+                packageJson: {
+                  name: moduleSpecifier,
+                  version: '1.0.0',
+                  peerDependencies: { 'fixture-versioned-peer': range },
+                },
+                path: '',
+              };
+            }
+            if (requirePaths?.[0] !== '/ws') {
+              throw new Error(`${moduleSpecifier} is not installed there`);
+            }
+            return {
+              packageJson: { name: moduleSpecifier, version: rootVersion },
+              path: '',
+            };
+          }
+        );
+        const externalNodes: ProjectGraph['externalNodes'] = {
+          [`npm:${host}`]: {
+            type: 'npm',
+            name: `npm:${host}`,
+            data: { version: '1.0.0', hash: '', packageName: host },
+          },
+        };
+        for (const version of ['1.0.0', '2.0.0']) {
+          externalNodes[`npm:fixture-versioned-peer@${version}`] = {
+            type: 'npm',
+            name: `npm:fixture-versioned-peer@${version}`,
+            data: { version, hash: '', packageName: 'fixture-versioned-peer' },
+          };
+        }
+
+        expect(
+          createPackageJson(
+            'app',
+            {
+              nodes: {
+                app: { type: 'app', name: 'app', data: { root: 'apps/app' } },
+              },
+              externalNodes,
+              dependencies: {
+                [`npm:${host}`]: hostPeerVersions.map((version) => ({
+                  source: `npm:${host}`,
+                  target: `npm:fixture-versioned-peer@${version}`,
+                  type: 'static',
+                })),
+              },
+            },
+            { helperDependencies: [`npm:${host}`], root: '/ws' }
+          ).peerDependencies
+        ).toEqual(expectedPeerDependencies);
       }
     );
 
