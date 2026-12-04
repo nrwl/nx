@@ -123,8 +123,10 @@ import { REGISTER_PROJECT_GRAPH_LISTENER } from '../message-types/register-proje
 import {
   HandlePostTasksExecutionMessage,
   HandlePreTasksExecutionMessage,
+  HandleShouldRunPostTasksExecutionMessage,
   POST_TASKS_EXECUTION,
   PRE_TASKS_EXECUTION,
+  SHOULD_RUN_POST_TASKS_EXECUTION,
 } from '../message-types/run-tasks-execution-hooks';
 import {
   isEmitLogMessage,
@@ -1242,6 +1244,13 @@ export class DaemonClient {
     const message: HandlePreTasksExecutionMessage = {
       type: PRE_TASKS_EXECUTION,
       context,
+    };
+    return this.sendToDaemonViaQueue(message);
+  }
+
+  shouldRunPostTasksExecution(): Promise<boolean> {
+    const message: HandleShouldRunPostTasksExecutionMessage = {
+      type: SHOULD_RUN_POST_TASKS_EXECUTION,
     };
     return this.sendToDaemonViaQueue(message);
   }

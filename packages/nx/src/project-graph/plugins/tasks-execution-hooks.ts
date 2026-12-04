@@ -86,30 +86,22 @@ export async function runPostTasksExecution(
   context: MaybeStubbedPostTasksExecutionContext
 ) {
   if (isOnDaemon() || !isDaemonEnabled()) {
-    if (knownThatNoPluginRegisters('hasPostTasksExecution')) {
-      return;
-    }
     performance.mark(`postTasksExecution:start`);
-    const plugins = await getPlugins(readNxJson(workspaceRoot));
+    const plugins = await postTasksExecutionPlugins();
     await Promise.all(
-      plugins
-        .filter(
-          (p): p is LoadedNxPluginWith<'postTasksExecution'> =>
-            !!p.postTasksExecution
-        )
-        .map(async (plugin) => {
-          performance.mark(`${plugin.name}:postTasksExecution:start`);
-          try {
-            await plugin.postTasksExecution(context);
-          } finally {
-            performance.mark(`${plugin.name}:postTasksExecution:end`);
-            performance.measure(
-              `${plugin.name}:postTasksExecution`,
-              `${plugin.name}:postTasksExecution:start`,
-              `${plugin.name}:postTasksExecution:end`
-            );
-          }
-        })
+      plugins.map(async (plugin) => {
+        performance.mark(`${plugin.name}:postTasksExecution:start`);
+        try {
+          await plugin.postTasksExecution(context);
+        } finally {
+          performance.mark(`${plugin.name}:postTasksExecution:end`);
+          performance.measure(
+            `${plugin.name}:postTasksExecution`,
+            `${plugin.name}:postTasksExecution:start`,
+            `${plugin.name}:postTasksExecution:end`
+          );
+        }
+      })
     );
     performance.mark(`postTasksExecution:end`);
     performance.measure(
@@ -117,7 +109,21 @@ export async function runPostTasksExecution(
       `postTasksExecution:start`,
       `postTasksExecution:end`
     );
-  } else {
+  } else if (await daemonClient.shouldRunPostTasksExecution()) {
     await daemonClient.runPostTasksExecution(stubTerminalOutputs(context));
   }
+}
+
+export async function shouldRunPostTasksExecution(): Promise<boolean> {
+  return (await postTasksExecutionPlugins()).length > 0;
+}
+
+async function postTasksExecutionPlugins() {
+  if (knownThatNoPluginRegisters('hasPostTasksExecution')) {
+    return [];
+  }
+  const plugins = await getPlugins(readNxJson(workspaceRoot));
+  return plugins.filter(
+    (p): p is LoadedNxPluginWith<'postTasksExecution'> => !!p.postTasksExecution
+  );
 }

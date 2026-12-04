@@ -86,8 +86,10 @@ import { isRegisterProjectGraphListenerMessage } from '../message-types/register
 import {
   isHandlePostTasksExecutionMessage,
   isHandlePreTasksExecutionMessage,
+  isHandleShouldRunPostTasksExecutionMessage,
   POST_TASKS_EXECUTION,
   PRE_TASKS_EXECUTION,
+  SHOULD_RUN_POST_TASKS_EXECUTION,
 } from '../message-types/run-tasks-execution-hooks';
 import {
   GET_ESTIMATED_TASK_TIMINGS,
@@ -154,6 +156,7 @@ import {
 import {
   handleRunPostTasksExecution,
   handleRunPreTasksExecution,
+  handleShouldRunPostTasksExecution,
 } from './handle-tasks-execution-hooks';
 import { handleUpdateWorkspaceContext } from './handle-update-workspace-context';
 import {
@@ -575,6 +578,13 @@ export async function handleMessage(socket: Socket, data: Buffer) {
       socket,
       POST_TASKS_EXECUTION,
       () => handleRunPostTasksExecution(payload.context),
+      mode
+    );
+  } else if (isHandleShouldRunPostTasksExecutionMessage(payload)) {
+    await handleResult(
+      socket,
+      SHOULD_RUN_POST_TASKS_EXECUTION,
+      () => handleShouldRunPostTasksExecution(),
       mode
     );
   } else if (isHandleGetNxConsoleStatusMessage(payload)) {
