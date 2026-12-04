@@ -240,9 +240,8 @@ fn queued_tasks_spawn_from_plans_fetched_ahead() {
         Duration::ZERO,
     );
     let run_tasks: Vec<&String> = log.iter().filter(|l| l.starts_with("runTask")).collect();
-    // The first task is dispatched before any plan, and the last one runs
-    // through `runTask` to get a pseudo terminal
-    assert_eq!(run_tasks, ["runTask a", "runTask c"], "{log:#?}");
+    // The first task is dispatched before any plan; the last one keeps its plan
+    assert_eq!(run_tasks, ["runTask a"], "{log:#?}");
     position(&log, "planTasks b,c");
     assert!(
         started(&log, "b") < position(&log, "postRunSteps b"),
