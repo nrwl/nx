@@ -1,5 +1,6 @@
 import {
   calculateHashesForCreateNodes,
+  getInstalledPackageVersion,
   getNamedInputs,
   getReadyCheckReadyWhen,
   PluginCache,
@@ -35,6 +36,7 @@ import {
 } from '@nx/js/internal';
 import { readdirSync } from 'fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'path';
+import { gte, major } from 'semver';
 import { readWebpackOptions } from '../utils/webpack/read-webpack-options';
 import { resolveUserDefinedWebpackConfig } from '../utils/webpack/resolve-user-defined-webpack-config';
 export interface WebpackPluginOptions {
@@ -259,7 +261,8 @@ async function createWebpackTargets(
 
   const devServerReadyWhen = getDevServerReadyWhen(
     configFilePath,
-    webpackOptions
+    webpackOptions,
+    join(context.workspaceRoot, projectRoot)
   );
 
   targets[options.serveTargetName] = {
@@ -439,18 +442,34 @@ function normalizeOptions(
 // with the task's env and options, and waits for the dev server's port.
 function getDevServerReadyWhen(
   configFilePath: string,
-  configs: { devServer?: unknown; plugins?: unknown[] }[]
+  configs: { devServer?: unknown; plugins?: unknown[] }[],
+  projectRoot: string
 ): TargetConfiguration['readyWhen'] {
   // webpack-cli starts a dev server for each config with devServer. Only the
   // first one to listen would signal, so several get the check that waits
   // for each of them.
   const withDevServer = configs.filter((config) => config.devServer);
   const signals =
-    withDevServer.length === 1 && sendsReadySignal(withDevServer[0]);
+    withDevServer.length === 1 &&
+    sendsReadySignal(withDevServer[0]) &&
+    (configs.length === 1 || !runsDevServerAsPlugin(projectRoot));
   return signals
     ? { signal: true }
     : getReadyCheckReadyWhen(
         '@nx/webpack/ready-check',
         basename(configFilePath)
       );
+}
+
+// With several configs, webpack-cli 7.3+ applies webpack-dev-server 6+ to the
+// combined compiler as a plugin, out of reach of the configs' own plugins
+function runsDevServerAsPlugin(projectRoot: string): boolean {
+  const server = getInstalledPackageVersion('webpack-dev-server', [
+    projectRoot,
+  ]);
+  if (server === null || major(server) < 6) {
+    return false;
+  }
+  const cli = getInstalledPackageVersion('webpack-cli', [projectRoot]);
+  return cli !== null && gte(cli, '7.3.0');
 }

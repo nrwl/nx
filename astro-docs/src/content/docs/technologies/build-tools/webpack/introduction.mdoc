@@ -113,10 +113,15 @@ When the webpack config sets `devServer` and loads `NxAppWebpackPlugin`, the che
 In a config without `NxAppWebpackPlugin`, add `new NxReadySignalPlugin()` from `@nx/webpack/ready-signal` to `plugins` instead.
 The report carries the port the server actually uses, so the check is right however the port was chosen.
 The signal applies only when exactly one config sets `devServer`. When several configs set it, Nx uses the config-reading check below even if each one loads a signal plugin.
+With webpack-dev-server 6 or later and webpack-cli 7.3 or later, a config file that exports more than one config also gets that check.
+Nx counts the configs that a config function returns for a production build. If it returns more configs when serving with those versions, set the target's `readyWhen` to the server's `url`.
 
 Without either plugin, the check reads the webpack config when the task runs instead, in the task's environment and with its options.
 That covers `.env` files and `--port` or `--host` flags.
-It works out the port the way `webpack-cli serve` does, from the `--port` flag, `devServer.port`, `WEBPACK_DEV_SERVER_BASE_PORT`, or 8080, and waits for it.
+It waits on the port from the `--port` flag or `devServer.port`.
+Without either, the dev server starts at `WEBPACK_DEV_SERVER_BASE_PORT` or 8080 and moves to the next free port when that one is taken.
+The check waits on that base port, so another process already using it can release the waiting task before webpack listens.
+Set `devServer.port` to a port that's free when the task starts.
 When the server picks its own port (a `devServer.port` of `0` or `"auto"`) or listens on a socket instead of a port (`devServer.ipc`), there's nothing to wait for, and the target counts as ready once it has started.
 The `serve-static` target's file server reports its address once it listens.
 

@@ -23,14 +23,19 @@ export function sendsReadySignal(config: {
   );
 }
 
+interface DevServerOptions {
+  onListening?: (this: unknown, server: any) => void;
+}
+
 /**
  * Reports the dev server's address to an Nx task whose readyWhen is `signal`.
- * `webpack-cli serve` reads `devServer` from the compiler after plugins apply,
- * so wrapping `onListening` here reaches the server it starts.
+ * `webpack-cli serve` starts the server from `devServer` after plugins apply.
+ * From 7.3, it adds webpack-dev-server 6+ to a single config as its last
+ * plugin, with a copy of `devServer`.
  */
 export function applyDevServerReadySignal(compiler: Compiler): void {
   const devServer = compiler.options.devServer as
-    | { onListening?: (server: any) => void }
+    | DevServerOptions
     | false
     | undefined;
   if (!devServer || !process.env.NX_READY_SIGNAL_SOCKET) {
@@ -38,11 +43,31 @@ export function applyDevServerReadySignal(compiler: Compiler): void {
   }
   const { emitReadySignal } =
     require('@nx/devkit') as typeof import('@nx/devkit');
-  const onListening = devServer.onListening;
-  devServer.onListening = (server) => {
-    onListening?.(server);
+  const options =
+    [...compiler.options.plugins].reverse().find(isDevServerPlugin)?.options ??
+    devServer;
+  const onListening = options.onListening;
+  options.onListening = function (server) {
+    onListening?.call(this, server);
     emitReadySignal(getDevServerUrl(server));
   };
+}
+
+// Matched by shape: webpack-cli imports webpack-dev-server as ESM, a different
+// class from the one `require` returns
+function isDevServerPlugin<T>(
+  plugin: T
+): plugin is T & { options: DevServerOptions } {
+  const server = plugin as {
+    constructor?: { getFreePort?: unknown; getHostname?: unknown };
+    options?: unknown;
+  } | null;
+  return (
+    typeof server?.constructor?.getFreePort === 'function' &&
+    typeof server.constructor.getHostname === 'function' &&
+    typeof server.options === 'object' &&
+    server.options !== null
+  );
 }
 
 /** Reports the dev server's address to an Nx task whose readyWhen is `signal`. */
