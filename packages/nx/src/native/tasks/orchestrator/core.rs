@@ -37,6 +37,7 @@ mod batch_worker;
 mod continuous;
 #[cfg(unix)]
 mod node_fork;
+mod output_style;
 #[cfg(unix)]
 mod plain_child;
 mod run_commands;
@@ -77,6 +78,8 @@ pub struct OrchestratorConfig {
     pub tui_enabled: bool,
     /// `PseudoTerminal.isSupported()` and `NX_NATIVE_COMMAND_RUNNER` allow a pty
     pub pty_supported: bool,
+    /// `picocolors`' `isColorSupported` in the host
+    pub color_supported: bool,
     pub cache_failures: bool,
     pub batch_option: Option<bool>,
     pub initiating_task_ids: HashSet<String>,

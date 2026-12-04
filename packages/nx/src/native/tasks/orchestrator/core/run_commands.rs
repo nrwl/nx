@@ -3,7 +3,7 @@
 //! over pipes or on a pseudo terminal, as `forkProcessWithPrefixAndNotTTY`
 //! and `forkProcessWithPseudoTerminal` do.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
@@ -35,8 +35,12 @@ use crate::native::pseudo_terminal::utf8_carry::Utf8Carry;
 use super::super::graph::TaskIdx;
 use super::super::host::RunOutcome;
 use super::Orchestrator;
+use super::output_style::{self, CommandStyle, Prefixer};
+
+mod parallel;
 #[cfg(unix)]
 use super::{node_fork, plain_child};
+use parallel::ParallelChild;
 
 /// As `whenStdioClosed`: a descendant can hold the pipes open. JS waits on a
 /// fork's 'close' with no limit
@@ -54,11 +58,20 @@ pub struct CommandsPlan {
     pub cwd: String,
     pub env: HashMap<String, String>,
     pub stream_output: bool,
-    /// `ParallelRunningTasks` reports any failure as 1
+    /// `ParallelRunningTasks` runs them, unless a lone one gets a pty
     pub parallel: bool,
     /// run-commands' `tty` option, for a pseudo terminal
     #[serde(default)]
     pub tty: Option<bool>,
+    /// run-commands' `prefix`, `prefixColor`, `color` and `bgColor`, by command
+    #[serde(default)]
+    pub styles: Vec<CommandStyle>,
+    /// run-commands' `readyWhen`: the task ends once every one is printed
+    #[serde(default)]
+    pub ready_when: Vec<String>,
+    /// `NX_PREFIX_OUTPUT`: streamed lines start with this project's name
+    #[serde(default)]
+    pub prefix: Option<String>,
 }
 
 /// What the host planned for a task Rust runs itself
@@ -85,19 +98,25 @@ pub struct ForkPlan {
     pub pty: bool,
     /// The pty's header, `nx run …`
     pub command_label: Option<String>,
+    /// `NX_PREFIX_OUTPUT`: streamed lines start with this project's name
+    #[serde(default)]
+    pub prefix: Option<String>,
 }
 
 /// How a child's output reaches the terminal as it comes
 #[derive(Clone, Copy)]
-enum Stream {
+enum Stream<'a> {
     Off,
     Raw,
     /// `addPrefixTransformer()`: non-empty lines only
     #[cfg_attr(not(unix), allow(dead_code))]
     Lines,
+    /// `NX_PREFIX_OUTPUT`: non-empty lines after the project's name
+    #[cfg_attr(not(unix), allow(dead_code))]
+    Prefixed(&'a Prefixer),
 }
 
-impl Stream {
+impl Stream<'_> {
     fn of(stream_output: bool) -> Self {
         if stream_output {
             Stream::Raw
@@ -105,35 +124,6 @@ impl Stream {
             Stream::Off
         }
     }
-}
-
-/// `formatPrefixedLines` without a prefix: each non-empty line, ended by EOL
-fn format_lines(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 1);
-    let mut push = |line: &str| {
-        if !line.is_empty() {
-            out.push_str(line);
-            out.push('\n');
-        }
-    };
-    let mut start = 0;
-    let mut chars = text.char_indices().peekable();
-    while let Some((i, c)) = chars.next() {
-        let end = match c {
-            '\r' if matches!(chars.peek(), Some((_, '\n'))) => {
-                chars.next();
-                i + 2
-            }
-            '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}' => {
-                i + c.len_utf8()
-            }
-            _ => continue,
-        };
-        push(&text[start..i]);
-        start = end;
-    }
-    push(&text[start..]);
-    out
 }
 
 /// Pids of the children running, for a synchronous kill on process exit
@@ -158,8 +148,8 @@ struct Ipc<'a> {
 }
 
 pub(super) struct SpawnedTask {
-    /// The command running now; cleared once it is reaped
-    pid: Cell<Option<u32>>,
+    /// The commands running now; each leaves once it is reaped
+    pids: RefCell<HashSet<u32>>,
     killed: Cell<bool>,
     done: watch::Sender<bool>,
 }
@@ -246,26 +236,35 @@ impl<R: AsyncRead + Unpin> Pipe<R> {
     }
 }
 
-/// `runCommands`' choice: `usePty` is `tuiEnabled || isLastTask`, and
-/// commands that run in parallel never get one
+/// `runCommands`' choice: `usePty` is `tuiEnabled || isLastTask`. Several
+/// commands in parallel never get one, nor does a lone command with a prefix,
+/// nor one with `readyWhen` in a discrete task: the pty would ignore it.
 fn uses_pty(
     pty_supported: bool,
     tui_enabled: bool,
     is_last_task: bool,
     plan: &CommandsPlan,
+    continuous: bool,
 ) -> bool {
-    pty_supported && (tui_enabled || is_last_task) && !(plan.parallel && plan.commands.len() > 1)
+    pty_supported
+        && (tui_enabled || is_last_task)
+        && !(plan.parallel && plan.commands.len() > 1)
+        && !plan
+            .styles
+            .first()
+            .is_some_and(|style| style.prefix.is_some())
+        && (plan.ready_when.is_empty() || continuous)
 }
 
 impl Orchestrator {
     pub(super) async fn run_planned(
-        &self,
+        self: &Rc<Self>,
         task: TaskIdx,
         plan: TaskPlan,
         is_last_task: bool,
     ) -> anyhow::Result<RunOutcome> {
         let handle = Rc::new(SpawnedTask {
-            pid: Cell::new(None),
+            pids: RefCell::new(HashSet::new()),
             killed: Cell::new(false),
             done: watch::Sender::new(false),
         });
@@ -277,8 +276,13 @@ impl Orchestrator {
                     self.config.tui_enabled,
                     is_last_task,
                     plan,
+                    self.graph.tasks[task].continuous,
                 );
-                self.run_commands(task, plan, pty, &handle).await
+                if plan.parallel && !pty {
+                    self.run_parallel(task, plan, &handle).await
+                } else {
+                    self.run_commands(task, plan, pty, &handle).await
+                }
             }
             TaskPlan::Fork(plan) => self.run_fork(task, plan, &handle).await,
         };
@@ -304,6 +308,17 @@ impl Orchestrator {
             tui.register_running_plain_task(id.clone());
         }
         let pane = pane.map(|_| id.as_str());
+        let prefixer = plan
+            .prefix
+            .as_deref()
+            .map(|project| Prefixer::for_run_commands(project, self.config.color_supported));
+        // `runCommands` streams nothing itself when the output is prefixed
+        let quiet = if prefixer.is_some() {
+            Stream::Off
+        } else {
+            Stream::of(plan.stream_output)
+        };
+        let stream = prefixer.as_ref().map_or(quiet, Stream::Prefixed);
         let mut output = String::new();
         // One terminal for all of the task's commands, so the TUI keeps them all
         let mut terminal = None;
@@ -314,24 +329,27 @@ impl Orchestrator {
                 break;
             }
             code = if pty {
-                self.run_pty_command(&id, command, plan, &mut terminal, handle, &mut output)
-                    .await?
+                self.run_pty_command(
+                    &id,
+                    command,
+                    plan,
+                    prefixer.as_ref(),
+                    &mut terminal,
+                    handle,
+                    &mut output,
+                )
+                .await?
             } else {
                 // `RunningNodeProcess` prints it before the TUI listens
-                self.emit(header, false, Stream::of(plan.stream_output), &mut output)
-                    .await?;
-                self.run_command(&id, pane, command, plan, handle, &mut output)
+                self.emit(header, false, quiet, &mut output).await?;
+                self.run_command(&id, pane, command, plan, stream, handle, &mut output)
                     .await?
             };
             if code != 0 {
                 if !lone_pty {
                     let warning =
                         format!("Warning: command \"{command}\" exited with non-zero status code");
-                    self.emit(&warning, true, Stream::of(plan.stream_output), &mut output)
-                        .await?;
-                    if plan.parallel {
-                        code = 1;
-                    }
+                    self.emit(&warning, true, quiet, &mut output).await?;
                 }
                 break;
             }
@@ -344,12 +362,14 @@ impl Orchestrator {
 
     /// `planPlainCommands` plans none on Windows
     #[cfg(not(unix))]
+    #[allow(clippy::too_many_arguments)]
     async fn run_command(
         &self,
         _: &str,
         _: Option<&str>,
         _: &str,
         _: &CommandsPlan,
+        _: Stream<'_>,
         _: &SpawnedTask,
         _: &mut String,
     ) -> anyhow::Result<i32> {
@@ -357,23 +377,24 @@ impl Orchestrator {
     }
 
     #[cfg(unix)]
+    #[allow(clippy::too_many_arguments)]
     async fn run_command(
         &self,
         id: &str,
         pane: Option<&str>,
         command: &str,
         plan: &CommandsPlan,
+        stream: Stream<'_>,
         handle: &SpawnedTask,
         output: &mut String,
     ) -> anyhow::Result<i32> {
-        let stream = Stream::of(plan.stream_output);
         let spawn_start = profiler::start();
         let stdin = plain_child::inherited_stdin();
         let spawned = plain_child::spawn(command, &plan.cwd, &plan.env, stdin);
         profiler::record("orchestrator:spawn", spawn_start);
         match spawned {
             Ok(child) => {
-                self.watch_child(id, pane, child, None, stream, handle, output)
+                self.watch_child(id, pane, child, None, stream, handle, output, None)
                     .await
             }
             Err(e) => {
@@ -412,10 +433,14 @@ impl Orchestrator {
             tui.register_running_plain_task(id.clone());
             id.as_str()
         });
-        let stream = if plan.stream_output {
-            Stream::Lines
-        } else {
-            Stream::Off
+        let prefixer = plan
+            .prefix
+            .as_deref()
+            .map(|project| Prefixer::for_fork(project, self.config.color_supported));
+        let stream = match &prefixer {
+            _ if !plan.stream_output => Stream::Off,
+            Some(prefixer) => Stream::Prefixed(prefixer),
+            None => Stream::Lines,
         };
         let mut output = String::new();
         if handle.killed.get() {
@@ -442,6 +467,7 @@ impl Orchestrator {
                     stream,
                     handle,
                     &mut output,
+                    None,
                 )
                 .await?
             }
@@ -483,15 +509,16 @@ impl Orchestrator {
         pane: Option<&str>,
         child: plain_child::PlainChild,
         ipc: Option<Ipc<'_>>,
-        stream: Stream,
+        stream: Stream<'_>,
         handle: &SpawnedTask,
         output: &mut String,
+        command: Option<&ParallelChild>,
     ) -> anyhow::Result<i32> {
         use tokio::net::unix::pipe::Receiver;
         use tokio::sync::oneshot;
 
         let pid = child.pid;
-        handle.pid.set(Some(pid));
+        handle.pids.borrow_mut().insert(pid);
         self.live_pids().lock().unwrap().insert(pid);
         if let Some(task_processes) = &self.config.task_processes {
             task_processes.register_task_process(id.to_string(), pid as i32);
@@ -542,8 +569,8 @@ impl Orchestrator {
         while code.is_none() || stdout.open() || stderr.open() || messages_open(&messages) {
             tokio::select! {
                 biased;
-                text = stdout.read(), if stdout.open() => self.emit_output(pane, &text, false, stream, output).await?,
-                text = stderr.read(), if stderr.open() => self.emit_output(pane, &text, true, stream, output).await?,
+                text = stdout.read(), if stdout.open() => self.emit_child_output(pane, &text, false, stream, output, command).await?,
+                text = stderr.read(), if stderr.open() => self.emit_child_output(pane, &text, true, stream, output, command).await?,
                 message = async { messages.as_mut().unwrap().recv().await }, if messages_open(&messages) => {
                     // Re-emitted, as `NodeChildProcessWithNonDirectOutput` does
                     match message {
@@ -562,10 +589,14 @@ impl Orchestrator {
                 }
                 _ = &mut exited, if code.is_none() => {
                     // Before the reap frees the pid for reuse
-                    handle.pid.set(None);
+                    handle.pids.borrow_mut().remove(&pid);
                     self.live_pids().lock().unwrap().remove(&pid);
                     let status = plain_child::reap(pid);
-                    code = Some(status.map_or(1, |status| signal_to_code(&status)));
+                    let exited = status.map_or(1, |status| signal_to_code(&status));
+                    if let Some(command) = command {
+                        command.exited(exited);
+                    }
+                    code = Some(exited);
                     // A descendant can hold the pipes, or the channel, open
                     drain.as_mut().reset(tokio::time::Instant::now() + DRAIN_AFTER_EXIT);
                 }
@@ -573,11 +604,37 @@ impl Orchestrator {
             }
         }
         // A descendant still holds a pipe: keep what arrived
-        self.emit_output(pane, &stdout.carry.flush(), false, stream, output)
+        self.emit_child_output(pane, &stdout.carry.flush(), false, stream, output, command)
             .await?;
-        self.emit_output(pane, &stderr.carry.flush(), true, stream, output)
+        self.emit_child_output(pane, &stderr.carry.flush(), true, stream, output, command)
             .await?;
         Ok(code.unwrap_or(1))
+    }
+
+    /// A parallel command's output takes its style, then counts toward
+    /// `readyWhen`
+    #[cfg(unix)]
+    async fn emit_child_output(
+        &self,
+        pane: Option<&str>,
+        text: &str,
+        stderr: bool,
+        stream: Stream<'_>,
+        output: &mut String,
+        command: Option<&ParallelChild>,
+    ) -> anyhow::Result<()> {
+        let Some(command) = command else {
+            return self.emit_output(pane, text, stderr, stream, output).await;
+        };
+        // Node has no empty 'data' event, and picocolors would color nothing
+        if text.is_empty() {
+            return Ok(());
+        }
+        let styled = command.style(text);
+        self.emit_output(pane, &styled, stderr, stream, output)
+            .await?;
+        command.chunk(text, stderr, output);
+        Ok(())
     }
 
     /// A child's output, which the TUI shows in the task's pane as it comes
@@ -587,7 +644,7 @@ impl Orchestrator {
         pane: Option<&str>,
         text: &str,
         stderr: bool,
-        stream: Stream,
+        stream: Stream<'_>,
         output: &mut String,
     ) -> anyhow::Result<()> {
         if let (Some(id), Some(tui)) = (pane, &self.config.tui) {
@@ -602,7 +659,7 @@ impl Orchestrator {
         &self,
         text: &str,
         stderr: bool,
-        stream: Stream,
+        stream: Stream<'_>,
         output: &mut String,
     ) -> anyhow::Result<()> {
         if text.is_empty() {
@@ -612,7 +669,13 @@ impl Orchestrator {
             Stream::Off => {}
             Stream::Raw => self.calls().write_task_output(text, stderr).await?,
             Stream::Lines => {
-                let lines = format_lines(text);
+                let lines = output_style::format_lines(text, None);
+                if !lines.is_empty() {
+                    self.calls().write_task_output(&lines, stderr).await?;
+                }
+            }
+            Stream::Prefixed(prefixer) => {
+                let (lines, stderr) = prefixer.format(text, stderr);
                 if !lines.is_empty() {
                     self.calls().write_task_output(&lines, stderr).await?;
                 }
@@ -622,11 +685,13 @@ impl Orchestrator {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn run_pty_command(
         &self,
         id: &str,
         command: &str,
         plan: &CommandsPlan,
+        prefixer: Option<&Prefixer>,
         terminal: &mut Option<PseudoTerminal>,
         handle: &SpawnedTask,
         output: &mut String,
@@ -638,7 +703,7 @@ impl Orchestrator {
             command.to_string(),
             plan.cwd.clone(),
             plan.env.clone(),
-            !plan.stream_output,
+            !plan.stream_output || prefixer.is_some(),
             plan.tty,
         );
         let start = move |terminal: &mut PseudoTerminal| {
@@ -654,6 +719,11 @@ impl Orchestrator {
         let code = loop {
             match rx.recv().await {
                 Some(PtyEvent::Chunk(text)) => {
+                    // `writePrefixedLines`, as `launchTask` writes a quiet pty's output
+                    if let Some(prefixer) = prefixer {
+                        self.emit(&text, false, Stream::Prefixed(prefixer), &mut String::new())
+                            .await?;
+                    }
                     output.push_str(&text);
                     last = text;
                 }
@@ -727,7 +797,7 @@ impl Orchestrator {
                         None => 1,
                     };
                     // The pty's wait thread reaped it: the pid is free for reuse
-                    handle.pid.set(None);
+                    handle.pids.borrow_mut().remove(&pid);
                     self.live_pids().lock().unwrap().remove(&pid);
                     code = Some(exited);
                     // A descendant can hold the channel open
@@ -791,7 +861,7 @@ impl Orchestrator {
             }
         };
         let pid = pid as u32;
-        handle.pid.set(Some(pid));
+        handle.pids.borrow_mut().insert(pid);
         self.live_pids().lock().unwrap().insert(pid);
         // A kill that came while the pty opened found no pid to signal
         if handle.killed.get() {
@@ -827,7 +897,7 @@ impl Orchestrator {
         quiet: bool,
         last: &str,
     ) -> anyhow::Result<()> {
-        handle.pid.set(None);
+        handle.pids.borrow_mut().remove(&pid);
         self.live_pids().lock().unwrap().remove(&pid);
         // The pty wrote to stdout itself, as `PseudoTtyProcess` tells `output`
         if !quiet && !last.is_empty() {
@@ -843,9 +913,11 @@ impl Orchestrator {
             return false;
         };
         handle.killed.set(true);
-        if let Some(pid) = handle.pid.get() {
-            kill_process_tree_graceful(pid as i32, Some(Either::A("SIGTERM".into())), None).await;
-        }
+        let pids: Vec<u32> = handle.pids.borrow().iter().copied().collect();
+        futures::future::join_all(pids.into_iter().map(|pid| {
+            kill_process_tree_graceful(pid as i32, Some(Either::A("SIGTERM".into())), None)
+        }))
+        .await;
         let mut done = handle.done.subscribe();
         let _ = tokio::time::timeout(CLOSE_AFTER_KILL, done.wait_for(|done| *done)).await;
         true
@@ -854,16 +926,6 @@ impl Orchestrator {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn lines_split_as_add_prefix_transformer_splits_them() {
-        assert_eq!(
-            super::format_lines("a\r\nb\n\nc\rd\u{0B}e\u{0C}f\u{85}g\u{2028}h\u{2029}i"),
-            "a\nb\nc\nd\ne\nf\ng\nh\ni\n"
-        );
-        assert_eq!(super::format_lines("\n\r\n"), "");
-        assert_eq!(super::format_lines("no end"), "no end\n");
-    }
-
     use super::{CommandsPlan, message_to_code, uses_pty};
 
     fn plan(commands: usize, parallel: bool) -> CommandsPlan {
@@ -875,22 +937,46 @@ mod tests {
             stream_output: false,
             parallel,
             tty: None,
+            styles: Vec::new(),
+            ready_when: Vec::new(),
+            prefix: None,
         }
     }
 
     #[test]
     fn a_pty_runs_commands_in_the_tui_or_the_last_task_when_one_is_supported() {
-        assert!(uses_pty(true, true, false, &plan(1, false)));
-        assert!(uses_pty(true, false, true, &plan(1, false)));
-        assert!(!uses_pty(true, false, false, &plan(1, false)));
-        assert!(!uses_pty(false, true, true, &plan(1, false)));
+        assert!(uses_pty(true, true, false, &plan(1, false), false));
+        assert!(uses_pty(true, false, true, &plan(1, false), false));
+        assert!(!uses_pty(true, false, false, &plan(1, false), false));
+        assert!(!uses_pty(false, true, true, &plan(1, false), false));
     }
 
     #[test]
     fn a_pty_runs_serial_commands_and_a_lone_parallel_one_but_not_parallel_commands() {
-        assert!(uses_pty(true, true, false, &plan(2, false)));
-        assert!(uses_pty(true, true, false, &plan(1, true)));
-        assert!(!uses_pty(true, true, false, &plan(2, true)));
+        assert!(uses_pty(true, true, false, &plan(2, false), false));
+        assert!(uses_pty(true, true, false, &plan(1, true), false));
+        assert!(!uses_pty(true, true, false, &plan(2, true), false));
+    }
+
+    #[test]
+    fn a_pty_skips_a_prefixed_command_and_ready_when_outside_a_continuous_task() {
+        let mut prefixed = plan(1, true);
+        prefixed.styles = vec![super::CommandStyle {
+            prefix: Some("api".into()),
+            ..Default::default()
+        }];
+        assert!(!uses_pty(true, true, false, &prefixed, false));
+        let mut colored = plan(1, true);
+        colored.styles = vec![super::CommandStyle {
+            color: Some("red".into()),
+            ..Default::default()
+        }];
+        assert!(uses_pty(true, true, false, &colored, false));
+        let mut ready = plan(1, true);
+        ready.ready_when = vec!["up".into()];
+        assert!(!uses_pty(true, true, false, &ready, false));
+        // The pty ignores `readyWhen`, which keeps a continuous task running
+        assert!(uses_pty(true, true, false, &ready, true));
     }
 
     #[test]
