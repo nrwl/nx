@@ -93,7 +93,7 @@ struct State {
     completed: HashMap<TaskIdx, TaskStatus>,
     completed_order: Vec<TaskIdx>,
     pending_workers: HashMap<u64, SharedUnit>,
-    /// Each coordinator worker's group, by task, until it gives its slot back
+    /// Group of each worker that may give its slot back early, until it does
     worker_slots: HashMap<TaskIdx, usize>,
     /// Pending workers that gave their slot back and only finish post-run steps
     finishing_workers: usize,
@@ -513,7 +513,12 @@ impl Orchestrator {
                 };
                 let Some(task) = next else { break };
                 let group_id = self.close_group();
-                self.dispatch_discrete_worker(do_not_skip_cache, task, group_id);
+                // Its slot frees at exit only if completing it can't change what
+                // starts next (no dependents, no bail) and tasks overlap anyway
+                let may_free_early = parallelism > 1
+                    && !self.config.bail
+                    && self.graph.reverse_deps[task].is_empty();
+                self.dispatch_discrete_worker(do_not_skip_cache, task, group_id, may_free_early);
             }
             self.prefetch_plans(parallelism);
 
@@ -634,7 +639,7 @@ impl Orchestrator {
         }
         let this = Rc::clone(self);
         let ids = self.ids(&pending);
-        // Each task's future gets a copy of this, so it is shared, not cloned
+        // `Shared` clones its output for each awaiter, so the map goes in an Rc
         let batch = self.shared(async move {
             this.calls()
                 .process_tasks(&ids)
@@ -957,11 +962,14 @@ impl Orchestrator {
         do_not_skip_cache: bool,
         task: TaskIdx,
         group_id: usize,
+        may_free_early: bool,
     ) {
         let worker_id = {
             let mut st = self.st();
             st.next_worker_id += 1;
-            st.worker_slots.insert(task, group_id);
+            if may_free_early {
+                st.worker_slots.insert(task, group_id);
+            }
             st.next_worker_id
         };
         let this = Rc::clone(self);
@@ -979,7 +987,7 @@ impl Orchestrator {
                     )
                     .await;
             }
-            let held_slot = this.st().worker_slots.remove(&task).is_some();
+            let held_slot = !may_free_early || this.st().worker_slots.remove(&task).is_some();
             if held_slot {
                 this.open_group(group_id);
             } else {
@@ -1144,11 +1152,7 @@ impl Orchestrator {
             },
             terminal_output: Some(outcome.terminal_output),
         };
-        // A failure keeps its slot until skipping its dependents applies. With
-        // bail, so does a success, or another task starts before a failure bails.
-        if result.status == TaskStatus::Success && !self.config.bail {
-            self.release_worker_slot(task);
-        }
+        self.release_worker_slot(task);
         self.post_run_steps_after(
             std::slice::from_ref(&result),
             planned.then_some(result.task_id.as_str()),
@@ -1160,7 +1164,7 @@ impl Orchestrator {
     }
 
     /// Lets the coordinator start another task while this one's post-run steps
-    /// finish. Their host call is queued first, so JS still sees them first.
+    /// finish. JS starts handling them before the next task's calls, but they overlap.
     fn release_worker_slot(&self, task: TaskIdx) {
         let group_id = {
             let mut st = self.st();
