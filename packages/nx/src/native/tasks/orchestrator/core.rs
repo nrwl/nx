@@ -12,10 +12,11 @@ use std::sync::Arc;
 
 use anyhow::anyhow;
 use futures::future::{LocalBoxFuture, Shared, join_all};
-use futures::{FutureExt, StreamExt};
+use futures::{FutureExt, StreamExt, TryStreamExt};
 use tokio::sync::Notify;
 
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult, NxCache};
+use crate::native::cache::http_remote_cache::HttpRemoteCache;
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::types::TaskTarget;
@@ -23,8 +24,8 @@ use crate::native::workspace::outputs_tracking::OutputFile;
 
 use super::graph::{IndexedTaskGraph, OrchestratorTask, TaskIdx};
 use super::host::{
-    CachedTask, DisplayStatus, Host, HostCalls, PostRun, RecordedOutputs, StatusUpdate, TaskResult,
-    TaskStatus,
+    CachedTask, DisplayStatus, Host, HostCalls, PostRun, RecordedOutputs, RemoteCacheKind,
+    StatusUpdate, TaskResult, TaskStatus,
 };
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
 
@@ -140,8 +141,8 @@ struct State {
     plans: HashMap<TaskIdx, Option<CommandsPlan>>,
     /// In-flight `planTasks` calls, by task
     plan_requests: HashMap<TaskIdx, SharedUnit>,
-    /// From `init`: misses go to the remote cache
-    remote_cache: bool,
+    /// From `init`: where misses go
+    remote: Option<Remote>,
     /// From `init`: the daemon checks and records outputs
     daemon: bool,
     /// Files the cache wrote for each task, until the daemon records them
@@ -157,7 +158,15 @@ pub type EstimatesSource = Box<dyn Fn(Vec<TaskTarget>) -> anyhow::Result<HashMap
 /// The local cache: `NxCache`, shared with JS. Its calls block, so they run
 /// off this thread.
 pub trait LocalCache: Send + Sync {
+    fn cache_directory(&self) -> String;
     fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>>;
+    /// Indexes an entry the remote cache extracted; `None` if an output links outside
+    fn apply_remote(
+        &self,
+        hash: String,
+        result: CachedResult,
+        outputs: Vec<String>,
+    ) -> anyhow::Result<Option<String>>;
     fn restore(&self, entries: Vec<CacheRestore>) -> anyhow::Result<Vec<Option<Vec<OutputFile>>>>;
     fn put(
         &self,
@@ -169,8 +178,21 @@ pub trait LocalCache: Send + Sync {
 }
 
 impl LocalCache for NxCache {
+    fn cache_directory(&self) -> String {
+        self.cache_directory.clone()
+    }
+
     fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>> {
         NxCache::get_batch(self, hashes)
+    }
+
+    fn apply_remote(
+        &self,
+        hash: String,
+        result: CachedResult,
+        outputs: Vec<String>,
+    ) -> anyhow::Result<Option<String>> {
+        self.apply_remote_cache_results(hash, result, Some(outputs))
     }
 
     fn restore(&self, entries: Vec<CacheRestore>) -> anyhow::Result<Vec<Option<Vec<OutputFile>>>> {
@@ -188,23 +210,103 @@ impl LocalCache for NxCache {
     }
 }
 
+/// The self-hosted HTTP remote cache, which needs no JS
+pub trait RemoteCache {
+    fn retrieve(
+        &self,
+        hash: String,
+        cache_directory: String,
+    ) -> LocalBoxFuture<'static, napi::Result<Option<CachedResult>>>;
+    fn store(
+        &self,
+        hash: String,
+        cache_directory: String,
+        terminal_output: String,
+        code: u32,
+    ) -> LocalBoxFuture<'static, napi::Result<bool>>;
+}
+
+pub type RemoteCacheSource = Box<dyn Fn() -> Rc<dyn RemoteCache>>;
+
+/// On napi's multi-thread runtime, as packing and unpacking block
+impl RemoteCache for Arc<HttpRemoteCache> {
+    fn retrieve(
+        &self,
+        hash: String,
+        cache_directory: String,
+    ) -> LocalBoxFuture<'static, napi::Result<Option<CachedResult>>> {
+        let http = Arc::clone(self);
+        on_napi_runtime(
+            async move { HttpRemoteCache::retrieve(&http, hash, cache_directory).await },
+        )
+    }
+
+    fn store(
+        &self,
+        hash: String,
+        cache_directory: String,
+        terminal_output: String,
+        code: u32,
+    ) -> LocalBoxFuture<'static, napi::Result<bool>> {
+        let http = Arc::clone(self);
+        on_napi_runtime(async move {
+            HttpRemoteCache::store(&http, hash, cache_directory, terminal_output, code).await
+        })
+    }
+}
+
+fn on_napi_runtime<T: Send + 'static>(
+    work: impl std::future::Future<Output = napi::Result<T>> + Send + 'static,
+) -> LocalBoxFuture<'static, napi::Result<T>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    napi::bindgen_prelude::spawn(async move {
+        let _ = tx.send(work.await);
+    });
+    async move {
+        rx.await.unwrap_or_else(|_| {
+            Err(napi::Error::from_reason(
+                "The remote cache call was dropped",
+            ))
+        })
+    }
+    .boxed_local()
+}
+
+/// Where local misses go
+#[derive(Clone)]
+enum Remote {
+    Http(Rc<dyn RemoteCache>),
+    /// Through the host: Nx Cloud and the npm-package caches
+    Js,
+}
+
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
 ) -> anyhow::Result<T> {
     tokio::task::spawn_blocking(work).await?
 }
 
-/// `tryAndRetry`: six attempts, backing off over up to ~20 s
+/// `tryAndRetry` on a blocking thread
 async fn with_retries<T: Send + 'static>(
     work: impl Fn() -> anyhow::Result<T> + Send + Sync + 'static,
 ) -> anyhow::Result<T> {
     let work = Arc::new(work);
+    retrying(|| {
+        let attempt = Arc::clone(&work);
+        blocking(move || attempt())
+    })
+    .await
+}
+
+/// `tryAndRetry`: six attempts, backing off over up to ~20 s
+async fn retrying<T, E: std::fmt::Debug, F: std::future::Future<Output = Result<T, E>>>(
+    mut attempt: impl FnMut() -> F,
+) -> Result<T, E> {
     let base: f64 = rand::random_range(2.0..4.0);
     let mut attempts = 0;
     loop {
         attempts += 1;
-        let attempt = Arc::clone(&work);
-        match blocking(move || attempt()).await {
+        match attempt().await {
             Err(e) if attempts < 6 => {
                 tracing::debug!("Retrying a cache operation: {e:?}");
                 tokio::time::sleep(std::time::Duration::from_secs_f64(
@@ -265,6 +367,8 @@ pub struct Orchestrator {
     ready_url_source: Option<ReadyUrlSource>,
     estimates_source: Option<EstimatesSource>,
     cache: Arc<dyn LocalCache>,
+    /// Without one, the HTTP cache is reached through the host
+    http_cache_source: Option<RemoteCacheSource>,
     pid: u32,
     schedule: RefCell<TasksSchedule>,
     st: RefCell<State>,
@@ -337,6 +441,7 @@ impl Orchestrator {
         ready_url_source: Option<ReadyUrlSource>,
         estimates_source: Option<EstimatesSource>,
         cache: Arc<dyn LocalCache>,
+        http_cache_source: Option<RemoteCacheSource>,
     ) -> Rc<Self> {
         let schedule = TasksSchedule::new(Arc::clone(&graph), config.probed_producers.clone());
         Rc::new(Self {
@@ -354,6 +459,7 @@ impl Orchestrator {
             ready_url_source,
             estimates_source,
             cache,
+            http_cache_source,
             pid: std::process::id(),
             wake: Notify::new(),
             stop: Notify::new(),
@@ -506,9 +612,15 @@ impl Orchestrator {
         let (data, estimates) =
             futures::join!(calls.init(), async { self.estimated_task_timings() });
         let data = data?;
+        let remote = data
+            .remote_cache
+            .map(|kind| match (kind, &self.http_cache_source) {
+                (RemoteCacheKind::Http, Some(source)) => Remote::Http(source()),
+                _ => Remote::Js,
+            });
         {
             let mut st = self.st();
-            st.remote_cache = data.remote_cache;
+            st.remote = remote;
             st.daemon = data.daemon;
         }
         self.schedule
@@ -982,23 +1094,28 @@ impl Orchestrator {
                 None => misses.push(t),
             }
         }
-        if self.st.borrow().remote_cache && !misses.is_empty() {
-            for hit in self
-                .calls()
-                .remote_cache_get_batch(&self.ids(&misses))
-                .await?
-            {
-                let t = self
-                    .graph
-                    .idx(&hit.task_id)
-                    .ok_or_else(|| anyhow!("Unknown task {} from the remote cache", hit.task_id))?;
-                let hit = CacheHit {
-                    code: hit.code,
-                    terminal_output: hit.terminal_output,
-                    local: None,
-                };
-                found.insert(t, hit);
+        let remote = self.st.borrow().remote.clone();
+        match remote {
+            _ if misses.is_empty() => {}
+            Some(Remote::Http(http)) => found.extend(self.http_cache_hits(&*http, &misses).await?),
+            Some(Remote::Js) => {
+                for hit in self
+                    .calls()
+                    .remote_cache_get_batch(&self.ids(&misses))
+                    .await?
+                {
+                    let t = self.graph.idx(&hit.task_id).ok_or_else(|| {
+                        anyhow!("Unknown task {} from the remote cache", hit.task_id)
+                    })?;
+                    let hit = CacheHit {
+                        code: hit.code,
+                        terminal_output: hit.terminal_output,
+                        local: None,
+                    };
+                    found.insert(t, hit);
+                }
             }
+            None => {}
         }
         let mut hits = vec![];
         for t in to_query {
@@ -1529,19 +1646,45 @@ impl Orchestrator {
             let cache = Arc::clone(&self.cache);
             let outputs = self.graph.tasks[t].outputs.clone();
             let code = r.code as i16;
-            let written = with_retries(move || {
-                cache.put(hash.clone(), terminal_output.clone(), outputs.clone(), code)
+            let written = with_retries({
+                let (hash, terminal_output) = (hash.clone(), terminal_output.clone());
+                move || cache.put(hash.clone(), terminal_output.clone(), outputs.clone(), code)
             })
             .await?;
-            let mut st = self.st();
-            if st.daemon {
-                st.output_files.insert(t, written.files);
+            let remote = {
+                let mut st = self.st();
+                if st.daemon {
+                    st.output_files.insert(t, written.files);
+                }
+                st.remote.clone()
+            };
+            let http = match remote {
+                Some(Remote::Http(http)) => Some(http),
+                _ => None,
+            };
+            if let Some(http) = &http
+                && written.outputs_below_a_link.is_empty()
+            {
+                let cache_directory = self.cache.cache_directory();
+                let stored = retrying(|| {
+                    http.store(
+                        hash.clone(),
+                        cache_directory.clone(),
+                        terminal_output.clone(),
+                        r.code as u32,
+                    )
+                })
+                .await;
+                if let Err(e) = stored {
+                    self.remote_cache_failed(e, "write to", &r.task_id).await?;
+                }
             }
             Ok(CachedTask {
                 task_id: r.task_id.clone(),
                 code: r.code,
                 expanded_outputs: written.expanded_outputs,
                 outputs_below_a_link: written.outputs_below_a_link,
+                upload: http.is_none(),
             })
         });
         puts.buffer_unordered(self.cache_concurrency())
@@ -1557,6 +1700,79 @@ impl Orchestrator {
             0 => 10,
             n => n.min(16),
         }
+    }
+
+    /// `getRemoteBatch` against the HTTP cache
+    async fn http_cache_hits(
+        &self,
+        http: &dyn RemoteCache,
+        misses: &[TaskIdx],
+    ) -> anyhow::Result<Vec<(TaskIdx, CacheHit)>> {
+        let cache_directory = self.cache.cache_directory();
+        let lookups = futures::stream::iter(misses).map(|&t| {
+            let cache_directory = cache_directory.clone();
+            async move {
+                let id = &self.graph.tasks[t].id;
+                let hash = self.hash(t).expect("queried tasks have hashes");
+                let result = match http.retrieve(hash.clone(), cache_directory).await {
+                    Ok(Some(result)) => result,
+                    Ok(None) => return Ok(None),
+                    Err(e) => return self.remote_cache_failed(e, "read from", id).await.map(|_| None),
+                };
+                let code = result.code.into();
+                let cache = Arc::clone(&self.cache);
+                let outputs = self.graph.tasks[t].outputs.clone();
+                match blocking(move || cache.apply_remote(hash, result, outputs)).await? {
+                    Some(terminal_output) => Ok(Some((
+                        t,
+                        CacheHit {
+                            code,
+                            terminal_output,
+                            local: None,
+                        },
+                    ))),
+                    None => {
+                        let why = "One of its outputs is a symlink, or contains a symlink that points outside the workspace.";
+                        self.calls()
+                            .warn(
+                                &format!("Ignoring the remote cache result for {id}"),
+                                &[why.to_string()],
+                            )
+                            .await?;
+                        Ok(None)
+                    }
+                }
+            }
+        });
+        // Stops at a fatal error, as mapWithConcurrency does
+        let found: Vec<_> = lookups
+            .buffer_unordered(self.cache_concurrency())
+            .try_collect()
+            .await?;
+        Ok(found.into_iter().flatten().collect())
+    }
+
+    /// `handleRemoteCacheError`: a fatal error stops the run, the rest warn
+    async fn remote_cache_failed(
+        &self,
+        e: napi::Error,
+        operation: &str,
+        task_id: &str,
+    ) -> anyhow::Result<()> {
+        if e.status == napi::Status::InvalidArg {
+            return Err(anyhow!(e.reason.clone()));
+        }
+        let consequence = if operation == "read from" {
+            "The task will be run locally instead."
+        } else {
+            "The task is cached locally, but other machines will not get a cache hit for it."
+        };
+        self.calls()
+            .warn(
+                &format!("Failed to {operation} the remote cache for {task_id}"),
+                &[e.reason.clone(), String::new(), consequence.to_string()],
+            )
+            .await
     }
 
     fn results_to_cache(&self, results: &[TaskResult]) -> Vec<TaskResult> {
