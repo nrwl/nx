@@ -440,7 +440,9 @@ mod tests {
         // mtime is not before the entry's second, so the stamp is too fresh.
         let instant = std::time::SystemTime::now() + std::time::Duration::from_secs(2);
         let pin = || {
-            std::fs::File::open(&file)
+            std::fs::File::options()
+                .write(true)
+                .open(&file)
                 .unwrap()
                 .set_modified(instant)
                 .unwrap();
