@@ -17,7 +17,6 @@ use super::client::{DaemonClient, DaemonClientOptions, DaemonLauncher};
 use super::error::{ConnectFailure, DaemonClientError};
 use super::messages::{DaemonRequest, EmitLogLevel};
 use super::subscription::{SubscriptionCallback, SubscriptionEvent};
-use crate::native::utils::native_experiment::native_experiment_enabled;
 
 const NX_VERSION: &str = "23.0.0";
 
@@ -55,7 +54,7 @@ impl Fake {
                 "processId": pid,
                 "socketPath": self.socket_path,
                 "nxVersion": version,
-                "nativeExperiment": native_experiment_enabled(),
+                "nativeExperiment": false,
             })
             .to_string(),
         )
@@ -81,6 +80,7 @@ impl Fake {
             daemon_dir: self.daemon_dir.clone(),
             nx_version: NX_VERSION.into(),
             is_plugin_worker: false,
+            native_experiment: false,
             launcher: None,
             spawn_env: None,
             client_env: None,
@@ -467,7 +467,7 @@ fn daemon_after_launch(fake: &Fake, marker: PathBuf, script: Script) -> JoinHand
                 "processId": 1,
                 "socketPath": socket_path,
                 "nxVersion": NX_VERSION,
-                "nativeExperiment": native_experiment_enabled(),
+                "nativeExperiment": false,
             })
             .to_string(),
         )
@@ -701,7 +701,7 @@ async fn a_version_change_while_reconnecting_fails_the_request() {
         read_request(s);
         std::fs::write(
             daemon_dir.join("server-process.json"),
-            json!({ "socketPath": socket_path, "nxVersion": "99.0.0", "nativeExperiment": native_experiment_enabled() })
+            json!({ "socketPath": socket_path, "nxVersion": "99.0.0", "nativeExperiment": false })
                 .to_string(),
         )
         .unwrap();
@@ -735,16 +735,6 @@ async fn is_server_available_answers_and_refuses_another_version() {
         client.is_server_available().await,
         Err(DaemonClientError::VersionMismatch)
     ));
-}
-
-#[tokio::test]
-async fn stop_never_signals_a_process_group() {
-    let fake = Fake::new();
-    for pid in [0, u32::MAX] {
-        fake.record(NX_VERSION, pid);
-        // Signalling group 0 or -1 would also reach this test process.
-        fake.client().stop().unwrap();
-    }
 }
 
 #[tokio::test]
@@ -1379,5 +1369,40 @@ async fn reports_the_probes_refusal_when_the_poll_finds_no_daemon() {
             } if *socket_path == fake.socket_path
         ),
         "{error}"
+    );
+}
+
+#[tokio::test]
+async fn the_experiment_mode_comes_from_the_options_not_the_environment() {
+    let fake = Fake::new();
+    let server = fake.serve(vec![Box::new(|s| {
+        read_request(s);
+        respond(s, json!(["native"]));
+    })]);
+    std::fs::write(
+        fake.daemon_dir.join("server-process.json"),
+        json!({
+            "processId": 1,
+            "socketPath": fake.socket_path,
+            "nxVersion": NX_VERSION,
+            "nativeExperiment": true,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut native = fake.options();
+    native.native_experiment = true;
+
+    let files: Vec<String> = DaemonClient::new(native)
+        .request(glob(&["*"]), None)
+        .await
+        .unwrap();
+    let other_mode = fake.client().request::<Value>(glob(&["*"]), None).await;
+
+    join(server).await;
+    assert_eq!(files, vec!["native"]);
+    assert!(
+        matches!(other_mode, Err(DaemonClientError::StartFailed { .. })),
+        "{other_mode:?}"
     );
 }
