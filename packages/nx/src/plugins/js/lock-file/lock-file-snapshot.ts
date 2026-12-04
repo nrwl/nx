@@ -84,20 +84,22 @@ export function readLockFile(
       lockFileContents,
       ...[...(bunPatchFileHashes ?? [])].flat(),
       ...(lockFile === YARN_LOCK_FILE || lockFile === BUN_LOCK_FILE
-        ? [readYarnRootDependencies(workspaceRoot)]
+        ? [readYarnRootManifestInputs(workspaceRoot)]
         : []),
     ]),
     bunPatchFileHashes,
   };
 }
 
-// The Yarn parser also names nodes from these fields of the root manifest.
-function readYarnRootDependencies(workspaceRoot: string): string {
+// The Yarn parser also names nodes from the root manifest's dependency fields
+// and its `resolutions`.
+function readYarnRootManifestInputs(workspaceRoot: string): string {
   try {
     const packageJson = readJsonFile(join(workspaceRoot, 'package.json'));
-    return JSON.stringify(
-      yarnRootDependencyFields.map((field) => packageJson[field] ?? {})
-    );
+    return JSON.stringify([
+      ...yarnRootDependencyFields.map((field) => packageJson[field] ?? {}),
+      packageJson.resolutions ?? {},
+    ]);
   } catch {
     // The parse fails on the same manifest and reports it.
     return '';
