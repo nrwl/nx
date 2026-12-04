@@ -20,7 +20,6 @@ import {
   createNodesV2,
   type PlaywrightPluginOptions,
 } from './plugin';
-import { getConfigBrowsers, readConnectEndpoint } from './config-browsers';
 import {
   _setChildEval,
   normalizeWebServers,
@@ -54,27 +53,29 @@ function installFreshConfigEval(
     onEval?.(env);
     const source = readFileSync(join(wsRoot, configFilePath), 'utf8');
     const moduleShim: { exports: PlaywrightTestConfig } = { exports: {} };
-    // Like the forked child, the config writes to its own copy of the env.
-    const childEnv = { ...env };
     new Function('module', 'exports', 'process', source)(
       moduleShim,
       moduleShim.exports,
-      { ...process, env: childEnv }
+      { ...process, env }
     );
     return {
       webServers: normalizeWebServers(moduleShim.exports.webServer),
-      probeEnv: pickProbeEnv(childEnv),
-      browsers: getConfigBrowsers(moduleShim.exports),
-      connectEndpoint: readConnectEndpoint(
-        env.PW_TEST_CONNECT_WS_ENDPOINT,
-        childEnv
-      ),
+      probeEnv: pickProbeEnv(env),
     };
   });
 }
 
 describe('@nx/playwright/plugin', () => {
-  let createNodesFunction = createNodesV2[1];
+  const createNodesFunction: (typeof createNodesV2)[1] = (
+    configFiles,
+    options,
+    context
+  ) =>
+    createNodesV2[1](
+      configFiles,
+      { installBrowsers: false, ...options },
+      context
+    );
   let context: CreateNodesContext;
   let tempFs: TempFs;
   let cwd = process.cwd();
@@ -143,11 +144,6 @@ describe('@nx/playwright/plugin', () => {
                   "e2e": {
                     "cache": true,
                     "command": "playwright test",
-                    "dependsOn": [
-                      {
-                        "target": "playwright-install",
-                      },
-                    ],
                     "inputs": [
                       "default",
                       "^production",
@@ -249,21 +245,6 @@ describe('@nx/playwright/plugin', () => {
                     },
                     "outputs": [],
                   },
-                  "playwright-install": {
-                    "cache": false,
-                    "executor": "@nx/playwright:install-browsers",
-                    "metadata": {
-                      "description": "Installs the browsers the Playwright tests use.",
-                      "technologies": [
-                        "playwright",
-                      ],
-                    },
-                    "options": {
-                      "browsers": [
-                        "chromium",
-                      ],
-                    },
-                  },
                 },
               },
             },
@@ -314,11 +295,6 @@ describe('@nx/playwright/plugin', () => {
                   "e2e": {
                     "cache": true,
                     "command": "playwright test",
-                    "dependsOn": [
-                      {
-                        "target": "playwright-install",
-                      },
-                    ],
                     "inputs": [
                       "default",
                       "^production",
@@ -426,21 +402,6 @@ describe('@nx/playwright/plugin', () => {
                       "{projectRoot}/test-results/report.json",
                       "{projectRoot}/test-results/html",
                     ],
-                  },
-                  "playwright-install": {
-                    "cache": false,
-                    "executor": "@nx/playwright:install-browsers",
-                    "metadata": {
-                      "description": "Installs the browsers the Playwright tests use.",
-                      "technologies": [
-                        "playwright",
-                      ],
-                    },
-                    "options": {
-                      "browsers": [
-                        "chromium",
-                      ],
-                    },
                   },
                 },
               },
@@ -547,11 +508,6 @@ describe('@nx/playwright/plugin', () => {
       {
         "cache": true,
         "command": "playwright test tests/run-me.spec.ts --output=test-results/tests-run-me-spec-ts",
-        "dependsOn": [
-          {
-            "target": "playwright-install",
-          },
-        ],
         "inputs": [
           "default",
           "^production",
@@ -603,11 +559,6 @@ describe('@nx/playwright/plugin', () => {
       {
         "cache": true,
         "command": "playwright test tests/run-me-2.spec.ts --output=test-results/tests-run-me-2-spec-ts",
-        "dependsOn": [
-          {
-            "target": "playwright-install",
-          },
-        ],
         "inputs": [
           "default",
           "^production",
@@ -754,11 +705,6 @@ describe('@nx/playwright/plugin', () => {
       {
         "cache": true,
         "command": "playwright test tests/run-me.spec.ts --output=test-results/tests-run-me-spec-ts",
-        "dependsOn": [
-          {
-            "target": "playwright-install",
-          },
-        ],
         "inputs": [
           "default",
           "^production",
@@ -812,11 +758,6 @@ describe('@nx/playwright/plugin', () => {
       {
         "cache": true,
         "command": "playwright test tests/run-me-2.spec.ts --output=test-results/tests-run-me-2-spec-ts",
-        "dependsOn": [
-          {
-            "target": "playwright-install",
-          },
-        ],
         "inputs": [
           "default",
           "^production",
@@ -955,9 +896,6 @@ describe('@nx/playwright/plugin', () => {
             "target": "serve",
             "waitFor": "ready",
           },
-          {
-            "target": "playwright-install",
-          },
         ],
         "inputs": [
           "default",
@@ -1065,9 +1003,6 @@ describe('@nx/playwright/plugin', () => {
             "target": "serve",
             "waitFor": "ready",
           },
-          {
-            "target": "playwright-install",
-          },
         ],
         "inputs": [
           "default",
@@ -1120,9 +1055,6 @@ describe('@nx/playwright/plugin', () => {
             ],
             "target": "serve",
             "waitFor": "ready",
-          },
-          {
-            "target": "playwright-install",
           },
         ],
         "inputs": [
@@ -1187,7 +1119,6 @@ describe('@nx/playwright/plugin', () => {
         waitForWebServer: true,
         targetName: 'e2e',
         ciTargetName: 'e2e-ci',
-        installBrowsers: false,
       },
       context
     );
@@ -1243,7 +1174,6 @@ describe('@nx/playwright/plugin', () => {
         waitForWebServer: true,
         targetName: 'e2e',
         ciTargetName: 'e2e-ci',
-        installBrowsers: false,
         waitForServerReady: false,
       },
       context
@@ -1360,7 +1290,6 @@ module.exports = { testDir: 'tests', testMatch, testIgnore };`
       {
         targetName: 'e2e',
         ciTargetName: 'e2e-ci',
-        installBrowsers: false,
         waitForWebServer: false,
       },
       context
@@ -1400,7 +1329,6 @@ module.exports = { testDir: 'tests', testMatch, testIgnore };`
       {
         targetName: 'e2e',
         ciTargetName: 'e2e-ci',
-        installBrowsers: false,
       },
       context
     );
@@ -1442,12 +1370,7 @@ module.exports = { testDir: 'tests', testMatch, testIgnore };`
     async function atomizedTargets() {
       const results = await createNodesFunction(
         ['playwright.config.js'],
-        {
-          targetName: 'e2e',
-          ciTargetName: 'e2e-ci',
-          installBrowsers: false,
-          waitForWebServer: true,
-        },
+        { targetName: 'e2e', ciTargetName: 'e2e-ci', waitForWebServer: true },
         context
       );
       return results[0][1].projects['.'].targets;
@@ -1653,12 +1576,7 @@ module.exports = { testDir: 'tests', testMatch, testIgnore };`
 
       const results = await createNodesFunction(
         ['playwright.config.js'],
-        {
-          targetName: 'e2e',
-          ciTargetName: 'e2e-ci',
-          installBrowsers: false,
-          waitForWebServer: false,
-        },
+        { targetName: 'e2e', ciTargetName: 'e2e-ci', waitForWebServer: false },
         context
       );
       const { targets } = results[0][1].projects['.'];
@@ -1717,7 +1635,6 @@ module.exports = { testDir: 'tests', testMatch, testIgnore };`
             {
               targetName: 'e2e',
               ciTargetName: 'e2e-ci',
-              installBrowsers: false,
               waitForWebServer: false,
             },
             context
@@ -1763,7 +1680,6 @@ module.exports = { testDir: 'tests', testMatch, testIgnore };`
         waitForWebServer: true,
         targetName: 'e2e',
         ciTargetName: 'e2e-ci',
-        installBrowsers: false,
       },
       context
     );
@@ -2694,7 +2610,6 @@ module.exports = {
           waitForWebServer: true,
           targetName: 'e2e',
           ciTargetName: 'e2e-ci',
-          installBrowsers: false,
         },
         context
       );
@@ -3111,7 +3026,7 @@ module.exports = {};`,
     }
   });
 
-  it('skips the task-env config re-evaluation when the config has no webServer and the install is off', async () => {
+  it('skips the task-env config re-evaluation when the config has no webServer', async () => {
     const originalBaseUrl = process.env.BASE_URL;
     const originalWorkspaceRoot = workspaceRoot;
     delete process.env.BASE_URL;
@@ -3122,7 +3037,7 @@ module.exports = {};`,
     try {
       await mockPlaywrightConfig(tempFs, { testDir: 'tests' });
       // The dotenv makes the task env diverge from ambient, but with no
-      // ambient webServer and the install off, no re-evaluation runs.
+      // ambient webServer there is nothing to gate, so no re-evaluation runs.
       await tempFs.createFiles({
         'tests/run-me.spec.ts': '',
         '.env': 'BASE_URL=http://localhost:4301\n',
@@ -3130,11 +3045,7 @@ module.exports = {};`,
 
       const results = await createNodesFunction(
         ['playwright.config.js'],
-        {
-          targetName: 'e2e',
-          ciTargetName: 'e2e-ci',
-          installBrowsers: false,
-        },
+        { targetName: 'e2e', ciTargetName: 'e2e-ci' },
         context
       );
       const { targets } = results[0][1].projects['.'];
@@ -3188,7 +3099,7 @@ module.exports = {};`,
 
       const results = await createNodesFunction(
         ['playwright.config.js'],
-        { targetName: 'e2e', ciTargetName: 'e2e-ci', installBrowsers: false },
+        { targetName: 'e2e', ciTargetName: 'e2e-ci' },
         context
       );
       const { targets } = results[0][1].projects['.'];
@@ -3331,12 +3242,7 @@ module.exports = {};`,
 
       const results = await createNodesFunction(
         ['playwright.config.js'],
-        {
-          waitForWebServer: true,
-          targetName: 'e2e',
-          ciTargetName: 'e2e-ci',
-          installBrowsers: false,
-        },
+        { waitForWebServer: true, targetName: 'e2e', ciTargetName: 'e2e-ci' },
         context
       );
       const { targets } = results[0][1].projects['.'];
@@ -3385,7 +3291,6 @@ module.exports = {};`,
       {
         targetName: 'e2e',
         ciTargetName: 'e2e-ci',
-        installBrowsers: false,
       },
       context
     );
@@ -3434,7 +3339,6 @@ module.exports = {};`,
         {
           targetName: 'e2e',
           ciTargetName: 'e2e-ci',
-          installBrowsers: false,
         },
         context
       );
@@ -3626,7 +3530,7 @@ module.exports = {};`,
 
     const results = await createNodesFunction(
       ['playwright.config.js'],
-      { targetName: 'e2e', ciTargetName: 'e2e-ci', installBrowsers: false },
+      { targetName: 'e2e', ciTargetName: 'e2e-ci' },
       context
     );
     const { targets } = results[0][1].projects['.'];
@@ -3666,7 +3570,7 @@ module.exports = {};`,
 
         const results = await createNodesFunction(
           ['playwright.config.js'],
-          { targetName: 'e2e', ciTargetName: 'e2e-ci', installBrowsers: false },
+          { targetName: 'e2e', ciTargetName: 'e2e-ci' },
           context
         );
         const { targets } = results[0][1].projects['.'];
@@ -3699,7 +3603,7 @@ module.exports = {};`,
 
       const results = await createNodesFunction(
         ['playwright.config.js'],
-        { targetName: 'e2e', ciTargetName: 'e2e-ci', installBrowsers: false },
+        { targetName: 'e2e', ciTargetName: 'e2e-ci' },
         context
       );
       const { targets } = results[0][1].projects['.'];
@@ -3767,7 +3671,7 @@ module.exports = {};`,
 
       const results = await createNodesFunction(
         ['playwright.config.js'],
-        { targetName: 'e2e', ciTargetName: 'e2e-ci', installBrowsers: false },
+        { targetName: 'e2e', ciTargetName: 'e2e-ci' },
         context
       );
       const { targets } = results[0][1].projects['.'];
@@ -3792,7 +3696,7 @@ module.exports = {};`,
 
     const results = await createNodesFunction(
       ['playwright.config.js'],
-      { targetName: 'e2e', ciTargetName: 'e2e-ci', installBrowsers: false },
+      { targetName: 'e2e', ciTargetName: 'e2e-ci' },
       context
     );
     const { targets } = results[0][1].projects['.'];
@@ -3870,7 +3774,6 @@ module.exports = {};`,
       {
         targetName: 'e2e',
         ciTargetName: 'e2e-ci',
-        installBrowsers: false,
       },
       context
     );
@@ -4011,9 +3914,6 @@ module.exports = {};`,
             "target": "dev",
             "waitFor": "ready",
           },
-          {
-            "target": "playwright-install",
-          },
         ],
         "inputs": [
           "default",
@@ -4129,9 +4029,6 @@ module.exports = {};`,
             "target": "dev",
             "waitFor": "ready",
           },
-          {
-            "target": "playwright-install",
-          },
         ],
         "inputs": [
           "default",
@@ -4192,9 +4089,6 @@ module.exports = {};`,
             ],
             "target": "dev",
             "waitFor": "ready",
-          },
-          {
-            "target": "playwright-install",
           },
         ],
         "inputs": [
@@ -4440,356 +4334,128 @@ module.exports = {};`,
     });
   });
 
-  describe('browser install target', () => {
+  describe('browser install', () => {
     const atomizedTargetName = 'e2e-ci--tests/run-me.spec.ts';
 
-    async function inferTargets(
-      config: PlaywrightTestConfig | string,
-      options: Partial<PlaywrightPluginOptions> = {}
-    ) {
-      await mockPlaywrightConfig(
-        tempFs,
-        typeof config === 'string' ? config : { testDir: 'tests', ...config }
-      );
-      await tempFs.createFiles({ 'tests/run-me.spec.ts': '' });
-      const results = await createNodesFunction(
-        ['playwright.config.js'],
-        { targetName: 'e2e', ciTargetName: 'e2e-ci', ...options },
+    async function inferProjects(options?: PlaywrightPluginOptions) {
+      const results = await createNodesV2[1](
+        ['apps/a-e2e/playwright.config.js', 'apps/b-e2e/playwright.config.js'],
+        options,
         context
       );
-      return results[0][1].projects['.'].targets;
+      return results.map(([, { projects }]) => projects);
     }
 
-    it.each<[string, PlaywrightTestConfig | string, string[]]>([
-      [
-        'sorted and deduped across projects',
-        {
-          projects: [
-            { use: { browserName: 'webkit' } },
-            { use: { browserName: 'firefox' } },
-            { use: { browserName: 'webkit' } },
-          ],
-        },
-        ['firefox', 'webkit'],
-      ],
-      [
-        "merged with the config's use",
-        {
-          use: { browserName: 'firefox' },
-          projects: [{ use: {} }, { use: { browserName: 'webkit' } }],
-        },
-        ['firefox', 'webkit'],
-      ],
-      [
-        "keeping the config's value over an undefined one",
-        `module.exports = { testDir: 'tests', use: { browserName: 'firefox' }, projects: [{ use: { browserName: undefined } }] }`,
-        ['firefox'],
-      ],
-      [
-        'from a device descriptor',
-        { projects: [{ use: { defaultBrowserType: 'webkit' } }] },
-        ['webkit'],
-      ],
-      [
-        'with a Chromium channel',
-        {
-          projects: [
-            { use: { channel: 'chromium' } },
-            { use: { launchOptions: { channel: 'chromium-headless-shell' } } },
-          ],
-        },
-        ['chromium'],
-      ],
-      [
-        "with Playwright's chrome-for-testing alias for Chromium",
-        { use: { channel: 'chrome-for-testing' } },
-        ['chromium'],
-      ],
-      [
-        'leaving out projects that need no download',
-        {
-          projects: [
-            { use: { channel: 'chrome' } },
-            { use: { browserName: 'webkit' } },
-          ],
-        },
-        ['webkit'],
-      ],
-    ])(
-      "installs the browsers the config's projects launch: %s",
-      async (_, config, browsers) => {
-        const targets = await inferTargets(config);
-
-        expect(targets['playwright-install'].options).toEqual({ browsers });
-      }
-    );
-
-    it.each<[string, PlaywrightTestConfig]>([
-      ['a branded channel', { use: { channel: 'chrome' } }],
-      [
-        'a branded launch channel',
-        { use: { launchOptions: { channel: 'msedge' } } },
-      ],
-      [
-        'a remote browser',
-        { use: { connectOptions: { wsEndpoint: 'ws://localhost:3000' } } },
-      ],
-      [
-        'a custom executable',
-        { use: { launchOptions: { executablePath: '/usr/bin/chromium' } } },
-      ],
-      ['no projects', { projects: [] }],
-      // Playwright rejects it, so it only reaches the plugin from an env the
-      // tests don't run under.
-      [
-        'a non-array projects value',
-        { projects: {} as PlaywrightTestConfig['projects'] },
-      ],
-    ])('infers no install target for a config with %s', async (_, config) => {
-      const targets = await inferTargets(config);
-
-      expect(targets['playwright-install']).toBeUndefined();
-      expect(targets['e2e'].dependsOn).toBeUndefined();
-      expect(targets[atomizedTargetName].dependsOn).toBeUndefined();
+    beforeEach(async () => {
+      await tempFs.createFiles({
+        'apps/a-e2e/project.json': '{}',
+        'apps/a-e2e/playwright.config.js': `module.exports = { testDir: 'tests' }`,
+        'apps/a-e2e/tests/run-me.spec.ts': '',
+        'apps/b-e2e/project.json': '{}',
+        'apps/b-e2e/playwright.config.js': `module.exports = { testDir: 'tests' }`,
+        'apps/b-e2e/tests/run-me.spec.ts': '',
+      });
     });
 
-    it('infers no install target when installBrowsers is false', async () => {
-      const targets = await inferTargets({}, { installBrowsers: false });
+    it('infers one install target on the workspace root that the test targets of every project depend on', async () => {
+      const [a, b, ...rest] = await inferProjects();
 
-      expect(targets['playwright-install']).toBeUndefined();
-      expect(targets['e2e'].dependsOn).toBeUndefined();
-      expect(targets[atomizedTargetName].dependsOn).toBeUndefined();
+      // Without a name, the root keeps the one it has
+      expect(rest).toEqual([
+        {
+          '.': {
+            targets: {
+              'playwright-install': {
+                executor: '@nx/playwright:install-browsers',
+                cache: false,
+                options: {},
+                metadata: {
+                  technologies: ['playwright'],
+                  description:
+                    'Installs the browsers the Playwright tests use.',
+                },
+              },
+            },
+          },
+        },
+      ]);
+      const dependsOn = [
+        { projects: ['directory:.'], target: 'playwright-install' },
+      ];
+      for (const { targets } of [a['apps/a-e2e'], b['apps/b-e2e']]) {
+        expect(targets['e2e'].dependsOn).toEqual(dependsOn);
+        expect(targets[atomizedTargetName].dependsOn).toEqual(dependsOn);
+      }
     });
 
     it('uses the configured target name, browsers and withDeps', async () => {
-      const targets = await inferTargets(
-        {},
-        {
-          installBrowsers: {
-            targetName: 'install-browsers',
-            browsers: ['chromium', 'msedge'],
-            withDeps: false,
-          },
-        }
-      );
+      const [a, , root] = await inferProjects({
+        installBrowsers: {
+          targetName: 'install-browsers',
+          browsers: ['chromium', 'msedge'],
+          withDeps: false,
+        },
+      });
 
-      expect(targets['playwright-install']).toBeUndefined();
+      const { targets } = root['.'];
+      expect(Object.keys(targets)).toEqual(['install-browsers']);
       expect(targets['install-browsers'].options).toEqual({
         browsers: ['chromium', 'msedge'],
         withDeps: false,
       });
-      expect(targets['e2e'].dependsOn).toEqual([
-        { target: 'install-browsers' },
-      ]);
-      expect(targets[atomizedTargetName].dependsOn).toEqual([
-        { target: 'install-browsers' },
+      expect(a['apps/a-e2e'].targets['e2e'].dependsOn).toEqual([
+        { projects: ['directory:.'], target: 'install-browsers' },
       ]);
     });
 
-    it("installs Playwright's default browsers with browsers set to 'all'", async () => {
-      const targets = await inferTargets(
-        { use: { channel: 'chrome' } },
-        { installBrowsers: { browsers: 'all' } }
-      );
+    it.each<[string, PlaywrightPluginOptions['installBrowsers']]>([
+      ['installBrowsers is false', false],
+      ['the browser list is empty', { browsers: [] }],
+    ])('infers no install target when %s', async (_, installBrowsers) => {
+      const [a, b, ...rest] = await inferProjects({ installBrowsers });
 
-      expect(targets['playwright-install'].options).toEqual({});
-      expect(targets['e2e'].dependsOn).toEqual([
-        { target: 'playwright-install' },
-      ]);
+      expect(rest).toEqual([]);
+      for (const { targets } of [a['apps/a-e2e'], b['apps/b-e2e']]) {
+        expect(targets['e2e'].dependsOn).toBeUndefined();
+        expect(targets[atomizedTargetName].dependsOn).toBeUndefined();
+      }
     });
 
-    describe("under the test chains' dotenv files", () => {
-      let originalWorkspaceRoot: string;
-
-      beforeEach(() => {
-        originalWorkspaceRoot = workspaceRoot;
-        setWorkspaceRoot(tempFs.tempDir);
-        installFreshConfigEval();
+    it('infers no install target when no config belongs to a project', async () => {
+      await tempFs.createFiles({
+        'docs/playwright.config.js': 'module.exports = {}',
       });
 
-      afterEach(() => {
-        _setChildEval(null);
-        setWorkspaceRoot(originalWorkspaceRoot);
-      });
-
-      it('installs the browser a dotenv file selects', async () => {
-        await tempFs.createFiles({
-          '.env.e2e': 'NX_PW_TEST_BROWSER=webkit\n',
-        });
-
-        const targets = await inferTargets(
-          `module.exports = { testDir: 'tests', use: { browserName: process.env.NX_PW_TEST_BROWSER || 'chromium' } }`
-        );
-
-        expect(targets['playwright-install'].options).toEqual({
-          browsers: ['webkit'],
-        });
-        expect(targets['e2e'].dependsOn).toEqual([
-          { target: 'playwright-install' },
-        ]);
-        expect(targets[atomizedTargetName].dependsOn).toEqual([
-          { target: 'playwright-install' },
-        ]);
-      });
-
-      it('installs the browser of a project only a dotenv file defines', async () => {
-        await tempFs.createFiles({
-          '.env.e2e': 'NX_PW_TEST_PROJECT=1\n',
-        });
-
-        const targets = await inferTargets(
-          `module.exports = { testDir: 'tests', projects: [process.env.NX_PW_TEST_PROJECT && { use: { browserName: 'webkit' } }] }`
-        );
-
-        expect(targets['playwright-install'].options).toEqual({
-          browsers: ['webkit'],
-        });
-        expect(targets['e2e'].dependsOn).toEqual([
-          { target: 'playwright-install' },
-        ]);
-      });
-
-      it('leaves the install out of a chain whose dotenv connects to a remote browser', async () => {
-        await tempFs.createFiles({
-          '.env.e2e-ci': 'PW_TEST_CONNECT_WS_ENDPOINT=ws://localhost:3000\n',
-        });
-
-        const targets = await inferTargets({});
-
-        expect(targets['playwright-install'].options).toEqual({
-          browsers: ['chromium'],
-        });
-        expect(targets['e2e'].dependsOn).toEqual([
-          { target: 'playwright-install' },
-        ]);
-        expect(targets[atomizedTargetName].dependsOn).toBeUndefined();
-      });
-
-      it('infers no install target when every chain connects to a remote browser', async () => {
-        await tempFs.createFiles({
-          '.env.e2e': 'PW_TEST_CONNECT_WS_ENDPOINT=ws://localhost:3000\n',
-        });
-
-        const targets = await inferTargets({});
-
-        expect(targets['playwright-install']).toBeUndefined();
-        expect(targets['e2e'].dependsOn).toBeUndefined();
-        expect(targets[atomizedTargetName].dependsOn).toBeUndefined();
-      });
-
-      it('infers no install target when the config connects to a remote browser', async () => {
-        const targets = await inferTargets(
-          `process.env.PW_TEST_CONNECT_WS_ENDPOINT = 'ws://localhost:3000';
-module.exports = { testDir: 'tests' };`
-        );
-
-        expect(targets['playwright-install']).toBeUndefined();
-        expect(targets['e2e'].dependsOn).toBeUndefined();
-        expect(targets[atomizedTargetName].dependsOn).toBeUndefined();
-      });
-
-      it('installs for a chain whose config clears the remote endpoint its dotenv sets', async () => {
-        await tempFs.createFiles({
-          '.env.e2e-ci': 'PW_TEST_CONNECT_WS_ENDPOINT=ws://localhost:3000\n',
-        });
-
-        const targets = await inferTargets(
-          `delete process.env.PW_TEST_CONNECT_WS_ENDPOINT;
-module.exports = { testDir: 'tests' };`
-        );
-
-        expect(targets['playwright-install'].options).toEqual({
-          browsers: ['chromium'],
-        });
-        expect(targets[atomizedTargetName].dependsOn).toEqual([
-          { target: 'playwright-install' },
-        ]);
-      });
-
-      it.each<[string[] | 'all', Record<string, unknown>]>([
-        [['firefox'], { browsers: ['firefox'] }],
-        ['all', {}],
-      ])(
-        "makes every test target depend on the install with browsers %j, without evaluating the config under the chains' dotenv files",
-        async (browsers, installOptions) => {
-          let evaluations = 0;
-          installFreshConfigEval(() => evaluations++);
-          // Both chains would connect to a remote browser: one through the
-          // config, one through its dotenv file.
-          await tempFs.createFiles({
-            '.env.e2e': 'USE_REMOTE_BROWSER=1\n',
-            '.env.e2e-ci': 'PW_TEST_CONNECT_WS_ENDPOINT=ws://localhost:3000\n',
-          });
-
-          const targets = await inferTargets(
-            `if (process.env.USE_REMOTE_BROWSER) {
-  process.env.PW_TEST_CONNECT_WS_ENDPOINT = 'ws://localhost:3000';
-}
-module.exports = { testDir: 'tests' };`,
-            { installBrowsers: { browsers } }
-          );
-
-          expect(evaluations).toBe(0);
-          expect(targets['playwright-install'].options).toEqual(installOptions);
-          expect(targets['e2e'].dependsOn).toEqual([
-            { target: 'playwright-install' },
-          ]);
-          expect(targets[atomizedTargetName].dependsOn).toEqual([
-            { target: 'playwright-install' },
-          ]);
-        }
+      const results = await createNodesV2[1](
+        ['docs/playwright.config.js'],
+        undefined,
+        context
       );
 
-      it("evaluates the config under the chains' dotenv files for the web server readiness with a configured browser list", async () => {
-        await tempFs.createFiles({
-          '.env': 'NX_PW_TEST_BASE_URL=http://localhost:4301\n',
-        });
-
-        const targets = await inferTargets(
-          `module.exports = {
-  testDir: 'tests',
-  webServer: {
-    command: 'npx nx run app1:serve',
-    url: process.env.NX_PW_TEST_BASE_URL || 'http://localhost:4200',
-    reuseExistingServer: true,
-  },
-};`,
-          {
-            waitForWebServer: true,
-            installBrowsers: { browsers: ['firefox'] },
-          }
-        );
-
-        expect(targets['e2e--wait-for-webserver'].options).toEqual({
-          servers: [{ url: 'http://localhost:4301' }],
-        });
-      });
+      expect(results).toEqual([]);
     });
 
     it('keeps the install dependency next to the web server chain and test file directives', async () => {
       await tempFs.createFiles({
-        'tests/run-me.spec.ts':
+        'apps/a-e2e/tests/run-me.spec.ts':
           '// @nx-depends-on: feature\nimport { test } from "@playwright/test";\n',
+        'apps/a-e2e/playwright.config.js': `module.exports = {
+  testDir: 'tests',
+  webServer: {
+    command: 'npx nx run app1:serve',
+    port: 4200,
+    reuseExistingServer: true,
+  },
+};`,
       });
-      await mockPlaywrightConfig(tempFs, {
-        testDir: 'tests',
-        webServer: {
-          command: 'npx nx run app1:serve',
-          port: 4200,
-          reuseExistingServer: true,
-        },
-      });
-      const results = await createNodesFunction(
-        ['playwright.config.js'],
-        { targetName: 'e2e', ciTargetName: 'e2e-ci', waitForWebServer: true },
-        context
-      );
-      const { targets } = results[0][1].projects['.'];
 
+      const [a] = await inferProjects({ waitForWebServer: true });
+
+      const { targets } = a['apps/a-e2e'];
       expect(targets['e2e'].dependsOn).toEqual([
         { projects: ['app1'], target: 'serve', waitFor: 'ready' },
         { target: 'e2e--wait-for-webserver' },
-        { target: 'playwright-install' },
+        { projects: ['directory:.'], target: 'playwright-install' },
       ]);
       expect(targets[atomizedTargetName].dependsOn).toEqual([
         {
@@ -4799,7 +4465,7 @@ module.exports = { testDir: 'tests' };`,
           inputs: false,
         },
         { target: 'e2e--wait-for-webserver' },
-        { target: 'playwright-install' },
+        { projects: ['directory:.'], target: 'playwright-install' },
       ]);
     });
   });
