@@ -29,7 +29,7 @@ mod batch;
 mod continuous;
 #[cfg(unix)]
 mod plain_child;
-mod spawn;
+mod run_commands;
 #[cfg(all(test, unix))]
 mod tests;
 pub use batch::BatchGraph;
@@ -37,7 +37,7 @@ use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason, gate};
 pub use continuous::{
     LaunchCheck, ProbeVerdict, ProducerWait, ReadyWait, SharedCheck, StartOutcome,
 };
-pub use spawn::{CommandsPlan, LivePids, kill_live_pids};
+pub use run_commands::{CommandsPlan, LivePids, kill_live_pids};
 
 /// What the host knows about a task up front, so the schedule never waits on JS
 #[derive(Debug, Clone)]
@@ -133,7 +133,7 @@ struct State {
     /// Resolves once the batch the coordinator is running has reported
     running_batch: Option<SharedUnit>,
     /// Discrete tasks whose commands this thread spawned
-    spawned: HashMap<TaskIdx, Rc<spawn::SpawnedTask>>,
+    spawned: HashMap<TaskIdx, Rc<run_commands::SpawnedTask>>,
     /// Commands planned ahead for queued tasks; `None` starts through `runTask`
     plans: HashMap<TaskIdx, Option<CommandsPlan>>,
     /// In-flight `planTasks` calls, by task
