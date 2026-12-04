@@ -1172,7 +1172,7 @@ export interface NativeDaemonLog {
 export interface NativeDaemonSubscriptionEvent {
   /** `data`, `error`, `watcherFailed`, `reconnecting`, `reconnected` or `closed`. */
   kind: string
-  data?: string
+  data?: Buffer
   code?: string
   message?: string
 }
