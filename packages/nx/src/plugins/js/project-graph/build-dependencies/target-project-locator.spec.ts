@@ -729,6 +729,39 @@ describe('TargetProjectLocator', () => {
 
       resolveModuleByImportSpy.mockRestore();
     });
+
+    it('should resolve an import once with TypeScript for files that resolve it alike', async () => {
+      const typescriptModule =
+        await import('nx/src/plugins/js/utils/typescript');
+      const resolveModuleByImportSpy = vi
+        .spyOn(typescriptModule, 'resolveModuleByImport')
+        .mockReturnValue('/root/libs/proj/some-module.ts');
+
+      const simpleProjects: Record<string, ProjectGraphProjectNode> = {
+        proj: {
+          name: 'proj',
+          type: 'lib',
+          data: { root: 'libs/proj' },
+        },
+      };
+
+      const testLocator = new TargetProjectLocator(
+        simpleProjects,
+        {},
+        new Map()
+      );
+
+      for (const file of ['libs/proj/a.ts', 'libs/proj/nested/b.ts']) {
+        (testLocator as any).resolveImportWithTypescript(
+          'package-that-is-installed-in-workspace-root',
+          file
+        );
+      }
+
+      expect(resolveModuleByImportSpy).toHaveBeenCalledTimes(1);
+
+      resolveModuleByImportSpy.mockRestore();
+    });
   });
 
   describe('findTargetProjectWithImport (without tsconfig.json)', () => {
