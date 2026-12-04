@@ -60,6 +60,8 @@ pub struct OrchestratorConfig {
     /// `skipNxCache` is unset or false
     pub do_not_skip_cache: bool,
     pub tui_enabled: bool,
+    /// `PseudoTerminal.isSupported()` and `NX_NATIVE_COMMAND_RUNNER` allow a pty
+    pub pty_supported: bool,
     pub cache_failures: bool,
     pub uses_db_cache: bool,
     pub batch_option: Option<bool>,
@@ -518,7 +520,15 @@ impl Orchestrator {
                 let may_free_early = parallelism > 1
                     && !self.config.bail
                     && self.graph.reverse_deps[task].is_empty();
-                self.dispatch_discrete_worker(do_not_skip_cache, task, group_id, may_free_early);
+                // Read as it's dispatched: the schedule empties while it awaits
+                let is_last_task = self.is_last_task();
+                self.dispatch_discrete_worker(
+                    do_not_skip_cache,
+                    task,
+                    group_id,
+                    may_free_early,
+                    is_last_task,
+                );
             }
             self.prefetch_plans(parallelism);
 
@@ -963,6 +973,7 @@ impl Orchestrator {
         task: TaskIdx,
         group_id: usize,
         may_free_early: bool,
+        is_last_task: bool,
     ) {
         let worker_id = {
             let mut st = self.st();
@@ -975,7 +986,7 @@ impl Orchestrator {
         let this = Rc::clone(self);
         let worker = self.shared(async move {
             if let Err(e) = this
-                .run_task_directly(do_not_skip_cache, task, group_id)
+                .run_task_directly(do_not_skip_cache, task, group_id, is_last_task)
                 .await
             {
                 let _ = this
@@ -1035,6 +1046,7 @@ impl Orchestrator {
         do_not_skip_cache: bool,
         task: TaskIdx,
         group_id: usize,
+        is_last_task: bool,
     ) -> anyhow::Result<TaskResult> {
         self.processed(task).await?;
         let id = self.id(task);
@@ -1081,10 +1093,17 @@ impl Orchestrator {
         .shared();
         self.st().discrete_exit_handled.insert(task, exit_handled);
 
-        let result = self.run_discrete(do_not_skip_cache, task, group_id).await;
+        let result = self
+            .run_discrete(do_not_skip_cache, task, group_id, is_last_task)
+            .await;
         self.st().discrete_exit_handled.remove(&task);
         let _ = exit_tx.send(());
         result
+    }
+
+    /// `launchTask`'s `isLastTask`: it gets the pty when the TUI is off
+    pub(super) fn is_last_task(&self) -> bool {
+        !self.schedule.borrow().has_tasks() && self.st.borrow().running_continuous.is_empty()
     }
 
     async fn run_discrete(
@@ -1092,23 +1111,22 @@ impl Orchestrator {
         do_not_skip_cache: bool,
         task: TaskIdx,
         group_id: usize,
+        is_last_task: bool,
     ) -> anyhow::Result<TaskResult> {
         let id = self.id(task);
         let invocation_loop = self.detect_task_invocation_loop(task);
-        let is_last_task =
-            !self.schedule.borrow().has_tasks() && self.st.borrow().running_continuous.is_empty();
         let url_env = self.ready_url_env(task);
         let plan = self
             .take_plan(task)
             .await
-            .filter(|_| url_env.is_empty() && !is_last_task && invocation_loop.is_none());
+            .filter(|_| url_env.is_empty() && invocation_loop.is_none());
         let (outcome, planned) = if let Some(plan) = plan {
             self.st().running_discrete.insert(task, false);
             // Spawns without awaiting `startTasks`; the host queue still runs it first
             let starting = [task];
             let (started, outcome) = futures::join!(
                 self.pre_run_steps(&starting, group_id),
-                self.run_planned(task, plan)
+                self.run_planned(task, plan, is_last_task)
             );
             (started.and(outcome)?, true)
         } else {
@@ -1135,7 +1153,7 @@ impl Orchestrator {
             }
             self.st().running_discrete.insert(task, false);
             match started.plan {
-                Some(plan) => (self.run_planned(task, plan).await?, true),
+                Some(plan) => (self.run_planned(task, plan, is_last_task).await?, true),
                 None => (self.calls().task_outcome(&id).await?, false),
             }
         };

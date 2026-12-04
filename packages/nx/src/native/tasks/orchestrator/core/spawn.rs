@@ -44,10 +44,6 @@ pub struct CommandsPlan {
     pub stream_output: bool,
     /// `ParallelRunningTasks` reports any failure as 1
     pub parallel: bool,
-    /// A lone command run on a pty shown in the TUI, as
-    /// `runSingleCommandWithPseudoTerminal` runs it
-    #[serde(default)]
-    pub pty: bool,
 }
 
 /// Pids of the children running, for a synchronous kill on process exit
@@ -152,6 +148,17 @@ impl<R: AsyncRead + Unpin> Pipe<R> {
     }
 }
 
+/// `runCommands`' choice: `usePty` is `tuiEnabled || isLastTask`, and
+/// commands that run in parallel never get one
+fn uses_pty(
+    pty_supported: bool,
+    tui_enabled: bool,
+    is_last_task: bool,
+    plan: &CommandsPlan,
+) -> bool {
+    pty_supported && (tui_enabled || is_last_task) && !(plan.parallel && plan.commands.len() > 1)
+}
+
 /// `/bin/sh -c`, as `RunningNodeProcess` spawns it with `shell` and `detached`
 fn plain_command(command: &str, plan: &CommandsPlan) -> tokio::process::Command {
     let mut sh = tokio::process::Command::new("/bin/sh");
@@ -181,6 +188,7 @@ impl Orchestrator {
         &self,
         task: TaskIdx,
         plan: CommandsPlan,
+        is_last_task: bool,
     ) -> anyhow::Result<RunOutcome> {
         let handle = Rc::new(SpawnedTask {
             pid: Cell::new(None),
@@ -188,43 +196,54 @@ impl Orchestrator {
             done: watch::Sender::new(false),
         });
         self.st().spawned.insert(task, Rc::clone(&handle));
-        let outcome = self.run_commands(task, &plan, &handle).await;
+        let pty = uses_pty(
+            self.config.pty_supported,
+            self.config.tui_enabled,
+            is_last_task,
+            &plan,
+        );
+        let outcome = self.run_commands(task, &plan, pty, &handle).await;
         self.st().spawned.remove(&task);
         handle.done.send_replace(true);
         outcome
     }
 
+    /// `SeriallyRunningTasks`, or a lone command on a pty as
+    /// `runSingleCommandWithPseudoTerminal` runs it
     async fn run_commands(
         &self,
         task: TaskIdx,
         plan: &CommandsPlan,
+        pty: bool,
         handle: &SpawnedTask,
     ) -> anyhow::Result<RunOutcome> {
         let id = self.id(task);
+        let lone_pty = pty && plan.commands.len() == 1;
         let mut output = String::new();
-        if plan.pty {
-            let code = self.run_pty_command(&id, plan, handle, &mut output).await?;
-            return Ok(RunOutcome {
-                code,
-                terminal_output: output,
-            });
-        }
+        // One terminal for all of the task's commands, so the TUI keeps them all
+        let mut terminal = None;
         let mut code = 0;
         for (command, header) in plan.commands.iter().zip(&plan.headers) {
             if handle.killed.get() {
                 code = 143;
                 break;
             }
-            self.emit(header, false, plan, &mut output).await?;
-            code = self
-                .run_command(&id, command, plan, handle, &mut output)
-                .await?;
+            code = if pty {
+                self.run_pty_command(&id, command, plan, &mut terminal, handle, &mut output)
+                    .await?
+            } else {
+                self.emit(header, false, plan, &mut output).await?;
+                self.run_command(&id, command, plan, handle, &mut output)
+                    .await?
+            };
             if code != 0 {
-                let warning =
-                    format!("Warning: command \"{command}\" exited with non-zero status code");
-                self.emit(&warning, true, plan, &mut output).await?;
-                if plan.parallel {
-                    code = 1;
+                if !lone_pty {
+                    let warning =
+                        format!("Warning: command \"{command}\" exited with non-zero status code");
+                    self.emit(&warning, true, plan, &mut output).await?;
+                    if plan.parallel {
+                        code = 1;
+                    }
                 }
                 break;
             }
@@ -319,7 +338,9 @@ impl Orchestrator {
     async fn run_pty_command(
         &self,
         id: &str,
+        command: &str,
         plan: &CommandsPlan,
+        terminal: &mut Option<PseudoTerminal>,
         handle: &SpawnedTask,
         output: &mut String,
     ) -> anyhow::Result<i32> {
@@ -328,14 +349,18 @@ impl Orchestrator {
         }
         let spawn_start = profiler::start();
         let (command, cwd, env, quiet) = (
-            plan.commands[0].clone(),
+            command.to_string(),
             plan.cwd.clone(),
             plan.env.clone(),
             !plan.stream_output,
         );
+        let opened = terminal.take();
         // Opening a pty costs ~1ms: off this thread, so tasks start in parallel
         let spawned = tokio::task::spawn_blocking(move || {
-            let mut terminal = PseudoTerminal::new(PseudoTerminalOptions::default())?;
+            let mut terminal = match opened {
+                Some(terminal) => terminal,
+                None => PseudoTerminal::new(PseudoTerminalOptions::default())?,
+            };
             let child = terminal.run_command(
                 command,
                 Some(cwd),
@@ -351,9 +376,12 @@ impl Orchestrator {
         .map_err(anyhow::Error::from)
         .and_then(|r| r.map_err(anyhow::Error::from));
         profiler::record("orchestrator:spawn", spawn_start);
-        // Held until the command exits
-        let (_terminal, (pty_handles, pid, output_rx, exit_rx)) = match spawned {
-            Ok(spawned) => spawned,
+        let (pty_handles, pid, output_rx, exit_rx) = match spawned {
+            Ok((opened, parts)) => {
+                // Held until the task's last command exits
+                *terminal = Some(opened);
+                parts
+            }
             Err(e) => {
                 output.push_str(&e.to_string());
                 return Ok(1);
@@ -417,21 +445,38 @@ impl Orchestrator {
 
 #[cfg(test)]
 mod tests {
-    use super::{CommandsPlan, message_to_code, plain_command};
+    use super::{CommandsPlan, message_to_code, plain_command, uses_pty};
+
+    fn plan(commands: usize, parallel: bool) -> CommandsPlan {
+        CommandsPlan {
+            commands: vec!["true".into(); commands],
+            headers: vec![String::new(); commands],
+            cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+            env: Default::default(),
+            stream_output: false,
+            parallel,
+        }
+    }
+
+    #[test]
+    fn a_pty_runs_commands_in_the_tui_or_the_last_task_when_one_is_supported() {
+        assert!(uses_pty(true, true, false, &plan(1, false)));
+        assert!(uses_pty(true, false, true, &plan(1, false)));
+        assert!(!uses_pty(true, false, false, &plan(1, false)));
+        assert!(!uses_pty(false, true, true, &plan(1, false)));
+    }
+
+    #[test]
+    fn a_pty_runs_serial_commands_and_a_lone_parallel_one_but_not_parallel_commands() {
+        assert!(uses_pty(true, true, false, &plan(2, false)));
+        assert!(uses_pty(true, true, false, &plan(1, true)));
+        assert!(!uses_pty(true, true, false, &plan(2, true)));
+    }
 
     #[cfg(unix)]
     #[tokio::test]
     async fn a_plain_command_runs_in_a_session_of_its_own() {
-        let plan = CommandsPlan {
-            commands: vec![],
-            headers: vec![],
-            cwd: std::env::temp_dir().to_string_lossy().into_owned(),
-            env: Default::default(),
-            stream_output: false,
-            parallel: false,
-            pty: false,
-        };
-        let mut child = plain_command("sleep 1", &plan).spawn().unwrap();
+        let mut child = plain_command("sleep 1", &plan(0, false)).spawn().unwrap();
         let pid = nix::unistd::Pid::from_raw(child.id().unwrap() as i32);
         let session = nix::unistd::getsid(Some(pid));
         child.kill().await.unwrap();
