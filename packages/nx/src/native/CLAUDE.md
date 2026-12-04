@@ -44,6 +44,14 @@ cargo test
 
 Integration tests that verify the TypeScript/Rust boundary should be written in the TypeScript test files.
 
+## Changing the Workspace Database
+
+To change a table, column or index, edit its `SCHEMA` constant and bump `DB_VERSION` in `db/initialize.rs`. Don't write code that upgrades an existing database.
+
+- The bump gives Nx a new `<machine id>-v<DB_VERSION>.db`, created with the new schema.
+- An older Nx keeps its own file, which is deleted after 7 days without use.
+- The new file starts empty, so task history and the local cache index start over once.
+
 ## Common Issues
 
 - **Module not found errors**: Ensure you've run the build command after changes
