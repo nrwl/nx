@@ -21,6 +21,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::{mpsc, watch};
 
 use crate::native::profiler;
+use crate::native::pseudo_terminal::child_process::ChildProcess;
 use crate::native::pseudo_terminal::process_killer::{
     kill_process_tree_graceful, kill_process_tree_internal,
 };
@@ -78,6 +79,11 @@ pub struct ForkPlan {
     /// `{ targetDescription, overrides, taskGraph, isVerbose }`, as JSON
     pub message: String,
     pub stream_output: bool,
+    /// Run on a pty, as `forksOnPseudoTerminal` decides
+    #[serde(default)]
+    pub pty: bool,
+    /// The pty's header, `nx run …`
+    pub command_label: Option<String>,
 }
 
 /// How a child's output reaches the terminal as it comes
@@ -387,6 +393,18 @@ impl Orchestrator {
         handle: &SpawnedTask,
     ) -> anyhow::Result<RunOutcome> {
         let id = self.id(task);
+        if plan.pty {
+            let mut output = String::new();
+            let code = if handle.killed.get() {
+                143
+            } else {
+                self.run_pty_fork(&id, plan, handle, &mut output).await?
+            };
+            return Ok(RunOutcome {
+                code,
+                terminal_output: output,
+            });
+        }
         // As `launchTask` does for a forked task without a pty
         let pane = self.config.tui.as_ref().map(|tui| {
             tui.register_running_plain_task(id.clone());
@@ -614,7 +632,6 @@ impl Orchestrator {
         if handle.killed.get() {
             return Ok(143);
         }
-        let spawn_start = profiler::start();
         let (command, cwd, env, quiet, tty) = (
             command.to_string(),
             plan.cwd.clone(),
@@ -622,6 +639,127 @@ impl Orchestrator {
             !plan.stream_output,
             plan.tty,
         );
+        let start = move |terminal: &mut PseudoTerminal| {
+            terminal.run_command(command, Some(cwd), Some(env), None, Some(quiet), tty, None)
+        };
+        let Some((pid, mut rx)) = self
+            .start_on_pty(id, terminal, handle, output, start)
+            .await?
+        else {
+            return Ok(1);
+        };
+        let mut last = String::new();
+        let code = loop {
+            match rx.recv().await {
+                Some(PtyEvent::Chunk(text)) => {
+                    output.push_str(&text);
+                    last = text;
+                }
+                Some(PtyEvent::Exited(message)) => {
+                    break message.as_deref().map_or(1, message_to_code);
+                }
+                None => break 1,
+            }
+        };
+        self.finish_on_pty(pid, handle, quiet, &last).await?;
+        Ok(code)
+    }
+
+    /// `forkProcessWithPseudoTerminal`, without its `fork.js` in between: the
+    /// executor's Node runs on the pty with its channel on fd 3
+    #[cfg(unix)]
+    async fn run_pty_fork(
+        &self,
+        id: &str,
+        plan: &ForkPlan,
+        handle: &SpawnedTask,
+        output: &mut String,
+    ) -> anyhow::Result<i32> {
+        use std::os::fd::AsFd;
+        let (parent, child_end) = std::os::unix::net::UnixStream::pair()?;
+        let (messages, sender) = node_fork::connect(parent)?;
+        let (argv, cwd, env, quiet) = (
+            plan.argv.clone(),
+            plan.cwd.clone(),
+            node_fork::channel_env(&plan.env),
+            !plan.stream_output,
+        );
+        let label = plan.command_label.clone().unwrap_or_default();
+        let start = move |terminal: &mut PseudoTerminal| {
+            terminal.run_with_fd3(&argv, cwd, env, quiet, label, child_end.as_fd())
+        };
+        let mut terminal = None;
+        let Some((pid, mut rx)) = self
+            .start_on_pty(id, &mut terminal, handle, output, start)
+            .await?
+        else {
+            return Ok(1);
+        };
+
+        let mut sender = sender;
+        let message = &plan.message;
+        // Sent while the output is read; kept, as closing the channel would
+        // fail the child's `process.send`
+        let sending = async move {
+            let _ = sender.send(message).await;
+            sender
+        };
+        tokio::pin!(sending);
+        let mut _sender = None;
+        let mut messages = messages;
+        let mut last = String::new();
+        let mut code = None;
+        let drain = tokio::time::sleep(Duration::MAX);
+        tokio::pin!(drain);
+        while code.is_none() || messages.open() {
+            tokio::select! {
+                biased;
+                event = rx.recv(), if code.is_none() => {
+                    let exited = match event {
+                        Some(PtyEvent::Chunk(text)) => {
+                            output.push_str(&text);
+                            last = text;
+                            continue;
+                        }
+                        Some(PtyEvent::Exited(message)) => message.as_deref().map_or(1, message_to_code),
+                        None => 1,
+                    };
+                    code = Some(exited);
+                    // A descendant can hold the channel open
+                    drain.as_mut().reset(tokio::time::Instant::now() + DRAIN_AFTER_EXIT);
+                }
+                message = messages.recv(), if messages.open() => match message {
+                    Some(Ok(message)) => self.calls().send_to_parent(&message.json).await?,
+                    // Node would throw
+                    Some(Err(e)) => output.push_str(&format!(
+                        "Error: the executor sent a message that is not JSON: {e}\n"
+                    )),
+                    None => {}
+                },
+                sent = &mut sending, if _sender.is_none() => _sender = Some(sent),
+                _ = &mut drain, if code.is_some() => break,
+            }
+        }
+        let code = code.unwrap_or(1);
+        self.finish_on_pty(pid, handle, quiet, &last).await?;
+        // Ctrl-C went to the pty, not to nx: nx follows the executor out
+        if !self.config.tui_enabled && code > 128 {
+            self.calls().exit_process(code).await?;
+        }
+        Ok(code)
+    }
+
+    /// Opens `terminal` if it isn't, starts a child on it off this thread
+    /// and registers it. `None`, with the error in `output`, if it can't.
+    async fn start_on_pty(
+        &self,
+        id: &str,
+        terminal: &mut Option<PseudoTerminal>,
+        handle: &SpawnedTask,
+        output: &mut String,
+        start: impl FnOnce(&mut PseudoTerminal) -> napi::Result<ChildProcess> + Send + 'static,
+    ) -> anyhow::Result<Option<(u32, mpsc::UnboundedReceiver<PtyEvent>)>> {
+        let spawn_start = profiler::start();
         let opened = terminal.take();
         // Opening a pty costs ~1ms: off this thread, so tasks start in parallel
         let spawned = tokio::task::spawn_blocking(move || {
@@ -629,15 +767,7 @@ impl Orchestrator {
                 Some(terminal) => terminal,
                 None => PseudoTerminal::new(PseudoTerminalOptions::default())?,
             };
-            let child = terminal.run_command(
-                command,
-                Some(cwd),
-                Some(env),
-                None,
-                Some(quiet),
-                tty,
-                None,
-            )?;
+            let child = start(&mut terminal)?;
             napi::Result::Ok((terminal, child.parts()))
         })
         .await
@@ -652,7 +782,7 @@ impl Orchestrator {
             }
             Err(e) => {
                 output.push_str(&e.to_string());
-                return Ok(1);
+                return Ok(None);
             }
         };
         let pid = pid as u32;
@@ -673,7 +803,7 @@ impl Orchestrator {
         }
 
         // The exit message follows the reader's last chunk
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::unbounded_channel();
         std::thread::spawn(move || {
             let exit = exit_rx.recv().ok();
             for chunk in output_rx.try_iter() {
@@ -682,19 +812,16 @@ impl Orchestrator {
             }
             let _ = tx.send(PtyEvent::Exited(exit));
         });
-        let mut last = String::new();
-        let code = loop {
-            match rx.recv().await {
-                Some(PtyEvent::Chunk(text)) => {
-                    output.push_str(&text);
-                    last = text;
-                }
-                Some(PtyEvent::Exited(message)) => {
-                    break message.as_deref().map_or(1, message_to_code);
-                }
-                None => break 1,
-            }
-        };
+        Ok(Some((pid, rx)))
+    }
+
+    async fn finish_on_pty(
+        &self,
+        pid: u32,
+        handle: &SpawnedTask,
+        quiet: bool,
+        last: &str,
+    ) -> anyhow::Result<()> {
         handle.pid.set(None);
         self.live_pids().lock().unwrap().remove(&pid);
         // The pty wrote to stdout itself, as `PseudoTtyProcess` tells `output`
@@ -702,7 +829,7 @@ impl Orchestrator {
             let end = last.char_indices().last().map_or(0, |(i, _)| i);
             self.calls().note_external_write(&last[end..]).await?;
         }
-        Ok(code)
+        Ok(())
     }
 
     /// `RunningNodeProcess.kill`: SIGTERM the tree, then wait briefly for the end

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::ffi::CString;
 use std::io;
 use std::os::fd::AsFd;
+use std::os::unix::net::UnixStream;
 
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -48,10 +49,7 @@ pub(super) fn fork(
     cwd: &str,
     env: &HashMap<String, String>,
 ) -> io::Result<NodeChild> {
-    let (parent, child_end) = std::os::unix::net::UnixStream::pair()?;
-    let mut env = env.clone();
-    env.insert("NODE_CHANNEL_FD".into(), "3".into());
-    env.insert("NODE_CHANNEL_SERIALIZATION_MODE".into(), "json".into());
+    let (parent, child_end) = UnixStream::pair()?;
     let child = plain_child::spawn_with(Launch {
         argv: argv
             .iter()
@@ -59,19 +57,36 @@ pub(super) fn fork(
             .collect::<Result<_, _>>()
             .map_err(io::Error::other)?,
         cwd,
-        env: &env,
+        env: &channel_env(env),
         stdin: plain_child::inherited_stdin(),
         new_session: false,
         fd3: Some(child_end.as_fd()),
     })?;
     drop(child_end);
-    parent.set_nonblocking(true)?;
-    let (read, write) = tokio::net::UnixStream::from_std(parent)?.into_split();
+    let (messages, sender) = connect(parent)?;
     Ok(NodeChild {
         child,
-        messages: IpcReceiver(Some(BufReader::new(read).lines())),
-        sender: IpcSender(Some(write)),
+        messages,
+        sender,
     })
+}
+
+/// `env` with what tells Node its channel is on fd 3
+pub(super) fn channel_env(env: &HashMap<String, String>) -> HashMap<String, String> {
+    let mut env = env.clone();
+    env.insert("NODE_CHANNEL_FD".into(), "3".into());
+    env.insert("NODE_CHANNEL_SERIALIZATION_MODE".into(), "json".into());
+    env
+}
+
+/// The parent's side of a channel whose other end the child has on fd 3
+pub(super) fn connect(parent: UnixStream) -> io::Result<(IpcReceiver, IpcSender)> {
+    parent.set_nonblocking(true)?;
+    let (read, write) = tokio::net::UnixStream::from_std(parent)?.into_split();
+    Ok((
+        IpcReceiver(Some(BufReader::new(read).lines())),
+        IpcSender(Some(write)),
+    ))
 }
 
 impl IpcReceiver {

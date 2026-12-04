@@ -157,6 +157,8 @@ describe('planNativeFork', () => {
       kind: 'fork',
       env: { A: '1', NX_FORKED_TASK_EXECUTOR: 'true' },
       streamOutput: false,
+      pty: false,
+      commandLabel: undefined,
     });
     expect(forked!.argv.at(-1)).toBe('/nx/bin/run-executor.js');
     expect(JSON.parse(forked!.message)).toEqual({
@@ -167,8 +169,27 @@ describe('planNativeFork', () => {
     });
   });
 
-  it('leaves an executor forked on a pseudo terminal to JS', () => {
-    expect(plan(contextFor('@scratch/x:build', {}, true))).toBeUndefined();
+  it('plans a fork on a pseudo terminal, which prints the command itself', () => {
+    const logCommand = vi
+      .spyOn(output, 'logCommand')
+      .mockImplementation(() => {});
+    const parsed = { ...task, overrides: { __overrides_unparsed__: [] } };
+
+    expect(
+      planNativeFork(
+        contextFor('@scratch/x:build', {}, true),
+        parsed,
+        true,
+        {},
+        () => '{}'
+      )
+    ).toMatchObject({
+      kind: 'fork',
+      pty: true,
+      commandLabel: 'nx run proj:go',
+      streamOutput: true,
+    });
+    expect(logCommand).not.toHaveBeenCalled();
   });
 
   it('asks the pty rule as forkProcess does: streaming, then whether the pty is off', () => {
