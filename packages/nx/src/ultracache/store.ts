@@ -166,11 +166,7 @@ export async function loadUltracacheConfigurationsForRun(
                   result.files.manifestPath,
                   result.files.filesDirectory
                 )
-              : // Only a client without `readUltracacheConfigurationFiles`
-                // gets here (see `fetchUltracacheConfigurations`). Its JSON
-                // carries no `hashFolderState`, and such a client predates
-                // the switch, so folder state stays off.
-                store.importEntries(head, result.configurations),
+              : store.importEntries(head, result.configurations),
         });
       }))
     );
