@@ -1581,6 +1581,10 @@ export class NativeTaskOrchestrator {
       process.send?.(JSON.parse(message));
     },
 
+    exitProcess: async ({ code }: { code: number }) => {
+      process.exit(code);
+    },
+
     setBatchStatus: async ({
       batchId,
       success,
