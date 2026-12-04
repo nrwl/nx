@@ -446,7 +446,12 @@ impl DaemonClient {
 
     /// Stops the recorded daemon and removes its socket directory.
     pub fn stop(&self) -> Result<()> {
-        let killed = match discovery::process_id(&self.inner.options.daemon_dir) {
+        // A pid of 0 or one past i32::MAX would signal a whole process group
+        // or every process the user owns; the TS client skips a falsy pid.
+        let killed = match discovery::process_id(&self.inner.options.daemon_dir)
+            .and_then(|pid| i32::try_from(pid).ok())
+            .filter(|pid| *pid > 0)
+        {
             Some(pid) => terminate(pid),
             None => Ok(()),
         };
@@ -611,25 +616,25 @@ fn spawn_detached(
 }
 
 #[cfg(unix)]
-fn terminate(pid: u32) -> Result<()> {
+fn terminate(pid: i32) -> Result<()> {
     use nix::errno::Errno;
     use nix::sys::signal::{Signal, kill};
     use nix::unistd::Pid;
 
-    match kill(Pid::from_raw(pid as i32), Signal::SIGTERM) {
+    match kill(Pid::from_raw(pid), Signal::SIGTERM) {
         Ok(()) | Err(Errno::ESRCH) => Ok(()),
         Err(errno) => Err(std::io::Error::from(errno).into()),
     }
 }
 
 #[cfg(windows)]
-fn terminate(pid: u32) -> Result<()> {
+fn terminate(pid: i32) -> Result<()> {
     use winapi::um::handleapi::CloseHandle;
     use winapi::um::processthreadsapi::{OpenProcess, TerminateProcess};
     use winapi::um::winnt::PROCESS_TERMINATE;
 
     unsafe {
-        let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        let handle = OpenProcess(PROCESS_TERMINATE, 0, pid as u32);
         if handle.is_null() {
             return Ok(());
         }
