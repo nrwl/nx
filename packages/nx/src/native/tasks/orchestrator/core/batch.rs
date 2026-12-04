@@ -1,5 +1,5 @@
-//! Port of `applyFromCacheOrRunBatch` and its waves. Running the batch's
-//! worker and rendering its output stay in JS, as the `runBatch` call.
+//! Port of `applyFromCacheOrRunBatch` and its waves. The worker runs in
+//! `batch_worker`; rendering its output stays in JS.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -7,7 +7,7 @@ use std::rc::Rc;
 use crate::native::tasks::types::TaskGraphEdge;
 
 use super::super::graph::{IndexedTaskGraph, TaskIdx};
-use super::super::host::{BatchGraphPayload, TaskResult, TaskStatus};
+use super::super::host::{BatchGraphPayload, BatchStart, TaskResult, TaskStatus};
 use super::super::schedule::ScheduledBatch;
 use super::Orchestrator;
 
@@ -263,21 +263,9 @@ impl Orchestrator {
             batch_results = if self.stop_requested() {
                 // Cleanup already ran, so a worker forked now would never be
                 // killed; report what a killed worker reports
-                let mut stopped = vec![];
-                for &t in &run_graph.tasks {
-                    self.calls().set_end_time(self.graph.id(t)).await?;
-                    stopped.push(TaskResult {
-                        task_id: self.id(t),
-                        status: TaskStatus::Stopped,
-                        code: 1,
-                        terminal_output: Some(String::new()),
-                    });
-                }
-                stopped
+                self.stopped_batch_results(&run_graph).await?
             } else {
-                self.calls()
-                    .run_batch(&run_graph.payload(&self.graph))
-                    .await?
+                self.run_batch_worker(&run_graph).await?
             };
 
             // Re-hash tasks that read dep outputs: those outputs are now on disk
@@ -405,6 +393,53 @@ impl Orchestrator {
             tasks_to_run: to_run,
             rehash_after_run,
         })
+    }
+
+    /// `runBatch`, with the worker forked here unless JS runs it itself
+    async fn run_batch_worker(
+        self: &Rc<Self>,
+        batch: &BatchGraph,
+    ) -> anyhow::Result<Vec<TaskResult>> {
+        let payload = batch.payload(&self.graph);
+        let fork = match self.calls().start_batch(&payload).await? {
+            BatchStart {
+                results: Some(results),
+                ..
+            } => return Ok(results),
+            BatchStart {
+                fork: Some(fork), ..
+            } => fork,
+            _ => anyhow::bail!("startBatch returned no worker for {}", batch.id),
+        };
+        // Cleanup may have run meanwhile, and would never kill a worker forked now
+        if self.stop_requested() {
+            return self.stopped_batch_results(batch).await;
+        }
+        #[cfg(unix)]
+        {
+            let end = self.fork_batch_worker(batch, fork).await;
+            self.calls().finish_batch(&payload, &end).await
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = fork;
+            anyhow::bail!("JS forks batch workers on this platform")
+        }
+    }
+
+    /// What a killed worker reports
+    async fn stopped_batch_results(&self, batch: &BatchGraph) -> anyhow::Result<Vec<TaskResult>> {
+        let mut stopped = vec![];
+        for &t in &batch.tasks {
+            self.calls().set_end_time(self.graph.id(t)).await?;
+            stopped.push(TaskResult {
+                task_id: self.id(t),
+                status: TaskStatus::Stopped,
+                code: 1,
+                terminal_output: Some(String::new()),
+            });
+        }
+        Ok(stopped)
     }
 
     async fn apply_cached_results(&self, tasks: &[TaskIdx]) -> anyhow::Result<Vec<TaskResult>> {

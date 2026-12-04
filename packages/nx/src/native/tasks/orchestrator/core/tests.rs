@@ -9,9 +9,10 @@ use futures::FutureExt;
 use futures::future::LocalBoxFuture;
 use serde_json::{Value, json};
 
+use super::super::graph::TaskIdx;
 use super::super::graph::{IndexedTaskGraph, OrchestratorTask, OrchestratorTaskGraph};
 use super::super::hashing::{PartialHash, TaskHashing};
-use super::super::host::{Host, TaskResult, TaskStatus};
+use super::super::host::{BatchFork, Host, TaskResult, TaskStatus};
 use super::{
     EstimatesSource, LocalCache, Orchestrator, OrchestratorConfig, RemoteCache, RemoteCacheSource,
     TaskStatic,
@@ -118,6 +119,8 @@ struct FakeHost {
     set_hashes: RefCell<Vec<Value>>,
     /// Set by `hashTasks` and `setTaskHashes`, as on JS's tasks
     task_hashes: RefCell<HashMap<String, String>>,
+    /// Every call with its payload
+    calls: RefCell<Vec<(String, Value)>>,
 }
 
 /// Hashes `id` as `p-{id}`, and keeps the envs it was given
@@ -265,6 +268,9 @@ impl Host for FakeHost {
     ) -> LocalBoxFuture<'_, anyhow::Result<Value>> {
         async move {
             let ids = task_ids(&payload);
+            self.calls
+                .borrow_mut()
+                .push((kind.to_string(), payload.clone()));
             self.log
                 .borrow_mut()
                 .push(format!("{kind} {}", ids.join(",")));
@@ -1039,4 +1045,196 @@ fn a_hashed_task_hashes_in_rust_again_only_when_asked_to() {
         .count();
     assert_eq!(hashed, 2);
     assert!(!host.log.borrow().iter().any(|c| c.starts_with("hashTasks")));
+}
+
+fn batch_of(tasks: &[TaskIdx]) -> super::batch::BatchGraph {
+    super::batch::BatchGraph {
+        id: "exec 1".into(),
+        executor_name: "exec".into(),
+        tasks: tasks.to_vec(),
+        dependencies: vec![vec![]; tasks.len()],
+        continuous_dependencies: vec![vec![]; tasks.len()],
+        roots: tasks.to_vec(),
+    }
+}
+
+/// A worker that is `script`, reading and writing the channel on fd 3
+fn worker(script: &str, capture: Option<&std::path::Path>) -> BatchFork {
+    BatchFork {
+        argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+        cwd: "/".into(),
+        env: HashMap::from([("PATH".into(), std::env::var("PATH").unwrap_or_default())]),
+        message: r#"{"type":0}"#.into(),
+        capture_path: capture.map(|p| p.to_string_lossy().into_owned()),
+    }
+}
+
+async fn until(done: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("timed out");
+}
+
+fn calls_of(host: &FakeHost, kind: &str) -> Vec<Value> {
+    host.calls
+        .borrow()
+        .iter()
+        .filter(|(k, _)| k == kind)
+        .map(|(_, payload)| payload.clone())
+        .collect()
+}
+
+const REPORTS: &str = r#"
+    read -r line <&3
+    [ "$line" = '{"type":0}' ] || exit 9
+    echo out; echo err >&2
+    echo '{"type":1,"task":"a","result":{"success":true}}' >&3
+    echo '{"custom":1}' >&3
+    echo '{"cmd":"NODE_HANDLE_ACK"}' >&3
+    echo '{"type":2,"results":{"a":{"success":true}}}' >&3
+    cat <&3 >/dev/null
+    echo after
+"#;
+
+#[test]
+fn a_batch_worker_reports_over_its_channel_and_its_output_is_captured() {
+    let dir = assert_fs::TempDir::new().unwrap();
+    let capture = dir.path().join("batchOutputs/exec-1.log");
+    let (host, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        let end = o
+            .fork_batch_worker(&batch_of(&[0]), worker(REPORTS, Some(&capture)))
+            .await;
+        assert_eq!(end.error, None);
+        assert_eq!(end.results, Some(json!({ "a": { "success": true } })));
+        assert_eq!(end.captured_output_path.as_deref(), capture.to_str());
+        // Disconnected, the worker ends, and is reaped
+        until(|| o.batch_pids.lock().unwrap().is_empty()).await;
+    });
+    let captured = std::fs::read_to_string(&capture).unwrap();
+    assert!(
+        captured.contains("out\n") && captured.contains("err\n"),
+        "{captured}"
+    );
+    // Written once JS has the file
+    assert!(!captured.contains("after"), "{captured}");
+    assert_eq!(
+        calls_of(&host, "batchTaskResult"),
+        [json!({ "taskId": "a", "result": { "success": true } })]
+    );
+    assert_eq!(
+        calls_of(&host, "sendToParent"),
+        [json!({ "message": { "custom": 1 } })]
+    );
+    assert!(calls_of(&host, "writeTaskOutput").is_empty());
+    assert!(o.live_pids().lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_batch_workers_output_is_written_as_it_comes_when_not_captured() {
+    let (host, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        let end = o
+            .fork_batch_worker(&batch_of(&[0]), worker(REPORTS, None))
+            .await;
+        assert_eq!(end.captured_output_path, None);
+        until(|| o.batch_pids.lock().unwrap().is_empty()).await;
+    });
+    let mut written = calls_of(&host, "writeTaskOutput");
+    written.sort_by_key(|w| w["chunk"].as_str().unwrap().to_string());
+    assert_eq!(
+        written,
+        [
+            json!({ "chunk": "after\n", "stderr": false }),
+            json!({ "chunk": "err\n", "stderr": true }),
+            json!({ "chunk": "out\n", "stderr": false }),
+        ]
+    );
+}
+
+#[test]
+fn a_batch_worker_that_exits_without_results_fails_the_batch() {
+    let dir = assert_fs::TempDir::new().unwrap();
+    let capture = dir.path().join("exec-1.log");
+    let script = "read -r line <&3; echo 'worker blew up' >&2; exit 3";
+    let (_, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    let end = block_on(o.fork_batch_worker(&batch_of(&[0]), worker(script, Some(&capture))));
+    assert_eq!(end.results, None);
+    assert_eq!(
+        end.error.as_deref(),
+        Some(r#""exec" exited unexpectedly with code: 3"#)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&capture).unwrap(),
+        "worker blew up\n"
+    );
+    assert!(o.batch_pids.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_batch_worker_that_cannot_start_fails_the_batch() {
+    let (_, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    let mut fork = worker("", None);
+    fork.argv = vec!["/nonexistent/node".into()];
+    let end = block_on(o.fork_batch_worker(&batch_of(&[0]), fork));
+    assert!(end.error.unwrap().starts_with("spawn /nonexistent/node"));
+}
+
+#[test]
+fn cleanup_kills_a_batch_worker_that_outlives_its_results() {
+    let script = r#"read -r line <&3; echo '{"type":2,"results":{}}' >&3; exec sleep 30"#;
+    let (_, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        let end = o
+            .fork_batch_worker(&batch_of(&[0]), worker(script, None))
+            .await;
+        assert_eq!(end.results, Some(json!({})));
+        assert_eq!(o.batch_pids.lock().unwrap().len(), 1);
+        o.cleanup().await.unwrap();
+        until(|| o.batch_pids.lock().unwrap().is_empty()).await;
+    });
 }

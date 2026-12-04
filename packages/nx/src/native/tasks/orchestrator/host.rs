@@ -246,6 +246,39 @@ pub struct BatchGraphPayload {
     pub roots: Vec<String>,
 }
 
+/// `startBatch`: a worker to fork, or the batch's results when JS ran it
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchStart {
+    pub results: Option<Vec<TaskResult>>,
+    pub fork: Option<BatchFork>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchFork {
+    /// `[execPath, ...execArgv, worker]`
+    pub argv: Vec<String>,
+    pub cwd: String,
+    pub env: HashMap<String, String>,
+    /// The `RunTasks` message, as JSON
+    pub message: String,
+    /// Where the worker's output goes in place of the terminal
+    pub capture_path: Option<String>,
+}
+
+/// How a batch's worker ended
+#[derive(Serialize, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchEnd {
+    /// `CompleteBatchExecution`'s results
+    pub results: Option<Value>,
+    /// Why there are none
+    pub error: Option<String>,
+    /// The capture, once it was opened
+    pub captured_output_path: Option<String>,
+}
+
 impl HostCalls<'_> {
     async fn call<T: DeserializeOwned>(
         &self,
@@ -535,8 +568,46 @@ impl HostCalls<'_> {
     }
 
     /// Forks the batch's worker, renders its output and resolves to its results
-    pub async fn run_batch(&self, batch: &BatchGraphPayload) -> anyhow::Result<Vec<TaskResult>> {
-        self.call("runBatch", json!({ "batch": batch })).await
+    /// Logs the batch's start and readies its worker, or runs it in JS
+    pub async fn start_batch(&self, batch: &BatchGraphPayload) -> anyhow::Result<BatchStart> {
+        self.call("startBatch", json!({ "batch": batch })).await
+    }
+
+    /// A `CompleteTask` message: the life cycle hears of the task
+    pub async fn batch_task_result(&self, task_id: &str, result: &Value) -> anyhow::Result<()> {
+        self.call_unit(
+            "batchTaskResult",
+            json!({ "taskId": task_id, "result": result }),
+        )
+        .await
+    }
+
+    /// Renders the batch's results and its captured output
+    pub async fn finish_batch(
+        &self,
+        batch: &BatchGraphPayload,
+        end: &BatchEnd,
+    ) -> anyhow::Result<Vec<TaskResult>> {
+        self.call("finishBatch", json!({ "batch": batch, "end": end }))
+            .await
+    }
+
+    pub async fn batch_capture_failed(
+        &self,
+        executor_name: &str,
+        reason: &str,
+    ) -> anyhow::Result<()> {
+        self.call_unit(
+            "batchCaptureFailed",
+            json!({ "executorName": executor_name, "reason": reason }),
+        )
+        .await
+    }
+
+    /// `process.send`, for a worker's message that isn't the batch protocol's
+    pub async fn send_to_parent(&self, message: &Value) -> anyhow::Result<()> {
+        self.call_unit("sendToParent", json!({ "message": message }))
+            .await
     }
 
     pub async fn set_batch_status(&self, batch_id: &str, success: bool) -> anyhow::Result<()> {

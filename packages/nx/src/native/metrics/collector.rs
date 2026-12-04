@@ -963,6 +963,7 @@ pub struct ProcessMetricsCollector {
 #[derive(Clone)]
 pub struct TaskProcessRegistrar {
     individual_tasks: Arc<DashMap<String, IndividualTaskRegistration>>,
+    batches: Arc<DashMap<String, BatchRegistration>>,
     pids_needing_baseline: Arc<DashSet<i32>>,
 }
 
@@ -983,6 +984,15 @@ impl TaskProcessRegistrar {
         // Track that this PID needs a baseline for accurate first CPU reading
         self.pids_needing_baseline.insert(pid);
         trace!("Task process registered: task_id={}, pid={}", task_id, pid);
+    }
+
+    /// As [`ProcessMetricsCollector::register_batch`]
+    pub fn register_batch(&self, batch_id: String, task_ids: Vec<String>, pid: i32) {
+        self.batches.insert(
+            batch_id.clone(),
+            BatchRegistration::new(batch_id, task_ids, pid),
+        );
+        self.pids_needing_baseline.insert(pid);
     }
 }
 
@@ -1288,6 +1298,7 @@ impl ProcessMetricsCollector {
     fn task_process_registrar_inner(&self) -> TaskProcessRegistrar {
         TaskProcessRegistrar {
             individual_tasks: Arc::clone(&self.individual_tasks),
+            batches: Arc::clone(&self.batches),
             pids_needing_baseline: Arc::clone(&self.pids_needing_baseline),
         }
     }
