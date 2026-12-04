@@ -175,12 +175,26 @@ fn plain_command(command: &str, plan: &CommandsPlan) -> tokio::process::Command 
     #[cfg(unix)]
     unsafe {
         sh.pre_exec(|| {
-            nix::unistd::setsid()
-                .map(drop)
-                .map_err(std::io::Error::from)
+            nix::unistd::setsid().map_err(std::io::Error::from)?;
+            inherit_stdin();
+            Ok(())
         });
     }
     sh
+}
+
+/// What libuv's spawn does to an inherited stdin: `uv_tty_init` reopens a
+/// terminal close-on-exec and non-blocking, and the child needs neither
+#[cfg(unix)]
+fn inherit_stdin() {
+    use nix::fcntl::{FcntlArg, FdFlag, OFlag, fcntl};
+    // SAFETY: fd 0 is only borrowed; a closed one fails each call
+    let stdin = unsafe { std::os::fd::BorrowedFd::borrow_raw(0) };
+    let _ = fcntl(stdin, FcntlArg::F_SETFD(FdFlag::empty()));
+    if let Ok(flags) = fcntl(stdin, FcntlArg::F_GETFL) {
+        let blocking = OFlag::from_bits_truncate(flags) - OFlag::O_NONBLOCK;
+        let _ = fcntl(stdin, FcntlArg::F_SETFL(blocking));
+    }
 }
 
 impl Orchestrator {
@@ -481,6 +495,35 @@ mod tests {
         let session = nix::unistd::getsid(Some(pid));
         child.kill().await.unwrap();
         assert_eq!(session, Ok(pid));
+    }
+
+    /// As after `uv_tty_init` reopens a terminal stdin
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_plain_command_reads_a_close_on_exec_non_blocking_stdin() {
+        use nix::fcntl::{FcntlArg, FdFlag, OFlag, fcntl};
+        use std::os::fd::BorrowedFd;
+        let stdin = unsafe { BorrowedFd::borrow_raw(0) };
+        let (Ok(fd_flags), Ok(fl_flags)) = (
+            fcntl(stdin, FcntlArg::F_GETFD),
+            fcntl(stdin, FcntlArg::F_GETFL),
+        ) else {
+            return;
+        };
+        let (fd_flags, fl_flags) = (
+            FdFlag::from_bits_truncate(fd_flags),
+            OFlag::from_bits_truncate(fl_flags),
+        );
+        fcntl(stdin, FcntlArg::F_SETFD(fd_flags | FdFlag::FD_CLOEXEC)).unwrap();
+        fcntl(stdin, FcntlArg::F_SETFL(fl_flags | OFlag::O_NONBLOCK)).unwrap();
+        let script =
+            r#"python3 -c 'import fcntl, os; exit(fcntl.fcntl(0, fcntl.F_GETFL) & os.O_NONBLOCK)'"#;
+        let mut command = plain_command(script, &plan(0, false));
+        command.env("PATH", std::env::var("PATH").unwrap_or_default());
+        let status = command.status().await;
+        fcntl(stdin, FcntlArg::F_SETFD(fd_flags)).unwrap();
+        fcntl(stdin, FcntlArg::F_SETFL(fl_flags)).unwrap();
+        assert!(status.unwrap().success());
     }
 
     #[test]
