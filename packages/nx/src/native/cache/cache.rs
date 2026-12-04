@@ -229,6 +229,7 @@ fn outputs_overlap(roots: &[Vec<String>]) -> bool {
 }
 
 #[napi]
+#[derive(Clone)]
 pub struct NxCache {
     pub cache_directory: String,
     workspace_root: PathBuf,
@@ -1973,7 +1974,7 @@ mod test {
     /// Stores a build of `web` whose `.next/cache` is excluded, and returns
     /// the cache with its artifact directory.
     fn put_next_build(temp: &TempDir) -> (NxCache, PathBuf) {
-        let mut cache = cache_in(temp);
+        let cache = cache_in(temp);
         let next = cache.workspace_root.join("web/.next");
         create_dir_all(next.join("cache/webpack")).unwrap();
         write(next.join("BUILD_ID"), b"1").unwrap();

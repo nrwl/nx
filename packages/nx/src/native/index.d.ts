@@ -221,7 +221,7 @@ export declare class NativeDaemonClient {
 export declare class NativeDaemonSubscription {
   unsubscribe(): void
 export declare class NativeTaskOrchestrator {
-  constructor(graph: OrchestratorTaskGraph, statics: Array<NativeOrchestratorTaskStatic>, options: NativeOrchestratorOptions, db: ExternalObject<NxDbConnection> | null, historyDb: ExternalObject<NxDbConnection> | null, host: (call: HostCall) => Promise<any>, taskProcesses?: ExternalObject<TaskProcessRegistrar> | null, tui?: AppLifeCycle | undefined | null)
+  constructor(graph: OrchestratorTaskGraph, statics: Array<NativeOrchestratorTaskStatic>, options: NativeOrchestratorOptions, db: ExternalObject<NxDbConnection> | null, historyDb: ExternalObject<NxDbConnection> | null, cache: NxCache, host: (call: HostCall) => Promise<any>, taskProcesses?: ExternalObject<TaskProcessRegistrar> | null, tui?: AppLifeCycle | undefined | null)
   init(): Promise<undefined>
   /** `run()`: init, the loops until done or stopped, then cleanup */
   run(discrete: number, continuous: number): Promise<Array<NativeTaskStatusEntry>>
@@ -1524,7 +1524,6 @@ export interface NativeOrchestratorOptions {
   doNotSkipCache: boolean
   tuiEnabled: boolean
   cacheFailures: boolean
-  usesDbCache: boolean
   batch?: boolean
   initiatingTaskIds: Array<string>
   hashingDeferredTaskIds: Array<string>
@@ -1653,6 +1652,7 @@ export interface OrchestratorTask {
   continuous: boolean
   parallelism: boolean
   cache: boolean
+  outputs: Array<string>
 }
 
 /**
