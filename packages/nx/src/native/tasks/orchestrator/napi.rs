@@ -273,6 +273,10 @@ impl NativeTaskOrchestrator {
         #[napi(ts_arg_type = "ExternalObject<NxDbConnection> | null")] db: Option<
             &External<Arc<Mutex<NxDbConnection>>>,
         >,
+        // Task history lives in the shared db, `db` is the checkout's own
+        #[napi(ts_arg_type = "ExternalObject<NxDbConnection> | null")] history_db: Option<
+            &External<Arc<Mutex<NxDbConnection>>>,
+        >,
         #[napi(ts_arg_type = "(call: HostCall) => Promise<any>")] host: HostFn,
         #[napi(ts_arg_type = "ExternalObject<TaskProcessRegistrar> | null")] task_processes: Option<
             &External<TaskProcessRegistrar>,
@@ -332,6 +336,7 @@ impl NativeTaskOrchestrator {
         };
         let live_pids = Arc::clone(&config.live_pids);
         let db = db.map(|db| Arc::clone(db));
+        let history_db = history_db.map(|db| Arc::clone(db));
         let tracker_ids = options
             .invocation_root_pid
             .map(|root| (root, options.invocation_ancestor_pids));
@@ -356,9 +361,8 @@ impl NativeTaskOrchestrator {
                         .ok(),
                         _ => None,
                     };
-                    let estimates_source = db
-                        .as_ref()
-                        .and_then(|db| NxTaskHistory::new(&External::new(Arc::clone(db))).ok())
+                    let estimates_source = history_db
+                        .and_then(|db| NxTaskHistory::new(&External::new(db)).ok())
                         .map(|history| {
                             Box::new(move |targets: Vec<TaskTarget>| {
                                 history.get_estimated_task_timings(targets)
