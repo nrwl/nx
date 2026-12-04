@@ -8,6 +8,7 @@ import {
   parseExecutor,
 } from '../../../command-line/run/executor-utils';
 import { readJsonFile } from '../../../utils/fileutils';
+import type { PackageJson } from '../../../utils/package-json';
 import { toProjectName } from '../../../config/to-project-name';
 import {
   isProjectWithExistingNameError,
@@ -33,11 +34,14 @@ import { join } from 'path';
 export function validateProject(
   project: ProjectConfiguration,
   // name -> project
-  knownProjects: Record<string, ProjectConfiguration>
+  knownProjects: Record<string, ProjectConfiguration>,
+  workspaceRoot: string
 ): asserts project is ProjectConfiguration & { name: string } {
   if (!project.name) {
     try {
-      const { name } = readJsonFile(join(project.root, 'package.json'));
+      const { name } = readJsonFile<PackageJson>(
+        join(workspaceRoot, project.root, 'package.json')
+      );
       if (!name) {
         throw new Error(`Project at ${project.root} has no name provided.`);
       }
@@ -45,7 +49,8 @@ export function validateProject(
     } catch {
       throw new ProjectWithNoNameError(project.root);
     }
-  } else if (
+  }
+  if (
     knownProjects[project.name] &&
     knownProjects[project.name].root !== project.root
   ) {
@@ -345,7 +350,7 @@ export function validateAndNormalizeProjectRootMap(
     }
 
     try {
-      validateProject(project, projects);
+      validateProject(project, projects, workspaceRoot);
       projects[project.name] = project;
     } catch (e) {
       if (isProjectWithNoNameError(e)) {
