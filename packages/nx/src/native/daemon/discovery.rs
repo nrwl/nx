@@ -169,6 +169,13 @@ mod tests {
     #[tokio::test]
     async fn refuses_a_socket_path_with_no_directory() {
         assert!(matches!(
+            dial(Path::new("d.sock")).await.unwrap_err(),
+            DaemonClientError::Connect {
+                failure: ConnectFailure::NotFound,
+                ..
+            }
+        ));
+        assert!(matches!(
             dial(Path::new("/")).await.unwrap_err(),
             DaemonClientError::Connect {
                 failure: ConnectFailure::NotFound,

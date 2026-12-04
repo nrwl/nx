@@ -127,7 +127,8 @@ describe('NativeDaemonClient', () => {
         message: 'Failed to start or connect to the Nx Daemon process.',
       });
 
-      expect(refused.message.length).toBeGreaterThan(failed.message.length);
+      expect(refused.message).toContain('Nx was denied permission');
+      expect(failed.message).not.toContain('Nx was denied permission');
     });
 
     it('passes through an error that is not from the binding', async () => {
@@ -151,16 +152,20 @@ describe('NativeDaemonClient', () => {
         await new NativeDaemonClient().registerProjectGraphRecomputationListener(
           callback
         );
-      emit({ kind: 'data', data: '{"projectGraph":{}}' });
+      emit({ kind: 'data', data: Buffer.from('{"projectGraph":{}}') });
       emit({ kind: 'reconnecting' });
-      emit({ kind: 'error', message: 'lost' });
-      emit({ kind: 'data', data: '{nope' });
+      emit({ kind: 'error', code: 'DAEMON_ERROR', message: 'lost' });
+      emit({ kind: 'data', data: Buffer.from('{nope') });
+      emit({ kind: 'error', code: 'DAEMON_VERSION_MISMATCH', message: 'x' });
+      emit({ kind: 'data', data: v8Serialize({ projectGraph: 1n }) });
       unregister();
 
       expect(callback.mock.calls[0]).toEqual([null, { projectGraph: {} }]);
       expect(callback.mock.calls[1]).toEqual(['reconnecting', null]);
       expect(callback.mock.calls[2][0]).toEqual(new Error('lost'));
       expect(callback.mock.calls[3][0]).toBeInstanceOf(Error);
+      expect(callback.mock.calls[4][0]).toBeInstanceOf(VersionMismatchError);
+      expect(callback.mock.calls[5]).toEqual([null, { projectGraph: 1n }]);
       expect(binding.unsubscribe).toHaveBeenCalledWith(7);
     });
 
@@ -185,6 +190,9 @@ describe('NativeDaemonClient', () => {
         'REQUEST_PROJECT_GRAPH',
         expect.any(String),
         expect.any(Function)
+      );
+      expect(binding.send.mock.invocationCallOrder[0]).toBeLessThan(
+        binding.registerFileWatcher.mock.invocationCallOrder[0]
       );
       expect(callback.mock.calls[0][0]).toBeInstanceOf(WatcherFailedError);
     });

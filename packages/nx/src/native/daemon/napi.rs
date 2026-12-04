@@ -42,7 +42,7 @@ pub struct NativeDaemonLog {
 pub struct NativeDaemonSubscriptionEvent {
     /// `data`, `error`, `watcherFailed`, `reconnecting`, `reconnected` or `closed`.
     pub kind: String,
-    pub data: Option<String>,
+    pub data: Option<Buffer>,
     pub code: Option<String>,
     pub message: Option<String>,
 }
@@ -248,12 +248,7 @@ impl NativeDaemonClient {
 fn forward(callback: EventCallback) -> super::subscription::SubscriptionCallback {
     Arc::new(move |event: SubscriptionEvent| {
         let (kind, data, code, message) = match event {
-            SubscriptionEvent::Data(data) => (
-                "data",
-                Some(String::from_utf8_lossy(&data).into_owned()),
-                None,
-                None,
-            ),
+            SubscriptionEvent::Data(data) => ("data", Some(Buffer::from(data)), None, None),
             SubscriptionEvent::Error { code, message } => {
                 ("error", None, Some(code), Some(message))
             }

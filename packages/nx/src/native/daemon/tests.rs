@@ -110,6 +110,10 @@ async fn join(server: JoinHandle<()>) {
         .unwrap();
 }
 
+fn watch(config: Value) -> super::messages::FileWatcherConfig {
+    serde_json::from_value(config).unwrap()
+}
+
 fn read_request(stream: &mut UnixStream) -> Value {
     let mut header = Vec::new();
     let mut byte = [0u8; 1];
@@ -798,7 +802,7 @@ async fn a_file_watcher_is_registered_and_sorts_what_the_watch_socket_carries() 
     let (log, callback) = events();
 
     let handle = client
-        .register_file_watcher(json!({ "watchProjects": "all" }), callback)
+        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
         .await
         .unwrap();
     wait_for(&log, 3).await;
@@ -837,7 +841,7 @@ async fn a_refused_file_watcher_registration_fails() {
 
     let error = fake
         .client()
-        .register_file_watcher(json!({ "watchProjects": ["app"] }), callback)
+        .register_file_watcher(watch(json!({ "watchProjects": ["app"] })), callback)
         .await
         .err()
         .unwrap();
@@ -863,7 +867,7 @@ async fn a_dropped_watch_socket_reconnects_and_registers_every_config_again() {
     let client = fake.client();
 
     let handle = client
-        .register_file_watcher(json!({ "watchProjects": "all" }), callback)
+        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
         .await
         .unwrap();
     wait_for(&log, 3).await;
@@ -900,7 +904,7 @@ async fn repeated_framing_failures_close_the_watch_channel() {
     let client = fake.client();
 
     let _handle = client
-        .register_file_watcher(json!({ "watchProjects": "all" }), callback)
+        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
         .await
         .unwrap();
     join(server).await;
@@ -1000,11 +1004,11 @@ async fn a_refused_registration_leaves_the_other_watchers_registered() {
     let (_, refused_callback) = events();
 
     let kept = client
-        .register_file_watcher(json!({ "watchProjects": "all" }), callback)
+        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
         .await
         .unwrap();
     let refused = client
-        .register_file_watcher(json!({ "watchProjects": ["app"] }), refused_callback)
+        .register_file_watcher(watch(json!({ "watchProjects": ["app"] })), refused_callback)
         .await;
     wait_for(&log, 1).await;
 
@@ -1027,7 +1031,7 @@ async fn a_pending_registration_fails_when_the_daemon_disconnects() {
 
     let result = fake
         .client()
-        .register_file_watcher(json!({ "watchProjects": "all" }), callback)
+        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
         .await;
 
     join(server).await;
@@ -1053,7 +1057,7 @@ async fn a_pending_registration_fails_when_the_client_resets() {
         let client = client.clone();
         tokio::spawn(async move {
             client
-                .register_file_watcher(json!({ "watchProjects": "all" }), callback)
+                .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
                 .await
         })
     };
@@ -1083,7 +1087,7 @@ async fn a_registration_the_daemon_never_acknowledges_times_out() {
     let (_, callback) = events();
 
     let result = client
-        .register_file_watcher(json!({ "watchProjects": "all" }), callback)
+        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
         .await;
 
     join(server).await;
@@ -1112,55 +1116,29 @@ fn try_read_request(stream: &mut UnixStream) -> Option<Value> {
     serde_json::from_slice(&payload).ok()
 }
 
-/// Like `daemon_after_launch`, but serves every connection on its own thread.
-fn daemon_serving_every_connection(
+/// Records a daemon on a fresh socket that serves every connection on its
+/// own thread, as a real daemon does.
+fn serve_every_connection(
     fake: &Fake,
-    marker: PathBuf,
-    serve: impl Fn(UnixStream) + Send + Sync + Clone + 'static,
+    serve: impl Fn(usize, UnixStream) + Send + Sync + Clone + 'static,
 ) {
-    let socket_path = fake.socket_path.clone();
-    let daemon_dir = fake.daemon_dir.clone();
+    fake.record(NX_VERSION, 1);
+    let _ = std::fs::remove_file(&fake.socket_path);
+    let listener = UnixListener::bind(&fake.socket_path).unwrap();
     std::thread::spawn(move || {
-        for _ in 0..500 {
-            if marker.exists() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let _ = std::fs::remove_file(&socket_path);
-        let listener = UnixListener::bind(&socket_path).unwrap();
-        std::fs::write(
-            daemon_dir.join("server-process.json"),
-            json!({
-                "processId": 1,
-                "socketPath": socket_path,
-                "nxVersion": NX_VERSION,
-                "nativeExperiment": native_experiment_enabled(),
-            })
-            .to_string(),
-        )
-        .unwrap();
-        for stream in listener.incoming().flatten() {
+        for (index, stream) in listener.incoming().flatten().enumerate() {
             let serve = serve.clone();
-            std::thread::spawn(move || serve(stream));
+            std::thread::spawn(move || serve(index, stream));
         }
     });
 }
 
 #[tokio::test]
-async fn a_registration_during_a_reconnect_registers_every_watcher() {
+async fn a_registration_that_replaces_a_reconnect_registers_every_watcher() {
     let fake = Fake::new();
-    let daemon_dir = fake.daemon_dir.clone();
-    let server = fake.serve(vec![Box::new(move |s| {
-        ack(s);
-        // A clean shutdown: the reconnect then waits for a daemon that is gone.
-        std::fs::remove_file(daemon_dir.join("server-process.json")).unwrap();
-    })]);
-    let (launcher, marker) = marking_launcher(&fake);
-    let (requests, record) = received();
-    // The restarted daemon serves every connection, as a real one does: the
-    // abandoned reconnect may dial it too.
-    daemon_serving_every_connection(&fake, marker, move |mut s| {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let sink = requests.clone();
+    serve_every_connection(&fake, move |connection, mut s| {
         while let Some(request) = try_read_request(&mut s) {
             if request.get("registrationId").is_some() {
                 respond(
@@ -1168,45 +1146,108 @@ async fn a_registration_during_a_reconnect_registers_every_watcher() {
                     json!({ "type": "FILE_WATCHER_REGISTERED", "registrationId": request["registrationId"] }),
                 );
             }
-            record(request);
+            sink.lock().unwrap().push((connection, request));
         }
     });
-    let mut options = fake.options();
-    options.launcher = Some(launcher);
-    let client = DaemonClient::new(options);
+    let client = fake.client();
     let (first_log, first) = events();
     let (_, second) = events();
 
     let first_handle = client
-        .register_file_watcher(json!({ "watchProjects": ["one"] }), first)
+        .register_file_watcher(watch(json!({ "watchProjects": ["one"] })), first)
         .await
         .unwrap();
-    join(server).await;
-    wait_for(&first_log, 1).await;
+    client.inner.file_watchers.drop_connection();
     let second_handle = client
-        .register_file_watcher(json!({ "watchProjects": ["two"] }), second)
+        .register_file_watcher(watch(json!({ "watchProjects": ["two"] })), second)
         .await
         .unwrap();
-    wait_for(&first_log, 2).await;
 
-    let configs: Vec<Value> = requests
+    let on_second_connection: Vec<Value> = requests
         .lock()
         .unwrap()
         .iter()
-        .map(|r| r["config"]["watchProjects"].clone())
+        .filter(|(connection, _)| *connection == 1)
+        .map(|(_, request)| request["config"]["watchProjects"].clone())
         .collect();
-    assert!(configs.contains(&json!(["one"])), "{configs:?}");
-    assert!(configs.contains(&json!(["two"])), "{configs:?}");
-    let events = first_log.lock().unwrap().clone();
+    assert_eq!(on_second_connection, vec![json!(["one"]), json!(["two"])]);
     assert_eq!(
-        events[..2],
+        first_log.lock().unwrap()[..],
+        [SubscriptionEvent::Reconnected]
+    );
+    first_handle.unsubscribe();
+    second_handle.unsubscribe();
+}
+
+#[tokio::test]
+async fn a_new_registration_fails_when_a_reconnected_socket_closes() {
+    let fake = Fake::new();
+    let server = fake.serve(vec![
+        Box::new(|s| {
+            ack(s);
+        }),
+        Box::new(|s| {
+            read_request(s);
+            read_request(s);
+        }),
+    ]);
+    let client = fake.client();
+    let (log, first) = events();
+    let (_, second) = events();
+
+    let _first_handle = client
+        .register_file_watcher(watch(json!({ "watchProjects": ["one"] })), first)
+        .await
+        .unwrap();
+    wait_for(&log, 2).await;
+    let result = client
+        .register_file_watcher(watch(json!({ "watchProjects": ["two"] })), second)
+        .await;
+
+    join(server).await;
+    assert_eq!(
+        log.lock().unwrap()[..2],
         [
             SubscriptionEvent::Reconnecting,
             SubscriptionEvent::Reconnected
         ]
     );
-    first_handle.unsubscribe();
-    second_handle.unsubscribe();
+    assert!(matches!(
+        result,
+        Err(DaemonClientError::RegistrationInterrupted)
+    ));
+}
+
+#[tokio::test]
+async fn a_watcher_that_starts_the_daemon_reports_it_for_metrics() {
+    let fake = Fake::new();
+    let (launcher, marker) = marking_launcher(&fake);
+    let daemon = daemon_after_launch(
+        &fake,
+        marker,
+        Box::new(|s| {
+            ack(s);
+            std::thread::sleep(Duration::from_millis(100));
+        }),
+    );
+    let mut options = fake.options();
+    options.launcher = Some(launcher);
+    let connected = Arc::new(Mutex::new(Vec::new()));
+    let sink = connected.clone();
+    options.on_connected = Some(Arc::new(move |pid| sink.lock().unwrap().push(pid)));
+    let client = DaemonClient::new(options);
+    let (_, callback) = events();
+
+    let handle = client
+        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
+        .await
+        .unwrap();
+
+    let connected = connected.lock().unwrap().clone();
+    assert_eq!(connected.len(), 1);
+    assert!(connected[0].is_some());
+    handle.unsubscribe();
+    join(daemon).await;
 }
 
 /// A socket the OS refuses to connect to, as another user's would be.
@@ -1274,5 +1315,59 @@ async fn does_not_report_a_refusal_an_earlier_attempt_produced() {
             }
         ),
         "{second}"
+    );
+}
+
+#[tokio::test]
+async fn a_project_graph_listener_forwards_a_graph_the_daemon_sent_as_v8() {
+    let fake = Fake::new();
+    let v8_graph = [0xff, 0x0f, 0x6f, 0x22, 0x00];
+    let server = fake.serve(vec![Box::new(move |s| {
+        read_request(s);
+        write_frame(s, &v8_graph);
+        std::thread::sleep(Duration::from_millis(100));
+    })]);
+    let (log, callback) = events();
+    let client = fake.client();
+
+    let handle = client
+        .register_project_graph_listener(callback)
+        .await
+        .unwrap();
+    wait_for(&log, 1).await;
+
+    assert_eq!(
+        log.lock().unwrap()[0],
+        SubscriptionEvent::Data(v8_graph.to_vec())
+    );
+    handle.unsubscribe();
+    join(server).await;
+}
+
+#[tokio::test]
+async fn reports_the_probes_refusal_when_the_poll_finds_no_daemon() {
+    let fake = Fake::new();
+    let _listener = refused_socket(&fake);
+    let record = fake.daemon_dir.join("server-process.json");
+    let mut options = fake.options();
+    // The "daemon" empties its process file and exits, so the poll reads no
+    // socket and produces no errno of its own.
+    options.launcher = Some(launcher(&fake, &format!(": > '{}'", record.display())));
+
+    let error = quick(DaemonClient::new(options))
+        .request::<Value>(glob(&["*"]), None)
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            DaemonClientError::Connect {
+                failure: ConnectFailure::PermissionDenied,
+                ref socket_path,
+                ..
+            } if *socket_path == fake.socket_path
+        ),
+        "{error}"
     );
 }
