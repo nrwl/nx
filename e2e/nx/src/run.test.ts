@@ -540,15 +540,18 @@ describe('Nx Running Tests', () => {
       expect(output).toContain(`nx run ${myapp}:run`);
     });
 
-    it('should still require target when project does not have a run target', () => {
+    it('should treat the argument as a target of the default project when the project does not have a run target', () => {
       const myapp = uniq('app');
       runCLI(`generate @nx/web:app apps/${myapp}`);
+      const rootProject = readJson('package.json').name;
 
-      // Project has no "run" target, so it should fail
+      // The Playwright plugin's install task makes the workspace root a project, so from the workspace root it is the default project
       const result = runCLI(`run ${myapp}`, {
         silenceError: true,
       });
-      expect(result).toContain('Both project and target have to be specified');
+      expect(result).toContain(
+        `Cannot find target "${myapp}" for project "${rootProject}"`
+      );
     });
 
     describe('target defaults + executor specifications', () => {
