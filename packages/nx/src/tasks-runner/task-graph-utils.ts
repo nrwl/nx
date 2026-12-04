@@ -152,7 +152,11 @@ export class AcyclicGraph {
   /** Each component's place in the order; an edge's source comes first. */
   private readonly position: number[] = [];
   private readonly out: Set<number>[] = [];
-  private readonly into: Set<number>[] = [];
+  private readonly into: number[][] = [];
+  /** For each component, one it is known to reach. Edges are never removed, so this stays true. */
+  private readonly reaches: number[] = [];
+  /** The component each one was found from, in the last forward search. */
+  private readonly via: number[] = [];
 
   /**
    * @param nodes not in `dependencies` are placed after them in this order, so
@@ -163,9 +167,7 @@ export class AcyclicGraph {
     const count = new Set(this.component.values()).size;
     for (let c = 0; c < count; c++) {
       // Tarjan numbers a component after every component it depends on.
-      this.position.push(count - 1 - c);
-      this.out.push(new Set());
-      this.into.push(new Set());
+      this.place(count - 1 - c);
     }
     for (const [from, edges] of Object.entries(dependencies)) {
       for (const edge of edges) {
@@ -182,22 +184,11 @@ export class AcyclicGraph {
   addEdge(from: string, to: string): boolean {
     const u = this.node(from);
     const v = this.node(to);
-    if (u === v) return false;
-    const { position } = this;
-    if (position[u] > position[v]) {
-      const forward = this.search(
-        v,
-        this.out,
-        (c) => position[c] < position[u],
-        u
-      );
+    if (u === v || this.out[v].has(u)) return false;
+    if (this.position[u] > this.position[v]) {
+      const forward = this.descendantsBefore(v, u);
       if (!forward) return false;
-      const backward = this.search(
-        u,
-        this.into,
-        (c) => position[c] > position[v]
-      )!;
-      this.reorder([...backward], [...forward]);
+      this.reorder(this.ancestorsAfter(u, v), forward);
     }
     this.link(u, v);
     return true;
@@ -208,38 +199,64 @@ export class AcyclicGraph {
     if (c === undefined) {
       c = this.position.length;
       this.component.set(id, c);
-      this.position.push(c);
-      this.out.push(new Set());
-      this.into.push(new Set());
+      this.place(c);
     }
     return c;
   }
 
+  private place(position: number) {
+    this.position.push(position);
+    this.out.push(new Set());
+    this.into.push([]);
+    this.reaches.push(-1);
+    this.via.push(-1);
+  }
+
   private link(u: number, v: number) {
-    if (u === v) return;
+    if (u === v || this.out[u].has(v)) return;
     this.out[u].add(v);
-    this.into[v].add(u);
+    this.into[v].push(u);
   }
 
   /**
-   * @returns the components reached from `start` through `within`, or
-   * undefined once one of them has an edge to `target`.
+   * @returns the components `start` reaches that are placed before `target`,
+   * or undefined if `start` reaches `target`.
    */
-  private search(
+  private descendantsBefore(
     start: number,
-    edges: Set<number>[],
-    within: (c: number) => boolean,
-    target?: number
-  ): Set<number> | undefined {
-    const found = new Set([start]);
-    const queue = [start];
-    while (queue.length) {
-      const c = queue.pop()!;
-      if (target !== undefined && edges[c].has(target)) return undefined;
-      for (const next of edges[c]) {
-        if (!found.has(next) && within(next)) {
-          found.add(next);
-          queue.push(next);
+    target: number
+  ): number[] | undefined {
+    const { out, position, reaches, via } = this;
+    const found = [start];
+    const seen = new Set(found);
+    for (let i = 0; i < found.length; i++) {
+      const c = found[i];
+      if (reaches[c] === target || out[c].has(target)) {
+        for (let r = c; r !== start; r = via[r]) reaches[r] = target;
+        reaches[start] = target;
+        return undefined;
+      }
+      for (const next of out[c]) {
+        if (position[next] < position[target] && !seen.has(next)) {
+          seen.add(next);
+          via[next] = c;
+          found.push(next);
+        }
+      }
+    }
+    return found;
+  }
+
+  /** @returns the components reaching `start` that are placed after `bound`. */
+  private ancestorsAfter(start: number, bound: number): number[] {
+    const { into, position } = this;
+    const found = [start];
+    const seen = new Set(found);
+    for (let i = 0; i < found.length; i++) {
+      for (const next of into[found[i]]) {
+        if (position[next] > position[bound] && !seen.has(next)) {
+          seen.add(next);
+          found.push(next);
         }
       }
     }
