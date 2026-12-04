@@ -29,6 +29,7 @@ import {
 } from '../message-types/configure-ai-agents';
 import {
   assertNotForeignWorkspaceMessage,
+  type DaemonMessage,
   isDaemonMessage,
 } from '../message-types/daemon-message';
 import {
@@ -129,6 +130,7 @@ import { handleContextFileData } from './handle-context-file-data';
 import { handleFlushSyncGeneratorChangesToDisk } from './handle-flush-sync-generator-changes-to-disk';
 import { handleForceShutdown } from './handle-force-shutdown';
 import { handleClientEnv } from './handle-client-env';
+import { recordClientFormat } from './client-socket-context';
 import { handleGetFilesInDirectory } from './handle-get-files-in-directory';
 import { handleExpandFilesInput } from './handle-expand-files-input';
 import { handleGetRegisteredSyncGenerators } from './handle-get-registered-sync-generators';
@@ -292,6 +294,7 @@ export async function handleMessage(socket: Socket, data: Buffer) {
   const unparsedPayload = data;
   // Reply in the format the client used.
   const mode: 'json' | 'v8' = isJsonMessage(unparsedPayload) ? 'json' : 'v8';
+  recordClientFormat(socket, mode);
 
   serverLogger.log(`Received raw message of length ${unparsedPayload.length}`);
 
@@ -307,8 +310,9 @@ export async function handleMessage(socket: Socket, data: Buffer) {
         )}`
       )
     );
+    return;
   }
-  const payload = parsed?.payload;
+  const payload = parsed.payload;
   serverLogger.log(`Received ${mode} message of type ${payload.type}`);
 
   // A mismatch means the client reached the wrong daemon (e.g. a shared
@@ -812,7 +816,7 @@ const handleWorkspaceChanges: WorkspaceChangesListener = (err, batch) => {
 
 function tryParsePayload(data: Buffer) {
   try {
-    return { payload: parseMessage<any>(data) };
+    return { payload: parseMessage<DaemonMessage>(data) };
   } catch {
     return undefined;
   }
