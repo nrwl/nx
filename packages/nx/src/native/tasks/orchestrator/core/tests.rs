@@ -269,7 +269,7 @@ fn fork_plan(id: &str) -> Value {
         _ => FORKED,
     };
     let argv = match id {
-        "fork-missing" => json!(["/nonexistent/node"]),
+        "fork-missing" | "fork-pty-missing" => json!(["/nonexistent/node"]),
         _ => json!(["/bin/sh", "-c", script]),
     };
     // More than a socket buffer holds
@@ -1223,6 +1223,54 @@ fn nx_exits_with_a_pty_fork_a_signal_ended() {
         calls_of(&host, "sendToParent"),
         [json!({ "message": r#"{"custom":2}"# })]
     );
+}
+
+#[test]
+fn nx_stays_when_a_pty_fork_a_signal_ended_runs_in_the_tui() {
+    let _real_pty = crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty();
+    let tasks = [("fork-pty-interrupted", NONE)];
+    let (host, mut o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &tasks,
+        1,
+        false,
+    );
+    Rc::get_mut(&mut o).unwrap().config.tui_enabled = true;
+    block_on(async {
+        o.init().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 0))
+            .await
+            .expect("the run finishes")
+            .unwrap();
+    });
+    assert!(calls_of(&host, "exitProcess").is_empty());
+    assert_eq!(
+        post_run_results(&host)["fork-pty-interrupted"].0["code"],
+        130
+    );
+}
+
+#[test]
+fn a_pty_fork_that_cannot_start_fails_with_why() {
+    let _real_pty = crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty();
+    let host = run_on(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("fork-pty-missing", NONE)],
+        1,
+        false,
+    );
+    let results = post_run_results(&host);
+    let result = &results["fork-pty-missing"].0;
+    assert_eq!(result["code"], 1);
+    let output = result["terminalOutput"].as_str().unwrap();
+    assert!(output.contains("/nonexistent/node"), "{output:?}");
+    assert!(calls_of(&host, "exitProcess").is_empty());
 }
 
 #[test]

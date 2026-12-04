@@ -960,7 +960,7 @@ export class NativeTaskOrchestrator {
     );
   }
 
-  /** What Rust can run itself: run-commands, or a fork over pipes */
+  /** What Rust can run itself: run-commands, or a fork over pipes or on a pty */
   private plan(
     task: Task,
     streamOutput: boolean,
