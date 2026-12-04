@@ -1,7 +1,9 @@
+import type { Serializable } from 'child_process';
 import { appendFileSync, statSync, writeFileSync } from 'fs';
 import { defaultMaxListeners } from 'events';
 import { performance } from 'perf_hooks';
 import type { OutputStyle } from '../command-line/yargs-utils/shared-options';
+import type { TaskResult as BatchTaskResult } from '../config/misc-interfaces';
 import type { NxJsonConfiguration } from '../config/nx-json';
 import type { ProjectGraph } from '../config/project-graph';
 import type { Task, TaskGraph } from '../config/task-graph';
@@ -34,12 +36,20 @@ import { readProjectsConfigurationFromProjectGraph } from '../project-graph/proj
 import type { NxArgs } from '../utils/command-line-utils';
 import { getDbConnection, getLocalDbConnection } from '../utils/db-connection';
 import { signalToCode } from '../utils/exit-codes';
-import { output, printsTaskOutput } from '../utils/output';
+import {
+  output,
+  printsTaskOutput,
+  shouldGroupBatchOutput,
+} from '../utils/output';
 import { readPerfLoggingMode } from '../utils/perf-logging-mode';
 import { workspaceRoot } from '../utils/workspace-root';
 import { DbCache, getCache, sweepBatchOutputs } from './cache';
 import type { DefaultTasksRunnerOptions } from './default-tasks-runner';
-import { ForkedProcessTaskRunner } from './forked-process-task-runner';
+import {
+  ForkedProcessTaskRunner,
+  logBatchStart,
+  workerPath,
+} from './forked-process-task-runner';
 import { isTuiEnabled } from './is-tui-enabled';
 import {
   CompositeLifeCycle,
@@ -92,7 +102,22 @@ import {
 } from './task-orchestrator';
 import type { TaskStatus } from './tasks-runner';
 import type { Batch } from './tasks-schedule';
-import { runBatch } from './batch-run';
+import {
+  applyBatchTaskResult,
+  batchTaskResults,
+  type BatchRunContext,
+  printsBatchOutput,
+  renderBatchResults,
+  renderCrashedBatch,
+  runBatch,
+} from './batch-run';
+import { BatchMessageType, type BatchResults } from './batch/batch-messages';
+import { pruneTaskGraph } from './prune-task-graph';
+import {
+  discardBatchCapture,
+  mintBatchCapturePath,
+  warnBatchCaptureFailed,
+} from './running-tasks/batch-process';
 import {
   expandInitiatingTasksThroughNoop,
   getExecutorForTask,
@@ -150,6 +175,26 @@ const KNOWN_STATUSES = new Set<string>([
 ] satisfies TaskStatus[]);
 
 const PERF_LOGGING = readPerfLoggingMode().enabled;
+
+/** A `Batch`, as Rust sends it */
+interface NativeBatch {
+  id: string;
+  executorName: string;
+  taskIds: string[];
+  dependencies: TaskGraph['dependencies'];
+  continuousDependencies: TaskGraph['continuousDependencies'];
+  roots: string[];
+}
+
+function toNativeResults(results: TaskResult[]) {
+  return results.map(({ task, status, code, terminalOutput }) => ({
+    taskId: task.id,
+    // Batch executors report statuses untyped; Rust accepts only known ones
+    status: KNOWN_STATUSES.has(status) ? status : 'failure',
+    code,
+    terminalOutput,
+  }));
+}
 
 // `orchestrator:js-sync:*` is the time the handler holds the JS thread before
 // its first await; `orchestrator:js:*` is until it settles
@@ -575,6 +620,46 @@ export class NativeTaskOrchestrator {
   }
 
   private batchFoldRenders = new Map<string, number>();
+  private batchRunCtx: BatchRunContext | undefined;
+  /** Fixed for the run, and the bulk of every worker's first message */
+  private forkJson: { projectGraph: string; fullTaskGraph: string } | undefined;
+
+  private batchRunContext(): BatchRunContext {
+    this.batchRunCtx ??= {
+      options: this.options,
+      projectGraph: this.projectGraph,
+      taskGraph: this.taskGraph,
+      fullTaskGraph: this.fullTaskGraph,
+      forkedProcessTaskRunner: this.forkedProcessTaskRunner,
+      tuiEnabled: this.tuiEnabled,
+      resolvedOutputStyle: this.resolvedOutputStyle,
+      batchFoldRenders: this.batchFoldRenders,
+      isStopping: () => this.stopRequested,
+    };
+    return this.batchRunCtx;
+  }
+
+  private batchTaskGraph(batch: NativeBatch): TaskGraph {
+    return {
+      tasks: Object.fromEntries(batch.taskIds.map((id) => [id, this.task(id)])),
+      dependencies: batch.dependencies,
+      continuousDependencies: batch.continuousDependencies,
+      roots: batch.roots,
+    };
+  }
+
+  /** The `RunTasks` message `forkProcessForBatch` sends, as JSON */
+  private runTasksMessage(executorName: string, batchTaskGraph: TaskGraph) {
+    this.forkJson ??= {
+      projectGraph: JSON.stringify(this.projectGraph),
+      fullTaskGraph: JSON.stringify(pruneTaskGraph(this.fullTaskGraph)),
+    };
+    return `{"type":${BatchMessageType.RunTasks},"executorName":${JSON.stringify(
+      executorName
+    )},"projectGraph":${this.forkJson.projectGraph},"batchTaskGraph":${JSON.stringify(
+      pruneTaskGraph(batchTaskGraph)
+    )},"fullTaskGraph":${this.forkJson.fullTaskGraph}}`;
+  }
   private batchEnv = getEnvVariablesForBatchProcess(
     this.options.skipNxCache,
     this.options.captureStderr
@@ -1373,58 +1458,110 @@ export class NativeTaskOrchestrator {
       });
     },
 
-    runBatch: async ({
-      batch,
-    }: {
-      batch: {
-        id: string;
-        executorName: string;
-        taskIds: string[];
-        dependencies: TaskGraph['dependencies'];
-        continuousDependencies: TaskGraph['continuousDependencies'];
-        roots: string[];
-      };
-    }) => {
+    startBatch: async ({ batch }: { batch: NativeBatch }) => {
       // A stop can land after Rust's own check; a worker forked after cleanup
       // would never be killed
       if (this.stopRequested) {
-        return batch.taskIds.map((taskId) => {
-          this.task(taskId).endTime = Date.now();
-          return { taskId, status: 'stopped', code: 1, terminalOutput: '' };
-        });
+        return {
+          results: batch.taskIds.map((taskId) => {
+            this.task(taskId).endTime = Date.now();
+            return { taskId, status: 'stopped', code: 1, terminalOutput: '' };
+          }),
+        };
       }
-      const taskGraph: TaskGraph = {
-        tasks: Object.fromEntries(
-          batch.taskIds.map((id) => [id, this.task(id)])
-        ),
-        dependencies: batch.dependencies,
-        continuousDependencies: batch.continuousDependencies,
-        roots: batch.roots,
-      };
-      const results = await runBatch(
-        {
-          options: this.options,
-          projectGraph: this.projectGraph,
-          taskGraph: this.taskGraph,
-          fullTaskGraph: this.fullTaskGraph,
-          forkedProcessTaskRunner: this.forkedProcessTaskRunner,
-          tuiEnabled: this.tuiEnabled,
-          resolvedOutputStyle: this.resolvedOutputStyle,
-          batchFoldRenders: this.batchFoldRenders,
-          isStopping: () => this.stopRequested,
+      const taskGraph = this.batchTaskGraph(batch);
+      // Node's IPC channel on Windows is a named pipe only libuv opens
+      if (
+        process.platform === 'win32' ||
+        process.env.NX_NATIVE_COMMAND_RUNNER === 'false'
+      ) {
+        const results = await runBatch(
+          this.batchRunContext(),
+          { id: batch.id, executorName: batch.executorName, taskGraph },
+          this.batchEnv,
+          0
+        );
+        this.forkedProcessTaskRunner.cleanUpBatchProcesses();
+        return { results: toNativeResults(results) };
+      }
+      logBatchStart(batch.executorName, taskGraph);
+      const capture =
+        shouldGroupBatchOutput() || !printsBatchOutput(this.batchRunContext());
+      return {
+        fork: {
+          argv: [process.execPath, ...process.execArgv, workerPath],
+          cwd: process.cwd(),
+          env: { ...this.batchEnv, NX_FORKED_TASK_EXECUTOR: 'true' },
+          message: this.runTasksMessage(batch.executorName, taskGraph),
+          capturePath: capture ? mintBatchCapturePath(batch.id) : null,
         },
-        { id: batch.id, executorName: batch.executorName, taskGraph },
-        this.batchEnv,
-        0
-      );
-      this.forkedProcessTaskRunner.cleanUpBatchProcesses();
-      return results.map(({ task, status, code, terminalOutput }) => ({
-        taskId: task.id,
-        // Batch executors report statuses untyped; Rust accepts only known ones
-        status: KNOWN_STATUSES.has(status) ? status : 'failure',
-        code,
-        terminalOutput,
-      }));
+      };
+    },
+
+    batchTaskResult: async ({
+      taskId,
+      result,
+    }: {
+      taskId: string;
+      result: BatchTaskResult;
+    }) => {
+      applyBatchTaskResult(this.batchRunContext(), taskId, result);
+    },
+
+    finishBatch: async ({
+      batch,
+      end,
+    }: {
+      batch: NativeBatch;
+      end: {
+        results: BatchResults | null;
+        error: string | null;
+        capturedOutputPath: string | null;
+      };
+    }) => {
+      const ctx = this.batchRunContext();
+      const forBatch = {
+        id: batch.id,
+        executorName: batch.executorName,
+        taskGraph: this.batchTaskGraph(batch),
+      };
+      const capturedOutputPath = end.capturedOutputPath ?? undefined;
+      let taskResults: TaskResult[];
+      let workerLogAnnounced: boolean;
+      if (end.results) {
+        taskResults = batchTaskResults(ctx, end.results);
+        workerLogAnnounced = renderBatchResults(
+          ctx,
+          forBatch,
+          taskResults,
+          capturedOutputPath
+        );
+      } else {
+        ({ taskResults, workerLogAnnounced } = renderCrashedBatch(
+          ctx,
+          forBatch,
+          { message: end.error ?? '' },
+          capturedOutputPath
+        ));
+      }
+      if (capturedOutputPath && !workerLogAnnounced) {
+        discardBatchCapture(capturedOutputPath);
+      }
+      return toNativeResults(taskResults);
+    },
+
+    batchCaptureFailed: async ({
+      executorName,
+      reason,
+    }: {
+      executorName: string;
+      reason: string;
+    }) => {
+      warnBatchCaptureFailed(executorName, reason);
+    },
+
+    sendToParent: async ({ message }: { message: Serializable }) => {
+      process.send?.(message);
     },
 
     setBatchStatus: async ({

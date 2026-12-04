@@ -27,7 +27,23 @@ import { getCliPath, getPrintableCommandArgsForTask } from './utils';
 
 const forkScript = join(__dirname, './fork.js');
 
-const workerPath = join(__dirname, './batch/run-batch.js');
+export const workerPath = join(__dirname, './batch/run-batch.js');
+
+export function logBatchStart(executorName: string, batchTaskGraph: TaskGraph) {
+  const count = Object.keys(batchTaskGraph.tasks).length;
+  if (count > 1) {
+    output.logSingleLine(
+      `Running ${output.bold(count)} ${output.bold(
+        'tasks'
+      )} with ${output.bold(executorName)}`
+    );
+  } else {
+    const args = getPrintableCommandArgsForTask(
+      Object.values(batchTaskGraph.tasks)[0]
+    );
+    output.logCommand(args.join(' '));
+  }
+}
 
 export class ForkedProcessTaskRunner {
   cliPath = getCliPath();
@@ -69,19 +85,7 @@ export class ForkedProcessTaskRunner {
     env: NodeJS.ProcessEnv,
     printsOutput = true
   ): Promise<BatchProcess> {
-    const count = Object.keys(batchTaskGraph.tasks).length;
-    if (count > 1) {
-      output.logSingleLine(
-        `Running ${output.bold(count)} ${output.bold(
-          'tasks'
-        )} with ${output.bold(executorName)}`
-      );
-    } else {
-      const args = getPrintableCommandArgsForTask(
-        Object.values(batchTaskGraph.tasks)[0]
-      );
-      output.logCommand(args.join(' '));
-    }
+    logBatchStart(executorName, batchTaskGraph);
 
     const p = fork(workerPath, {
       stdio: ['inherit', 'pipe', 'pipe', 'ipc'],

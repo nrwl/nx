@@ -32,7 +32,11 @@ use super::host::{
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
 
 mod batch;
+#[cfg(unix)]
+mod batch_worker;
 mod continuous;
+#[cfg(unix)]
+mod node_fork;
 #[cfg(unix)]
 mod plain_child;
 mod run_commands;
@@ -377,6 +381,8 @@ pub struct Orchestrator {
     /// Without one, every task hashes through the host
     hashing: Option<Arc<dyn TaskHashing>>,
     pid: u32,
+    /// Batch workers not yet reaped, which cleanup kills
+    batch_pids: LivePids,
     schedule: RefCell<TasksSchedule>,
     st: RefCell<State>,
     wake: Notify,
@@ -470,6 +476,7 @@ impl Orchestrator {
             http_cache_source,
             hashing,
             pid: std::process::id(),
+            batch_pids: LivePids::default(),
             wake: Notify::new(),
             stop: Notify::new(),
         })
@@ -2137,7 +2144,7 @@ impl Orchestrator {
         }
 
         let continuous_ids: Vec<String> = continuous.iter().map(|(t, _)| self.id(*t)).collect();
-        let (processes, probes, killed) = futures::join!(
+        let (processes, probes, killed, ()) = futures::join!(
             calls.cleanup_processes(&continuous_ids),
             probes_stopped,
             join_all(
@@ -2146,7 +2153,8 @@ impl Orchestrator {
                     .map(|(t, _)| *t)
                     .chain(running.iter().copied())
                     .map(|t| self.kill(t))
-            )
+            ),
+            self.kill_batch_workers()
         );
         processes?;
         probes?;
@@ -2163,6 +2171,17 @@ impl Orchestrator {
             .collect();
         join_all(exits).await;
         Ok(())
+    }
+
+    /// `BatchProcess.kill` for every worker, as `ForkedProcessTaskRunner.cleanup`
+    async fn kill_batch_workers(&self) {
+        let pids: Vec<u32> = self.batch_pids.lock().unwrap().iter().copied().collect();
+        join_all(pids.into_iter().map(|pid| {
+            crate::native::pseudo_terminal::process_killer::kill_process_tree_graceful(
+                pid as i32, None, None,
+            )
+        }))
+        .await;
     }
 
     async fn kill(&self, idx: TaskIdx) -> anyhow::Result<()> {
