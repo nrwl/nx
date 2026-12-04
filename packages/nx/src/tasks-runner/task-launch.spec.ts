@@ -1,7 +1,11 @@
 import type { ProjectGraph } from '../config/project-graph';
 import type { Task } from '../config/task-graph';
 import { logger } from '../utils/logger';
-import { planNativeRunCommands, type TaskLaunchContext } from './task-launch';
+import {
+  planNativeFork,
+  planNativeRunCommands,
+  type TaskLaunchContext,
+} from './task-launch';
 
 describe('planNativeRunCommands', () => {
   afterEach(() => vi.restoreAllMocks());
@@ -101,5 +105,77 @@ describe('planNativeRunCommands', () => {
 
     expect(commands()).toEqual(['jest src/a.spec.ts']);
     expect(commands()).toEqual(['jest src/a.spec.ts']);
+  });
+});
+
+describe('planNativeFork', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  const contextFor = (
+    executor: string,
+    overrides: Partial<TaskLaunchContext> = {},
+    onPseudoTerminal = false
+  ): TaskLaunchContext => {
+    const data = { root: 'libs/proj', targets: { go: { executor } } };
+    return {
+      projects: { proj: data },
+      projectGraph: {
+        nodes: { proj: { name: 'proj', type: 'lib', data } },
+        dependencies: {},
+      },
+      tuiEnabled: false,
+      initiatingProject: null,
+      forkedProcessTaskRunner: {
+        cliPath: '/nx/bin/run-executor.js',
+        verbose: false,
+        forksOnPseudoTerminal: () => onPseudoTerminal,
+      },
+      ...overrides,
+    } as unknown as TaskLaunchContext;
+  };
+  const task = {
+    id: 'proj:go',
+    target: { project: 'proj', target: 'go' },
+    overrides: { watch: false },
+  } as unknown as Task;
+  const plan = (context: TaskLaunchContext, streamOutput = false) =>
+    planNativeFork(context, task, streamOutput, { A: '1' }, () => '{"g":1}');
+
+  it('plans the fork and message an executor run over pipes gets', () => {
+    const forked = plan(contextFor('@scratch/x:build'));
+
+    expect(forked).toMatchObject({
+      kind: 'fork',
+      env: { A: '1', NX_FORKED_TASK_EXECUTOR: 'true' },
+      streamOutput: false,
+    });
+    expect(forked!.argv.at(-1)).toBe('/nx/bin/run-executor.js');
+    expect(JSON.parse(forked!.message)).toEqual({
+      targetDescription: task.target,
+      overrides: { watch: false },
+      isVerbose: false,
+      taskGraph: { g: 1 },
+    });
+  });
+
+  it('leaves an executor forked on a pseudo terminal to JS', () => {
+    expect(plan(contextFor('@scratch/x:build', {}, true))).toBeUndefined();
+  });
+
+  it('leaves run-commands and noop alone, unless run-commands is forked', () => {
+    expect(plan(contextFor('nx:noop'))).toBeUndefined();
+    expect(plan(contextFor('nx:run-commands'))).toBeUndefined();
+    vi.stubEnv('NX_RUN_COMMANDS_DIRECTLY', 'false');
+    expect(plan(contextFor('nx:run-commands'))).toMatchObject({
+      kind: 'fork',
+    });
+  });
+
+  it('leaves prefixed output and the legacy runner to JS', () => {
+    vi.stubEnv('NX_PREFIX_OUTPUT', 'true');
+    expect(plan(contextFor('@scratch/x:build'), true)).toBeUndefined();
+    vi.stubEnv('NX_PREFIX_OUTPUT', 'false');
+    vi.stubEnv('NX_NATIVE_COMMAND_RUNNER', 'false');
+    expect(plan(contextFor('@scratch/x:build'))).toBeUndefined();
   });
 });

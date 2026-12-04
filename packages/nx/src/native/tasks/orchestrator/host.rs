@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::core::{CommandsPlan, LaunchCheck, SharedCheck};
+use super::core::{LaunchCheck, SharedCheck, TaskPlan};
 use crate::native::workspace::outputs_tracking::OutputFile;
 
 /// A task's hash after `processTask`, or why processing it failed
@@ -21,7 +21,7 @@ pub struct ProcessedTask {
 /// What `runTask` did once the task started: `error` if it could not launch
 #[derive(Deserialize, Debug)]
 pub struct RunTaskStart {
-    pub plan: Option<CommandsPlan>,
+    pub plan: Option<TaskPlan>,
     pub error: Option<String>,
 }
 use crate::native::tasks::running_tasks_service::TaskReadiness;
@@ -491,12 +491,12 @@ impl HostCalls<'_> {
         .await
     }
 
-    /// Plans each task's commands as `runTask` would with no extra env, before
-    /// it runs. `None` for a task `runTask` must start.
+    /// Plans each task as `runTask` would with no extra env, before it runs.
+    /// `None` for a task `runTask` must start.
     pub async fn plan_tasks(
         &self,
         task_ids: &[String],
-    ) -> anyhow::Result<HashMap<String, Option<CommandsPlan>>> {
+    ) -> anyhow::Result<HashMap<String, Option<TaskPlan>>> {
         self.call("planTasks", json!({ "taskIds": task_ids })).await
     }
 
