@@ -103,15 +103,15 @@ describe('@nx/playwright:init', () => {
       tempFs.cleanup();
     });
 
-    it('names the install target differently when a playwright-install target exists', async () => {
+    it('names the install target differently when the root has a playwright-install target', async () => {
       tree = new FsTree(tempFs.tempDir, false);
       projectGraph = {
         nodes: {
-          'app-e2e': {
-            name: 'app-e2e',
-            type: 'e2e',
+          ws: {
+            name: 'ws',
+            type: 'lib',
             data: {
-              root: 'apps/app-e2e',
+              root: '.',
               targets: { 'playwright-install': { command: 'echo install' } },
             },
           },

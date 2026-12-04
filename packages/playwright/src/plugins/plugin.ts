@@ -47,10 +47,9 @@ import {
   normalizeWebServers,
   resolveWebServersUnderEnv,
   taskEnvDivergesFromAmbient,
-  type ConfigEvaluation,
+  type ProbeEnv,
   type ResolvedWebServer,
 } from './webserver-readiness';
-import { getConfigBrowsers } from './config-browsers';
 import { createRequire } from 'node:module';
 
 // Node passes a stand-in require, without a cache, require.extensions or
@@ -92,9 +91,10 @@ export interface PlaywrightPluginOptions {
    */
   waitForServerReady?: boolean;
   /**
-   * Whether to infer a target that installs the browsers the tests use, which
-   * the `e2e` target and the atomized CI targets depend on. Defaults to true.
-   * Set it to `false` to not infer the target, or to an object to configure it.
+   * Whether to infer a target on the workspace root that installs the browsers,
+   * which the `e2e` targets and the atomized CI targets depend on. Defaults to
+   * true. Set it to `false` to not infer the target, or to an object to
+   * configure it.
    */
   installBrowsers?: boolean | InstallBrowsersOptions;
 }
@@ -103,12 +103,10 @@ interface InstallBrowsersOptions {
   /** Defaults to `playwright-install`. */
   targetName?: string;
   /**
-   * The browsers to install, as `playwright install` names them, or `'all'`
-   * for Playwright's default browsers. Defaults to the browsers the config's
-   * projects launch, leaving out projects that use a branded channel, a
-   * remote browser or a custom executable.
+   * The browsers to install, as `playwright install` names them. Defaults to
+   * Playwright's default browsers. An empty list infers no target.
    */
-  browsers?: 'all' | string[];
+  browsers?: string[];
   /**
    * Whether to install the browsers' system packages before the browsers.
    * Defaults to true on Linux in CI, and to false otherwise. The default skips
@@ -153,6 +151,13 @@ interface ChainWebserver {
   readinessServers: WebserverReadinessServer[];
   // Count of `reuseExistingServer` servers no task could be inferred for.
   uncoveredServers: number;
+}
+
+interface ResolvedChainWebserver {
+  chain: ChainWebserver;
+  // Outside ChainWebserver so a failed evaluation does not split `sameChain`'s
+  // structural comparison of two otherwise identical chains.
+  taskEnvEvalFailed: boolean;
 }
 
 const playwrightConfigGlob = '**/playwright.config.{js,ts,cjs,cts,mjs,mts}';
@@ -230,6 +235,24 @@ export const createNodes: CreateNodes<PlaywrightPluginOptions> = [
         } else {
           throw e;
         }
+      }
+
+      if (normalizedOptions.installBrowsers && results.length > 0) {
+        results = [
+          ...results,
+          [
+            results[0][0],
+            {
+              projects: {
+                '.': {
+                  targets: buildInstallBrowsersTargets(
+                    normalizedOptions.installBrowsers
+                  ),
+                },
+              },
+            },
+          ],
+        ];
       }
 
       const allErrors = [...preErrors, ...nodeErrors];
@@ -353,15 +376,12 @@ async function buildPlaywrightTargets(
       testDir: configTestDir,
       testMatch,
       testIgnore,
-      configBrowsers,
     },
     probeEnv: ambientProbeEnv,
-    connectEndpoint: ambientConnectEndpoint,
     ambientEnv,
   } = await loadConfigWithProbeEnv(
     join(context.workspaceRoot, configFilePath),
     (config: PlaywrightTestConfig) => ({
-      configBrowsers: getConfigBrowsers(config),
       testOutput: getTestOutput(config),
       reporterOutputs: getReporterOutputs(config),
       ambientWebServers: normalizeWebServers(config.webServer),
@@ -390,11 +410,11 @@ async function buildPlaywrightTargets(
   // races the server boot, misses, and spawns its own nested server command
   // whose I/O then leaks into the task.
   //
-  // The command, the address and the browsers can read process.env, and
-  // createNodes runs without the task's dotenv loaded, so each consumer chain's
-  // config evaluates under that chain's task env. Chains whose tasks and gates
-  // load the same dotenv inputs share one evaluation; distinct inputs evaluate
-  // concurrently and can gate separately.
+  // The command and address can read process.env, and createNodes runs without
+  // the task's dotenv loaded, so each consumer chain's servers resolve under
+  // that chain's task env. Chains whose tasks and gates load the same dotenv
+  // inputs share one resolution; distinct inputs resolve concurrently and can
+  // gate separately.
   const gatesShareDotEnv =
     JSON.stringify(chainDotEnvPairs.gate) ===
     JSON.stringify(chainDotEnvPairs.ciGate);
@@ -404,64 +424,60 @@ async function buildPlaywrightTargets(
       JSON.stringify(chainDotEnvPairs.ciTarget);
   const e2eGateName = `${options.targetName}--wait-for-webserver`;
   const ciGateName = `${options.ciTargetName}--wait-for-webserver`;
-  const ambient: ConfigEvaluation = {
-    webServers: ambientWebServers,
-    probeEnv: ambientProbeEnv,
-    browsers: configBrowsers,
-    connectEndpoint: ambientConnectEndpoint,
-  };
-  const needsConfigBrowsers =
-    options.installBrowsers !== false &&
-    options.installBrowsers.browsers === undefined;
-  const evaluateChain = (target: string, nonAtomizedTarget?: string) =>
-    evaluateChainConfig(
+  let e2eResolved: ResolvedChainWebserver;
+  let ciResolved: ResolvedChainWebserver;
+  if (!options.ciTargetName || chainsShareDotEnv) {
+    e2eResolved = await resolveChainWebserver(
       configFilePath,
       projectRoot,
       context.workspaceRoot,
-      ambient,
-      ambientEnv,
-      target,
-      nonAtomizedTarget,
-      ambientWebServers.length > 0 || needsConfigBrowsers
-    );
-  const resolveChain = (
-    chainConfig: ChainConfig,
-    target: string,
-    gateTarget: string
-  ) =>
-    resolveChainWebserver(
-      configFilePath,
-      projectRoot,
       ambientWebServers,
+      ambientProbeEnv,
       ambientEnv,
-      chainConfig,
       legacyProxiedTls,
       npmConfigProxy,
-      target,
-      gateTarget,
+      options.targetName,
+      undefined,
+      e2eGateName,
       options.waitForWebServer
     );
-  let e2eConfig: ChainConfig;
-  let ciConfig: ChainConfig;
-  let e2eChain: ChainWebserver;
-  let ciChain: ChainWebserver;
-  if (!options.ciTargetName || chainsShareDotEnv) {
-    e2eConfig = ciConfig = await evaluateChain(options.targetName);
-    e2eChain = ciChain = resolveChain(
-      e2eConfig,
-      options.targetName,
-      e2eGateName
-    );
+    ciResolved = e2eResolved;
   } else {
-    [e2eConfig, ciConfig] = await Promise.all([
-      evaluateChain(options.targetName),
-      evaluateChain(options.ciTargetName, options.targetName),
+    [e2eResolved, ciResolved] = await Promise.all([
+      resolveChainWebserver(
+        configFilePath,
+        projectRoot,
+        context.workspaceRoot,
+        ambientWebServers,
+        ambientProbeEnv,
+        ambientEnv,
+        legacyProxiedTls,
+        npmConfigProxy,
+        options.targetName,
+        undefined,
+        e2eGateName,
+        options.waitForWebServer
+      ),
+      resolveChainWebserver(
+        configFilePath,
+        projectRoot,
+        context.workspaceRoot,
+        ambientWebServers,
+        ambientProbeEnv,
+        ambientEnv,
+        legacyProxiedTls,
+        npmConfigProxy,
+        options.ciTargetName,
+        options.targetName,
+        ciGateName,
+        options.waitForWebServer
+      ),
     ]);
-    e2eChain = resolveChain(e2eConfig, options.targetName, e2eGateName);
-    ciChain = resolveChain(ciConfig, options.ciTargetName, ciGateName);
   }
+  const e2eChain = e2eResolved.chain;
+  const ciChain = ciResolved.chain;
   const taskEnvEvalFailed =
-    e2eConfig.taskEnvEvalFailed || ciConfig.taskEnvEvalFailed;
+    e2eResolved.taskEnvEvalFailed || ciResolved.taskEnvEvalFailed;
 
   const e2eReadyTargetName =
     e2eChain.readinessServers.length > 0 ? e2eGateName : undefined;
@@ -473,26 +489,6 @@ async function buildPlaywrightTargets(
       ? chainsShareGate
         ? e2eReadyTargetName
         : ciGateName
-      : undefined;
-
-  const e2eBrowsers = getChainBrowsers(e2eConfig);
-  const ciBrowsers = getChainBrowsers(ciConfig);
-  let installTargetName: string | undefined;
-  if (options.installBrowsers) {
-    const installTarget = buildInstallBrowsersTarget(
-      options.installBrowsers,
-      [...new Set([...e2eBrowsers, ...ciBrowsers])].sort()
-    );
-    if (installTarget) {
-      installTargetName = options.installBrowsers.targetName;
-      targets[installTargetName] = installTarget;
-    }
-  }
-  // A configured browser list states what every chain needs. Otherwise a chain
-  // waits for the install only when it launches a downloaded browser.
-  const chainInstallTargetName = (chainBrowsers: string[]) =>
-    !needsConfigBrowsers || chainBrowsers.length > 0
-      ? installTargetName
       : undefined;
 
   const baseTargetConfig: TargetConfiguration = {
@@ -520,7 +516,6 @@ async function buildPlaywrightTargets(
     e2eReadyTargetName,
     options.waitForServerReady
   );
-  dependOnInstallTarget(baseTargetConfig, chainInstallTargetName(e2eBrowsers));
 
   targets[options.targetName] = {
     ...baseTargetConfig,
@@ -540,6 +535,7 @@ async function buildPlaywrightTargets(
       projectRoot
     ),
   };
+  dependOnInstallTarget(targets[options.targetName], options.installBrowsers);
 
   if (e2eReadyTargetName) {
     targets[e2eReadyTargetName] = buildWaitForWebserverTarget(
@@ -592,10 +588,6 @@ async function buildPlaywrightTargets(
       ciChain,
       ciReadyTargetName,
       options.waitForServerReady
-    );
-    dependOnInstallTarget(
-      ciBaseTargetConfig,
-      chainInstallTargetName(ciBrowsers)
     );
 
     const groupName = 'E2E (CI)';
@@ -680,6 +672,8 @@ async function buildPlaywrightTargets(
         testFile,
         { ignoreServerInputs: true }
       );
+      // After the directives, which mark dependencies naming projects as servers
+      dependOnInstallTarget(targets[targetName], options.installBrowsers);
 
       dependsOn.push({
         target: targetName,
@@ -825,42 +819,45 @@ function normalizeInstallBrowsersOptions(
   }
   const configured =
     typeof option === 'object' && option !== null ? option : {};
+  if (configured.browsers?.length === 0) {
+    return false;
+  }
   return {
     ...configured,
     targetName: configured.targetName ?? 'playwright-install',
   };
 }
 
-function buildInstallBrowsersTarget(
-  options: NormalizedInstallBrowsersOptions,
-  configBrowsers: string[]
-): TargetConfiguration | null {
-  const browsers = options.browsers ?? configBrowsers;
-  if (browsers !== 'all' && browsers.length === 0) {
-    return null;
-  }
+function buildInstallBrowsersTargets({
+  targetName,
+  browsers,
+  withDeps,
+}: NormalizedInstallBrowsersOptions): Record<string, TargetConfiguration> {
   return {
-    executor: '@nx/playwright:install-browsers',
-    cache: false,
-    options: {
-      ...(browsers === 'all' ? {} : { browsers }),
-      ...(options.withDeps === undefined ? {} : { withDeps: options.withDeps }),
-    },
-    metadata: {
-      technologies: ['playwright'],
-      description: 'Installs the browsers the Playwright tests use.',
+    [targetName]: {
+      executor: '@nx/playwright:install-browsers',
+      cache: false,
+      options: {
+        ...(browsers === undefined ? {} : { browsers }),
+        ...(withDeps === undefined ? {} : { withDeps }),
+      },
+      metadata: {
+        technologies: ['playwright'],
+        description: 'Installs the browsers the Playwright tests use.',
+      },
     },
   };
 }
 
 function dependOnInstallTarget(
   targetConfig: TargetConfiguration,
-  installTargetName: string | undefined
+  installBrowsers: NormalizedOptions['installBrowsers']
 ): void {
-  if (installTargetName) {
+  if (installBrowsers) {
     targetConfig.dependsOn = [
       ...(targetConfig.dependsOn ?? []),
-      { target: installTargetName },
+      // Nx names the root project later, so only its directory is known here
+      { projects: ['directory:.'], target: installBrowsers.targetName },
     ];
   }
 }
@@ -1012,31 +1009,45 @@ function getDotEnvPairsForTask(
   return pairs.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
-interface ChainConfig {
-  evaluation: ConfigEvaluation;
-  taskEnv: NodeJS.ProcessEnv;
-  // Set when the evaluation failed and fell back to the ambient one. It keeps
-  // that degraded result out of the plugin cache so a later pass retries.
-  taskEnvEvalFailed: boolean;
-}
-
-// Evaluates the config the way a consumer chain's (`e2e` or the atomized
-// `e2e-ci`) tasks would. With `reevaluate` set and a chain task env that
-// differs from the graph-time ambient env, the config is re-evaluated in a
-// child under that env so env-derived values resolve the way the task will;
-// otherwise the ambient evaluation is reused. A failed re-evaluation falls back
-// to the ambient one: a config bug or timeout should degrade to master's
-// behavior, not kill graph construction for most commands.
-async function evaluateChainConfig(
+// Resolves the web server command tasks and readiness servers a consumer chain
+// (`e2e` or the atomized `e2e-ci`) would see. A config with no ambient
+// `webServer` yields nothing to depend on or gate, so the task-env resolution
+// is skipped entirely: a `webServer` entry whose existence (not address)
+// depends on task-scoped env is not detected. Otherwise, when the chain's
+// task env differs from the graph-time ambient env, the config is re-evaluated
+// in a child under that env so an env-derived command or address resolves the
+// way the task will; a matching env reuses the ambient config. When
+// `inferReadiness` is false the gate is opted out: the resolved command tasks
+// still become dependencies, but no readiness servers are returned. A failed
+// re-evaluation falls back to the ambient servers and skips the gate for the
+// chain: an unverified address must not become a gate the daemon then caches,
+// but a config bug or timeout should degrade to master's behavior, not kill
+// graph construction for most commands. The returned `taskEnvEvalFailed` flag
+// keeps that degraded result out of the plugin cache so a later pass retries
+// the evaluation.
+async function resolveChainWebserver(
   configFilePath: string,
   projectRoot: string,
   workspaceRoot: string,
-  ambient: ConfigEvaluation,
+  ambientWebServers: ResolvedWebServer[],
+  ambientProbeEnv: ProbeEnv,
   ambientEnv: NodeJS.ProcessEnv,
+  legacyProxiedTls: boolean,
+  npmConfigProxy: boolean,
   target: string,
   nonAtomizedTarget: string | undefined,
-  reevaluate: boolean
-): Promise<ChainConfig> {
+  gateTarget: string,
+  inferReadiness: boolean
+): Promise<ResolvedChainWebserver> {
+  if (ambientWebServers.length === 0) {
+    return {
+      chain: { commandTasks: [], readinessServers: [], uncoveredServers: 0 },
+      taskEnvEvalFailed: false,
+    };
+  }
+  let webServers = ambientWebServers;
+  let probeEnv = ambientProbeEnv;
+  let taskEnvEvalFailed = false;
   // Base every env reconstruction on the locked ambient snapshot, never on the
   // live process.env: another config's in-process load can be writing env
   // concurrently, and a transient write read as ambient would mask the values
@@ -1048,59 +1059,21 @@ async function evaluateChainConfig(
     nonAtomizedTarget,
     ambientEnv
   );
-  if (!reevaluate || !taskEnvDivergesFromAmbient(taskEnv, ambientEnv)) {
-    return { evaluation: ambient, taskEnv, taskEnvEvalFailed: false };
-  }
-  try {
-    return {
-      evaluation: await resolveWebServersUnderEnv(
+  if (taskEnvDivergesFromAmbient(taskEnv, ambientEnv)) {
+    try {
+      ({ webServers, probeEnv } = await resolveWebServersUnderEnv(
         configFilePath,
         workspaceRoot,
         taskEnv
-      ),
-      taskEnv,
-      taskEnvEvalFailed: false,
-    };
-  } catch (e) {
-    const detail = e instanceof Error ? e.message : String(e);
-    const readiness =
-      ambient.webServers.length > 0
-        ? ` and no web server readiness task is inferred for ${target}`
-        : '';
-    emitPluginWorkerLog(
-      'warn',
-      `@nx/playwright: could not evaluate ${configFilePath} under the ${target} task env. Targets are inferred from the ambient config evaluation${readiness}.\n${detail}`
-    );
-    return { evaluation: ambient, taskEnv, taskEnvEvalFailed: true };
-  }
-}
-
-// Resolves the web server command tasks and readiness servers a consumer chain
-// would see from its config evaluation. A config with no ambient `webServer`
-// yields nothing to depend on or gate, even when the chain's evaluation finds
-// one: a `webServer` entry whose existence (not address) depends on
-// task-scoped env is not detected. When `inferReadiness` is false the gate is
-// opted out: the resolved command tasks still become dependencies, but no
-// readiness servers are returned. A failed evaluation skips the gate for the
-// chain: an unverified address must not become a gate the daemon then caches.
-function resolveChainWebserver(
-  configFilePath: string,
-  projectRoot: string,
-  ambientWebServers: ResolvedWebServer[],
-  ambientEnv: NodeJS.ProcessEnv,
-  {
-    evaluation: { webServers, probeEnv },
-    taskEnv,
-    taskEnvEvalFailed,
-  }: ChainConfig,
-  legacyProxiedTls: boolean,
-  npmConfigProxy: boolean,
-  target: string,
-  gateTarget: string,
-  inferReadiness: boolean
-): ChainWebserver {
-  if (ambientWebServers.length === 0) {
-    return { commandTasks: [], readinessServers: [], uncoveredServers: 0 };
+      ));
+    } catch (e) {
+      taskEnvEvalFailed = true;
+      const detail = e instanceof Error ? e.message : String(e);
+      emitPluginWorkerLog(
+        'warn',
+        `@nx/playwright: could not evaluate ${configFilePath} under the ${target} task env to resolve the web server address. Targets are inferred from the ambient config evaluation and no web server readiness task is inferred for ${target}.\n${detail}`
+      );
+    }
   }
 
   const { commandTasks, uncoveredServers } = getWebserverCommandTasks(
@@ -1142,26 +1115,10 @@ function resolveChainWebserver(
       );
     }
   }
-  return { commandTasks, readinessServers, uncoveredServers };
-}
-
-// Playwright connects to this endpoint instead of launching a browser, in
-// every project, and reads it after the config runs. An evaluation reused from
-// the ambient one ran without the chain's dotenv files, so the chain's value
-// counts unless the config set or cleared it.
-function connectsToRemoteBrowser({
-  evaluation: { connectEndpoint },
-  taskEnv,
-}: ChainConfig): boolean {
-  return !!(connectEndpoint.changedByConfig
-    ? connectEndpoint.value
-    : taskEnv.PW_TEST_CONNECT_WS_ENDPOINT);
-}
-
-function getChainBrowsers(chainConfig: ChainConfig): string[] {
-  return connectsToRemoteBrowser(chainConfig)
-    ? []
-    : chainConfig.evaluation.browsers;
+  return {
+    chain: { commandTasks, readinessServers, uncoveredServers },
+    taskEnvEvalFailed,
+  };
 }
 
 // Two chains share a gate only when both the readiness servers and the serve
