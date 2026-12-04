@@ -95,7 +95,7 @@ type VitestTargets = Pick<ProjectConfiguration, 'metadata'> & {
 type NormalizedVitestPluginOptions = VitestPluginOptions &
   Required<Pick<VitestPluginOptions, 'testTargetName' | 'testMode'>>;
 
-const vitestConfigGlob = '**/{vite,vitest}.config.{js,ts,mjs,mts,cjs,cts}';
+const vitestConfigGlob = '**/{vite,vitest}.?(*.)config.{js,ts,mjs,mts,cjs,cts}';
 
 export const createNodes: CreateNodes<VitestPluginOptions> = [
   vitestConfigGlob,
