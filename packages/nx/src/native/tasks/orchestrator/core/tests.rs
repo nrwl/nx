@@ -240,8 +240,9 @@ const FORKED_ON_PTY: &str = r#"
 
 /// Tasks named `slow*` take a while and `fork*` are forked executors (see
 /// `fork_plan`). `serve*` are continuous: `serve-crash` exits 3, `serve-late`
-/// runs 5s, `serve-unchecked` has no readiness check, streams its header and
-/// reports its pid, and the rest run until killed. The others exit at once.
+/// runs 5s, `serve-streamed` streams its header, `serve-unchecked` does too,
+/// has no readiness check and reports its pid, and the rest run until killed.
+/// The others exit at once.
 fn plan(id: &str) -> Value {
     if id.starts_with("fork") {
         return fork_plan(id);
@@ -250,13 +251,13 @@ fn plan(id: &str) -> Value {
         return plan;
     }
     let command = match id {
-        "serve" | "serve-unchecked" => "echo serving; sleep 30",
+        "serve" | "serve-unchecked" | "serve-streamed" => "echo serving; sleep 30",
         "serve-late" => "echo serving; sleep 5",
         "serve-crash" => "echo up; exit 3",
         _ if id.starts_with("slow") => "sleep 0.5",
         _ => "true",
     };
-    let streamed = id == "serve-unchecked";
+    let streamed = matches!(id, "serve-unchecked" | "serve-streamed");
     json!({
         "kind": "commands",
         "commands": [command],
@@ -1415,6 +1416,26 @@ fn a_planned_server_warns_it_is_unchecked_once_it_has_started() {
             < position(&log, "warnUncheckedReadiness serve-unchecked"),
         "{log:#?}"
     );
+}
+
+#[test]
+fn a_server_killed_while_its_header_is_written_does_not_keep_running() {
+    let host = FakeHost {
+        write_delay: Duration::from_millis(200),
+        ..Default::default()
+    };
+    let started = std::time::Instant::now();
+    run_on(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("serve-streamed", NONE), ("app", &["~serve-streamed"])],
+        1,
+        false,
+    );
+    // Its 30s sleep would hold the runtime's end
+    assert!(started.elapsed() < Duration::from_secs(10));
 }
 
 #[test]
