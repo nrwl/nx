@@ -183,9 +183,12 @@ export class DbCache {
     return this.cache;
   }
 
-  /** Whether `init` found a remote cache */
-  hasRemoteCache(): boolean {
-    return this.remoteCache !== null;
+  /** Which remote cache `init` found: the HTTP one Rust calls itself, or one only JS can */
+  remoteCacheKind(): 'http' | 'js' | null {
+    if (!this.remoteCache) {
+      return null;
+    }
+    return this.remoteCache instanceof HttpRemoteCache ? 'http' : 'js';
   }
 
   async get(task: Task): Promise<CachedResult | null> {
@@ -345,7 +348,8 @@ export class DbCache {
     {
       expandedOutputs,
       outputsBelowALink,
-    }: Pick<CachedOutputs, 'expandedOutputs' | 'outputsBelowALink'>
+    }: Pick<CachedOutputs, 'expandedOutputs' | 'outputsBelowALink'>,
+    upload = true
   ): Promise<void> {
     const hash = getTaskHash(task);
     // Notify TaskIOService of actual output files
@@ -363,7 +367,7 @@ export class DbCache {
     }
 
     const remoteCache = this.remoteCache;
-    if (!remoteCache) {
+    if (!remoteCache || !upload) {
       return;
     }
 

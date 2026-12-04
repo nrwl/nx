@@ -10,7 +10,10 @@ use serde_json::{Value, json};
 
 use super::super::graph::{IndexedTaskGraph, OrchestratorTask, OrchestratorTaskGraph};
 use super::super::host::Host;
-use super::{EstimatesSource, LocalCache, Orchestrator, OrchestratorConfig, TaskStatic};
+use super::{
+    EstimatesSource, LocalCache, Orchestrator, OrchestratorConfig, RemoteCache, RemoteCacheSource,
+    TaskStatic,
+};
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
 use crate::native::tasks::types::{TaskGraphEdge, TaskTarget};
 use crate::native::workspace::outputs_tracking::OutputFile;
@@ -26,6 +29,22 @@ struct FakeCache {
 }
 
 impl LocalCache for FakeCache {
+    fn cache_directory(&self) -> String {
+        "cache".into()
+    }
+
+    /// Ignores entries for tasks named `linked*`, as if an output linked outside
+    fn apply_remote(
+        &self,
+        hash: String,
+        result: CachedResult,
+        _outputs: Vec<String>,
+    ) -> anyhow::Result<Option<String>> {
+        Ok(result
+            .terminal_output
+            .filter(|_| !hash.starts_with("h-linked")))
+    }
+
     fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>> {
         Ok(hashes
             .iter()
@@ -84,6 +103,47 @@ struct FakeHost {
     daemon: bool,
     post_runs: RefCell<Vec<Value>>,
     events: Option<Arc<Mutex<Vec<String>>>>,
+    http: Option<Rc<FakeRemote>>,
+    warnings: RefCell<Vec<String>>,
+}
+
+/// The HTTP cache: entries by hash, `(code, terminal output)`
+#[derive(Default)]
+struct FakeRemote {
+    hits: HashMap<String, (i16, String)>,
+    /// Every retrieve fails with this status
+    retrieve_failure: Option<napi::Status>,
+    stores: RefCell<Vec<String>>,
+}
+
+impl RemoteCache for FakeRemote {
+    fn retrieve(
+        &self,
+        hash: String,
+        cache_directory: String,
+    ) -> LocalBoxFuture<'static, napi::Result<Option<CachedResult>>> {
+        let result = match self.retrieve_failure {
+            Some(status) => Err(napi::Error::new(status, "the server is down")),
+            None => Ok(self.hits.get(&hash).map(|(code, output)| CachedResult {
+                code: *code,
+                terminal_output: Some(output.clone()),
+                outputs_path: format!("{cache_directory}/{hash}"),
+                size: None,
+            })),
+        };
+        futures::future::ready(result).boxed_local()
+    }
+
+    fn store(
+        &self,
+        hash: String,
+        _cache_directory: String,
+        _terminal_output: String,
+        _code: u32,
+    ) -> LocalBoxFuture<'static, napi::Result<bool>> {
+        self.stores.borrow_mut().push(hash);
+        futures::future::ready(Ok(true)).boxed_local()
+    }
 }
 
 /// Tasks named `slow*` take a while; the rest exit at once
@@ -153,9 +213,18 @@ impl Host for FakeHost {
             Ok(match kind {
                 "init" => json!({
                     "projectDependencies": {},
-                    "remoteCache": self.remote_hits.is_some(),
+                    "remoteCache": match (&self.remote_hits, &self.http) {
+                        (Some(_), _) => json!("js"),
+                        (None, Some(_)) => json!("http"),
+                        (None, None) => Value::Null,
+                    },
                     "daemon": self.daemon,
                 }),
+                "warn" => {
+                    let title = payload["title"].as_str().unwrap().to_string();
+                    self.warnings.borrow_mut().push(title);
+                    Value::Null
+                }
                 "startCacheHits" => payload["check"]
                     .as_array()
                     .unwrap()
@@ -259,6 +328,9 @@ fn run_on(
             hash: Some(format!("h-{id}")),
         })
         .collect();
+    let http_cache_source = host.http.clone().map(|remote| {
+        Box::new(move || Rc::clone(&remote) as Rc<dyn RemoteCache>) as RemoteCacheSource
+    });
     let host = Rc::new(host);
     let config = OrchestratorConfig {
         parallel,
@@ -282,6 +354,7 @@ fn run_on(
         None,
         None,
         cache,
+        http_cache_source,
     );
     local.block_on(&runtime, async {
         o.init().await.unwrap();
@@ -415,6 +488,7 @@ fn estimates_come_from_task_history_not_the_host() {
         None,
         Some(source),
         Arc::new(FakeCache::default()),
+        None,
     );
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -586,4 +660,95 @@ fn hits_are_restored_unless_the_daemon_has_their_outputs() {
         record,
         [json!({ "taskId": "copied", "files": [{ "path": "out", "stamp": "1:1" }] })]
     );
+}
+
+#[test]
+fn http_cache_misses_are_fetched_and_stored_without_the_host() {
+    let cache = Arc::new(FakeCache {
+        hits: HashMap::from([("h-a".to_string(), (0, "cached a".to_string()))]),
+        ..Default::default()
+    });
+    let remote = Rc::new(FakeRemote {
+        hits: HashMap::from([
+            ("h-b".to_string(), (0, "remote b".to_string())),
+            ("h-linked".to_string(), (0, "remote linked".to_string())),
+        ]),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        http: Some(Rc::clone(&remote)),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::clone(&cache),
+        true,
+        false,
+        &[("a", NONE), ("b", NONE), ("linked", NONE), ("c", NONE)],
+        4,
+        false,
+    );
+    assert!(
+        !host
+            .log
+            .borrow()
+            .iter()
+            .any(|l| l.starts_with("remoteCacheGetBatch")),
+        "{:#?}",
+        host.log.borrow()
+    );
+    let results = post_run_results(&host);
+    assert_eq!(results["b"].0["status"], "remote-cache");
+    assert_eq!(results["b"].0["terminalOutput"], "remote b");
+    assert_eq!(results["linked"].0["status"], "success");
+    assert_eq!(results["c"].0["status"], "success");
+    assert_eq!(
+        *host.warnings.borrow(),
+        ["Ignoring the remote cache result for linked"]
+    );
+
+    let mut stored = remote.stores.borrow().clone();
+    stored.sort();
+    assert_eq!(stored, ["h-c", "h-linked"]);
+    // JS doesn't upload what Rust already did
+    let uploads: Vec<Value> = host
+        .post_runs
+        .borrow()
+        .iter()
+        .flat_map(|p| p["cached"].as_array().unwrap().clone())
+        .map(|c| c["upload"].clone())
+        .collect();
+    assert_eq!(uploads, [json!(false), json!(false)]);
+}
+
+#[test]
+fn http_cache_read_failures_warn_and_run_the_task() {
+    let remote = Rc::new(FakeRemote {
+        retrieve_failure: Some(napi::Status::GenericFailure),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        http: Some(Rc::clone(&remote)),
+        ..Default::default()
+    };
+    let host = run_on(host, Arc::default(), true, false, &[("a", NONE)], 1, false);
+    assert_eq!(
+        *host.warnings.borrow(),
+        ["Failed to read from the remote cache for a"]
+    );
+    assert_eq!(post_run_results(&host)["a"].0["status"], "success");
+    assert_eq!(*remote.stores.borrow(), ["h-a"]);
+}
+
+#[test]
+#[should_panic(expected = "the server is down")]
+fn a_fatal_http_cache_error_stops_the_run() {
+    let host = FakeHost {
+        http: Some(Rc::new(FakeRemote {
+            retrieve_failure: Some(napi::Status::InvalidArg),
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    run_on(host, Arc::default(), true, false, &[("a", NONE)], 1, false);
 }
