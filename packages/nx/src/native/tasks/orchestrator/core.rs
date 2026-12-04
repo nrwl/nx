@@ -143,9 +143,9 @@ struct State {
     panic: Option<String>,
     /// Resolves once the batch the coordinator is running has reported
     running_batch: Option<SharedUnit>,
-    /// Discrete tasks whose commands this thread spawned
+    /// Discrete tasks whose processes this thread spawned
     spawned: HashMap<TaskIdx, Rc<run_commands::SpawnedTask>>,
-    /// Commands planned ahead for queued tasks; `None` starts through `runTask`
+    /// Plans made ahead for queued tasks; `None` starts through `runTask`
     plans: HashMap<TaskIdx, Option<TaskPlan>>,
     /// In-flight `planTasks` calls, by task
     plan_requests: HashMap<TaskIdx, SharedUnit>,
@@ -1003,8 +1003,8 @@ impl Orchestrator {
         }
     }
 
-    /// Plans the commands of queued discrete tasks before workers take them,
-    /// so a worker spawns without waiting on `runTask`. Once one of the next
+    /// Plans queued discrete tasks before workers take them, so a worker
+    /// spawns without waiting on `runTask`. Once one of the next
     /// `count` is unplanned, plans up to `2 * count` in one call.
     fn prefetch_plans(self: &Rc<Self>, count: usize) {
         if self.config.tui_enabled {

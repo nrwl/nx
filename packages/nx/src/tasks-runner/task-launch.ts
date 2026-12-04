@@ -191,7 +191,7 @@ export interface NativeForkPlan {
 
 /**
  * The fork `launchTask` would make over pipes, for the native orchestrator to
- * make itself. `undefined` for a task forked on a pty or not forked at all.
+ * make itself; `undefined` whenever `launchTask` must start the task.
  * `taskGraphJson` is the pruned full task graph's JSON.
  */
 export function planNativeFork(

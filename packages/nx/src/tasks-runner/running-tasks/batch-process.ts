@@ -46,9 +46,9 @@ export function discardBatchCapture(path: string) {
     rmSync(path, { force: true });
   } catch {
     // `force` covers a missing file but not a locked one: on Windows an fd
-    // that failed to close still holds a share lock. This runs from
-    // `runBatch`'s finally, where throwing would replace the batch's real
-    // result with a cleanup error, so a stale file is the lesser outcome.
+    // that failed to close still holds a share lock. This runs after a batch
+    // is rendered, where throwing would replace the batch's real result with
+    // a cleanup error, so a stale file is the lesser outcome.
   }
 }
 

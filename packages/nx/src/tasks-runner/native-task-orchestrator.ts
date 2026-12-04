@@ -1,4 +1,3 @@
-import type { Serializable } from 'child_process';
 import { appendFileSync, statSync, writeFileSync } from 'fs';
 import { defaultMaxListeners } from 'events';
 import { performance } from 'perf_hooks';
@@ -558,6 +557,8 @@ export class NativeTaskOrchestrator {
     this.signalHandlers = [];
     process.off('exit', this.killSpawnedOnExit);
     this.forkedProcessTaskRunner.removeProcessEventListeners();
+    // A batch worker can outlive its results; only `run` and `stop` kill it
+    this.native.killSpawnedProcesses();
     this.native.dispose();
   }
 
@@ -1510,14 +1511,14 @@ export class NativeTaskOrchestrator {
       };
     },
 
-    batchTaskResult: async ({
-      taskId,
-      result,
-    }: {
-      taskId: string;
-      result: BatchTaskResult;
-    }) => {
-      applyBatchTaskResult(this.batchRunContext(), taskId, result);
+    // A worker's messages come as the JSON it sent: Rust's parse would
+    // reject a lone surrogate and reorder keys
+    batchTaskResult: async ({ message }: { message: string }) => {
+      const { task, result } = JSON.parse(message) as {
+        task: string;
+        result: BatchTaskResult;
+      };
+      applyBatchTaskResult(this.batchRunContext(), task, result);
     },
 
     finishBatch: async ({
@@ -1526,7 +1527,7 @@ export class NativeTaskOrchestrator {
     }: {
       batch: NativeBatch;
       end: {
-        results: BatchResults | null;
+        message: string | null;
         error: string | null;
         capturedOutputPath: string | null;
       };
@@ -1540,8 +1541,11 @@ export class NativeTaskOrchestrator {
       const capturedOutputPath = end.capturedOutputPath ?? undefined;
       let taskResults: TaskResult[];
       let workerLogAnnounced: boolean;
-      if (end.results) {
-        taskResults = batchTaskResults(ctx, end.results);
+      if (end.message) {
+        const { results } = JSON.parse(end.message) as {
+          results: BatchResults;
+        };
+        taskResults = batchTaskResults(ctx, results);
         workerLogAnnounced = renderBatchResults(
           ctx,
           forBatch,
@@ -1572,8 +1576,8 @@ export class NativeTaskOrchestrator {
       warnBatchCaptureFailed(executorName, reason);
     },
 
-    sendToParent: async ({ message }: { message: Serializable }) => {
-      process.send?.(message);
+    sendToParent: async ({ message }: { message: string }) => {
+      process.send?.(JSON.parse(message));
     },
 
     setBatchStatus: async ({

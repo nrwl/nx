@@ -1,5 +1,6 @@
-//! Port of `applyFromCacheOrRunBatch` and its waves. The worker runs in
-//! `batch_worker`; rendering its output stays in JS.
+//! Port of `applyFromCacheOrRunBatch` and its waves. `batch_worker` runs the
+//! worker, except on Windows or with `NX_NATIVE_COMMAND_RUNNER=false`, where
+//! JS runs the batch. Rendering its output stays in JS.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -396,7 +397,7 @@ impl Orchestrator {
     }
 
     /// `runBatch`, with the worker forked here unless JS runs it itself
-    async fn run_batch_worker(
+    pub(super) async fn run_batch_worker(
         self: &Rc<Self>,
         batch: &BatchGraph,
     ) -> anyhow::Result<Vec<TaskResult>> {
