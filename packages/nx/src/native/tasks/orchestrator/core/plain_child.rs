@@ -152,7 +152,11 @@ fn fork(
     let new_session = launch.new_session;
     let fd3 = fd3.as_ref().map(|fd| fd.as_raw_fd());
     unsafe {
+        // std resets SIGPIPE but leaves the signal mask as it was
         command.pre_exec(move || {
+            let mut empty: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut empty);
+            libc::sigprocmask(libc::SIG_SETMASK, &empty, std::ptr::null_mut());
             if new_session {
                 nix::unistd::setsid().map_err(io::Error::from)?;
             }
@@ -509,5 +513,29 @@ mod tests {
     #[test]
     fn a_forked_child_reads_and_writes_the_fd_put_on_3() {
         assert_eq!(round_trip(true), "got ping\n");
+    }
+
+    #[test]
+    fn a_forked_child_dies_of_a_signal_the_parent_blocks() {
+        use std::os::unix::process::ExitStatusExt;
+        let env = env();
+        let launch = Launch {
+            argv: sh("kill -TERM $$"),
+            ..shell("", &env)
+        };
+        let (_, stdout) = io::pipe().unwrap();
+        let (_, stderr) = io::pipe().unwrap();
+        let mut term: libc::sigset_t = unsafe { std::mem::zeroed() };
+        let mut was: libc::sigset_t = unsafe { std::mem::zeroed() };
+        unsafe {
+            libc::sigemptyset(&mut term);
+            libc::sigaddset(&mut term, libc::SIGTERM);
+            libc::pthread_sigmask(libc::SIG_BLOCK, &term, &mut was);
+        }
+        let pid = fork(&launch, None, None, stdout, stderr);
+        unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &was, std::ptr::null_mut()) };
+        let pid = pid.unwrap();
+        wait_exit(pid).unwrap();
+        assert_eq!(reap(pid).unwrap().signal(), Some(libc::SIGTERM));
     }
 }

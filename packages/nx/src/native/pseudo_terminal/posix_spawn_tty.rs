@@ -246,6 +246,7 @@ pub fn fork(cmd: &CommandBuilder, tty: &Path, fd3: Option<BorrowedFd>) -> io::Re
     let inherited = inheritable_fds(if fd3.is_some() { 4 } else { 3 });
     let mut command = std::process::Command::new(program);
     command
+        .arg0(argv0)
         .args(&cmd.get_argv()[1..])
         .current_dir(cwd)
         .env_clear()
@@ -254,8 +255,11 @@ pub fn fork(cmd: &CommandBuilder, tty: &Path, fd3: Option<BorrowedFd>) -> io::Re
         .stdout(stdio.try_clone()?)
         .stderr(stdio);
     unsafe {
-        // std has emptied the signal mask and reset SIGPIPE by now
+        // std has reset SIGPIPE by now, but leaves the signal mask as it was
         command.pre_exec(move || {
+            let mut empty: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut empty);
+            libc::sigprocmask(libc::SIG_SETMASK, &empty, std::ptr::null_mut());
             for signo in [
                 libc::SIGCHLD,
                 libc::SIGHUP,
@@ -457,11 +461,33 @@ mod tests {
     }
 
     #[test]
+    fn dies_of_a_signal_the_parent_blocks() {
+        use std::os::unix::process::ExitStatusExt;
+        let mut term: libc::sigset_t = unsafe { std::mem::zeroed() };
+        let mut was: libc::sigset_t = unsafe { std::mem::zeroed() };
+        unsafe {
+            libc::sigemptyset(&mut term);
+            libc::sigaddset(&mut term, libc::SIGTERM);
+            libc::pthread_sigmask(libc::SIG_BLOCK, &term, &mut was);
+        }
+        let statuses: Vec<_> = ways(None)
+            .into_iter()
+            .filter_map(|(way, start)| Some((way, run(&sh("kill -TERM $$", "/"), start)?.1)))
+            .collect();
+        unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &was, std::ptr::null_mut()) };
+        for (way, status) in statuses {
+            assert_eq!(status.signal(), Some(libc::SIGTERM), "{way}");
+        }
+    }
+
+    #[test]
     fn places_fd3_on_the_child_and_closes_the_rest() {
         use std::os::unix::net::UnixStream;
         let file = std::fs::File::open("/dev/null").unwrap();
-        let other = file.as_raw_fd();
-        assert_eq!(unsafe { libc::fcntl(other, libc::F_SETFD, 0) }, 0);
+        // Clear of fd 3, and inheritable, as F_DUPFD leaves it
+        let other =
+            unsafe { OwnedFd::from_raw_fd(libc::fcntl(file.as_raw_fd(), libc::F_DUPFD, 10)) };
+        let other = other.as_raw_fd();
         let cmd = sh(
             &format!("[ -e /dev/fd/{other} ] && echo leaked; echo through3 >&3; exit 4"),
             "/",

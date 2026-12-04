@@ -515,7 +515,7 @@ impl HostCalls<'_> {
             .await
     }
 
-    /// `process.exit(code)`: nx follows a pty fork killed by a signal out
+    /// `process.exit(code)`: nx follows out a pty fork that ended with a code over 128
     pub async fn exit_process(&self, code: i32) -> anyhow::Result<()> {
         self.call_unit("exitProcess", json!({ "code": code })).await
     }
