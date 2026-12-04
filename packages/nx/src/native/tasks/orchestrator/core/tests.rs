@@ -123,6 +123,10 @@ struct FakeHost {
     calls: RefCell<Vec<(String, Value)>>,
     /// What `startBatch` answers
     batch_start: Value,
+    start_continuous_delay: Duration,
+    continuous_output_delay: Duration,
+    /// Each `writeTaskOutput` takes this long
+    write_delay: Duration,
 }
 
 /// Hashes `id` as `p-{id}`, and keeps the envs it was given
@@ -234,8 +238,10 @@ const FORKED_ON_PTY: &str = r#"
     exit 3
 "#;
 
-/// Tasks named `slow*` take a while, `fork*` are forked executors (see
-/// `fork_plan`); the rest exit at once
+/// Tasks named `slow*` take a while and `fork*` are forked executors (see
+/// `fork_plan`). `serve*` are continuous: `serve-crash` exits 3, `serve-late`
+/// runs 5s, `serve-unchecked` has no readiness check, streams its header and
+/// reports its pid, and the rest run until killed. The others exit at once.
 fn plan(id: &str) -> Value {
     if id.starts_with("fork") {
         return fork_plan(id);
@@ -244,18 +250,20 @@ fn plan(id: &str) -> Value {
         return plan;
     }
     let command = match id {
-        "serve" => "echo serving; sleep 30",
+        "serve" | "serve-unchecked" => "echo serving; sleep 30",
+        "serve-late" => "echo serving; sleep 5",
         "serve-crash" => "echo up; exit 3",
         _ if id.starts_with("slow") => "sleep 0.5",
         _ => "true",
     };
+    let streamed = id == "serve-unchecked";
     json!({
         "kind": "commands",
         "commands": [command],
-        "headers": [""],
+        "headers": [if streamed { "> serve\r\n\r\n" } else { "" }],
         "cwd": std::env::temp_dir(),
         "env": { "PATH": "/usr/bin:/bin" },
-        "streamOutput": false,
+        "streamOutput": streamed,
         "parallel": false,
     })
 }
@@ -465,10 +473,27 @@ impl Host for FakeHost {
                 "planTasks" => each(&plan),
                 "runTask" => json!({ "plan": plan(&ids[0]) }),
                 "serviceGetRunningTasks" => json!([]),
-                "resolveContinuousLaunch" => json!({}),
-                "startContinuous" => json!({
-                    "plan": if payload["mayPlan"] == true { plan(&ids[0]) } else { Value::Null }
-                }),
+                "resolveContinuousLaunch" => match ids[0].contains("unchecked") {
+                    true => json!({ "uncheckedReason": "Its readyWhen is invalid." }),
+                    false => json!({}),
+                },
+                "startContinuous" => {
+                    tokio::time::sleep(self.start_continuous_delay).await;
+                    json!({
+                        "plan": if payload["mayPlan"] == true { plan(&ids[0]) } else { Value::Null }
+                    })
+                }
+                "writeTaskOutput" => {
+                    tokio::time::sleep(self.write_delay).await;
+                    Value::Null
+                }
+                "continuousTaskOutput" => {
+                    tokio::time::sleep(self.continuous_output_delay).await;
+                    self.log
+                        .borrow_mut()
+                        .push(format!("continuousTaskOutput-done {}", ids.join(",")));
+                    Value::Null
+                }
                 "postRunSteps" => {
                     self.post_runs.borrow_mut().push(payload.clone());
                     tokio::time::sleep(self.post_run_delay).await;
@@ -607,6 +632,7 @@ fn orchestrator(
         do_not_skip_cache: true,
         // As picocolors with colors on
         color_supported: ids.iter().any(|id| id.contains("colored")),
+        notify_task_pids: ids.iter().any(|id| id.contains("unchecked")),
         ..Default::default()
     };
     let o = Orchestrator::new(
@@ -1314,9 +1340,15 @@ fn a_continuous_dependency_runs_here_until_nothing_needs_it() {
         Arc::default(),
         false,
         false,
-        &[("serve", NONE), ("app", &["~serve"])],
-        1,
+        &[("serve", NONE), ("app", &["~serve"]), ("slow", NONE)],
+        2,
         false,
+    );
+    let log = host.log.borrow().clone();
+    // Not at the end of the run: `slow` still runs
+    assert!(
+        position(&log, "continuousTaskOutput serve") < position(&log, "postRunSteps slow"),
+        "{log:#?}"
     );
     assert_eq!(
         calls_of(&host, "startContinuous"),
@@ -1334,9 +1366,100 @@ fn a_continuous_dependency_runs_here_until_nothing_needs_it() {
         "{output}"
     );
     assert_eq!(output["code"], 143);
-    assert!(calls_of(&host, "serviceRemoveRunningTask").contains(&json!({ "taskId": "serve" })));
     let results = post_run_results(&host);
     assert_eq!(results["app"].0["code"], 0);
+}
+
+#[test]
+fn the_end_of_a_run_waits_for_a_killed_server_to_leave_its_output() {
+    let host = FakeHost {
+        continuous_output_delay: Duration::from_millis(300),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("serve", NONE), ("app", NONE)],
+        2,
+        false,
+    );
+    let log = host.log.borrow().clone();
+    assert!(
+        log.contains(&"continuousTaskOutput-done serve".to_string()),
+        "{log:#?}"
+    );
+}
+
+#[test]
+fn a_planned_server_warns_it_is_unchecked_once_it_has_started() {
+    // As a pty opens off this thread, the start yields before the process
+    let host = FakeHost {
+        write_delay: Duration::from_millis(50),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("serve-unchecked", NONE), ("app", &["~serve-unchecked"])],
+        1,
+        false,
+    );
+    let log = host.log.borrow().clone();
+    // The TUI drops what is appended to a pane before the process starts
+    assert!(
+        position(&log, "taskProcessStarted serve-unchecked")
+            < position(&log, "warnUncheckedReadiness serve-unchecked"),
+        "{log:#?}"
+    );
+}
+
+#[test]
+fn a_server_planned_while_the_run_stops_never_starts() {
+    let host = FakeHost {
+        start_continuous_delay: Duration::from_millis(300),
+        ..Default::default()
+    };
+    let (host, o) = orchestrator(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("serve-late", NONE), ("app", &["~serve-late"])],
+        1,
+        false,
+    );
+    let started = std::time::Instant::now();
+    block_on(async {
+        o.init().await.unwrap();
+        let stop = async {
+            while !host
+                .log
+                .borrow()
+                .iter()
+                .any(|l| l == "startContinuous serve-late")
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            o.request_stop();
+            o.cleanup().await.unwrap();
+        };
+        let (ran, ()) = futures::join!(
+            tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 1)),
+            stop
+        );
+        ran.expect("the run finishes").unwrap();
+        // What is left of the start runs out
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    });
+    // A server it started would hold the runtime's end for its 5s
+    assert!(started.elapsed() < Duration::from_secs(3));
+    for output in calls_of(&host, "continuousTaskOutput") {
+        assert_eq!(output["terminalOutput"], "", "{output}");
+    }
 }
 
 #[test]
@@ -1352,6 +1475,13 @@ fn a_continuous_task_that_exits_while_needed_fails() {
     );
     let [output] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
     assert_eq!(output["code"], 3);
+    let log = host.log.borrow().clone();
+    // Its row goes first, as `trackContinuousExit` releases it
+    assert!(
+        position(&log, "serviceRemoveRunningTask serve-crash")
+            < position(&log, "continuousTaskOutput serve-crash"),
+        "{log:#?}"
+    );
     assert!(
         output["terminalOutput"]
             .as_str()

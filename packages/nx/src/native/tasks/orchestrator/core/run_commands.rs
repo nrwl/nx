@@ -150,8 +150,16 @@ struct Ipc<'a> {
 pub(super) struct SpawnedTask {
     /// The commands running now; each leaves once it is reaped
     pids: RefCell<HashSet<u32>>,
-    killed: Cell<bool>,
+    pub(super) killed: Cell<bool>,
+    /// Its first process started, with its TUI pane; or it ended without one
+    started: watch::Sender<bool>,
     done: watch::Sender<bool>,
+}
+
+impl SpawnedTask {
+    pub(super) async fn wait_started(&self) {
+        let _ = self.started.subscribe().wait_for(|started| *started).await;
+    }
 }
 
 enum PtyEvent {
@@ -263,12 +271,29 @@ impl Orchestrator {
         plan: TaskPlan,
         is_last_task: bool,
     ) -> anyhow::Result<RunOutcome> {
+        let handle = self.spawned_handle(task);
+        self.run_spawned(task, plan, is_last_task, handle).await
+    }
+
+    /// The handle a kill finds a task's processes by, from before they start
+    pub(super) fn spawned_handle(&self, task: TaskIdx) -> Rc<SpawnedTask> {
         let handle = Rc::new(SpawnedTask {
             pids: RefCell::new(HashSet::new()),
             killed: Cell::new(false),
+            started: watch::Sender::new(false),
             done: watch::Sender::new(false),
         });
         self.st().spawned.insert(task, Rc::clone(&handle));
+        handle
+    }
+
+    pub(super) async fn run_spawned(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        plan: TaskPlan,
+        is_last_task: bool,
+        handle: Rc<SpawnedTask>,
+    ) -> anyhow::Result<RunOutcome> {
         let outcome = match &plan {
             TaskPlan::Commands(plan) => {
                 let pty = uses_pty(
@@ -287,6 +312,7 @@ impl Orchestrator {
             TaskPlan::Fork(plan) => self.run_fork(task, plan, &handle).await,
         };
         self.st().spawned.remove(&task);
+        handle.started.send_replace(true);
         handle.done.send_replace(true);
         outcome
     }
@@ -523,6 +549,7 @@ impl Orchestrator {
         if let Some(task_processes) = &self.config.task_processes {
             task_processes.register_task_process(id.to_string(), pid as i32);
         }
+        handle.started.send_replace(true);
         // Waits off this thread: tokio's SIGCHLD reaper misses exits once
         // libuv takes over the signal
         let (exited_tx, mut exited) = oneshot::channel();
@@ -873,6 +900,7 @@ impl Orchestrator {
         if let Some(task_processes) = &self.config.task_processes {
             task_processes.register_task_process(id.to_string(), pid as i32);
         }
+        handle.started.send_replace(true);
         if self.config.notify_task_pids {
             self.calls().task_process_started(id, pid).await?;
         }
