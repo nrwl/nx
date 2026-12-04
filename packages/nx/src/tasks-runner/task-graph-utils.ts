@@ -90,49 +90,50 @@ export function stronglyConnectedComponents(
   dependencies: Record<string, Edge[]>
 ): Map<string, number> {
   const index = new Map<string, number>();
-  const low = new Map<string, number>();
+  const ids: string[] = [];
+  const low: number[] = [];
+  const onStack: boolean[] = [];
+  const stack: number[] = [];
   const component = new Map<string, number>();
-  const stack: string[] = [];
-  const onStack = new Set<string>();
-  let nextIndex = 0;
   let nextComponent = 0;
+
+  const visit = (id: string) => {
+    const i = ids.length;
+    index.set(id, i);
+    ids.push(id);
+    low.push(i);
+    onStack.push(true);
+    stack.push(i);
+    return { i, edges: dependencies[id] ?? [], next: 0 };
+  };
 
   for (const start of Object.keys(dependencies)) {
     if (index.has(start)) continue;
-    const frames: { id: string; edge: number }[] = [{ id: start, edge: 0 }];
-    index.set(start, nextIndex);
-    low.set(start, nextIndex++);
-    stack.push(start);
-    onStack.add(start);
-
+    const frames = [visit(start)];
     while (frames.length) {
       const frame = frames[frames.length - 1];
-      const edges = dependencies[frame.id] ?? [];
-      if (frame.edge < edges.length) {
-        const next = edgeId(edges[frame.edge++]);
-        if (!index.has(next)) {
-          index.set(next, nextIndex);
-          low.set(next, nextIndex++);
-          stack.push(next);
-          onStack.add(next);
-          frames.push({ id: next, edge: 0 });
-        } else if (onStack.has(next)) {
-          low.set(frame.id, Math.min(low.get(frame.id)!, index.get(next)!));
+      if (frame.next < frame.edges.length) {
+        const id = edgeId(frame.edges[frame.next++]);
+        const j = index.get(id);
+        if (j === undefined) {
+          frames.push(visit(id));
+        } else if (onStack[j]) {
+          low[frame.i] = Math.min(low[frame.i], j);
         }
         continue;
       }
       frames.pop();
       if (frames.length) {
-        const parent = frames[frames.length - 1].id;
-        low.set(parent, Math.min(low.get(parent)!, low.get(frame.id)!));
+        const parent = frames[frames.length - 1].i;
+        low[parent] = Math.min(low[parent], low[frame.i]);
       }
-      if (low.get(frame.id) === index.get(frame.id)) {
-        let member: string;
+      if (low[frame.i] === frame.i) {
+        let member: number;
         do {
           member = stack.pop()!;
-          onStack.delete(member);
-          component.set(member, nextComponent);
-        } while (member !== frame.id);
+          onStack[member] = false;
+          component.set(ids[member], nextComponent);
+        } while (member !== frame.i);
         nextComponent++;
       }
     }
