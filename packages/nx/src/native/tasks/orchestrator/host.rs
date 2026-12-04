@@ -374,6 +374,15 @@ impl HostCalls<'_> {
         .await
     }
 
+    /// Plans each task's commands as `runTask` would with no extra env, before
+    /// it runs. `None` for a task `runTask` must start.
+    pub async fn plan_tasks(
+        &self,
+        task_ids: &[String],
+    ) -> anyhow::Result<HashMap<String, Option<CommandsPlan>>> {
+        self.call("planTasks", json!({ "taskIds": task_ids })).await
+    }
+
     /// Writes a planned task's streamed output to the terminal
     pub async fn write_task_output(&self, chunk: &str, stderr: bool) -> anyhow::Result<()> {
         self.call_unit(

@@ -851,6 +851,20 @@ export class NativeTaskOrchestrator {
     return task.hash ?? null;
   }
 
+  private launchSettings(task: Task) {
+    return getTaskLaunchSettings(
+      {
+        ...this.launchContext(),
+        specifiedOutputStyle: this.specifiedOutputStyle,
+        resolvedOutputStyle: this.resolvedOutputStyle,
+        temporaryOutputPath: (t) => this.cache.temporaryOutputPath(t),
+      },
+      task,
+      this.taskSpecificEnvs.get(task.id) ?? {},
+      !!task.continuous
+    );
+  }
+
   /** Starts a task's process, or returns the commands for Rust to spawn */
   private async launch(
     taskId: string,
@@ -859,17 +873,7 @@ export class NativeTaskOrchestrator {
   ): Promise<ReturnType<typeof planNativeRunCommands> | null> {
     const task = this.task(taskId);
     const { pipeOutput, temporaryOutputPath, streamOutput, env } =
-      await getTaskLaunchSettings(
-        {
-          ...this.launchContext(),
-          specifiedOutputStyle: this.specifiedOutputStyle,
-          resolvedOutputStyle: this.resolvedOutputStyle,
-          temporaryOutputPath: (t) => this.cache.temporaryOutputPath(t),
-        },
-        task,
-        this.taskSpecificEnvs.get(taskId) ?? {},
-        !!task.continuous
-      );
+      await this.launchSettings(task);
     Object.assign(env, extraEnv);
     const plan = planNativeRunCommands(
       this.launchContext(),
@@ -1255,6 +1259,33 @@ export class NativeTaskOrchestrator {
       } catch (e) {
         return { error: (e as Error)?.message ?? String(e) };
       }
+    },
+
+    planTasks: async ({ taskIds }: { taskIds: string[] }) => {
+      const plans: Record<
+        string,
+        ReturnType<typeof planNativeRunCommands> | null
+      > = {};
+      for (const taskId of taskIds) {
+        const task = this.task(taskId);
+        // `processTask` sets the env before its first await
+        if (!task.hash || !this.taskSpecificEnvs.has(taskId)) {
+          plans[taskId] = null;
+          continue;
+        }
+        const { streamOutput, env } = await this.launchSettings(task);
+        // Planning a streamed task prints its command, which waits for its run
+        plans[taskId] = streamOutput
+          ? null
+          : (planNativeRunCommands(
+              this.launchContext(),
+              task,
+              false,
+              env,
+              false
+            ) ?? null);
+      }
+      return plans;
     },
 
     writeTaskOutput: async ({
