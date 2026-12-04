@@ -66,7 +66,8 @@ function parseLockFile(lockFileContent: string, lockFileHash: string) {
 export function getYarnLockfileNodes(
   lockFileContent: string,
   lockFileHash: string,
-  packageJson: NormalizedPackageJson
+  packageJson: NormalizedPackageJson,
+  isBunLockb = false
 ): {
   nodes: Record<string, ProjectGraphExternalNode>;
   keyMap: Map<string, ProjectGraphExternalNode>;
@@ -81,7 +82,7 @@ export function getYarnLockfileNodes(
   // yarn classic splits keys when parsing so we need to stich them back together
   const groupedDependencies = groupDependencies(dependencies, isBerry);
 
-  return getNodes(groupedDependencies, packageJson, isBerry);
+  return getNodes(groupedDependencies, packageJson, isBerry, isBunLockb);
 }
 
 export function getYarnLockedVersionResolver(
@@ -136,7 +137,8 @@ function getPackageNameKeyPairs(keys: string): Map<string, Set<string>> {
 function getNodes(
   dependencies: Record<string, YarnDependency>,
   packageJson: NormalizedPackageJson,
-  isBerry: boolean
+  isBerry: boolean,
+  isBunLockb: boolean
 ): {
   nodes: Record<string, ProjectGraphExternalNode>;
   keyMap: Map<string, ProjectGraphExternalNode>;
@@ -229,12 +231,20 @@ function getNodes(
     const hoistedNode: ProjectGraphExternalNode | undefined =
       versionMap.size === 1
         ? versionMap.values().next().value
-        : findHoistedNode(
+        : ((isBunLockb
+            ? undefined
+            : findRootLockedNode(
+                packageName,
+                versionMap,
+                packageJson,
+                keyMap
+              )) ??
+          findHoistedNode(
             packageName,
             versionMap,
             combinedDeps,
             packageJson.resolutions
-          );
+          ));
 
     if (hoistedNode) {
       hoistedNode.name = `npm:${packageName}`;
@@ -287,6 +297,37 @@ function foldPatchIntoExternalNodeHashes(
 
 function patchSortKey(snapshot: YarnDependency): string {
   return `${snapshot.resolution ?? ''}\0${snapshot.checksum ?? ''}`;
+}
+
+// The root's own lockfile entry, when the root lists one range for the
+// package. Yarn installs that version at the root on every machine. Bun can
+// lock one range to two versions, so bun.lockb keys don't identify it.
+function findRootLockedNode(
+  packageName: string,
+  versionMap: Map<string, ProjectGraphExternalNode>,
+  packageJson: NormalizedPackageJson,
+  keyMap: Map<string, ProjectGraphExternalNode>
+): ProjectGraphExternalNode | undefined {
+  const ranges = new Set(
+    [
+      packageJson.dependencies,
+      packageJson.devDependencies,
+      packageJson.optionalDependencies,
+    ]
+      .map((section) => section?.[packageName])
+      .filter((range) => typeof range === 'string')
+  );
+  if (
+    ranges.size !== 1 ||
+    isResolutionTarget(packageJson.resolutions, packageName)
+  ) {
+    return;
+  }
+  const [range] = ranges;
+  const node = getLockedNode(keyMap, packageName, range);
+  return node && Array.from(versionMap.values()).includes(node)
+    ? node
+    : undefined;
 }
 
 // A selector's target is its last package name, e.g. `@scope/x` in

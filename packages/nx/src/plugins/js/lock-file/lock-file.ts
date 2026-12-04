@@ -157,14 +157,14 @@ export function getLockFileNodesForName(
   installedLocalPathNodes: Record<string, Record<string, string>>;
 } {
   if (lockFile === YARN_LOCK_FILE || lockFile === BUN_LOCK_FILE) {
-    // yarn-parser only reads optional fields plus an unused `name` for the
-    // synthetic root workspace node, which is identical across base/head and
-    // therefore irrelevant for affected diffing.
+    // Affected diffing parses base and head against the same root
+    // package.json, so the fields the parser names nodes from match.
     return {
       ...getYarnLockfileNodes(
         contents,
         lockFileHash,
-        packageJson ?? ({} as PackageJson)
+        packageJson ?? ({} as PackageJson),
+        lockFile === BUN_LOCK_FILE
       ),
       // No record for Yarn or bun.lockb; imports resolve by version and name
       installedLocalPathNodes: {},
