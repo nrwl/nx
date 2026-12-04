@@ -1658,6 +1658,43 @@ describe('TargetProjectLocator', () => {
       expect(resolved).toEqual([`npm:${name}@1.0.0`, `npm:${name}@2.0.0`]);
     });
 
+    it('should resolve an import again for a graph that renamed its node', () => {
+      const name = 'renamed-node';
+      vol.fromJSON(
+        {
+          [`node_modules/${name}/package.json`]: JSON.stringify({
+            name,
+            version: '1.0.0',
+          }),
+        },
+        '/root'
+      );
+      const node = (nodeName: `npm:${string}`, version: string) => ({
+        type: 'npm' as const,
+        name: nodeName,
+        data: { version, packageName: name },
+      });
+      const otherVersion = {
+        [`npm:${name}@2.0.0`]: node(`npm:${name}@2.0.0`, '2.0.0'),
+      };
+      const before = new TargetProjectLocator(projects, {
+        [`npm:${name}`]: node(`npm:${name}`, '1.0.0'),
+        ...otherVersion,
+      });
+      const after = new TargetProjectLocator(projects, {
+        [`npm:${name}@1.0.0`]: node(`npm:${name}@1.0.0`, '1.0.0'),
+        ...otherVersion,
+      });
+
+      // The earlier graph's locator resolves after the new one exists
+      expect(
+        before.findNpmProjectFromImport(name, 'libs/proj/index.ts')
+      ).toEqual(`npm:${name}`);
+      expect(
+        after.findNpmProjectFromImport(name, 'libs/proj/index.ts')
+      ).toEqual(`npm:${name}@1.0.0`);
+    });
+
     it('should walk again when node_modules moves to a folder that no longer holds the linked exports-only copy', () => {
       const name = 'exports-only-outside';
       vol.fromJSON({
