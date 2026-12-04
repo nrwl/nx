@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::FutureExt;
@@ -10,14 +10,62 @@ use serde_json::{Value, json};
 
 use super::super::graph::{IndexedTaskGraph, OrchestratorTask, OrchestratorTaskGraph};
 use super::super::host::Host;
-use super::{EstimatesSource, Orchestrator, OrchestratorConfig, TaskStatic};
+use super::{EstimatesSource, LocalCache, Orchestrator, OrchestratorConfig, TaskStatic};
+use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
 use crate::native::tasks::types::{TaskGraphEdge, TaskTarget};
+use crate::native::workspace::outputs_tracking::OutputFile;
+
+/// Holds `hits` by hash, `(code, terminal output)`, and records each write
+#[derive(Default)]
+struct FakeCache {
+    hits: HashMap<String, (i16, String)>,
+    puts: Mutex<Vec<String>>,
+}
+
+impl LocalCache for FakeCache {
+    fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>> {
+        Ok(hashes
+            .iter()
+            .map(|h| {
+                self.hits.get(h).map(|(code, output)| CachedResult {
+                    code: *code,
+                    terminal_output: Some(output.clone()),
+                    outputs_path: String::new(),
+                    size: None,
+                })
+            })
+            .collect())
+    }
+
+    fn restore(&self, entries: Vec<CacheRestore>) -> anyhow::Result<Vec<Option<Vec<OutputFile>>>> {
+        Ok(entries.iter().map(|_| None).collect())
+    }
+
+    fn put(
+        &self,
+        hash: String,
+        _terminal_output: String,
+        _outputs: Vec<String>,
+        _code: i16,
+    ) -> anyhow::Result<CachedOutputs> {
+        self.puts.lock().unwrap().push(hash);
+        Ok(CachedOutputs {
+            expanded_outputs: vec![],
+            files: vec![],
+            outputs_below_a_link: vec![],
+        })
+    }
+}
 
 /// Answers as `NativeTaskOrchestrator` does for plain run-commands tasks, and
 /// logs each call as `<kind> <task ids>`
+#[derive(Default)]
 struct FakeHost {
     log: RefCell<Vec<String>>,
     post_run_delay: Duration,
+    /// The remote cache's entries by task id, `(code, terminal output)`
+    remote_hits: Option<HashMap<String, (i32, String)>>,
+    post_runs: RefCell<Vec<Value>>,
 }
 
 /// Tasks named `slow*` take a while; the rest exit at once
@@ -72,11 +120,25 @@ impl Host for FakeHost {
                 Value::Object(ids.iter().map(|id| (id.clone(), value(id))).collect())
             };
             Ok(match kind {
-                "init" => json!({ "projectDependencies": {} }),
+                "init" => json!({
+                    "projectDependencies": {},
+                    "remoteCache": self.remote_hits.is_some(),
+                    "daemon": false,
+                }),
+                "remoteCacheGetBatch" => {
+                    let remote = self.remote_hits.as_ref().expect("a remote cache");
+                    ids.iter()
+                        .filter_map(|id| {
+                            let (code, output) = remote.get(id)?;
+                            Some(json!({ "taskId": id, "code": code, "terminalOutput": output }))
+                        })
+                        .collect()
+                }
                 "processTasks" => each(&|id| json!({ "hash": format!("h-{id}") })),
                 "planTasks" => each(&plan),
                 "runTask" => json!({ "plan": plan(&ids[0]) }),
                 "postRunSteps" => {
+                    self.post_runs.borrow_mut().push(payload.clone());
                     tokio::time::sleep(self.post_run_delay).await;
                     self.log
                         .borrow_mut()
@@ -97,6 +159,24 @@ fn run(
     bail: bool,
     post_run_delay: Duration,
 ) -> Vec<String> {
+    let host = FakeHost {
+        post_run_delay,
+        ..Default::default()
+    };
+    run_on(host, Arc::default(), false, tasks, parallel, bail)
+        .log
+        .take()
+}
+
+/// Runs `(task, dependencies)`, cacheable or not, and returns the host
+fn run_on(
+    host: FakeHost,
+    cache: Arc<FakeCache>,
+    cacheable: bool,
+    tasks: &[(&str, &[&str])],
+    parallel: usize,
+    bail: bool,
+) -> Rc<FakeHost> {
     let ids: Vec<&str> = tasks.iter().map(|(id, _)| *id).collect();
     let edges = |deps: &[&str]| -> Vec<TaskGraphEdge> {
         deps.iter()
@@ -117,7 +197,8 @@ fn run(
                 configuration: None,
                 continuous: false,
                 parallelism: true,
-                cache: false,
+                cache: cacheable,
+                outputs: vec![],
             })
             .collect(),
         roots: tasks
@@ -140,13 +221,11 @@ fn run(
             hash: Some(format!("h-{id}")),
         })
         .collect();
-    let host = Rc::new(FakeHost {
-        log: RefCell::new(vec![]),
-        post_run_delay,
-    });
+    let host = Rc::new(host);
     let config = OrchestratorConfig {
         parallel,
         bail,
+        do_not_skip_cache: true,
         ..Default::default()
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -164,6 +243,7 @@ fn run(
         None,
         None,
         None,
+        cache,
     );
     local.block_on(&runtime, async {
         o.init().await.unwrap();
@@ -172,7 +252,7 @@ fn run(
             .expect("the run finishes")
             .unwrap();
     });
-    host.log.take()
+    host
 }
 
 fn position(log: &[String], line: &str) -> usize {
@@ -263,6 +343,7 @@ fn estimates_come_from_task_history_not_the_host() {
             continuous: false,
             parallelism: true,
             cache: false,
+            outputs: vec![],
         }],
         roots: vec!["app:build:prod".into()],
         dependencies: vec![vec![]],
@@ -277,10 +358,7 @@ fn estimates_come_from_task_history_not_the_host() {
         overrides_hash: String::new(),
         hash: Some("h".into()),
     }];
-    let host = Rc::new(FakeHost {
-        log: RefCell::new(vec![]),
-        post_run_delay: Duration::ZERO,
-    });
+    let host = Rc::new(FakeHost::default());
     let asked = Rc::new(RefCell::new(vec![]));
     let source = {
         let asked = Rc::clone(&asked);
@@ -298,6 +376,7 @@ fn estimates_come_from_task_history_not_the_host() {
         None,
         None,
         Some(source),
+        Arc::new(FakeCache::default()),
     );
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -317,4 +396,96 @@ fn estimates_come_from_task_history_not_the_host() {
         o.schedule.borrow().estimated_task_timings(),
         &HashMap::from([("app:build:prod".to_string(), 42.0)])
     );
+}
+
+/// Each task's last `postRunSteps` result and whether it was replayed
+fn post_run_results(host: &FakeHost) -> HashMap<String, (Value, bool)> {
+    host.post_runs
+        .borrow()
+        .iter()
+        .flat_map(|p| {
+            let replayed = p["replayed"].as_bool().unwrap();
+            p["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(move |r| {
+                    (
+                        r["taskId"].as_str().unwrap().to_string(),
+                        (r.clone(), replayed),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[test]
+fn local_cache_hits_are_replayed_without_a_host_lookup() {
+    let cache = Arc::new(FakeCache {
+        hits: HashMap::from([("h-a".to_string(), (0, "cached a".to_string()))]),
+        ..Default::default()
+    });
+    let host = run_on(
+        FakeHost::default(),
+        Arc::clone(&cache),
+        true,
+        &[("a", NONE), ("b", NONE)],
+        1,
+        false,
+    );
+    let log = host.log.borrow();
+    assert!(
+        !log.iter().any(|l| l.starts_with("remoteCacheGetBatch")),
+        "{log:#?}"
+    );
+    assert!(!log.iter().any(|l| l == "runTask a"), "{log:#?}");
+
+    let results = post_run_results(&host);
+    let (a, replayed) = &results["a"];
+    assert!(replayed);
+    assert_eq!(a["status"], "local-cache-kept-existing");
+    assert_eq!(a["terminalOutput"], "cached a");
+    // b missed, ran, and was written back from here
+    assert_eq!(results["b"].0["status"], "success");
+    assert_eq!(*cache.puts.lock().unwrap(), ["h-b"]);
+    let b_post_run = host
+        .post_runs
+        .borrow()
+        .iter()
+        .find(|p| p["results"][0]["taskId"] == "b")
+        .cloned()
+        .unwrap();
+    assert_eq!(b_post_run["cached"][0]["taskId"], "b");
+}
+
+#[test]
+fn only_local_misses_go_to_the_remote_cache() {
+    let cache = Arc::new(FakeCache {
+        hits: HashMap::from([("h-a".to_string(), (0, "cached a".to_string()))]),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        remote_hits: Some(HashMap::from([(
+            "b".to_string(),
+            (0, "remote b".to_string()),
+        )])),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::clone(&cache),
+        true,
+        &[("a", NONE), ("b", NONE), ("c", NONE)],
+        3,
+        false,
+    );
+    let log = host.log.borrow();
+    position(&log, "remoteCacheGetBatch b,c");
+
+    let results = post_run_results(&host);
+    assert_eq!(results["b"].0["status"], "remote-cache");
+    assert_eq!(results["b"].0["terminalOutput"], "remote b");
+    assert_eq!(results["c"].0["status"], "success");
+    assert_eq!(*cache.puts.lock().unwrap(), ["h-c"]);
 }

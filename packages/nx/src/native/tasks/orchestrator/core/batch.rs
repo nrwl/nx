@@ -420,6 +420,9 @@ impl Orchestrator {
         if hits.is_empty() {
             return Ok(vec![]);
         }
-        self.finalize_cache_hits(hits, None).await
+        let results = self.finalize_cache_hits(hits, None).await?;
+        // Before their lifecycle starts, as TaskOrchestrator prints them
+        self.calls().print_cache_hits(&results).await?;
+        Ok(results)
     }
 }

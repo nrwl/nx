@@ -10,6 +10,7 @@ use napi::threadsafe_function::ThreadsafeFunction;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 
+use crate::native::cache::cache::NxCache;
 use crate::native::db::connection::NxDbConnection;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 
@@ -86,7 +87,6 @@ pub struct NativeOrchestratorOptions {
     pub do_not_skip_cache: bool,
     pub tui_enabled: bool,
     pub cache_failures: bool,
-    pub uses_db_cache: bool,
     pub batch: Option<bool>,
     pub initiating_task_ids: Vec<String>,
     pub hashing_deferred_task_ids: Vec<String>,
@@ -277,6 +277,7 @@ impl NativeTaskOrchestrator {
         #[napi(ts_arg_type = "ExternalObject<NxDbConnection> | null")] history_db: Option<
             &External<Arc<Mutex<NxDbConnection>>>,
         >,
+        cache: &NxCache,
         #[napi(ts_arg_type = "(call: HostCall) => Promise<any>")] host: HostFn,
         #[napi(ts_arg_type = "ExternalObject<TaskProcessRegistrar> | null")] task_processes: Option<
             &External<TaskProcessRegistrar>,
@@ -316,7 +317,6 @@ impl NativeTaskOrchestrator {
             tui_enabled: options.tui_enabled,
             pty_supported: pty_supported(),
             cache_failures: options.cache_failures,
-            uses_db_cache: options.uses_db_cache,
             batch_option: options.batch,
             initiating_task_ids: options.initiating_task_ids.into_iter().collect(),
             hashing_deferred_task_ids: options
@@ -337,6 +337,7 @@ impl NativeTaskOrchestrator {
         let live_pids = Arc::clone(&config.live_pids);
         let db = db.map(|db| Arc::clone(db));
         let history_db = history_db.map(|db| Arc::clone(db));
+        let cache = Arc::new(cache.clone());
         let tracker_ids = options
             .invocation_root_pid
             .map(|root| (root, options.invocation_ancestor_pids));
@@ -391,6 +392,7 @@ impl NativeTaskOrchestrator {
                         readiness_source,
                         ready_url_source,
                         estimates_source,
+                        cache,
                     );
                     while let Some(job) = jobs_rx.recv().await {
                         tokio::task::spawn_local(job(Rc::clone(&orchestrator)));
