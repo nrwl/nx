@@ -175,6 +175,17 @@ impl SharedStrMap {
         }
     }
 
+    pub(crate) fn iter(&self) -> Box<dyn Iterator<Item = (&str, &str)> + '_> {
+        match &self.0 {
+            SharedStrMapEntries::Owned(entries) => {
+                Box::new(entries.iter().map(|(k, v)| (&*k.0, &*v.0)))
+            }
+            SharedStrMapEntries::Indexed { keys, entries } => {
+                Box::new(entries.iter().map(|(i, v)| (&*keys[*i as usize].0, &*v.0)))
+            }
+        }
+    }
+
     /// Keep the assembly buffer and share its key table across tasks. A u32 key
     /// index replaces each fat Arc<str>, avoiding per-entry key clones and a
     /// second, larger allocation just before converting the results to JS.

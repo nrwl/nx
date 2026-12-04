@@ -1,13 +1,72 @@
 // This must come before the Hasher import
 
+import { NativeTaskHasherImpl } from './native-task-hasher-impl';
 import {
+  DaemonBasedTaskHasher,
   expandNamedInput,
   expandSingleProjectInputs,
   filterUsingGlobPatterns,
+  forwardsTo,
+  InProcessTaskHasher,
+  nativeHashingOf,
   splitInputsIntoSelfAndDependencies,
+  type TaskHasher,
 } from './task-hasher';
 
 describe('TaskHasher', () => {
+  describe('nativeHashingOf', () => {
+    const native = { hasher: 'hasher', planner: 'planner' };
+    function inProcess(
+      prototype: object = InProcessTaskHasher.prototype,
+      fields: object = {}
+    ): TaskHasher {
+      return Object.assign(Object.create(prototype), {
+        taskHasher: Object.assign(
+          Object.create(NativeTaskHasherImpl.prototype),
+          native
+        ),
+        ...fields,
+      });
+    }
+    const forwarder = (): TaskHasher => ({
+      hashTask: vi.fn(),
+      hashTasks: vi.fn(),
+      hashTasksUpfront: vi.fn(),
+    });
+
+    it("should give the in-process hasher's native hasher and planner", () => {
+      expect(nativeHashingOf(inProcess())).toEqual(native);
+    });
+
+    it('should see through a wrapper that only forwards', () => {
+      expect(nativeHashingOf(forwardsTo(forwarder(), inProcess()))).toEqual(
+        native
+      );
+    });
+
+    it('should leave other hashers to JS', () => {
+      expect(nativeHashingOf(forwarder())).toBeNull();
+      class Custom extends InProcessTaskHasher {}
+      expect(nativeHashingOf(inProcess(Custom.prototype))).toBeNull();
+      expect(
+        nativeHashingOf(
+          forwardsTo(
+            forwarder(),
+            Object.create(DaemonBasedTaskHasher.prototype)
+          )
+        )
+      ).toBeNull();
+    });
+
+    it('should leave Ultracache planning to JS', () => {
+      expect(
+        nativeHashingOf(
+          inProcess(undefined, { ultracacheConfigurations: { commit: 'c' } })
+        )
+      ).toBeNull();
+    });
+  });
+
   describe('splitInputsIntoSelfAndDependencies', () => {
     it('should identify ^{projectRoot}/**/*.ts as a dependency fileset', () => {
       const result = splitInputsIntoSelfAndDependencies(
