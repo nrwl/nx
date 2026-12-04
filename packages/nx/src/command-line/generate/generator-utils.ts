@@ -13,6 +13,7 @@ import {
 import { readJsonFile } from '../../utils/fileutils';
 import { readPluginPackageJson } from '../../project-graph/plugins';
 import { getNxRequirePaths } from '../../utils/installation-directory';
+import { findClosestMatches } from '../../utils/string-similarity';
 
 export type GeneratorInformation = {
   resolvedCollectionName: string;
@@ -102,17 +103,62 @@ export function getGeneratorInformation(
   }
 }
 
+type GeneratorsCollection = {
+  collectionName: string;
+  generatorsFilePath: string;
+  generatorsJson: GeneratorsJson;
+};
+
+type FoundGenerator = {
+  generatorsFilePath: string;
+  generatorsJson: GeneratorsJson;
+  normalizedGeneratorName: string;
+  resolvedCollectionName: string;
+};
+
 export function readGeneratorsJson(
   collectionName: string,
   generator: string,
   root: string | null,
   projects: Record<string, ProjectConfiguration>
-): {
-  generatorsFilePath: string;
-  generatorsJson: GeneratorsJson;
-  normalizedGeneratorName: string;
-  resolvedCollectionName: string;
-} {
+): FoundGenerator {
+  const collection = readGeneratorsCollection(collectionName, root, projects);
+  const resolvesToHidden = new Map<string, boolean>();
+  const found = findGenerator(
+    collection,
+    generator,
+    root,
+    projects,
+    new Set(),
+    resolvesToHidden
+  );
+  if (found) {
+    return found;
+  }
+
+  const suggestions = findClosestMatches(
+    generator,
+    [...resolvesToHidden].filter(([, hidden]) => !hidden).map(([name]) => name)
+  );
+  throw new Error(
+    [
+      `Cannot find generator '${generator}' in ${collection.generatorsFilePath}.`,
+      ...(suggestions.length
+        ? [
+            '',
+            'Did you mean one of these?',
+            ...suggestions.map((s) => `  - ${collectionName}:${s}`),
+          ]
+        : []),
+    ].join('\n')
+  );
+}
+
+function readGeneratorsCollection(
+  collectionName: string,
+  root: string | null,
+  projects: Record<string, ProjectConfiguration>
+): GeneratorsCollection {
   let generatorsFilePath;
   if (collectionName.endsWith('.json')) {
     generatorsFilePath = require.resolve(collectionName, {
@@ -140,29 +186,68 @@ export function readGeneratorsJson(
       join(dirname(packageJsonPath), generatorsFile)
     );
   }
-  const generatorsJson = readJsonFile<GeneratorsJson>(generatorsFilePath);
+  return {
+    collectionName,
+    generatorsFilePath,
+    generatorsJson: readJsonFile<GeneratorsJson>(generatorsFilePath),
+  };
+}
 
-  let normalizedGeneratorName =
+// A name belongs to the first entry that claims it, so record each name on
+// first sight, hidden or not.
+function findGenerator(
+  { collectionName, generatorsFilePath, generatorsJson }: GeneratorsCollection,
+  generator: string,
+  root: string | null,
+  projects: Record<string, ProjectConfiguration>,
+  visited: Set<string>,
+  resolvesToHidden: Map<string, boolean>
+): FoundGenerator | undefined {
+  visited.add(generatorsFilePath);
+  const normalizedGeneratorName =
     findFullGeneratorName(generator, generatorsJson.generators) ||
     findFullGeneratorName(generator, generatorsJson.schematics);
-
-  if (!normalizedGeneratorName) {
-    for (let parent of generatorsJson.extends || []) {
-      try {
-        return readGeneratorsJson(parent, generator, root, projects);
-      } catch (e) {}
-    }
-
-    throw new Error(
-      `Cannot find generator '${generator}' in ${generatorsFilePath}.`
-    );
+  if (normalizedGeneratorName) {
+    return {
+      generatorsFilePath,
+      generatorsJson,
+      normalizedGeneratorName,
+      resolvedCollectionName: collectionName,
+    };
   }
-  return {
-    generatorsFilePath,
-    generatorsJson,
-    normalizedGeneratorName,
-    resolvedCollectionName: collectionName,
-  };
+
+  for (const generators of [
+    generatorsJson.generators,
+    generatorsJson.schematics,
+  ]) {
+    for (const [name, entry] of Object.entries(generators ?? {})) {
+      for (const n of [name, ...(entry.aliases ?? [])]) {
+        if (!resolvesToHidden.has(n)) {
+          resolvesToHidden.set(n, !!entry.hidden);
+        }
+      }
+    }
+  }
+
+  for (const parent of generatorsJson.extends || []) {
+    try {
+      const parentCollection = readGeneratorsCollection(parent, root, projects);
+      if (visited.has(parentCollection.generatorsFilePath)) {
+        continue;
+      }
+      const found = findGenerator(
+        parentCollection,
+        generator,
+        root,
+        projects,
+        visited,
+        resolvesToHidden
+      );
+      if (found) {
+        return found;
+      }
+    } catch {}
+  }
 }
 
 function findFullGeneratorName(

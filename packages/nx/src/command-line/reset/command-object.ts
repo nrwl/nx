@@ -1,5 +1,6 @@
 import { CommandModule } from 'yargs';
 import { handleImport } from '../../utils/handle-import';
+import { linkToNxDevAndExamples } from '../yargs-utils/documentation';
 
 export type ResetCommandOptions = {
   onlyCache?: boolean;
@@ -17,7 +18,7 @@ export const yargsResetCommand: CommandModule<
     'Clears cached Nx artifacts and metadata about the workspace and shuts down the Nx Daemon.',
   aliases: ['clear-cache'],
   builder: (yargs) =>
-    yargs
+    linkToNxDevAndExamples(yargs, 'reset')
       .option('onlyCache', {
         description:
           'Clears the Nx cache directory. This will remove all local cache entries for tasks, but will not affect the remote cache.',
