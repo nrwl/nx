@@ -21,28 +21,6 @@ CREATE INDEX IF NOT EXISTS status_idx ON task_history (status);
 CREATE INDEX IF NOT EXISTS flaky_idx ON task_history (hash, code) WHERE status != 'stopped';
 CREATE INDEX IF NOT EXISTS success_runs_idx ON task_history (status, hash, start, end) WHERE status = 'success';";
 
-/// Adds `flaky_idx` to a db created before it existed. The index holds a
-/// hash's exit codes in order, so `get_flaky_tasks` reads two entries per hash
-/// however many runs the hash has. Runs under the db lock file, from
-/// `initialize_db`.
-pub(crate) fn add_flaky_index(db: &NxDbConnection) -> anyhow::Result<()> {
-    db.execute(
-        "CREATE INDEX IF NOT EXISTS flaky_idx ON task_history (hash, code) WHERE status != 'stopped'",
-        [],
-    )?;
-    Ok(())
-}
-
-/// Adds `success_runs_idx` to a db created before it existed. Runs under the
-/// db lock file, from `initialize_db`.
-pub(crate) fn add_success_runs_index(db: &NxDbConnection) -> anyhow::Result<()> {
-    db.execute(
-        "CREATE INDEX IF NOT EXISTS success_runs_idx ON task_history (status, hash, start, end) WHERE status = 'success'",
-        [],
-    )?;
-    Ok(())
-}
-
 // A hash is flaky when its runs ended with more than one exit
 // code, which is when its lowest and highest codes differ.
 const FLAKY_TASKS: &str = "SELECT DISTINCT hashes.value FROM rarray(?1) AS hashes
@@ -181,18 +159,6 @@ mod tests {
 
     fn open(path: &Path) -> Db {
         External::new(Arc::new(Mutex::new(initialize_db(path).unwrap())))
-    }
-
-    fn has_index(db: &Db, name: &str) -> bool {
-        db.lock()
-            .unwrap()
-            .query_row(
-                "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1",
-                [name],
-                |_| Ok(()),
-            )
-            .unwrap()
-            .is_some()
     }
 
     fn query_plan(db: &Db, sql: &str, values: &[&str]) -> Vec<String> {
@@ -398,24 +364,5 @@ mod tests {
             flaky.iter().any(|step| step.contains("flaky_idx")),
             "{flaky:#?}"
         );
-    }
-
-    #[test]
-    fn an_existing_db_gains_the_indexes_when_opened() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("test.db");
-        let db = open(&path);
-        for index in ["flaky_idx", "success_runs_idx"] {
-            db.lock()
-                .unwrap()
-                .execute(&format!("DROP INDEX {index}"), [])
-                .unwrap();
-            assert!(!has_index(&db, index));
-        }
-        drop(db);
-
-        let db = open(&path);
-        assert!(has_index(&db, "flaky_idx"));
-        assert!(has_index(&db, "success_runs_idx"));
     }
 }
