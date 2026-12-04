@@ -530,7 +530,7 @@ describe('EvaluationCache', () => {
       later(),
       false
     );
-    expect(cache.hasEntry()).toBe(false);
+    expect(cache.canCarryForward()).toBe(false);
   });
 
   it('should leave plugin cache files out of the inputs', async () => {
@@ -567,12 +567,82 @@ describe('EvaluationCache', () => {
       later(),
       true
     );
-    expect(cache.hasEntry()).toBe(false);
+    expect(cache.canCarryForward()).toBe(false);
+  });
+
+  describe('carrying inputs forward', () => {
+    const pluginCache = join(dataDir, 'vite-options.hash');
+    beforeEach(() => writeFileSync(pluginCache, '{}'));
+    afterEach(() => rmSync(pluginCache, { force: true }));
+
+    it('should stop once a call it did not record rewrote a cache the plugin wrote', async () => {
+      expect(
+        await cache.store(
+          configFiles,
+          context,
+          [...results],
+          t([a], [], [pluginCache]),
+          later(),
+          true
+        )
+      ).toBe(true);
+      expect(cache.canCarryForward()).toBe(true);
+
+      writeFileSync(pluginCache, '{"filled":"elsewhere"}');
+      expect(cache.canCarryForward()).toBe(false);
+      // The entry's own inputs still describe its results.
+      expect(await cache.lookup(configFiles, context)).toEqual(results);
+    });
+
+    it('should keep watching a cache the plugin read in an earlier call', async () => {
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a]),
+        later(),
+        true
+      );
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a, pluginCache]),
+        later(),
+        false
+      );
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a]),
+        later(),
+        false
+      );
+      expect(cache.canCarryForward()).toBe(true);
+
+      rmSync(pluginCache);
+      expect(cache.canCarryForward()).toBe(false);
+    });
+
+    it('should stop once the entry is forgotten', async () => {
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a]),
+        later(),
+        true
+      );
+      cache.forget();
+      expect(cache.canCarryForward()).toBe(false);
+      expect(await cache.lookup(configFiles, context)).toBeNull();
+    });
   });
 
   it('should not store when an input was written during the call', async () => {
     await cache.store(configFiles, context, [...results], t([a]), 0n, true);
-    expect(cache.hasEntry()).toBe(false);
+    expect(cache.canCarryForward()).toBe(false);
   });
 
   it('should ignore link count changes to a hardlinked input', async () => {
@@ -621,7 +691,7 @@ describe('EvaluationCache', () => {
       started,
       true
     );
-    expect(cache.hasEntry()).toBe(false);
+    expect(cache.canCarryForward()).toBe(false);
   });
 
   it('should record a temporary file the call wrote and removed as absent', async () => {
@@ -711,7 +781,7 @@ describe('EvaluationCache', () => {
         0n,
         true
       );
-      expect(cache.hasEntry()).toBe(false);
+      expect(cache.canCarryForward()).toBe(false);
     });
 
     it('should not store when a listed directory gains an entry as it is fingerprinted', async () => {
@@ -730,7 +800,7 @@ describe('EvaluationCache', () => {
         started,
         true
       );
-      expect(cache.hasEntry()).toBe(false);
+      expect(cache.canCarryForward()).toBe(false);
     });
 
     it('should not store when a listed directory was removed during the call', async () => {
@@ -744,7 +814,7 @@ describe('EvaluationCache', () => {
         started,
         true
       );
-      expect(cache.hasEntry()).toBe(false);
+      expect(cache.canCarryForward()).toBe(false);
     });
 
     it('should store a listing of a directory that never existed', async () => {
