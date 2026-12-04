@@ -23,5 +23,5 @@ export const ULTRACACHE_INCLUDES_UNSTABLE_FILES_BY_DEFAULT = true;
 // A task hashed from its Ultracache configuration also hashes its project's
 // folder state when the configurations ask for it: `hashFolderState`
 // in the files manifest, or the option of that name on
-// `UltracacheConfigurationStore.import` and `importUltracacheConfigurations`.
+// `UltracacheConfigurationStore.import`.
 export const ULTRACACHE_HASHES_FOLDER_STATE = true;

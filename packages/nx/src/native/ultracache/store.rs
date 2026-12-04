@@ -65,8 +65,6 @@ impl UltracacheConfigurationStore {
     }
 
     /// Imports the older Cloud API one JS property at a time.
-    /// The folder-state switch is the manifest's `hashFolderState`; it
-    /// defaults to `false`.
     #[napi]
     pub fn import_entries(
         &self,
@@ -75,10 +73,8 @@ impl UltracacheConfigurationStore {
             ts_arg_type = "Readonly<Record<string, { commit: string; inputs: readonly string[] }>>"
         )]
         configurations: Object<'_>,
-        hash_folder_state: Option<bool>,
     ) -> napi::Result<UltracacheConfigurations, String> {
         let mut set = CompactSet::default();
-        set.hash_folder_state = hash_folder_state.unwrap_or(false);
         for id in Object::keys(&configurations).map_err(invalid_response)? {
             if !configurations
                 .has_own_property(&id)
