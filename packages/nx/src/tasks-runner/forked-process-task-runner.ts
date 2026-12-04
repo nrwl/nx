@@ -48,7 +48,7 @@ export function logBatchStart(executorName: string, batchTaskGraph: TaskGraph) {
 export class ForkedProcessTaskRunner {
   cliPath = getCliPath();
 
-  private readonly verbose = process.env.NX_VERBOSE_LOGGING === 'true';
+  readonly verbose = process.env.NX_VERBOSE_LOGGING === 'true';
   private processes = new Set<RunningTask | BatchProcess>();
   private processMessageHandler = (message: Serializable) => {
     this.pseudoTerminals.forEach((p) => {
@@ -177,18 +177,7 @@ export class ForkedProcessTaskRunner {
       disablePseudoTerminal: boolean;
     }
   ): Promise<RunningTask | PseudoTtyProcess> {
-    const shouldPrefix =
-      streamOutput &&
-      process.env.NX_PREFIX_OUTPUT === 'true' &&
-      !this.tuiEnabled;
-
-    // streamOutput would be false if we are running multiple targets
-    // there's no point in running the commands in a pty if we are not streaming the output
-    if (
-      PseudoTerminal.isSupported() &&
-      !disablePseudoTerminal &&
-      (this.tuiEnabled || (streamOutput && !shouldPrefix))
-    ) {
+    if (this.forksOnPseudoTerminal(streamOutput, disablePseudoTerminal)) {
       // Use pseudo-terminal for interactive tasks that can support user input
       return this.forkProcessWithPseudoTerminal(task, {
         temporaryOutputPath,
@@ -207,6 +196,21 @@ export class ForkedProcessTaskRunner {
         env,
       });
     }
+  }
+
+  forksOnPseudoTerminal(streamOutput: boolean, disablePseudoTerminal: boolean) {
+    const shouldPrefix =
+      streamOutput &&
+      process.env.NX_PREFIX_OUTPUT === 'true' &&
+      !this.tuiEnabled;
+
+    // streamOutput would be false if we are running multiple targets
+    // there's no point in running the commands in a pty if we are not streaming the output
+    return (
+      PseudoTerminal.isSupported() &&
+      !disablePseudoTerminal &&
+      (this.tuiEnabled || (streamOutput && !shouldPrefix))
+    );
   }
 
   private async createPseudoTerminal() {

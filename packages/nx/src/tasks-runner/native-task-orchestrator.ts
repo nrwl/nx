@@ -91,6 +91,8 @@ import {
 import {
   getTaskLaunchSettings,
   launchTask,
+  type NativeForkPlan,
+  planNativeFork,
   planNativeRunCommands,
   type TaskLaunchContext,
 } from './task-launch';
@@ -127,6 +129,10 @@ import {
   // TODO(v25): remove custom hasher support (NXC-5052).
   getCustomHasher,
 } from './utils';
+
+type NativePlan =
+  | NonNullable<ReturnType<typeof planNativeRunCommands>>
+  | NativeForkPlan;
 
 const DISPLAY_STATUSES = {
   Stopped: NativeTaskStatus.Stopped,
@@ -622,7 +628,14 @@ export class NativeTaskOrchestrator {
   private batchFoldRenders = new Map<string, number>();
   private batchRunCtx: BatchRunContext | undefined;
   /** Fixed for the run, and the bulk of every worker's first message */
-  private forkJson: { projectGraph: string; fullTaskGraph: string } | undefined;
+  private forkJson: { projectGraph?: string; fullTaskGraph?: string } = {};
+
+  /** The pruned full task graph forked executors get, as JSON */
+  private fullTaskGraphJson() {
+    return (this.forkJson.fullTaskGraph ??= JSON.stringify(
+      pruneTaskGraph(this.fullTaskGraph)
+    ));
+  }
 
   private batchRunContext(): BatchRunContext {
     this.batchRunCtx ??= {
@@ -650,15 +663,12 @@ export class NativeTaskOrchestrator {
 
   /** The `RunTasks` message `forkProcessForBatch` sends, as JSON */
   private runTasksMessage(executorName: string, batchTaskGraph: TaskGraph) {
-    this.forkJson ??= {
-      projectGraph: JSON.stringify(this.projectGraph),
-      fullTaskGraph: JSON.stringify(pruneTaskGraph(this.fullTaskGraph)),
-    };
+    this.forkJson.projectGraph ??= JSON.stringify(this.projectGraph);
     return `{"type":${BatchMessageType.RunTasks},"executorName":${JSON.stringify(
       executorName
     )},"projectGraph":${this.forkJson.projectGraph},"batchTaskGraph":${JSON.stringify(
       pruneTaskGraph(batchTaskGraph)
-    )},"fullTaskGraph":${this.forkJson.fullTaskGraph}}`;
+    )},"fullTaskGraph":${this.fullTaskGraphJson()}}`;
   }
   private batchEnv = getEnvVariablesForBatchProcess(
     this.options.skipNxCache,
@@ -949,22 +959,33 @@ export class NativeTaskOrchestrator {
     );
   }
 
-  /** Starts a task's process, or returns the commands for Rust to spawn */
+  /** What Rust can run itself: run-commands, or a fork over pipes */
+  private plan(
+    task: Task,
+    streamOutput: boolean,
+    env: NodeJS.ProcessEnv,
+    ahead = false
+  ): NativePlan | undefined {
+    const context = this.launchContext();
+    return (
+      planNativeRunCommands(context, task, streamOutput, env, ahead) ??
+      planNativeFork(context, task, streamOutput, env, () =>
+        this.fullTaskGraphJson()
+      )
+    );
+  }
+
+  /** Starts a task's process, or returns the plan for Rust to run */
   private async launch(
     taskId: string,
     extraEnv: Record<string, string>,
     isLastTask: boolean
-  ): Promise<ReturnType<typeof planNativeRunCommands> | null> {
+  ): Promise<NativePlan | null> {
     const task = this.task(taskId);
     const { pipeOutput, temporaryOutputPath, streamOutput, env } =
       await this.launchSettings(task);
     Object.assign(env, extraEnv);
-    const plan = planNativeRunCommands(
-      this.launchContext(),
-      task,
-      streamOutput,
-      env
-    );
+    const plan = this.plan(task, streamOutput, env);
     if (plan) {
       this.plannedStreamOutput.set(taskId, plan.streamOutput);
       return plan;
@@ -1361,10 +1382,7 @@ export class NativeTaskOrchestrator {
     },
 
     planTasks: async ({ taskIds }: { taskIds: string[] }) => {
-      const plans: Record<
-        string,
-        ReturnType<typeof planNativeRunCommands> | null
-      > = {};
+      const plans: Record<string, NativePlan | null> = {};
       for (const taskId of taskIds) {
         const task = this.task(taskId);
         // `processTask` sets the env before its first await
@@ -1376,13 +1394,7 @@ export class NativeTaskOrchestrator {
         // Planning a streamed task prints its command, which waits for its run
         plans[taskId] = streamOutput
           ? null
-          : (planNativeRunCommands(
-              this.launchContext(),
-              task,
-              false,
-              env,
-              true
-            ) ?? null);
+          : (this.plan(task, false, env, true) ?? null);
       }
       return plans;
     },

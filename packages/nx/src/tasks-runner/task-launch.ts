@@ -132,7 +132,9 @@ export function planNativeRunCommands(
   streamOutput: boolean,
   env: NodeJS.ProcessEnv,
   ahead = false
-): (PlainCommandsPlan & { streamOutput: boolean }) | undefined {
+):
+  | (PlainCommandsPlan & { kind: 'commands'; streamOutput: boolean })
+  | undefined {
   if (
     (context.tuiEnabled && !context.nativeTui) ||
     task.continuous ||
@@ -174,7 +176,77 @@ export function planNativeRunCommands(
   if (streamOutput) {
     output.logCommand(getPrintableCommandArgsForTask(task).join(' '));
   }
-  return { ...plan, streamOutput };
+  return { ...plan, kind: 'commands', streamOutput };
+}
+
+export interface NativeForkPlan {
+  kind: 'fork';
+  argv: string[];
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  /** The executor message `run-executor.js` waits for, as JSON */
+  message: string;
+  streamOutput: boolean;
+}
+
+/**
+ * The fork `launchTask` would make over pipes, for the native orchestrator to
+ * make itself. `undefined` for a task forked on a pty or not forked at all.
+ * `taskGraphJson` is the pruned full task graph's JSON.
+ */
+export function planNativeFork(
+  context: TaskLaunchContext,
+  task: Task,
+  streamOutput: boolean,
+  env: NodeJS.ProcessEnv,
+  taskGraphJson: () => string
+): NativeForkPlan | undefined {
+  if (
+    process.platform === 'win32' ||
+    (context.tuiEnabled && !context.nativeTui) ||
+    task.continuous ||
+    process.env.NX_NATIVE_COMMAND_RUNNER === 'false' ||
+    (streamOutput && process.env.NX_PREFIX_OUTPUT === 'true')
+  ) {
+    return undefined;
+  }
+  const executor = getTargetConfigurationForTask(
+    task,
+    context.projectGraph
+  )?.executor;
+  if (
+    !executor ||
+    executor === 'nx:noop' ||
+    (executor === 'nx:run-commands' &&
+      process.env.NX_RUN_COMMANDS_DIRECTLY !== 'false')
+  ) {
+    return undefined;
+  }
+  const runner = context.forkedProcessTaskRunner;
+  if (
+    runner.forksOnPseudoTerminal(
+      streamOutput,
+      pseudoTerminalDisabled(context, task)
+    )
+  ) {
+    return undefined;
+  }
+  if (streamOutput) {
+    output.logCommand(getPrintableCommandArgsForTask(task).join(' '));
+  }
+  const message = JSON.stringify({
+    targetDescription: task.target,
+    overrides: task.overrides,
+    isVerbose: runner.verbose,
+  });
+  return {
+    kind: 'fork',
+    argv: [process.execPath, ...process.execArgv, runner.cliPath],
+    cwd: process.cwd(),
+    env: { ...env, NX_FORKED_TASK_EXECUTOR: 'true' },
+    message: `${message.slice(0, -1)},"taskGraph":${taskGraphJson()}}`,
+    streamOutput,
+  };
 }
 
 /**
@@ -367,9 +439,7 @@ export async function launchTaskInForkedProcess(
   try {
     const usePtyFork = process.env.NX_NATIVE_COMMAND_RUNNER !== 'false';
 
-    // Disable the pseudo terminal if this is a run-many or when running a continuous task as part of a run-one
-    const disablePseudoTerminal =
-      !context.tuiEnabled && (!context.initiatingProject || !!task.continuous);
+    const disablePseudoTerminal = pseudoTerminalDisabled(context, task);
     // The full graph lets an executor see dependencies other agents ran
     const childProcess = usePtyFork
       ? await context.forkedProcessTaskRunner.forkProcess(task, {
@@ -403,6 +473,13 @@ export async function launchTaskInForkedProcess(
       terminalOutput,
     });
   }
+}
+
+// Disable the pseudo terminal if this is a run-many or when running a continuous task as part of a run-one
+function pseudoTerminalDisabled(context: TaskLaunchContext, task: Task) {
+  return (
+    !context.tuiEnabled && (!context.initiatingProject || !!task.continuous)
+  );
 }
 
 export async function pipeOutputCapture(
