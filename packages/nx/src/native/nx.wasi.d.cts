@@ -121,13 +121,13 @@ export declare class UltracacheConfigurations {
 }
 
 export declare class WorkspaceContext {
-  workspaceRoot: string
   constructor(workspaceRoot: string, cacheDir: string, options?: WorkspaceContextOptions | undefined | null)
   /**
    * Loads the files the last walk recorded instead of walking. For a
    * process whose host already walked, such as a plugin worker.
    */
   static fromArchive(workspaceRoot: string, cacheDir: string, options?: WorkspaceContextOptions | undefined | null): WorkspaceContext
+  get workspaceRoot(): string
   /**
    * Bumped once per applied batch that changed anything. Equal values
    * mean equal files, so a consumer that remembers the value it computed
