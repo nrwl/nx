@@ -28,17 +28,18 @@ use crate::native::types::FileData;
 pub(crate) type FolderStateCache = OnceCache<String>;
 
 /// The kind of a file, from its name: everything after the first dot, so
-/// `a.component.spec.ts` is `component.spec.ts` and `eslint.config.mjs` is
-/// `config.mjs`. A name without a dot, or one that starts with a dot
-/// (`.nvmrc`, `.eslintrc.json`, `.env.production`), is its own kind: for a
-/// dotfile the name is what says what the file is.
+/// `a.component.spec.ts` is `component.spec.ts`. A name without a dot, one
+/// that starts with a dot (`.nvmrc`, `.eslintrc.json`, `.env.production`) or
+/// a config file (`eslint.config.mjs`, `vite.config.ts`) is its own kind:
+/// tools find those by name, so `eslint.config.mjs` added next to
+/// `vite.config.mjs` is a new kind.
 pub fn file_kind(name: &str) -> &str {
     if name.starts_with('.') {
         return name;
     }
     match name.split_once('.') {
-        Some((_, kind)) => kind,
-        None => name,
+        Some((_, kind)) if !kind.starts_with("config.") => kind,
+        _ => name,
     }
 }
 
@@ -174,9 +175,18 @@ mod tests {
     #[test]
     fn a_kind_is_the_name_after_its_first_dot() {
         assert_eq!(file_kind("a.component.spec.ts"), "component.spec.ts");
-        assert_eq!(file_kind("eslint.config.mjs"), "config.mjs");
         assert_eq!(file_kind("a.ts"), "ts");
         assert_eq!(file_kind("Makefile"), "Makefile");
+    }
+
+    #[test]
+    fn a_config_file_is_its_own_kind() {
+        assert_eq!(file_kind("eslint.config.mjs"), "eslint.config.mjs");
+        assert_eq!(file_kind("vite.config.mjs"), "vite.config.mjs");
+        assert_eq!(file_kind("app.config.ts"), "app.config.ts");
+        // Only a name whose kind would start with `config.`.
+        assert_eq!(file_kind("a.module.config.ts"), "module.config.ts");
+        assert_eq!(file_kind("config.json"), "json");
     }
 
     #[test]

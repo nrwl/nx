@@ -935,7 +935,7 @@ With it off, a recording never makes a task wait for another task. That includes
 
 #### Exclude the folder state hash
 
-A recording only covers the files the task read, so a new file it never read, such as an `eslint.config.mjs` added to a project, wouldn't change its hash. When Nx Cloud turns on folder state hashing for your workspace, Nx also hashes which kinds of files each folder of the task's project holds. The kind is the part of the name after the first dot, such as `ts`, `spec.ts` or `config.mjs`. Adding a file of a new kind or a new folder, or removing the last file of a kind or a whole folder, then re-runs the task. Editing files, or adding more files of a kind a folder already holds, doesn't.
+A recording only covers the files the task read, so a new file it never read, such as an `eslint.config.mjs` added to a project, wouldn't change its hash. When Nx Cloud turns on folder state hashing for your workspace, Nx also hashes which kinds of files each folder of the task's project holds. The kind is the part of the name after the first dot, such as `ts` or `spec.ts`. A config file such as `eslint.config.mjs`, and a file whose name starts with a dot, is its own kind. Adding a file of a new kind or a new folder, or removing the last file of a kind or a whole folder, then re-runs the task. Editing files, or adding more files of a kind a folder already holds, doesn't.
 
 For a target whose project gains and loses kinds of files often without changing what the target does, such as a single project that holds the whole repository, set `excludeFolderStateHash: true`. It defaults to `false`. Changing it re-runs the task.
 
