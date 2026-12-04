@@ -509,7 +509,6 @@ mod tests {
             env::remove_var("VSCODE_AGENT");
         }
 
-        // Test Grok Build detection
         unsafe {
             env::set_var("GROK_SESSION_ID", "session-abc");
         }
