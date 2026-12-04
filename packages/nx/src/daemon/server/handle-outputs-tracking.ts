@@ -1,13 +1,13 @@
+import type { DaemonRequest } from '../message-types/generated/daemon-messages';
 import { HandlerResult } from './server';
 import {
   outputsHashesMatchBatch,
   recordOutputsHashBatch,
 } from './outputs-tracking';
 
-export async function handleRecordOutputsHashBatch(payload: {
-  type: string;
-  data: { outputs: string[]; hash: string }[];
-}): Promise<HandlerResult> {
+export async function handleRecordOutputsHashBatch(
+  payload: Extract<DaemonRequest, { type: 'RECORD_OUTPUTS_HASH_BATCH' }>
+): Promise<HandlerResult> {
   try {
     recordOutputsHashBatch(payload.data);
     return {
@@ -24,10 +24,9 @@ export async function handleRecordOutputsHashBatch(payload: {
   }
 }
 
-export async function handleOutputsHashesMatchBatch(payload: {
-  type: string;
-  data: { outputs: string[]; hash: string }[];
-}): Promise<HandlerResult> {
+export async function handleOutputsHashesMatchBatch(
+  payload: Extract<DaemonRequest, { type: 'OUTPUTS_HASHES_MATCH_BATCH' }>
+): Promise<HandlerResult> {
   try {
     const results = outputsHashesMatchBatch(payload.data);
     return {

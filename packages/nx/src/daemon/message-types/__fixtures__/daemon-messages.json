@@ -1,0 +1,82 @@
+[
+  { "type": "PING", "workspaceRoot": "/repo" },
+  {
+    "type": "REQUEST_PROJECT_GRAPH",
+    "workspaceRoot": "/repo",
+    "env": { "PATH": "/usr/bin", "NX_DAEMON": "true" }
+  },
+  { "type": "REQUEST_SHUTDOWN" },
+  { "type": "FORCE_SHUTDOWN" },
+  {
+    "type": "HASH_TASKS",
+    "runnerOptions": { "cacheableOperations": ["build"] },
+    "taskEnvs": { "envs": [{ "NODE_ENV": "production" }], "envIndexByTask": { "app:build": 0 } },
+    "tasks": [{ "id": "app:build" }],
+    "taskGraph": { "roots": ["app:build"], "tasks": {}, "dependencies": {} },
+    "cwd": "/repo",
+    "collectInputs": true,
+    "ultracacheConfigurationsVersion": { "commit": "abc123", "fetchedAt": 1700000000000.0 }
+  },
+  {
+    "type": "HASH_TASKS_UPFRONT",
+    "runnerOptions": {},
+    "taskEnvs": { "envs": [], "envIndexByTask": {} },
+    "tasks": [],
+    "taskGraph": { "roots": [], "tasks": {}, "dependencies": {} },
+    "cwd": "/repo"
+  },
+  { "type": "PROCESS_IN_BACKGROUND", "requirePath": "/repo/report.js", "data": { "runId": 1 } },
+  {
+    "type": "RECORD_OUTPUTS_HASH_BATCH",
+    "data": [{ "outputs": ["dist/app"], "hash": "123" }]
+  },
+  {
+    "type": "OUTPUTS_HASHES_MATCH_BATCH",
+    "data": [{ "outputs": ["dist/app"], "hash": "123" }]
+  },
+  { "type": "GLOB", "globs": ["**/project.json"], "exclude": ["node_modules/**"] },
+  { "type": "MULTI_GLOB", "globs": ["**/project.json", "**/package.json"] },
+  { "type": "GLOB_PLUGIN_FILES", "plugins": [{ "pattern": "**/project.json", "name": "core" }] },
+  { "type": "GET_CONTEXT_FILE_DATA" },
+  { "type": "GET_NX_WORKSPACE_FILES", "projectRootMap": { "apps/app": "app" } },
+  { "type": "GET_FILES_IN_DIRECTORY", "dir": "apps/app" },
+  { "type": "HASH_GLOB", "globs": ["apps/app/**"] },
+  { "type": "HASH_MULTI_GLOB", "globGroups": [["apps/app/**"], ["libs/lib/**"]] },
+  { "type": "GET_FLAKY_TASKS", "hashes": ["123"] },
+  {
+    "type": "GET_ESTIMATED_TASK_TIMINGS",
+    "targets": [{ "project": "app", "target": "build" }]
+  },
+  {
+    "type": "RECORD_TASK_RUNS",
+    "taskRuns": [{ "hash": "123", "status": "success", "code": 0, "start": 1, "end": 2 }]
+  },
+  { "type": "GET_SYNC_GENERATOR_CHANGES", "generators": ["@nx/js:typescript-sync"] },
+  { "type": "CLEAR_CACHED_SYNC_GENERATOR_CHANGES", "generators": ["@nx/js:typescript-sync"] },
+  { "type": "GET_REGISTERED_SYNC_GENERATORS" },
+  { "type": "GET_PLUGIN_CAPABILITIES" },
+  { "type": "SELECT_AFFECTED_TASKS", "request": { "targets": ["build"], "base": "main" } },
+  {
+    "type": "UPDATE_WORKSPACE_CONTEXT",
+    "createdFiles": ["a.ts"],
+    "updatedFiles": ["b.ts"],
+    "deletedFiles": ["c.ts"]
+  },
+  { "type": "PRE_TASKS_EXECUTION", "context": { "workspaceRoot": "/repo" } },
+  { "type": "POST_TASKS_EXECUTION", "context": { "workspaceRoot": "/repo" } },
+  { "type": "SHOULD_RUN_POST_TASKS_EXECUTION" },
+  { "type": "GET_NX_CONSOLE_STATUS" },
+  { "type": "SET_NX_CONSOLE_PREFERENCE_AND_INSTALL", "preference": true },
+  { "type": "GET_CONFIGURE_AI_AGENTS_STATUS" },
+  { "type": "RESET_CONFIGURE_AI_AGENTS_STATUS" },
+  {
+    "type": "REGISTER_FILE_WATCHER",
+    "config": { "watchProjects": "all", "includeGlobalWorkspaceFiles": true },
+    "registrationId": "abc"
+  },
+  {
+    "type": "REGISTER_FILE_WATCHER",
+    "config": { "watchProjects": ["app"], "includeDependencies": true, "excludeFiles": ["*.md"] }
+  },
+  { "type": "REGISTER_PROJECT_GRAPH_LISTENER" }
+]

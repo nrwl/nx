@@ -1,12 +1,8 @@
-import type { PluginGlobs } from '../../native';
+import type { DaemonRequest } from './generated/daemon-messages';
 
 export const GLOB = 'GLOB' as const;
 
-export type HandleGlobMessage = {
-  type: typeof GLOB;
-  globs: string[];
-  exclude?: string[];
-};
+export type HandleGlobMessage = Extract<DaemonRequest, { type: typeof GLOB }>;
 
 export function isHandleGlobMessage(
   message: unknown
@@ -20,10 +16,11 @@ export function isHandleGlobMessage(
 }
 
 export const GLOB_PLUGIN_FILES = 'GLOB_PLUGIN_FILES' as const;
-export type HandleGlobPluginFilesMessage = {
-  type: typeof GLOB_PLUGIN_FILES;
-  plugins: PluginGlobs[];
-};
+
+export type HandleGlobPluginFilesMessage = Extract<
+  DaemonRequest,
+  { type: typeof GLOB_PLUGIN_FILES }
+>;
 
 export function isHandleGlobPluginFilesMessage(
   message: unknown
@@ -37,11 +34,11 @@ export function isHandleGlobPluginFilesMessage(
 }
 
 export const MULTI_GLOB = 'MULTI_GLOB' as const;
-export type HandleMultiGlobMessage = {
-  type: typeof MULTI_GLOB;
-  globs: string[];
-  exclude?: string[];
-};
+
+export type HandleMultiGlobMessage = Extract<
+  DaemonRequest,
+  { type: typeof MULTI_GLOB }
+>;
 
 export function isHandleMultiGlobMessage(
   message: unknown

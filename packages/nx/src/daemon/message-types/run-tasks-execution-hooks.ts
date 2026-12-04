@@ -1,22 +1,22 @@
-import type { PreTasksExecutionContext } from '../../project-graph/plugins';
-import type { MaybeStubbedPostTasksExecutionContext } from '../../project-graph/plugins/task-results-stub';
+import type { DaemonRequest } from './generated/daemon-messages';
 
 export const PRE_TASKS_EXECUTION = 'PRE_TASKS_EXECUTION' as const;
 export const POST_TASKS_EXECUTION = 'POST_TASKS_EXECUTION' as const;
 export const SHOULD_RUN_POST_TASKS_EXECUTION =
   'SHOULD_RUN_POST_TASKS_EXECUTION' as const;
 
-export type HandlePreTasksExecutionMessage = {
-  type: typeof PRE_TASKS_EXECUTION;
-  context: PreTasksExecutionContext;
-};
-export type HandlePostTasksExecutionMessage = {
-  type: typeof POST_TASKS_EXECUTION;
-  context: MaybeStubbedPostTasksExecutionContext;
-};
-export type HandleShouldRunPostTasksExecutionMessage = {
-  type: typeof SHOULD_RUN_POST_TASKS_EXECUTION;
-};
+export type HandlePreTasksExecutionMessage = Extract<
+  DaemonRequest,
+  { type: typeof PRE_TASKS_EXECUTION }
+>;
+export type HandlePostTasksExecutionMessage = Extract<
+  DaemonRequest,
+  { type: typeof POST_TASKS_EXECUTION }
+>;
+export type HandleShouldRunPostTasksExecutionMessage = Extract<
+  DaemonRequest,
+  { type: typeof SHOULD_RUN_POST_TASKS_EXECUTION }
+>;
 
 export function isHandlePreTasksExecutionMessage(
   message: unknown
