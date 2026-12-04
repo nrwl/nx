@@ -158,3 +158,49 @@ describe('findAllNpmDependencies', () => {
     });
   });
 });
+
+test('findAllNpmDependencies excludes a versioned @nx/expo node and its dependencies', () => {
+  // A package with several versions has only versioned nodes when the root
+  // doesn't declare it.
+  const graph: ProjectGraph = {
+    nodes: {
+      myapp: { type: 'app', name: 'myapp', data: { root: 'myapp' } },
+    },
+    externalNodes: {
+      'npm:@nx/expo@20.0.0': {
+        type: 'npm',
+        name: 'npm:@nx/expo@20.0.0',
+        data: { version: '20.0.0', packageName: '@nx/expo' },
+      },
+      'npm:axios': {
+        type: 'npm',
+        name: 'npm:axios',
+        data: { version: '1.0.0', packageName: 'axios' },
+      },
+      'npm:picocolors': {
+        type: 'npm',
+        name: 'npm:picocolors',
+        data: { version: '1.0.0', packageName: 'picocolors' },
+      },
+    },
+    dependencies: {
+      'npm:@nx/expo@20.0.0': [
+        {
+          type: DependencyType.static,
+          source: 'npm:@nx/expo@20.0.0',
+          target: 'npm:picocolors',
+        },
+      ],
+      myapp: [
+        {
+          type: DependencyType.static,
+          source: 'myapp',
+          target: 'npm:@nx/expo@20.0.0',
+        },
+        { type: DependencyType.static, source: 'myapp', target: 'npm:axios' },
+      ],
+    },
+  };
+
+  expect(findAllNpmDependencies(graph, 'myapp')).toEqual(['axios']);
+});
