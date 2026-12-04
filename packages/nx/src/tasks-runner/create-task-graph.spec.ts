@@ -5331,11 +5331,11 @@ describe('filterTaskGraphToSelection', () => {
     ).toBeUndefined();
   });
 
-  // b and c form a cycle without the target, so the dummy tasks standing in
-  // for them are dropped, yet the run still reaches x:build through them and
-  // x:build's forwarding edge may be the one that creates x:gen. Every edge
-  // into x:gen counts, not just those left in the final graph.
-  it('counts edges from tasks reached only through a dropped dummy cycle', () => {
+  // b and c form a cycle without the target. The run reaches x:build only
+  // through their dummy tasks, and x:build's forwarding edge may be the one
+  // that creates x:gen. Every edge into x:gen counts, not just those left in
+  // the final graph.
+  it('counts edges from tasks reached only through a dummy cycle', () => {
     const run = (dependsOn?: any[]) => ({
       executor: 'nx:run-commands',
       options: {},
