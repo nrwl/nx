@@ -1,7 +1,7 @@
 // Loaded into every process in the traced tree. Rebinds import-table entries for ntdll's
-// file opens and directory queries and for the CreateProcess family, records read-opens of files,
-// including ones that found nothing, and directory listings to %FSTRACE_OUT%, and injects
-// itself into child processes.
+// file opens, attribute and directory queries and for the CreateProcess family, records
+// read-opens of files, including ones that found nothing, existence checks and directory
+// listings to %FSTRACE_OUT%, and injects itself into child processes.
 #include "fstrace.h"
 #include <winternl.h>
 #include <psapi.h>
@@ -15,7 +15,13 @@
 #ifndef STATUS_OBJECT_PATH_NOT_FOUND
 #define STATUS_OBJECT_PATH_NOT_FOUND ((NTSTATUS)0xC000003AL)
 #endif
+#ifndef STATUS_NO_SUCH_FILE
+#define STATUS_NO_SUCH_FILE ((NTSTATUS)0xC000000FL)
+#endif
 #define READS (FILE_READ_DATA | FILE_EXECUTE | GENERIC_READ | GENERIC_EXECUTE | GENERIC_ALL | MAXIMUM_ALLOWED)
+#define WRITES                                                                                                   \
+  (FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA | DELETE | WRITE_DAC | WRITE_OWNER | \
+   GENERIC_WRITE)
 
 typedef NTSTATUS(NTAPI *PFN_NtCreateFile)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK,
                                           PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
@@ -25,6 +31,9 @@ typedef NTSTATUS(NTAPI *PFN_NtQueryDirectoryFile)(HANDLE, HANDLE, PVOID, PVOID, 
                                                   FILE_INFORMATION_CLASS, BOOLEAN, PUNICODE_STRING, BOOLEAN);
 typedef NTSTATUS(NTAPI *PFN_NtQueryDirectoryFileEx)(HANDLE, HANDLE, PVOID, PVOID, PIO_STATUS_BLOCK, PVOID, ULONG,
                                                     FILE_INFORMATION_CLASS, ULONG, PUNICODE_STRING);
+typedef NTSTATUS(NTAPI *PFN_NtQueryAttributesFile)(POBJECT_ATTRIBUTES, PVOID);
+typedef NTSTATUS(NTAPI *PFN_NtQueryInformationByName)(POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, PVOID, ULONG,
+                                                      FILE_INFORMATION_CLASS);
 typedef FARPROC(WINAPI *PFN_GetProcAddress)(HMODULE, LPCSTR);
 typedef BOOL(WINAPI *PFN_CreateProcessA)(LPCSTR, LPSTR, LPSECURITY_ATTRIBUTES, LPSECURITY_ATTRIBUTES, BOOL, DWORD,
                                          LPVOID, LPCSTR, LPSTARTUPINFOA, LPPROCESS_INFORMATION);
@@ -39,6 +48,9 @@ static PFN_LdrLoadDll Real_LdrLoadDll;
 static PFN_CreateProcessW Real_CreateProcessW;
 static PFN_NtQueryDirectoryFile Real_NtQueryDirectoryFile;
 static PFN_NtQueryDirectoryFileEx Real_NtQueryDirectoryFileEx;
+static PFN_NtQueryAttributesFile Real_NtQueryAttributesFile;
+static PFN_NtQueryAttributesFile Real_NtQueryFullAttributesFile;
+static PFN_NtQueryInformationByName Real_NtQueryInformationByName;
 static PFN_GetProcAddress Real_GetProcAddress;
 static PFN_CreateProcessA Real_CreateProcessA;
 static PFN_CreateProcessAsUserW Real_CreateProcessAsUserW;
@@ -55,56 +67,90 @@ static const char UNRECORDABLE[] = "!untraced a path the log cannot hold\n";
 static __declspec(thread) WCHAR t_wbuf[4096];
 static __declspec(thread) char t_out[4096 * 3 + 16];
 
-// Writes `<prefix><path>` for an open handle. Absolute DOS paths in `oa` are used as given;
-// anything else asks the kernel. A path that does not fit is reported untraced, so it is
-// never fingerprinted under the wrong name.
-static void write_path(const char *prefix, HANDLE h, POBJECT_ATTRIBUTES oa) {
-  WCHAR *wbuf = t_wbuf;
-  const WCHAR *p;
-  DWORD n;
+static void write_unrecordable(void) {
   DWORD written;
-  UNICODE_STRING *name = oa ? oa->ObjectName : NULL;
-  if (name && !oa->RootDirectory && name->Length >= 14 && wcsncmp(name->Buffer, L"\\??\\", 4) == 0 &&
-      name->Buffer[5] == L':') {
-    p = name->Buffer + 4;
-    n = name->Length / sizeof(WCHAR) - 4;
-  } else {
-    n = GetFinalPathNameByHandleW(h, wbuf, 4096, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
-    // Pipes, consoles and devices have no DOS path and are not inputs. A file on a volume
-    // without a drive letter has none either, and is an input that cannot be recorded.
-    if (n == 0) {
-      if (GetFileType(h) == FILE_TYPE_DISK) WriteFile(g_log, UNRECORDABLE, sizeof UNRECORDABLE - 1, &written, NULL);
-      return;
-    }
-    if (n >= 4096) {
-      WriteFile(g_log, UNRECORDABLE, sizeof UNRECORDABLE - 1, &written, NULL);
-      return;
-    }
-    p = wbuf;
-    if (n > 8 && wcsncmp(p, L"\\\\?\\UNC\\", 8) == 0) {
-      // \\?\UNC\server\share -> \\server\share
-      p += 6;
-      n -= 6;
-      wbuf[6] = L'\\';
-    } else if (n > 6 && wcsncmp(p, L"\\\\?\\", 4) == 0 && p[5] == L':') {
-      p += 4;
-      n -= 4;
-    } else {
-      WriteFile(g_log, UNRECORDABLE, sizeof UNRECORDABLE - 1, &written, NULL);
-      return;
-    }
-  }
+  WriteFile(g_log, UNRECORDABLE, sizeof UNRECORDABLE - 1, &written, NULL);
+}
+
+// Writes `<prefix><lead><p>`. A path that does not fit is reported untraced, so it is never
+// fingerprinted under the wrong name.
+static void write_line(const char *prefix, const char *lead, const WCHAR *p, DWORD n) {
   char *out = t_out;
   size_t plen = strlen(prefix);
+  size_t llen = strlen(lead);
   memcpy(out, prefix, plen);
+  memcpy(out + plen, lead, llen);
+  plen += llen;
   int len = WideCharToMultiByte(CP_UTF8, 0, p, n, out + plen, (int)(sizeof t_out - plen - 1), NULL, NULL);
   if (len <= 0) {
-    WriteFile(g_log, UNRECORDABLE, sizeof UNRECORDABLE - 1, &written, NULL);
+    write_unrecordable();
     return;
   }
   len += (int)plen;
   out[len++] = '\n';
+  DWORD written;
   WriteFile(g_log, out, len, &written, NULL);
+}
+
+// Writes a name in either namespace's form, `\\?\` or `\??\`, followed by `C:\…` or
+// `UNC\server\share\…`, as `C:\…` or `\\server\share\…`. Anything else has no DOS path.
+static void write_prefixed(const char *prefix, const WCHAR *p, DWORD n) {
+  if (n > 8 && _wcsnicmp(p + 4, L"UNC\\", 4) == 0)
+    write_line(prefix, "\\\\", p + 8, n - 8);
+  else if (n > 6 && p[5] == L':')
+    write_line(prefix, "", p + 4, n - 4);
+  else
+    write_unrecordable();
+}
+
+// Writes `<prefix><path>` for a name that was not opened, so there is no handle to ask.
+static void write_name(const char *prefix, POBJECT_ATTRIBUTES oa) {
+  UNICODE_STRING *name = oa ? oa->ObjectName : NULL;
+  if (!name || !name->Buffer) {
+    write_unrecordable();
+    return;
+  }
+  DWORD len = name->Length / sizeof(WCHAR);
+  if (!oa->RootDirectory) {
+    if (len > 4 && wcsncmp(name->Buffer, L"\\??\\", 4) == 0)
+      write_prefixed(prefix, name->Buffer, len);
+    else
+      write_unrecordable();
+    return;
+  }
+  WCHAR *wbuf = t_wbuf;
+  DWORD n = GetFinalPathNameByHandleW(oa->RootDirectory, wbuf, 4096, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+  if (n == 0 || n + 1 + len >= 4096) {
+    write_unrecordable();
+    return;
+  }
+  wbuf[n++] = L'\\';
+  memcpy(wbuf + n, name->Buffer, len * sizeof(WCHAR));
+  write_prefixed(prefix, wbuf, n + len);
+}
+
+// Writes `<prefix><path>` for an open handle. Absolute DOS paths in `oa` are used as given;
+// anything else asks the kernel.
+static void write_path(const char *prefix, HANDLE h, POBJECT_ATTRIBUTES oa) {
+  UNICODE_STRING *name = oa ? oa->ObjectName : NULL;
+  if (name && !oa->RootDirectory && name->Length >= 14 && wcsncmp(name->Buffer, L"\\??\\", 4) == 0 &&
+      name->Buffer[5] == L':') {
+    write_line(prefix, "", name->Buffer + 4, name->Length / sizeof(WCHAR) - 4);
+    return;
+  }
+  WCHAR *wbuf = t_wbuf;
+  DWORD n = GetFinalPathNameByHandleW(h, wbuf, 4096, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+  // Pipes, consoles and devices have no DOS path and are not inputs. A file on a volume
+  // without a drive letter has none either, and is an input that cannot be recorded.
+  if (n == 0) {
+    if (GetFileType(h) == FILE_TYPE_DISK) write_unrecordable();
+    return;
+  }
+  if (n >= 4096) {
+    write_unrecordable();
+    return;
+  }
+  write_prefixed(prefix, wbuf, n);
 }
 
 static void record(HANDLE h, POBJECT_ATTRIBUTES oa) {
@@ -149,34 +195,37 @@ static void record_command_a(const char *prefix, LPCSTR app, LPSTR cmd) {
 static void record_untraced(LPCWSTR app, LPWSTR cmd) { record_command("!untraced ", app, cmd); }
 
 // An open that found nothing is a read: the path appearing later changes what the run would
-// see. With no handle, only an absolute name can be written, so any other is unrecordable.
-static void record_missing(POBJECT_ATTRIBUTES oa) {
-  UNICODE_STRING *name = oa ? oa->ObjectName : NULL;
-  if (name && !oa->RootDirectory && name->Length >= 14 && wcsncmp(name->Buffer, L"\\??\\", 4) == 0 &&
-      name->Buffer[5] == L':') {
-    write_path("", NULL, oa);
-  } else {
-    DWORD written;
-    WriteFile(g_log, UNRECORDABLE, sizeof UNRECORDABLE - 1, &written, NULL);
-  }
-}
-
+// see. An open that asks for neither reading nor writing only checks what is there.
 static void maybe_record(NTSTATUS s, HANDLE *h, ACCESS_MASK access, POBJECT_ATTRIBUTES oa, ULONG opts) {
   int missing = s == STATUS_OBJECT_NAME_NOT_FOUND || s == STATUS_OBJECT_PATH_NOT_FOUND;
-  if (!(NT_SUCCESS(s) || missing) || !(access & READS) || g_log == INVALID_HANDLE_VALUE || t_busy) return;
-  if (!missing && (opts & FILE_DIRECTORY_FILE)) return;
+  int probe = !(access & (READS | WRITES));
+  if (!(NT_SUCCESS(s) || missing) || !(probe || (access & READS)) || g_log == INVALID_HANDLE_VALUE || t_busy) return;
+  if (!probe && !missing && (opts & FILE_DIRECTORY_FILE)) return;
   t_busy = 1;
   DWORD err = GetLastError();
   if (missing)
-    record_missing(oa);
+    write_name(probe ? "!probe " : "", oa);
+  else if (probe)
+    write_path("!probe ", *h, oa);
   else
     record(*h, oa);
   SetLastError(err);
   t_busy = 0;
 }
 
+static void record_probe(POBJECT_ATTRIBUTES oa) {
+  if (g_log == INVALID_HANDLE_VALUE || t_busy) return;
+  t_busy = 1;
+  DWORD err = GetLastError();
+  write_name("!probe ", oa);
+  SetLastError(err);
+  t_busy = 0;
+}
+
+// A query whose name matched nothing, as FindFirstFile on a missing path makes, still
+// depends on the directory's entries.
 static void maybe_record_listing(NTSTATUS s, HANDLE dir) {
-  if (!NT_SUCCESS(s) || g_log == INVALID_HANDLE_VALUE || t_busy) return;
+  if (!(NT_SUCCESS(s) || s == STATUS_NO_SUCH_FILE) || g_log == INVALID_HANDLE_VALUE || t_busy) return;
   t_busy = 1;
   DWORD err = GetLastError();
   write_path("!list ", dir, NULL);
@@ -197,6 +246,22 @@ static NTSTATUS NTAPI My_NtOpenFile(PHANDLE h, ACCESS_MASK access, POBJECT_ATTRI
   NTSTATUS s = Real_NtOpenFile(h, access, oa, io, share, opts);
   maybe_record(s, h, access, oa, opts);
   return s;
+}
+
+static NTSTATUS NTAPI My_NtQueryAttributesFile(POBJECT_ATTRIBUTES oa, PVOID info) {
+  record_probe(oa);
+  return Real_NtQueryAttributesFile(oa, info);
+}
+
+static NTSTATUS NTAPI My_NtQueryFullAttributesFile(POBJECT_ATTRIBUTES oa, PVOID info) {
+  record_probe(oa);
+  return Real_NtQueryFullAttributesFile(oa, info);
+}
+
+static NTSTATUS NTAPI My_NtQueryInformationByName(POBJECT_ATTRIBUTES oa, PIO_STATUS_BLOCK io, PVOID buf, ULONG len,
+                                                  FILE_INFORMATION_CLASS cls) {
+  record_probe(oa);
+  return Real_NtQueryInformationByName(oa, io, buf, len, cls);
 }
 
 static NTSTATUS NTAPI My_NtQueryDirectoryFile(HANDLE h, HANDLE ev, PVOID apc, PVOID ctx, PIO_STATUS_BLOCK io,
@@ -392,6 +457,9 @@ static struct {
     {(void **)&Real_CreateProcessA, (void *)My_CreateProcessA, NULL},
     {(void **)&Real_CreateProcessAsUserW, (void *)My_CreateProcessAsUserW, NULL},
     {(void **)&Real_CreateProcessAsUserA, (void *)My_CreateProcessAsUserA, NULL},
+    {(void **)&Real_NtQueryAttributesFile, (void *)My_NtQueryAttributesFile, NULL},
+    {(void **)&Real_NtQueryFullAttributesFile, (void *)My_NtQueryFullAttributesFile, NULL},
+    {(void **)&Real_NtQueryInformationByName, (void *)My_NtQueryInformationByName, NULL},
 };
 #define NHOOKS (sizeof g_hooks / sizeof g_hooks[0])
 #define HOOK_CREATE_PROCESS 3
@@ -452,6 +520,10 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
   Real_NtQueryDirectoryFile = (PFN_NtQueryDirectoryFile)GetProcAddress(ntdll, "NtQueryDirectoryFile");
   Real_NtQueryDirectoryFileEx = (PFN_NtQueryDirectoryFileEx)GetProcAddress(ntdll, "NtQueryDirectoryFileEx");
   Real_GetProcAddress = (PFN_GetProcAddress)GetProcAddress(kb, "GetProcAddress");
+  Real_NtQueryAttributesFile = (PFN_NtQueryAttributesFile)GetProcAddress(ntdll, "NtQueryAttributesFile");
+  Real_NtQueryFullAttributesFile = (PFN_NtQueryAttributesFile)GetProcAddress(ntdll, "NtQueryFullAttributesFile");
+  // Windows 10 1709 and later.
+  Real_NtQueryInformationByName = (PFN_NtQueryInformationByName)GetProcAddress(ntdll, "NtQueryInformationByName");
   Real_CreateProcessA = (PFN_CreateProcessA)GetProcAddress(kb, "CreateProcessA");
   Real_CreateProcessAsUserW = (PFN_CreateProcessAsUserW)GetProcAddress(kb, "CreateProcessAsUserW");
   Real_CreateProcessAsUserA = (PFN_CreateProcessAsUserA)GetProcAddress(kb, "CreateProcessAsUserA");

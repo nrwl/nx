@@ -1,3 +1,23 @@
-/// Sent by the shim as `openat`'s unused sixth argument. The launcher's seccomp filter lets
-/// opens carrying it through without a notification, because the shim already logged them.
+use libc::c_long;
+
+/// Sent by the shim as an unused sixth argument to `openat` and to the existence checks
+/// below. The launcher's seccomp filter lets calls carrying it through without a
+/// notification, because the shim already logged them.
 pub const MAGIC: u64 = 0x6673_7472_6163_6521;
+
+/// Syscalls that check whether a path exists, with `(dirfd, path)` as their first arguments.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+pub const AT_PROBES: [c_long; 4] = [
+    libc::SYS_statx,
+    libc::SYS_newfstatat,
+    libc::SYS_faccessat,
+    libc::SYS_faccessat2,
+];
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+pub const AT_PROBES: [c_long; 0] = [];
+
+/// The same checks taking only a path, which aarch64 never had.
+#[cfg(target_arch = "x86_64")]
+pub const PATH_PROBES: [c_long; 3] = [libc::SYS_stat, libc::SYS_lstat, libc::SYS_access];
+#[cfg(not(target_arch = "x86_64"))]
+pub const PATH_PROBES: [c_long; 0] = [];
