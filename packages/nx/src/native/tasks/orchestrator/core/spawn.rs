@@ -1,17 +1,19 @@
-//! Runs the `nx:run-commands` tasks the host planned for a plain child
-//! process, as `SeriallyRunningTasks` over `RunningNodeProcess` does.
+//! Runs the `nx:run-commands` tasks the host planned, on a pseudo terminal or
+//! as plain child processes, as `runCommands` does.
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
-use std::process::{ExitStatus, Stdio};
+#[cfg(unix)]
+use std::process::ExitStatus;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use napi::Either;
 use serde::Deserialize;
+#[cfg(unix)]
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::{mpsc, watch};
 
@@ -22,6 +24,7 @@ use crate::native::pseudo_terminal::process_killer::{
 use crate::native::pseudo_terminal::pseudo_terminal::{
     PseudoTerminal, PseudoTerminalOptions, PtyOutput,
 };
+#[cfg(unix)]
 use crate::native::pseudo_terminal::utf8_carry::Utf8Carry;
 
 use super::super::graph::TaskIdx;
@@ -29,6 +32,7 @@ use super::super::host::RunOutcome;
 use super::Orchestrator;
 
 /// Matches `whenStdioClosed`: a descendant can hold the pipes open
+#[cfg(unix)]
 const DRAIN_AFTER_EXIT: Duration = Duration::from_secs(1);
 /// Matches `RunningNodeProcess.kill`'s wait for the streams to close
 const CLOSE_AFTER_KILL: Duration = Duration::from_secs(1);
@@ -97,13 +101,11 @@ fn message_to_code(message: &str) -> i32 {
     }
 }
 
+#[cfg(unix)]
 fn signal_to_code(status: &ExitStatus) -> i32 {
     if let Some(code) = status.code() {
         return code;
     }
-    #[cfg(not(unix))]
-    return 128;
-    #[cfg(unix)]
     match status.signal() {
         Some(1) => 129,
         Some(2) => 130,
@@ -114,12 +116,14 @@ fn signal_to_code(status: &ExitStatus) -> i32 {
 }
 
 /// One of a child's output pipes, until it closes
+#[cfg(unix)]
 struct Pipe<R> {
     reader: Option<R>,
     carry: Utf8Carry,
     buf: Vec<u8>,
 }
 
+#[cfg(unix)]
 impl<R: AsyncRead + Unpin> Pipe<R> {
     fn new(reader: Option<R>) -> Self {
         Self {
@@ -157,44 +161,6 @@ fn uses_pty(
     plan: &CommandsPlan,
 ) -> bool {
     pty_supported && (tui_enabled || is_last_task) && !(plan.parallel && plan.commands.len() > 1)
-}
-
-/// `/bin/sh -c`, as `RunningNodeProcess` spawns it with `shell` and `detached`
-fn plain_command(command: &str, plan: &CommandsPlan) -> tokio::process::Command {
-    let mut sh = tokio::process::Command::new("/bin/sh");
-    sh.arg("-c")
-        .arg(command)
-        .current_dir(&plan.cwd)
-        .env_clear()
-        .envs(&plan.env)
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    // A session of its own, so reading the inherited terminal can't stop it
-    // with SIGTTIN
-    #[cfg(unix)]
-    unsafe {
-        sh.pre_exec(|| {
-            nix::unistd::setsid().map_err(std::io::Error::from)?;
-            inherit_stdin();
-            Ok(())
-        });
-    }
-    sh
-}
-
-/// What libuv's spawn does to an inherited stdin: `uv_tty_init` reopens a
-/// terminal close-on-exec and non-blocking, and the child needs neither
-#[cfg(unix)]
-fn inherit_stdin() {
-    use nix::fcntl::{FcntlArg, FdFlag, OFlag, fcntl};
-    // SAFETY: fd 0 is only borrowed; a closed one fails each call
-    let stdin = unsafe { std::os::fd::BorrowedFd::borrow_raw(0) };
-    let _ = fcntl(stdin, FcntlArg::F_SETFD(FdFlag::empty()));
-    if let Ok(flags) = fcntl(stdin, FcntlArg::F_GETFL) {
-        let blocking = OFlag::from_bits_truncate(flags) - OFlag::O_NONBLOCK;
-        let _ = fcntl(stdin, FcntlArg::F_SETFL(blocking));
-    }
 }
 
 impl Orchestrator {
@@ -246,6 +212,7 @@ impl Orchestrator {
                 self.run_pty_command(&id, command, plan, &mut terminal, handle, &mut output)
                     .await?
             } else {
+                // `RunningNodeProcess` prints it before the TUI listens
                 self.emit(header, false, plan, &mut output).await?;
                 self.run_command(&id, command, plan, handle, &mut output)
                     .await?
@@ -268,6 +235,20 @@ impl Orchestrator {
         })
     }
 
+    /// `planPlainCommands` plans none on Windows
+    #[cfg(not(unix))]
+    async fn run_command(
+        &self,
+        _: &str,
+        _: &str,
+        _: &CommandsPlan,
+        _: &SpawnedTask,
+        _: &mut String,
+    ) -> anyhow::Result<i32> {
+        anyhow::bail!("plain commands run only on unix")
+    }
+
+    #[cfg(unix)]
     async fn run_command(
         &self,
         id: &str,
@@ -276,11 +257,15 @@ impl Orchestrator {
         handle: &SpawnedTask,
         output: &mut String,
     ) -> anyhow::Result<i32> {
-        let calls = self.calls();
+        use super::plain_child;
+        use tokio::net::unix::pipe::Receiver;
+        use tokio::sync::oneshot;
+
         let spawn_start = profiler::start();
-        let spawned = plain_command(command, plan).spawn();
+        let stdin = plain_child::inherited_stdin();
+        let spawned = plain_child::spawn(command, &plan.cwd, &plan.env, stdin);
         profiler::record("orchestrator:spawn", spawn_start);
-        let mut child = match spawned {
+        let child = match spawned {
             Ok(child) => child,
             Err(e) => {
                 let message = format!("Error: spawn /bin/sh {e}");
@@ -288,24 +273,35 @@ impl Orchestrator {
                 return Ok(1);
             }
         };
-        let pid = child.id().expect("a child not yet waited on has a pid");
+        let pid = child.pid;
         handle.pid.set(Some(pid));
         self.live_pids().lock().unwrap().insert(pid);
         if let Some(task_processes) = &self.config.task_processes {
             task_processes.register_task_process(id.to_string(), pid as i32);
         }
+        // Waits off this thread: tokio's SIGCHLD reaper misses exits once
+        // libuv takes over the signal
+        let (exited_tx, mut exited) = oneshot::channel();
+        tokio::task::spawn_blocking(move || {
+            let _ = plain_child::wait_exit(pid);
+            // Nothing waits for it any more
+            if exited_tx.send(()).is_err() {
+                let _ = plain_child::reap(pid);
+            }
+        });
         if self.config.notify_task_pids {
-            calls.task_process_started(id, pid).await?;
+            self.calls().task_process_started(id, pid).await?;
         }
 
-        let mut stdout = Pipe::new(child.stdout.take());
-        let mut stderr = Pipe::new(child.stderr.take());
+        let mut stdout = Pipe::new(Receiver::from_owned_fd(child.stdout).ok());
+        let mut stderr = Pipe::new(Receiver::from_owned_fd(child.stderr).ok());
         let status = loop {
             tokio::select! {
                 biased;
                 text = stdout.read(), if stdout.open() => self.emit(&text, false, plan, output).await?,
                 text = stderr.read(), if stderr.open() => self.emit(&text, true, plan, output).await?,
-                status = child.wait() => {
+                _ = &mut exited => {
+                    let status = plain_child::reap(pid);
                     // Reaped: its pid may be reused from here on
                     handle.pid.set(None);
                     self.live_pids().lock().unwrap().remove(&pid);
@@ -459,7 +455,7 @@ impl Orchestrator {
 
 #[cfg(test)]
 mod tests {
-    use super::{CommandsPlan, message_to_code, plain_command, uses_pty};
+    use super::{CommandsPlan, message_to_code, uses_pty};
 
     fn plan(commands: usize, parallel: bool) -> CommandsPlan {
         CommandsPlan {
@@ -485,45 +481,6 @@ mod tests {
         assert!(uses_pty(true, true, false, &plan(2, false)));
         assert!(uses_pty(true, true, false, &plan(1, true)));
         assert!(!uses_pty(true, true, false, &plan(2, true)));
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_plain_command_runs_in_a_session_of_its_own() {
-        let mut child = plain_command("sleep 1", &plan(0, false)).spawn().unwrap();
-        let pid = nix::unistd::Pid::from_raw(child.id().unwrap() as i32);
-        let session = nix::unistd::getsid(Some(pid));
-        child.kill().await.unwrap();
-        assert_eq!(session, Ok(pid));
-    }
-
-    /// As after `uv_tty_init` reopens a terminal stdin
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_plain_command_reads_a_close_on_exec_non_blocking_stdin() {
-        use nix::fcntl::{FcntlArg, FdFlag, OFlag, fcntl};
-        use std::os::fd::BorrowedFd;
-        let stdin = unsafe { BorrowedFd::borrow_raw(0) };
-        let (Ok(fd_flags), Ok(fl_flags)) = (
-            fcntl(stdin, FcntlArg::F_GETFD),
-            fcntl(stdin, FcntlArg::F_GETFL),
-        ) else {
-            return;
-        };
-        let (fd_flags, fl_flags) = (
-            FdFlag::from_bits_truncate(fd_flags),
-            OFlag::from_bits_truncate(fl_flags),
-        );
-        fcntl(stdin, FcntlArg::F_SETFD(fd_flags | FdFlag::FD_CLOEXEC)).unwrap();
-        fcntl(stdin, FcntlArg::F_SETFL(fl_flags | OFlag::O_NONBLOCK)).unwrap();
-        let script =
-            r#"python3 -c 'import fcntl, os; exit(fcntl.fcntl(0, fcntl.F_GETFL) & os.O_NONBLOCK)'"#;
-        let mut command = plain_command(script, &plan(0, false));
-        command.env("PATH", std::env::var("PATH").unwrap_or_default());
-        let status = command.status().await;
-        fcntl(stdin, FcntlArg::F_SETFD(fd_flags)).unwrap();
-        fcntl(stdin, FcntlArg::F_SETFL(fl_flags)).unwrap();
-        assert!(status.unwrap().success());
     }
 
     #[test]
