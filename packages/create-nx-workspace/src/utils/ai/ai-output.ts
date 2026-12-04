@@ -20,6 +20,7 @@ export function isAiAgent(): boolean {
       isCodex() ||
       isCopilotCli() ||
       isAntigravity() ||
+      isGrok() ||
       isReplitAi() ||
       isCursorAi() ||
       isGeminiCli();
@@ -69,6 +70,14 @@ export function isAntigravity(): boolean {
   return !!process.env.ANTIGRAVITY_AGENT;
 }
 
+/**
+ * Not via `GROK_AGENT`: Grok Build sets it in its shells, but users also set
+ * it to pick a custom agent.
+ */
+export function isGrok(): boolean {
+  return !!process.env.GROK_SESSION_ID;
+}
+
 export function detectAiAgentName(): string | null {
   if (isClaudeCode()) return 'claude';
   if (isCursorAi()) return 'cursor';
@@ -77,6 +86,7 @@ export function detectAiAgentName(): string | null {
   if (isCopilotCli()) return 'copilot-cli';
   if (isGeminiCli()) return 'gemini';
   if (isAntigravity()) return 'antigravity';
+  if (isGrok()) return 'grok';
   return null;
 }
 

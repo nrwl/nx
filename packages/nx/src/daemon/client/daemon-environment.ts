@@ -86,6 +86,7 @@ const DAEMON_ENV_VARS_EXCLUSIONS = new Set([
   'SUPERSET_AGENT_ID',
   'GEMINI_CLI',
   'COPILOT_CLI',
+  'GROK_SESSION_ID',
   'AI_AGENT',
 
   // Set per session or per release alongside the detection vars above, so they
@@ -97,6 +98,16 @@ const DAEMON_ENV_VARS_EXCLUSIONS = new Set([
   'COPILOT_CLI_BINARY_VERSION',
   'CLAUDE_PID',
   'AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP',
+
+  // Grok Build sets these per turn, session or process. Named rather than
+  // prefix-matched: user config can read GROK_ vars, and isSandbox() reads
+  // CURSOR_SANDBOX.
+  'GROK_HOST_SERVER_REMOTE_SETTINGS_FILE',
+  'GROK_PERMISSION_CLI_RULES',
+  'CURSOR_CONVERSATION_ID',
+  'CURSOR_REQUEST_ID',
+  'CURSOR_PRIVATE_INFERENCE_CONFIG',
+  '__CURSOR_SANDBOX_ENV_RESTORE',
 
   // Editors / IDEs
   'NX_CONSOLE',

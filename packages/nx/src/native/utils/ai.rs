@@ -131,6 +131,20 @@ fn is_antigravity_ai() -> bool {
     }
 }
 
+/// Detects if the current process is being run by Grok Build.
+///
+/// Not via `GROK_AGENT`: Grok sets it in its shells, but users also set it to
+/// pick a custom agent. An empty value doesn't count: Grok always sets an ID.
+fn is_grok_ai() -> bool {
+    match env::var("GROK_SESSION_ID") {
+        Ok(session_id) if !session_id.is_empty() => {
+            debug!("Grok Build detected via GROK_SESSION_ID environment variable");
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Detects which AI agent is running and returns its name.
 /// Returns None if no agent is detected or when running inside the Nx daemon.
 /// Filtering against supported agents should be done on the TypeScript side.
@@ -154,6 +168,8 @@ pub fn detect_ai_agent() -> Option<String> {
         Some("copilot-cli".to_string())
     } else if is_antigravity_ai() {
         Some("antigravity".to_string())
+    } else if is_grok_ai() {
+        Some("grok".to_string())
     } else if is_vscode_ai() {
         Some("copilot".to_string())
     } else if is_replit_ai() {
@@ -181,6 +197,7 @@ pub fn is_ai_agent() -> bool {
         || is_gemini_ai()
         || is_copilot_cli_ai()
         || is_antigravity_ai()
+        || is_grok_ai()
         || is_vscode_ai();
 
     if is_ai {
@@ -207,6 +224,8 @@ mod tests {
             "SUPERSET_AGENT_ID",
             "GEMINI_CLI",
             "ANTIGRAVITY_AGENT",
+            "GROK_SESSION_ID",
+            "GROK_AGENT",
             "VSCODE_AGENT",
         ];
         for var in &ai_vars {
@@ -230,6 +249,8 @@ mod tests {
         let original_superset_agent_id = env::var("SUPERSET_AGENT_ID").ok();
         let original_gemini_cli = env::var("GEMINI_CLI").ok();
         let original_antigravity_agent = env::var("ANTIGRAVITY_AGENT").ok();
+        let original_grok_session_id = env::var("GROK_SESSION_ID").ok();
+        let original_grok_agent = env::var("GROK_AGENT").ok();
         let original_vscode_agent = env::var("VSCODE_AGENT").ok();
 
         // Start with clean environment
@@ -263,6 +284,10 @@ mod tests {
         assert!(
             !is_antigravity_ai(),
             "Should not detect Antigravity AI without ANTIGRAVITY_AGENT"
+        );
+        assert!(
+            !is_grok_ai(),
+            "Should not detect Grok Build without GROK_SESSION_ID"
         );
         assert!(
             !is_vscode_ai(),
@@ -484,6 +509,51 @@ mod tests {
             env::remove_var("VSCODE_AGENT");
         }
 
+        // Test Grok Build detection
+        unsafe {
+            env::set_var("GROK_SESSION_ID", "session-abc");
+        }
+        assert!(
+            is_grok_ai(),
+            "Should detect Grok Build with GROK_SESSION_ID"
+        );
+        assert!(is_ai_agent(), "Main function should detect Grok Build");
+        assert_eq!(
+            detect_ai_agent(),
+            Some("grok".to_string()),
+            "detect_ai_agent should return grok"
+        );
+        unsafe {
+            env::set_var("GROK_SESSION_ID", "");
+        }
+        assert!(
+            !is_grok_ai(),
+            "Should not detect Grok Build with an empty GROK_SESSION_ID"
+        );
+        assert!(
+            !is_ai_agent(),
+            "An empty GROK_SESSION_ID should not detect an agent"
+        );
+        unsafe {
+            env::remove_var("GROK_SESSION_ID");
+        }
+
+        // A user's own GROK_AGENT (a custom agent name) is not a Grok session
+        unsafe {
+            env::set_var("GROK_AGENT", "my-agent");
+        }
+        assert!(
+            !is_grok_ai(),
+            "Should not detect Grok Build with only GROK_AGENT"
+        );
+        assert!(
+            !is_ai_agent(),
+            "GROK_AGENT alone should not detect an agent"
+        );
+        unsafe {
+            env::remove_var("GROK_AGENT");
+        }
+
         // Test VS Code AI detection
         unsafe {
             env::set_var("VSCODE_AGENT", "1");
@@ -572,6 +642,16 @@ mod tests {
         if let Some(val) = original_antigravity_agent {
             unsafe {
                 env::set_var("ANTIGRAVITY_AGENT", val);
+            }
+        }
+        if let Some(val) = original_grok_session_id {
+            unsafe {
+                env::set_var("GROK_SESSION_ID", val);
+            }
+        }
+        if let Some(val) = original_grok_agent {
+            unsafe {
+                env::set_var("GROK_AGENT", val);
             }
         }
         if let Some(val) = original_vscode_agent {

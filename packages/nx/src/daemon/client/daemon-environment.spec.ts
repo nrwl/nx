@@ -250,6 +250,29 @@ describe('daemon environment', () => {
       expect(env.AGY_CUSTOM_SETTING).toBe('keep-me');
     });
 
+    it('should send the same env from different Grok Build turns, sessions and processes while keeping CURSOR_SANDBOX and user GROK_ vars', () => {
+      const grokShellEnv = (session: string, turn: string, pid: string) => ({
+        GROK_SESSION_ID: session,
+        GROK_HOST_SERVER_REMOTE_SETTINGS_FILE: `/home/u/.grok/agent-host/daemon-${pid}.remote-settings.json`,
+        GROK_PERMISSION_CLI_RULES: `[{"action":"allow","tool":"edit","pattern":".nx/migrate-runs/${session}/handoffs/**"}]`,
+        CURSOR_CONVERSATION_ID: session,
+        CURSOR_REQUEST_ID: turn,
+        CURSOR_PRIVATE_INFERENCE_CONFIG: `/home/u/.grok/agent-host/private-inference-${pid}.toml`,
+        __CURSOR_SANDBOX_ENV_RESTORE: `builtin export CURSOR_CONVERSATION_ID='${session}'; builtin export CURSOR_REQUEST_ID='${turn}'`,
+      });
+      process.env.CURSOR_SANDBOX = '1';
+      process.env.GROK_MODEL = 'local-model';
+
+      Object.assign(process.env, grokShellEnv('session-1', 'turn-1', '4824'));
+      const first = getDaemonEnv();
+      Object.assign(process.env, grokShellEnv('session-2', 'turn-2', '23193'));
+      const second = getDaemonEnv();
+
+      expect(getChangedEnvKeys(first, second)).toEqual([]);
+      expect(second.CURSOR_SANDBOX).toBe('1');
+      expect(second.GROK_MODEL).toBe('local-model');
+    });
+
     it('should exclude Nx CLI mechanics vars', () => {
       process.env.NX_CLI_SET = 'true';
       process.env.NX_WORKSPACE_ROOT_PATH = '/workspace/root';
