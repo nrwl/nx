@@ -325,8 +325,9 @@ function normalizeOptions(
         'ERROR: Bad executor config for run-commands - either "command" or "commands" must be set.'
       );
     }
+    // Copies, since `command` is rewritten below and the graph shares these
     options.commands = options.commands.map((c) =>
-      typeof c === 'string' ? { command: c } : c
+      typeof c === 'string' ? { command: c } : { ...c }
     );
   }
 

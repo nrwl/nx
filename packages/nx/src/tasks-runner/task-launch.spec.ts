@@ -104,6 +104,19 @@ describe('planNativeRunCommands', () => {
     );
   });
 
+  it('plans the same commands each time a task is planned', () => {
+    const context = contextFor({ commands: [{ command: 'jest' }] });
+    const withArgs = {
+      ...task,
+      overrides: { __overrides_unparsed__: ['src/a.spec.ts'] },
+    } as Task;
+    const commands = () =>
+      planNativeRunCommands(context, withArgs, false, {}, false)?.commands;
+
+    expect(commands()).toEqual(['jest src/a.spec.ts']);
+    expect(commands()).toEqual(['jest src/a.spec.ts']);
+  });
+
   it('leaves the TUI to JS where a pty is unsupported', () => {
     ptySupported = false;
     expect(
