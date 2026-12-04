@@ -80,6 +80,7 @@ import { pruneProjectGraph } from './project-graph-pruning';
 import { normalizePackageJson } from './utils/package-json';
 import {
   getYarnLockfileDependencies,
+  getYarnLockedVersionResolver,
   getYarnLockfileNodes,
   stringifyYarnLockfile,
 } from './yarn-parser';
@@ -394,6 +395,17 @@ function warnIncompletePrunedBunOutput(lockFileContent: string): void {
   });
 }
 
+function readRootResolutions(
+  workspaceRootPath: string
+): Record<string, string> | undefined {
+  try {
+    return readJsonFile<PackageJson>(join(workspaceRootPath, 'package.json'))
+      .resolutions;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * `createLockFile` without the manifest reconciliation, for callers that own
  * that step themselves. `options.onPruneFallback` fires just before the
@@ -445,7 +457,13 @@ function buildLockFile(
       graph,
       packageJson,
       workspaceRootPath,
-      packageManager
+      packageManager,
+      packageManager === 'yarn'
+        ? getYarnLockedVersionResolver(
+            content,
+            readRootResolutions(workspaceRootPath)
+          )
+        : undefined
     );
     if (packageManager === 'yarn') {
       return stringifyYarnLockfile(prunedGraph, content, normalizedPackageJson);
