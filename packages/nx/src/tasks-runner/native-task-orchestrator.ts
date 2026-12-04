@@ -1283,7 +1283,8 @@ export class NativeTaskOrchestrator {
               task,
               false,
               env,
-              false
+              false,
+              true
             ) ?? null);
       }
       return plans;
