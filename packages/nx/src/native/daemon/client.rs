@@ -46,6 +46,9 @@ pub struct DaemonClientOptions {
     /// A plugin worker never starts a daemon or reflects its environment, and
     /// a lost connection is final for it.
     pub is_plugin_worker: bool,
+    /// Whether this client runs under `NX_NATIVE_EXPERIMENT`; a daemon started
+    /// in the other mode is refused.
+    pub native_experiment: bool,
     pub launcher: Option<DaemonLauncher>,
     /// The environment a started daemon gets, asked for at start time.
     /// Without it the daemon inherits this process's environment.
@@ -339,6 +342,7 @@ impl DaemonClient {
         discovery::socket_path(
             &self.inner.options.daemon_dir,
             &self.inner.options.nx_version,
+            self.inner.options.native_experiment,
         )
     }
 
@@ -446,12 +450,7 @@ impl DaemonClient {
 
     /// Stops the recorded daemon and removes its socket directory.
     pub fn stop(&self) -> Result<()> {
-        // A pid of 0 or one past i32::MAX would signal a whole process group
-        // or every process the user owns; the TS client skips a falsy pid.
-        let killed = match discovery::process_id(&self.inner.options.daemon_dir)
-            .and_then(|pid| i32::try_from(pid).ok())
-            .filter(|pid| *pid > 0)
-        {
+        let killed = match signalable_pid(discovery::process_id(&self.inner.options.daemon_dir)) {
             Some(pid) => terminate(pid),
             None => Ok(()),
         };
@@ -615,6 +614,15 @@ fn spawn_detached(
     Ok(command.spawn()?)
 }
 
+/// A recorded pid that is safe to signal. 0 or one past `i32::MAX` would
+/// signal a whole process group or every process the user owns; the TS
+/// client skips a falsy pid.
+fn signalable_pid(recorded: Option<u32>) -> Option<i32> {
+    recorded
+        .and_then(|pid| i32::try_from(pid).ok())
+        .filter(|pid| *pid > 0)
+}
+
 #[cfg(unix)]
 fn terminate(pid: i32) -> Result<()> {
     use nix::errno::Errno;
@@ -658,6 +666,14 @@ fn remove_socket_dir(workspace_root: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signalable_pid_refuses_pids_that_reach_more_than_one_process() {
+        assert_eq!(signalable_pid(Some(1234)), Some(1234));
+        for pid in [None, Some(0), Some(u32::MAX), Some(i32::MAX as u32 + 1)] {
+            assert_eq!(signalable_pid(pid), None, "{pid:?}");
+        }
+    }
 
     #[test]
     fn with_envelope_puts_the_envelope_first() {
