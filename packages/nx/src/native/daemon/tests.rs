@@ -1406,3 +1406,61 @@ async fn the_experiment_mode_comes_from_the_options_not_the_environment() {
         "{other_mode:?}"
     );
 }
+
+fn message_pack(value: Value) -> Vec<u8> {
+    let mut out = vec![crate::native::utils::message_pack::MESSAGE_PACK_MARKER];
+    out.extend(rmp_serde::to_vec_named(&value).unwrap());
+    out
+}
+
+#[tokio::test]
+async fn reads_a_response_and_progress_the_daemon_sent_as_message_pack() {
+    let fake = Fake::new();
+    let server = fake.serve(vec![Box::new(|s| {
+        read_request(s);
+        write_frame(
+            s,
+            &message_pack(json!({ "type": "UPDATE_PROGRESS_MESSAGE", "message": "Hashing" })),
+        );
+        write_frame(s, &message_pack(json!(["packed"])));
+    })]);
+    let progress = Arc::new(Mutex::new(Vec::new()));
+    let sink = progress.clone();
+
+    let files: Vec<String> = fake
+        .client()
+        .request(
+            glob(&["*"]),
+            Some(Box::new(move |m| sink.lock().unwrap().push(m))),
+        )
+        .await
+        .unwrap();
+
+    join(server).await;
+    assert_eq!(files, vec!["packed"]);
+    assert_eq!(*progress.lock().unwrap(), vec!["Hashing"]);
+}
+
+#[tokio::test]
+async fn a_file_watcher_reads_a_notification_sent_as_message_pack() {
+    let fake = Fake::new();
+    let packed = message_pack(json!({ "changedProjects": ["app"], "changedFiles": [] }));
+    let expected = packed.clone();
+    let server = fake.serve(vec![Box::new(move |s| {
+        ack(s);
+        write_frame(s, &packed);
+        std::thread::sleep(Duration::from_millis(100));
+    })]);
+    let (log, callback) = events();
+    let client = fake.client();
+
+    let handle = client
+        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
+        .await
+        .unwrap();
+    wait_for(&log, 1).await;
+
+    assert_eq!(log.lock().unwrap()[0], SubscriptionEvent::Data(expected));
+    handle.unsubscribe();
+    join(server).await;
+}

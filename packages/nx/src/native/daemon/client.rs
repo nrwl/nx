@@ -18,9 +18,12 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::discovery;
 use super::error::{ConnectFailure, DaemonClientError, Result};
-use super::framing::{is_json, max_message_size, read_frame, write_frame};
+use super::framing::{
+    Format, deserialize, format_of, is_map, max_message_size, read_frame, write_frame,
+};
 use super::messages::{DaemonEnvelope, DaemonMessage, DaemonPush, DaemonRequest, EmitLogLevel};
 use super::subscription::{SubscriptionKind, Subscriptions};
+use crate::native::utils::message_pack;
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
@@ -165,17 +168,10 @@ impl DaemonClient {
             envelope: DaemonEnvelope::default(),
         })?;
         let response = self.send(&message_type, body, on_progress).await?;
-        if !is_json(&response) {
-            return Err(DaemonClientError::Deserialize {
-                message: "The Nx daemon sent a v8-serialized response, which only Node can read"
-                    .into(),
-                tail: String::new(),
-            });
-        }
         if let Some(error) = response_error(&response)? {
             return Err(DaemonClientError::Daemon(error));
         }
-        Ok(serde_json::from_slice(&response)?)
+        deserialize(&response)
     }
 
     /// Sends a JSON message without its envelope and returns the response
@@ -480,39 +476,25 @@ struct Probe {
     error: Option<IgnoredAny>,
 }
 
-fn is_object(frame: &[u8]) -> bool {
-    frame
-        .iter()
-        .find(|b| !b.is_ascii_whitespace())
-        .is_some_and(|b| *b == b'{')
-}
-
 /// Recognises the pushes the daemon streams during a request. Reads only the
 /// `type` field; a v8 frame is never a push, since pushes follow the format
 /// the client writes.
 fn as_push(frame: &[u8]) -> Result<Option<DaemonPush>> {
-    if !is_json(frame) || !is_object(frame) {
+    if !is_map(frame) {
         return Ok(None);
     }
-    let failed = |e: serde_json::Error| DaemonClientError::Deserialize {
-        message: e.to_string(),
-        tail: String::from_utf8_lossy(&frame[frame.len().saturating_sub(300)..]).into_owned(),
-    };
-    let probe: Probe = serde_json::from_slice(frame).map_err(failed)?;
-    match probe.kind.as_deref() {
-        Some("UPDATE_PROGRESS_MESSAGE" | "EMIT_LOG") => {
-            serde_json::from_slice(frame).map(Some).map_err(failed)
-        }
+    match deserialize::<Probe>(frame)?.kind.as_deref() {
+        Some("UPDATE_PROGRESS_MESSAGE" | "EMIT_LOG") => deserialize(frame).map(Some),
         _ => Ok(None),
     }
 }
 
-/// The `error` a JSON response carries, as the TS client reads it.
+/// The `error` a response carries, as the TS client reads it.
 fn response_error(response: &[u8]) -> Result<Option<String>> {
-    if !is_object(response) || serde_json::from_slice::<Probe>(response)?.error.is_none() {
+    if !is_map(response) || deserialize::<Probe>(response)?.error.is_none() {
         return Ok(None);
     }
-    let value: Value = serde_json::from_slice(response)?;
+    let value: Value = deserialize(response)?;
     Ok(is_truthy(&value["error"]).then(|| value["error"].to_string()))
 }
 
@@ -537,8 +519,19 @@ fn is_permission_denied(error: &DaemonClientError) -> bool {
     )
 }
 
-/// Puts the envelope's fields at the front of a JSON object.
+/// Puts the envelope's fields at the front of a JSON object, or into a
+/// MessagePack map.
 pub(crate) fn with_envelope(message: &[u8], envelope: &DaemonEnvelope) -> Result<Vec<u8>> {
+    match format_of(message) {
+        Format::Json => with_json_envelope(message, envelope),
+        Format::MessagePack => with_message_pack_envelope(message, envelope),
+        Format::V8 => Err(DaemonClientError::Callback(
+            "The native daemon client cannot send a v8-serialized message".into(),
+        )),
+    }
+}
+
+fn with_json_envelope(message: &[u8], envelope: &DaemonEnvelope) -> Result<Vec<u8>> {
     let start = message
         .iter()
         .position(|b| !b.is_ascii_whitespace())
@@ -562,6 +555,29 @@ pub(crate) fn with_envelope(message: &[u8], envelope: &DaemonEnvelope) -> Result
     }
     out.extend_from_slice(body);
     Ok(out)
+}
+
+fn with_message_pack_envelope(message: &[u8], envelope: &DaemonEnvelope) -> Result<Vec<u8>> {
+    use rmpv::Value as Mp;
+
+    let not_a_map =
+        || DaemonClientError::Callback("A daemon message must be a MessagePack map".into());
+    let Mp::Map(entries) = message_pack::decode(message).map_err(|_| not_a_map())? else {
+        return Err(not_a_map());
+    };
+    let mut fields = Vec::with_capacity(entries.len() + 2);
+    if let Some(root) = &envelope.workspace_root {
+        fields.push((Mp::from("workspaceRoot"), Mp::from(root.as_str())));
+    }
+    if let Some(env) = &envelope.env {
+        let env = env
+            .iter()
+            .map(|(key, value)| (Mp::from(key.as_str()), Mp::from(value.as_str())))
+            .collect();
+        fields.push((Mp::from("env"), Mp::Map(env)));
+    }
+    fields.extend(entries);
+    Ok(message_pack::encode(&Mp::Map(fields))?)
 }
 
 fn request_type(request: &DaemonRequest) -> String {
@@ -673,6 +689,63 @@ mod tests {
         for pid in [None, Some(0), Some(u32::MAX), Some(i32::MAX as u32 + 1)] {
             assert_eq!(signalable_pid(pid), None, "{pid:?}");
         }
+    }
+
+    fn message_pack(value: serde_json::Value) -> Vec<u8> {
+        let mut out = vec![message_pack::MESSAGE_PACK_MARKER];
+        out.extend(rmp_serde::to_vec_named(&value).unwrap());
+        out
+    }
+
+    #[test]
+    fn with_envelope_inserts_the_envelope_into_a_message_pack_map() {
+        let envelope = DaemonEnvelope {
+            workspace_root: Some("/repo".into()),
+            env: Some([("PATH".to_string(), "/bin".to_string())].into()),
+        };
+        let out = with_envelope(
+            &message_pack(serde_json::json!({ "type": "GLOB", "globs": [] })),
+            &envelope,
+        )
+        .unwrap();
+
+        let value: Value = deserialize(&out).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({ "workspaceRoot": "/repo", "env": { "PATH": "/bin" }, "type": "GLOB", "globs": [] })
+        );
+        assert!(with_envelope(&[0xff, 0x0f], &envelope).is_err());
+    }
+
+    #[test]
+    fn reads_pushes_and_errors_sent_as_message_pack() {
+        assert!(matches!(
+            as_push(&message_pack(
+                serde_json::json!({ "type": "UPDATE_PROGRESS_MESSAGE", "message": "Hashing" })
+            ))
+            .unwrap(),
+            Some(DaemonPush::UpdateProgress { .. })
+        ));
+        assert!(
+            as_push(&message_pack(serde_json::json!(["a"])))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            response_error(&message_pack(
+                serde_json::json!({ "error": { "message": "boom" } })
+            ))
+            .unwrap()
+            .unwrap()
+            .contains("boom")
+        );
+        assert_eq!(
+            response_error(&message_pack(
+                serde_json::json!({ "error": null, "projectGraph": {} })
+            ))
+            .unwrap(),
+            None
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
-//! `NativeDaemonClient`, the JS face of the Rust daemon client. Messages cross
-//! as JSON strings; responses and subscription data cross as the bytes the
-//! daemon sent, which `parseMessage` reads, so a project graph is not
-//! converted value by value. Errors carry their details as JSON in the
+//! `NativeDaemonClient`, the JS face of the Rust daemon client. Messages,
+//! responses and subscription data cross as serialized bytes, which
+//! `parseMessage` reads on the JS side, so a project graph is not converted
+//! value by value. Errors carry their details as JSON in the
 //! message; see `daemon/client/native-client.ts`.
 
 use napi::bindgen_prelude::*;
@@ -158,13 +158,14 @@ impl NativeDaemonClient {
         }
     }
 
-    /// Sends a message, a JSON object without `workspaceRoot` or `env`, and
-    /// resolves with the response bytes, which `parseMessage` reads.
+    /// Sends a message, serialized without `workspaceRoot` or `env` as JSON or
+    /// MessagePack, and resolves with the response bytes, which
+    /// `parseMessage` reads.
     #[napi]
     pub async fn send(
         &self,
         message_type: String,
-        message: String,
+        message: Buffer,
         #[napi(ts_arg_type = "(message: string) => void")] on_progress: Option<ProgressCallback>,
     ) -> Result<Buffer> {
         let on_progress = on_progress.map(|callback| {
@@ -173,7 +174,7 @@ impl NativeDaemonClient {
             }) as super::client::ProgressHandler
         });
         self.client
-            .send(&message_type, message.into_bytes(), on_progress)
+            .send(&message_type, message.to_vec(), on_progress)
             .await
             .map(Buffer::from)
             .map_err(to_napi)

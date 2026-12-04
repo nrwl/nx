@@ -12,7 +12,7 @@ use tokio::task::JoinHandle;
 use super::client::{Connection, DaemonClient, Inner, Poll, is_truthy, with_envelope};
 use super::discovery;
 use super::error::{DaemonClientError, Result};
-use super::framing::{is_json, write_frame};
+use super::framing::{Format, deserialize, format_of, write_frame};
 use super::messages::{DaemonEnvelope, DaemonPush, DaemonRequest, FileWatcherConfig};
 
 /// A framing failure repeats on every redial, so a channel stops re-dialing
@@ -223,19 +223,18 @@ impl Subscriptions {
             self.emit(SubscriptionEvent::Data(frame.to_vec()));
             return;
         }
-        if !is_json(frame) {
+        if format_of(frame) == Format::V8 {
             self.emit(SubscriptionEvent::Error {
                 code: "DAEMON_DESERIALIZE".into(),
                 message: "The Nx daemon sent a v8-serialized message, which the native client cannot read.".into(),
             });
             return;
         }
-
-        let value: Value = match serde_json::from_slice(frame) {
+        let value: Value = match deserialize(frame) {
             Ok(value) => value,
             Err(e) => {
                 self.emit(SubscriptionEvent::Error {
-                    code: "DAEMON_DESERIALIZE".into(),
+                    code: e.code().into(),
                     message: e.to_string(),
                 });
                 return;

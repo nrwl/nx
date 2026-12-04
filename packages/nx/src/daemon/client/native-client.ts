@@ -22,6 +22,7 @@ import type {
   FileWatcherConfig,
 } from '../message-types/generated/daemon-messages';
 import { sandboxSocketHint } from '../sandbox-socket-hint';
+import { serialize } from '../socket-utils';
 import {
   DAEMON_DIR_FOR_CURRENT_WORKSPACE,
   DAEMON_OUTPUT_LOG_FILE,
@@ -85,7 +86,7 @@ export class NativeDaemonClient extends DaemonClient {
     try {
       response = await this.binding().send(
         messageToDaemon.type,
-        JSON.stringify(messageToDaemon),
+        serialize(messageToDaemon),
         spinner ? (message) => spinner.setMessage(message) : undefined
       );
     } catch (e) {
