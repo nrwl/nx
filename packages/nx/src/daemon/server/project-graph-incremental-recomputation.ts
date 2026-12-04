@@ -61,7 +61,7 @@ import { notifyProjectGraphListenerSockets } from './project-graph-listener-sock
 import {
   changedPaths,
   fileNames,
-  restartDaemonIfIgnoreFilesChanged,
+  restartDaemonIfIgnoreRulesChanged,
 } from './restart-checks';
 import { serverLogger } from '../logger';
 
@@ -401,11 +401,10 @@ function summarize(files: string[]): string {
  */
 export function routeAppliedChanges(batch: ChangeBatch): void {
   if (!isEmptyBatch(batch)) {
-    const paths = changedPaths(batch);
-    if (restartDaemonIfIgnoreFilesChanged(paths)) {
+    if (restartDaemonIfIgnoreRulesChanged(batch)) {
       return;
     }
-    if (paths.includes('nx.json')) {
+    if (changedPaths(batch).includes('nx.json')) {
       noteCacheDirectoryMayHaveMoved();
     }
     serverLogger.watcherLog(
