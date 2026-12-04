@@ -28,7 +28,8 @@ type GradleTargets = Record<string, Partial<ProjectConfiguration>>;
 
 /**
  * The Gradle plugin writes `\` in inferred inputs and outputs on Windows, but Nx only
- * understands `/` there, so they would silently match no file.
+ * understands `/` there, so they would silently match no file. Windows only: elsewhere `\`
+ * is a glob escape, and the Gradle plugin never writes escapes, so none is lost here.
  */
 function normalizeTargetPaths(targets: Record<string, any>): void {
   if (process.platform !== 'win32') {
