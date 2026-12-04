@@ -123,6 +123,7 @@ Generator-only migrations run automatically. Without the agentic flow described 
 
 When prompt-only or hybrid migrations are queued and a supported AI agent is installed (Claude Code, OpenAI Codex, OpenCode, GitHub Copilot CLI, Antigravity CLI, or Grok Build), Nx asks whether to continue with an agentic flow.
 You can answer for this run only, or have Nx remember your choice in `nx.json`.
+Nx doesn't start an agent below its [minimum release](/docs/guides/tips-n-tricks/advanced-update#agent-versions).
 With the agentic flow enabled, Nx starts one agent session in your terminal that drives the whole run:
 
 - For each migration, Nx runs its generator if it has one, then the agent applies the migration's prompt or reviews what the generator changed.

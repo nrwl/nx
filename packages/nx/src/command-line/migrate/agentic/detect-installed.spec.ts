@@ -37,6 +37,7 @@ function makeDefinition(
     displayName: `${overrides.id} display`,
     binaryNames: ['bin'],
     wellKnownPaths: () => [],
+    readVersionOutput: () => ({ kind: 'launchable', details: {} }),
     ...overrides,
   };
 }
@@ -230,13 +231,12 @@ describe('detectInstalledAgents', () => {
           binaries: expectedDirs.map((dir) => ({
             binary: join(dir, 'copilot.CMD'),
             reason: expect.any(String),
-            unsupported: false,
+            anotherProduct: false,
           })),
         });
       }
     );
 
-    // Agents without a version check launch the binary detection returns.
     it('detects the PATH binary over one in the current directory', async () => {
       process.env.PATH = binDir;
       mockWhich.mockImplementation(async (path: string) => {

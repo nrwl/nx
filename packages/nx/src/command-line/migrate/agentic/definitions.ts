@@ -1,13 +1,54 @@
 import { homedir } from 'os';
 import { join } from 'path';
-import { lt, major, prerelease, valid } from 'semver';
+import { lt, prerelease, valid } from 'semver';
 import { parse as parseToml } from 'smol-toml';
+import { singleLine } from '../text';
 import {
   AgentDefinition,
   HANDOFFS_DIR_NAME,
   MIGRATE_RUNS_RELATIVE_DIR,
   type VersionOutputReading,
 } from './types';
+
+function firstLine(stdout: string): string {
+  return stdout.trim().split(/\r?\n/)[0];
+}
+
+function firstWord(stdout: string): string {
+  return firstLine(stdout).split(' ', 1)[0];
+}
+
+function belowMinimum(
+  displayName: string,
+  version: string,
+  minimum: string,
+  update = `update ${displayName}`
+): VersionOutputReading {
+  return {
+    kind: 'unsupported',
+    reason: `${displayName} ${version} is installed. nx needs ${displayName} ${minimum} or later; ${update}`,
+  };
+}
+
+// Output without a version is taken for a release newer than nx knows, in a
+// format it doesn't read, so it launches with a warning.
+function readMinimumVersion(
+  displayName: string,
+  printed: string | undefined,
+  minimum: string,
+  update?: string
+): VersionOutputReading {
+  const version = valid(printed);
+  if (version === null) {
+    return {
+      kind: 'unchecked',
+      requirement: `nx needs ${displayName} ${minimum} or later`,
+    };
+  }
+  return lt(version, minimum)
+    ? belowMinimum(displayName, version, minimum, update)
+    : { kind: 'launchable', details: {} };
+}
 
 function claudeCodeWellKnownPaths(): string[] {
   if (process.platform === 'win32') {
@@ -63,6 +104,10 @@ export const claudeCodeDefinition: AgentDefinition = {
   displayName: 'Claude Code',
   binaryNames: ['claude'],
   wellKnownPaths: claudeCodeWellKnownPaths,
+  // Prints `1.0.49 (Claude Code)`. 1.0.49 is the first release to apply
+  // `--append-system-prompt` to an interactive session.
+  readVersionOutput: (stdout) =>
+    readMinimumVersion('Claude Code', firstWord(stdout), '1.0.49'),
 };
 
 function codexWellKnownPaths(): string[] {
@@ -101,6 +146,14 @@ const codexDefinition: AgentDefinition = {
   displayName: 'OpenAI Codex',
   binaryNames: ['codex'],
   wellKnownPaths: codexWellKnownPaths,
+  // Prints `codex-cli 0.53.0`, and other npm packages install a `codex`
+  // binary. 0.53.0 is the first release to read `developer_instructions`.
+  readVersionOutput: (stdout) => {
+    const match = /^codex-cli (\S+)/.exec(firstLine(stdout));
+    return match === null
+      ? { kind: 'unrecognized' }
+      : readMinimumVersion('OpenAI Codex', match[1], '0.53.0');
+  },
 };
 
 function opencodeWellKnownPaths(): string[] {
@@ -134,30 +187,37 @@ export const opencodeDefinition: AgentDefinition = {
 // doesn't say whether it has the fix:
 // https://github.com/anomalyco/opencode/pull/51938
 const OPENCODE_2_MIN_VERSION = '2.0.19';
+// The first release to read OPENCODE_CONFIG_CONTENT, which carries nx's agent.
+const OPENCODE_MIN_VERSION = '0.6.4';
 
 // 1.x prints a bare version and 2.x `opencode v<version>`. 2.x prereleases
 // are versioned 0.0.0-*, so the shape tells the releases apart, not the number.
 function readOpencodeVersionOutput(stdout: string): VersionOutputReading {
-  const firstLine = stdout.split(/\r?\n/)[0].trim();
-  if (firstLine.startsWith('opencode v')) {
-    const version = firstLine.slice('opencode v'.length);
+  const line = firstLine(stdout);
+  if (line.startsWith('opencode v')) {
+    const version = line.slice('opencode v'.length);
     if (!valid(version) || prerelease(version) !== null) {
       return {
         kind: 'unsupported',
         reason: `OpenCode ${version} is not a stable release, so Nx can't tell whether it sends its starting prompt; install a stable release of OpenCode, ${OPENCODE_2_MIN_VERSION} or later`,
       };
     }
-    if (lt(version, OPENCODE_2_MIN_VERSION)) {
-      return {
-        kind: 'unsupported',
-        reason: `OpenCode ${version} can leave its starting prompt unsent; update OpenCode to ${OPENCODE_2_MIN_VERSION} or later`,
-      };
-    }
-    return { kind: 'launchable', details: { opencodeMajor: 2 } };
+    return lt(version, OPENCODE_2_MIN_VERSION)
+      ? belowMinimum('OpenCode', version, OPENCODE_2_MIN_VERSION)
+      : { kind: 'launchable', details: { opencodeMajor: 2 } };
   }
-  return /^\d+\.\d+\.\d+/.test(firstLine)
-    ? { kind: 'launchable', details: { opencodeMajor: 1 } }
-    : { kind: 'unrecognized' };
+  const version = valid(firstWord(stdout));
+  // Unlike other agents, OpenCode can't launch unchecked: its arguments
+  // depend on the release.
+  if (version === null) {
+    return {
+      kind: 'unsupported',
+      reason: `\`--version\` printed "${singleLine(line)}", which has no version to tell OpenCode 1 from OpenCode 2, and nx launches them differently; install an OpenCode release, ${OPENCODE_MIN_VERSION} or later`,
+    };
+  }
+  return lt(version, OPENCODE_MIN_VERSION)
+    ? belowMinimum('OpenCode', version, OPENCODE_MIN_VERSION)
+    : { kind: 'launchable', details: { opencodeMajor: 1 } };
 }
 
 // The install script's default for a non-root user. On Windows the script
@@ -186,11 +246,20 @@ const copilotCliDefinition: AgentDefinition = {
   displayName: 'GitHub Copilot CLI',
   binaryNames: ['copilot'],
   wellKnownPaths: copilotCliWellKnownPaths,
-  // AWS Copilot CLI also installs a `copilot` binary.
-  readVersionOutput: (stdout) =>
-    stdout.startsWith('GitHub Copilot CLI ')
-      ? { kind: 'launchable', details: {} }
-      : { kind: 'unrecognized' },
+  // Prints `GitHub Copilot CLI 1.0.76.`, and AWS Copilot CLI also installs a
+  // `copilot` binary. 1.0.76 is the first release to apply a path pattern in
+  // `--allow-tool`. Earlier ones ask before each handoff, or below 0.0.396
+  // allow every write.
+  readVersionOutput: (stdout) => {
+    const match = /^GitHub Copilot CLI (\S+)/.exec(firstLine(stdout));
+    return match === null
+      ? { kind: 'unrecognized' }
+      : readMinimumVersion(
+          'GitHub Copilot CLI',
+          match[1].replace(/\.$/, ''),
+          '1.0.76'
+        );
+  },
 };
 
 // The install scripts' default locations.
@@ -207,6 +276,9 @@ const antigravityDefinition: AgentDefinition = {
   displayName: 'Antigravity CLI',
   binaryNames: ['agy'],
   wellKnownPaths: antigravityWellKnownPaths,
+  // Prints `1.5.0`, the earliest release nx was run with.
+  readVersionOutput: (stdout) =>
+    readMinimumVersion('Antigravity CLI', firstWord(stdout), '1.5.0'),
 };
 
 // The install scripts' default location.
@@ -217,18 +289,18 @@ function grokWellKnownPaths(): string[] {
 }
 
 // Prints `grok 2.0.9 (<commit>, public 1.0.100) [unified]`. The 1.x CLI it
-// replaces installs a `grok` binary too, and so do unrelated products.
+// replaces installs a `grok` binary too, and so do unrelated products. 2.0.5
+// is the first Grok Build release its changelog lists.
 function readGrokVersionOutput(stdout: string): VersionOutputReading {
-  const version = valid(/^grok (\S+) \(/.exec(stdout)?.[1]);
-  if (version === null) {
-    return { kind: 'unrecognized' };
-  }
-  return major(version) >= 2
-    ? { kind: 'launchable', details: {} }
-    : {
-        kind: 'unsupported',
-        reason: `Nx supports Grok Build 2.0 or later and this is ${version}; run \`grok update --channel unified\` to update it`,
-      };
+  const match = /^grok (\S+) \(/.exec(firstLine(stdout));
+  return match === null
+    ? { kind: 'unrecognized' }
+    : readMinimumVersion(
+        'Grok Build',
+        match[1],
+        '2.0.5',
+        'run `grok update --channel unified`'
+      );
 }
 
 const grokDefinition: AgentDefinition = {
