@@ -26,6 +26,13 @@ pub struct RunTaskStart {
 }
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 
+/// What `startContinuous` did: a plan for this thread to run, or none when
+/// the host started the process itself
+#[derive(Deserialize, Debug, Default)]
+pub struct ContinuousStart {
+    pub plan: Option<TaskPlan>,
+}
+
 pub trait Host {
     /// One host operation, named by `kind`, with a JSON payload and result
     fn call(&self, kind: &'static str, payload: Value)
@@ -715,12 +722,34 @@ impl HostCalls<'_> {
         .await
     }
 
-    /// Starts a prepared continuous task and, if it has one, its readiness
-    /// probe; its exit and the probe's verdict are reported back
-    pub async fn start_continuous(&self, task_id: &str, is_last_task: bool) -> anyhow::Result<()> {
-        self.call_unit(
+    /// Starts a prepared continuous task's readiness probe, if it has one, and
+    /// its process; with `may_plan` it returns the plan for this thread to run
+    /// instead. The probe's verdict, and the exit of a process JS started, are
+    /// reported back
+    pub async fn start_continuous(
+        &self,
+        task_id: &str,
+        is_last_task: bool,
+        may_plan: bool,
+    ) -> anyhow::Result<ContinuousStart> {
+        self.call(
             "startContinuous",
-            json!({ "taskId": task_id, "isLastTask": is_last_task }),
+            json!({ "taskId": task_id, "isLastTask": is_last_task, "mayPlan": may_plan }),
+        )
+        .await
+    }
+
+    /// What `launchTask` does when a continuous task it started exits: prints
+    /// output that was not streamed and leaves it at the terminal output path
+    pub async fn continuous_task_output(
+        &self,
+        task_id: &str,
+        code: i32,
+        terminal_output: &str,
+    ) -> anyhow::Result<()> {
+        self.call_unit(
+            "continuousTaskOutput",
+            json!({ "taskId": task_id, "code": code, "terminalOutput": terminal_output }),
         )
         .await
     }

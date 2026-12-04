@@ -43,7 +43,7 @@ use super::{node_fork, plain_child};
 #[cfg(unix)]
 pub(super) const DRAIN_AFTER_EXIT: Duration = Duration::from_secs(1);
 /// Matches `RunningNodeProcess.kill`'s wait for the streams to close
-const CLOSE_AFTER_KILL: Duration = Duration::from_secs(1);
+pub(super) const CLOSE_AFTER_KILL: Duration = Duration::from_secs(1);
 
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
