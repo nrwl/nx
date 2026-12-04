@@ -15,7 +15,6 @@
 #include <mach-o/dyld.h>
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
-#include <pthread.h>
 #include <spawn.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -446,49 +445,6 @@ static int my_posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_
                            const posix_spawnattr_t *attr, char *const argv[], char *const envp[]) {
   record_exec(file);
   return spawnp_resolved(pid, file, fa, attr, argv, envp);
-}
-
-static const char *env_value(char *const envp[], const char *name) {
-  size_t len = strlen(name);
-  for (size_t i = 0; envp && envp[i]; i++)
-    if (strncmp(envp[i], name, len) == 0 && envp[i][len] == '=') return envp[i] + len + 1;
-  return NULL;
-}
-
-static const char *validated_sip_dir(const char *dir);
-
-// For a launcher that is not traced itself, such as the addon starting the root of a
-// tree: starts `file` as a traced process would, with the shim's settings taken from
-// `envp`. Serialised, because it borrows the shim's process-wide settings.
-__attribute__((visibility("default"))) int fstrace_spawn(pid_t *pid, const char *file, const char *cwd,
-                                                         char *const argv[], char *const envp[]) {
-  static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-  pthread_mutex_lock(&lock);
-  char *saved_carried[NCARRIED];
-  memcpy(saved_carried, g_carried, sizeof g_carried);
-  int saved_log = g_log;
-  const char *saved_sip_dir = g_sip_dir;
-
-  for (size_t v = 0; v < NCARRIED; v++) {
-    const char *val = env_value(envp, CARRIED_VARS[v]);
-    g_carried[v] = val ? (char *)val - strlen(CARRIED_VARS[v]) - 1 : NULL;
-  }
-  const char *out = env_value(envp, "FSTRACE_OUT");
-  g_log = out ? open(out, O_WRONLY | O_APPEND | O_CLOEXEC) : -1;
-  g_sip_dir = validated_sip_dir(env_value(envp, "FSTRACE_SIP_DIR"));
-
-  posix_spawn_file_actions_t fa;
-  posix_spawn_file_actions_init(&fa);
-  if (cwd) posix_spawn_file_actions_addchdir_np(&fa, cwd);
-  int r = spawnp_resolved(pid, file, &fa, NULL, argv, envp);
-  posix_spawn_file_actions_destroy(&fa);
-
-  if (g_log >= 0) close(g_log);
-  memcpy(g_carried, saved_carried, sizeof g_carried);
-  g_log = saved_log;
-  g_sip_dir = saved_sip_dir;
-  pthread_mutex_unlock(&lock);
-  return r;
 }
 
 // ---------------------------------------------------------------------------------------

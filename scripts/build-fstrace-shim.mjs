@@ -21,8 +21,8 @@ const target = process.argv
   ?.slice('--target='.length);
 
 function buildMacos() {
-  // The publish workflow sets CC and an explicit sysroot after removing the Command Line
-  // Tools SDKs, so both come from the environment when present.
+  // The publish workflow sets CC after removing the Command Line Tools SDKs. The sysroot
+  // is asked of xcrun, as that workflow does for its own CFLAGS.
   const cc =
     process.env.CC ||
     execFileSync('xcrun', ['-f', 'clang'], { encoding: 'utf8' }).trim();
