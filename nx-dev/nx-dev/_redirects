@@ -519,7 +519,7 @@
 /features/powerpack/conformance /docs/features/conformance 301
 /features/powerpack/owners /docs/features/owners 301
 /features/powerpack/custom-caching /docs/guides/tasks--caching/self-hosted-caching 301
-/recipes/installation/activate-powerpack /docs/enterprise 301
+/recipes/installation/activate-powerpack /docs/enterprise/activate-license 301
 
 # --- manualDTEUpdate ---
 /ci/recipes/enterprise/dte /docs/guides/nx-cloud/bring-your-own-compute 301
@@ -574,8 +574,7 @@
 /docs/enterprise/powerpack/configure-conformance-rules-in-nx-cloud /docs/enterprise/configure-conformance-rules-in-nx-cloud 301
 /docs/enterprise/powerpack/publish-conformance-rules-to-nx-cloud /docs/enterprise/publish-conformance-rules-to-nx-cloud 301
 /docs/enterprise/powerpack/licenses-and-trials /docs/enterprise 301
-/docs/enterprise/activate-powerpack /docs/enterprise 301
-/docs/enterprise/activate-license /docs/enterprise 301
+/docs/enterprise/activate-powerpack /docs/enterprise/activate-license 301
 
 # --- tmpTerminalUiRedirects ---
 /terminal-ui /docs/guides/tasks--caching/terminal-ui 301
@@ -963,8 +962,8 @@
 /features /docs/features 301
 /features/* /docs/features/:splat 301
 /nx-enterprise /docs/enterprise 301
-/nx-enterprise/activate-powerpack /docs/enterprise 301
-/nx-enterprise/activate-license /docs/enterprise 301
+/nx-enterprise/activate-powerpack /docs/enterprise/activate-license 301
+/nx-enterprise/activate-license /docs/enterprise/activate-license 301
 /nx-enterprise/powerpack/licenses-and-trials /docs/enterprise 301
 /nx-enterprise/powerpack/conformance /docs/features/conformance 301
 /nx-enterprise/powerpack/owners /docs/features/owners 301
