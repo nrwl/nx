@@ -6,7 +6,7 @@ import {
   RawProjectGraphDependency,
   validateDependency,
 } from '../../../project-graph/project-graph-builder';
-import { gt, Range, satisfies } from 'semver';
+import { gt, Range, satisfies, validRange } from 'semver';
 import {
   DependencyType,
   ProjectGraph,
@@ -18,7 +18,10 @@ import { sortObjectByKeys } from '../../../utils/object-sort';
 import { CreateDependenciesContext } from '../../../project-graph/plugins';
 import { getWorkspacePackagesFromGraph } from '../utils/get-workspace-packages-from-graph';
 import type { parseSyml } from '../../../utils/yarn-syml';
-import { getExternalNodes } from './project-graph-pruning';
+import {
+  getExternalNodes,
+  type LockedVersionResolver,
+} from './project-graph-pruning';
 
 /**
  * Yarn
@@ -78,6 +81,22 @@ export function getYarnLockfileNodes(
   const groupedDependencies = groupDependencies(dependencies, isBerry);
 
   return getNodes(groupedDependencies, packageJson, isBerry);
+}
+
+export function getYarnLockedVersionResolver(
+  lockFileContent: string,
+  resolutions: Record<string, string> | undefined
+): LockedVersionResolver {
+  const { keyMap } = getYarnLockfileNodes(
+    lockFileContent,
+    hashArray([lockFileContent]),
+    { name: '', version: '' }
+  );
+  // Other specifiers, such as an `npm:` alias, keep the version-based lookup.
+  return (packageName, range) =>
+    validRange(range) && !isResolutionTarget(resolutions, packageName)
+      ? getLockedNode(keyMap, packageName, range)?.data.version
+      : undefined;
 }
 
 export function getYarnLockfileDependencies(
@@ -264,6 +283,33 @@ function foldPatchIntoExternalNodeHashes(
 
 function patchSortKey(snapshot: YarnDependency): string {
   return `${snapshot.resolution ?? ''}\0${snapshot.checksum ?? ''}`;
+}
+
+// A selector's target is its last package name, e.g. `@scope/x` in
+// `app@1.0.0/@scope/x@^2`. Yarn classic can also prefix it with `**/`.
+const RESOLUTION_TARGET = /(?:^|\/)((?:@[^/@]+\/)?[^/@]+)(?:@[^/]*)?$/;
+
+// A resolution can give a workspace another version than its range's lockfile
+// entry, for example `"app/x": "1.0.0"`.
+function isResolutionTarget(
+  resolutions: Record<string, string> | undefined,
+  packageName: string
+): boolean {
+  return Object.keys(resolutions ?? {}).some(
+    (pattern) => RESOLUTION_TARGET.exec(pattern)?.[1] === packageName
+  );
+}
+
+// Berry keys a registry range with its `npm:` protocol, Yarn classic without.
+function getLockedNode(
+  keyMap: Map<string, ProjectGraphExternalNode>,
+  packageName: string,
+  range: string
+): ProjectGraphExternalNode | undefined {
+  return (
+    keyMap.get(`${packageName}@${range}`) ??
+    keyMap.get(`${packageName}@npm:${range}`)
+  );
 }
 
 function findHoistedNode(
