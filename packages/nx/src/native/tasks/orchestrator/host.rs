@@ -1,5 +1,5 @@
 //! The JS side of the orchestrator. The run loop decides; the host does the
-//! work only JS can: hashing, the cache, life cycles, executors and output.
+//! work only JS can: hashing, the remote cache, life cycles, executors and output.
 
 use std::collections::HashMap;
 
@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::core::{CommandsPlan, LaunchCheck, SharedCheck};
+use crate::native::workspace::outputs_tracking::OutputFile;
 
 /// A task's hash after `processTask`, or why processing it failed
 #[derive(Deserialize, Debug, Clone, Default)]
@@ -92,22 +93,48 @@ pub struct TaskResult {
     pub terminal_output: Option<String>,
 }
 
-#[derive(Serialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct FinalizedHit {
-    pub task_id: String,
-    /// `None`: local-cache if its outputs are copied, else kept-existing
-    pub status: Option<TaskStatus>,
-    /// Its outputs are copied unless the daemon says they already match
-    pub check: bool,
-}
-
 #[derive(Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
-pub struct CacheHit {
+pub struct RemoteCacheHit {
     pub task_id: String,
     pub code: i32,
-    pub remote: bool,
+    pub terminal_output: String,
+}
+
+/// A result written to the local cache, for JS to finish: the outputs notice,
+/// the linked-outputs warning and the remote upload
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CachedTask {
+    pub task_id: String,
+    pub code: i32,
+    pub expanded_outputs: Vec<String>,
+    pub outputs_below_a_link: Vec<String>,
+}
+
+/// Outputs for the daemon to record, with the files the cache wrote for them
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordedOutputs {
+    pub task_id: String,
+    pub files: Option<Vec<OutputFile>>,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PostRun<'a> {
+    pub results: &'a [TaskResult],
+    /// A planned task whose output is printed first
+    pub exited: Option<&'a str>,
+    /// The results are cache hits, whose output is printed first
+    pub replayed: bool,
+    /// Milliseconds since the epoch, as `Date.now()`
+    pub ended_at: f64,
+    pub cached: &'a [CachedTask],
+    pub record: &'a [RecordedOutputs],
+    pub end: &'a [TaskResult],
+    pub statuses: &'a [StatusUpdate],
+    pub group_id: usize,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -121,6 +148,8 @@ pub struct RunOutcome {
 #[serde(rename_all = "camelCase")]
 pub struct InitData {
     pub project_dependencies: HashMap<String, f64>,
+    pub remote_cache: bool,
+    pub daemon: bool,
 }
 
 /// Typed calls over [`Host::call`]
@@ -203,49 +232,21 @@ impl HostCalls<'_> {
         .await
     }
 
-    /// `cache.getBatch`, for the cached entries only
-    pub async fn cache_get_batch(&self, task_ids: &[String]) -> anyhow::Result<Vec<CacheHit>> {
-        self.call("cacheGetBatch", json!({ "taskIds": task_ids }))
-            .await
-    }
-
-    /// Whether each task's outputs on disk already match its hash, or `None`
-    /// without a daemon to ask
-    pub async fn outputs_match(&self, task_ids: &[String]) -> anyhow::Result<Option<Vec<bool>>> {
-        self.call("outputsMatch", json!({ "taskIds": task_ids }))
-            .await
-    }
-
-    /// `postRunSteps`: prints a planned task's output (`exited`), stamps end
-    /// times, persists terminal outputs, caches `cache` (id and code to
-    /// store), hands the daemon `record`, then fires `endTasks` for `end`
-    pub async fn post_run_steps(
+    /// The remote cache's entries, for tasks the local cache missed
+    pub async fn remote_cache_get_batch(
         &self,
-        results: &[TaskResult],
-        exited: Option<&str>,
-        cache: &[(String, i32)],
-        record: &[String],
-        end: &[TaskResult],
-        statuses: &[StatusUpdate],
-        group_id: usize,
-    ) -> anyhow::Result<()> {
-        let cache: Vec<Value> = cache
-            .iter()
-            .map(|(id, code)| json!({ "taskId": id, "code": code }))
-            .collect();
-        self.call_unit(
-            "postRunSteps",
-            json!({
-                "results": results,
-                "exited": exited,
-                "cache": cache,
-                "record": record,
-                "end": end,
-                "statuses": statuses,
-                "groupId": group_id,
-            }),
-        )
-        .await
+        task_ids: &[String],
+    ) -> anyhow::Result<Vec<RemoteCacheHit>> {
+        self.call("remoteCacheGetBatch", json!({ "taskIds": task_ids }))
+            .await
+    }
+
+    /// `postRunSteps`: prints replayed or `exited` output, stamps end times,
+    /// persists terminal outputs, finishes `cached`, hands the daemon
+    /// `record`, then fires `endTasks` for `end`
+    pub async fn post_run_steps(&self, steps: &PostRun<'_>) -> anyhow::Result<()> {
+        self.call_unit("postRunSteps", serde_json::to_value(steps)?)
+            .await
     }
 
     /// `preRunSteps`: stamps `task.startTime` and fires `startTasks`
@@ -310,17 +311,26 @@ impl HostCalls<'_> {
             .await
     }
 
-    /// Fires `start`'s lifecycle, copies the outputs of the checked hits that
-    /// don't match on disk, then prints each hit's cached terminal output.
-    /// Returns the ids it copied.
-    pub async fn finalize_cache_hits(
+    /// Fires `scheduleTask` for `start`'s schedule and `startTasks` for every
+    /// hit, then asks the daemon whether the outputs of `check` are on disk
+    pub async fn start_cache_hits(
         &self,
-        hits: &[FinalizedHit],
+        task_ids: &[String],
         start: Option<(usize, &[String])>,
-    ) -> anyhow::Result<Vec<String>> {
+        check: &[String],
+    ) -> anyhow::Result<Option<Vec<bool>>> {
         let start =
             start.map(|(group_id, schedule)| json!({ "groupId": group_id, "schedule": schedule }));
-        self.call("finalizeCacheHits", json!({ "hits": hits, "start": start }))
+        self.call(
+            "startCacheHits",
+            json!({ "taskIds": task_ids, "start": start, "check": check }),
+        )
+        .await
+    }
+
+    /// Prints each cache hit's terminal output
+    pub async fn print_cache_hits(&self, results: &[TaskResult]) -> anyhow::Result<()> {
+        self.call_unit("printCacheHits", json!({ "results": results }))
             .await
     }
 
