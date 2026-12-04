@@ -52,7 +52,9 @@
   "homepage": "https://nx.dev",
   "dependencies": {
     "smol-toml": "1.9.0",
-    "@napi-rs/wasm-runtime": "0.2.4",
+    "@napi-rs/wasm-runtime": "1.2.7",
+    "@emnapi/core": "1.11.3",
+    "@emnapi/runtime": "1.11.3",
     "@yarnpkg/lockfile": "^1.1.0",
     "@zkochan/js-yaml": "catalog:",
     "picocolors": "catalog:",

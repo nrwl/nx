@@ -3147,12 +3147,18 @@ importers:
       '@clack/prompts':
         specifier: 'catalog:'
         version: 1.7.0
+      '@emnapi/core':
+        specifier: 1.11.3
+        version: 1.11.3
+      '@emnapi/runtime':
+        specifier: 1.11.3
+        version: 1.11.3
       '@jest/diff-sequences':
         specifier: 30.3.0
         version: 30.3.0
       '@napi-rs/wasm-runtime':
-        specifier: 0.2.4
-        version: 0.2.4
+        specifier: 1.2.7
+        version: 1.2.7(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)
       '@swc-node/register':
         specifier: catalog:swc
         version: 1.11.1(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)(@swc/core@1.15.10(@swc/helpers@0.5.18))(@swc/types@0.1.25)(supports-color@10.2.2)(typescript@6.0.3)
@@ -34156,6 +34162,12 @@ snapshots:
       '@tybys/wasm-util': 0.10.3
     optional: true
 
+  '@napi-rs/wasm-runtime@1.2.7(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)':
+    dependencies:
+      '@emnapi/core': 1.11.3
+      '@emnapi/runtime': 1.11.3
+      '@tybys/wasm-util': 0.10.3
+
   '@napi-rs/wasm-runtime@1.2.7(@emnapi/core@2.0.0-alpha.6)(@emnapi/runtime@2.0.0-alpha.6)':
     dependencies:
       '@emnapi/core': 2.0.0-alpha.6
@@ -39459,7 +39471,6 @@ snapshots:
   '@tybys/wasm-util@0.10.3':
     dependencies:
       tslib: 2.9.1
-    optional: true
 
   '@tybys/wasm-util@0.9.0':
     dependencies:

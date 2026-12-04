@@ -102,6 +102,8 @@ export default [
             '@nx/conformance',
             '@nx/docker',
             '@napi-rs/wasm-runtime',
+            '@emnapi/core',
+            '@emnapi/runtime',
             'enhanced-resolve',
           ],
         },
