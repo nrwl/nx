@@ -13,7 +13,13 @@ vi.mock('./read-tracing', async (importOriginal) => ({
 }));
 
 vi.mock('./evaluation-cache', async (importOriginal) => {
-  const trace = { reads: [], listings: [], writes: [], spawned: false };
+  const trace = {
+    reads: [],
+    listings: [],
+    probes: [],
+    writes: [],
+    spawned: false,
+  };
   return {
     ...(await importOriginal<typeof import('./evaluation-cache')>()),
     startStamp: () => 1n,
