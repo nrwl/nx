@@ -65,6 +65,55 @@ describe('planNativeRunCommands', () => {
     ).toBeUndefined();
   });
 
+  it('plans parallel commands with their styles and readyWhen', () => {
+    expect(
+      plan({
+        commands: [
+          { command: 'echo one', prefix: 'a', color: 'red' },
+          'echo two',
+        ],
+        parallel: true,
+        readyWhen: ['one', 'two'],
+      })
+    ).toMatchObject({
+      commands: ['echo one', 'echo two'],
+      parallel: true,
+      styles: [{ prefix: 'a', color: 'red' }, {}],
+      readyWhen: ['one', 'two'],
+    });
+  });
+
+  it('runs a lone command with readyWhen in parallel, as runCommands does', () => {
+    expect(plan({ command: 'serve', readyWhen: 'up' })).toMatchObject({
+      parallel: true,
+      readyWhen: ['up'],
+    });
+  });
+
+  it('leaves the options runCommands rejects to JS', () => {
+    expect(
+      plan({ commands: ['a', 'b'], parallel: false, readyWhen: 'up' })
+    ).toBeUndefined();
+    expect(
+      plan({ commands: [{ command: 'a', color: 'red' }], parallel: false })
+    ).toBeUndefined();
+  });
+
+  it('plans prefixed streamed output with the project to prefix', () => {
+    vi.spyOn(output, 'logCommand').mockImplementation(() => {});
+    vi.stubEnv('NX_PREFIX_OUTPUT', 'true');
+    try {
+      const context = contextFor({ command: 'echo hi' });
+      const parsed = { ...task, overrides: { __overrides_unparsed__: [] } };
+      expect(planNativeRunCommands(context, parsed, true, {})?.prefix).toBe(
+        'proj'
+      );
+      expect(plan({ command: 'echo hi' })?.prefix).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('plans the tty option for the pty', () => {
     expect(plan({ command: 'echo hi', tty: false })?.tty).toBe(false);
   });
@@ -246,10 +295,29 @@ describe('planNativeFork', () => {
     });
   });
 
-  it('leaves prefixed output and the legacy runner to JS', () => {
+  it('plans a prefixed fork over pipes, prefixed by its project', () => {
+    vi.spyOn(output, 'logCommand').mockImplementation(() => {});
     vi.stubEnv('NX_PREFIX_OUTPUT', 'true');
-    expect(plan(contextFor('@scratch/x:build'), true)).toBeUndefined();
-    vi.stubEnv('NX_PREFIX_OUTPUT', 'false');
+    const parsed = { ...task, overrides: { __overrides_unparsed__: [] } };
+    const prefixed = (context: TaskLaunchContext, streamOutput: boolean) =>
+      planNativeFork(context, parsed, streamOutput, {}, () => '{}');
+    expect(prefixed(contextFor('@scratch/x:build'), true)).toMatchObject({
+      pty: false,
+      prefix: 'proj',
+    });
+    // Only streamed output, outside the TUI, is prefixed
+    expect(
+      prefixed(contextFor('@scratch/x:build'), false)?.prefix
+    ).toBeUndefined();
+    expect(
+      prefixed(
+        contextFor('@scratch/x:build', { tuiEnabled: true, nativeTui: true }),
+        true
+      )?.prefix
+    ).toBeUndefined();
+  });
+
+  it('leaves the legacy runner to JS', () => {
     vi.stubEnv('NX_NATIVE_COMMAND_RUNNER', 'false');
     expect(plan(contextFor('@scratch/x:build'))).toBeUndefined();
   });

@@ -240,6 +240,9 @@ fn plan(id: &str) -> Value {
     if id.starts_with("fork") {
         return fork_plan(id);
     }
+    if let Some(plan) = styled_plan(id) {
+        return plan;
+    }
     let command = match id {
         "serve" => "echo serving; sleep 30",
         "serve-crash" => "echo up; exit 3",
@@ -255,6 +258,60 @@ fn plan(id: &str) -> Value {
         "streamOutput": false,
         "parallel": false,
     })
+}
+
+/// `par-*` run their commands in parallel; `prefixed*` prefix what they
+/// stream; `*colored*` have colors on
+fn styled_plan(id: &str) -> Option<Value> {
+    let (commands, extra): (&[&str], Value) = match id {
+        "par-ok" => (&["echo one", "sleep 0.3; echo two"], json!({})),
+        "par-fail" => (&["sleep 5", "echo bad; exit 2"], json!({})),
+        "par-ready" => (
+            &[
+                "echo starting; sleep 0.3; echo up; sleep 1; echo late",
+                "sleep 1",
+            ],
+            json!({ "readyWhen": ["up"] }),
+        ),
+        "par-ready-split" => (
+            &[
+                "echo api-up; sleep 1; echo late",
+                "sleep 0.3; echo web-up; sleep 1; echo late",
+            ],
+            json!({ "readyWhen": ["api-up", "web-up"] }),
+        ),
+        "par-early" => (&["echo a"], json!({ "readyWhen": ["never", "a"] })),
+        "par-styled" => (
+            &["echo a; echo; echo b", "true"],
+            json!({ "styles": [{ "prefix": "api" }, {}] }),
+        ),
+        "par-colored" => (
+            &["echo a", "true"],
+            json!({ "styles": [{ "color": "green" }, { "color": "red" }] }),
+        ),
+        "prefixed" => (
+            &["echo hi; echo there >&2"],
+            json!({ "parallel": false, "streamOutput": true, "prefix": "proj" }),
+        ),
+        "prefixed-early" => (
+            &["echo a"],
+            json!({ "readyWhen": ["never"], "streamOutput": true, "prefix": "proj" }),
+        ),
+        _ => return None,
+    };
+    let mut plan = json!({
+        "kind": "commands",
+        "commands": commands,
+        "headers": vec!["> header\r\n\r\n"; commands.len()],
+        "cwd": std::env::temp_dir(),
+        "env": { "PATH": "/usr/bin:/bin" },
+        "streamOutput": false,
+        "parallel": true,
+    });
+    plan.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    Some(plan)
 }
 
 /// `fork` runs `FORKED`, `fork-streamed` streams it and `fork-pty*` run on a
@@ -548,6 +605,8 @@ fn orchestrator(
         parallel,
         bail,
         do_not_skip_cache: true,
+        // As picocolors with colors on
+        color_supported: ids.iter().any(|id| id.contains("colored")),
         ..Default::default()
     };
     let o = Orchestrator::new(
@@ -1444,6 +1503,134 @@ fn a_streamed_fork_writes_its_non_empty_lines_as_they_come() {
         .as_str()
         .unwrap();
     assert!(output.contains("out\r\n\n"), "{output:?}");
+}
+
+fn run_one(id: &str) -> (Rc<FakeHost>, Value) {
+    let host = run_on(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[(id, NONE)],
+        1,
+        false,
+    );
+    let result = post_run_results(&host)[id].0.clone();
+    (host, result)
+}
+
+fn output_of(result: &Value) -> &str {
+    result["terminalOutput"].as_str().unwrap()
+}
+
+#[test]
+fn parallel_commands_join_their_output_in_the_order_they_finish() {
+    let (_, result) = run_one("par-ok");
+    assert_eq!(result["status"], "success");
+    assert_eq!(
+        output_of(&result),
+        "> header\r\n\r\none\n\r\n> header\r\n\r\ntwo\n"
+    );
+}
+
+#[test]
+fn the_first_parallel_command_to_fail_stops_the_rest() {
+    let started = std::time::Instant::now();
+    let (_, result) = run_one("par-fail");
+    assert_eq!(result["status"], "failure");
+    assert_eq!(result["code"], 1);
+    let output = output_of(&result);
+    assert!(
+        output.starts_with("> header\r\n\r\nbad\n\r\n"),
+        "{output:?}"
+    );
+    assert!(
+        output.ends_with(r#"Warning: command "echo bad; exit 2" exited with non-zero status code"#),
+        "{output:?}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn ready_when_ends_the_task_once_its_text_is_printed() {
+    let (_, result) = run_one("par-ready");
+    assert_eq!(result["status"], "success");
+    // Without what the command prints later, as it keeps running
+    assert_eq!(output_of(&result), "> header\r\n\r\nstarting\nup\n");
+}
+
+#[test]
+fn ready_when_counts_strings_any_command_prints() {
+    let (_, result) = run_one("par-ready-split");
+    assert_eq!(result["status"], "success");
+    // The command that printed the last string ends the task, with its output
+    assert_eq!(output_of(&result), "> header\r\n\r\nweb-up\n");
+}
+
+#[test]
+fn commands_that_exit_before_ready_when_fail_the_task_with_the_strings_missing() {
+    let (_, result) = run_one("par-early");
+    assert_eq!(result["status"], "failure");
+    assert_eq!(
+        output_of(&result),
+        concat!(
+            "> header\r\n\r\na\n",
+            r#"Warning: command "echo a" exited before printing the readyWhen text "never""#
+        )
+    );
+}
+
+#[test]
+fn a_parallel_command_prefixes_its_lines_that_are_not_blank() {
+    let (_, result) = run_one("par-styled");
+    assert_eq!(result["status"], "success");
+    assert!(
+        output_of(&result).contains("api a\n\napi b\n"),
+        "{:?}",
+        output_of(&result)
+    );
+}
+
+#[test]
+fn a_parallel_command_colors_each_chunk_it_prints_and_nothing_else() {
+    let (_, result) = run_one("par-colored");
+    let output = output_of(&result);
+    assert!(output.contains("\x1b[32ma\n\x1b[39m"), "{output:?}");
+    // Its end of output is not a chunk
+    assert!(!output.contains("\x1b[32m\x1b[39m"), "{output:?}");
+    assert!(!output.contains("\x1b[31m"), "{output:?}");
+}
+
+#[test]
+fn prefixed_output_streams_each_line_after_the_project_to_stdout() {
+    let (host, result) = run_one("prefixed");
+    assert_eq!(result["status"], "success");
+    let mut written = calls_of(&host, "writeTaskOutput");
+    written.sort_by_key(|w| w["chunk"].as_str().unwrap().to_string());
+    // No header: run-commands streams nothing itself
+    assert_eq!(
+        written,
+        [
+            json!({ "chunk": "proj: hi\n", "stderr": false }),
+            json!({ "chunk": "proj: there\n", "stderr": false }),
+        ]
+    );
+}
+
+#[test]
+fn the_ready_when_warning_is_prefixed_too() {
+    let (host, _) = run_one("prefixed-early");
+    let written: Vec<Value> = calls_of(&host, "writeTaskOutput");
+    assert_eq!(
+        written,
+        [
+            json!({ "chunk": "proj: a\n", "stderr": false }),
+            json!({
+                "chunk": "proj: Warning: command \"echo a\" exited before printing the readyWhen text \"never\"\n",
+                "stderr": false
+            }),
+        ]
+    );
 }
 
 fn worker_json(script: &str) -> Value {
