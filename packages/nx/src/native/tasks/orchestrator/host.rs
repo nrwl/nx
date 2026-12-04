@@ -110,7 +110,7 @@ pub struct CachedTask {
     pub code: i32,
     pub expanded_outputs: Vec<String>,
     pub outputs_below_a_link: Vec<String>,
-    /// False when Rust uploaded it to the HTTP cache
+    /// False when the HTTP upload is Rust's job
     pub upload: bool,
 }
 
