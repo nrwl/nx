@@ -709,14 +709,22 @@ impl AppLifeCycle {
 
     #[napi]
     pub fn register_running_task_with_empty_parser(&self, task_id: String) {
+        self.register_running_plain_task(task_id);
+    }
+
+    pub(crate) fn register_running_plain_task(&self, task_id: String) {
         self.with_app(|app| app.register_running_non_interactive_task(task_id));
+    }
+
+    pub(crate) fn append_plain_task_output(&self, task_id: String, output: String) {
+        self.with_app(|app| app.append_task_output(task_id, output));
     }
 
     #[napi]
     pub fn append_task_output(&self, task_id: String, output: String, is_pty_output: bool) {
         // If its from a pty, we already have it in the parser, so we don't need to append it again
         if !is_pty_output {
-            self.with_app(|app| app.append_task_output(task_id, output));
+            self.append_plain_task_output(task_id, output);
         }
     }
 

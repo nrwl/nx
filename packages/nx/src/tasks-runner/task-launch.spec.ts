@@ -49,9 +49,19 @@ describe('planNativeRunCommands', () => {
     expect(
       plan(
         { commands: ['echo one', 'echo two'], parallel: false },
-        { tuiEnabled: true }
+        { tuiEnabled: true, nativeTui: true }
       )
     ).toMatchObject({ commands: ['echo one', 'echo two'] });
+  });
+
+  it('leaves the TUI to JS when the native orchestrator does not hold it', () => {
+    expect(
+      plan({ command: 'echo hi' }, { tuiEnabled: true, nativeTui: false })
+    ).toBeUndefined();
+  });
+
+  it('plans the tty option for the pty', () => {
+    expect(plan({ command: 'echo hi', tty: false })?.tty).toBe(false);
   });
 
   it('leaves a task whose planning warns under the TUI to JS', () => {
@@ -59,7 +69,7 @@ describe('planNativeRunCommands', () => {
     expect(
       plan(
         { command: 'echo hi', extra: { not: 'forwarded' } },
-        { tuiEnabled: true }
+        { tuiEnabled: true, nativeTui: true }
       )
     ).toBeUndefined();
   });

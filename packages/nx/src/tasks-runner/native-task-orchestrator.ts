@@ -555,6 +555,7 @@ export class NativeTaskOrchestrator {
       forkedProcessTaskRunner: this.forkedProcessTaskRunner,
       tasksWithPersistedOutput: this.tasksWithPersistedOutput,
       runningRunCommandsTasks: this.runningRunCommandsTasks,
+      nativeTui: !!this.tui,
     };
   }
 
@@ -1298,6 +1299,10 @@ export class NativeTaskOrchestrator {
         chunk,
         stderr ? process.stderr : process.stdout
       );
+    },
+
+    noteExternalWrite: async ({ chunk }: { chunk: string }) => {
+      output.noteExternalWrite(chunk);
     },
 
     taskProcessStarted: async ({

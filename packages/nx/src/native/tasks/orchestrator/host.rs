@@ -392,6 +392,12 @@ impl HostCalls<'_> {
         .await
     }
 
+    /// Keeps `output`'s cursor tracking right after a write it didn't make
+    pub async fn note_external_write(&self, chunk: &str) -> anyhow::Result<()> {
+        self.call_unit("noteExternalWrite", json!({ "chunk": chunk }))
+            .await
+    }
+
     /// Tells `TaskIOService`'s pid subscribers about a spawned task
     pub async fn task_process_started(&self, task_id: &str, pid: u32) -> anyhow::Result<()> {
         self.call_unit(
