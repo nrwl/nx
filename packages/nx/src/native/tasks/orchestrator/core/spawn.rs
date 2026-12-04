@@ -3,17 +3,17 @@
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
 #[cfg(unix)]
-use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::process::{Command, ExitStatus, Stdio};
+use std::os::unix::process::ExitStatusExt;
+use std::process::{ExitStatus, Stdio};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use napi::Either;
 use serde::Deserialize;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::sync::{mpsc, watch};
 
 use crate::native::profiler;
 use crate::native::pseudo_terminal::process_killer::{
@@ -22,6 +22,7 @@ use crate::native::pseudo_terminal::process_killer::{
 use crate::native::pseudo_terminal::pseudo_terminal::{
     PseudoTerminal, PseudoTerminalOptions, PtyOutput,
 };
+use crate::native::pseudo_terminal::utf8_carry::Utf8Carry;
 
 use super::super::graph::TaskIdx;
 use super::super::host::RunOutcome;
@@ -100,11 +101,6 @@ fn message_to_code(message: &str) -> i32 {
     }
 }
 
-enum Event {
-    Chunk(Vec<u8>, bool),
-    Exited(std::io::Result<ExitStatus>),
-}
-
 fn signal_to_code(status: &ExitStatus) -> i32 {
     if let Some(code) = status.code() {
         return code;
@@ -121,34 +117,63 @@ fn signal_to_code(status: &ExitStatus) -> i32 {
     }
 }
 
-/// Decodes what is complete, keeping a split character for the next chunk
-fn decode(pending: &mut Vec<u8>, bytes: Vec<u8>) -> String {
-    pending.extend(bytes);
-    let complete = match std::str::from_utf8(pending) {
-        Ok(_) => pending.len(),
-        Err(e) if e.error_len().is_none() => e.valid_up_to(),
-        Err(_) => pending.len(),
-    };
-    let rest = pending.split_off(complete);
-    let text = String::from_utf8_lossy(pending).into_owned();
-    *pending = rest;
-    text
+/// One of a child's output pipes, until it closes
+struct Pipe<R> {
+    reader: Option<R>,
+    carry: Utf8Carry,
+    buf: Vec<u8>,
 }
 
-fn read_into(mut pipe: impl Read + Send + 'static, stderr: bool, tx: mpsc::UnboundedSender<Event>) {
-    std::thread::spawn(move || {
-        let mut buf = vec![0u8; 64 * 1024];
-        loop {
-            match pipe.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    if tx.send(Event::Chunk(buf[..n].to_vec(), stderr)).is_err() {
-                        break;
-                    }
-                }
+impl<R: AsyncRead + Unpin> Pipe<R> {
+    fn new(reader: Option<R>) -> Self {
+        Self {
+            reader,
+            carry: Utf8Carry::default(),
+            buf: vec![0u8; 64 * 1024],
+        }
+    }
+
+    fn open(&self) -> bool {
+        self.reader.is_some()
+    }
+
+    /// The next decoded text; closes the pipe at its end
+    async fn read(&mut self) -> String {
+        let Some(reader) = self.reader.as_mut() else {
+            return String::new();
+        };
+        match reader.read(&mut self.buf).await {
+            Ok(n) if n > 0 => self.carry.feed(&self.buf[..n]),
+            _ => {
+                self.reader = None;
+                self.carry.flush()
             }
         }
-    });
+    }
+}
+
+/// `/bin/sh -c`, as `RunningNodeProcess` spawns it with `shell` and `detached`
+fn plain_command(command: &str, plan: &CommandsPlan) -> tokio::process::Command {
+    let mut sh = tokio::process::Command::new("/bin/sh");
+    sh.arg("-c")
+        .arg(command)
+        .current_dir(&plan.cwd)
+        .env_clear()
+        .envs(&plan.env)
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // A session of its own, so reading the inherited terminal can't stop it
+    // with SIGTTIN
+    #[cfg(unix)]
+    unsafe {
+        sh.pre_exec(|| {
+            nix::unistd::setsid()
+                .map(drop)
+                .map_err(std::io::Error::from)
+        });
+    }
+    sh
 }
 
 impl Orchestrator {
@@ -176,7 +201,6 @@ impl Orchestrator {
         handle: &SpawnedTask,
     ) -> anyhow::Result<RunOutcome> {
         let id = self.id(task);
-        let calls = self.calls();
         let mut output = String::new();
         if plan.pty {
             let code = self.run_pty_command(&id, plan, handle, &mut output).await?;
@@ -191,20 +215,14 @@ impl Orchestrator {
                 code = 143;
                 break;
             }
-            output.push_str(header);
-            if plan.stream_output {
-                calls.write_task_output(header, false).await?;
-            }
+            self.emit(header, false, plan, &mut output).await?;
             code = self
                 .run_command(&id, command, plan, handle, &mut output)
                 .await?;
             if code != 0 {
                 let warning =
                     format!("Warning: command \"{command}\" exited with non-zero status code");
-                if plan.stream_output {
-                    calls.write_task_output(&warning, true).await?;
-                }
-                output.push_str(&warning);
+                self.emit(&warning, true, plan, &mut output).await?;
                 if plan.parallel {
                     code = 1;
                 }
@@ -227,47 +245,19 @@ impl Orchestrator {
     ) -> anyhow::Result<i32> {
         let calls = self.calls();
         let spawn_start = profiler::start();
-        let mut sh = Command::new("/bin/sh");
-        // Detached, as `RunningNodeProcess` spawns it
-        #[cfg(unix)]
-        sh.process_group(0);
-        let spawned = sh
-            .arg("-c")
-            .arg(command)
-            .current_dir(&plan.cwd)
-            .env_clear()
-            .envs(&plan.env)
-            .stdin(Stdio::inherit())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn();
+        let spawned = plain_command(command, plan).spawn();
         profiler::record("orchestrator:spawn", spawn_start);
         let mut child = match spawned {
             Ok(child) => child,
             Err(e) => {
                 let message = format!("Error: spawn /bin/sh {e}");
-                if plan.stream_output {
-                    calls.write_task_output(&message, true).await?;
-                }
-                output.push_str(&message);
+                self.emit(&message, true, plan, output).await?;
                 return Ok(1);
             }
         };
-        let pid = child.id();
+        let pid = child.id().expect("a child not yet waited on has a pid");
         handle.pid.set(Some(pid));
         self.live_pids().lock().unwrap().insert(pid);
-
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        read_into(
-            child.stdout.take().expect("piped stdout"),
-            false,
-            tx.clone(),
-        );
-        read_into(child.stderr.take().expect("piped stderr"), true, tx);
-        let (exit_tx, mut exit_rx) = oneshot::channel();
-        std::thread::spawn(move || {
-            let _ = exit_tx.send(child.wait());
-        });
         if let Some(task_processes) = &self.config.task_processes {
             task_processes.register_task_process(id.to_string(), pid as i32);
         }
@@ -275,58 +265,55 @@ impl Orchestrator {
             calls.task_process_started(id, pid).await?;
         }
 
-        let mut pending = [Vec::new(), Vec::new()];
-        let mut on_chunk = async |event: Event, output: &mut String| -> anyhow::Result<()> {
-            if let Event::Chunk(bytes, stderr) = event {
-                let text = decode(&mut pending[stderr as usize], bytes);
-                if !text.is_empty() {
-                    if plan.stream_output {
-                        calls.write_task_output(&text, stderr).await?;
-                    }
-                    output.push_str(&text);
-                }
-            }
-            Ok(())
-        };
-
+        let mut stdout = Pipe::new(child.stdout.take());
+        let mut stderr = Pipe::new(child.stderr.take());
         let status = loop {
             tokio::select! {
                 biased;
-                Some(event) = rx.recv() => on_chunk(event, output).await?,
-                status = &mut exit_rx => break Event::Exited(
-                    status.unwrap_or_else(|_| Err(std::io::Error::other("the child was lost")))
-                ),
+                text = stdout.read(), if stdout.open() => self.emit(&text, false, plan, output).await?,
+                text = stderr.read(), if stderr.open() => self.emit(&text, true, plan, output).await?,
+                status = child.wait() => {
+                    // Reaped: its pid may be reused from here on
+                    handle.pid.set(None);
+                    self.live_pids().lock().unwrap().remove(&pid);
+                    break status;
+                }
             }
         };
-        handle.pid.set(None);
-        self.live_pids().lock().unwrap().remove(&pid);
 
         let drain = tokio::time::sleep(DRAIN_AFTER_EXIT);
         tokio::pin!(drain);
-        loop {
+        while stdout.open() || stderr.open() {
             tokio::select! {
                 biased;
-                event = rx.recv() => match event {
-                    Some(event) => on_chunk(event, output).await?,
-                    None => break,
-                },
+                text = stdout.read(), if stdout.open() => self.emit(&text, false, plan, output).await?,
+                text = stderr.read(), if stderr.open() => self.emit(&text, true, plan, output).await?,
                 _ = &mut drain => break,
             }
         }
-        for (stderr, rest) in pending.iter().enumerate() {
-            if !rest.is_empty() {
-                let text = String::from_utf8_lossy(rest).into_owned();
-                if plan.stream_output {
-                    calls.write_task_output(&text, stderr == 1).await?;
-                }
-                output.push_str(&text);
-            }
-        }
+        // A descendant still holds a pipe: keep what arrived
+        self.emit(&stdout.carry.flush(), false, plan, output)
+            .await?;
+        self.emit(&stderr.carry.flush(), true, plan, output).await?;
 
-        Ok(match status {
-            Event::Exited(Ok(status)) => signal_to_code(&status),
-            _ => 1,
-        })
+        Ok(status.map_or(1, |status| signal_to_code(&status)))
+    }
+
+    async fn emit(
+        &self,
+        text: &str,
+        stderr: bool,
+        plan: &CommandsPlan,
+        output: &mut String,
+    ) -> anyhow::Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        if plan.stream_output {
+            self.calls().write_task_output(text, stderr).await?;
+        }
+        output.push_str(text);
+        Ok(())
     }
 
     async fn run_pty_command(
@@ -430,7 +417,26 @@ impl Orchestrator {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode, message_to_code};
+    use super::{CommandsPlan, message_to_code, plain_command};
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_plain_command_runs_in_a_session_of_its_own() {
+        let plan = CommandsPlan {
+            commands: vec![],
+            headers: vec![],
+            cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+            env: Default::default(),
+            stream_output: false,
+            parallel: false,
+            pty: false,
+        };
+        let mut child = plain_command("sleep 1", &plan).spawn().unwrap();
+        let pid = nix::unistd::Pid::from_raw(child.id().unwrap() as i32);
+        let session = nix::unistd::getsid(Some(pid));
+        child.kill().await.unwrap();
+        assert_eq!(session, Ok(pid));
+    }
 
     #[test]
     fn message_to_code_reads_portable_pty_exit_messages() {
@@ -440,19 +446,5 @@ mod tests {
         assert_eq!(message_to_code("Terminated by Interrupt"), 130);
         assert_eq!(message_to_code("Terminated by Segmentation fault"), 128);
         assert_eq!(message_to_code("garbage"), 1);
-    }
-
-    #[test]
-    fn decode_keeps_a_split_character_for_the_next_chunk() {
-        let mut pending = Vec::new();
-        assert_eq!(decode(&mut pending, b"caf\xc3".to_vec()), "caf");
-        assert_eq!(decode(&mut pending, b"\xa9!".to_vec()), "é!");
-        assert!(pending.is_empty());
-    }
-
-    #[test]
-    fn decode_replaces_invalid_bytes() {
-        let mut pending = Vec::new();
-        assert_eq!(decode(&mut pending, b"a\xffb".to_vec()), "a\u{fffd}b");
     }
 }

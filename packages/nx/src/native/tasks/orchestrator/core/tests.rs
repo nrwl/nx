@@ -149,6 +149,7 @@ fn run(
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
+        .enable_io()
         .build()
         .unwrap();
     let local = tokio::task::LocalSet::new();
