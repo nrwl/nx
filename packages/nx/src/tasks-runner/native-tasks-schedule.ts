@@ -30,6 +30,7 @@ export function toOrchestratorTaskGraph(
         id,
         project: task.target.project,
         target: task.target.target,
+        configuration: task.target.configuration,
         continuous: !!task.continuous,
         parallelism: task.parallelism !== false,
         cache: !!task.cache,
@@ -110,6 +111,17 @@ export async function readScheduleInitData(
         Object.values(taskGraph.tasks).map((t) => t.target)
       )) ?? {})
     : {};
+  return {
+    estimatedTaskTimings,
+    projectDependencies: readProjectDependencies(projectGraph, taskGraph),
+  };
+}
+
+/** How many projects depend on each task's project, for the schedule's order */
+export function readProjectDependencies(
+  projectGraph: ProjectGraph,
+  taskGraph: TaskGraph
+) {
   const reverseProjectGraph = reverse(projectGraph);
   const projectDependencies: Record<string, number> = {};
   for (const task of Object.values(taskGraph.tasks)) {
@@ -118,7 +130,7 @@ export async function readScheduleInitData(
       reverseProjectGraph
     ).length;
   }
-  return { estimatedTaskTimings, projectDependencies };
+  return projectDependencies;
 }
 
 /**

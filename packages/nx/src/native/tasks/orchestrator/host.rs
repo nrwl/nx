@@ -120,7 +120,6 @@ pub struct RunOutcome {
 #[derive(Deserialize, Debug, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct InitData {
-    pub estimated_task_timings: HashMap<String, f64>,
     pub project_dependencies: HashMap<String, f64>,
 }
 

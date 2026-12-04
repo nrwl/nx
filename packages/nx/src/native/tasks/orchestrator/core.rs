@@ -17,6 +17,7 @@ use tokio::sync::Notify;
 
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
+use crate::native::tasks::types::TaskTarget;
 
 use super::graph::{IndexedTaskGraph, OrchestratorTask, TaskIdx};
 use super::host::{
@@ -143,6 +144,7 @@ struct State {
 pub type ReadinessFn = dyn Fn(&str) -> Option<TaskReadiness>;
 pub type ReadinessSource = Box<ReadinessFn>;
 pub type ReadyUrlSource = Box<dyn Fn(&str) -> Option<String>>;
+pub type EstimatesSource = Box<dyn Fn(Vec<TaskTarget>) -> anyhow::Result<HashMap<String, f64>>>;
 
 pub struct Orchestrator {
     host: Rc<dyn Host>,
@@ -152,6 +154,7 @@ pub struct Orchestrator {
     tracker: Option<TaskInvocationTracker>,
     readiness_source: Option<ReadinessSource>,
     ready_url_source: Option<ReadyUrlSource>,
+    estimates_source: Option<EstimatesSource>,
     pid: u32,
     schedule: RefCell<TasksSchedule>,
     st: RefCell<State>,
@@ -222,6 +225,7 @@ impl Orchestrator {
         tracker: Option<TaskInvocationTracker>,
         readiness_source: Option<ReadinessSource>,
         ready_url_source: Option<ReadyUrlSource>,
+        estimates_source: Option<EstimatesSource>,
     ) -> Rc<Self> {
         let schedule = TasksSchedule::new(Arc::clone(&graph), config.probed_producers.clone());
         Rc::new(Self {
@@ -237,6 +241,7 @@ impl Orchestrator {
             tracker,
             readiness_source,
             ready_url_source,
+            estimates_source,
             pid: std::process::id(),
             wake: Notify::new(),
             stop: Notify::new(),
@@ -384,16 +389,36 @@ impl Orchestrator {
         if let Some(tracker) = &self.tracker {
             tracker.cleanup_stale()?;
         }
-        let data = self.calls().init().await?;
+        let calls = self.calls();
+        // `init` is polled first, so JS works on it while the query runs
+        let (data, estimates) =
+            futures::join!(calls.init(), async { self.estimated_task_timings() });
         self.schedule
             .borrow_mut()
-            .init(data.estimated_task_timings, data.project_dependencies);
+            .init(estimates?, data?.project_dependencies);
         self.schedule_next_tasks().await?;
         if self.config.tui_enabled {
             let timings = self.schedule.borrow().estimated_task_timings().clone();
             self.calls().set_estimated_task_timings(&timings).await?;
         }
         Ok(())
+    }
+
+    fn estimated_task_timings(&self) -> anyhow::Result<HashMap<String, f64>> {
+        let Some(source) = &self.estimates_source else {
+            return Ok(HashMap::new());
+        };
+        source(
+            self.graph
+                .tasks
+                .iter()
+                .map(|t| TaskTarget {
+                    project: t.project.clone(),
+                    target: t.target.clone(),
+                    configuration: t.configuration.clone(),
+                })
+                .collect(),
+        )
     }
 
     /// `run()` after `init()`, up to cleanup. The caller races it with a stop.
