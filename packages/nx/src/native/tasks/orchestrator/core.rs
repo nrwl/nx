@@ -150,8 +150,6 @@ struct State {
     running_batch: Option<SharedUnit>,
     /// Tasks whose processes this thread spawns, from their plan until they end
     spawned: HashMap<TaskIdx, Rc<run_commands::SpawnedTask>>,
-    /// `perform_cleanup` has begun
-    cleaning_up: bool,
     /// Plans made ahead for queued tasks; `None` starts through `runTask`
     plans: HashMap<TaskIdx, Option<TaskPlan>>,
     /// In-flight `planTasks` calls, by task
@@ -684,14 +682,26 @@ impl Orchestrator {
         self.calls()
             .performance_mark("task-execution:start")
             .await?;
-        let continuous_loops =
-            (0..continuous).map(|_| self.execute_continuous_task_loop(continuous));
-        let (coordinator, continuous_loops) = futures::join!(
-            self.execute_coordinator_loop(self.config.do_not_skip_cache, discrete),
-            futures::future::try_join_all(continuous_loops)
-        );
-        coordinator?;
-        continuous_loops?;
+        let this = Rc::clone(self);
+        let coordinator = self.spawn(async move {
+            this.execute_coordinator_loop(this.config.do_not_skip_cache, discrete)
+                .await
+        });
+        let continuous_loops = (0..continuous).map(|_| {
+            let this = Rc::clone(self);
+            self.spawn(async move { this.execute_continuous_task_loop(continuous).await })
+        });
+        // As `Promise.all`, the first error ends the wait and the rest run on
+        let loops = std::iter::once(coordinator)
+            .chain(continuous_loops)
+            .map(|handle| async move {
+                match handle.await {
+                    Ok(Ok(result)) => result,
+                    Ok(Err(panic)) => panic!("{panic}"),
+                    Err(e) => Err(e.into()),
+                }
+            });
+        futures::future::try_join_all(loops).await?;
         Ok(())
     }
 
@@ -2124,7 +2134,6 @@ impl Orchestrator {
         let calls = self.calls();
         let probes_stopped = calls.stop_readiness_probes();
 
-        self.st().cleaning_up = true;
         let reason = if self.stop_requested() {
             StopReason::Interrupted
         } else {

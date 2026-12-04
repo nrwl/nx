@@ -37,9 +37,11 @@ use super::super::host::RunOutcome;
 use super::Orchestrator;
 use super::output_style::{self, CommandStyle, Prefixer};
 
+#[cfg(unix)]
 mod parallel;
 #[cfg(unix)]
 use super::{node_fork, plain_child};
+#[cfg(unix)]
 use parallel::ParallelChild;
 
 /// As `whenStdioClosed`: a descendant can hold the pipes open. JS waits on a
@@ -148,8 +150,8 @@ struct Ipc<'a> {
 }
 
 pub(super) struct SpawnedTask {
-    /// The commands running now; each leaves once it is reaped
-    pids: RefCell<HashSet<u32>>,
+    /// The commands running now, each until it is reaped, and whether it was signaled
+    pids: RefCell<HashMap<u32, bool>>,
     pub(super) killed: Cell<bool>,
     /// Its first process started, with its TUI pane; or it ended without one
     started: watch::Sender<bool>,
@@ -159,6 +161,19 @@ pub(super) struct SpawnedTask {
 impl SpawnedTask {
     pub(super) async fn wait_started(&self) {
         let _ = self.started.subscribe().wait_for(|started| *started).await;
+    }
+
+    /// Those of `pids` not signaled yet, now marked signaled: as
+    /// `RunningNodeProcess.kill`, each process gets one SIGTERM
+    fn first_signals(&self, pids: impl IntoIterator<Item = u32>) -> Vec<u32> {
+        let mut running = self.pids.borrow_mut();
+        pids.into_iter()
+            .filter(|pid| {
+                running
+                    .get_mut(pid)
+                    .is_some_and(|signaled| !std::mem::replace(signaled, true))
+            })
+            .collect()
     }
 }
 
@@ -278,7 +293,7 @@ impl Orchestrator {
     /// The handle a kill finds a task's processes by, from before they start
     pub(super) fn spawned_handle(&self, task: TaskIdx) -> Rc<SpawnedTask> {
         let handle = Rc::new(SpawnedTask {
-            pids: RefCell::new(HashSet::new()),
+            pids: RefCell::default(),
             killed: Cell::new(false),
             started: watch::Sender::new(false),
             done: watch::Sender::new(false),
@@ -402,6 +417,16 @@ impl Orchestrator {
         anyhow::bail!("plain commands run only on unix")
     }
 
+    #[cfg(not(unix))]
+    async fn run_parallel(
+        self: &Rc<Self>,
+        _: TaskIdx,
+        _: &CommandsPlan,
+        _: &Rc<SpawnedTask>,
+    ) -> anyhow::Result<RunOutcome> {
+        anyhow::bail!("plain commands run only on unix")
+    }
+
     #[cfg(unix)]
     #[allow(clippy::too_many_arguments)]
     async fn run_command(
@@ -424,6 +449,11 @@ impl Orchestrator {
                     .await
             }
             Err(e) => {
+                // The 'error' event reaches no output listener to prefix it
+                let stream = match stream {
+                    Stream::Prefixed(_) => Stream::Off,
+                    stream => stream,
+                };
                 let message = format!("Error: spawn /bin/sh {e}");
                 self.emit(&message, true, stream, output).await?;
                 Ok(1)
@@ -544,12 +574,8 @@ impl Orchestrator {
         use tokio::sync::oneshot;
 
         let pid = child.pid;
-        handle.pids.borrow_mut().insert(pid);
+        handle.pids.borrow_mut().entry(pid).or_insert(false);
         self.live_pids().lock().unwrap().insert(pid);
-        // A kill during an await before the spawn found no pid to signal
-        if handle.killed.get() {
-            kill_process_tree_graceful(pid as i32, Some(Either::A("SIGTERM".into())), None).await;
-        }
         if let Some(task_processes) = &self.config.task_processes {
             task_processes.register_task_process(id.to_string(), pid as i32);
         }
@@ -567,6 +593,15 @@ impl Orchestrator {
                 let _ = plain_child::reap(pid);
             }
         });
+        // A kill during an await before the spawn found no pid to signal. Not
+        // awaited: until the loop below reaps it, a zombie looks alive.
+        if handle.killed.get() && !handle.first_signals([pid]).is_empty() {
+            tokio::task::spawn_local(kill_process_tree_graceful(
+                pid as i32,
+                Some(Either::A("SIGTERM".into())),
+                None,
+            ));
+        }
         if self.config.notify_task_pids {
             self.calls().task_process_started(id, pid).await?;
         }
@@ -678,10 +713,10 @@ impl Orchestrator {
         stream: Stream<'_>,
         output: &mut String,
     ) -> anyhow::Result<()> {
-        if let (Some(id), Some(tui)) = (pane, &self.config.tui) {
-            if !text.is_empty() {
-                tui.append_plain_task_output(id.to_string(), text.to_string());
-            }
+        if let (Some(id), Some(tui)) = (pane, &self.config.tui)
+            && !text.is_empty()
+        {
+            tui.append_plain_task_output(id.to_string(), text.to_string());
         }
         self.emit(text, stderr, stream, output).await
     }
@@ -892,10 +927,10 @@ impl Orchestrator {
             }
         };
         let pid = pid as u32;
-        handle.pids.borrow_mut().insert(pid);
+        handle.pids.borrow_mut().insert(pid, false);
         self.live_pids().lock().unwrap().insert(pid);
         // A kill that came while the pty opened found no pid to signal
-        if handle.killed.get() {
+        if handle.killed.get() && !handle.first_signals([pid]).is_empty() {
             kill_process_tree_graceful(pid as i32, Some(Either::A("SIGTERM".into())), None).await;
         }
         if let Some(tui) = &self.config.tui {
@@ -945,8 +980,8 @@ impl Orchestrator {
             return false;
         };
         handle.killed.set(true);
-        let pids: Vec<u32> = handle.pids.borrow().iter().copied().collect();
-        futures::future::join_all(pids.into_iter().map(|pid| {
+        let running: Vec<u32> = handle.pids.borrow().keys().copied().collect();
+        futures::future::join_all(handle.first_signals(running).into_iter().map(|pid| {
             kill_process_tree_graceful(pid as i32, Some(Either::A("SIGTERM".into())), None)
         }))
         .await;

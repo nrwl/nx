@@ -19,9 +19,14 @@ use super::super::output_style::{self, CommandStyle, Prefixer};
 use super::super::{Orchestrator, plain_child};
 use super::{CommandsPlan, SpawnedTask, Stream};
 
+/// Each says whether a sibling had failed when it was sent, as JS reads it then
 enum Event {
     /// This command's output completed `readyWhen`; its output so far
-    Ready { index: usize, output: String },
+    Ready {
+        index: usize,
+        output: String,
+        sibling_failed: bool,
+    },
     /// Exited non-zero, while its output may still be unread
     FailedExit { index: usize },
     /// Exited and its output was read
@@ -29,6 +34,7 @@ enum Event {
         index: usize,
         code: i32,
         output: String,
+        sibling_failed: bool,
     },
 }
 
@@ -36,6 +42,8 @@ struct Shared {
     ready_when: Vec<String>,
     /// `readyWhenStatus`: found by any command
     found: RefCell<Vec<bool>>,
+    /// Each command's `exitedWithFailure`, set at its exit, before its output is read
+    failed: RefCell<Vec<bool>>,
     events: mpsc::UnboundedSender<Event>,
     colors: bool,
 }
@@ -57,8 +65,6 @@ pub(in super::super) struct ParallelChild {
     shared: Rc<Shared>,
     pid: Cell<Option<u32>>,
     exited: Cell<bool>,
-    /// `exitedWithFailure`, set at the exit, before the output is read
-    failed: Cell<bool>,
     /// One set per stream, so a string never spans stdout and stderr
     matchers: [RefCell<Vec<ReadyMatcher>>; 2],
 }
@@ -85,7 +91,6 @@ impl ParallelChild {
             style,
             pid: Cell::new(None),
             exited: Cell::new(false),
-            failed: Cell::new(false),
             matchers: [matchers(), matchers()],
             shared,
         }
@@ -103,12 +108,25 @@ impl ParallelChild {
         }
     }
 
+    fn failed(&self) -> bool {
+        self.shared.failed.borrow()[self.index]
+    }
+
+    fn sibling_failed(&self) -> bool {
+        let failed = self.shared.failed.borrow();
+        failed
+            .iter()
+            .enumerate()
+            .any(|(i, &f)| f && i != self.index)
+    }
+
     /// A chunk as the command printed it, after `output` took it in
     pub(in super::super) fn chunk(&self, raw: &str, stderr: bool, output: &str) {
         if !self.shared.ready_when.is_empty() && self.completes_ready_when(raw, stderr) {
             let _ = self.shared.events.send(Event::Ready {
                 index: self.index,
                 output: output.to_string(),
+                sibling_failed: self.sibling_failed(),
             });
         }
     }
@@ -118,7 +136,7 @@ impl ParallelChild {
     fn completes_ready_when(&self, chunk: &str, stderr: bool) -> bool {
         let all = |found: &[bool]| found.iter().all(|&f| f);
         let mut found = self.shared.found.borrow_mut();
-        if all(&found) && !self.failed.get() {
+        if all(&found) && !self.failed() {
             return false;
         }
         let mut matched_now = false;
@@ -144,12 +162,39 @@ impl ParallelChild {
 
     pub(in super::super) fn exited(&self, code: i32) {
         self.exited.set(true);
-        self.failed.set(code != 0);
+        self.shared.failed.borrow_mut()[self.index] = code != 0;
         if code != 0 {
             let _ = self
                 .shared
                 .events
                 .send(Event::FailedExit { index: self.index });
+        }
+    }
+}
+
+/// Sends a command's `Done`, or a failure if its watcher ends without one
+struct DoneReport {
+    child: Rc<ParallelChild>,
+    events: mpsc::UnboundedSender<Event>,
+    sent: bool,
+}
+
+impl DoneReport {
+    fn send(&mut self, code: i32, output: String) {
+        self.sent = true;
+        let _ = self.events.send(Event::Done {
+            index: self.child.index,
+            code,
+            output,
+            sibling_failed: self.child.sibling_failed(),
+        });
+    }
+}
+
+impl Drop for DoneReport {
+    fn drop(&mut self) {
+        if !self.sent {
+            self.send(1, String::new());
         }
     }
 }
@@ -176,17 +221,6 @@ fn exited_before_ready_warning(plan: &CommandsPlan, found: &[bool]) -> String {
 }
 
 impl Orchestrator {
-    #[cfg(not(unix))]
-    pub(in super::super) async fn run_parallel(
-        self: &Rc<Self>,
-        _: TaskIdx,
-        _: &CommandsPlan,
-        _: &Rc<SpawnedTask>,
-    ) -> anyhow::Result<RunOutcome> {
-        anyhow::bail!("plain commands run only on unix")
-    }
-
-    #[cfg(unix)]
     pub(in super::super) async fn run_parallel(
         self: &Rc<Self>,
         task: TaskIdx,
@@ -219,21 +253,32 @@ impl Orchestrator {
         let shared = Rc::new(Shared {
             ready_when: plan.ready_when.clone(),
             found: RefCell::new(vec![false; plan.ready_when.len()]),
+            failed: RefCell::new(vec![false; plan.commands.len()]),
             events: events.clone(),
             colors,
         });
 
+        // Each `RunningNodeProcess` prints its header as it starts, before
+        // any command's output can be read
+        let mut outputs = Vec::with_capacity(plan.commands.len());
+        for header in &plan.headers {
+            let mut output = String::new();
+            self.emit(header, false, quiet, &mut output).await?;
+            outputs.push(output);
+        }
         let mut children = Vec::with_capacity(plan.commands.len());
-        for (index, (command, header)) in plan.commands.iter().zip(&plan.headers).enumerate() {
+        for (index, (command, mut output)) in plan.commands.iter().zip(outputs).enumerate() {
             let child = Rc::new(ParallelChild::new(
                 index,
                 plan.styles.get(index).cloned(),
                 Rc::clone(&shared),
             ));
             children.push(Rc::clone(&child));
-            let mut output = String::new();
-            // `RunningNodeProcess` prints it as it starts
-            self.emit(header, false, quiet, &mut output).await?;
+            let mut report = DoneReport {
+                child: Rc::clone(&child),
+                events: events.clone(),
+                sent: false,
+            };
             let spawned = plain_child::spawn(
                 command,
                 &plan.cwd,
@@ -248,24 +293,15 @@ impl Orchestrator {
                         .style(&format!("Error: spawn /bin/sh {e}"))
                         .into_owned();
                     self.emit(&message, true, quiet, &mut output).await?;
-                    let _ = events.send(Event::Done {
-                        index,
-                        code: 1,
-                        output,
-                    });
+                    report.send(1, output);
                     continue;
                 }
             };
             let pid = process.pid;
             child.pid.set(Some(pid));
-            // Before its watcher runs, so a kill finds it
-            handle.pids.borrow_mut().insert(pid);
-            let (this, handle, prefixer, events) = (
-                Rc::clone(self),
-                Rc::clone(handle),
-                prefixer.clone(),
-                events.clone(),
-            );
+            // Before its watcher runs, so a kill or a sibling's failure finds it
+            handle.pids.borrow_mut().insert(pid, false);
+            let (this, handle, prefixer) = (Rc::clone(self), Rc::clone(handle), prefixer.clone());
             let (id, stream_output, has_pane) = (id.clone(), plan.stream_output, pane.is_some());
             self.spawn(async move {
                 let stream = match &prefixer {
@@ -286,17 +322,14 @@ impl Orchestrator {
                     )
                     .await
                     .unwrap_or(1);
-                let _ = events.send(Event::Done {
-                    index,
-                    code,
-                    output,
-                });
+                report.send(code, output);
             });
         }
         drop(events);
 
         if plan.ready_when.is_empty() {
-            self.until_all_exit(plan, &children, &mut rx, quiet).await
+            self.until_all_exit(plan, &children, &mut rx, quiet, handle)
+                .await
         } else {
             self.until_ready(
                 &id,
@@ -324,44 +357,47 @@ impl Orchestrator {
         children: &[Rc<ParallelChild>],
         failed: &mut Option<usize>,
         index: usize,
+        handle: &SpawnedTask,
     ) {
         if failed.is_some() {
             return;
         }
         *failed = Some(index);
-        for child in children {
-            // An exited command's pid is free for reuse
-            if let Some(pid) = child.pid.get()
-                && child.index != index
-                && !child.exited.get()
-            {
-                self.kill_command(pid);
-            }
+        // An exited command's pid is free for reuse
+        let running = children
+            .iter()
+            .filter(|child| child.index != index && !child.exited.get())
+            .filter_map(|child| child.pid.get());
+        for pid in handle.first_signals(running) {
+            self.kill_command(pid);
         }
     }
 
-    #[cfg(unix)]
     async fn until_all_exit(
         self: &Rc<Self>,
         plan: &CommandsPlan,
         children: &[Rc<ParallelChild>],
         rx: &mut mpsc::UnboundedReceiver<Event>,
         quiet: Stream<'_>,
+        handle: &SpawnedTask,
     ) -> anyhow::Result<RunOutcome> {
         let mut outputs = Vec::with_capacity(children.len());
         let mut failed = None;
         while outputs.len() < children.len() {
             match rx.recv().await {
-                Some(Event::FailedExit { index }) => self.fail_fast(children, &mut failed, index),
+                Some(Event::FailedExit { index }) => {
+                    self.fail_fast(children, &mut failed, index, handle)
+                }
                 Some(Event::Done {
                     index,
                     code,
                     output,
+                    ..
                 }) => {
                     // In the order they finish
                     outputs.push(output);
                     if code != 0 {
-                        self.fail_fast(children, &mut failed, index);
+                        self.fail_fast(children, &mut failed, index, handle);
                     }
                 }
                 Some(Event::Ready { .. }) => {}
@@ -386,7 +422,6 @@ impl Orchestrator {
 
     /// Ends at the first command to complete `readyWhen` or to fail, or once
     /// all exit without it. The commands still running keep running.
-    #[cfg(unix)]
     #[allow(clippy::too_many_arguments)]
     async fn until_ready(
         &self,
@@ -398,8 +433,6 @@ impl Orchestrator {
         quiet: Stream<'_>,
         prefixer: Option<&Prefixer>,
     ) -> anyhow::Result<RunOutcome> {
-        let sibling_failed =
-            |index: usize| children.iter().any(|c| c.index != index && c.failed.get());
         let found = |children: &[Rc<ParallelChild>]| children[0].shared.found.borrow().clone();
         // What each command left once it exited without settling the task
         let mut closed: Vec<Option<String>> = vec![None; children.len()];
@@ -407,20 +440,23 @@ impl Orchestrator {
             let settled = match rx.recv().await {
                 // A failed command reports once its output is read: the text
                 // a sibling prints meanwhile must not hide it
-                Some(Event::Ready { index, output }) if !sibling_failed(index) => {
-                    Some((index, 0, output))
-                }
+                Some(Event::Ready {
+                    index,
+                    output,
+                    sibling_failed: false,
+                }) => Some((index, 0, output)),
                 Some(Event::Ready { .. } | Event::FailedExit { .. }) => None,
                 Some(Event::Done {
                     index,
                     code,
                     output,
+                    sibling_failed,
                 }) => {
                     if code == 0 && !found(children).iter().all(|&f| f) {
                         // Kept for the warning, should all exit like this
                         closed[index] = Some(output);
                         None
-                    } else if code == 0 && sibling_failed(index) {
+                    } else if code == 0 && sibling_failed {
                         closed[index] = Some(String::new());
                         None
                     } else {
