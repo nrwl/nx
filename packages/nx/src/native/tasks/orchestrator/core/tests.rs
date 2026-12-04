@@ -130,6 +130,10 @@ struct FakeHost {
     tracker: RefCell<Option<TaskInvocationTracker>>,
     /// Each `writeTaskOutput` takes this long
     write_delay: Duration,
+    /// Calls of these kinds fail
+    failing_calls: Vec<&'static str>,
+    /// Calls of these kinds take this long
+    slow_calls: Vec<(&'static str, Duration)>,
 }
 
 /// Hashes `id` as `p-{id}`, and keeps the envs it was given
@@ -276,7 +280,7 @@ fn plan(id: &str) -> Value {
 /// stream; `*colored*` have colors on
 fn styled_plan(id: &str) -> Option<Value> {
     let (commands, extra): (&[&str], Value) = match id {
-        "par-ok" => (&["echo one", "sleep 0.3; echo two"], json!({})),
+        "par-ok" => (&["sleep 0.3; echo one", "echo two"], json!({})),
         "par-fail" => (&["sleep 5", "echo bad; exit 2"], json!({})),
         "par-ready" => (
             &[
@@ -293,6 +297,25 @@ fn styled_plan(id: &str) -> Option<Value> {
             json!({ "readyWhen": ["api-up", "web-up"] }),
         ),
         "par-early" => (&["echo a"], json!({ "readyWhen": ["never", "a"] })),
+        // Printed by a grandchild after the command exits non-zero
+        "par-ready-after-exit" => (
+            &["(sleep 0.2; echo READY) & exit 1"],
+            json!({ "readyWhen": ["READY"] }),
+        ),
+        "par-tail-after-sibling-ready" => (
+            &[
+                "(sleep 0.4; echo TAIL) & exit 1",
+                "sleep 0.2; echo READY; sleep 1",
+            ],
+            json!({ "readyWhen": ["READY"] }),
+        ),
+        "par-ready-after-sibling-ready" => (
+            &[
+                "(sleep 0.4; echo READY) & exit 1",
+                "sleep 0.2; echo READY; sleep 1",
+            ],
+            json!({ "readyWhen": ["READY"] }),
+        ),
         "par-styled" => (
             &["echo a; echo; echo b", "true"],
             json!({ "styles": [{ "prefix": "api" }, {}] }),
@@ -326,7 +349,8 @@ fn styled_plan(id: &str) -> Option<Value> {
     Some(plan)
 }
 
-/// `fork` runs `FORKED`, `fork-streamed` streams it and `fork-pty*` run on a
+/// `fork` runs `FORKED`, `fork-streamed` streams it, `fork-prefixed` prefixes
+/// it and `fork-pty*` run on a
 /// pty; the rest are named for what goes wrong
 fn fork_plan(id: &str) -> Value {
     let script = match id {
@@ -353,9 +377,10 @@ fn fork_plan(id: &str) -> Value {
         "cwd": std::env::temp_dir(),
         "env": { "PATH": "/usr/bin:/bin" },
         "message": message,
-        "streamOutput": id == "fork-streamed",
+        "streamOutput": matches!(id, "fork-streamed" | "fork-prefixed"),
         "pty": id.starts_with("fork-pty"),
         "commandLabel": format!("nx run {id}:build"),
+        "prefix": (id == "fork-prefixed").then_some("proj"),
     })
 }
 
@@ -406,6 +431,12 @@ impl Host for FakeHost {
                     .lock()
                     .unwrap()
                     .push(format!("{kind} {}", ids.join(",")));
+            }
+            if let Some((_, delay)) = self.slow_calls.iter().find(|(k, _)| *k == kind) {
+                tokio::time::sleep(*delay).await;
+            }
+            if self.failing_calls.contains(&kind) {
+                anyhow::bail!("{kind} failed");
             }
             let each = |value: &dyn Fn(&str) -> Value| {
                 Value::Object(ids.iter().map(|id| (id.clone(), value(id))).collect())
@@ -1473,7 +1504,101 @@ fn a_server_killed_while_its_header_is_written_does_not_keep_running() {
         false,
     );
     // Its 30s sleep would hold the runtime's end
-    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+/// Runs `serve-unchecked`, needed by `app`, until the run ends or fails
+fn run_unchecked_server(host: FakeHost) -> (Rc<FakeHost>, anyhow::Result<()>) {
+    let (host, o) = orchestrator(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("serve-unchecked", NONE), ("app", &["~serve-unchecked"])],
+        1,
+        false,
+    );
+    let result = block_on(async {
+        o.init().await.unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 1))
+            .await
+            .expect("the run finishes");
+        match &result {
+            Ok(()) => o.cleanup().await.unwrap(),
+            // `run` fails without a cleanup, so the server's run must end itself
+            Err(_) => {
+                let runs: Vec<_> = o.st.borrow().continuous_runs.values().cloned().collect();
+                tokio::time::timeout(Duration::from_secs(3), futures::future::join_all(runs))
+                    .await
+                    .expect("its run ends");
+            }
+        }
+        result
+    });
+    (host, result)
+}
+
+#[test]
+fn a_planned_server_whose_start_then_fails_is_killed() {
+    let started = std::time::Instant::now();
+    let (host, result) = run_unchecked_server(FakeHost {
+        failing_calls: vec!["servicePublishReadiness"],
+        ..Default::default()
+    });
+    assert!(result.is_err());
+    assert!(started.elapsed() < Duration::from_secs(3));
+    let [output] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
+    assert_eq!(output["code"], 143);
+    // Released by its run, as it ends
+    let log = host.log.borrow().clone();
+    assert!(
+        log.contains(&"serviceRemoveRunningTask serve-unchecked".to_string()),
+        "{log:#?}"
+    );
+}
+
+#[test]
+fn a_stop_kills_a_planned_server_still_starting() {
+    let host = FakeHost {
+        slow_calls: vec![("servicePublishReadiness", Duration::from_millis(300))],
+        ..Default::default()
+    };
+    let (host, o) = orchestrator(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("serve-unchecked", NONE), ("app", &["~serve-unchecked"])],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        // Its plan has come, and its entry waits on this call
+        let stop = async {
+            while !host
+                .log
+                .borrow()
+                .iter()
+                .any(|l| l == "servicePublishReadiness serve-unchecked")
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            o.request_stop();
+            o.cleanup().await.unwrap();
+        };
+        let (ran, ()) = futures::join!(
+            tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 1)),
+            stop
+        );
+        ran.expect("the run finishes").unwrap();
+        let runs: Vec<_> = o.st.borrow().continuous_runs.values().cloned().collect();
+        tokio::time::timeout(Duration::from_secs(3), futures::future::join_all(runs))
+            .await
+            .expect("its run ends");
+    });
+    let [output] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
+    assert_eq!(output["code"], 143);
 }
 
 #[test]
@@ -1535,7 +1660,7 @@ fn a_continuous_task_that_exits_while_needed_fails() {
     let [output] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
     assert_eq!(output["code"], 3);
     let log = host.log.borrow().clone();
-    // Its row goes first, as `trackContinuousExit` releases it
+    // Its row goes first, so a failed output call cannot strand it
     assert!(
         position(&log, "serviceRemoveRunningTask serve-crash")
             < position(&log, "continuousTaskOutput serve-crash"),
@@ -1694,6 +1819,20 @@ fn a_streamed_fork_writes_its_non_empty_lines_as_they_come() {
     assert!(output.contains("out\r\n\n"), "{output:?}");
 }
 
+#[test]
+fn a_prefixed_fork_writes_its_lines_prefixed_by_its_project() {
+    let (host, _) = run_one("fork-prefixed");
+    let mut written = calls_of(&host, "writeTaskOutput");
+    written.sort_by_key(|w| w["chunk"].as_str().unwrap().to_string());
+    assert_eq!(
+        written,
+        [
+            json!({ "chunk": "proj: err\n", "stderr": true }),
+            json!({ "chunk": "proj: out\n", "stderr": false }),
+        ]
+    );
+}
+
 fn run_one(id: &str) -> (Rc<FakeHost>, Value) {
     let host = run_on(
         FakeHost::default(),
@@ -1718,8 +1857,26 @@ fn parallel_commands_join_their_output_in_the_order_they_finish() {
     assert_eq!(result["status"], "success");
     assert_eq!(
         output_of(&result),
-        "> header\r\n\r\none\n\r\n> header\r\n\r\ntwo\n"
+        "> header\r\n\r\ntwo\n\r\n> header\r\n\r\none\n"
     );
+}
+
+#[test]
+fn ready_when_text_read_after_a_failed_exit_completes_the_task() {
+    let (_, result) = run_one("par-ready-after-exit");
+    assert_eq!(result["code"], 0, "{result}");
+}
+
+#[test]
+fn a_failed_command_read_after_a_sibling_is_ready_ends_the_task_as_it_ends() {
+    // Its own readyWhen text still completes the task
+    for (id, code) in [
+        ("par-tail-after-sibling-ready", 1),
+        ("par-ready-after-sibling-ready", 0),
+    ] {
+        let (_, result) = run_one(id);
+        assert_eq!(result["code"], code, "{id}: {result}");
+    }
 }
 
 #[test]

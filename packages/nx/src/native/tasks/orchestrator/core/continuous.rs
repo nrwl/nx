@@ -276,7 +276,7 @@ impl Orchestrator {
             if let Some(plan) = start.plan {
                 let handle = self.spawned_handle(task);
                 // A stop during the call found nothing to kill: it never starts
-                if self.stop_requested() || self.st.borrow().cleaning_up {
+                if self.stop_requested() || self.st.borrow().cleanup.is_some() {
                     handle.killed.set(true);
                 }
                 let this = Rc::clone(self);
@@ -485,7 +485,7 @@ impl Orchestrator {
                     .log_error(&format!("Failed to warn about {id}: {e:#}"))
                     .await?;
             }
-            // Released first, as `trackContinuousExit` does
+            // Released first, so a failed output call cannot strand its row
             self.calls().service_remove_running_task(&id).await?;
             // The reason it failed is appended to the output
             self.readiness_failure_settled(task).await;

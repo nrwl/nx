@@ -276,6 +276,7 @@ fn to_batch_graph(o: &Orchestrator, batch: NativeScheduledBatch) -> anyhow::Resu
 #[napi]
 impl NativeTaskOrchestrator {
     #[napi(constructor)]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         graph: OrchestratorTaskGraph,
         statics: Vec<NativeOrchestratorTaskStatic>,
