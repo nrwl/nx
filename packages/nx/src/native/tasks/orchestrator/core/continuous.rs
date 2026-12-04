@@ -15,7 +15,7 @@ use crate::native::tasks::running_tasks_service::TaskReadiness;
 
 use super::super::graph::TaskIdx;
 use super::super::host::{DisplayStatus, TaskResult, TaskStatus};
-use super::{Orchestrator, SharedUnit};
+use super::{Orchestrator, SharedUnit, TaskPlan};
 
 /// Exit codes of a task ended by SIGHUP, SIGINT, SIGQUIT or SIGTERM
 const EXPECTED_TERMINATION_SIGNALS: [i32; 4] = [129, 130, 131, 143];
@@ -165,7 +165,7 @@ impl Orchestrator {
                     st.continuous_tasks_started += 1;
                     id
                 };
-                self.start_continuous_task(task, group_id).await?;
+                self.start_continuous_task(task, group_id, true).await?;
 
                 if self
                     .config
@@ -197,10 +197,13 @@ impl Orchestrator {
 
     // region start
 
+    /// `may_plan`: this thread may run the process itself. Callers of
+    /// `startContinuousTask` keep the host's `RunningTask`, so it starts theirs.
     pub async fn start_continuous_task(
         self: &Rc<Self>,
         task: TaskIdx,
         group_id: usize,
+        may_plan: bool,
     ) -> anyhow::Result<StartOutcome> {
         let id = self.id(task);
         let running_elsewhere = !self
@@ -264,7 +267,17 @@ impl Orchestrator {
             if check.probe {
                 self.arm_readiness(task);
             }
-            self.calls().start_continuous(&id, is_last_task).await?;
+            let start = self
+                .calls()
+                .start_continuous(&id, is_last_task, may_plan)
+                .await?;
+            if let Some(plan) = start.plan {
+                let this = Rc::clone(self);
+                let run = self.shared(async move {
+                    this.run_continuous(task, plan, is_last_task).await;
+                });
+                self.st().continuous_runs.insert(task, run);
+            }
             self.schedule
                 .borrow_mut()
                 .mark_continuous_task_started(task);
@@ -420,6 +433,34 @@ impl Orchestrator {
         st.continuous_groups.insert(task, (group_id, owns));
         st.continuous_exit_handled.insert(task, exit);
         st.continuous_exit_senders.insert(task, exit_tx);
+    }
+
+    /// Runs a planned continuous task, then hands its exit on as the host's
+    /// exit handlers do
+    async fn run_continuous(self: &Rc<Self>, task: TaskIdx, plan: TaskPlan, is_last_task: bool) {
+        let id = self.id(task);
+        let (code, output) = match self.run_planned(task, plan, is_last_task).await {
+            Ok(outcome) => (outcome.code, outcome.terminal_output),
+            Err(e) => (1, format!("{e:#}")),
+        };
+        let handled: anyhow::Result<()> = async {
+            // The reason it failed is appended to the output
+            self.readiness_failure_settled(task).await;
+            self.calls()
+                .continuous_task_output(&id, code, &output)
+                .await?;
+            // Released before the exit is handled, as `trackContinuousExit` does
+            self.calls().service_remove_running_task(&id).await?;
+            self.handle_continuous_task_exit(task, code).await
+        }
+        .await;
+        self.st().continuous_runs.remove(&task);
+        if let Err(e) = handled {
+            let _ = self
+                .calls()
+                .log_error(&format!("Failed to handle the exit of {id}: {e:#}"))
+                .await;
+        }
     }
 
     // endregion
@@ -584,7 +625,7 @@ impl Orchestrator {
             let this = Rc::clone(self);
             // Not awaited, as `runningTask.kill()` is not
             self.spawn(async move {
-                let _ = this.calls().kill_task(this.graph.id(t)).await;
+                let _ = this.kill(t).await;
             });
         }
     }

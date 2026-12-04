@@ -849,7 +849,7 @@ export class NativeTaskOrchestrator {
     taskId,
     code,
     terminalOutput,
-  }: NativeTaskResult) {
+  }: Pick<NativeTaskResult, 'taskId' | 'code' | 'terminalOutput'>) {
     const streamed = this.plannedStreamOutput.get(taskId);
     this.plannedStreamOutput.delete(taskId);
     if (!streamed) {
@@ -1731,12 +1731,27 @@ export class NativeTaskOrchestrator {
     startContinuous: async ({
       taskId,
       isLastTask,
+      mayPlan,
     }: {
       taskId: string;
       isLastTask: boolean;
-    }) => {
+      mayPlan: boolean;
+    }): Promise<{ plan: NativePlan | null }> => {
       const task = this.task(taskId);
       const launch = this.pendingLaunches.get(taskId)!;
+      // A log check reads the output of a process JS started
+      const plan =
+        mayPlan && launch.readyWhen?.kind !== 'logMatches'
+          ? this.plan(task, launch.streamOutput, launch.env)
+          : undefined;
+      if (plan) {
+        this.plannedStreamOutput.set(taskId, plan.streamOutput);
+        this.ownedContinuousTasks.add(taskId);
+        if (launch.readyWhen) {
+          this.startReadinessProbe(taskId);
+        }
+        return { plan };
+      }
       const runningTask = await launchTask(
         this.launchContext(),
         task,
@@ -1753,6 +1768,28 @@ export class NativeTaskOrchestrator {
       if (launch.readyWhen) {
         this.startReadinessProbe(taskId);
       }
+      return { plan: null };
+    },
+
+    // What `launchTask` and `trackContinuousExit` do when a continuous task
+    // Rust ran exits
+    continuousTaskOutput: async ({
+      taskId,
+      code,
+      terminalOutput,
+    }: {
+      taskId: string;
+      code: number;
+      terminalOutput: string;
+    }) => {
+      const task = this.task(taskId);
+      this.printPlannedTaskOutput({ taskId, code, terminalOutput });
+      if (task.hash) {
+        writeFileSync(this.cache.temporaryOutputPath(task), terminalOutput);
+        this.tasksWithPersistedOutput.add(taskId);
+      }
+      this.ownedContinuousTasks.delete(taskId);
+      this.recordContinuousTerminalOutput(task);
     },
 
     startSharedTask: async ({ taskId }: { taskId: string }) => {

@@ -211,17 +211,22 @@ describe('planNativeFork', () => {
     ]);
   });
 
-  it('leaves continuous tasks, Windows and a TUI it does not hold to JS', () => {
-    const context = contextFor('@scratch/x:build');
+  it('plans a continuous task, which never gets the pty outside the TUI', () => {
     expect(
       planNativeFork(
-        context,
+        contextFor('@scratch/x:build', { initiatingProject: 'proj' }),
         { ...task, continuous: true },
         false,
         {},
         () => '{}'
       )
-    ).toBeUndefined();
+    ).toMatchObject({ kind: 'fork' });
+    // `pseudoTerminalDisabled`: a continuous task in a run-one, TUI off
+    expect(ptyArgs).toEqual([[false, true]]);
+  });
+
+  it('leaves Windows and a TUI it does not hold to JS', () => {
+    const context = contextFor('@scratch/x:build');
     expect(
       plan(
         contextFor('@scratch/x:build', { tuiEnabled: true, nativeTui: false })

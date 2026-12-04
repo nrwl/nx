@@ -240,10 +240,11 @@ fn plan(id: &str) -> Value {
     if id.starts_with("fork") {
         return fork_plan(id);
     }
-    let command = if id.starts_with("slow") {
-        "sleep 0.5"
-    } else {
-        "true"
+    let command = match id {
+        "serve" => "echo serving; sleep 30",
+        "serve-crash" => "echo up; exit 3",
+        _ if id.starts_with("slow") => "sleep 0.5",
+        _ => "true",
     };
     json!({
         "kind": "commands",
@@ -406,6 +407,11 @@ impl Host for FakeHost {
                 "finishBatch" => json!([{ "taskId": "a", "status": "success", "code": 0 }]),
                 "planTasks" => each(&plan),
                 "runTask" => json!({ "plan": plan(&ids[0]) }),
+                "serviceGetRunningTasks" => json!([]),
+                "resolveContinuousLaunch" => json!({}),
+                "startContinuous" => json!({
+                    "plan": if payload["mayPlan"] == true { plan(&ids[0]) } else { Value::Null }
+                }),
                 "postRunSteps" => {
                     self.post_runs.borrow_mut().push(payload.clone());
                     tokio::time::sleep(self.post_run_delay).await;
@@ -448,12 +454,20 @@ fn run_on(
     bail: bool,
 ) -> Rc<FakeHost> {
     let (host, o) = orchestrator(host, cache, cacheable, has_outputs, tasks, parallel, bail);
+    let continuous = tasks
+        .iter()
+        .filter(|(id, _)| id.starts_with("serve"))
+        .count();
     block_on(async {
         o.init().await.unwrap();
-        tokio::time::timeout(Duration::from_secs(10), o.run_loops(parallel, 0))
+        tokio::time::timeout(Duration::from_secs(10), o.run_loops(parallel, continuous))
             .await
             .expect("the run finishes")
             .unwrap();
+        // Stops the continuous tasks, as the end of a run does
+        if continuous > 0 {
+            o.cleanup().await.unwrap();
+        }
     });
     host
 }
@@ -477,6 +491,15 @@ fn orchestrator(
             })
             .collect()
     };
+    // `~serve` is a continuous dependency on `serve`
+    let split = |deps: &[&str], continuous: bool| -> Vec<TaskGraphEdge> {
+        let deps: Vec<&str> = deps
+            .iter()
+            .filter(|d| d.starts_with('~') == continuous)
+            .map(|d| d.trim_start_matches('~'))
+            .collect();
+        edges(&deps)
+    };
     let graph = IndexedTaskGraph::new(OrchestratorTaskGraph {
         tasks: ids
             .iter()
@@ -485,7 +508,7 @@ fn orchestrator(
                 project: id.to_string(),
                 target: "t".into(),
                 configuration: None,
-                continuous: false,
+                continuous: id.starts_with("serve"),
                 parallelism: true,
                 cache: cacheable,
                 outputs: vec![],
@@ -496,8 +519,8 @@ fn orchestrator(
             .filter(|(_, deps)| deps.is_empty())
             .map(|(id, _)| id.to_string())
             .collect(),
-        dependencies: tasks.iter().map(|(_, deps)| edges(deps)).collect(),
-        continuous_dependencies: ids.iter().map(|_| vec![]).collect(),
+        dependencies: tasks.iter().map(|(_, deps)| split(deps, false)).collect(),
+        continuous_dependencies: tasks.iter().map(|(_, deps)| split(deps, true)).collect(),
     })
     .unwrap();
     let statics = ids
@@ -1222,6 +1245,67 @@ fn nx_exits_with_a_pty_fork_a_signal_ended() {
     assert_eq!(
         calls_of(&host, "sendToParent"),
         [json!({ "message": r#"{"custom":2}"# })]
+    );
+}
+
+#[test]
+fn a_continuous_dependency_runs_here_until_nothing_needs_it() {
+    let host = run_on(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("serve", NONE), ("app", &["~serve"])],
+        1,
+        false,
+    );
+    assert_eq!(
+        calls_of(&host, "startContinuous"),
+        [json!({ "taskId": "serve", "isLastTask": false, "mayPlan": true })]
+    );
+    // Killed here, not by the host
+    assert!(calls_of(&host, "killTask").is_empty());
+    let [output] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
+    assert_eq!(output["taskId"], "serve");
+    assert!(
+        output["terminalOutput"]
+            .as_str()
+            .unwrap()
+            .starts_with("serving\n"),
+        "{output}"
+    );
+    assert_eq!(output["code"], 143);
+    assert!(calls_of(&host, "serviceRemoveRunningTask").contains(&json!({ "taskId": "serve" })));
+    let results = post_run_results(&host);
+    assert_eq!(results["app"].0["code"], 0);
+}
+
+#[test]
+fn a_continuous_task_that_exits_while_needed_fails() {
+    let host = run_on(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("serve-crash", NONE), ("slow", &["~serve-crash"])],
+        1,
+        false,
+    );
+    let [output] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
+    assert_eq!(output["code"], 3);
+    assert!(
+        output["terminalOutput"]
+            .as_str()
+            .unwrap()
+            .starts_with("up\n"),
+        "{output}"
+    );
+    let errors = calls_of(&host, "log");
+    assert!(
+        errors.iter().any(|e| e
+            .to_string()
+            .contains("is continuous but exited with code 3")),
+        "{errors:?}"
     );
 }
 
