@@ -244,6 +244,31 @@ describe('nx/js/dependencies-and-lockfile', () => {
     ]);
   });
 
+  it('should not reuse Yarn external nodes after the root manifest changes', async () => {
+    write(
+      'package.json',
+      JSON.stringify({ devDependencies: { a: '1.0.0', b: '1.0.0' } })
+    );
+    write('yarn.lock', yarnLockFileWithTwoVersionsOfX);
+    expect(
+      await createExternalNodes(await loadPluginInNewProcess(), 'yarn.lock')
+    ).not.toHaveProperty('npm:x');
+
+    // The root starts declaring x, which leaves the lockfile as it was.
+    write(
+      'package.json',
+      JSON.stringify({
+        devDependencies: { a: '1.0.0', b: '1.0.0', x: '2.0.0' },
+      })
+    );
+    const nodes = await createExternalNodes(
+      await loadPluginInNewProcess(),
+      'yarn.lock'
+    );
+
+    expect(nodes['npm:x'].data.version).toEqual('2.0.0');
+  });
+
   it('should name pnpm external nodes the same however node_modules is linked', async () => {
     writeWorkspace({ a: '1.0.0', b: '1.0.0', x: '1.0.0' });
     rmSync(join(root, 'node_modules', 'x'), { recursive: true });

@@ -1,6 +1,7 @@
 import {
   getHoistedPackageVersion,
   NormalizedPackageJson,
+  yarnRootDependencyFields,
 } from './utils/package-json';
 import {
   RawProjectGraphDependency,
@@ -142,12 +143,10 @@ function getNodes(
 } {
   const keyMap = new Map<string, ProjectGraphExternalNode>();
   const nodes: Map<string, Map<string, ProjectGraphExternalNode>> = new Map();
-  const combinedDeps = {
-    ...packageJson.dependencies,
-    ...packageJson.devDependencies,
-    ...packageJson.peerDependencies,
-    ...packageJson.optionalDependencies,
-  };
+  const combinedDeps: Record<string, string> = Object.assign(
+    {},
+    ...yarnRootDependencyFields.map((field) => packageJson[field])
+  );
 
   // @patch: descriptors are not their own nodes. Their checksum and resolution
   // are folded into the matching package node so a patch changes its hash.

@@ -17,6 +17,14 @@ export function getHoistedPackageVersion(
   }
 }
 
+// The root manifest fields the Yarn parser names nodes from.
+export const yarnRootDependencyFields = [
+  'dependencies',
+  'devDependencies',
+  'peerDependencies',
+  'optionalDependencies',
+] as const;
+
 export type NormalizedPackageJson = Pick<
   PackageJson,
   | 'name'
