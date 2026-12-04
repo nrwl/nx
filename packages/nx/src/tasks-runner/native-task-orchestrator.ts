@@ -99,6 +99,7 @@ import {
   getExecutorNameForTask,
   getTaskHash,
   hashTaskOverrides,
+  // TODO(v25): remove custom hasher support (NXC-5052).
   getCustomHasher,
 } from './utils';
 
@@ -344,6 +345,7 @@ export class NativeTaskOrchestrator {
     }
     if (hashesInRust) {
       try {
+        // TODO(v25): remove custom hasher support (NXC-5052).
         if (!getCustomHasher(task, this.projects)) {
           result.commandHash = hashTaskCommand(task);
         }
@@ -1004,16 +1006,17 @@ export class NativeTaskOrchestrator {
       hashes: {
         taskId: string;
         value: string;
+        command: string;
         details: Record<string, string>;
         inputs: HashInputs | null;
       }[];
     }) => {
       const io = getTaskIOService();
-      for (const { taskId, value, details, inputs } of hashes) {
+      for (const { taskId, value, command, details, inputs } of hashes) {
         const task = this.task(taskId);
         task.hash = value;
         task.hashDetails = {
-          command: hashTaskCommand(task),
+          command,
           nodes: details,
           implicitDeps: {},
           runtime: {},
@@ -1722,10 +1725,13 @@ export class NativeTaskOrchestrator {
 
 /** `env` as changes to `base`, so a wave's shared env crosses to Rust once */
 export function envOverlay(base: NodeJS.ProcessEnv, env: NodeJS.ProcessEnv) {
-  const set: Record<string, string> = {};
-  for (const key in env) {
-    if (env[key] !== base[key]) set[key] = env[key]!;
+  // Own keys only: an env may hold `toString` or `__proto__`
+  const set: Record<string, string> = Object.create(null);
+  for (const key of Object.keys(env)) {
+    if (!Object.hasOwn(base, key) || env[key] !== base[key]) {
+      set[key] = env[key]!;
+    }
   }
-  const unset = Object.keys(base).filter((key) => !(key in env));
+  const unset = Object.keys(base).filter((key) => !Object.hasOwn(env, key));
   return { set, unset };
 }
