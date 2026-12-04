@@ -47,7 +47,7 @@ use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason, gate};
 pub use continuous::{
     LaunchCheck, ProbeVerdict, ProducerWait, ReadyWait, SharedCheck, StartOutcome,
 };
-pub use run_commands::{CommandsPlan, LivePids, kill_live_pids};
+pub use run_commands::{CommandsPlan, ForkPlan, LivePids, TaskPlan, kill_live_pids};
 
 /// What the host knows about a task up front, so the schedule never waits on JS
 #[derive(Debug, Clone)]
@@ -146,7 +146,7 @@ struct State {
     /// Discrete tasks whose commands this thread spawned
     spawned: HashMap<TaskIdx, Rc<run_commands::SpawnedTask>>,
     /// Commands planned ahead for queued tasks; `None` starts through `runTask`
-    plans: HashMap<TaskIdx, Option<CommandsPlan>>,
+    plans: HashMap<TaskIdx, Option<TaskPlan>>,
     /// In-flight `planTasks` calls, by task
     plan_requests: HashMap<TaskIdx, SharedUnit>,
     /// From `init`: the remote cache, if any
@@ -1058,7 +1058,7 @@ impl Orchestrator {
     }
 
     /// The task's prefetched plan, once its `planTasks` call settles
-    async fn take_plan(&self, task: TaskIdx) -> Option<CommandsPlan> {
+    async fn take_plan(&self, task: TaskIdx) -> Option<TaskPlan> {
         let request = self.st.borrow().plan_requests.get(&task).cloned();
         if let Some(request) = request {
             request.await;

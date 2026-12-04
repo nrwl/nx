@@ -215,14 +215,35 @@ impl RemoteCache for FakeRemote {
     }
 }
 
-/// Tasks named `slow*` take a while; the rest exit at once
+/// What a forked executor does: reads its message, writes, reports, fails
+const FORKED: &str = r#"
+    read -r line <&3
+    [ "$line" = '{"run":1}' ] && [ "$NODE_CHANNEL_FD" = 3 ] || exit 9
+    printf 'out\r\n\n'; echo err >&2
+    echo '{"custom":1}' >&3
+    exit 3
+"#;
+
+/// Tasks named `slow*` take a while, `fork*` are forked executors (`*streamed`
+/// streams); the rest exit at once
 fn plan(id: &str) -> Value {
+    if id.starts_with("fork") {
+        return json!({
+            "kind": "fork",
+            "argv": ["/bin/sh", "-c", FORKED],
+            "cwd": std::env::temp_dir(),
+            "env": { "PATH": "/usr/bin:/bin" },
+            "message": r#"{"run":1}"#,
+            "streamOutput": id.ends_with("streamed"),
+        });
+    }
     let command = if id.starts_with("slow") {
         "sleep 0.5"
     } else {
         "true"
     };
     json!({
+        "kind": "commands",
         "commands": [command],
         "headers": [""],
         "cwd": std::env::temp_dir(),
@@ -1086,6 +1107,64 @@ fn calls_of(host: &FakeHost, kind: &str) -> Vec<Value> {
         .filter(|(k, _)| k == kind)
         .map(|(_, payload)| payload.clone())
         .collect()
+}
+
+#[test]
+fn a_forked_executor_is_told_what_to_run_and_its_messages_go_to_the_parent() {
+    let host = run_on(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("fork", NONE)],
+        1,
+        false,
+    );
+    let results = post_run_results(&host);
+    let result = &results["fork"].0;
+    assert_eq!(
+        (&result["status"], &result["code"]),
+        (&json!("failure"), &json!(3))
+    );
+    let output = result["terminalOutput"].as_str().unwrap();
+    assert!(
+        output.contains("out\r\n\n") && output.contains("err\n"),
+        "{output:?}"
+    );
+    assert_eq!(
+        calls_of(&host, "sendToParent"),
+        [json!({ "message": { "custom": 1 } })]
+    );
+    // Printed once it exits, as it streamed nothing
+    assert!(calls_of(&host, "writeTaskOutput").is_empty());
+    assert_eq!(host.post_runs.borrow()[0]["exited"], "fork");
+}
+
+#[test]
+fn a_streamed_fork_writes_its_non_empty_lines_as_they_come() {
+    let host = run_on(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("fork-streamed", NONE)],
+        1,
+        false,
+    );
+    let mut written = calls_of(&host, "writeTaskOutput");
+    written.sort_by_key(|w| w["chunk"].as_str().unwrap().to_string());
+    assert_eq!(
+        written,
+        [
+            json!({ "chunk": "err\n", "stderr": true }),
+            json!({ "chunk": "out\n", "stderr": false }),
+        ]
+    );
+    let results = post_run_results(&host);
+    let output = results["fork-streamed"].0["terminalOutput"]
+        .as_str()
+        .unwrap();
+    assert!(output.contains("out\r\n\n"), "{output:?}");
 }
 
 const REPORTS: &str = r#"
