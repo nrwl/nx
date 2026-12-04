@@ -229,7 +229,12 @@ function getNodes(
     const hoistedNode: ProjectGraphExternalNode | undefined =
       versionMap.size === 1
         ? versionMap.values().next().value
-        : findHoistedNode(packageName, versionMap, combinedDeps);
+        : findHoistedNode(
+            packageName,
+            versionMap,
+            combinedDeps,
+            packageJson.resolutions
+          );
 
     if (hoistedNode) {
       hoistedNode.name = `npm:${packageName}`;
@@ -314,13 +319,29 @@ function getLockedNode(
 function findHoistedNode(
   packageName: string,
   versionMap: Map<string, ProjectGraphExternalNode>,
-  combinedDeps: Record<string, string>
+  combinedDeps: Record<string, string>,
+  resolutions: Record<string, string> | undefined
 ): ProjectGraphExternalNode | undefined {
+  const rootVersionSpecifier = Object.hasOwn(combinedDeps, packageName)
+    ? combinedDeps[packageName]
+    : undefined;
+  // node_modules differs between machines, so it names no bare node for a
+  // package the root doesn't declare. Packages with path-keyed nodes, such as
+  // tarballs, are an exception: imports find those only by the bare name. So
+  // are resolution targets: pruning them falls back to the installed copy.
+  if (
+    !rootVersionSpecifier &&
+    !isResolutionTarget(resolutions, packageName) &&
+    !Array.from(versionMap).some(
+      ([version, node]) => node.data.version !== version
+    )
+  ) {
+    return;
+  }
   const hoistedVersion = getHoistedVersion(packageName);
   if (hoistedVersion) {
     return versionMap.get(hoistedVersion);
   }
-  const rootVersionSpecifier = combinedDeps[packageName];
   if (!rootVersionSpecifier) {
     return;
   }
