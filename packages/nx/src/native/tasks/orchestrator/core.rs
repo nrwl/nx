@@ -15,13 +15,16 @@ use futures::FutureExt;
 use futures::future::{LocalBoxFuture, Shared, join_all};
 use tokio::sync::Notify;
 
+use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult, NxCache};
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::types::TaskTarget;
+use crate::native::workspace::outputs_tracking::OutputFile;
 
 use super::graph::{IndexedTaskGraph, OrchestratorTask, TaskIdx};
 use super::host::{
-    CacheHit, DisplayStatus, FinalizedHit, Host, HostCalls, StatusUpdate, TaskResult, TaskStatus,
+    CachedTask, DisplayStatus, Host, HostCalls, PostRun, RecordedOutputs, StatusUpdate, TaskResult,
+    TaskStatus,
 };
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
 
@@ -66,7 +69,6 @@ pub struct OrchestratorConfig {
     /// `PseudoTerminal.isSupported()` and `NX_NATIVE_COMMAND_RUNNER` allow a pty
     pub pty_supported: bool,
     pub cache_failures: bool,
-    pub uses_db_cache: bool,
     pub batch_option: Option<bool>,
     pub initiating_task_ids: HashSet<String>,
     pub hashing_deferred_task_ids: HashSet<String>,
@@ -138,6 +140,12 @@ struct State {
     plans: HashMap<TaskIdx, Option<CommandsPlan>>,
     /// In-flight `planTasks` calls, by task
     plan_requests: HashMap<TaskIdx, SharedUnit>,
+    /// From `init`: misses go to the remote cache
+    remote_cache: bool,
+    /// From `init`: the daemon checks and records outputs
+    daemon: bool,
+    /// Files the cache wrote for each task, until the daemon records them
+    output_files: HashMap<TaskIdx, Vec<OutputFile>>,
 }
 
 /// Reads a task's readiness row without a host round trip
@@ -145,6 +153,107 @@ pub type ReadinessFn = dyn Fn(&str) -> Option<TaskReadiness>;
 pub type ReadinessSource = Box<ReadinessFn>;
 pub type ReadyUrlSource = Box<dyn Fn(&str) -> Option<String>>;
 pub type EstimatesSource = Box<dyn Fn(Vec<TaskTarget>) -> anyhow::Result<HashMap<String, f64>>>;
+
+/// The local cache: `NxCache`, shared with JS. Its calls block, so they run
+/// off this thread.
+pub trait LocalCache: Send + Sync {
+    fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>>;
+    fn restore(&self, entries: Vec<CacheRestore>) -> anyhow::Result<Vec<Option<Vec<OutputFile>>>>;
+    fn put(
+        &self,
+        hash: String,
+        terminal_output: String,
+        outputs: Vec<String>,
+        code: i16,
+    ) -> anyhow::Result<CachedOutputs>;
+}
+
+impl LocalCache for NxCache {
+    fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>> {
+        NxCache::get_batch(self, hashes)
+    }
+
+    fn restore(&self, entries: Vec<CacheRestore>) -> anyhow::Result<Vec<Option<Vec<OutputFile>>>> {
+        self.copy_files_from_cache_batch(entries)
+    }
+
+    fn put(
+        &self,
+        hash: String,
+        terminal_output: String,
+        outputs: Vec<String>,
+        code: i16,
+    ) -> anyhow::Result<CachedOutputs> {
+        NxCache::put(self, hash, terminal_output, outputs, code)
+    }
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> anyhow::Result<T> {
+    tokio::task::spawn_blocking(work).await?
+}
+
+/// `tryAndRetry`: six attempts, backing off over up to ~20 s
+async fn with_retries<T: Send + 'static>(
+    work: impl Fn() -> anyhow::Result<T> + Send + Sync + 'static,
+) -> anyhow::Result<T> {
+    let work = Arc::new(work);
+    let base: f64 = rand::random_range(2.0..4.0);
+    let mut attempts = 0;
+    loop {
+        attempts += 1;
+        let attempt = Arc::clone(&work);
+        match blocking(move || attempt()).await {
+            Err(e) if attempts < 6 => {
+                tracing::debug!("Retrying a cache operation: {e:?}");
+                tokio::time::sleep(std::time::Duration::from_secs_f64(
+                    0.015 * base.powi(attempts),
+                ))
+                .await;
+            }
+            done => return done,
+        }
+    }
+}
+
+/// Restores all in one call, or, if that fails, each on its own with retries,
+/// as `DbCache.copyFilesFromCacheBatch` does
+async fn restore_outputs(
+    cache: &Arc<dyn LocalCache>,
+    entries: Vec<CacheRestore>,
+) -> anyhow::Result<Vec<Option<Vec<OutputFile>>>> {
+    let copy = |e: &CacheRestore| CacheRestore {
+        cached_result: e.cached_result.clone(),
+        outputs: e.outputs.clone(),
+    };
+    let batch: Vec<CacheRestore> = entries.iter().map(copy).collect();
+    let all = Arc::clone(cache);
+    if let Ok(files) = blocking(move || all.restore(batch)).await {
+        return Ok(files);
+    }
+    join_all(entries.into_iter().map(|entry| {
+        let cache = Arc::clone(cache);
+        with_retries(move || Ok(cache.restore(vec![copy(&entry)])?.pop().flatten()))
+    }))
+    .await
+    .into_iter()
+    .collect()
+}
+
+/// A cache hit, before its outputs are restored
+struct CacheHit {
+    code: i32,
+    terminal_output: String,
+    /// The entry to restore outputs from; remote hits come restored
+    local: Option<CachedResult>,
+}
+
+fn now_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_millis() as f64)
+}
 
 pub struct Orchestrator {
     host: Rc<dyn Host>,
@@ -155,6 +264,7 @@ pub struct Orchestrator {
     readiness_source: Option<ReadinessSource>,
     ready_url_source: Option<ReadyUrlSource>,
     estimates_source: Option<EstimatesSource>,
+    cache: Arc<dyn LocalCache>,
     pid: u32,
     schedule: RefCell<TasksSchedule>,
     st: RefCell<State>,
@@ -226,6 +336,7 @@ impl Orchestrator {
         readiness_source: Option<ReadinessSource>,
         ready_url_source: Option<ReadyUrlSource>,
         estimates_source: Option<EstimatesSource>,
+        cache: Arc<dyn LocalCache>,
     ) -> Rc<Self> {
         let schedule = TasksSchedule::new(Arc::clone(&graph), config.probed_producers.clone());
         Rc::new(Self {
@@ -242,6 +353,7 @@ impl Orchestrator {
             readiness_source,
             ready_url_source,
             estimates_source,
+            cache,
             pid: std::process::id(),
             wake: Notify::new(),
             stop: Notify::new(),
@@ -393,9 +505,15 @@ impl Orchestrator {
         // `init` is polled first, so JS works on it while the query runs
         let (data, estimates) =
             futures::join!(calls.init(), async { self.estimated_task_timings() });
+        let data = data?;
+        {
+            let mut st = self.st();
+            st.remote_cache = data.remote_cache;
+            st.daemon = data.daemon;
+        }
         self.schedule
             .borrow_mut()
-            .init(estimates?, data?.project_dependencies);
+            .init(estimates?, data.project_dependencies);
         self.schedule_next_tasks().await?;
         if self.config.tui_enabled {
             let timings = self.schedule.borrow().estimated_task_timings().clone();
@@ -843,16 +961,48 @@ impl Orchestrator {
         if to_query.is_empty() {
             return Ok(vec![]);
         }
-        let mut found: HashMap<String, CacheHit> = self
-            .calls()
-            .cache_get_batch(&self.ids(&to_query))
-            .await?
-            .into_iter()
-            .map(|h| (h.task_id.clone(), h))
+        let hashes: Vec<String> = to_query
+            .iter()
+            .map(|&t| self.hash(t).expect("queried tasks have hashes"))
             .collect();
+        let cache = Arc::clone(&self.cache);
+        let entries = blocking(move || cache.get_batch(hashes)).await?;
+        let mut found: HashMap<TaskIdx, CacheHit> = HashMap::new();
+        let mut misses = vec![];
+        for (&t, entry) in to_query.iter().zip(entries) {
+            match entry {
+                Some(mut entry) => {
+                    let hit = CacheHit {
+                        code: entry.code.into(),
+                        terminal_output: entry.terminal_output.take().unwrap_or_default(),
+                        local: Some(entry),
+                    };
+                    found.insert(t, hit);
+                }
+                None => misses.push(t),
+            }
+        }
+        if self.st.borrow().remote_cache && !misses.is_empty() {
+            for hit in self
+                .calls()
+                .remote_cache_get_batch(&self.ids(&misses))
+                .await?
+            {
+                let t = self
+                    .graph
+                    .idx(&hit.task_id)
+                    .ok_or_else(|| anyhow!("Unknown task {} from the remote cache", hit.task_id))?;
+                let hit = CacheHit {
+                    code: hit.code,
+                    terminal_output: hit.terminal_output,
+                    local: None,
+                };
+                found.insert(t, hit);
+            }
+        }
         let mut hits = vec![];
         for t in to_query {
-            match found.remove(self.graph.id(t)) {
+            match found.remove(&t) {
                 // Replay a cached result only under the condition it was cached under
                 Some(hit) if self.should_cache_task_result(t, hit.code) => hits.push((t, hit)),
                 _ => {
@@ -864,49 +1014,78 @@ impl Orchestrator {
         Ok(hits)
     }
 
-    /// `start`: the group to fire `scheduleTask` (for `schedule`) and
-    /// `startTasks` in first, in the same round trip
+    /// Restores the hits' outputs. `start`: the group to fire `scheduleTask`
+    /// (for `schedule`) and `startTasks` in first, in the same round trip
     async fn finalize_cache_hits(
         &self,
-        hits: Vec<(TaskIdx, CacheHit)>,
+        mut hits: Vec<(TaskIdx, CacheHit)>,
         start: Option<(usize, &[TaskIdx])>,
     ) -> anyhow::Result<Vec<TaskResult>> {
-        let finalized: Vec<FinalizedHit> = hits
+        let daemon = self.st.borrow().daemon;
+        let checks: Vec<usize> = (0..hits.len())
+            .filter(|&i| hits[i].1.local.is_some() && self.statics[hits[i].0].has_outputs)
+            .collect();
+        let matches = if start.is_some() || (daemon && !checks.is_empty()) {
+            let check: Vec<String> = if daemon {
+                checks.iter().map(|&i| self.id(hits[i].0)).collect()
+            } else {
+                vec![]
+            };
+            let hit_ids: Vec<String> = hits.iter().map(|(t, _)| self.id(*t)).collect();
+            let start = start.map(|(group_id, schedule)| (group_id, self.ids(schedule)));
+            self.calls()
+                .start_cache_hits(
+                    &hit_ids,
+                    start.as_ref().map(|(g, s)| (*g, s.as_slice())),
+                    &check,
+                )
+                .await?
+        } else {
+            None
+        };
+        // Copied unless the daemon says they are on disk already
+        let copies: Vec<usize> = checks
             .iter()
-            .map(|(t, hit)| FinalizedHit {
-                task_id: self.id(*t),
-                // A replayed failure reports as a failure, so it counts as a failed run
-                status: if hit.code != 0 {
-                    Some(TaskStatus::Failure)
-                } else if hit.remote {
-                    Some(TaskStatus::RemoteCache)
-                } else {
-                    None
-                },
-                // Remote entries come pre-restored when the db cache is on
-                check: self.statics[*t].has_outputs && (!hit.remote || !self.config.uses_db_cache),
-            })
+            .enumerate()
+            .filter(|(j, _)| !matches.as_ref().is_some_and(|m| m.get(*j) == Some(&true)))
+            .map(|(_, &i)| i)
             .collect();
-        let start = start.map(|(group_id, schedule)| (group_id, self.ids(schedule)));
-        let copied: HashSet<String> = self
-            .calls()
-            .finalize_cache_hits(&finalized, start.as_ref().map(|(g, s)| (*g, s.as_slice())))
-            .await?
-            .into_iter()
-            .collect();
+        if !copies.is_empty() {
+            let entries: Vec<CacheRestore> = copies
+                .iter()
+                .map(|&i| CacheRestore {
+                    cached_result: hits[i].1.local.take().expect("checked hits are local"),
+                    outputs: self.graph.tasks[hits[i].0].outputs.clone(),
+                })
+                .collect();
+            let files = restore_outputs(&self.cache, entries).await?;
+            if daemon {
+                let mut st = self.st();
+                for (&i, files) in copies.iter().zip(files) {
+                    if let Some(files) = files {
+                        st.output_files.insert(hits[i].0, files);
+                    }
+                }
+            }
+        }
+        let copied: HashSet<usize> = copies.into_iter().collect();
         Ok(hits
             .into_iter()
-            .zip(finalized)
-            .map(|((_, hit), f)| TaskResult {
-                status: f.status.unwrap_or(if copied.contains(&f.task_id) {
+            .enumerate()
+            .map(|(i, (t, hit))| TaskResult {
+                task_id: self.id(t),
+                // A replayed failure reports as a failure, so it counts as a failed run
+                status: if hit.code != 0 {
+                    TaskStatus::Failure
+                } else if copied.contains(&i) {
                     TaskStatus::LocalCache
+                } else if hit.local.is_none() {
+                    TaskStatus::RemoteCache
                 } else {
                     TaskStatus::LocalCacheKeptExisting
-                }),
-                task_id: f.task_id,
+                },
                 code: hit.code,
-                // JS keeps the cached output
-                terminal_output: None,
+                terminal_output: Some(hit.terminal_output),
             })
             .collect())
     }
@@ -979,7 +1158,8 @@ impl Orchestrator {
             .finalize_cache_hits(hits, Some((group_id, &unprocessed)))
             .await?;
         // Replayed from the cache, so not written back
-        self.post_run_steps(&results, false, group_id).await?;
+        self.post_run_steps_after(&results, None, false, true, group_id)
+            .await?;
         Ok(results)
     }
 
@@ -1202,6 +1382,7 @@ impl Orchestrator {
             std::slice::from_ref(&result),
             planned.then_some(result.task_id.as_str()),
             do_not_skip_cache,
+            false,
             group_id,
         )
         .await?;
@@ -1237,39 +1418,46 @@ impl Orchestrator {
         should_cache: bool,
         group_id: usize,
     ) -> anyhow::Result<()> {
-        self.post_run_steps_after(results, None, should_cache, group_id)
+        self.post_run_steps_after(results, None, should_cache, false, group_id)
             .await
     }
 
-    /// `exited`: a planned task whose output the host prints first
+    /// `exited`: a planned task whose output the host prints first.
+    /// `replayed`: the results are cache hits, whose output it prints first.
     async fn post_run_steps_after(
         self: &Rc<Self>,
         results: &[TaskResult],
         exited: Option<&str>,
         should_cache: bool,
+        replayed: bool,
         group_id: usize,
     ) -> anyhow::Result<()> {
+        let ended_at = now_ms();
         let stop = self.stop_requested();
-        let to_cache: Vec<(String, i32)> = if should_cache && !stop {
-            self.results_to_cache(results)
-                .into_iter()
-                .map(|r| (r.task_id, r.code))
-                .collect()
+        let cached = if should_cache && !stop {
+            self.cache_results(&self.results_to_cache(results)).await?
         } else {
             vec![]
         };
 
-        let record: Vec<String> = if stop {
-            vec![]
-        } else {
-            results
-                .iter()
-                .filter(|r| {
-                    let t = self.graph.idx(&r.task_id).expect("result of a graph task");
-                    self.statics[t].has_outputs && r.status != TaskStatus::LocalCacheKeptExisting
-                })
-                .map(|r| r.task_id.clone())
-                .collect()
+        let record: Vec<RecordedOutputs> = {
+            let mut st = self.st();
+            let mut record = vec![];
+            for r in results {
+                let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                let files = st.output_files.remove(&t);
+                if st.daemon
+                    && !stop
+                    && self.statics[t].has_outputs
+                    && r.status != TaskStatus::LocalCacheKeptExisting
+                {
+                    record.push(RecordedOutputs {
+                        task_id: r.task_id.clone(),
+                        files,
+                    });
+                }
+            }
+            record
         };
         let mut end = self.results_to_report(results.iter());
         // `results` already carries the output
@@ -1285,9 +1473,17 @@ impl Orchestrator {
         let statuses = self.status_updates(&with_display);
         let posted = self
             .calls()
-            .post_run_steps(
-                results, exited, &to_cache, &record, &end, &statuses, group_id,
-            )
+            .post_run_steps(&PostRun {
+                results,
+                exited,
+                replayed,
+                ended_at,
+                cached: &cached,
+                record: &record,
+                end: &end,
+                statuses: &statuses,
+                group_id,
+            })
             .await;
         let completed = match posted {
             Ok(()) => self.complete_tasks(with_display, group_id, true).await,
@@ -1302,6 +1498,38 @@ impl Orchestrator {
         completed?;
         self.clean_up_unneeded_continuous_tasks();
         self.schedule_next_tasks_and_release_threads().await
+    }
+
+    /// Writes each result to the local cache, in parallel
+    async fn cache_results(&self, results: &[TaskResult]) -> anyhow::Result<Vec<CachedTask>> {
+        let puts = results.iter().map(|r| async move {
+            let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+            let terminal_output = r
+                .terminal_output
+                .clone()
+                .ok_or_else(|| anyhow!("Task {} has no terminal output to cache.", r.task_id))?;
+            let hash = self
+                .hash(t)
+                .ok_or_else(|| anyhow!("Task {} has no hash to cache under.", r.task_id))?;
+            let cache = Arc::clone(&self.cache);
+            let outputs = self.graph.tasks[t].outputs.clone();
+            let code = r.code as i16;
+            let written = with_retries(move || {
+                cache.put(hash.clone(), terminal_output.clone(), outputs.clone(), code)
+            })
+            .await?;
+            let mut st = self.st();
+            if st.daemon {
+                st.output_files.insert(t, written.files);
+            }
+            Ok(CachedTask {
+                task_id: r.task_id.clone(),
+                code: r.code,
+                expanded_outputs: written.expanded_outputs,
+                outputs_below_a_link: written.outputs_below_a_link,
+            })
+        });
+        join_all(puts).await.into_iter().collect()
     }
 
     fn results_to_cache(&self, results: &[TaskResult]) -> Vec<TaskResult> {

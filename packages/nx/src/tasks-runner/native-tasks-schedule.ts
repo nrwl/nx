@@ -34,6 +34,7 @@ export function toOrchestratorTaskGraph(
         continuous: !!task.continuous,
         parallelism: task.parallelism !== false,
         cache: !!task.cache,
+        outputs: task.outputs,
       };
     }),
     roots: taskGraph.roots,

@@ -10,6 +10,7 @@ import { getTaskDetails, hashTask, hashTasks } from '../hasher/hash-task';
 import type { TaskHasher } from '../hasher/task-hasher';
 import {
   BatchStatus,
+  type CachedOutputs,
   type HostCall,
   AppLifeCycle,
   IS_WASM,
@@ -30,14 +31,7 @@ import { signalToCode } from '../utils/exit-codes';
 import { output, printsTaskOutput } from '../utils/output';
 import { readPerfLoggingMode } from '../utils/perf-logging-mode';
 import { workspaceRoot } from '../utils/workspace-root';
-import {
-  type Cache,
-  type CachedResult,
-  type DbCache,
-  dbCacheEnabled,
-  getCache,
-  sweepBatchOutputs,
-} from './cache';
+import { DbCache, getCache, sweepBatchOutputs } from './cache';
 import type { DefaultTasksRunnerOptions } from './default-tasks-runner';
 import { ForkedProcessTaskRunner } from './forked-process-task-runner';
 import { isTuiEnabled } from './is-tui-enabled';
@@ -124,6 +118,15 @@ function findTui(lifeCycle: LifeCycle): AppLifeCycle | null {
   return (tui as unknown as AppLifeCycle | undefined) ?? null;
 }
 
+// This orchestrator never runs on WASM, the only place the cache isn't DbCache
+function dbCache(options: DefaultTasksRunnerOptions): DbCache {
+  const cache = getCache(options);
+  if (!(cache instanceof DbCache)) {
+    throw new Error('The native task orchestrator needs the database cache.');
+  }
+  return cache;
+}
+
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -174,7 +177,7 @@ export class NativeTaskOrchestrator {
   private readonly projects = readProjectsConfigurationFromProjectGraph(
     this.projectGraph
   ).projects;
-  private readonly cache: DbCache | Cache = getCache(this.options);
+  private readonly cache = dbCache(this.options);
   private readonly taskDetails = getTaskDetails();
   private readonly forkedProcessTaskRunner = new ForkedProcessTaskRunner(
     this.options,
@@ -183,10 +186,6 @@ export class NativeTaskOrchestrator {
   private readonly native: RustTaskOrchestrator;
 
   private taskSpecificEnvs = new Map<string, NodeJS.ProcessEnv>();
-  private cachedResults = new Map<string, CachedResult & { remote: boolean }>();
-  // Hits finalized as cache results; Rust sends their output as null
-  private replayedFromCache = new Set<string>();
-  private copiedOutputFiles = new Map<string, OutputFile[]>();
   private tasksWithPersistedOutput = new Set<string>();
   private runningTasks = new Map<string, RunningTask>();
   // Taken at launch: a RunningTask drops onExit listeners added after it exits
@@ -281,7 +280,6 @@ export class NativeTaskOrchestrator {
           options.skipNxCache === false || options.skipNxCache === undefined,
         tuiEnabled: this.tuiEnabled,
         cacheFailures: process.env.NX_CACHE_FAILURES == 'true',
-        usesDbCache: dbCacheEnabled(),
         batch: options.batch,
         initiatingTaskIds: [...initiatingTaskIds],
         hashingDeferredTaskIds: [...(hashingDeferredTaskIds ?? [])],
@@ -294,6 +292,7 @@ export class NativeTaskOrchestrator {
       },
       IS_WASM ? null : getLocalDbConnection(),
       IS_WASM ? null : getDbConnection(),
+      this.cache.nativeCache,
       (call) => this.host(call),
       forkedTaskExecutor
         ? null
@@ -491,17 +490,8 @@ export class NativeTaskOrchestrator {
       task: this.taskGraph.tasks[r.taskId],
       status: r.status as TaskStatus,
       code: r.code,
-      terminalOutput: this.terminalOutputOf(r),
+      terminalOutput: r.terminalOutput,
     };
-  }
-
-  private terminalOutputOf(r: NativeTaskResult): string | undefined {
-    return (
-      r.terminalOutput ??
-      (this.replayedFromCache.has(r.taskId)
-        ? this.cachedResults.get(r.taskId)?.terminalOutput
-        : undefined)
-    );
   }
 
   private setupSignalHandlers() {
@@ -751,6 +741,16 @@ export class NativeTaskOrchestrator {
   }
 
   // Leaves each run task's output at its terminal output path, once
+  private printCacheHits(results: NativeTaskResult[]) {
+    for (const r of results) {
+      this.options.lifeCycle.printTaskTerminalOutput?.(
+        this.task(r.taskId),
+        r.status as TaskStatus,
+        r.terminalOutput ?? ''
+      );
+    }
+  }
+
   private persistTerminalOutputs(
     results: NativeTaskResult[],
     writtenByCache: Set<string>
@@ -785,53 +785,16 @@ export class NativeTaskOrchestrator {
     }
   }
 
-  private async cachePut(
-    results: { taskId: string; code: number; terminalOutput?: string | null }[]
+  private async recordOutputs(
+    record: { taskId: string; files?: OutputFile[] }[]
   ) {
-    performance.mark('cache-results-start');
-    await Promise.all(
-      results.map(async ({ taskId, code, terminalOutput }) => {
+    if (record.length === 0 || !this.daemon?.enabled()) return;
+    await this.daemon.recordOutputsHashBatch(
+      record.map(({ taskId, files }): TaskOutputs => {
         const task = this.task(taskId);
-        if (terminalOutput === undefined || terminalOutput === null) {
-          throw new Error(`Task ${task.id} has no terminal output to cache.`);
-        }
-        const files = await this.cache.put(
-          task,
-          terminalOutput,
-          task.outputs,
-          code
-        );
-        if (files) this.copiedOutputFiles.set(task.id, files);
+        return { outputs: task.outputs, hash: getTaskHash(task), files };
       })
     );
-    performance.mark('cache-results-end');
-    performance.measure(
-      'cache-results',
-      'cache-results-start',
-      'cache-results-end'
-    );
-  }
-
-  // Hands the daemon the outputs of `record`, and drops the copied file lists
-  // of `release`
-  private async recordOutputs(record: string[], release: string[]) {
-    const recorded = new Set(record);
-    const entries: TaskOutputs[] = [];
-    for (const taskId of release) {
-      const files = this.copiedOutputFiles.get(taskId);
-      this.copiedOutputFiles.delete(taskId);
-      if (recorded.has(taskId)) {
-        const task = this.task(taskId);
-        entries.push({
-          outputs: task.outputs,
-          hash: getTaskHash(task),
-          files,
-        });
-      }
-    }
-    if (entries.length > 0 && this.daemon?.enabled()) {
-      await this.daemon.recordOutputsHashBatch(entries);
-    }
   }
 
   private async processTask(taskId: string): Promise<string | null> {
@@ -929,9 +892,13 @@ export class NativeTaskOrchestrator {
       );
       await Promise.all([
         this.forkedProcessTaskRunner.init(),
-        'init' in this.cache ? this.cache.init() : null,
+        this.cache.init(),
       ]);
-      return { projectDependencies };
+      return {
+        projectDependencies,
+        remoteCache: this.cache.hasRemoteCache(),
+        daemon: !!this.daemon?.enabled(),
+      };
     },
 
     processTasks: async ({ taskIds }: { taskIds: string[] }) => {
@@ -984,23 +951,21 @@ export class NativeTaskOrchestrator {
       );
     },
 
-    cacheGetBatch: async ({ taskIds }: { taskIds: string[] }) => {
-      const tasks = taskIds.map((id) => this.task(id)) as (Task & {
-        hash: string;
-      })[];
-      const results = await this.cache.getBatch(tasks);
-      const hits = [];
-      for (const task of tasks) {
-        const cachedResult = results.get(task.hash);
-        if (!cachedResult) continue;
-        this.cachedResults.set(task.id, cachedResult);
-        hits.push({
-          taskId: task.id,
-          code: cachedResult.code,
-          remote: cachedResult.remote,
-        });
-      }
-      return hits;
+    remoteCacheGetBatch: async ({ taskIds }: { taskIds: string[] }) => {
+      const tasks = taskIds.map((id) => this.task(id));
+      const results = await this.cache.getRemoteBatch(tasks);
+      return tasks.flatMap((task) => {
+        const hit = results.get(getTaskHash(task));
+        return hit
+          ? [
+              {
+                taskId: task.id,
+                code: hit.code,
+                terminalOutput: hit.terminalOutput,
+              },
+            ]
+          : [];
+      });
     },
 
     outputsMatch: async ({ taskIds }: { taskIds: string[] }) => {
@@ -1013,61 +978,26 @@ export class NativeTaskOrchestrator {
       );
     },
 
-    finalizeCacheHits: async ({
-      hits,
+    startCacheHits: async ({
+      taskIds,
       start,
+      check,
     }: {
-      hits: { taskId: string; status: TaskStatus | null; check: boolean }[];
+      taskIds: string[];
       start: { groupId: number; schedule: string[] } | null;
+      check: string[];
     }) => {
       if (start) {
         await this.handlers.scheduleTasks({ taskIds: start.schedule });
-        await this.handlers.startTasks({
-          taskIds: hits.map(({ taskId }) => taskId),
-          groupId: start.groupId,
-        });
+        await this.handlers.startTasks({ taskIds, groupId: start.groupId });
       }
-      const checks = hits
-        .filter(({ check }) => check)
-        .map(({ taskId }) => taskId);
-      const matches =
-        checks.length > 0
-          ? await this.handlers.outputsMatch({ taskIds: checks })
-          : [];
-      // No daemon to verify on-disk outputs, so always copy
-      const copies = checks.filter((_, i) => !matches?.[i]);
-      const copied = new Set(copies);
-      for (const { taskId } of hits) this.replayedFromCache.add(taskId);
-      const files =
-        'copyFilesFromCacheBatch' in this.cache
-          ? await this.cache.copyFilesFromCacheBatch(
-              copies.map((taskId) => ({
-                cachedResult: this.cachedResults.get(taskId)!,
-                outputs: this.task(taskId).outputs,
-              }))
-            )
-          : await Promise.all(
-              copies.map((taskId) => {
-                const task = this.task(taskId);
-                return this.cache.copyFilesFromCache(
-                  task.hash!,
-                  this.cachedResults.get(taskId)!,
-                  task.outputs
-                );
-              })
-            );
-      copies.forEach((taskId, i) => {
-        if (files[i]) this.copiedOutputFiles.set(taskId, files[i]);
-      });
-      for (const { taskId, status } of hits) {
-        this.options.lifeCycle.printTaskTerminalOutput?.(
-          this.task(taskId),
-          status ??
-            (copied.has(taskId) ? 'local-cache' : 'local-cache-kept-existing'),
-          this.cachedResults.get(taskId)!.terminalOutput
-        );
-      }
-      return copies;
+      return check.length > 0
+        ? this.handlers.outputsMatch({ taskIds: check })
+        : null;
+    },
+
+    printCacheHits: async ({ results }: { results: NativeTaskResult[] }) => {
+      this.printCacheHits(results);
     },
 
     startTasks: async ({
@@ -1168,7 +1098,9 @@ export class NativeTaskOrchestrator {
     postRunSteps: async ({
       results,
       exited,
-      cache,
+      replayed,
+      endedAt,
+      cached,
       record,
       end,
       statuses,
@@ -1176,45 +1108,47 @@ export class NativeTaskOrchestrator {
     }: {
       results: NativeTaskResult[];
       exited: string | null;
-      cache: { taskId: string; code: number }[];
-      record: string[];
+      replayed: boolean;
+      endedAt: number;
+      cached: (Pick<CachedOutputs, 'expandedOutputs' | 'outputsBelowALink'> & {
+        taskId: string;
+        code: number;
+      })[];
+      record: { taskId: string; files?: OutputFile[] }[];
       end: NativeTaskResult[];
       statuses: NativeStatusUpdate[];
       groupId: number;
     }) => {
-      // A replayed failure's output is persisted, as TaskOrchestrator does
-      results = results.map((r) => ({
-        ...r,
-        terminalOutput: this.terminalOutputOf(r),
-      }));
+      if (replayed) {
+        this.printCacheHits(results);
+      }
       if (exited !== null) {
         this.printPlannedTaskOutput(results.find((r) => r.taskId === exited)!);
       }
-      const now = Date.now();
       for (const { taskId } of results) {
         // Batches report their own timing
-        this.task(taskId).endTime ??= now;
+        this.task(taskId).endTime ??= endedAt;
       }
       this.persistTerminalOutputs(
         results,
-        new Set(cache.map(({ taskId }) => taskId))
+        new Set(cached.map(({ taskId }) => taskId))
       );
-      if (cache.length > 0) {
+      if (cached.length > 0) {
         const outputs = new Map(
           results.map((r) => [r.taskId, r.terminalOutput])
         );
-        await this.cachePut(
-          cache.map(({ taskId, code }) => ({
-            taskId,
-            code,
-            terminalOutput: outputs.get(taskId),
-          }))
+        await Promise.all(
+          cached.map(({ taskId, code, ...written }) =>
+            this.cache.finishPut(
+              this.task(taskId),
+              outputs.get(taskId)!,
+              code,
+              written
+            )
+          )
         );
       }
-      await this.recordOutputs(
-        record,
-        results.map((r) => r.taskId)
-      );
+      await this.recordOutputs(record);
       if (end.length > 0) {
         // Rust sends each output once, in `results`
         const outputs = new Map(

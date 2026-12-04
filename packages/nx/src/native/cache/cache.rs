@@ -228,6 +228,7 @@ fn outputs_overlap(roots: &[Vec<String>]) -> bool {
 }
 
 #[napi]
+#[derive(Clone)]
 pub struct NxCache {
     pub cache_directory: String,
     workspace_root: PathBuf,
@@ -342,7 +343,7 @@ impl NxCache {
     #[napi]
     /// Batch version of get() that fetches multiple cache entries in a single
     /// SQL query and reads terminal output files in parallel via Rayon.
-    pub fn get_batch(&mut self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>> {
+    pub fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>> {
         let start = Instant::now();
         if hashes.is_empty() {
             return Ok(vec![]);
@@ -441,7 +442,7 @@ impl NxCache {
 
     #[napi]
     pub fn put(
-        &mut self,
+        &self,
         hash: String,
         terminal_output: String,
         outputs: Vec<String>,
@@ -588,7 +589,7 @@ impl NxCache {
     /// its whole-entry size with the terminal output's.
     #[napi]
     pub fn record_terminal_outputs(
-        &mut self,
+        &self,
         records: Vec<TerminalOutputRecord>,
     ) -> anyhow::Result<()> {
         if records.is_empty() {
@@ -1907,7 +1908,7 @@ mod test {
     /// Stores a build of `web` whose `.next/cache` is excluded, and returns
     /// the cache with its artifact directory.
     fn put_next_build(temp: &TempDir) -> (NxCache, PathBuf) {
-        let mut cache = cache_in(temp);
+        let cache = cache_in(temp);
         let next = cache.workspace_root.join("web/.next");
         create_dir_all(next.join("cache/webpack")).unwrap();
         write(next.join("BUILD_ID"), b"1").unwrap();

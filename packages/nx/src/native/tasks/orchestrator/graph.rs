@@ -18,6 +18,7 @@ pub struct OrchestratorTask {
     pub continuous: bool,
     pub parallelism: bool,
     pub cache: bool,
+    pub outputs: Vec<String>,
 }
 
 /// A task graph with its task order kept: JS iterates `Object.keys(tasks)`, and
