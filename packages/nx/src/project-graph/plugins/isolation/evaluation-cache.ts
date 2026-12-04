@@ -33,9 +33,8 @@ import type { EnvReads } from './env-reads';
  *   the variables the worker read, or the whole environment once it enumerated
  *   it or started a child, less the variables that never reach the daemon;
  * - the exact config files its pattern matched;
- * - which files exist under each config file's directory and each project
- *   root it produced (names only), which covers test discovery and existence
- *   checks;
+ * - which files git does not ignore under each config file's directory and
+ *   each project root it produced (names only);
  * - every file the worker and its children opened for reading while loading
  *   the plugin and during the call, by fingerprint;
  * - the entry names of every directory they listed, but not those entries'
@@ -44,8 +43,12 @@ import type { EnvReads } from './env-reads';
  * A plugin's own result cache answers unchanged projects without reading
  * their inputs, so one call's reads cover only what it re-evaluated. Inputs
  * therefore carry forward from the previous entry, and the first entry comes
- * from a call made with plugin caches off. Their cache files are rewritten on
- * every run, so they are not inputs themselves.
+ * from a call made with plugin caches off. Carrying forward holds only while
+ * every call that filled those caches was recorded here, so a call that does
+ * not store deletes the entry. The entry also fingerprints the cache files as
+ * its last call left them, which catches a process that never comes through
+ * here. Either way, the next call runs with plugin caches off. The cache files
+ * are not inputs, because every call rewrites them.
  */
 
 type CreateNodesResults = Array<
@@ -58,6 +61,8 @@ interface EvaluationEntry {
   inputs: Array<[path: string, fingerprint: string]>;
   listings: Array<[dir: string, names: string]>;
   env: EnvReads;
+  /** The plugin's own cache files, as the call that stored this entry left them. */
+  pluginCaches: Array<[path: string, fingerprint: string]>;
   results: CreateNodesResults;
 }
 
@@ -158,6 +163,10 @@ function isWorkspaceIndex(path: string): boolean {
     isUnder(path, workspaceDataDirectory) &&
     basename(path).startsWith('nx_files')
   );
+}
+
+function isPluginCache(path: string): boolean {
+  return isUnder(path, workspaceDataDirectory) && !isWorkspaceIndex(path);
 }
 
 /** Files that change for reasons unrelated to what a plugin computes. */
@@ -428,8 +437,6 @@ export class LoadResultCache<T> {
   }
 
   store(result: T, call: CallReads, startedNs: bigint): void {
-    const isPluginCache = (path: string) =>
-      isUnder(path, workspaceDataDirectory) && !isWorkspaceIndex(path);
     const fingerprints = fingerprintTrace(
       this.identity[3],
       call.reads.filter((p) => !isPluginCache(p)),
@@ -500,9 +507,33 @@ export class EvaluationCache {
     }
   }
 
-  /** Whether there are inputs to carry forward, or the next call must build them. */
-  hasEntry(): boolean {
-    return this.readEntry() !== null;
+  /**
+   * Whether the next call can carry this entry's inputs forward, or must run
+   * with plugin caches off and build them again.
+   */
+  canCarryForward(): boolean {
+    const entry = this.readEntry();
+    if (!entry) return false;
+    for (const [path, fp] of entry.pluginCaches) {
+      if (fingerprint(path) !== fp) {
+        logger.verbose(
+          `[plugin-evaluation-cache] ${this.identity[2]}: ${path} was rewritten by a call this cache did not record`
+        );
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Drops the entry after a call that filled the plugin's caches without storing. */
+  forget(): void {
+    try {
+      rmSync(this.cachePath, { force: true });
+    } catch (e) {
+      logger.verbose(
+        `[plugin-evaluation-cache] ${this.identity[2]}: could not remove ${this.cachePath}: ${e}`
+      );
+    }
   }
 
   async lookup(
@@ -551,28 +582,31 @@ export class EvaluationCache {
     call: CallReads,
     callStartedNs: bigint,
     bypassedPluginCaches: boolean
-  ): Promise<void> {
+  ): Promise<boolean> {
     const previous = bypassedPluginCaches ? null : this.readEntry();
     if (!bypassedPluginCaches && !previous) {
       // Nothing to carry forward, and plugin caches may have skipped reads.
-      return;
+      return false;
     }
     const paths = new Set<string>();
+    const pluginCaches = new Set<string>(call.writes.filter(isPluginCache));
     for (const path of call.reads) {
-      if (isUnder(path, workspaceDataDirectory) && !isWorkspaceIndex(path)) {
+      if (isPluginCache(path)) {
         if (bypassedPluginCaches) {
           // Read with plugin caches off: a cache that ignores the switch, such
           // as gradle's or maven's, so this plugin's reads are never complete.
           logger.verbose(
             `[plugin-evaluation-cache] not caching: the plugin read ${path} with plugin caches off`
           );
-          return;
+          return false;
         }
+        pluginCaches.add(path);
         continue;
       }
       paths.add(path);
     }
     for (const [path] of previous?.inputs ?? []) paths.add(path);
+    for (const [path] of previous?.pluginCaches ?? []) pluginCaches.add(path);
 
     const dirs = new Set<string>();
     for (const dir of call.listings) {
@@ -588,7 +622,7 @@ export class EvaluationCache {
       new Set(call.writes),
       callStartedNs
     );
-    if (!fingerprints) return;
+    if (!fingerprints) return false;
     const files = [...configFiles].sort();
     const env = mergeEnvReads(previous?.env, envOf(call));
     const entry: EvaluationEntry & { key: string } = {
@@ -601,9 +635,13 @@ export class EvaluationCache {
       ),
       ...fingerprints,
       env,
+      pluginCaches: [...pluginCaches]
+        .sort()
+        .map((path) => [path, fingerprint(path)]),
       results,
     };
     mkdirSync(CACHE_DIR, { recursive: true });
     writeJsonFile(this.cachePath, entry);
+    return true;
   }
 }

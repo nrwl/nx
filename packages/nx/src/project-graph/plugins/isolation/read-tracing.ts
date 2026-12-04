@@ -244,11 +244,18 @@ export function traceWorkerCommand(
   if (!tracer) {
     return null;
   }
-  mkdirSync(READ_LOG_DIR, { recursive: true });
-  removeStaleReadLogs();
   const logPath = join(READ_LOG_DIR, `${id}.log`);
-  // The tracers append to the log and never create it.
-  writeFileSync(logPath, '');
+  try {
+    mkdirSync(READ_LOG_DIR, { recursive: true });
+    removeStaleReadLogs();
+    // The Linux and macOS tracers append to the log and never create it.
+    writeFileSync(logPath, '');
+  } catch (e) {
+    logger.verbose(
+      `[read-tracing] not tracing the plugin worker: could not create ${logPath}: ${e}`
+    );
+    return null;
+  }
 
   const env: NodeJS.ProcessEnv = { ...worker.env, FSTRACE_OUT: logPath };
 
