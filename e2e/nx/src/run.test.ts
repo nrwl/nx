@@ -251,8 +251,10 @@ describe('Nx Running Tests', () => {
         })
       );
 
+      // verbose: false stops runCLI appending --verbose, which the script would receive
       const output = runCLI(
-        `print-args ${mylib} -- --data '{"slug":"test","displayName":"Test"}' '--glob=*' "it's" 'dir\\' '{"a":"b=c"}'`
+        `print-args ${mylib} -- --data '{"slug":"test","displayName":"Test"}' '--glob=*' "it's" 'dir\\' '{"a":"b=c"}'`,
+        { verbose: false }
       );
 
       expect(output).toContain(
