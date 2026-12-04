@@ -23,10 +23,6 @@ use super::once_cache::OnceCache;
 use crate::native::project_graph::utils::{ProjectRootMappings, find_project_for_path};
 use crate::native::types::FileData;
 
-/// Hashed ahead of every folder state. Changing how kinds or folders are
-/// derived must change this tag, so every task re-runs once on purpose.
-const FOLDER_STATE_VERSION: &[u8] = b"folder-state:v1";
-
 /// Persisted folder-state digests, keyed by folder. The file map they are
 /// computed from is fixed for the hasher's lifetime.
 pub(crate) type FolderStateCache = OnceCache<String>;
@@ -60,11 +56,11 @@ pub fn folder_kinds<'a>(
     folders
 }
 
-/// A stable digest of the folder state of `files`, tagged with the
-/// algorithm's version.
+/// A stable digest of the folder state of `files`. Task hashes include the Nx
+/// version, so a change to how kinds or folders are derived re-runs every
+/// task without a version tag here.
 pub fn hash_folder_state<'a>(files: impl IntoIterator<Item = &'a str>) -> String {
     let mut hasher = Xxh3::new();
-    hasher.update(FOLDER_STATE_VERSION);
     // NUL ends a folder and each kind; 0xFF, which never occurs in UTF-8,
     // ends a folder's entry. No path or name contains either.
     for (folder, kinds) in folder_kinds(files) {
@@ -313,10 +309,6 @@ mod tests {
         let mut reversed = files;
         reversed.reverse();
         assert_eq!(hash_folder_state(files), hash_folder_state(reversed));
-        // Pinned: a different value means every Ultracache task with folder
-        // state hashing re-runs once. Bump `FOLDER_STATE_VERSION` when that
-        // is intended.
-        assert_eq!(hash_folder_state(files), "15099054082418110423");
         assert_eq!(lib_a(&files).state("libs/a"), hash_folder_state(files));
         assert_eq!(lib_a(&[]).state("libs/a"), hash_folder_state([]));
     }
