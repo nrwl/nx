@@ -13,7 +13,7 @@ use super::client::{Connection, DaemonClient, Inner, Poll, is_truthy, with_envel
 use super::discovery;
 use super::error::{DaemonClientError, Result};
 use super::framing::{is_json, write_frame};
-use super::messages::{DaemonEnvelope, DaemonPush};
+use super::messages::{DaemonEnvelope, DaemonPush, DaemonRequest, FileWatcherConfig};
 
 /// A framing failure repeats on every redial, so a channel stops re-dialing
 /// once this many land back to back without a message in between.
@@ -45,7 +45,7 @@ pub type SubscriptionCallback = Arc<dyn Fn(SubscriptionEvent) + Send + Sync>;
 
 struct Subscriber {
     callback: SubscriptionCallback,
-    config: Option<Value>,
+    config: Option<FileWatcherConfig>,
 }
 
 #[derive(Default)]
@@ -95,6 +95,13 @@ impl Subscriptions {
         let mut state = self.state.lock().unwrap();
         state.subscribers.clear();
         Self::close_channel(&mut state);
+    }
+
+    /// Leaves the channel without a connection, as a reconnect in flight
+    /// does, without starting one.
+    #[cfg(test)]
+    pub(crate) fn drop_connection(&self) {
+        Self::close_channel(&mut self.state.lock().unwrap());
     }
 
     fn close_channel(state: &mut State) {
@@ -186,7 +193,7 @@ impl Subscriptions {
         client: &DaemonClient,
         id: u64,
     ) -> Result<()> {
-        let configs: Vec<Option<Value>> = self
+        let configs: Vec<Option<FileWatcherConfig>> = self
             .state
             .lock()
             .unwrap()
@@ -199,13 +206,8 @@ impl Subscriptions {
             return Ok(());
         }
         if self.kind == SubscriptionKind::FileWatcher {
-            for config in configs {
-                send(
-                    writer,
-                    client,
-                    &json!({ "type": "REGISTER_FILE_WATCHER", "config": config }),
-                )
-                .await?;
+            for config in configs.into_iter().flatten() {
+                send(writer, client, &register_message(config, None)?).await?;
             }
         }
         self.emit_except(id, SubscriptionEvent::Reconnected);
@@ -213,17 +215,18 @@ impl Subscriptions {
     }
 
     fn on_frame(&self, inner: &Inner, frame: &[u8]) {
+        // A recomputed graph is only forwarded, so it is not parsed here; JS
+        // reads it, including when the daemon fell back to v8 for it.
+        if self.kind == SubscriptionKind::ProjectGraphListener {
+            self.state.lock().unwrap().framing_failures = 0;
+            self.emit(SubscriptionEvent::Data(frame.to_vec()));
+            return;
+        }
         if !is_json(frame) {
             self.emit(SubscriptionEvent::Error {
                 code: "DAEMON_DESERIALIZE".into(),
                 message: "The Nx daemon sent a v8-serialized message, which the native client cannot read.".into(),
             });
-            return;
-        }
-        // A recomputed graph is large and only forwarded, so it is not parsed here.
-        if self.kind == SubscriptionKind::ProjectGraphListener {
-            self.state.lock().unwrap().framing_failures = 0;
-            self.emit(SubscriptionEvent::Data(frame.to_vec()));
             return;
         }
 
@@ -396,8 +399,10 @@ impl Subscriptions {
                 SubscriptionKind::FileWatcher => state
                     .subscribers
                     .values()
-                    .map(|s| json!({ "type": "REGISTER_FILE_WATCHER", "config": s.config }))
-                    .collect(),
+                    .filter_map(|s| s.config.clone())
+                    .map(|config| register_message(config, None))
+                    .collect::<Result<_>>()
+                    .unwrap_or_default(),
                 SubscriptionKind::ProjectGraphListener => {
                     vec![json!({ "type": "REGISTER_PROJECT_GRAPH_LISTENER" })]
                 }
@@ -420,6 +425,13 @@ enum Resubscribed {
     Done,
     Abandoned,
     Failed,
+}
+
+fn register_message(config: FileWatcherConfig, registration_id: Option<String>) -> Result<Value> {
+    Ok(serde_json::to_value(DaemonRequest::RegisterFileWatcher {
+        config,
+        registration_id,
+    })?)
 }
 
 fn channel_of(inner: &Inner, kind: SubscriptionKind) -> &Subscriptions {
@@ -462,7 +474,7 @@ impl DaemonClient {
     /// acknowledged the registration when this returns.
     pub async fn register_file_watcher(
         &self,
-        config: Value,
+        config: FileWatcherConfig,
         callback: SubscriptionCallback,
     ) -> Result<SubscriptionHandle> {
         self.subscribe(SubscriptionKind::FileWatcher, Some(config), callback)
@@ -480,7 +492,7 @@ impl DaemonClient {
     async fn subscribe(
         &self,
         kind: SubscriptionKind,
-        config: Option<Value>,
+        config: Option<FileWatcherConfig>,
         callback: SubscriptionCallback,
     ) -> Result<SubscriptionHandle> {
         let channel = channel_of(&self.inner, kind);
@@ -515,7 +527,7 @@ impl DaemonClient {
         channel: &Subscriptions,
         kind: SubscriptionKind,
         id: u64,
-        config: Option<Value>,
+        config: Option<FileWatcherConfig>,
     ) -> Result<()> {
         let queue = self.queue().await;
         let existing = channel.state.lock().unwrap().writer.clone();
@@ -527,8 +539,8 @@ impl DaemonClient {
                     handler(pid.or_else(|| discovery::process_id(&self.inner.options.daemon_dir)));
                 }
                 let writer = channel.install(connection, self);
-                // Without a writer the channel was reconnecting, and this
-                // connection replaces the one that reconnect would have made.
+                // Other subscribers here mean a reconnect is under way, and
+                // this connection replaces the one it would have made.
                 channel.take_over_reconnect(&writer, self, id).await?;
                 writer
             }
@@ -553,11 +565,12 @@ impl DaemonClient {
                     .unwrap()
                     .pending
                     .insert(registration_id.clone(), tx);
-                let message = json!({
-                    "type": "REGISTER_FILE_WATCHER",
-                    "config": config,
-                    "registrationId": registration_id,
-                });
+                let Some(config) = config else {
+                    return Err(DaemonClientError::Callback(
+                        "A file watcher registration needs a config".into(),
+                    ));
+                };
+                let message = register_message(config, Some(registration_id.clone()))?;
                 if let Err(error) = send(&writer, self, &message).await {
                     channel
                         .state

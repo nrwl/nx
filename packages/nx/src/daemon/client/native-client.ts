@@ -208,7 +208,7 @@ function forward<T>(
     case 'data': {
       let data: T;
       try {
-        data = JSON.parse(event.data!);
+        data = parseMessage<T>(event.data!);
       } catch (e) {
         return callback(e instanceof Error ? e : new Error(String(e)), null);
       }
@@ -217,7 +217,14 @@ function forward<T>(
     case 'watcherFailed':
       return callback(new WatcherFailedError(event.message!), null);
     case 'error':
-      return callback(new Error(event.message), null);
+      // `nx watch` and `nx graph --watch` exit on a version change only when
+      // they see this type.
+      return callback(
+        event.code === 'DAEMON_VERSION_MISMATCH'
+          ? new VersionMismatchError()
+          : new Error(event.message),
+        null
+      );
     case 'reconnecting':
     case 'reconnected':
     case 'closed':
