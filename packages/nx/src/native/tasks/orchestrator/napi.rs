@@ -94,6 +94,8 @@ pub struct NativeOrchestratorOptions {
     pub bail: bool,
     pub do_not_skip_cache: bool,
     pub tui_enabled: bool,
+    /// `picocolors`' `isColorSupported`
+    pub color_supported: bool,
     pub cache_failures: bool,
     pub batch: Option<bool>,
     pub initiating_task_ids: Vec<String>,
@@ -331,6 +333,7 @@ impl NativeTaskOrchestrator {
             do_not_skip_cache: options.do_not_skip_cache,
             tui_enabled: options.tui_enabled,
             pty_supported: pty_supported(),
+            color_supported: options.color_supported,
             cache_failures: options.cache_failures,
             batch_option: options.batch,
             initiating_task_ids: options.initiating_task_ids.into_iter().collect(),
