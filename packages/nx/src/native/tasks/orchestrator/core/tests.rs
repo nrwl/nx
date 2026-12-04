@@ -20,6 +20,9 @@ use crate::native::workspace::outputs_tracking::OutputFile;
 struct FakeCache {
     hits: HashMap<String, (i16, String)>,
     puts: Mutex<Vec<String>>,
+    put_delay: Duration,
+    /// Shared with the host, to order writes among host calls
+    events: Option<Arc<Mutex<Vec<String>>>>,
 }
 
 impl LocalCache for FakeCache {
@@ -38,7 +41,15 @@ impl LocalCache for FakeCache {
     }
 
     fn restore(&self, entries: Vec<CacheRestore>) -> anyhow::Result<Vec<Option<Vec<OutputFile>>>> {
-        Ok(entries.iter().map(|_| None).collect())
+        Ok(entries
+            .iter()
+            .map(|_| {
+                Some(vec![OutputFile {
+                    path: "out".into(),
+                    stamp: "1:1".into(),
+                }])
+            })
+            .collect())
     }
 
     fn put(
@@ -48,6 +59,10 @@ impl LocalCache for FakeCache {
         _outputs: Vec<String>,
         _code: i16,
     ) -> anyhow::Result<CachedOutputs> {
+        std::thread::sleep(self.put_delay);
+        if let Some(events) = &self.events {
+            events.lock().unwrap().push(format!("put {hash}"));
+        }
         self.puts.lock().unwrap().push(hash);
         Ok(CachedOutputs {
             expanded_outputs: vec![],
@@ -65,7 +80,10 @@ struct FakeHost {
     post_run_delay: Duration,
     /// The remote cache's entries by task id, `(code, terminal output)`
     remote_hits: Option<HashMap<String, (i32, String)>>,
+    /// The daemon says the outputs of tasks named `kept*` are on disk
+    daemon: bool,
     post_runs: RefCell<Vec<Value>>,
+    events: Option<Arc<Mutex<Vec<String>>>>,
 }
 
 /// Tasks named `slow*` take a while; the rest exit at once
@@ -93,6 +111,13 @@ fn task_ids(payload: &Value) -> Vec<String> {
     if let Some(id) = payload.get("taskId").and_then(as_ids) {
         return vec![id];
     }
+    if let Some(id) = payload
+        .get("result")
+        .and_then(|r| r.get("taskId"))
+        .and_then(as_ids)
+    {
+        return vec![id];
+    }
     payload
         .get("results")
         .and_then(Value::as_array)
@@ -116,6 +141,12 @@ impl Host for FakeHost {
             self.log
                 .borrow_mut()
                 .push(format!("{kind} {}", ids.join(",")));
+            if let Some(events) = &self.events {
+                events
+                    .lock()
+                    .unwrap()
+                    .push(format!("{kind} {}", ids.join(",")));
+            }
             let each = |value: &dyn Fn(&str) -> Value| {
                 Value::Object(ids.iter().map(|id| (id.clone(), value(id))).collect())
             };
@@ -123,8 +154,14 @@ impl Host for FakeHost {
                 "init" => json!({
                     "projectDependencies": {},
                     "remoteCache": self.remote_hits.is_some(),
-                    "daemon": false,
+                    "daemon": self.daemon,
                 }),
+                "startCacheHits" => payload["check"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|id| json!(id.as_str().unwrap().starts_with("kept")))
+                    .collect(),
                 "remoteCacheGetBatch" => {
                     let remote = self.remote_hits.as_ref().expect("a remote cache");
                     ids.iter()
@@ -163,7 +200,7 @@ fn run(
         post_run_delay,
         ..Default::default()
     };
-    run_on(host, Arc::default(), false, tasks, parallel, bail)
+    run_on(host, Arc::default(), false, false, tasks, parallel, bail)
         .log
         .take()
 }
@@ -173,6 +210,7 @@ fn run_on(
     host: FakeHost,
     cache: Arc<FakeCache>,
     cacheable: bool,
+    has_outputs: bool,
     tasks: &[(&str, &[&str])],
     parallel: usize,
     bail: bool,
@@ -216,7 +254,7 @@ fn run_on(
             executor_name: Ok(Some("nx:run-commands".into())),
             batch_info: Ok((false, false)),
             has_ready_when_config: false,
-            has_outputs: false,
+            has_outputs,
             overrides_hash: String::new(),
             hash: Some(format!("h-{id}")),
         })
@@ -430,6 +468,7 @@ fn local_cache_hits_are_replayed_without_a_host_lookup() {
         FakeHost::default(),
         Arc::clone(&cache),
         true,
+        false,
         &[("a", NONE), ("b", NONE)],
         1,
         false,
@@ -476,6 +515,7 @@ fn only_local_misses_go_to_the_remote_cache() {
         host,
         Arc::clone(&cache),
         true,
+        false,
         &[("a", NONE), ("b", NONE), ("c", NONE)],
         3,
         false,
@@ -488,4 +528,62 @@ fn only_local_misses_go_to_the_remote_cache() {
     assert_eq!(results["b"].0["terminalOutput"], "remote b");
     assert_eq!(results["c"].0["status"], "success");
     assert_eq!(*cache.puts.lock().unwrap(), ["h-c"]);
+}
+
+#[test]
+fn a_planned_task_prints_before_its_cache_write_finishes() {
+    let events = Arc::new(Mutex::new(vec![]));
+    let cache = Arc::new(FakeCache {
+        put_delay: Duration::from_millis(200),
+        events: Some(Arc::clone(&events)),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        events: Some(Arc::clone(&events)),
+        ..Default::default()
+    };
+    run_on(host, cache, true, false, &[("a", NONE)], 1, false);
+    let events = events.lock().unwrap();
+    assert!(
+        position(&events, "printPlannedOutput a") < position(&events, "put h-a"),
+        "{events:#?}"
+    );
+}
+
+#[test]
+fn hits_are_restored_unless_the_daemon_has_their_outputs() {
+    let cache = Arc::new(FakeCache {
+        hits: HashMap::from([
+            ("h-copied".to_string(), (0, "c".to_string())),
+            ("h-kept".to_string(), (0, "k".to_string())),
+        ]),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        daemon: true,
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        cache,
+        true,
+        true,
+        &[("copied", NONE), ("kept", NONE)],
+        2,
+        false,
+    );
+    let results = post_run_results(&host);
+    assert_eq!(results["copied"].0["status"], "local-cache");
+    assert_eq!(results["kept"].0["status"], "local-cache-kept-existing");
+    // Only restored outputs are recorded, with the files the restore wrote
+    let record: Vec<Value> = host
+        .post_runs
+        .borrow()
+        .iter()
+        .flat_map(|p| p["record"].as_array().unwrap().clone())
+        .collect();
+    assert_eq!(
+        record,
+        [json!({ "taskId": "copied", "files": [{ "path": "out", "stamp": "1:1" }] })]
+    );
 }

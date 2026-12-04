@@ -311,8 +311,8 @@ impl HostCalls<'_> {
             .await
     }
 
-    /// Fires `scheduleTask` for `start`'s schedule and `startTasks` for every
-    /// hit, then asks the daemon whether the outputs of `check` are on disk
+    /// With `start`, fires `scheduleTask` for its schedule and `startTasks` for
+    /// every hit; then asks the daemon whether the outputs of `check` are on disk
     pub async fn start_cache_hits(
         &self,
         task_ids: &[String],
@@ -326,6 +326,12 @@ impl HostCalls<'_> {
             json!({ "taskIds": task_ids, "start": start, "check": check }),
         )
         .await
+    }
+
+    /// Prints a planned task's output unless it was streamed
+    pub async fn print_planned_output(&self, result: &TaskResult) -> anyhow::Result<()> {
+        self.call_unit("printPlannedOutput", json!({ "result": result }))
+            .await
     }
 
     /// Prints each cache hit's terminal output
