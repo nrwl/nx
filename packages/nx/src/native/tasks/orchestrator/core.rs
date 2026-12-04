@@ -11,8 +11,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use anyhow::anyhow;
-use futures::FutureExt;
 use futures::future::{LocalBoxFuture, Shared, join_all};
+use futures::{FutureExt, StreamExt};
 use tokio::sync::Notify;
 
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult, NxCache};
@@ -1434,11 +1434,26 @@ impl Orchestrator {
     ) -> anyhow::Result<()> {
         let ended_at = now_ms();
         let stop = self.stop_requested();
-        let cached = if should_cache && !stop {
-            self.cache_results(&self.results_to_cache(results)).await?
+        let to_cache = if should_cache && !stop {
+            self.results_to_cache(results)
         } else {
             vec![]
         };
+        // Printed as the task exits, as TaskOrchestrator does, not after its cache write
+        let print_first = exited.filter(|_| !to_cache.is_empty());
+        let print = async {
+            let Some(id) = print_first else {
+                return Ok(());
+            };
+            let result = results.iter().find(|r| r.task_id == id);
+            self.calls()
+                .print_planned_output(result.expect("the exited task's result"))
+                .await
+        };
+        let (printed, cached) = futures::join!(print, self.cache_results(&to_cache));
+        printed?;
+        let cached = cached?;
+        let exited = exited.filter(|_| print_first.is_none());
 
         let record: Vec<RecordedOutputs> = {
             let mut st = self.st();
@@ -1502,7 +1517,7 @@ impl Orchestrator {
 
     /// Writes each result to the local cache, in parallel
     async fn cache_results(&self, results: &[TaskResult]) -> anyhow::Result<Vec<CachedTask>> {
-        let puts = results.iter().map(|r| async move {
+        let puts = futures::stream::iter(results).map(|r| async move {
             let t = self.graph.idx(&r.task_id).expect("result of a graph task");
             let terminal_output = r
                 .terminal_output
@@ -1529,7 +1544,19 @@ impl Orchestrator {
                 outputs_below_a_link: written.outputs_below_a_link,
             })
         });
-        join_all(puts).await.into_iter().collect()
+        puts.buffer_unordered(self.cache_concurrency())
+            .collect::<Vec<_>>()
+            .await
+            .into_iter()
+            .collect()
+    }
+
+    /// `remoteCacheRetrieveConcurrency`: `--parallel`, 10 when unset, at most 16
+    fn cache_concurrency(&self) -> usize {
+        match self.config.parallel {
+            0 => 10,
+            n => n.min(16),
+        }
     }
 
     fn results_to_cache(&self, results: &[TaskResult]) -> Vec<TaskResult> {

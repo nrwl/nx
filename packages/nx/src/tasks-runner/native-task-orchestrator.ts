@@ -169,7 +169,7 @@ async function timed(
 /**
  * `TaskOrchestrator` with its run loop in Rust, behind `NX_NATIVE_EXPERIMENT`.
  * The loop decides what runs when; this class does the work only JS can for
- * it - hashing, the cache, life cycles and executors - through `host`.
+ * it - hashing, the remote cache, life cycles and executors - through `host`.
  */
 export class NativeTaskOrchestrator {
   private readonly tuiEnabled = isTuiEnabled();
@@ -740,7 +740,6 @@ export class NativeTaskOrchestrator {
     }
   }
 
-  // Leaves each run task's output at its terminal output path, once
   private printCacheHits(results: NativeTaskResult[]) {
     for (const r of results) {
       this.options.lifeCycle.printTaskTerminalOutput?.(
@@ -751,6 +750,7 @@ export class NativeTaskOrchestrator {
     }
   }
 
+  // Leaves each run task's output at its terminal output path, once
   private persistTerminalOutputs(
     results: NativeTaskResult[],
     writtenByCache: Set<string>
@@ -994,6 +994,10 @@ export class NativeTaskOrchestrator {
       return check.length > 0
         ? this.handlers.outputsMatch({ taskIds: check })
         : null;
+    },
+
+    printPlannedOutput: async ({ result }: { result: NativeTaskResult }) => {
+      this.printPlannedTaskOutput(result);
     },
 
     printCacheHits: async ({ results }: { results: NativeTaskResult[] }) => {
