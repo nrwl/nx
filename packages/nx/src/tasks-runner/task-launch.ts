@@ -187,11 +187,14 @@ export interface NativeForkPlan {
   /** The executor message `run-executor.js` waits for, as JSON */
   message: string;
   streamOutput: boolean;
+  /** Run on a pseudo terminal, which prints `commandLabel` as its header */
+  pty: boolean;
+  commandLabel?: string;
 }
 
 /**
- * The fork `launchTask` would make over pipes, for the native orchestrator to
- * make itself; `undefined` whenever `launchTask` must start the task.
+ * The fork `launchTask` would make, for the native orchestrator to make
+ * itself; `undefined` whenever `launchTask` must start the task.
  * `taskGraphJson` is the pruned full task graph's JSON.
  */
 export function planNativeFork(
@@ -223,16 +226,13 @@ export function planNativeFork(
     return undefined;
   }
   const runner = context.forkedProcessTaskRunner;
-  if (
-    runner.forksOnPseudoTerminal(
-      streamOutput,
-      pseudoTerminalDisabled(context, task)
-    )
-  ) {
-    return undefined;
-  }
-  if (streamOutput) {
-    output.logCommand(getPrintableCommandArgsForTask(task).join(' '));
+  const pty = runner.forksOnPseudoTerminal(
+    streamOutput,
+    pseudoTerminalDisabled(context, task)
+  );
+  const args = () => getPrintableCommandArgsForTask(task).join(' ');
+  if (streamOutput && !pty) {
+    output.logCommand(args());
   }
   const message = JSON.stringify({
     targetDescription: task.target,
@@ -246,6 +246,8 @@ export function planNativeFork(
     env: { ...env, NX_FORKED_TASK_EXECUTOR: 'true' },
     message: `${message.slice(0, -1)},"taskGraph":${taskGraphJson()}}`,
     streamOutput,
+    pty,
+    commandLabel: pty ? `nx ${args()}` : undefined,
   };
 }
 
