@@ -15,6 +15,7 @@ import {
 } from '../../utils/consume-messages-from-socket';
 import '../../utils/perf-logging';
 import { nxVersion } from '../../utils/versions';
+import { nativeExperimentEnabled } from '../../utils/native-experiment';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { getDaemonProcessIdSync, writeDaemonJsonProcessCache } from '../cache';
 import { isNxVersionMismatch } from '../is-nx-version-mismatch';
@@ -826,6 +827,7 @@ export async function startServer(): Promise<Server> {
     processId: process.pid,
     socketPath,
     nxVersion,
+    nativeExperiment: nativeExperimentEnabled(),
   });
 
   // See notes in socket-command-line-utils.ts on OS differences regarding clean up of existings connections.

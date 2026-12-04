@@ -63,6 +63,10 @@ const DAEMON_ENV_VARS_EXCLUSIONS = new Set([
   // Identifies the repository and cannot affect the graph. Pinned at spawn
   // instead, so the daemon and its plugin workers do not derive it again.
   'NX_WORKSPACE_REPO_KEY',
+  // The daemon records the mode it started in and a client on the other mode
+  // replaces it, so reflecting a client's value would only contradict that
+  // record. Pinned at spawn instead.
+  'NX_NATIVE_EXPERIMENT',
 
   // Nx UI/logging vars (don't affect graph structure)
   'NX_TUI',
@@ -404,6 +408,9 @@ export function getDaemonSpawnEnv() {
   }
   if (process.env.NX_WORKSPACE_REPO_KEY !== undefined) {
     env.NX_WORKSPACE_REPO_KEY = process.env.NX_WORKSPACE_REPO_KEY;
+  }
+  if (process.env.NX_NATIVE_EXPERIMENT !== undefined) {
+    env.NX_NATIVE_EXPERIMENT = process.env.NX_NATIVE_EXPERIMENT;
   }
   const { reportDir } = readPerfLoggingMode();
   if (reportDir) {
