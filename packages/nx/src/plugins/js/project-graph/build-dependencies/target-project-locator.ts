@@ -4,10 +4,12 @@ import {
   basename,
   dirname,
   join,
+  normalize,
   posix,
   relative,
   isAbsolute,
   resolve,
+  sep,
 } from 'node:path';
 import { clean, satisfies, valid } from 'semver';
 import type {
@@ -36,6 +38,7 @@ import {
   getRootTsConfigFileName,
   isTypeScriptResolvable,
   resolveModuleByImport,
+  usesClassicModuleResolution,
 } from '../../utils/typescript';
 
 /**
@@ -89,6 +92,10 @@ function getAliasTargetVersion(version: string): string | undefined {
 }
 
 const experimentalNodeModules = new Set(['node:sqlite']);
+
+// A package name or a package.json `imports` entry. TypeScript can resolve
+// anything else, such as `..\x` or an absolute path, by the importing directory
+const bareImport = /^[^./\\][^:]*$/;
 
 /**
  * Package root for a file that Node resolved inside `node_modules/<name>/`.
@@ -192,6 +199,7 @@ export class TargetProjectLocator {
   private paths = this.tsConfig.config?.compilerOptions?.paths;
   private parsedPathPatterns: ParsedPatterns | undefined;
   private typescriptResolutionCache = new Map<string, string | null>();
+  private readonly typescriptResolutionScopes = new Map<string, string>();
   private typescriptResolvable: boolean | undefined;
   private linkedProjectCache = new Map<string, string | null>();
   private catalogManager: CatalogManager | null | undefined;
@@ -1012,25 +1020,26 @@ export class TargetProjectLocator {
     normalizedImportExpr: string,
     filePath: string
   ): string | null | undefined {
+    const { absolutePath: tsConfigAbsolutePath } = this.tsConfig;
+    if (!tsConfigAbsolutePath) {
+      return;
+    }
     let resolvedModule: string | null | undefined;
-    // findProjectForPath expects a workspace-relative path, so find the project
-    // before the path becomes absolute.
-    const projectName = findProjectForPath(filePath, this.projectRootMappings);
     if (!isAbsolute(filePath)) {
       // Convert to an absolute file path because TypeScript's module resolution won't
       // properly walk up the directory tree (toward the workspace root) when given a relative path.
       filePath = this.getAbsolutePath(filePath);
     }
-    const cacheScope = projectName
-      ? // fall back to the project name if the project root can't be determined
-        this.nodes[projectName]?.data?.root || projectName
-      : // fall back to the file path if the project can't be determined
-        filePath;
-    const cacheKey = `${normalizedImportExpr}__${cacheScope}`;
-    const { absolutePath: tsConfigAbsolutePath } = this.tsConfig;
+    const cacheScope = this.getTypescriptResolutionScope(
+      normalizedImportExpr,
+      filePath,
+      tsConfigAbsolutePath
+    );
+    // A path can't hold NUL, so no other import and scope pair builds this key
+    const cacheKey = `${normalizedImportExpr}\0${cacheScope}`;
     if (this.typescriptResolutionCache.has(cacheKey)) {
       resolvedModule = this.typescriptResolutionCache.get(cacheKey);
-    } else if (tsConfigAbsolutePath) {
+    } else {
       resolvedModule = resolveModuleByImport(
         normalizedImportExpr,
         filePath,
@@ -1067,6 +1076,54 @@ export class TargetProjectLocator {
     }
 
     return externalProject;
+  }
+
+  // Outside classic resolution, TypeScript reads only the nearest package.json
+  // and the node_modules directories above a file to resolve a bare import, so
+  // the nearest directory with either decides it for the files below
+  private getTypescriptResolutionScope(
+    importExpr: string,
+    absoluteFilePath: string,
+    tsConfigPath: string
+  ): string {
+    // `dirname` and the walk below can disagree with TypeScript on a path with
+    // `..` or, on POSIX, a backslash, so such a path keeps its own entry
+    if (
+      normalize(absoluteFilePath) !== absoluteFilePath ||
+      (sep === '/' && absoluteFilePath.includes('\\'))
+    ) {
+      return absoluteFilePath;
+    }
+    const fileDir = dirname(absoluteFilePath);
+    if (
+      !bareImport.test(importExpr) ||
+      usesClassicModuleResolution(tsConfigPath)
+    ) {
+      return fileDir;
+    }
+    const visited: string[] = [];
+    let scope: string;
+    for (let dir = fileDir; ; dir = dirname(dir)) {
+      const cached = this.typescriptResolutionScopes.get(dir);
+      if (cached !== undefined) {
+        scope = cached;
+        break;
+      }
+      visited.push(dir);
+      if (
+        dir === workspaceRoot ||
+        dirname(dir) === dir ||
+        existsSync(join(dir, 'package.json')) ||
+        existsSync(join(dir, 'node_modules'))
+      ) {
+        scope = dir;
+        break;
+      }
+    }
+    for (const dir of visited) {
+      this.typescriptResolutionScopes.set(dir, scope);
+    }
+    return scope;
   }
 
   private resolveImportWithRequire(

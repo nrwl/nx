@@ -730,7 +730,7 @@ describe('TargetProjectLocator', () => {
       resolveModuleByImportSpy.mockRestore();
     });
 
-    it('should resolve an import once per project with TypeScript when several files of the project import it', async () => {
+    it('should resolve an import once with TypeScript for files that resolve it alike', async () => {
       const typescriptModule =
         await import('nx/src/plugins/js/utils/typescript');
       const resolveModuleByImportSpy = vi

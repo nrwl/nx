@@ -141,7 +141,18 @@ export function readTsConfigOptions(tsConfigPath: string): ts.CompilerOptions {
   return options;
 }
 
-let moduleResolver: TsModuleResolver | undefined;
+let moduleResolver: { resolve: TsModuleResolver; classic: boolean } | undefined;
+
+function getModuleResolver(tsConfigPath: string) {
+  if (!moduleResolver) {
+    const options = readTsConfigOptions(tsConfigPath);
+    moduleResolver = {
+      resolve: createTsModuleResolver(options),
+      classic: isClassicModuleResolution(options),
+    };
+  }
+  return moduleResolver;
+}
 
 /**
  * Find a module based on its import
@@ -155,13 +166,50 @@ export function resolveModuleByImport(
   filePath: string,
   tsConfigPath: string
 ) {
-  moduleResolver ??= createTsModuleResolver(readTsConfigOptions(tsConfigPath));
-
-  const resolvedFileName = moduleResolver(importExpr, filePath);
+  const resolvedFileName = getModuleResolver(tsConfigPath).resolve(
+    importExpr,
+    filePath
+  );
   if (!resolvedFileName) {
     return;
   } else {
     return resolvedFileName.replace(`${normalizedAppRoot}/`, '');
+  }
+}
+
+/**
+ * Whether {@link resolveModuleByImport} uses classic module resolution, which
+ * looks for a non-relative import in every directory above the importing file.
+ */
+export function usesClassicModuleResolution(tsConfigPath: string): boolean {
+  return getModuleResolver(tsConfigPath).classic;
+}
+
+function isClassicModuleResolution(options: ts.CompilerOptions): boolean {
+  const backend = getTypescriptBackend();
+  switch (backend.kind) {
+    case 'classic': {
+      // resolveModuleName picks the kind with this function, which TypeScript
+      // leaves out of its types
+      const { getEmitModuleResolutionKind } =
+        backend.ts as typeof backend.ts & {
+          getEmitModuleResolutionKind?: (
+            options: ts.CompilerOptions
+          ) => ts.ModuleResolutionKind;
+        };
+      const kind =
+        options.moduleResolution ?? getEmitModuleResolutionKind?.(options);
+      // Assume classic when TypeScript lacks the function, so callers share the
+      // fewest results
+      return (
+        kind === undefined || kind === backend.ts.ModuleResolutionKind.Classic
+      );
+    }
+    case 'api':
+      // TypeScript 7.1 has no classic resolution
+      return false;
+    default:
+      return unhandledTypescriptBackend(backend);
   }
 }
 
