@@ -31,36 +31,15 @@ export function fileNames(files: FileData[]): string[] {
   return files.map(({ file }) => file);
 }
 
-export function changedPaths(batch: ChangeBatch): string[] {
-  return [
-    ...fileNames(batch.createdFiles),
-    ...fileNames(batch.updatedFiles),
-    ...batch.deletedFiles,
-  ];
-}
-
-// Mirrors the per-directory ignore files create_filter reads (watch_filterer.rs).
-// The sources it honours that cannot trigger a restart from here — because they
-// are never watched — only take effect on the next daemon start: .git/info/exclude
-// (under the hardcoded-ignored .git), the global core.excludesFile (outside the
-// tree), and parent .gitignore files above the workspace root.
-const IGNORE_FILE_NAMES = ['.gitignore', '.nxignore'];
-
 /**
- * The watch's ignore rules are fixed when it starts, so an ignore-file edit
- * needs a daemon restart to take effect. True when it stopped the daemon.
+ * The ignore rules are fixed when the workspace context walks, so an
+ * ignore-file edit needs a daemon restart to take effect. True when it stopped
+ * the daemon.
  */
-export function restartDaemonIfIgnoreFilesChanged(paths: string[]): boolean {
-  for (const path of paths) {
-    const basename = path.slice(path.lastIndexOf('/') + 1);
-    if (IGNORE_FILE_NAMES.includes(basename)) {
-      stopDaemon(
-        'Stopping the daemon the set of ignored files changed (native)'
-      );
-      return true;
-    }
-  }
-  return false;
+export function restartDaemonIfIgnoreRulesChanged(batch: ChangeBatch): boolean {
+  if (!batch.ignoreRulesChanged) return false;
+  stopDaemon('Stopping the daemon the set of ignored files changed (native)');
+  return true;
 }
 
 /**

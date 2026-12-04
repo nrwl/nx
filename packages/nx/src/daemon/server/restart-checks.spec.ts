@@ -1,3 +1,5 @@
+import type { ChangeBatch } from '../../native';
+
 // Stub the shutdown path so a restart decision can be observed without taking
 // it. vi.hoisted runs before the hoisted vi.mock factories, which is the only
 // way the spy can be shared with them.
@@ -8,27 +10,34 @@ vi.mock('./shutdown-utils', () => ({
 
 import {
   registerDaemonForRestartChecks,
-  restartDaemonIfIgnoreFilesChanged,
+  restartDaemonIfIgnoreRulesChanged,
 } from './restart-checks';
 
-describe('restartDaemonIfIgnoreFilesChanged', () => {
+function batch(ignoreRulesChanged: boolean): ChangeBatch {
+  return {
+    seq: 1,
+    createdFiles: [],
+    updatedFiles: [{ file: 'pkg/.gitignore', hash: 'h' }],
+    deletedFiles: [],
+    ignoreRulesChanged,
+  };
+}
+
+describe('restartDaemonIfIgnoreRulesChanged', () => {
   beforeEach(() => {
     terminate.mockClear();
     registerDaemonForRestartChecks({} as import('net').Server, []);
   });
 
-  it.each(['.gitignore', '.nxignore'])(
-    'restarts the daemon when %s changes',
-    (name) => {
-      expect(restartDaemonIfIgnoreFilesChanged([`pkg/${name}`])).toBe(true);
-      expect(terminate).toHaveBeenCalledTimes(1);
-    }
-  );
+  it('restarts the daemon when the batch says the ignore rules changed', () => {
+    expect(restartDaemonIfIgnoreRulesChanged(batch(true))).toBe(true);
+    expect(terminate).toHaveBeenCalledTimes(1);
+  });
 
-  // .ignore is a ripgrep convention neither create_walker nor the watch
-  // filterer reads, so editing one changes no rule and must not cost a restart.
-  it('leaves the daemon running when a .ignore changes', () => {
-    expect(restartDaemonIfIgnoreFilesChanged(['pkg/.ignore'])).toBe(false);
+  // The workspace context decides what counts as an ignore file; the daemon
+  // does not re-derive it from the paths.
+  it('leaves the daemon running when the batch does not say so', () => {
+    expect(restartDaemonIfIgnoreRulesChanged(batch(false))).toBe(false);
     expect(terminate).not.toHaveBeenCalled();
   });
 });

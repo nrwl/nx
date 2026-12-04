@@ -57,11 +57,7 @@ import {
 import { notifyFileChangeListeners } from './file-watching/file-change-events';
 import { notifyFileWatcherSockets } from './file-watching/file-watcher-sockets';
 import { notifyProjectGraphListenerSockets } from './project-graph-listener-sockets';
-import {
-  changedPaths,
-  fileNames,
-  restartDaemonIfIgnoreFilesChanged,
-} from './restart-checks';
+import { fileNames, restartDaemonIfIgnoreRulesChanged } from './restart-checks';
 import { serverLogger } from '../logger';
 
 type SerializedProjectGraph =
@@ -400,7 +396,7 @@ function summarize(files: string[]): string {
  */
 export function routeAppliedChanges(batch: ChangeBatch): void {
   if (!isEmptyBatch(batch)) {
-    if (restartDaemonIfIgnoreFilesChanged(changedPaths(batch))) {
+    if (restartDaemonIfIgnoreRulesChanged(batch)) {
       return;
     }
     serverLogger.watcherLog(
