@@ -14,6 +14,7 @@ import {
   fileExists,
   fileDataDepTarget,
   filterUsingGlobPatterns,
+  getInstalledPackageVersion,
   getTargetInputs,
 } from '@nx/devkit/internal';
 
@@ -208,7 +209,12 @@ function collectHelperDependencies(
   if (runtimeHelpers && runtimeHelpers.length > 0) {
     for (const helper of runtimeHelpers) {
       if (npmDeps[helper]) continue;
-      const version = findHelperVersion(projectGraph, sourceProject, helper);
+      const version = findHelperVersion(
+        workspaceRoot,
+        projectGraph,
+        sourceProject,
+        helper
+      );
       if (version) {
         npmDeps[helper] = version;
       }
@@ -224,7 +230,7 @@ function collectHelperDependencies(
     const tsConfig = readTsConfig(join(workspaceRoot, target.options.tsConfig));
     const version =
       tsConfig?.options['importHelpers'] &&
-      findHelperVersion(projectGraph, sourceProject, 'tslib');
+      findHelperVersion(workspaceRoot, projectGraph, sourceProject, 'tslib');
     if (version) {
       npmDeps['tslib'] = version;
     }
@@ -238,7 +244,12 @@ function collectHelperDependencies(
       : {};
     const version =
       swcConfig?.jsc?.externalHelpers &&
-      findHelperVersion(projectGraph, sourceProject, '@swc/helpers');
+      findHelperVersion(
+        workspaceRoot,
+        projectGraph,
+        sourceProject,
+        '@swc/helpers'
+      );
     if (version) {
       npmDeps['@swc/helpers'] = version;
     }
@@ -258,7 +269,7 @@ function collectHelperDependencies(
       const tsConfig = readTsConfig(tsConfigPath);
       const version =
         tsConfig?.options['importHelpers'] &&
-        findHelperVersion(projectGraph, sourceProject, 'tslib');
+        findHelperVersion(workspaceRoot, projectGraph, sourceProject, 'tslib');
       if (version) {
         npmDeps['tslib'] = version;
       }
@@ -267,6 +278,7 @@ function collectHelperDependencies(
 }
 
 function findHelperVersion(
+  workspaceRoot: string,
   projectGraph: ProjectGraph,
   sourceProject: ProjectGraphProjectNode,
   helper: string
@@ -285,7 +297,8 @@ function findHelperVersion(
   // A helper with several versions can have only versioned nodes, for
   // example when the pnpm root importer does not declare it, and an outside
   // `link:` can then hold the bare name. Prefer the version that the project
-  // depends on, else the highest registry version, else the link.
+  // depends on, else the copy it compiles against, else the highest registry
+  // version, else the link.
   const isHelperNode = (name: string) =>
     externalNodes[name]?.type === 'npm' &&
     externalNodes[name].data.packageName === helper;
@@ -294,6 +307,12 @@ function findHelperVersion(
   );
   if (projectDependency) {
     return externalNodes[projectDependency.target].data.version;
+  }
+  const installedVersion = getInstalledPackageVersion(helper, [
+    join(workspaceRoot, sourceProject.data.root),
+  ]);
+  if (installedVersion && isHelperNode(`npm:${helper}@${installedVersion}`)) {
+    return installedVersion;
   }
   let versions = highestHelperVersions.get(externalNodes);
   if (!versions) {
