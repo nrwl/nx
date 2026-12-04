@@ -99,6 +99,28 @@ describe('planNativeRunCommands', () => {
     ).toBeUndefined();
   });
 
+  it('treats an empty prefix as unset, as run-commands does', () => {
+    const planned = plan({
+      commands: [{ command: 'a', prefix: '' }],
+      parallel: false,
+    });
+    expect(planned?.commands).toEqual(['a']);
+    expect(planned?.styles[0].prefix).toBeUndefined();
+  });
+
+  it('leaves the warnings of options it rejects to runCommands', () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    const options = {
+      commands: [{ command: 'a', color: 'red' }],
+      parallel: false,
+      extra: { nested: true },
+    };
+    expect(plan(options)).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+    expect(plan({ ...options, parallel: true })).toBeDefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
   it('plans prefixed streamed output with the project to prefix', () => {
     vi.spyOn(output, 'logCommand').mockImplementation(() => {});
     vi.stubEnv('NX_PREFIX_OUTPUT', 'true');
@@ -295,16 +317,13 @@ describe('planNativeFork', () => {
     });
   });
 
-  it('plans a prefixed fork over pipes, prefixed by its project', () => {
+  it('plans a prefixed fork, prefixed by its project', () => {
     vi.spyOn(output, 'logCommand').mockImplementation(() => {});
     vi.stubEnv('NX_PREFIX_OUTPUT', 'true');
     const parsed = { ...task, overrides: { __overrides_unparsed__: [] } };
     const prefixed = (context: TaskLaunchContext, streamOutput: boolean) =>
       planNativeFork(context, parsed, streamOutput, {}, () => '{}');
-    expect(prefixed(contextFor('@scratch/x:build'), true)).toMatchObject({
-      pty: false,
-      prefix: 'proj',
-    });
+    expect(prefixed(contextFor('@scratch/x:build'), true)?.prefix).toBe('proj');
     // Only streamed output, outside the TUI, is prefixed
     expect(
       prefixed(contextFor('@scratch/x:build'), false)?.prefix

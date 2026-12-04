@@ -272,19 +272,23 @@ export function planPlainCommands(
       options.envFile,
       baseEnv
     ));
-  const normalized = normalizeOptions(options, childEnv, taskId, warn);
+  const warnings: string[] = [];
+  const normalized = normalizeOptions(options, childEnv, taskId, (message) =>
+    warnings.push(message)
+  );
   // `normalizeOptions` sets it for a lone `command`
   const parallel = !!normalized.parallel;
   const readyWhen = normalized.readyWhenStatus.map((s) => s.stringToMatch);
   const styles = normalized.commands.map(
     ({ prefix, prefixColor, color, bgColor }) => ({
-      prefix,
+      // Run-commands tests it for truth; the schema's enums reject empty colors
+      prefix: prefix || undefined,
       prefixColor,
       color,
       bgColor,
     })
   );
-  // `runCommands` throws for these
+  // `runCommands` warns, then throws for these
   if (
     !parallel &&
     (readyWhen.length > 0 ||
@@ -292,6 +296,7 @@ export function planPlainCommands(
   ) {
     return undefined;
   }
+  warnings.forEach((message) => warn(message));
   const plainEnv: Record<string, string> = {};
   for (const [key, value] of Object.entries(childEnv())) {
     if (value !== undefined) plainEnv[key] = String(value);
