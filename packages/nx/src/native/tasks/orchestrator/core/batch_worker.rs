@@ -1,0 +1,277 @@
+//! A batch's worker, forked and read here as `forkProcessForBatch` and
+//! `BatchProcess` do. JS still renders what it reports, as `runBatch` does.
+
+use std::io::Write;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use futures::FutureExt;
+use tokio::net::unix::pipe::Receiver;
+use tokio::sync::oneshot;
+
+use crate::native::profiler;
+
+use super::super::host::{BatchEnd, BatchFork};
+use super::Orchestrator;
+use super::batch::BatchGraph;
+use super::node_fork::{self, NodeChild};
+use super::plain_child;
+use super::run_commands::{DRAIN_AFTER_EXIT, Pipe, signal_to_code};
+
+/// `BatchMessageType`
+const COMPLETE_TASK: u64 = 1;
+const COMPLETE_BATCH_EXECUTION: u64 = 2;
+const RUN_TASKS: u64 = 0;
+
+/// `BatchProcess`'s capture, opened on the first chunk
+struct Capture {
+    path: String,
+    file: Option<std::fs::File>,
+    /// What reached it stays; the rest goes to the terminal
+    failed: bool,
+    /// Once the results are in, JS reads the file
+    closed: bool,
+}
+
+impl Capture {
+    fn write(&mut self, text: &str) -> std::io::Result<()> {
+        if self.file.is_none() {
+            let path = std::path::Path::new(&self.path);
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            self.file = Some(std::fs::File::create(path)?);
+        }
+        self.file.as_mut().unwrap().write_all(text.as_bytes())
+    }
+
+    fn opened_path(&self) -> Option<String> {
+        self.file.as_ref().map(|_| self.path.clone())
+    }
+}
+
+/// What the watcher needs of the batch, owned
+#[derive(Clone)]
+struct WorkerBatch {
+    id: String,
+    executor_name: String,
+}
+
+impl Orchestrator {
+    /// Resolves once the worker reports its results or ends without them. A
+    /// worker that lingers is read until it exits, and killed at cleanup.
+    pub(super) async fn fork_batch_worker(
+        self: &Rc<Self>,
+        batch: &BatchGraph,
+        fork: BatchFork,
+    ) -> BatchEnd {
+        let spawn_start = profiler::start();
+        let forked = node_fork::fork(&fork.argv, &fork.cwd, &fork.env);
+        profiler::record("orchestrator:spawn", spawn_start);
+        let node = match forked {
+            Ok(node) => node,
+            Err(e) => {
+                return BatchEnd {
+                    error: Some(format!(
+                        "spawn {} {e}",
+                        fork.argv.first().map_or("", String::as_str)
+                    )),
+                    ..Default::default()
+                };
+            }
+        };
+        let pid = node.child.pid;
+        self.live_pids().lock().unwrap().insert(pid);
+        self.batch_pids.lock().unwrap().insert(pid);
+        if let Some(task_processes) = &self.config.task_processes {
+            task_processes.register_batch(batch.id.clone(), self.ids(&batch.tasks), pid as i32);
+        }
+        let worker = WorkerBatch {
+            id: batch.id.clone(),
+            executor_name: batch.executor_name.clone(),
+        };
+        let (end_tx, end_rx) = oneshot::channel();
+        let this = Rc::clone(self);
+        self.spawn(async move {
+            let mut end_tx = Some(end_tx);
+            let watched = this
+                .watch_batch_worker(&worker, node, fork, &mut end_tx)
+                .await;
+            if let (Err(e), Some(tx)) = (watched, end_tx) {
+                let _ = tx.send(BatchEnd {
+                    error: Some(format!("{e:#}")),
+                    ..Default::default()
+                });
+            }
+        });
+        end_rx.await.unwrap_or_else(|_| BatchEnd {
+            error: Some(format!("\"{}\" stopped being watched", batch.executor_name)),
+            ..Default::default()
+        })
+    }
+
+    async fn watch_batch_worker(
+        &self,
+        batch: &WorkerBatch,
+        node: NodeChild,
+        fork: BatchFork,
+        end_tx: &mut Option<oneshot::Sender<BatchEnd>>,
+    ) -> anyhow::Result<()> {
+        let NodeChild {
+            child,
+            mut messages,
+            sender,
+        } = node;
+        let pid = child.pid;
+        // Waits off this thread: tokio's SIGCHLD reaper misses exits once
+        // libuv takes over the signal
+        let (exited_tx, mut exited) = oneshot::channel();
+        let (live_pids, batch_pids) = (Arc::clone(self.live_pids()), Arc::clone(&self.batch_pids));
+        tokio::task::spawn_blocking(move || {
+            let _ = plain_child::wait_exit(pid);
+            if exited_tx.send(()).is_err() {
+                // Before the reap, while the zombie still holds the pid
+                live_pids.lock().unwrap().remove(&pid);
+                batch_pids.lock().unwrap().remove(&pid);
+                let _ = plain_child::reap(pid);
+            }
+        });
+
+        let mut stdout = Pipe::new(Receiver::from_owned_fd(child.stdout).ok());
+        let mut stderr = Pipe::new(Receiver::from_owned_fd(child.stderr).ok());
+        let mut capture = fork.capture_path.map(|path| Capture {
+            path,
+            file: None,
+            failed: false,
+            closed: false,
+        });
+        // Sent while the output is read: a worker blocked writing a full pipe
+        // reads no messages
+        let message = fork.message;
+        let sending = async move {
+            let mut sender = sender;
+            let _ = sender.send(&message).await;
+            sender
+        };
+        tokio::pin!(sending);
+        let mut sender: Option<node_fork::IpcSender> = None;
+        let mut code = None;
+        let drain = tokio::time::sleep(std::time::Duration::MAX);
+        tokio::pin!(drain);
+
+        while code.is_none() || stdout.open() || stderr.open() || messages.open() {
+            tokio::select! {
+                biased;
+                // A worker reports a task, then goes straight on to the next one's output
+                message = messages.recv(), if messages.open() => {
+                    let Some(message) = message else { continue };
+                    match message["type"].as_u64() {
+                        Some(COMPLETE_TASK) => {
+                            let task = message["task"].as_str().unwrap_or_default();
+                            self.calls().batch_task_result(task, &message["result"]).await?;
+                        }
+                        Some(COMPLETE_BATCH_EXECUTION) => {
+                            // What the worker wrote before it sent these belongs in the capture
+                            for (pipe, is_stderr) in [(&mut stdout, false), (&mut stderr, true)] {
+                                while pipe.open() {
+                                    let Some(text) = pipe.read().now_or_never() else { break };
+                                    self.batch_output(batch, &text, is_stderr, &mut capture).await?;
+                                }
+                            }
+                            if let Some(capture) = capture.as_mut() {
+                                capture.closed = true;
+                            }
+                            if let Some(tx) = end_tx.take() {
+                                let _ = tx.send(BatchEnd {
+                                    results: Some(message["results"].clone()),
+                                    error: None,
+                                    captured_output_path: capture.as_ref().and_then(Capture::opened_path),
+                                });
+                            }
+                            // One batch per worker; an open channel would keep it alive
+                            if let Some(sender) = sender.as_mut() {
+                                sender.disconnect();
+                            }
+                            messages.close();
+                        }
+                        Some(RUN_TASKS) => {}
+                        _ => self.calls().send_to_parent(&message).await?,
+                    }
+                }
+                text = stdout.read(), if stdout.open() => {
+                    self.batch_output(batch, &text, false, &mut capture).await?;
+                }
+                text = stderr.read(), if stderr.open() => {
+                    self.batch_output(batch, &text, true, &mut capture).await?;
+                }
+                sent = &mut sending, if sender.is_none() => {
+                    sender = Some(sent);
+                    if end_tx.is_none() {
+                        sender.as_mut().unwrap().disconnect();
+                    }
+                }
+                _ = &mut exited, if code.is_none() => {
+                    let status = plain_child::reap(pid);
+                    // Reaped: its pid may be reused from here on
+                    self.live_pids().lock().unwrap().remove(&pid);
+                    self.batch_pids.lock().unwrap().remove(&pid);
+                    code = Some(status.map_or(1, |status| signal_to_code(&status)));
+                    // A descendant can hold the pipes, or the channel, open
+                    drain.as_mut().reset(tokio::time::Instant::now() + DRAIN_AFTER_EXIT);
+                }
+                _ = &mut drain, if code.is_some() => break,
+            }
+        }
+        for (pipe, is_stderr) in [(&mut stdout, false), (&mut stderr, true)] {
+            let text = pipe.carry.flush();
+            self.batch_output(batch, &text, is_stderr, &mut capture)
+                .await?;
+        }
+
+        if let Some(tx) = end_tx.take() {
+            let code = code.unwrap_or(1);
+            let _ = tx.send(BatchEnd {
+                results: None,
+                error: Some(format!(
+                    "\"{}\" exited unexpectedly with code: {code}",
+                    batch.executor_name
+                )),
+                captured_output_path: capture.as_ref().and_then(Capture::opened_path),
+            });
+        }
+        Ok(())
+    }
+
+    /// A worker's output: captured, or written as it comes, and in the batch's
+    /// TUI pane either way
+    async fn batch_output(
+        &self,
+        batch: &WorkerBatch,
+        text: &str,
+        stderr: bool,
+        capture: &mut Option<Capture>,
+    ) -> anyhow::Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        match capture {
+            // The file is JS's now: what comes after the results is dropped
+            Some(capture) if capture.closed => {}
+            Some(capture) if !capture.failed => {
+                if let Err(e) = capture.write(text) {
+                    capture.failed = true;
+                    let calls = self.calls();
+                    calls
+                        .batch_capture_failed(&batch.executor_name, &e.to_string())
+                        .await?;
+                    calls.write_task_output(text, stderr).await?;
+                }
+            }
+            _ => self.calls().write_task_output(text, stderr).await?,
+        }
+        if let Some(tui) = &self.config.tui {
+            let _ = tui.append_batch_output(batch.id.clone(), text.to_string());
+        }
+        Ok(())
+    }
+}

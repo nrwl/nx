@@ -14,6 +14,8 @@ import {
 } from '../utils/output';
 import type { DefaultTasksRunnerOptions } from './default-tasks-runner';
 import type { ForkedProcessTaskRunner } from './forked-process-task-runner';
+import type { TaskResult as BatchTaskResult } from '../config/misc-interfaces';
+import type { BatchResults } from './batch/batch-messages';
 import type { TaskResult } from './life-cycle';
 import type { BatchProcess } from './running-tasks/batch-process';
 import type { TaskStatus } from './tasks-runner';
@@ -102,134 +104,34 @@ export async function runBatch(
 
     // Stream task results as they complete
     // Heavy operations (caching, scheduling, complete) happen at batch-end in postRunSteps
-    batchProcess.onTaskResults((taskId, result) => {
-      const task = ctx.taskGraph.tasks[taskId];
-      const status = resolveBatchTaskStatus(result);
-
-      // Append before print so printTaskTerminalOutput finds the PTY already
-      // populated and no-ops; reversing the order writes terminalOutput twice.
-      if (result.terminalOutput) {
-        ctx.options.lifeCycle.appendTaskOutput?.(
-          taskId,
-          result.terminalOutput,
-          false
-        );
-      }
-
-      // Skipped tasks didn't run, so they have no terminal output and don't
-      // need a per-task PTY — calling printTaskTerminalOutput would otherwise
-      // allocate one just to write a cursor-hide escape.
-      //
-      // When the batch is being folded, printing is deferred to batch end
-      // (printGroupedBatchOutput), which always renders each task through the
-      // life cycle and adds the worker's whole log as a fold when the run
-      // asked for full output or any task failed, was stopped or was never
-      // reached.
-      if (status !== 'skipped' && !shouldGroupBatchOutput()) {
-        ctx.options.lifeCycle.printTaskTerminalOutput?.(
-          task,
-          status,
-          result.terminalOutput ?? ''
-        );
-      }
-
-      task.startTime = result.startTime;
-      task.endTime = result.endTime;
-
-      if (result.startTime && result.endTime) {
-        ctx.options.lifeCycle.setTaskTiming?.(
-          taskId,
-          result.startTime,
-          result.endTime
-        );
-      }
-      ctx.options.lifeCycle.setTaskStatus?.(taskId, parseTaskStatus(status));
-    });
+    batchProcess.onTaskResults((taskId, result) =>
+      applyBatchTaskResult(ctx, taskId, result)
+    );
 
     const results = await batchProcess.getResults();
-    const batchResultEntries = Object.entries(results);
-
-    const taskResults = batchResultEntries.map(([taskId, result]) => {
-      const task = ctx.taskGraph.tasks[taskId];
-      task.startTime = result.startTime;
-      task.endTime = result.endTime;
-      const status = resolveBatchTaskStatus(result);
-      return {
-        code: status === 'success' ? 0 : 1,
-        task,
-        status,
-        terminalOutput: result.terminalOutput,
-      };
-    });
+    const taskResults = batchTaskResults(ctx, results);
 
     // The capture stream buffers, so both readers below would otherwise be
     // racing bytes that have not reached the file yet.
     await batchProcess.flushCapturedOutput();
 
-    const capturedOutputPath = batchProcess.getCapturedOutputPath();
-    if (shouldGroupBatchOutput()) {
-      renderBatchOutputSafely(ctx, batch.id, () =>
-        printGroupedBatchOutput(ctx, batch, taskResults, capturedOutputPath)
-      );
-    }
-
-    workerLogAnnounced = announceBatchWorkerLog(
+    workerLogAnnounced = renderBatchResults(
       ctx,
-      batch.id,
+      batch,
       taskResults,
-      capturedOutputPath
+      batchProcess.getCapturedOutputPath()
     );
     return taskResults;
   } catch (e) {
-    const isBatchStopping = ctx.isStopping();
-
-    const taskResults = Object.keys(batch.taskGraph.tasks).map((taskId) => {
-      const task = ctx.taskGraph.tasks[taskId];
-      if (isBatchStopping) {
-        task.endTime = Date.now();
-      }
-      return {
-        task,
-        code: 1,
-        status: (isBatchStopping ? 'stopped' : 'failure') as TaskStatus,
-        terminalOutput:
-          isBatchStopping || !isErrorLike(e) ? '' : (e.stack ?? e.message),
-      };
-    });
-
     await batchProcess?.flushCapturedOutput();
-
-    workerLogAnnounced = announceBatchWorkerLog(
+    const crashed = renderCrashedBatch(
       ctx,
-      batch.id,
-      taskResults,
+      batch,
+      e,
       batchProcess?.getCapturedOutputPath()
     );
-
-    // The worker died without reporting results, so nothing was attributed to
-    // a task and no per-task output ran. Everything it wrote went to
-    // stdout/stderr, held back under grouping - surface it as one fold. Under
-    // a style that prints nothing there is no fold; the log is announced by
-    // path above instead. Outside both, it already streamed live. This
-    // matters just as much when the batch was stopped: every task
-    // is marked stopped whether or not it finished, so the log is the only
-    // record of what got through. Only the exit-code error is dropped there,
-    // since it restates the cancellation.
-    if (shouldGroupBatchOutput() && printsTaskOutput(ctx.resolvedOutputStyle)) {
-      const capturedOutputPath = batchProcess?.getCapturedOutputPath();
-      const trailer =
-        isBatchStopping || !isErrorLike(e) ? undefined : e.message;
-      if (capturedOutputPath || trailer) {
-        renderBatchOutputSafely(ctx, batch.id, () =>
-          printBatchFold(ctx, batch, taskResults, {
-            capturedOutputPath,
-            trailer,
-          })
-        );
-      }
-    }
-
-    return taskResults;
+    workerLogAnnounced = crashed.workerLogAnnounced;
+    return crashed.taskResults;
   } finally {
     // Kept only when something failed and the log was announced; an all-green
     // batch's chatter explains nothing and would sit in `batchOutputs/` until
@@ -246,11 +148,154 @@ export async function runBatch(
   }
 }
 
+/** One task's result, as a batch worker reports it on completing the task. */
+export function applyBatchTaskResult(
+  ctx: BatchRunContext,
+  taskId: string,
+  result: BatchTaskResult
+) {
+  const task = ctx.taskGraph.tasks[taskId];
+  const status = resolveBatchTaskStatus(result);
+
+  // Append before print so printTaskTerminalOutput finds the PTY already
+  // populated and no-ops; reversing the order writes terminalOutput twice.
+  if (result.terminalOutput) {
+    ctx.options.lifeCycle.appendTaskOutput?.(
+      taskId,
+      result.terminalOutput,
+      false
+    );
+  }
+
+  // Skipped tasks didn't run, so they have no terminal output and don't
+  // need a per-task PTY — calling printTaskTerminalOutput would otherwise
+  // allocate one just to write a cursor-hide escape.
+  //
+  // When the batch is being folded, printing is deferred to batch end
+  // (printGroupedBatchOutput), which always renders each task through the
+  // life cycle and adds the worker's whole log as a fold when the run
+  // asked for full output or any task failed, was stopped or was never
+  // reached.
+  if (status !== 'skipped' && !shouldGroupBatchOutput()) {
+    ctx.options.lifeCycle.printTaskTerminalOutput?.(
+      task,
+      status,
+      result.terminalOutput ?? ''
+    );
+  }
+
+  task.startTime = result.startTime;
+  task.endTime = result.endTime;
+
+  if (result.startTime && result.endTime) {
+    ctx.options.lifeCycle.setTaskTiming?.(
+      taskId,
+      result.startTime,
+      result.endTime
+    );
+  }
+  ctx.options.lifeCycle.setTaskStatus?.(taskId, parseTaskStatus(status));
+}
+
+/** The results a batch worker reported once it finished. */
+export function batchTaskResults(
+  ctx: BatchRunContext,
+  results: BatchResults
+): TaskResult[] {
+  return Object.entries(results).map(([taskId, result]) => {
+    const task = ctx.taskGraph.tasks[taskId];
+    task.startTime = result.startTime;
+    task.endTime = result.endTime;
+    const status = resolveBatchTaskStatus(result);
+    return {
+      code: status === 'success' ? 0 : 1,
+      task,
+      status,
+      terminalOutput: result.terminalOutput,
+    };
+  });
+}
+
+/**
+ * Renders a finished batch from its complete capture. Returns whether the
+ * worker's log was announced, which keeps the capture.
+ */
+export function renderBatchResults(
+  ctx: BatchRunContext,
+  batch: Batch,
+  taskResults: TaskResult[],
+  capturedOutputPath: string | undefined
+): boolean {
+  if (shouldGroupBatchOutput()) {
+    renderBatchOutputSafely(ctx, batch.id, () =>
+      printGroupedBatchOutput(ctx, batch, taskResults, capturedOutputPath)
+    );
+  }
+  return announceBatchWorkerLog(ctx, batch.id, taskResults, capturedOutputPath);
+}
+
+/**
+ * Results for a batch whose worker failed before reporting them, rendered
+ * from its complete capture.
+ */
+export function renderCrashedBatch(
+  ctx: BatchRunContext,
+  batch: Batch,
+  e: unknown,
+  capturedOutputPath: string | undefined
+): { taskResults: TaskResult[]; workerLogAnnounced: boolean } {
+  const isBatchStopping = ctx.isStopping();
+
+  const taskResults = Object.keys(batch.taskGraph.tasks).map((taskId) => {
+    const task = ctx.taskGraph.tasks[taskId];
+    if (isBatchStopping) {
+      task.endTime = Date.now();
+    }
+    return {
+      task,
+      code: 1,
+      status: (isBatchStopping ? 'stopped' : 'failure') as TaskStatus,
+      terminalOutput:
+        isBatchStopping || !isErrorLike(e) ? '' : (e.stack ?? e.message),
+    };
+  });
+
+  const workerLogAnnounced = announceBatchWorkerLog(
+    ctx,
+    batch.id,
+    taskResults,
+    capturedOutputPath
+  );
+
+  // The worker died without reporting results, so nothing was attributed to
+  // a task and no per-task output ran. Everything it wrote went to
+  // stdout/stderr, held back under grouping - surface it as one fold. Under
+  // a style that prints nothing there is no fold; the log is announced by
+  // path above instead. Outside both, it already streamed live. This
+  // matters just as much when the batch was stopped: every task
+  // is marked stopped whether or not it finished, so the log is the only
+  // record of what got through. Only the exit-code error is dropped there,
+  // since it restates the cancellation.
+  if (shouldGroupBatchOutput() && printsTaskOutput(ctx.resolvedOutputStyle)) {
+    const trailer = isBatchStopping || !isErrorLike(e) ? undefined : e.message;
+    if (capturedOutputPath || trailer) {
+      renderBatchOutputSafely(ctx, batch.id, () =>
+        printBatchFold(ctx, batch, taskResults, {
+          capturedOutputPath,
+          trailer,
+        })
+      );
+    }
+  }
+
+  return { taskResults, workerLogAnnounced };
+}
+
 /**
  * Under the TUI, batch worker output reaches only the batch's pane, which
  * closes with the batch (or the TUI, if pinned), so it is captured instead.
  */
-function printsBatchOutput(ctx: BatchRunContext): boolean {
+export function printsBatchOutput(ctx: BatchRunContext): boolean {
   return printsTaskOutput(ctx.resolvedOutputStyle) && !ctx.tuiEnabled;
 }
 

@@ -33,7 +33,7 @@ use super::Orchestrator;
 
 /// Matches `whenStdioClosed`: a descendant can hold the pipes open
 #[cfg(unix)]
-const DRAIN_AFTER_EXIT: Duration = Duration::from_secs(1);
+pub(super) const DRAIN_AFTER_EXIT: Duration = Duration::from_secs(1);
 /// Matches `RunningNodeProcess.kill`'s wait for the streams to close
 const CLOSE_AFTER_KILL: Duration = Duration::from_secs(1);
 
@@ -105,7 +105,7 @@ fn message_to_code(message: &str) -> i32 {
 }
 
 #[cfg(unix)]
-fn signal_to_code(status: &ExitStatus) -> i32 {
+pub(super) fn signal_to_code(status: &ExitStatus) -> i32 {
     if let Some(code) = status.code() {
         return code;
     }
@@ -120,15 +120,15 @@ fn signal_to_code(status: &ExitStatus) -> i32 {
 
 /// One of a child's output pipes, until it closes
 #[cfg(unix)]
-struct Pipe<R> {
+pub(super) struct Pipe<R> {
     reader: Option<R>,
-    carry: Utf8Carry,
+    pub carry: Utf8Carry,
     buf: Vec<u8>,
 }
 
 #[cfg(unix)]
 impl<R: AsyncRead + Unpin> Pipe<R> {
-    fn new(reader: Option<R>) -> Self {
+    pub fn new(reader: Option<R>) -> Self {
         Self {
             reader,
             carry: Utf8Carry::default(),
@@ -136,12 +136,12 @@ impl<R: AsyncRead + Unpin> Pipe<R> {
         }
     }
 
-    fn open(&self) -> bool {
+    pub fn open(&self) -> bool {
         self.reader.is_some()
     }
 
     /// The next decoded text; closes the pipe at its end
-    async fn read(&mut self) -> String {
+    pub async fn read(&mut self) -> String {
         let Some(reader) = self.reader.as_mut() else {
             return String::new();
         };
