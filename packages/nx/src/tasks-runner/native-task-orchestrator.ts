@@ -47,7 +47,7 @@ import {
   type TaskResult,
 } from './life-cycle';
 import {
-  readScheduleInitData,
+  readProjectDependencies,
   toBatch,
   toOrchestratorTaskGraph,
 } from './native-tasks-schedule';
@@ -921,12 +921,16 @@ export class NativeTaskOrchestrator {
 
   private readonly handlers = {
     init: async () => {
-      const [data] = await Promise.all([
-        readScheduleInitData(this.projectGraph, this.taskGraph),
+      // Rust reads the estimated timings from task history itself
+      const projectDependencies = readProjectDependencies(
+        this.projectGraph,
+        this.taskGraph
+      );
+      await Promise.all([
         this.forkedProcessTaskRunner.init(),
         'init' in this.cache ? this.cache.init() : null,
       ]);
-      return data;
+      return { projectDependencies };
     },
 
     processTasks: async ({ taskIds }: { taskIds: string[] }) => {

@@ -1321,6 +1321,7 @@ export interface OrchestratorTask {
   id: string
   project: string
   target: string
+  configuration?: string
   continuous: boolean
   parallelism: boolean
   cache: boolean
