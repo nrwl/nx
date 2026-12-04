@@ -156,25 +156,24 @@ impl NativeDaemonClient {
     }
 
     /// Sends a message, a JSON object without `workspaceRoot` or `env`, and
-    /// resolves with the response JSON.
+    /// resolves with the response bytes, which `parseMessage` reads.
     #[napi]
     pub async fn send(
         &self,
         message_type: String,
         message: String,
         #[napi(ts_arg_type = "(message: string) => void")] on_progress: Option<ProgressCallback>,
-    ) -> Result<String> {
+    ) -> Result<Buffer> {
         let on_progress = on_progress.map(|callback| {
             Box::new(move |message: String| {
                 callback.call(message, ThreadsafeFunctionCallMode::NonBlocking);
             }) as super::client::ProgressHandler
         });
-        let response = self
-            .client
+        self.client
             .send(&message_type, message.into_bytes(), on_progress)
             .await
-            .map_err(to_napi)?;
-        String::from_utf8(response).map_err(|e| to_napi(DaemonClientError::Callback(e.to_string())))
+            .map(Buffer::from)
+            .map_err(to_napi)
     }
 
     #[napi]
@@ -296,9 +295,6 @@ fn to_napi(error: DaemonClientError) -> napi::Error {
         } => {
             details["socketPath"] = json!(socket_path);
             details["detail"] = json!(message);
-        }
-        DaemonClientError::Daemon(raw) => {
-            details["daemonError"] = serde_json::from_str(raw).unwrap_or(json!(raw));
         }
         DaemonClientError::Deserialize { tail, .. } => {
             details["tail"] = json!(tail);

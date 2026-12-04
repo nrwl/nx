@@ -10,6 +10,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use super::client::{Connection, DaemonClient, Inner, Poll, is_truthy, with_envelope};
+use super::discovery;
 use super::error::{DaemonClientError, Result};
 use super::framing::{is_json, write_frame};
 use super::messages::{DaemonEnvelope, DaemonPush};
@@ -17,7 +18,7 @@ use super::messages::{DaemonEnvelope, DaemonPush};
 /// A framing failure repeats on every redial, so a channel stops re-dialing
 /// once this many land back to back without a message in between.
 const MAX_CONSECUTIVE_FRAMING_FAILURES: u32 = 3;
-const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubscriptionKind {
@@ -160,6 +161,55 @@ impl Subscriptions {
             }
         }));
         writer
+    }
+
+    fn emit_except(&self, id: u64, event: SubscriptionEvent) {
+        let callbacks: Vec<SubscriptionCallback> = self
+            .state
+            .lock()
+            .unwrap()
+            .subscribers
+            .iter()
+            .filter(|(other, _)| **other != id)
+            .map(|(_, s)| s.callback.clone())
+            .collect();
+        for callback in callbacks {
+            callback(event.clone());
+        }
+    }
+
+    /// Registers the subscribers other than `id` on a channel a new
+    /// subscription just installed, as the reconnect it replaced would have.
+    async fn take_over_reconnect(
+        &self,
+        writer: &tokio::sync::Mutex<SendHalf>,
+        client: &DaemonClient,
+        id: u64,
+    ) -> Result<()> {
+        let configs: Vec<Option<Value>> = self
+            .state
+            .lock()
+            .unwrap()
+            .subscribers
+            .iter()
+            .filter(|(other, _)| **other != id)
+            .map(|(_, s)| s.config.clone())
+            .collect();
+        if configs.is_empty() {
+            return Ok(());
+        }
+        if self.kind == SubscriptionKind::FileWatcher {
+            for config in configs {
+                send(
+                    writer,
+                    client,
+                    &json!({ "type": "REGISTER_FILE_WATCHER", "config": config }),
+                )
+                .await?;
+            }
+        }
+        self.emit_except(id, SubscriptionEvent::Reconnected);
+        Ok(())
     }
 
     fn on_frame(&self, inner: &Inner, frame: &[u8]) {
@@ -472,8 +522,15 @@ impl DaemonClient {
         let writer = match existing {
             Some(writer) => writer,
             None => {
-                let (connection, _) = self.connect_or_start().await?;
-                channel.install(connection, self)
+                let (connection, pid) = self.connect_or_start().await?;
+                if let Some(handler) = &self.inner.options.on_connected {
+                    handler(pid.or_else(|| discovery::process_id(&self.inner.options.daemon_dir)));
+                }
+                let writer = channel.install(connection, self);
+                // Without a writer the channel was reconnecting, and this
+                // connection replaces the one that reconnect would have made.
+                channel.take_over_reconnect(&writer, self, id).await?;
+                writer
             }
         };
         drop(queue);
@@ -510,7 +567,7 @@ impl DaemonClient {
                         .remove(&registration_id);
                     return Err(error);
                 }
-                match tokio::time::timeout(REGISTRATION_TIMEOUT, rx).await {
+                match tokio::time::timeout(self.inner.registration_timeout, rx).await {
                     Ok(Ok(result)) => result,
                     Ok(Err(_)) => Err(DaemonClientError::RegistrationInterrupted),
                     Err(_) => {
