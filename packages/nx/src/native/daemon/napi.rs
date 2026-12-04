@@ -1,7 +1,8 @@
-//! `NativeDaemonClient`, the JS face of the Rust daemon client. Messages and
-//! responses cross as JSON strings so a project graph is not converted value
-//! by value. Errors carry their details as JSON in the message; see
-//! `daemon/client/native-client.ts`.
+//! `NativeDaemonClient`, the JS face of the Rust daemon client. Messages cross
+//! as JSON strings; responses and subscription data cross as the bytes the
+//! daemon sent, which `parseMessage` reads, so a project graph is not
+//! converted value by value. Errors carry their details as JSON in the
+//! message; see `daemon/client/native-client.ts`.
 
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};

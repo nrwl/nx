@@ -738,6 +738,16 @@ async fn is_server_available_answers_and_refuses_another_version() {
 }
 
 #[tokio::test]
+async fn stop_never_signals_a_process_group() {
+    let fake = Fake::new();
+    for pid in [0, u32::MAX] {
+        fake.record(NX_VERSION, pid);
+        // Signalling group 0 or -1 would also reach this test process.
+        fake.client().stop().unwrap();
+    }
+}
+
+#[tokio::test]
 async fn stop_terminates_the_recorded_daemon() {
     let fake = Fake::new();
     let mut sleeper = std::process::Command::new("/bin/sleep")

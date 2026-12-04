@@ -28,7 +28,8 @@ pub enum SubscriptionKind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SubscriptionEvent {
-    /// A notification, as the JSON the daemon sent.
+    /// A notification, as the bytes the daemon sent: JSON for a file watcher,
+    /// JSON or v8 for a project graph listener.
     Data(Vec<u8>),
     Error {
         code: String,
@@ -354,7 +355,8 @@ impl Subscriptions {
     async fn reconnect(&self, client: &DaemonClient) {
         let generation = {
             let mut state = self.state.lock().unwrap();
-            if state.reconnecting || state.subscribers.is_empty() {
+            // A writer means a new registration already replaced the channel.
+            if state.reconnecting || state.subscribers.is_empty() || state.writer.is_some() {
                 return;
             }
             if state.framing_failures >= MAX_CONSECUTIVE_FRAMING_FAILURES {
@@ -373,12 +375,30 @@ impl Subscriptions {
                     Resubscribed::Failed => self.finish(SubscriptionEvent::Closed),
                 }
             }
-            Ok(Poll::Unavailable { .. }) => self.finish(SubscriptionEvent::Closed),
-            Err(error) => self.finish(SubscriptionEvent::Error {
-                code: error.code().into(),
-                message: error.to_string(),
-            }),
+            Ok(Poll::Unavailable { .. }) => {
+                self.finish_if_current(generation, SubscriptionEvent::Closed)
+            }
+            Err(error) => self.finish_if_current(
+                generation,
+                SubscriptionEvent::Error {
+                    code: error.code().into(),
+                    message: error.to_string(),
+                },
+            ),
         }
+    }
+
+    /// `finish`, unless a newer channel replaced the one this reconnect
+    /// began for.
+    fn finish_if_current(&self, generation: u64, event: SubscriptionEvent) {
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.generation != generation {
+                state.reconnecting = false;
+                return;
+            }
+        }
+        self.finish(event);
     }
 
     /// Installs the new channel unless the subscriptions ended or another
