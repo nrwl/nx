@@ -14,13 +14,15 @@ use crate::native::db::connection::NxDbConnection;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 
 use super::core::{
-    BatchGraph, LivePids, Orchestrator, OrchestratorConfig, ProbeVerdict, ProducerWait, ReadyWait,
-    StartOutcome, TaskStatic, kill_live_pids,
+    BatchGraph, EstimatesSource, LivePids, Orchestrator, OrchestratorConfig, ProbeVerdict,
+    ProducerWait, ReadyWait, StartOutcome, TaskStatic, kill_live_pids,
 };
 use super::graph::{IndexedTaskGraph, OrchestratorTaskGraph};
 use super::host::{Host, TaskResult};
 use super::schedule_napi::NativeScheduledBatch;
 use crate::native::tasks::running_tasks_service::RunningTasksService;
+use crate::native::tasks::task_history::NxTaskHistory;
+use crate::native::tasks::types::TaskTarget;
 use std::time::Duration;
 
 #[napi(object)]
@@ -354,6 +356,14 @@ impl NativeTaskOrchestrator {
                         .ok(),
                         _ => None,
                     };
+                    let estimates_source = db
+                        .as_ref()
+                        .and_then(|db| NxTaskHistory::new(&External::new(Arc::clone(db))).ok())
+                        .map(|history| {
+                            Box::new(move |targets: Vec<TaskTarget>| {
+                                history.get_estimated_task_timings(targets)
+                            }) as EstimatesSource
+                        });
                     // Reads only: claims go through JS's process-wide service
                     let reader = db
                         .and_then(|db| RunningTasksService::new(&External::new(db)).ok())
@@ -376,6 +386,7 @@ impl NativeTaskOrchestrator {
                         tracker,
                         readiness_source,
                         ready_url_source,
+                        estimates_source,
                     );
                     while let Some(job) = jobs_rx.recv().await {
                         tokio::task::spawn_local(job(Rc::clone(&orchestrator)));

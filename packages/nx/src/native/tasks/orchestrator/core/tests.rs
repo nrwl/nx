@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,8 +10,8 @@ use serde_json::{Value, json};
 
 use super::super::graph::{IndexedTaskGraph, OrchestratorTask, OrchestratorTaskGraph};
 use super::super::host::Host;
-use super::{Orchestrator, OrchestratorConfig, TaskStatic};
-use crate::native::tasks::types::TaskGraphEdge;
+use super::{EstimatesSource, Orchestrator, OrchestratorConfig, TaskStatic};
+use crate::native::tasks::types::{TaskGraphEdge, TaskTarget};
 
 /// Answers as `NativeTaskOrchestrator` does for plain run-commands tasks, and
 /// logs each call as `<kind> <task ids>`
@@ -71,7 +72,7 @@ impl Host for FakeHost {
                 Value::Object(ids.iter().map(|id| (id.clone(), value(id))).collect())
             };
             Ok(match kind {
-                "init" => json!({ "estimatedTaskTimings": {}, "projectDependencies": {} }),
+                "init" => json!({ "projectDependencies": {} }),
                 "processTasks" => each(&|id| json!({ "hash": format!("h-{id}") })),
                 "planTasks" => each(&plan),
                 "runTask" => json!({ "plan": plan(&ids[0]) }),
@@ -113,6 +114,7 @@ fn run(
                 id: id.to_string(),
                 project: id.to_string(),
                 target: "t".into(),
+                configuration: None,
                 continuous: false,
                 parallelism: true,
                 cache: false,
@@ -158,6 +160,7 @@ fn run(
         Arc::new(graph),
         config,
         statics,
+        None,
         None,
         None,
         None,
@@ -246,5 +249,72 @@ fn queued_tasks_spawn_from_plans_fetched_ahead() {
     assert!(
         started(&log, "b") < position(&log, "postRunSteps b"),
         "{log:#?}"
+    );
+}
+
+#[test]
+fn estimates_come_from_task_history_not_the_host() {
+    let graph = IndexedTaskGraph::new(OrchestratorTaskGraph {
+        tasks: vec![OrchestratorTask {
+            id: "app:build:prod".into(),
+            project: "app".into(),
+            target: "build".into(),
+            configuration: Some("prod".into()),
+            continuous: false,
+            parallelism: true,
+            cache: false,
+        }],
+        roots: vec!["app:build:prod".into()],
+        dependencies: vec![vec![]],
+        continuous_dependencies: vec![vec![]],
+    })
+    .unwrap();
+    let statics = vec![TaskStatic {
+        executor_name: Ok(Some("nx:run-commands".into())),
+        batch_info: Ok((false, false)),
+        has_ready_when_config: false,
+        has_outputs: false,
+        overrides_hash: String::new(),
+        hash: Some("h".into()),
+    }];
+    let host = Rc::new(FakeHost {
+        log: RefCell::new(vec![]),
+        post_run_delay: Duration::ZERO,
+    });
+    let asked = Rc::new(RefCell::new(vec![]));
+    let source = {
+        let asked = Rc::clone(&asked);
+        Box::new(move |targets: Vec<TaskTarget>| {
+            asked.borrow_mut().extend(targets);
+            Ok(HashMap::from([("app:build:prod".to_string(), 42.0)]))
+        }) as EstimatesSource
+    };
+    let o = Orchestrator::new(
+        Rc::clone(&host) as Rc<dyn Host>,
+        Arc::new(graph),
+        OrchestratorConfig::default(),
+        statics,
+        None,
+        None,
+        None,
+        Some(source),
+    );
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    tokio::task::LocalSet::new().block_on(&runtime, async { o.init().await.unwrap() });
+
+    assert_eq!(
+        *asked.borrow(),
+        vec![TaskTarget {
+            project: "app".into(),
+            target: "build".into(),
+            configuration: Some("prod".into()),
+        }]
+    );
+    assert_eq!(
+        o.schedule.borrow().estimated_task_timings(),
+        &HashMap::from([("app:build:prod".to_string(), 42.0)])
     );
 }
