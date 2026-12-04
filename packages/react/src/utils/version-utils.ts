@@ -3,6 +3,7 @@ import {
   createProjectGraphAsync,
   getDependencyVersionFromPackageJson,
 } from '@nx/devkit';
+import { getInstalledPackageVersionFromGraph } from '@nx/devkit/internal';
 import { clean, coerce, major } from 'semver';
 import {
   reactDomV18Version,
@@ -85,11 +86,11 @@ export function getInstalledReactVersion(tree: Tree): string {
 
 export async function getInstalledReactVersionFromGraph() {
   const graph = await createProjectGraphAsync();
-  const reactDep = graph.externalNodes?.['npm:react'];
-  if (!reactDep) {
+  const reactVersion = getInstalledPackageVersionFromGraph(graph, 'react');
+  if (!reactVersion) {
     return undefined;
   }
-  return toSemverVersion(reactDep.data.version);
+  return toSemverVersion(reactVersion);
 }
 
 export function getInstalledReactRouterDevVersion(

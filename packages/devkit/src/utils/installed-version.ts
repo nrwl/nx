@@ -1,5 +1,10 @@
 import { readModulePackageJson } from 'nx/src/devkit-internals';
-import { readJson, type Tree } from 'nx/src/devkit-exports';
+import {
+  type ProjectGraph,
+  readJson,
+  type Tree,
+  workspaceRoot,
+} from 'nx/src/devkit-exports';
 import { clean, coerce } from 'semver';
 import { getDependencyVersionFromPackageJson } from './package-json';
 
@@ -31,6 +36,30 @@ export function getInstalledPackageVersion(
   } catch {
     return null;
   }
+}
+
+/**
+ * Returns the version of a package that the project graph records: the bare
+ * `npm:<name>` node's, else that of the copy installed at `root` when the graph
+ * has a node for it. A package with several versions can have only versioned
+ * nodes.
+ *
+ * Returns `null` when the graph records neither.
+ */
+export function getInstalledPackageVersionFromGraph(
+  projectGraph: ProjectGraph,
+  packageName: string,
+  root = workspaceRoot
+): string | null {
+  const bareNode = projectGraph.externalNodes?.[`npm:${packageName}`];
+  if (bareNode) {
+    return bareNode.data.version;
+  }
+  const installedVersion = getInstalledPackageVersion(packageName, [root]);
+  return installedVersion &&
+    projectGraph.externalNodes?.[`npm:${packageName}@${installedVersion}`]
+    ? installedVersion
+    : null;
 }
 
 /**
