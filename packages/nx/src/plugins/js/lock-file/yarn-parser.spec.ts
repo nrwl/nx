@@ -3466,7 +3466,7 @@ __metadata:
       ['classic', classicLockFile],
       ['berry', berryRootDeclaredLockFile],
     ])(
-      'should name the version the %s root locks whether or not node_modules holds it',
+      'should name the version the %s root locks whatever node_modules holds',
       (_, lockFile) => {
         const packageJson = {
           name: 'ws',
@@ -3479,7 +3479,7 @@ __metadata:
         };
 
         expect(getIsNumberNodes(lockFile, packageJson)).toEqual(named);
-        expect(getIsNumberNodes(lockFile, packageJson, '6.0.0')).toEqual(named);
+        expect(getIsNumberNodes(lockFile, packageJson, '7.0.0')).toEqual(named);
       }
     );
 
