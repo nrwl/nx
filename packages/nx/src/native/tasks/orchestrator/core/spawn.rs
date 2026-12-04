@@ -293,11 +293,13 @@ impl Orchestrator {
         // Waits off this thread: tokio's SIGCHLD reaper misses exits once
         // libuv takes over the signal
         let (exited_tx, mut exited) = oneshot::channel();
+        let live_pids = Arc::clone(self.live_pids());
         tokio::task::spawn_blocking(move || {
             let _ = plain_child::wait_exit(pid);
             // Nothing waits for it any more
             if exited_tx.send(()).is_err() {
                 let _ = plain_child::reap(pid);
+                live_pids.lock().unwrap().remove(&pid);
             }
         });
         if self.config.notify_task_pids {
@@ -341,6 +343,7 @@ impl Orchestrator {
     }
 
     /// A child's output, which the TUI shows in the task's pane as it comes
+    #[cfg(unix)]
     async fn emit_output(
         &self,
         pane: Option<&str>,
