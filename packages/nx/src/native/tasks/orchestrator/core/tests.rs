@@ -66,6 +66,7 @@ impl Host for FakeHost {
             Ok(match kind {
                 "init" => json!({ "estimatedTaskTimings": {}, "projectDependencies": {} }),
                 "processTasks" => each(&|id| json!({ "hash": format!("h-{id}") })),
+                "planTasks" => each(&|_| plan()),
                 "runTask" => json!({ "plan": plan() }),
                 "postRunSteps" => {
                     tokio::time::sleep(self.post_run_delay).await;
@@ -164,6 +165,20 @@ fn with_bail_a_task_keeps_its_slot_until_its_post_run_steps_settle() {
     let log = run(&["a", "b"], true, Duration::from_millis(200));
     assert!(
         position(&log, "postRunSteps-done a") < position(&log, "runTask b"),
+        "{log:#?}"
+    );
+}
+
+#[test]
+fn queued_tasks_spawn_from_plans_fetched_ahead() {
+    let log = run(&["a", "b", "c"], false, Duration::ZERO);
+    let run_tasks: Vec<&String> = log.iter().filter(|l| l.starts_with("runTask")).collect();
+    // The first task is dispatched before any plan, and the last one runs
+    // through `runTask` to get a pseudo terminal
+    assert_eq!(run_tasks, ["runTask a", "runTask c"], "{log:#?}");
+    position(&log, "planTasks b,c");
+    assert!(
+        position(&log, "startTasks b") < position(&log, "postRunSteps b"),
         "{log:#?}"
     );
 }
