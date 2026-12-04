@@ -1,4 +1,12 @@
 import { EventEmitter } from 'node:events';
+import {
+  ANALYZER_CANCELLED_MESSAGE,
+  analyzeProjects,
+  cancelPendingAnalysis,
+  clearCache,
+  getAnalysisTimeoutMs,
+  readCachedAnalysisResult,
+} from './analyzer-client';
 
 vi.mock('node:fs', async () => ({
   ...(await vi.importActual<any>('node:fs')),
@@ -47,23 +55,13 @@ function fakeChild(pid = 123) {
 }
 
 describe('analyzeProjects', () => {
-  let analyzeProjects: typeof import('./analyzer-client').analyzeProjects;
-  let getAnalysisTimeoutMs: typeof import('./analyzer-client').getAnalysisTimeoutMs;
-  let readCachedAnalysisResult: typeof import('./analyzer-client').readCachedAnalysisResult;
-  let ANALYZER_CANCELLED_MESSAGE: string;
-
-  beforeEach(async () => {
-    vi.resetModules();
+  beforeEach(() => {
+    cancelPendingAnalysis();
+    clearCache();
     vi.clearAllMocks();
     mocks.hashWithWorkspaceContext.mockImplementation(async () => 'files-hash');
     mocks.pluginCacheGet.mockReturnValue(undefined);
     delete process.env.NX_DOTNET_PROJECT_GRAPH_TIMEOUT;
-    ({
-      analyzeProjects,
-      getAnalysisTimeoutMs,
-      readCachedAnalysisResult,
-      ANALYZER_CANCELLED_MESSAGE,
-    } = await import('./analyzer-client'));
   });
 
   it('should stream the options then the file list over stdin and parse stdout', async () => {
