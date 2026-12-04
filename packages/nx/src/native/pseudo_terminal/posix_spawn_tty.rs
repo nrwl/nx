@@ -1,34 +1,46 @@
-//! Starts a pty command with posix_spawn, reproducing portable_pty's
-//! `spawn_command`. Its fork copies the parent's page tables, which costs
-//! tens of milliseconds in a large Node process.
+//! Starts a pty command as portable_pty's `spawn_command` does, optionally
+//! with an fd on 3, which portable_pty closes. On Linux it uses posix_spawn:
+//! a fork copies the parent's page tables, which costs tens of milliseconds
+//! in a large Node process. macOS's posix_spawn leaves the child without a
+//! controlling terminal, so there it forks.
 
 use std::collections::BTreeSet;
 use std::ffi::{CString, OsStr, OsString};
 use std::io;
-use std::os::raw::{c_char, c_int};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+#[cfg(target_os = "linux")]
+use std::os::raw::c_char;
+use std::os::raw::c_int;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
 use std::sync::OnceLock;
 
+use nix::libc;
 use portable_pty::CommandBuilder;
 
+#[cfg(target_os = "linux")]
 type FileActionPath =
     unsafe extern "C" fn(*mut libc::posix_spawn_file_actions_t, *const c_char) -> c_int;
+#[cfg(target_os = "linux")]
 type FileActionFd = unsafe extern "C" fn(*mut libc::posix_spawn_file_actions_t, c_int) -> c_int;
 
 /// Looked up at runtime: the published binary links an older glibc
+#[cfg(target_os = "linux")]
 fn addchdir() -> Option<FileActionPath> {
     static F: OnceLock<Option<usize>> = OnceLock::new();
     let f = *F.get_or_init(|| lookup(c"posix_spawn_file_actions_addchdir_np"));
     f.map(|p| unsafe { std::mem::transmute::<usize, FileActionPath>(p) })
 }
 
+#[cfg(target_os = "linux")]
 fn addclosefrom() -> Option<FileActionFd> {
     static F: OnceLock<Option<usize>> = OnceLock::new();
     let f = *F.get_or_init(|| lookup(c"posix_spawn_file_actions_addclosefrom_np"));
     f.map(|p| unsafe { std::mem::transmute::<usize, FileActionFd>(p) })
 }
 
+#[cfg(target_os = "linux")]
 fn lookup(name: &std::ffi::CStr) -> Option<usize> {
     let p = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
     (!p.is_null()).then_some(p as usize)
@@ -60,36 +72,63 @@ fn resolve(exe: &OsStr, cwd: &Path, path_var: Option<&OsStr>) -> Option<PathBuf>
         .find(|p| executable(p))
 }
 
-fn env_of(cmd: &CommandBuilder) -> Option<Vec<CString>> {
+fn env_pairs(cmd: &CommandBuilder) -> Vec<(OsString, OsString)> {
     let mut keys: BTreeSet<OsString> = std::env::vars_os().map(|(k, _)| k).collect();
     keys.insert("SHELL".into());
     keys.extend(cmd.iter_extra_env_as_str().map(|(k, _)| OsString::from(k)));
-    let mut env = Vec::with_capacity(keys.len());
-    for key in keys {
-        let shell;
-        let value = match cmd.get_env(&key) {
-            Some(value) => value,
-            // portable_pty's default when the env has none
-            None if key == "SHELL" => {
-                shell = OsString::from(cmd.get_shell());
-                &shell
-            }
-            None => continue,
-        };
-        let mut entry = key.as_bytes().to_vec();
-        entry.push(b'=');
-        entry.extend_from_slice(value.as_bytes());
-        env.push(cstring(&entry)?);
+    keys.into_iter()
+        .filter_map(|key| {
+            let value = match cmd.get_env(&key) {
+                Some(value) => value.to_owned(),
+                // portable_pty's default when the env has none
+                None if key == "SHELL" => OsString::from(cmd.get_shell()),
+                None => return None,
+            };
+            Some((key, value))
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn env_of(cmd: &CommandBuilder) -> Option<Vec<CString>> {
+    env_pairs(cmd)
+        .into_iter()
+        .map(|(key, value)| {
+            let mut entry = key.as_bytes().to_vec();
+            entry.push(b'=');
+            entry.extend_from_slice(value.as_bytes());
+            cstring(&entry)
+        })
+        .collect()
+}
+
+/// A close-on-exec dup of `fd` numbered above 3, so a dup2 onto 3 can't
+/// land on itself and keep close-on-exec
+fn above_fd3(fd: BorrowedFd) -> io::Result<OwnedFd> {
+    let raw = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 10) };
+    if raw == -1 {
+        return Err(io::Error::last_os_error());
     }
-    Some(env)
+    // SAFETY: fcntl just returned it, and nothing else owns it
+    Ok(unsafe { OwnedFd::from_raw_fd(raw) })
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn spawn(_: &CommandBuilder, _: &Path, _: Option<BorrowedFd>) -> Option<io::Result<u32>> {
+    None
 }
 
 /// `None` when posix_spawn cannot set the child up as portable_pty would;
-/// the caller then forks with portable_pty
-pub fn spawn(cmd: &CommandBuilder, tty: &Path) -> Option<io::Result<u32>> {
+/// the caller then forks. `fd3` is placed on the child's fd 3.
+#[cfg(target_os = "linux")]
+pub fn spawn(cmd: &CommandBuilder, tty: &Path, fd3: Option<BorrowedFd>) -> Option<io::Result<u32>> {
     let addchdir = addchdir()?;
     // portable_pty's fork closes every fd from 3 up
     let addclosefrom = addclosefrom()?;
+    let fd3 = match fd3.map(above_fd3).transpose() {
+        Ok(fd3) => fd3,
+        Err(e) => return Some(Err(e)),
+    };
     let argv0 = cmd.get_argv().first()?;
     let cwd = Path::new(cmd.get_cwd()?);
     if !cwd.is_dir() {
@@ -144,6 +183,7 @@ pub fn spawn(cmd: &CommandBuilder, tty: &Path) -> Option<io::Result<u32>> {
             let flags = libc::POSIX_SPAWN_SETSID
                 | libc::POSIX_SPAWN_SETSIGDEF
                 | libc::POSIX_SPAWN_SETSIGMASK;
+            let close_from = if fd3.is_some() { 4 } else { 3 };
             if libc::posix_spawnattr_setflags(&mut attr, flags as _) != 0
                 || libc::posix_spawnattr_setsigdefault(&mut attr, &defaults) != 0
                 || libc::posix_spawnattr_setsigmask(&mut attr, &mask) != 0
@@ -154,7 +194,10 @@ pub fn spawn(cmd: &CommandBuilder, tty: &Path) -> Option<io::Result<u32>> {
                 || libc::posix_spawn_file_actions_adddup2(&mut actions, 0, 1) != 0
                 || libc::posix_spawn_file_actions_adddup2(&mut actions, 0, 2) != 0
                 || addchdir(&mut actions, cwd.as_ptr()) != 0
-                || addclosefrom(&mut actions, 3) != 0
+                || fd3.as_ref().is_some_and(|fd| {
+                    libc::posix_spawn_file_actions_adddup2(&mut actions, fd.as_raw_fd(), 3) != 0
+                })
+                || addclosefrom(&mut actions, close_from) != 0
             {
                 return None;
             }
@@ -179,7 +222,81 @@ pub fn spawn(cmd: &CommandBuilder, tty: &Path) -> Option<io::Result<u32>> {
     }
 }
 
-/// Waits for a child started by [`spawn`]
+/// [`spawn`]'s child, forked where posix_spawn can't start it: in a session
+/// of its own on its controlling `tty`, with `fd3` on its fd 3
+pub fn fork(cmd: &CommandBuilder, tty: &Path, fd3: Option<BorrowedFd>) -> io::Result<u32> {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::process::CommandExt;
+    let not_found = || io::Error::new(io::ErrorKind::NotFound, "no program to run");
+    let argv0 = cmd.get_argv().first().ok_or_else(not_found)?;
+    let cwd = Path::new(cmd.get_cwd().ok_or_else(not_found)?);
+    let program = resolve(argv0, cwd, cmd.get_env("PATH")).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("{} not found", argv0.display()),
+        )
+    })?;
+    let stdio = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOCTTY)
+        .open(tty)?;
+    let fd3 = fd3.map(above_fd3).transpose()?;
+    let src = fd3.as_ref().map(|fd| fd.as_raw_fd());
+    let inherited = inheritable_fds(if fd3.is_some() { 4 } else { 3 });
+    let mut command = std::process::Command::new(program);
+    command
+        .args(&cmd.get_argv()[1..])
+        .current_dir(cwd)
+        .env_clear()
+        .envs(env_pairs(cmd))
+        .stdin(stdio.try_clone()?)
+        .stdout(stdio.try_clone()?)
+        .stderr(stdio);
+    unsafe {
+        // std has emptied the signal mask and reset SIGPIPE by now
+        command.pre_exec(move || {
+            for signo in [
+                libc::SIGCHLD,
+                libc::SIGHUP,
+                libc::SIGINT,
+                libc::SIGQUIT,
+                libc::SIGTERM,
+                libc::SIGALRM,
+            ] {
+                libc::signal(signo, libc::SIG_DFL);
+            }
+            if libc::setsid() == -1
+                || libc::ioctl(0, libc::TIOCSCTTY as _, 0) == -1
+                || src.is_some_and(|src| libc::dup2(src, 3) == -1)
+            {
+                return Err(io::Error::last_os_error());
+            }
+            for &fd in &inherited {
+                libc::close(fd);
+            }
+            Ok(())
+        });
+    }
+    // Dropping a std Child neither waits nor kills
+    let pid = command.spawn()?.id();
+    drop(fd3);
+    Ok(pid)
+}
+
+/// Inheritable fds from `from` up, which portable_pty's fork would close;
+/// listed before the fork, as reading a directory after it isn't
+/// async-signal-safe
+fn inheritable_fds(from: c_int) -> Vec<c_int> {
+    let Ok(dir) = std::fs::read_dir("/dev/fd") else {
+        return Vec::new();
+    };
+    dir.filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+        .filter(|&fd| fd >= from && unsafe { libc::fcntl(fd, libc::F_GETFD) } == 0)
+        .collect()
+}
+
+/// Waits for a child started by [`spawn`] or [`fork`]
 pub fn wait(pid: u32) -> io::Result<std::process::ExitStatus> {
     use std::os::unix::process::ExitStatusExt;
     let mut status: c_int = 0;
@@ -199,108 +316,171 @@ mod tests {
     use super::*;
     use portable_pty::{NativePtySystem, PtySize, PtySystem};
     use std::io::Read;
+    use std::os::fd::AsFd;
 
-    /// `None` where libc can't posix_spawn the child, as glibc < 2.34 can't
-    fn run(script: &str, cwd: &str) -> Option<(String, std::process::ExitStatus)> {
-        run_with(script, cwd, |_| {})
+    type Start<'a> = Box<dyn FnOnce(&CommandBuilder, &Path) -> Option<io::Result<u32>> + 'a>;
+
+    /// Each way a child starts; posix_spawn gives `None` where it can't
+    fn ways(fd3: Option<BorrowedFd>) -> Vec<(&'static str, Start)> {
+        vec![
+            ("spawned", Box::new(move |cmd, tty| spawn(cmd, tty, fd3))),
+            (
+                "forked",
+                Box::new(move |cmd, tty| Some(fork(cmd, tty, fd3))),
+            ),
+        ]
     }
 
-    fn run_with(
-        script: &str,
-        cwd: &str,
-        configure: impl FnOnce(&mut CommandBuilder),
-    ) -> Option<(String, std::process::ExitStatus)> {
-        let _real_pty = super::super::pseudo_terminal::lock_real_pty();
-        let pair = NativePtySystem::default()
-            .openpty(PtySize::default())
-            .unwrap();
-        let tty = pair.master.tty_name().unwrap();
+    fn sh(script: &str, cwd: &str) -> CommandBuilder {
         let mut cmd = CommandBuilder::new("sh");
         cmd.arg("-c");
         cmd.arg(script);
         cmd.cwd(cwd);
         cmd.env("NX_SPAWN_TEST", "42");
-        configure(&mut cmd);
-        let pid = spawn(&cmd, &tty)?.unwrap();
+        cmd
+    }
+
+    /// Its output and exit status, or `None` if `start` can't start it
+    fn run(cmd: &CommandBuilder, start: Start) -> Option<(String, std::process::ExitStatus)> {
+        let _real_pty = super::super::pseudo_terminal::lock_real_pty();
+        let pair = NativePtySystem::default()
+            .openpty(PtySize::default())
+            .unwrap();
+        let tty = pair.master.tty_name().unwrap();
+        let pid = start(cmd, &tty)?.unwrap();
         let mut reader = pair.master.try_clone_reader().unwrap();
         drop(pair.slave);
-        let status = wait(pid).unwrap();
         let mut out = String::new();
         let mut buf = [0u8; 4096];
-        // EIO once the child's side closes
+        // Read first: macOS holds the child's exit until its output is read.
+        // EOF or EIO once the child's side closes.
         while let Ok(n) = reader.read(&mut buf) {
             if n == 0 {
                 break;
             }
             out.push_str(&String::from_utf8_lossy(&buf[..n]));
         }
+        let status = wait(pid).unwrap();
         Some((out.replace('\r', ""), status))
     }
 
     #[test]
-    fn child_leads_a_session_on_its_controlling_tty() {
-        let Some((out, status)) = run(
-            r#"[ "$(ps -o sid= -p $$ | tr -d ' ')" = "$$" ] && echo leader; [ "$(ps -o tpgid= -p $$ | tr -d ' ')" = "$$" ] && echo foreground; : > /dev/tty && echo ctty; echo "cwd=$(pwd) env=$NX_SPAWN_TEST"; exit 3"#,
-            "/tmp",
-        ) else {
-            return;
-        };
-        assert_eq!(status.code(), Some(3), "{out}");
-        for line in ["leader", "foreground", "ctty", "cwd=/tmp env=42"] {
-            assert!(
-                out.lines().any(|l| l == line),
-                "missing {line:?} in {out:?}"
-            );
+    fn leads_a_session_whose_controlling_terminal_is_the_tty() {
+        for (way, start) in ways(None) {
+            let _real_pty = super::super::pseudo_terminal::lock_real_pty();
+            let pair = NativePtySystem::default()
+                .openpty(PtySize::default())
+                .unwrap();
+            let tty = pair.master.tty_name().unwrap();
+            // Not a shell, which can take a controlling terminal itself
+            let mut cmd = CommandBuilder::from_argv(vec!["/bin/sleep".into(), "1".into()]);
+            cmd.cwd("/");
+            let Some(pid) = start(&cmd, &tty) else {
+                continue;
+            };
+            let pid = pid.unwrap() as libc::pid_t;
+            let master = pair.master.as_raw_fd().unwrap();
+            let (session, foreground) =
+                unsafe { (libc::tcgetsid(master), libc::tcgetpgrp(master)) };
+            wait(pid as u32).unwrap();
+            assert_eq!((session, foreground), (pid, pid), "{way}");
+        }
+    }
+
+    #[test]
+    fn runs_in_its_cwd_with_its_env_and_exit_code() {
+        let cmd = sh(r#"echo "cwd=$(pwd -P) env=$NX_SPAWN_TEST"; exit 3"#, "/tmp");
+        let cwd = format!(
+            "cwd={} env=42",
+            dunce::canonicalize("/tmp").unwrap().display()
+        );
+        for (way, start) in ways(None) {
+            let Some((out, status)) = run(&cmd, start) else {
+                continue;
+            };
+            assert_eq!(status.code(), Some(3), "{way} {out}");
+            assert!(out.lines().any(|l| l == cwd), "{way} {out:?}");
         }
     }
 
     #[test]
     fn reports_a_signal_exit() {
         use std::os::unix::process::ExitStatusExt;
-        let Some((_, status)) = run("kill -TERM $$", "/") else {
-            return;
-        };
-        assert_eq!(status.signal(), Some(libc::SIGTERM));
+        for (way, start) in ways(None) {
+            let Some((_, status)) = run(&sh("kill -TERM $$", "/"), start) else {
+                continue;
+            };
+            assert_eq!(status.signal(), Some(libc::SIGTERM), "{way}");
+        }
     }
 
     #[test]
     fn dies_of_sigpipe_although_the_parent_ignores_it() {
         use std::os::unix::process::ExitStatusExt;
-        let Some((_, status)) = run("kill -PIPE $$", "/") else {
-            return;
-        };
-        assert_eq!(status.signal(), Some(libc::SIGPIPE));
+        for (way, start) in ways(None) {
+            let Some((_, status)) = run(&sh("kill -PIPE $$", "/"), start) else {
+                continue;
+            };
+            assert_eq!(status.signal(), Some(libc::SIGPIPE), "{way}");
+        }
     }
 
     #[test]
     fn sets_shell_as_portable_pty_does_when_the_env_has_none() {
-        let mut expected = String::new();
-        let Some((out, _)) = run_with(r#"echo "shell=$SHELL""#, "/", |cmd| {
-            cmd.env_remove("SHELL");
-            expected = cmd.get_shell();
-        }) else {
-            return;
-        };
-        assert!(!expected.is_empty());
-        assert!(
-            out.lines().any(|l| l == format!("shell={expected}")),
-            "{out:?}"
-        );
+        let mut cmd = sh(r#"echo "shell=$SHELL""#, "/");
+        cmd.env_remove("SHELL");
+        let expected = format!("shell={}", cmd.get_shell());
+        for (way, start) in ways(None) {
+            let Some((out, _)) = run(&cmd, start) else {
+                continue;
+            };
+            assert!(out.lines().any(|l| l == expected), "{way} {out:?}");
+        }
     }
 
     #[test]
     fn closes_inherited_fds_as_portable_pty_does() {
-        use std::os::fd::AsRawFd;
         let file = std::fs::File::open("/dev/null").unwrap();
         let fd = file.as_raw_fd();
         // Inheritable, as a library might leave one
         assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETFD, 0) }, 0);
-        let Some((out, _)) = run(
-            &format!("[ -e /proc/self/fd/{fd} ] && echo leaked || echo closed"),
+        let cmd = sh(
+            &format!("[ -e /dev/fd/{fd} ] && echo leaked || echo closed"),
             "/",
-        ) else {
-            return;
-        };
-        assert!(out.lines().any(|l| l == "closed"), "{out:?}");
+        );
+        for (way, start) in ways(None) {
+            let Some((out, _)) = run(&cmd, start) else {
+                continue;
+            };
+            assert!(out.lines().any(|l| l == "closed"), "{way} {out:?}");
+        }
+    }
+
+    #[test]
+    fn places_fd3_on_the_child_and_closes_the_rest() {
+        use std::os::unix::net::UnixStream;
+        let file = std::fs::File::open("/dev/null").unwrap();
+        let other = file.as_raw_fd();
+        assert_eq!(unsafe { libc::fcntl(other, libc::F_SETFD, 0) }, 0);
+        let cmd = sh(
+            &format!("[ -e /dev/fd/{other} ] && echo leaked; echo through3 >&3; exit 4"),
+            "/",
+        );
+        for way in ["spawned", "forked"] {
+            let (mut parent, child) = UnixStream::pair().unwrap();
+            let (_, start) = ways(Some(child.as_fd()))
+                .into_iter()
+                .find(|(w, _)| *w == way)
+                .unwrap();
+            let Some((out, status)) = run(&cmd, start) else {
+                continue;
+            };
+            drop(child);
+            let mut through = String::new();
+            parent.read_to_string(&mut through).unwrap();
+            assert_eq!(through, "through3\n", "{way} {out:?}");
+            assert_eq!(status.code(), Some(4), "{way} {out:?}");
+            assert_eq!(out, "", "{way}");
+        }
     }
 }
