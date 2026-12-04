@@ -401,9 +401,11 @@ fn symlink<P: AsRef<Path>, Q: AsRef<Path>>(original: P, link: Q) -> io::Result<(
     std::os::unix::fs::symlink(original, link)
 }
 
+// The stable route to WASI's symlink; `std::os::wasi::fs::symlink_path` is nightly-only.
 #[cfg(target_os = "wasi")]
+#[allow(deprecated)]
 fn symlink<P: AsRef<Path>, Q: AsRef<Path>>(original: P, link: Q) -> io::Result<()> {
-    std::os::wasi::fs::symlink_path(original, link)
+    std::fs::soft_link(original, link)
 }
 
 /// Removes an existing symlink at `path` if one exists.
