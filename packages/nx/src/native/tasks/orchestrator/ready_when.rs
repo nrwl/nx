@@ -23,9 +23,7 @@ use serde_json::{Map, Value};
 use crate::native::tasks::readiness::ReadinessProbeConfig;
 use crate::native::tui::utils::format_duration;
 pub use startup_host::resolve_startup_host;
-use tokens::{
-    Scope, js_json_stringify, js_number, parse_tokens, read_env, read_path, render_tokens,
-};
+use tokens::{Scope, js_number, parse_tokens, read_env, read_path, render_tokens};
 
 pub const DEFAULT_READY_TIMEOUT: u32 = 600_000;
 // Node timers take at most a signed 32-bit count of milliseconds
@@ -43,6 +41,8 @@ pub struct ReadyWhenData {
     pub project_name: String,
     /// The options the executor receives
     pub options: Value,
+    /// `JSON.stringify(options)`, in JS's key order
+    pub options_json: String,
 }
 
 /// `InvalidReadyWhenError`: `Task "x" has an invalid "readyWhen": <reason>.`
@@ -294,10 +294,7 @@ pub fn normalize(
         },
         ResolvedCheck::Command(command) => {
             let mut env = env.clone();
-            env.insert(
-                TASK_OPTIONS_ENV.to_string(),
-                js_json_stringify(&data.options),
-            );
+            env.insert(TASK_OPTIONS_ENV.to_string(), data.options_json.clone());
             ReadyCheck::Command {
                 command: command.known(),
                 env,
@@ -344,13 +341,21 @@ pub fn producer_failed_message(task_id: &str) -> String {
 /// Only a signal check reports a URL, which its waiters get as `NX_READY_URL`.
 /// Takes the raw config, and never fails on an invalid one
 pub fn may_report_ready_url(config: Option<&Value>) -> bool {
-    let Some(Value::Object(config)) = config else {
-        return false;
+    config.and_then(probe_key) == Some("signal")
+}
+
+/// A log check reads the producer's output
+pub fn checks_log(config: &Value) -> bool {
+    probe_key(config) == Some("logMatches")
+}
+
+fn probe_key(config: &Value) -> Option<&'static str> {
+    let Value::Object(config) = config else {
+        return None;
     };
     PROBE_KEYS
         .into_iter()
         .find(|key| config.get(*key).is_some_and(|value| !value.is_null()))
-        == Some("signal")
 }
 
 impl Resolved {
@@ -641,6 +646,7 @@ mod tests {
             workspace_root: "/workspace".to_string(),
             project_root: "apps/app".to_string(),
             project_name: "app".to_string(),
+            options_json: options.to_string(),
             options,
         }
     }
@@ -1055,7 +1061,10 @@ mod tests {
 
     #[test]
     fn gives_a_command_check_the_env_and_options_the_producer_runs_with() {
-        let data = data_with(json!({ "command": "serve", "port": 4400, "ratio": 1.5, "big": 5e9 }));
+        let data = ReadyWhenData {
+            options_json: r#"{"port":4400,"command":"serve"}"#.to_string(),
+            ..data_with(json!({ "command": "serve", "port": 4400 }))
+        };
         let normalized = normalize_with(
             json!({ "command": "check-ready" }),
             &data,
@@ -1070,10 +1079,7 @@ mod tests {
                 env: env(&[
                     ("NX_TASK_ENV", "yes"),
                     ("NX_READY_WHEN_PORT", "5001"),
-                    (
-                        "NX_TASK_OPTIONS",
-                        r#"{"big":5000000000,"command":"serve","port":4400,"ratio":1.5}"#
-                    ),
+                    ("NX_TASK_OPTIONS", r#"{"port":4400,"command":"serve"}"#),
                 ]),
             }
         );

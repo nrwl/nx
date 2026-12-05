@@ -1,4 +1,5 @@
 import { appendFileSync, statSync, writeFileSync } from 'fs';
+import { relative } from 'path';
 import * as pc from 'picocolors';
 import { defaultMaxListeners } from 'events';
 import { performance } from 'perf_hooks';
@@ -36,6 +37,7 @@ import { readProjectsConfigurationFromProjectGraph } from '../project-graph/proj
 import type { NxArgs } from '../utils/command-line-utils';
 import { getDbConnection, getLocalDbConnection } from '../utils/db-connection';
 import { signalToCode } from '../utils/exit-codes';
+import { logger } from '../utils/logger';
 import {
   output,
   printsTaskOutput,
@@ -99,6 +101,7 @@ import {
   planNativeFork,
   forkMessage,
   planNativeRunCommands,
+  exactJson,
   runCommandsOptionsJson,
   type TaskLaunchContext,
   taskStreamsOutput,
@@ -263,6 +266,8 @@ export class NativeTaskOrchestrator {
   private waitingLogged = new Set<string>();
   private readonly runningTasksService = getProcessRunningTasksService();
   private readonly waitedProducers: Set<string>;
+  // Deduplicated, for the readyWhen inputs Rust reads
+  private readonly readyWhenSchemas: string[] = [];
   private pendingLaunches = new Map<
     string,
     {
@@ -279,8 +284,6 @@ export class NativeTaskOrchestrator {
   private probeAborts = new Map<string, AbortController>();
   private readinessFailureReasons = new Map<string, string>();
   private disposed = false;
-  // Continuous tasks this process started and claimed a row for
-  private ownedContinuousTasks = new Set<string>();
   private continuousTaskExitHandled = new Map<string, Promise<void>>();
   private signalHandlers: Array<[NodeJS.Signals, () => void]> = [];
   // Last resort: children the native side spawned die with this process
@@ -314,8 +317,12 @@ export class NativeTaskOrchestrator {
       if (producerIds.length > 0) readyProducers[task.id] = producerIds;
     }
     const producerWaits: Record<string, NativeProducerWait> = {};
+    const readyUrlProducers: string[] = [];
     for (const producerId of new Set(Object.values(readyProducers).flat())) {
       producerWaits[producerId] = this.readProducerWait(producerId);
+      if (mayReportReadyUrl(fullTaskGraph.tasks[producerId], projectGraph)) {
+        readyUrlProducers.push(producerId);
+      }
     }
     // On an agent the waiter may run in another process, outside this graph
     this.waitedProducers = new Set(
@@ -362,6 +369,8 @@ export class NativeTaskOrchestrator {
         readyProducers,
         producerWaits,
         waitedProducers: [...this.waitedProducers],
+        readyUrlProducers,
+        readyWhenSchemas: this.readyWhenSchemas,
         invocationRootPid: IS_WASM ? undefined : getInvocationRootPid(),
         invocationAncestorPids: IS_WASM ? [] : getInvocationAncestorPids(),
       },
@@ -411,12 +420,11 @@ export class NativeTaskOrchestrator {
       result.executorNameError = errorMessage(e);
     }
     try {
-      const { batchImplementationFactory, preferBatch } = getExecutorForTask(
-        task,
-        this.projects
-      );
+      const { batchImplementationFactory, preferBatch, schema } =
+        getExecutorForTask(task, this.projects);
       result.hasBatchImplementation = !!batchImplementationFactory;
       result.preferBatch = !!preferBatch;
+      result.readyWhenInputs = this.readyWhenInputs(task, schema);
     } catch (e) {
       result.batchInfoError = errorMessage(e);
     }
@@ -442,6 +450,35 @@ export class NativeTaskOrchestrator {
       }
     }
     return result;
+  }
+
+  // What `getReadyWhenInputs` reads, as JSON for Rust; undefined leaves the
+  // task's readyWhen to JS
+  private readyWhenInputs(task: Task, schema: object): string | undefined {
+    const readyWhen = getReadyWhenConfig(task, this.projectGraph);
+    const node = this.projectGraph.nodes[task.target.project];
+    const target = node?.data.targets?.[task.target.target];
+    const schemaJson = exactJson(schema);
+    if (readyWhen == null || !target || schemaJson === undefined) {
+      return undefined;
+    }
+    let schemaIndex = this.readyWhenSchemas.indexOf(schemaJson);
+    if (schemaIndex === -1) {
+      schemaIndex = this.readyWhenSchemas.push(schemaJson) - 1;
+    }
+    return exactJson({
+      overrides: task.overrides,
+      configuration:
+        task.target.configuration ?? target.defaultConfiguration ?? '',
+      options: target.options,
+      configurations: target.configurations,
+      readyWhen,
+      runCommands: target.executor === 'nx:run-commands',
+      schema: schemaIndex,
+      projectRoot: node.data.root,
+      projectName: node.name,
+      relativeCwd: relative(task.projectRoot ?? workspaceRoot, process.cwd()),
+    });
   }
 
   // Only the process that runs a producer knows the env its probe reads
@@ -616,9 +653,10 @@ export class NativeTaskOrchestrator {
       if (this.stopRequested) return;
       this.stopRequested = true;
       if (!this.tuiEnabled) {
-        // Before the async cleanup, so new nx processes do not wait on them
-        for (const taskId of this.ownedContinuousTasks) {
-          this.releaseRow(taskId);
+        // Before the async cleanup, so new nx processes do not wait on them.
+        // Rust may have claimed any of them
+        for (const task of Object.values(this.taskGraph.tasks)) {
+          if (task.continuous) this.releaseRow(task.id);
         }
       }
       if (signal === 'SIGINT' && !this.tuiEnabled) {
@@ -830,7 +868,6 @@ export class NativeTaskOrchestrator {
         ? this.plan(task, launch.streamOutput, launch.env)
         : undefined;
     if (plan) {
-      this.ownedContinuousTasks.add(taskId);
       if (jsProbes) {
         this.startReadinessProbe(taskId);
       }
@@ -846,7 +883,6 @@ export class NativeTaskOrchestrator {
       () => isLastTask
     );
     this.runningTasks.set(taskId, runningTask);
-    this.ownedContinuousTasks.add(taskId);
     this.trackContinuousExit(task, runningTask, true);
     // With the launch, so output printed right away reaches the probe
     if (jsProbes) {
@@ -872,7 +908,6 @@ export class NativeTaskOrchestrator {
       writeFileSync(this.cache.temporaryOutputPath(task), terminalOutput);
       this.tasksWithPersistedOutput.add(taskId);
     }
-    this.ownedContinuousTasks.delete(taskId);
     this.recordContinuousTerminalOutput(task);
   }
 
@@ -915,7 +950,6 @@ export class NativeTaskOrchestrator {
             console.error(`Failed to handle the exit of ${task.id}:`, e);
           }
           if (owned) {
-            this.ownedContinuousTasks.delete(task.id);
             // After the runner's own exit handler, which wrote the file
             this.recordContinuousTerminalOutput(task);
           }
@@ -1896,8 +1930,18 @@ export class NativeTaskOrchestrator {
       output.warn({ title, bodyLines });
     },
 
-    log: async ({ message, error }: { message: string; error: boolean }) => {
-      if (error) {
+    log: async ({
+      message,
+      error,
+      warning,
+    }: {
+      message: string;
+      error: boolean;
+      warning?: boolean;
+    }) => {
+      if (warning) {
+        logger.warn(message);
+      } else if (error) {
         console.error(message);
       } else {
         console.log(message);

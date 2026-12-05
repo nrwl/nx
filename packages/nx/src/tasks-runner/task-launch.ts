@@ -132,6 +132,11 @@ export function runCommandsOptionsJson(
     options: targetConfiguration.options,
     configurations: targetConfiguration.configurations,
   };
+  return exactJson(input);
+}
+
+/** `input` as JSON, unless JSON cannot carry it exactly */
+export function exactJson(input: object): string | undefined {
   let lossy = false;
   let json: string;
   try {
