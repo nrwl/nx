@@ -694,33 +694,26 @@ impl NativeTaskOrchestrator {
         &self,
         env: &'env Env,
         task_id: String,
-        signal: Option<String>,
+        signal: Option<Either<String, i32>>,
     ) -> Result<PromiseRaw<'env, ()>> {
         self.run_job(env, move |o| {
             async move {
                 let idx = o.task_idx(&task_id)?;
-                o.kill_continuous_task(idx, signal.as_deref()).await;
+                o.kill_continuous_task(idx, signal.as_ref()).await;
                 Ok(())
             }
             .boxed_local()
         })
     }
 
-    /// A JS handle's first `onOutput`: the task's output from now on goes to
-    /// `continuousOutput`
+    /// Whether a JS handle's task sends its output to `continuousOutput`;
+    /// blocking, so a subscribe misses nothing printed after it
     #[napi]
-    pub fn watch_continuous_output<'env>(
-        &self,
-        env: &'env Env,
-        task_id: String,
-    ) -> Result<PromiseRaw<'env, ()>> {
-        self.run_job(env, move |o| {
-            async move {
-                let idx = o.task_idx(&task_id)?;
-                o.watch_continuous_output(idx);
-                Ok(())
+    pub fn watch_continuous_output(&self, task_id: String, watch: bool) -> Result<()> {
+        self.run_job_blocking(move |o| {
+            if let Ok(idx) = o.task_idx(&task_id) {
+                o.want_continuous_output(idx, watch);
             }
-            .boxed_local()
         })
     }
 

@@ -237,12 +237,12 @@ export declare class NativeTaskOrchestrator {
   /** Resolves once the task started, or with why it did not */
   startContinuousTask(taskId: string, groupId: number): Promise<NativeStartOutcome>
   /** A JS handle's `kill`, for a continuous task this thread runs */
-  killContinuousTask(taskId: string, signal?: string | undefined | null): Promise<undefined>
+  killContinuousTask(taskId: string, signal?: string | number | undefined | null): Promise<undefined>
   /**
-   * A JS handle's first `onOutput`: the task's output from now on goes to
-   * `continuousOutput`
+   * Whether a JS handle's task sends its output to `continuousOutput`;
+   * blocking, so a subscribe misses nothing printed after it
    */
-  watchContinuousOutput(taskId: string): Promise<undefined>
+  watchContinuousOutput(taskId: string, watch: boolean): void
   /** Resolves once the exit of a continuous task this thread started is handled */
   continuousTaskExitHandled(taskId: string): Promise<undefined>
   /**

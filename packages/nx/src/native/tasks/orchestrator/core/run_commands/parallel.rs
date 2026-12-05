@@ -228,9 +228,9 @@ impl Orchestrator {
         handle: &Rc<SpawnedTask>,
     ) -> anyhow::Result<RunOutcome> {
         let id = self.id(task);
-        if handle.killed.get() {
+        if let Some(code) = handle.killed_code() {
             return Ok(RunOutcome {
-                code: 143,
+                code,
                 terminal_output: String::new(),
             });
         }

@@ -614,30 +614,44 @@ export class NativeTaskOrchestrator {
     // Before the start: its output and exit can come before the start resolves
     const nativeTask = new NativeRunningTask(
       (signal) => this.native.killContinuousTask(task.id, signal),
-      () => this.native.watchContinuousOutput(task.id)
+      (watch) => this.native.watchContinuousOutput(task.id, watch)
     );
     this.nativeRunningTasks.set(task.id, nativeTask);
-    const { started, terminalOutput } = await this.native.startContinuousTask(
-      task.id,
-      groupId
-    );
+    const start = await this.native
+      .startContinuousTask(task.id, groupId)
+      .catch((e) => {
+        this.nativeRunningTasks.delete(task.id);
+        throw e;
+      });
     // One JS started or follows in another process
     const runningTask = this.runningTasks.get(task.id);
-    if (!started || runningTask) {
+    if (!start.started || runningTask) {
       this.nativeRunningTasks.delete(task.id);
     }
-    if (!started) {
-      return new NoopChildProcess({ code: 1, terminalOutput });
+    if (!start.started) {
+      return new NoopChildProcess({
+        code: 1,
+        terminalOutput: start.terminalOutput,
+      });
     }
-    return runningTask ?? nativeTask;
+    if (runningTask) {
+      return runningTask;
+    }
+    nativeTask.returned();
+    return nativeTask;
   }
 
   // Registered at child creation, so it cannot miss an exit that already happened
   waitForContinuousTaskExit(taskId: string): Promise<void> {
-    return (
-      this.continuousTaskExitHandled.get(taskId) ??
-      this.native.continuousTaskExitHandled(taskId)
-    );
+    const handled = this.continuousTaskExitHandled.get(taskId);
+    if (handled) {
+      return handled;
+    }
+    // Disposed: nothing is left running to wait for
+    if (this.disposed) {
+      return Promise.resolve();
+    }
+    return this.native.continuousTaskExitHandled(taskId);
   }
 
   async dispose() {
@@ -867,11 +881,13 @@ export class NativeTaskOrchestrator {
   private async startContinuous({
     taskId,
     isLastTask,
+    jsHandle,
     env,
     jsProbes,
   }: {
     taskId: string;
     isLastTask: boolean;
+    jsHandle: boolean;
     env: Record<string, string>;
     jsProbes: boolean;
   }): Promise<{ plan: NativePlan | null }> {
@@ -883,10 +899,14 @@ export class NativeTaskOrchestrator {
       Object.assign(launch.env, await this.readySignal.env(taskId));
     }
     // A log check reads the output of a process JS started
-    const plan =
+    let plan =
       launch.readyWhen?.kind !== 'logMatches'
         ? this.plan(task, launch.streamOutput, launch.env)
         : undefined;
+    // Rust's run of it ends at the match, leaving commands only JS can kill
+    if (jsHandle && plan?.kind === 'commands' && plan.readyWhen.length) {
+      plan = undefined;
+    }
     if (plan) {
       if (jsProbes) {
         this.startReadinessProbe(taskId);
@@ -925,14 +945,15 @@ export class NativeTaskOrchestrator {
     readinessFailure?: string | null;
   }) {
     const task = this.task(taskId);
+    // First, so a failed write below cannot leave a JS handle hanging
+    this.nativeRunningTasks.get(taskId)?.exited(code, terminalOutput);
+    this.nativeRunningTasks.delete(taskId);
     this.printPlannedTaskOutput({ taskId, code, terminalOutput });
     if (task.hash) {
       writeFileSync(this.cache.temporaryOutputPath(task), terminalOutput);
       this.tasksWithPersistedOutput.add(taskId);
     }
     this.recordContinuousTerminalOutput(task, readinessFailure);
-    this.nativeRunningTasks.get(taskId)?.exited(code, terminalOutput);
-    this.nativeRunningTasks.delete(taskId);
   }
 
   private recordContinuousTerminalOutput(
@@ -1855,6 +1876,7 @@ export class NativeTaskOrchestrator {
     startContinuous: (args: {
       taskId: string;
       isLastTask: boolean;
+      jsHandle: boolean;
       env: Record<string, string>;
       jsProbes: boolean;
     }) => this.startContinuous(args),

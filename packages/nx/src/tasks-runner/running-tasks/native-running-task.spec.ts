@@ -1,50 +1,71 @@
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { NativeRunningTask } from './native-running-task';
 
 describe('NativeRunningTask', () => {
   const handle = () => {
     const kill = vi.fn(async () => {});
-    const watch = vi.fn(async () => {});
+    const watch = vi.fn((_watch: boolean) => {});
     return { task: new NativeRunningTask(kill, watch), kill, watch };
   };
 
   it('settles its results and exit callbacks once, including late ones', async () => {
     const { task } = handle();
-    const exits: number[] = [];
-    task.onExit((code) => exits.push(code));
+    const exits: [number, string][] = [];
+    task.onExit((code, terminalOutput) => exits.push([code, terminalOutput]));
     const results = task.getResults();
 
     task.exited(130, 'out');
     task.exited(1, 'again');
-    task.onExit((code) => exits.push(code));
+    task.onExit((code, terminalOutput) => exits.push([code, terminalOutput]));
 
     expect(await results).toEqual({ code: 130, terminalOutput: 'out' });
     expect(await task.getResults()).toEqual({
       code: 130,
       terminalOutput: 'out',
     });
-    expect(exits).toEqual([130, 130]);
+    expect(exits).toEqual([
+      [130, 'out'],
+      [130, 'out'],
+    ]);
   });
 
-  it('asks Rust for output once, when the first callback subscribes', () => {
+  it('hands its first callback the output from before it subscribed', async () => {
     const { task, watch } = handle();
     const first: [string, boolean?][] = [];
     const second: [string, boolean?][] = [];
+    task.output('> serve', true);
+    task.returned();
     task.onOutput((output, isCommandHeader) =>
       first.push([output, isCommandHeader])
     );
     task.onOutput((output, isCommandHeader) =>
       second.push([output, isCommandHeader])
     );
-
-    task.output('> serve', true);
     task.output('ready', false);
+    await nextTurn();
 
-    expect(watch).toHaveBeenCalledTimes(1);
+    expect(watch).not.toHaveBeenCalled();
     expect(first).toEqual([
       ['> serve', true],
       ['ready', false],
     ]);
-    expect(second).toEqual(first);
+    expect(second).toEqual([['ready', false]]);
+  });
+
+  it('stops output nothing subscribed to as it was returned, until something does', async () => {
+    const { task, watch } = handle();
+    const outputs: string[] = [];
+    task.output('early', false);
+    task.returned();
+    await nextTurn();
+    task.output('in flight', false);
+
+    expect(watch.mock.calls).toEqual([[false]]);
+    task.onOutput((output) => outputs.push(output));
+    task.output('later', false);
+
+    expect(watch.mock.calls).toEqual([[false], [true]]);
+    expect(outputs).toEqual(['later']);
   });
 
   it('kills with the signal it is given', async () => {
