@@ -245,7 +245,8 @@ fn warns_of_unknown_options_it_does_not_forward_as_normalize_options_does() {
 
 #[test]
 fn throws_what_run_commands_throws_in_its_order() {
-    let missing = tempfile::tempdir().unwrap().path().join("missing.env");
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing.env");
     let missing = missing.to_str().unwrap();
     let thrown = |options: Value| {
         let input = json!({ "overrides": { "__overrides_unparsed__": [] }, "options": options });
@@ -295,6 +296,12 @@ fn throws_what_run_commands_throws_in_its_order() {
     // No commands build no env
     let input = json!({ "overrides": { "__overrides_unparsed__": [] }, "options": { "commands": [], "envFile": missing } });
     assert!(plan(&input.to_string(), &[]).unwrap().commands.is_empty());
+    // dotenv reads the home directory there, where Rust would throw ENOENT
+    let input = json!({ "overrides": { "__overrides_unparsed__": [] }, "options": { "command": "echo {args.x ?? env.A}", "envFile": "~/x.env" } });
+    assert_eq!(
+        plan(&input.to_string(), &[]).unwrap_err(),
+        PlanError::Unread("dotenv reads a leading ~ as the home directory".into())
+    );
 }
 
 #[test]

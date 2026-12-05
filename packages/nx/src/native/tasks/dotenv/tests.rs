@@ -216,6 +216,31 @@ fn fails_on_an_env_file_as_node_does() {
     // dotenv parses nothing from what it cannot read
     assert_eq!(load(dir.path()), Ok(vec![]));
     assert_eq!(load(&file), Ok(pairs(&[("A", "1")])));
+    // Root reads through permissions, so these check nothing as root
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap()
+    };
+    mode(&file, 0o000);
+    if std::fs::read(&file).is_err() {
+        assert_eq!(load(&file), Ok(vec![]));
+    }
+    mode(&file, 0o644);
+    let blocked = dir.path().join("blocked");
+    std::fs::create_dir(&blocked).unwrap();
+    let inside = blocked.join("f");
+    std::fs::write(&inside, "A=1").unwrap();
+    mode(&blocked, 0o000);
+    if std::fs::metadata(&inside).is_err() {
+        assert_eq!(
+            load(&inside),
+            Err(format!(
+                "EACCES: permission denied, stat '{}'",
+                inside.display()
+            ))
+        );
+    }
+    mode(&blocked, 0o755);
 }
 
 /// Replays the npm packages' results for random files, from

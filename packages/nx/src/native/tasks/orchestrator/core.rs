@@ -1313,7 +1313,8 @@ impl Orchestrator {
         Some(env)
     }
 
-    /// `planNativeRunCommands`, and the command it logs first
+    /// What `launchTask` runs or throws for a run-commands task, and the
+    /// command it logs first. None leaves the task to JS
     fn plan_run_commands(
         &self,
         task: TaskIdx,
@@ -1372,8 +1373,7 @@ impl Orchestrator {
         Some((TaskPlan::Commands(plan), logged))
     }
 
-    /// Run-commands' warnings, which `launchTask` logs unless the TUI's pane
-    /// gets them
+    /// Run-commands' warnings, which `launchTask` logs without the TUI
     fn logged_warnings(&self, plan: &TaskPlan) -> Vec<String> {
         match plan {
             TaskPlan::Commands(CommandsPlan { warnings, .. })
