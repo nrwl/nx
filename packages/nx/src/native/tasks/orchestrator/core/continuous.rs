@@ -341,7 +341,7 @@ impl Orchestrator {
     ) -> anyhow::Result<StartOutcome> {
         let id = self.id(task);
         if self.running_elsewhere(&id)? {
-            return self.start_shared_task(task, group_id).await;
+            return self.start_shared_task(task, group_id, may_plan).await;
         }
 
         // Claimed before the work below, so a sibling process does not start
@@ -492,6 +492,7 @@ impl Orchestrator {
         self: &Rc<Self>,
         task: TaskIdx,
         group_id: usize,
+        watch_here: bool,
     ) -> anyhow::Result<StartOutcome> {
         let id = self.id(task);
         // This branch never reads the hash, so a failure to compute it is dropped
@@ -517,7 +518,12 @@ impl Orchestrator {
 
         let (gate_tx, gate) = gate();
         self.st().continuous_start_gates.insert(task, gate);
-        self.calls().start_shared_task(&id).await?;
+        if watch_here {
+            self.watch_shared_task(task).await?;
+        } else {
+            // A caller of `startContinuousTask` gets JS's handle to it
+            self.calls().start_shared_task(&id).await?;
+        }
         if let Some(reason) = &check.unchecked_reason {
             self.calls().warn_unchecked_readiness(&id, reason).await?;
         }
@@ -1613,6 +1619,56 @@ impl Orchestrator {
                 unchecked_reason: Some(e.0),
                 ..SharedCheck::default()
             }),
+        }
+    }
+
+    /// `SharedRunningTask`: it exits once its row is gone, or once detached
+    async fn watch_shared_task(self: &Rc<Self>, task: TaskIdx) -> anyhow::Result<()> {
+        let id = self.id(task);
+        self.calls()
+            .log(&format!("Waiting for {id} in another nx process"))
+            .await?;
+        let detached = Rc::new(Cell::new(false));
+        self.st().shared_tasks.insert(task, Rc::clone(&detached));
+        let this = Rc::clone(self);
+        self.spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                if detached.get() {
+                    return;
+                }
+                match this.running_elsewhere(&id) {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(e) => {
+                        let message = format!("Failed to watch {id}: {e:#}");
+                        let _ = this.calls().log_error(&message).await;
+                        return;
+                    }
+                }
+            }
+            this.st().shared_tasks.remove(&task);
+            this.shared_task_exited(task).await;
+        });
+        Ok(())
+    }
+
+    /// `SharedRunningTask.kill`: the owner keeps running it. Its exit is
+    /// handled after this returns, as JS's exit callbacks are.
+    pub(super) fn detach_shared_task(self: &Rc<Self>, task: TaskIdx) -> bool {
+        let Some(detached) = self.st().shared_tasks.remove(&task) else {
+            return false;
+        };
+        detached.set(true);
+        let this = Rc::clone(self);
+        self.spawn(async move { this.shared_task_exited(task).await });
+        true
+    }
+
+    async fn shared_task_exited(self: &Rc<Self>, task: TaskIdx) {
+        if let Err(e) = self.handle_continuous_task_exit(task, 0).await {
+            let message = format!("Failed to handle the exit of {}: {e:#}", self.id(task));
+            let _ = self.calls().log_error(&message).await;
         }
     }
 
