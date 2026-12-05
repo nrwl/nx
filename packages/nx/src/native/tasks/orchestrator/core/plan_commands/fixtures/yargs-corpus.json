@@ -3500,5 +3500,13 @@
 {"args":"-.5-abc --foo-bar 1.50 --a-b=","parsed":{"5":"-abc","_":[],"":{"":true},"foo-bar":1.5,"fooBar":1.5,"a-b":"","aB":""}},
 {"args":"-n5=--a-b.c=1 --no-a-b \"","parsed":{"5":"--a-b.c=1","_":[],"n":true,"a-b":false,"aB":false}},
 {"args":"00--k=\"a b\" 0X1f-a.b  -n5 ","parsed":{"_":[],"n":5}},
-{"args":"--a.bé ","parsed":{"_":[],"a":{"bé":true}}}
+{"args":"--a.bé ","parsed":{"_":[],"a":{"bé":true}}},
+{"args":"--_ 1 x","parsed":null},
+{"args":"--_=1 -- y","parsed":null},
+{"args":"--foo-bar_baz=1","parsed":{"_":[],"foo-bar_baz":1,"fooBarBaz":1}},
+{"args":" --a=1","parsed":{"_":[],"a":1}},
+{"args":"--0=x --1 y","parsed":{"0":"x","1":"y","_":[]}},
+{"args":"--a-é=1 --é-a","parsed":{"_":[],"a-é":1,"aÉ":1,"é-a":true,"éA":true}},
+{"args":"--a.b=2 --a=1","parsed":{"_":[],"a":"[object Object]1"}},
+{"args":"--a=x --a=y --a=1","parsed":{"_":[],"a":"x,y1"}}
 ]}

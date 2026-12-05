@@ -58,7 +58,7 @@ describe('the corpora Rust replays', () => {
     }
   );
 
-  it('hold what normalizeArgs parses from unparsed args', () => {
+  it('hold what normalizeArgs parses from unparsed args and args strings', () => {
     const {
       generate,
     } = require('./orchestrator/core/plan_commands/fixtures/gen-yargs-corpus.js');
