@@ -4,71 +4,6 @@ fn options(input: &str, verbose: bool) -> Result<String, String> {
     run_commands_options(input, verbose).map(|o| JsValue::Object(o).stringify())
 }
 
-#[test]
-fn the_schema_uses_only_the_keywords_read_here() {
-    const READ: [&str; 9] = [
-        "type",
-        "properties",
-        "additionalProperties",
-        "oneOf",
-        "items",
-        "required",
-        "default",
-        "$default",
-        "enum",
-    ];
-    const ANNOTATIONS: [&str; 9] = [
-        "version",
-        "title",
-        "description",
-        "cli",
-        "outputCapture",
-        "presets",
-        "examplesFile",
-        "hidden",
-        "x-priority",
-    ];
-    fn check(schema: &JsValue, path: &str) {
-        let schema = schema.as_object().unwrap_or_else(|| panic!("{path}"));
-        for (key, value) in schema.entries() {
-            let at = format!("{path}/{key}");
-            assert!(
-                READ.contains(&key.as_str()) || ANNOTATIONS.contains(&key.as_str()),
-                "{at}"
-            );
-            match key.as_str() {
-                "type" => assert!(
-                    ["string", "boolean", "array", "object"]
-                        .contains(&value.as_str().unwrap_or("")),
-                    "{at}"
-                ),
-                "$default" => {
-                    assert_eq!(field(value, "$source"), Some(&json_str("unparsed")), "{at}")
-                }
-                "properties" => {
-                    for (name, property) in value.as_object().unwrap().entries() {
-                        check(property, &format!("{at}/{name}"));
-                    }
-                }
-                // One schema for every item: `validate_property` reads no tuples
-                "items" => check(value, &at),
-                "additionalProperties" if value.as_object().is_some() => check(value, &at),
-                "oneOf" => {
-                    for (i, rule) in value.as_array().unwrap().iter().enumerate() {
-                        check(rule, &format!("{at}/{i}"));
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    check(&RUN_COMMANDS_SCHEMA, "");
-}
-
-fn json_str(s: &str) -> JsValue {
-    JsValue::String(s.into())
-}
-
 // Expectations below are what `combineOptionsForExecutor` returns for the same input
 #[test]
 fn merges_options_configuration_and_overrides_in_order() {
@@ -195,4 +130,72 @@ fn matches_combine_options_for_executor_on_a_corpus() {
         }
     }
     assert_eq!(failures, 0);
+}
+
+fn json(text: &str) -> JsValue {
+    serde_json::from_str(text).unwrap()
+}
+
+#[test]
+fn merges_aliases_positionals_and_smart_defaults() {
+    let task = json(
+        r#"{
+        "overrides": { "_": ["first", "2", "extra"], "P": "8080", "out-dir": "dist", "__overrides_unparsed__": ["--x"] },
+        "configuration": "prod",
+        "options": { "o": "options" },
+        "configurations": { "prod": { "outDir": "prod" } }
+    }"#,
+    );
+    let schema = json(
+        r#"{ "properties": {
+        "name": { "type": "string", "$default": { "$source": "argv", "index": 0 } },
+        "count": { "type": "number", "$default": { "$source": "argv", "index": 1 } },
+        "port": { "type": "number", "alias": "P", "minimum": 1 },
+        "outDir": { "type": "string", "aliases": ["o"] },
+        "project": { "type": "string", "$default": { "$source": "projectName" } },
+        "cwd": { "type": "string", "$default": { "$source": "workingDirectory" } },
+        "args": { "type": "array", "$default": { "$source": "unparsed" } },
+        "nested": { "type": "object", "properties": { "on": { "type": "boolean", "default": true } }, "default": {} }
+    } }"#,
+    );
+    let combined =
+        combine_options_for_executor(&task, &schema, Some("proj"), Some("apps\\a"), true).unwrap();
+    assert_eq!(
+        JsValue::Object(combined.options).stringify(),
+        r#"{"outDir":"dist","_":["extra"],"port":8080,"name":"first","count":2,"project":"proj","cwd":"apps/a","args":["--x"],"nested":{}}"#
+    );
+    assert_eq!(combined.warnings, Vec::<String>::new());
+}
+
+#[test]
+fn tells_what_js_throws_from_what_only_js_knows() {
+    let task = json(r#"{ "overrides": { "old": "x", "bad": 1 } }"#);
+    let schema = json(
+        r#"{ "properties": {
+        "old": { "type": "string", "x-deprecated": "Use new." },
+        "gone": { "type": "boolean", "x-deprecated": true }
+    }, "additionalProperties": false }"#,
+    );
+    assert_eq!(
+        combine_options_for_executor(&task, &schema, None, None, false),
+        Err(CombineError::Thrown {
+            message: "'bad' is not found in schema".into(),
+            warnings: vec!["Option \"old\" is deprecated: Use new.".into()],
+        })
+    );
+    let task = json(r#"{ "overrides": {} }"#);
+    let schema = json(r##"{ "properties": { "a": { "$ref": "#/definitions/nope" } } }"##);
+    assert_eq!(
+        combine_options_for_executor(&task, &schema, None, None, false),
+        Err(CombineError::Thrown {
+            message: "Cannot resolve #/definitions/nope".into(),
+            warnings: vec![],
+        })
+    );
+    // JS throws a TypeError, whose message is V8's
+    let schema = json(r#"{ "properties": { "a": null } }"#);
+    assert!(matches!(
+        combine_options_for_executor(&task, &schema, None, None, false),
+        Err(CombineError::Unmirrored(_))
+    ));
 }
