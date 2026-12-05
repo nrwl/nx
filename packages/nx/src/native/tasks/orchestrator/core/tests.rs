@@ -2209,7 +2209,10 @@ fn rust_probes_a_server_and_records_its_readiness() {
     );
     assert_eq!(
         calls_of(&host, "setTaskReadiness"),
-        [json!({ "taskId": "serve", "status": 1 })]
+        [
+            json!({ "taskId": "serve", "status": 0 }),
+            json!({ "taskId": "serve", "status": 1 })
+        ]
     );
     assert!(calls_of(&host, "abortReadinessProbe").is_empty());
 }
@@ -2228,7 +2231,10 @@ fn a_probe_that_times_out_fails_the_check() {
     );
     assert_eq!(
         calls_of(&host, "setTaskReadiness"),
-        [json!({ "taskId": "serve", "status": 2 })]
+        [
+            json!({ "taskId": "serve", "status": 0 }),
+            json!({ "taskId": "serve", "status": 2 })
+        ]
     );
 }
 
@@ -2284,7 +2290,10 @@ fn a_signal_reaches_the_server_here() {
     );
     assert_eq!(
         calls_of(&host, "setTaskReadiness"),
-        [json!({ "taskId": "serve", "status": 1 })]
+        [
+            json!({ "taskId": "serve", "status": 0 }),
+            json!({ "taskId": "serve", "status": 1 })
+        ]
     );
     assert!(!std::path::Path::new(&path).exists());
 }
@@ -2335,16 +2344,78 @@ fn a_server_whose_signal_socket_cannot_listen_never_starts() {
 
 #[test]
 fn a_stop_cancels_a_probe_here() {
+    let workspace = tempfile::tempdir().unwrap();
+    let pidfile = workspace.path().join("pid");
+    let check = format!("echo $$ > '{}'; exec sleep 30", pidfile.display());
     let started = std::time::Instant::now();
     let path = std::env::var("PATH").unwrap();
     let host = run_probed_server(
-        FakeHost::default(),
-        json!({ "kind": "command", "command": "sleep 30", "env": { "PATH": path }, "timeout": 60000 }),
-        async |host, _| logged(host, "startContinuous serve").await,
+        FakeHost {
+            workspace: Some(workspace.path().into()),
+            ..Default::default()
+        },
+        json!({ "kind": "command", "command": check, "env": { "PATH": path }, "timeout": 60000 }),
+        async |_, _| {
+            while !pidfile.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        },
     );
     assert!(started.elapsed() < Duration::from_secs(10));
-    assert!(calls_of(&host, "setTaskReadiness").is_empty());
+    let pid: i32 = std::fs::read_to_string(&pidfile)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let alive = nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok();
+    assert!(!alive, "the check still runs");
+    assert_eq!(
+        calls_of(&host, "setTaskReadiness"),
+        [json!({ "taskId": "serve", "status": 0 })]
+    );
     assert!(calls_of(&host, "abortReadinessProbe").is_empty());
+}
+
+#[test]
+fn a_stop_during_a_start_leaves_no_probe_to_run() {
+    let workspace = tempfile::tempdir().unwrap();
+    let attempts = workspace.path().join("attempts");
+    let check = format!("echo x >> '{}'; false", attempts.display());
+    let path = std::env::var("PATH").unwrap();
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        slow_calls: vec![("startContinuous", Duration::from_millis(500))],
+        ready_whens: HashMap::from([(
+            "serve".to_string(),
+            json!({ "kind": "command", "command": check, "env": { "PATH": path }, "timeout": 3000, "interval": 20 }),
+        )]),
+        ..Default::default()
+    };
+    let (host, o) = orchestrator(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("serve", NONE), ("slowest", &["~serve"])],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        let stop = async {
+            logged(&host, "startContinuous serve").await;
+            o.request_stop();
+            o.cleanup().await.unwrap();
+            // Past the start's return, where a probe would begin
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        };
+        let (ran, ()) = futures::join!(
+            tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 1)),
+            stop
+        );
+        ran.expect("the run finishes").unwrap();
+    });
+    assert!(!attempts.exists());
 }
 
 const SERVE_SCHEMA: &str = r#"{ "properties": {
@@ -2405,7 +2476,10 @@ fn rust_resolves_and_probes_the_ready_when_of_a_server_it_plans() {
     assert_left_to_rust(&host);
     assert_eq!(
         calls_of(&host, "setTaskReadiness"),
-        [json!({ "taskId": "serve", "status": 1 })]
+        [
+            json!({ "taskId": "serve", "status": 0 }),
+            json!({ "taskId": "serve", "status": 1 })
+        ]
     );
 }
 
