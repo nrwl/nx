@@ -95,7 +95,9 @@ import {
   type NativeForkPlan,
   planNativeFork,
   planNativeRunCommands,
+  runCommandsOptionsJson,
   type TaskLaunchContext,
+  taskStreamsOutput,
 } from './task-launch';
 import { getTaskIOService, notifyTaskProcessStart } from './task-io-service';
 import { getProcessMetricsService } from './process-metrics-service';
@@ -337,6 +339,7 @@ export class NativeTaskOrchestrator {
           !forkedTaskExecutor && getTaskIOService().hasTaskPidSubscribers(),
         collectTaskInputs: getTaskIOService().hasTaskInputSubscribers(),
         workspaceRoot,
+        execPath: process.execPath,
         parallel: typeof options.parallel === 'number' ? options.parallel : 0,
         bail: !!bail,
         doNotSkipCache:
@@ -381,6 +384,16 @@ export class NativeTaskOrchestrator {
       hasOutputs: task.outputs.length > 0,
       overridesHash: hashTaskOverrides(task),
       hash: task.hash,
+      streamOutput: taskStreamsOutput(
+        {
+          initiatingProject: this.initiatingProject,
+          specifiedOutputStyle: this.specifiedOutputStyle,
+          resolvedOutputStyle: this.resolvedOutputStyle,
+        },
+        task,
+        !!task.continuous
+      ),
+      runCommandsOptions: runCommandsOptionsJson(this.projectGraph, task),
     };
     try {
       result.executorName =

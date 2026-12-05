@@ -40,18 +40,22 @@ mod node_fork;
 mod output_style;
 #[cfg(unix)]
 mod plain_child;
+mod plan_commands;
 mod run_commands;
 mod task_env;
 #[cfg(all(test, unix))]
 mod tests;
+use crate::native::tasks::dotenv::DotEnvFiles;
+use crate::native::tasks::executor_options::run_commands_options;
 pub use batch::BatchGraph;
 use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason, gate};
 pub use continuous::{
     LaunchCheck, ProbeVerdict, ProducerWait, ReadyWait, SharedCheck, StartOutcome,
 };
+use plan_commands::{PlanContext, plan_plain_commands};
 pub use run_commands::{CommandsPlan, ForkPlan, LivePids, TaskPlan, kill_live_pids};
 pub use task_env::ProcessEnv;
-use task_env::{DotEnvTarget, TaskEnv, TaskEnvs};
+use task_env::{DotEnvTarget, TaskEnv, TaskEnvs, child_env};
 
 /// What the host knows about a task up front, so the schedule never waits on JS
 #[derive(Debug, Clone)]
@@ -69,6 +73,10 @@ pub struct TaskStatic {
     pub command_hash: Option<String>,
     /// `getOwnerTargetForTask` where it is not the task's own target
     pub env_owner_target: Option<(String, Option<String>)>,
+    /// `getTaskLaunchSettings`' `streamOutput`
+    pub stream_output: bool,
+    /// What `runCommandsOptionsForTask` merges, as JSON, for a run-commands task
+    pub run_commands_options: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -105,6 +113,8 @@ pub struct OrchestratorConfig {
     pub live_pids: LivePids,
     /// The TUI, for pty tasks spawned here
     pub tui: Option<crate::native::tui::lifecycle::AppLifeCycle>,
+    /// `process.execPath`
+    pub exec_path: String,
 }
 
 type SharedHash = Shared<LocalBoxFuture<'static, Result<Option<String>, String>>>;
@@ -397,6 +407,8 @@ pub struct Orchestrator {
     /// Without one, every task hashes through the host
     hashing: Option<Arc<dyn TaskHashing>>,
     task_envs: Arc<TaskEnvs>,
+    /// run-commands' `envFile`s, for plans made here
+    env_files: RefCell<DotEnvFiles>,
     pid: u32,
     /// Batch workers not yet reaped, which cleanup kills
     batch_pids: LivePids,
@@ -494,6 +506,7 @@ impl Orchestrator {
             http_cache_source,
             hashing,
             task_envs: Arc::new(task_envs),
+            env_files: RefCell::default(),
             pid: std::process::id(),
             batch_pids: LivePids::default(),
             wake: Notify::new(),
@@ -1150,12 +1163,37 @@ impl Orchestrator {
                 })
                 .collect()
         };
+        let (in_rust, in_js): (Vec<TaskIdx>, Vec<TaskIdx>) = tasks
+            .into_iter()
+            .partition(|&t| self.statics[t].run_commands_options.is_some());
+        self.request_plans(in_js, false);
+        self.request_plans(in_rust, true);
+    }
+
+    /// Plans `tasks` through `planTasks`; with `in_rust`, Rust plans what it can first
+    fn request_plans(self: &Rc<Self>, tasks: Vec<TaskIdx>, in_rust: bool) {
         if tasks.is_empty() {
             return;
         }
         let this = Rc::clone(self);
-        let planned = tasks.clone();
+        let mut planned = tasks.clone();
         let request = self.shared(async move {
+            if in_rust {
+                // Planning reads the hash and env `processTask` sets
+                join_all(planned.iter().map(|&t| this.processed(t))).await;
+                planned.retain(|&t| {
+                    let Some(plan) = this.plan_run_commands(t, &HashMap::new()) else {
+                        return true;
+                    };
+                    let mut st = this.st();
+                    st.plan_requests.remove(&t);
+                    st.plans.insert(t, Some(plan));
+                    false
+                });
+                if planned.is_empty() {
+                    return;
+                }
+            }
             let ids = this.ids(&planned);
             // A failed call leaves the tasks to `runTask`, which reports why
             let mut plans = this.calls().plan_tasks(&ids).await.unwrap_or_default();
@@ -1169,6 +1207,55 @@ impl Orchestrator {
         for t in tasks {
             st.plan_requests.insert(t, request.clone());
         }
+    }
+
+    /// `planNativeRunCommands`, with `extra_env` as `launch` adds it. None
+    /// leaves the task to JS, which plans what this declines.
+    fn plan_run_commands(
+        &self,
+        task: TaskIdx,
+        extra_env: &HashMap<String, String>,
+    ) -> Option<TaskPlan> {
+        let statics = &self.statics[task];
+        let input = statics.run_commands_options.as_deref()?;
+        let env = &self.config.process_env.0;
+        let is = |key, value| env.get(key).is_some_and(|v| v == value);
+        // Planning a streamed task prints its command, and with
+        // `NX_NATIVE_COMMAND_RUNNER=false` its output goes to a log file
+        if self.config.tui_enabled
+            || statics.stream_output
+            || is("NX_RUN_COMMANDS_DIRECTLY", "false")
+            || is("NX_NATIVE_COMMAND_RUNNER", "false")
+        {
+            return None;
+        }
+        let hash = self.st.borrow().hashes[task].clone()?;
+        let task_env = self.task_env(task).ok()?;
+        let options = run_commands_options(input, is("NX_VERBOSE_LOGGING", "true")).ok()?;
+        let t = &self.graph.tasks[task];
+        let root = self.config.workspace_root.to_string_lossy();
+        let mut base_env = child_env(
+            &task_env,
+            t,
+            &hash,
+            &root,
+            !self.config.do_not_skip_cache,
+            &self.config.process_env,
+        );
+        base_env.extend(extra_env.clone());
+        let mut dotenv = self.env_files.borrow_mut();
+        plan_plain_commands(
+            &options,
+            &mut PlanContext {
+                root: &root,
+                base_env,
+                exec_path: &self.config.exec_path,
+                color_supported: self.config.color_supported,
+                dotenv: &mut dotenv,
+            },
+        )
+        .ok()
+        .map(TaskPlan::Commands)
     }
 
     /// The task's prefetched plan, once its `planTasks` call settles
@@ -1624,7 +1711,10 @@ impl Orchestrator {
         let id = self.id(task);
         let invocation_loop = self.detect_task_invocation_loop(task);
         let url_env = self.ready_url_env(task);
-        let plan = self.take_plan(task).await.filter(|_| url_env.is_empty());
+        let plan = match self.take_plan(task).await.filter(|_| url_env.is_empty()) {
+            Some(plan) => Some(plan),
+            None => self.plan_run_commands(task, &url_env),
+        };
         let (outcome, planned) = if let Some(plan) = plan {
             self.st().running_discrete.insert(task, false);
             let starting = [task];

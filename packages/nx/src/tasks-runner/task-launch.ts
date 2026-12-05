@@ -73,14 +73,7 @@ export async function getTaskLaunchSettings(
 ): Promise<TaskLaunchSettings> {
   const pipeOutput = await pipeOutputCapture(context, task);
   const temporaryOutputPath = context.temporaryOutputPath(task);
-  // `summary` prints log paths rather than logs, and `shouldStreamOutput`
-  // would otherwise stream the initiating project's output in full - the one
-  // task a run-one is most likely to have.
-  const streamOutput =
-    isStaticOutputStyle(context.specifiedOutputStyle) ||
-    (!continuous && !printsTaskOutput(context.resolvedOutputStyle))
-      ? false
-      : shouldStreamOutput(task, context.initiatingProject);
+  const streamOutput = taskStreamsOutput(context, task, continuous);
   const env = pipeOutput
     ? getEnvVariablesForTask(
         task,
@@ -101,6 +94,77 @@ export async function getTaskLaunchSettings(
         streamOutput
       );
   return { pipeOutput, temporaryOutputPath, streamOutput, env };
+}
+
+export function taskStreamsOutput(
+  context: Pick<TaskLaunchContext, 'initiatingProject'> & {
+    specifiedOutputStyle: OutputStyle | undefined;
+    resolvedOutputStyle: OutputStyle;
+  },
+  task: Task,
+  continuous: boolean
+): boolean {
+  // `summary` prints log paths rather than logs, and `shouldStreamOutput`
+  // would otherwise stream the initiating project's output in full - the one
+  // task a run-one is most likely to have.
+  return isStaticOutputStyle(context.specifiedOutputStyle) ||
+    (!continuous && !printsTaskOutput(context.resolvedOutputStyle))
+    ? false
+    : shouldStreamOutput(task, context.initiatingProject);
+}
+
+/**
+ * What `runCommandsOptionsForTask` merges, as JSON for the native
+ * orchestrator. Undefined unless JSON carries it exactly.
+ */
+export function runCommandsOptionsJson(
+  projectGraph: ProjectGraph,
+  task: Task
+): string | undefined {
+  const targetConfiguration = getTargetConfigurationForTask(task, projectGraph);
+  if (targetConfiguration?.executor !== 'nx:run-commands') {
+    return undefined;
+  }
+  const input = {
+    overrides: task.overrides,
+    configuration:
+      task.target.configuration ?? targetConfiguration.defaultConfiguration,
+    options: targetConfiguration.options,
+    configurations: targetConfiguration.configurations,
+  };
+  let lossy = false;
+  let json: string;
+  try {
+    json = JSON.stringify(input, function (key, value) {
+      const raw = this[key];
+      // A missing part reads as unset on both sides
+      if (this === input && raw === undefined) return raw;
+      // `raw !== value` when a toJSON replaced it
+      lossy ||= raw !== value || !isJsonValue(raw);
+      return value;
+    });
+  } catch {
+    return undefined;
+  }
+  return lossy ? undefined : json;
+}
+
+// A value JSON.stringify writes as it is; it visits items of containers itself
+function isJsonValue(value: unknown): boolean {
+  switch (typeof value) {
+    case 'string':
+    case 'boolean':
+      return true;
+    case 'number':
+      return Number.isFinite(value) && !Object.is(value, -0);
+    case 'object': {
+      if (value === null || Array.isArray(value)) return true;
+      const proto = Object.getPrototypeOf(value);
+      return proto === Object.prototype || proto === null;
+    }
+    default:
+      return false;
+  }
 }
 
 function runCommandsOptionsForTask(

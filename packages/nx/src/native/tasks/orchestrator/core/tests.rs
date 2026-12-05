@@ -137,6 +137,8 @@ struct FakeHost {
     failing_calls: Vec<&'static str>,
     /// Calls of these kinds take this long
     slow_calls: Vec<(&'static str, Duration)>,
+    /// Each run-commands task's `runCommandsOptions`
+    run_commands_options: HashMap<String, String>,
 }
 
 /// Hashes `id` as `p-{id}`, and keeps the envs it was given
@@ -647,6 +649,8 @@ fn orchestrator(
                 .then(|| format!("h-{id}")),
             command_hash: id.starts_with("unhashed").then(|| format!("cmd-{id}")),
             env_owner_target: None,
+            stream_output: false,
+            run_commands_options: host.run_commands_options.get(*id).cloned(),
         })
         .collect();
     let http_cache_source = host.http.clone().map(|remote| {
@@ -803,6 +807,8 @@ fn estimates_come_from_task_history_not_the_host() {
         hash: Some("h".into()),
         command_hash: None,
         env_owner_target: None,
+        stream_output: false,
+        run_commands_options: None,
     }];
     let host = Rc::new(FakeHost::default());
     let asked = Rc::new(RefCell::new(vec![]));
@@ -1234,6 +1240,70 @@ fn tasks_without_a_custom_hasher_hash_in_rust() {
     let mut expected = vec!["js-custom".to_string(), value];
     expected.sort();
     assert_eq!(puts, expected);
+}
+
+#[test]
+fn rust_plans_the_run_commands_tasks_it_reads_exactly() {
+    let workspace = tempfile::tempdir().unwrap();
+    let input = |unparsed: &str| {
+        format!(
+            r#"{{ "overrides": {{ "__overrides_unparsed__": {unparsed} }},
+                 "options": {{ "command": "echo $NX_TASK_TARGET_PROJECT {{args.x}}" }} }}"#
+        )
+    };
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        process_env: vars(&[("PATH", "/usr/bin:/bin")]),
+        run_commands_options: HashMap::from([
+            ("b".to_string(), input(r#"["--x=1"]"#)),
+            // A short option is left to `planTasks`
+            ("c".to_string(), input(r#"["-x"]"#)),
+        ]),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE), ("b", NONE), ("c", NONE)],
+        1,
+        false,
+    );
+    let log = host.log.take();
+    position(&log, "planTasks c");
+    assert!(
+        started(&log, "b") < position(&log, "postRunSteps b"),
+        "{log:#?}"
+    );
+    let (result, _) = &post_run_results(&host)["b"];
+    assert_eq!(result["status"], "success");
+    assert!(
+        result["terminalOutput"]
+            .as_str()
+            .unwrap()
+            .ends_with("echo $NX_TASK_TARGET_PROJECT 1\r\n\r\nb 1\n"),
+        "{result}"
+    );
+}
+
+#[test]
+fn rust_plans_a_run_commands_task_it_dispatches_without_a_plan() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        run_commands_options: HashMap::from([(
+            "a".to_string(),
+            r#"{ "overrides": {}, "options": { "command": "echo a" } }"#.to_string(),
+        )]),
+        ..Default::default()
+    };
+    let host = run_on(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+    let log = host.log.take();
+    assert!(!log.iter().any(|l| l.starts_with("runTask")), "{log:#?}");
+    position(&log, "startTasks a");
+    let (result, _) = &post_run_results(&host)["a"];
+    assert_eq!(result["status"], "success");
 }
 
 #[test]
