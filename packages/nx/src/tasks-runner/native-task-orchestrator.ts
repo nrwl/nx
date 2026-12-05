@@ -63,7 +63,10 @@ import {
 } from './native-tasks-schedule';
 import { waitForReadiness } from './readiness/probes';
 import { READY_URL_ENV } from './readiness/ready-signal';
-import { ReadySignalServer } from './readiness/ready-signal-server';
+import {
+  ReadySignalServer,
+  readySignalSocketPath,
+} from './readiness/ready-signal-server';
 import {
   DEFAULT_READY_TIMEOUT,
   getReadyDependencies,
@@ -353,6 +356,7 @@ export class NativeTaskOrchestrator {
         batch: options.batch,
         initiatingTaskIds: [...initiatingTaskIds],
         initiatingProject: this.initiatingProject ?? undefined,
+        ...this.readySignalSocket(),
         hashingDeferredTaskIds: [...(hashingDeferredTaskIds ?? [])],
         probedProducers: getReadyDependencies(fullTaskGraph, projectGraph),
         readyProducers,
@@ -645,6 +649,29 @@ export class NativeTaskOrchestrator {
     }
   }
 
+  // Rust takes the ready signals of the servers this run starts, except on
+  // Windows, where they need a named pipe
+  private readySignalSocket(): {
+    readySignalSocket?: string;
+    readySignalSocketError?: string;
+  } {
+    if (
+      process.platform === 'win32' ||
+      !Object.values(this.taskGraph.tasks).some((task) =>
+        mayReportReadyUrl(task, this.projectGraph)
+      )
+    ) {
+      return {};
+    }
+    try {
+      return { readySignalSocket: readySignalSocketPath() };
+    } catch (e) {
+      return {
+        readySignalSocketError: e instanceof Error ? e.message : String(e),
+      };
+    }
+  }
+
   private launchContext(): TaskLaunchContext {
     return {
       options: this.options,
@@ -781,13 +808,22 @@ export class NativeTaskOrchestrator {
     taskId,
     isLastTask,
     mayPlan,
+    env,
+    jsProbes,
   }: {
     taskId: string;
     isLastTask: boolean;
     mayPlan: boolean;
+    env: Record<string, string>;
+    jsProbes: boolean;
   }): Promise<{ plan: NativePlan | null }> {
     const task = this.task(taskId);
     const launch = this.pendingLaunches.get(taskId)!;
+    Object.assign(launch.env, env);
+    if (jsProbes && launch.readyWhen?.kind === 'signal') {
+      this.readySignal ??= new ReadySignalServer();
+      Object.assign(launch.env, await this.readySignal.env(taskId));
+    }
     // A log check reads the output of a process JS started
     const plan =
       mayPlan && launch.readyWhen?.kind !== 'logMatches'
@@ -795,7 +831,7 @@ export class NativeTaskOrchestrator {
         : undefined;
     if (plan) {
       this.ownedContinuousTasks.add(taskId);
-      if (launch.readyWhen) {
+      if (jsProbes) {
         this.startReadinessProbe(taskId);
       }
       return { plan };
@@ -813,7 +849,7 @@ export class NativeTaskOrchestrator {
     this.ownedContinuousTasks.add(taskId);
     this.trackContinuousExit(task, runningTask, true);
     // With the launch, so output printed right away reaches the probe
-    if (launch.readyWhen) {
+    if (jsProbes) {
       this.startReadinessProbe(taskId);
     }
     return { plan: null };
@@ -1747,15 +1783,12 @@ export class NativeTaskOrchestrator {
             launch.readyWhenInputs
           )
         );
-      if (readyWhen?.kind === 'signal') {
-        this.readySignal ??= new ReadySignalServer();
-        Object.assign(launch.env, await this.readySignal.env(taskId));
-      }
       launch.readyWhen = readyWhen;
       return {
         probe: !!readyWhen,
         uncheckedReason: uncheckedReason ?? null,
         readyOnStart: !!readyOnStart,
+        readyWhen: readyWhen ?? null,
       };
     },
 
@@ -1763,6 +1796,8 @@ export class NativeTaskOrchestrator {
       taskId: string;
       isLastTask: boolean;
       mayPlan: boolean;
+      env: Record<string, string>;
+      jsProbes: boolean;
     }) => this.startContinuous(args),
 
     continuousTaskOutput: async (args: {

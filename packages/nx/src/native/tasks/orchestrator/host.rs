@@ -626,19 +626,27 @@ impl HostCalls<'_> {
         .await
     }
 
-    /// Starts a prepared continuous task's readiness probe, if it has one, and
-    /// its process; with `may_plan` it returns the plan for this thread to run
-    /// instead. The probe's verdict, and the exit of a process JS started, are
-    /// reported back
+    /// Starts a prepared continuous task's process with `env` added, and with
+    /// `js_probes` its readiness probe; with `may_plan` it returns the plan for
+    /// this thread to run instead. JS's verdict, and the exit of a process JS
+    /// started, are reported back
     pub async fn start_continuous(
         &self,
         task_id: &str,
         is_last_task: bool,
         may_plan: bool,
+        env: &HashMap<String, String>,
+        js_probes: bool,
     ) -> anyhow::Result<ContinuousStart> {
         self.call(
             "startContinuous",
-            json!({ "taskId": task_id, "isLastTask": is_last_task, "mayPlan": may_plan }),
+            json!({
+                "taskId": task_id,
+                "isLastTask": is_last_task,
+                "mayPlan": may_plan,
+                "env": env,
+                "jsProbes": js_probes,
+            }),
         )
         .await
     }
