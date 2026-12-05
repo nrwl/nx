@@ -353,7 +353,7 @@ impl Orchestrator {
         let prepared: Result<Prepared, ReadinessError> = async {
             let other = |e: anyhow::Error| ReadinessError::Other(format!("{e:#}"));
             self.processed(task).await.map_err(other)?;
-            if let Some(launch) = self.prepare_launch(task, js_handle).await? {
+            if let Some(launch) = self.prepare_launch(task).await? {
                 self.wait_for_ready_dependencies(task).await?;
                 let url_env = self.ready_url_env(task);
                 return self.resolve_launch(task, launch, url_env).await;
@@ -1489,13 +1489,11 @@ impl Orchestrator {
     // region servers planned here
 
     /// `prepareContinuousTask` for a server this thread plans; `None` leaves
-    /// it to JS: a task not planned here, input only JS reads exactly, a
-    /// signal with no socket here, or a run-commands `readyWhen` a JS handle
-    /// must keep running
+    /// it to JS: a task not planned here, input only JS reads exactly, or a
+    /// signal with no socket here
     async fn prepare_launch(
         self: &Rc<Self>,
         task: TaskIdx,
-        js_handle: bool,
     ) -> Result<Option<RustLaunch>, ReadinessError> {
         let statics = &self.statics[task];
         let inputs = match &statics.ready_when {
@@ -1510,14 +1508,7 @@ impl Orchestrator {
         {
             return Ok(None);
         }
-        let Some((plan, _)) = self.plan_in_rust(task, &HashMap::new()).await else {
-            return Ok(None);
-        };
-        // Its run ends at the match, leaving commands running that only JS's
-        // handle can still kill
-        if js_handle
-            && matches!(&plan, TaskPlan::Commands(commands) if !commands.ready_when.is_empty())
-        {
+        if self.plan_in_rust(task, &HashMap::new()).await.is_none() {
             return Ok(None);
         }
         let Some(inputs) = inputs else {
