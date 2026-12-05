@@ -1,6 +1,6 @@
 import { homedir } from 'os';
 import { join } from 'path';
-import { lt, prerelease, valid } from 'semver';
+import { lt, major, prerelease, valid } from 'semver';
 import { parse as parseToml } from 'smol-toml';
 import {
   AgentDefinition,
@@ -20,10 +20,10 @@ function claudeCodeWellKnownPaths(): string[] {
 /**
  * The run directory names Nx will interpolate into a permission rule. Claude
  * Code reads a rule's path as a gitignore pattern, with `*?[]\` as syntax, and
- * Copilot CLI reads it as a glob. `--allowedTools` also splits its value on
- * commas and spaces, so a name carrying any of those would change what the
- * rule authorizes rather than what it names. The leading character rejects `.`
- * and `..`.
+ * Copilot CLI and Grok Build read it as a glob. `--allowedTools` also splits
+ * its value on commas and spaces, so a name carrying any of those would change
+ * what the rule authorizes rather than what it names. The leading character
+ * rejects `.` and `..`.
  */
 const RULE_SAFE_RUN_DIR_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 
@@ -209,10 +209,41 @@ const antigravityDefinition: AgentDefinition = {
   wellKnownPaths: antigravityWellKnownPaths,
 };
 
+// The install scripts' default location.
+function grokWellKnownPaths(): string[] {
+  const grokHome = process.env.GROK_HOME || join(homedir(), '.grok');
+  const binary = process.platform === 'win32' ? 'grok.exe' : 'grok';
+  return [join(grokHome, 'bin', binary)];
+}
+
+// Prints `grok 2.0.9 (<commit>, public 1.0.100) [unified]`. The 1.x CLI it
+// replaces installs a `grok` binary too, and so do unrelated products.
+function readGrokVersionOutput(stdout: string): VersionOutputReading {
+  const version = valid(/^grok (\S+) \(/.exec(stdout)?.[1]);
+  if (version === null) {
+    return { kind: 'unrecognized' };
+  }
+  return major(version) >= 2
+    ? { kind: 'launchable', details: {} }
+    : {
+        kind: 'unsupported',
+        reason: `Nx supports Grok Build 2.0 or later and this is ${version}; run \`grok update --channel unified\` to update it`,
+      };
+}
+
+const grokDefinition: AgentDefinition = {
+  id: 'grok',
+  displayName: 'Grok Build',
+  binaryNames: ['grok'],
+  wellKnownPaths: grokWellKnownPaths,
+  readVersionOutput: readGrokVersionOutput,
+};
+
 export const AGENT_DEFINITIONS: readonly AgentDefinition[] = [
   claudeCodeDefinition,
   codexDefinition,
   opencodeDefinition,
   copilotCliDefinition,
   antigravityDefinition,
+  grokDefinition,
 ];

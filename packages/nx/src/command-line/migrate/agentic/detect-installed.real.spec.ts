@@ -16,6 +16,7 @@ import type { DetectedInstalledAgent } from './types';
 
 const copilot = AGENT_DEFINITIONS.find((d) => d.id === 'copilot')!;
 const opencode = AGENT_DEFINITIONS.find((d) => d.id === 'opencode')!;
+const grok = AGENT_DEFINITIONS.find((d) => d.id === 'grok')!;
 
 const GITHUB = '#!/bin/sh\necho "GitHub Copilot CLI 1.0.114."\n';
 const AWS = '#!/bin/sh\necho "copilot version: v1.34.1"\n';
@@ -190,6 +191,67 @@ describe.skipIf(process.platform === 'win32')(
           const identity = await confirmAgentIdentity(
             opencode,
             detectedAt(binary, opencode)
+          );
+
+          expect(identity).toEqual({
+            kind: 'rejected',
+            binaries: [{ binary, reason, unsupported }],
+          });
+        }
+      );
+    });
+
+    describe('grok', () => {
+      // Adds a well-known path outside the stand-ins.
+      beforeEach(() => vi.stubEnv('GROK_HOME', undefined));
+
+      afterEach(() => vi.unstubAllEnvs());
+
+      it('confirms a 2.x grok', async () => {
+        const binary = standIn(
+          'grok',
+          '#!/bin/sh\necho "grok 2.0.9 (a43f92cc35ed, public 1.0.100) [unified]"\n',
+          'grok'
+        );
+        putOnPath(binary);
+
+        const identity = await confirmAgentIdentity(
+          grok,
+          detectedAt(binary, grok)
+        );
+
+        expect(identity).toEqual({
+          kind: 'confirmed',
+          agent: detectedAt(binary, grok),
+        });
+      });
+
+      it.each([
+        [
+          'is a 1.x release',
+          'grok 1.0.100 (abc1234) [stable]',
+          'Nx supports Grok Build 2.0 or later and this is 1.0.100; run `grok update --channel unified` to update it',
+          true,
+        ],
+        [
+          'comes from another product',
+          '2.1.0',
+          '`--version` printed "2.1.0"',
+          false,
+        ],
+      ])(
+        'rejects a grok whose `--version` output %s and says why',
+        async (_label, printed, reason, unsupported) => {
+          const binary = standIn(
+            'grok',
+            `#!/bin/sh\necho "${printed}"\n`,
+            'grok'
+          );
+          putOnPath(binary);
+
+          const identity = await confirmAgentIdentity(
+            grok,
+            detectedAt(binary, grok)
           );
 
           expect(identity).toEqual({

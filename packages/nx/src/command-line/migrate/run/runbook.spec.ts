@@ -203,7 +203,7 @@ describe('renderRunbook', () => {
     const runbook = renderRunbook(buildContext());
 
     expect(runbook).toContain(
-      'Claude Code: session permission grants propagate'
+      'Claude Code and Grok Build: session permission grants propagate'
     );
     expect(runbook).toContain('Codex: subagents inherit the live sandbox');
     expect(runbook).toContain(
