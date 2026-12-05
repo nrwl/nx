@@ -202,7 +202,11 @@ export function planNativeRunCommands(
   env: NodeJS.ProcessEnv,
   declineReadyWhen = false
 ):
-  | (PlainCommandsPlan & { kind: 'commands'; streamOutput: boolean })
+  | (PlainCommandsPlan & {
+      kind: 'commands';
+      streamOutput: boolean;
+      warnings: string[];
+    })
   | undefined {
   if (
     (context.tuiEnabled && !context.nativeTui) ||
@@ -237,15 +241,17 @@ export function planNativeRunCommands(
   }
   if (!plan) return undefined;
   if (declineReadyWhen && plan.readyWhen.length > 0) return undefined;
-  // Left to `launchTask`, which shows them in the TUI
-  if (warnings.length > 0 && context.tuiEnabled) return undefined;
   if (streamOutput) {
     output.logCommand(getPrintableCommandArgsForTask(task).join(' '));
   }
-  // After the command, as `runCommands` logs them in `launchTask`
-  warnings.forEach((message) => logger.warn(message));
+  // After the command, as `runCommands` logs them in `launchTask`. The TUI's
+  // pane gets them from the plan
+  if (!context.tuiEnabled) {
+    warnings.forEach((message) => logger.warn(message));
+  }
   return {
     ...plan,
+    warnings: context.tuiEnabled ? warnings : [],
     kind: 'commands',
     streamOutput,
     prefix: prefixedProject(context, task, streamOutput),

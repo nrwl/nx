@@ -237,14 +237,17 @@ describe('planNativeRunCommands', () => {
     expect(plan({ command: 'echo hi', tty: false })?.tty).toBe(false);
   });
 
-  it('leaves a task whose planning warns under the TUI to JS', () => {
-    vi.spyOn(logger, 'warn').mockImplementation(() => {});
+  it("hands warnings to the TUI's pane instead of logging them", () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    const options = { command: 'echo hi', extra: { not: 'forwarded' } };
     expect(
-      plan(
-        { command: 'echo hi', extra: { not: 'forwarded' } },
-        { tuiEnabled: true, nativeTui: true }
-      )
-    ).toBeUndefined();
+      plan(options, { tuiEnabled: true, nativeTui: true })?.warnings
+    ).toEqual([
+      'Option "extra" was not forwarded to the command for proj:go because its value is an object or array. Use "args" to pass extra values to the command.',
+    ]);
+    expect(warn).not.toHaveBeenCalled();
+    expect(plan(options)?.warnings).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it('plans the same commands each time a task is planned', () => {
