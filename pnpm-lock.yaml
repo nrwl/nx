@@ -2187,7 +2187,7 @@ importers:
         specifier: catalog:typescript
         version: 2.9.1
       webpack-merge:
-        specifier: ^5.8.0
+        specifier: ^5.8.0 || ^6.0.0
         version: 5.10.0
       yaml:
         specifier: 'catalog:'
