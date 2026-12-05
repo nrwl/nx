@@ -326,6 +326,66 @@ mod tests {
         TaskEnvs::new(root.to_path_buf(), ProcessEnv(Arc::new(env)))
     }
 
+    // What `getEnvVariablesForTask` gives a task with no output path
+    #[test]
+    fn child_env_sets_what_get_env_variables_for_task_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let vars = [
+            ("KEEP", "k"),
+            ("NX_INVOCATION_ANCESTOR_PIDS", "1,2"),
+            ("NX_ORIGINAL_FORCE_COLOR", "0"),
+            ("NX_SKIP_NX_CACHE", "true"),
+            ("NX_TASK_TARGET_CONFIGURATION", "old"),
+            ("NX_PREFIX_OUTPUT", "true"),
+            ("NX_READY_SIGNAL_SOCKET", "/s"),
+            ("NX_READY_SIGNAL_TASK", "a:serve"),
+            ("NX_READY_URL", "http://x"),
+        ];
+        let process_env = ProcessEnv(Arc::new(
+            vars.iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        ));
+        let env = envs(dir.path(), &vars)
+            .task_env(&target(None, None, None))
+            .unwrap();
+        let task = OrchestratorTask {
+            id: "p:test".into(),
+            project: "p".into(),
+            target: "test".into(),
+            configuration: None,
+            project_root: None,
+            continuous: false,
+            parallelism: true,
+            cache: true,
+            outputs: vec![],
+        };
+        let mut want: HashMap<String, String> = [
+            ("KEEP", "k"),
+            ("FORCE_COLOR", "0"),
+            ("NX_WORKSPACE_ROOT", "/ws"),
+            ("NX_TASK_TARGET_PROJECT", "p"),
+            ("NX_TASK_TARGET_TARGET", "test"),
+            ("NX_TASK_HASH", "h"),
+            ("LERNA_PACKAGE_NAME", "p"),
+            ("NX_TERMINAL_CAPTURE_STDERR", "true"),
+            ("NX_TUI", "false"),
+        ]
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        want.insert(
+            "NX_INVOCATION_ANCESTOR_PIDS".into(),
+            format!("1,2,{}", std::process::id()),
+        );
+        assert_eq!(
+            child_env(&env, &task, "h", "/ws", false, &process_env),
+            want
+        );
+        want.insert("NX_SKIP_NX_CACHE".into(), "true".into());
+        assert_eq!(child_env(&env, &task, "h", "/ws", true, &process_env), want);
+    }
+
     #[test]
     fn unloads_the_root_files_then_loads_the_tasks() {
         let dir = tempfile::tempdir().unwrap();

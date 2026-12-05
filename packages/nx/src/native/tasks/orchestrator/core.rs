@@ -58,7 +58,7 @@ pub use task_env::ProcessEnv;
 use task_env::{DotEnvTarget, TaskEnv, TaskEnvs, child_env};
 
 /// What the host knows about a task up front, so the schedule never waits on JS
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct TaskStatic {
     /// `getExecutorNameForTask`, or why it threw
     pub executor_name: Result<Option<String>, String>,
@@ -927,6 +927,8 @@ impl Orchestrator {
                 && st.hashes[t]
                     .as_ref()
                     .is_none_or(|h| !st.cache_missed_hashes.contains(h))
+                // Never hashed: processing fails it
+                && !matches!(st.task_envs.get(&t), Some(Err(_)))
         })
     }
 
@@ -944,7 +946,7 @@ impl Orchestrator {
     // region processing
 
     async fn hash_tasks(&self, tasks: &[TaskIdx], rehash: bool) -> anyhow::Result<()> {
-        let (native, js): (Vec<TaskIdx>, Vec<TaskIdx>) = tasks
+        let (rust, js): (Vec<TaskIdx>, Vec<TaskIdx>) = tasks
             .iter()
             .partition(|&&t| self.hashing.is_some() && self.statics[t].command_hash.is_some());
         let in_js = async {
@@ -958,12 +960,12 @@ impl Orchestrator {
             }
             Ok(())
         };
-        let (in_js, natively) = futures::join!(in_js, self.hash_natively(&native, rehash));
-        in_js.and(natively)
+        let (in_js, in_rust) = futures::join!(in_js, self.hash_in_rust(&rust, rehash));
+        in_js.and(in_rust)
     }
 
     /// JS takes the results; planning and hashing run here
-    async fn hash_natively(&self, tasks: &[TaskIdx], rehash: bool) -> anyhow::Result<()> {
+    async fn hash_in_rust(&self, tasks: &[TaskIdx], rehash: bool) -> anyhow::Result<()> {
         let to_hash: Vec<TaskIdx> = {
             let st = self.st.borrow();
             tasks
@@ -975,8 +977,17 @@ impl Orchestrator {
         let Some(hashing) = self.hashing.clone().filter(|_| !to_hash.is_empty()) else {
             return Ok(());
         };
+        self.load_task_envs(&to_hash).await;
+        // One whose env fails stays unhashed: processing fails it, as
+        // `processTask` throws
+        let (to_hash, envs): (Vec<TaskIdx>, Vec<Arc<TaskEnv>>) = to_hash
+            .iter()
+            .filter_map(|&t| Some((t, self.task_env(t).ok()?)))
+            .unzip();
+        if to_hash.is_empty() {
+            return Ok(());
+        }
         let ids = self.ids(&to_hash);
-        let envs = self.task_envs(&to_hash).await?;
         let collect_inputs = self.config.collect_task_inputs;
         let mut partial = blocking(move || {
             let envs = ids
@@ -1126,14 +1137,6 @@ impl Orchestrator {
             .get(&task)
             .cloned()
             .unwrap_or_else(|| Err(format!("No env was read for {}", self.graph.id(task))))
-    }
-
-    async fn task_envs(&self, tasks: &[TaskIdx]) -> anyhow::Result<Vec<Arc<TaskEnv>>> {
-        self.load_task_envs(tasks).await;
-        tasks
-            .iter()
-            .map(|&t| self.task_env(t).map_err(|e| anyhow!(e)))
-            .collect()
     }
 
     /// `plan`, with `extra_env` as `launch` adds it. None leaves the task to
