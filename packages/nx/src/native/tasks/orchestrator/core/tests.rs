@@ -654,7 +654,7 @@ fn orchestrator(
                 .then(|| format!("h-{id}")),
             command_hash: id.starts_with("unhashed").then(|| format!("cmd-{id}")),
             env_owner_target: host.env_owner_targets.get(*id).cloned(),
-            stream_output: false,
+            stream_output: id.starts_with("streamed"),
             run_commands_options: host.run_commands_options.get(*id).cloned(),
             fork_message: host.fork_messages.get(*id).cloned(),
         })
@@ -1298,6 +1298,39 @@ fn rust_plans_a_run_commands_task_it_dispatches_without_a_plan() {
 }
 
 #[test]
+fn js_plans_the_forks_rust_cannot() {
+    let message = r#"{"target":"x"}"#.to_string();
+    for (id, host) in [
+        ("streamed", FakeHost::default()),
+        (
+            "a",
+            FakeHost {
+                process_env: vars(&[("NX_NATIVE_COMMAND_RUNNER", "false")]),
+                ..Default::default()
+            },
+        ),
+        (
+            "a",
+            FakeHost {
+                failing_calls: vec!["forkTaskGraph"],
+                ..Default::default()
+            },
+        ),
+    ] {
+        let workspace = tempfile::tempdir().unwrap();
+        let host = FakeHost {
+            workspace: Some(workspace.path().into()),
+            fork_messages: HashMap::from([(id.to_string(), message.clone())]),
+            ..host
+        };
+        let host = run_on(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
+        let log = host.log.take();
+        assert!(log.contains(&format!("runTask {id}")), "{log:#?}");
+        assert_eq!(post_run_results(&host)[id].0["status"], "success");
+    }
+}
+
+#[test]
 fn rust_plans_forks_with_the_task_graph_it_asks_for_once() {
     let workspace = tempfile::tempdir().unwrap();
     let script = r#"
@@ -1402,7 +1435,80 @@ fn a_task_whose_env_never_settles_fails() {
 }
 
 #[test]
-fn a_task_hashed_in_rust_whose_env_never_settles_fails_alone() {
+fn a_task_whose_env_never_settles_is_never_processed_in_js() {
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::write(workspace.path().join(".env.e2e-ci"), "AMP=$SET").unwrap();
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        process_env: vars(&[("SET", "$&"), ("NX_LOAD_DOT_ENV_FILES", "true")]),
+        env_owner_targets: HashMap::from([(
+            "b".to_string(),
+            ("e2e-ci--a".to_string(), Some("e2e-ci".to_string())),
+        )]),
+        ..Default::default()
+    };
+    let (host, o) = orchestrator(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE), ("b", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        // As the continuous loop does, before any hash
+        o.process_tasks(&[0, 1]);
+        o.processed(0).await.unwrap();
+        assert_eq!(
+            o.processed(1).await.unwrap_err().to_string(),
+            "Expanding AMP from its dotenv files never ends"
+        );
+    });
+    // JS's `processTask` would expand it forever
+    assert_eq!(*host.log.borrow(), ["init ", "processTasks a"]);
+}
+
+#[test]
+fn a_batch_task_whose_env_never_settles_fails_the_run_before_the_batch_starts() {
+    for do_not_skip_cache in [true, false] {
+        let workspace = tempfile::tempdir().unwrap();
+        std::fs::write(workspace.path().join(".env.e2e-ci"), "AMP=$SET").unwrap();
+        let host = FakeHost {
+            workspace: Some(workspace.path().into()),
+            process_env: vars(&[("SET", "$&"), ("NX_LOAD_DOT_ENV_FILES", "true")]),
+            hashing: Some(Arc::default()),
+            env_owner_targets: HashMap::from([(
+                "unhashed-bad".to_string(),
+                ("e2e-ci--a".to_string(), Some("e2e-ci".to_string())),
+            )]),
+            ..Default::default()
+        };
+        let (host, o) = orchestrator(
+            host,
+            Arc::default(),
+            true,
+            false,
+            &[("unhashed", NONE), ("unhashed-bad", NONE)],
+            1,
+            false,
+        );
+        let result = block_on(async {
+            o.init().await.unwrap();
+            o.apply_from_cache_or_run_batch(do_not_skip_cache, batch_of(&[0, 1]), 0)
+                .await
+        });
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "Expanding AMP from its dotenv files never ends"
+        );
+        assert!(calls_of(&host, "startBatch").is_empty());
+    }
+}
+
+#[test]
+fn a_task_hashed_in_rust_whose_env_never_settles_fails_the_run() {
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join(".env.e2e-ci"), "AMP=$SET").unwrap();
     let host = FakeHost {
@@ -1415,7 +1521,7 @@ fn a_task_hashed_in_rust_whose_env_never_settles_fails_alone() {
         )]),
         ..Default::default()
     };
-    let host = run_on(
+    let (host, o) = orchestrator(
         host,
         Arc::default(),
         true,
@@ -1424,12 +1530,22 @@ fn a_task_hashed_in_rust_whose_env_never_settles_fails_alone() {
         1,
         false,
     );
-    let results = post_run_results(&host);
-    assert_eq!(results["unhashed"].0["status"], "success");
-    assert_eq!(results["unhashed-bad"].0["status"], "failure");
+    let result = block_on(async {
+        o.init().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 0))
+            .await
+            .expect("the run finishes")
+    });
+    // As `getTaskSpecificEnv` throws out of JS's coordinator loop
     assert_eq!(
-        results["unhashed-bad"].0["terminalOutput"],
+        result.unwrap_err().to_string(),
         "Expanding AMP from its dotenv files never ends"
+    );
+    // JS's `processTask` would expand it forever
+    let log = host.log.borrow();
+    assert!(
+        !log.iter().any(|l| l.starts_with("processTasks")),
+        "{log:#?}"
     );
 }
 
