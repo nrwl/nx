@@ -1807,6 +1807,63 @@ fn a_run_commands_task_reports_a_missing_env_file_as_its_run_does() {
 }
 
 #[test]
+fn a_missing_env_file_keeps_the_warnings_and_prefix_of_its_run() {
+    let printed = |parallel: bool, env: &[(&str, &str)]| {
+        let workspace = tempfile::tempdir().unwrap();
+        let missing = workspace.path().join("missing.env");
+        let options = json!({
+            "overrides": { "__overrides_unparsed__": [] },
+            "options": {
+                "commands": ["echo a", "echo b"], "parallel": parallel,
+                "envFile": missing, "obj": {}
+            }
+        });
+        let mut process_env = vec![("PATH", "/usr/bin:/bin")];
+        process_env.extend(env);
+        let host = FakeHost {
+            workspace: Some(workspace.path().into()),
+            process_env: vars(&process_env),
+            run_commands_options: HashMap::from([("streamed".into(), options.to_string())]),
+            ..Default::default()
+        };
+        let host = run_on(
+            host,
+            Arc::default(),
+            false,
+            false,
+            &[("streamed", NONE)],
+            1,
+            false,
+        );
+        let message = format!(
+            "ENOENT: no such file or directory, open '{}'",
+            missing.display()
+        );
+        let calls: Vec<Value> = host
+            .calls
+            .borrow()
+            .iter()
+            .filter(|(k, _)| k == "log" || k == "writeTaskOutput" || k == "logWarning")
+            .map(|(_, p)| p.clone())
+            .collect();
+        (calls, message)
+    };
+    // `runCommands` warns before its `try` builds the env
+    let (calls, message) = printed(true, &[]);
+    let warned = calls.iter().position(|c| c.to_string().contains("obj"));
+    let thrown = calls
+        .iter()
+        .position(|c| c["message"].as_str().is_some_and(|m| m.ends_with(&message)));
+    assert!(warned.is_some() && warned < thrown, "{calls:#?}");
+    // `SeriallyRunningTasks` writes it through its prefixer
+    let (calls, message) = printed(false, &[("NX_PREFIX_OUTPUT", "true")]);
+    assert!(
+        calls.contains(&json!({ "chunk": format!("streamed: {message}\n"), "stderr": false })),
+        "{calls:#?}"
+    );
+}
+
+#[test]
 fn run_commands_throws_an_env_error_only_where_its_try_builds_the_env() {
     let (_, o) = configured(|c| c.pty_supported = true);
     let serve = o.task_idx("serve").unwrap();

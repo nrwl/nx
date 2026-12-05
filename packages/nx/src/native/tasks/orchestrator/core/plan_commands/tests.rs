@@ -578,7 +578,7 @@ fn matches_plan_plain_commands_on_a_corpus() {
     eprintln!("Planned {planned}, thrown {thrown}, left to JS: {left_to_js:#?}");
     assert_eq!(failures, 0);
     // Declining is always safe, so only this catches a slide into it
-    assert!(planned >= 124, "Rust plans only {planned} of the corpus");
+    assert!(planned >= 126, "Rust plans only {planned} of the corpus");
     assert!(
         thrown >= 37,
         "Rust throws as JS does for only {thrown} of the corpus"

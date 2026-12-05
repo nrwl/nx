@@ -519,6 +519,7 @@ impl Orchestrator {
                     self.graph.tasks[task].continuous,
                 );
                 if plan.parallel && !pty {
+                    debug_assert!(plan.env_error.is_none(), "`throw_env_error` throws it");
                     self.run_parallel(task, plan, &handle).await
                 } else {
                     self.run_commands(task, plan, pty, &handle).await

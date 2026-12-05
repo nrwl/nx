@@ -231,6 +231,14 @@ fn fails_on_an_env_file_as_node_does() {
     let inside = blocked.join("f");
     std::fs::write(&inside, "A=1").unwrap();
     mode(&blocked, 0o000);
+    // Restored even when an assert fails, so the temp dir can be removed
+    struct Restore<'a>(&'a Path);
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    let _restore = Restore(&blocked);
     if std::fs::metadata(&inside).is_err() {
         assert_eq!(
             load(&inside),
@@ -240,7 +248,6 @@ fn fails_on_an_env_file_as_node_does() {
             ))
         );
     }
-    mode(&blocked, 0o755);
 }
 
 /// Replays the npm packages' results for random files, from

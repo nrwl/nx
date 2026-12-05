@@ -11,9 +11,9 @@ fn thrown(error: bool, message: &str) -> Result<String, PlanError> {
     Err(PlanError::thrown(JsError { name, message }))
 }
 
-fn message(e: PlanError) -> String {
+fn stack(e: PlanError) -> String {
     match e {
-        PlanError::Thrown { error, .. } => error.message,
+        PlanError::Thrown { error, .. } => error.stack(),
         PlanError::Unread(reason) => reason,
     }
 }
@@ -150,7 +150,7 @@ fn matches_combine_options_for_executor_on_a_corpus() {
         let input = case.input.get();
         let got = run_commands_options(input, case.verbose)
             .map(|o| JsValue::Object(o).stringify())
-            .map_err(|e| message(e).lines().next().unwrap_or_default().to_string());
+            .map_err(|e| stack(e).lines().next().unwrap_or_default().to_string());
         let want = case.ok.ok_or_else(|| case.error.unwrap());
         if got != want {
             failures += 1;
