@@ -199,3 +199,80 @@ fn tells_what_js_throws_from_what_only_js_knows() {
         Err(CombineError::Unmirrored(_))
     ));
 }
+
+/// Replays `combineOptionsForExecutor`'s results for random input to many
+/// schemas, from `fixtures/gen-schemas-corpus.js`: `fixtures/schemas-corpus.json`,
+/// which `parity-corpora.spec.ts` keeps in step with JS, or `EXECUTOR_OPTIONS_CORPUS`
+#[test]
+fn matches_combine_options_for_executor_for_any_schema() {
+    let path = std::env::var("EXECUTOR_OPTIONS_CORPUS").unwrap_or_else(|_| {
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/native/tasks/executor_options/fixtures/schemas-corpus.json"
+        )
+        .into()
+    });
+    #[derive(serde::Deserialize)]
+    struct Corpus {
+        schemas: std::collections::HashMap<String, JsValue>,
+        cases: Vec<Case>,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Case {
+        schema: String,
+        input: JsValue,
+        project_name: Option<String>,
+        relative_cwd: Option<String>,
+        verbose: bool,
+        ok: Option<String>,
+        error: Option<String>,
+        warnings: Vec<String>,
+    }
+    let text = std::fs::read_to_string(path).unwrap();
+    let corpus: Corpus = serde_json::from_str(&text).unwrap();
+    let mut failures = 0;
+    let mut mirrored = 0;
+    let mut left_to_js: std::collections::BTreeMap<String, usize> = Default::default();
+    for case in &corpus.cases {
+        let got = combine_options_for_executor(
+            &case.input,
+            &corpus.schemas[&case.schema],
+            case.project_name.as_deref(),
+            case.relative_cwd.as_deref(),
+            case.verbose,
+        );
+        let got = match got {
+            Ok(o) => Ok((JsValue::Object(o.options).stringify(), o.warnings)),
+            Err(CombineError::Thrown { message, warnings }) => Err((message, warnings)),
+            Err(CombineError::Unmirrored(reason)) => {
+                *left_to_js.entry(reason).or_default() += 1;
+                continue;
+            }
+        };
+        let want = match (&case.ok, &case.error) {
+            (Some(ok), _) => Ok((ok.clone(), case.warnings.clone())),
+            (_, error) => Err((error.clone().unwrap(), case.warnings.clone())),
+        };
+        if got == want {
+            mirrored += 1;
+            continue;
+        }
+        failures += 1;
+        if failures < 10 {
+            eprintln!(
+                "{} {}\n  got  {got:?}\n  want {want:?}",
+                case.schema,
+                case.input.stringify()
+            );
+        }
+    }
+    eprintln!("Left to JS: {left_to_js:#?}");
+    assert_eq!(failures, 0);
+    // Declining is always safe, so only this catches a slide into it
+    assert!(
+        mirrored * 100 >= corpus.cases.len() * 95,
+        "Rust mirrors only {mirrored} of {}",
+        corpus.cases.len()
+    );
+}
