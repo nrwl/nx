@@ -1566,6 +1566,13 @@ export interface TaskUltracacheSettings {
    * `.nxignore` exclude, such as dependency outputs. Defaults to `true`.
    */
   includeUnstableFiles?: boolean
+  /**
+   * Never hash the folder state of the task's project beside its
+   * Ultracache configuration, even when Nx Cloud asks for it. For projects
+   * where files come and go without changing what the task does. Defaults
+   * to `false`.
+   */
+  excludeFolderStateHash?: boolean
 }
 
 export interface TerminalOutputRecord {
@@ -1606,6 +1613,11 @@ export interface UltracacheConfigurationImportOptions {
   requestedCommit: string
   /** `Record<taskId, { commit, inputs, outputs }>` as JSON. */
   configurationsJson: string
+  /**
+   * Hash the folder state of each task's project beside its configuration, as a
+   * manifest's `hashFolderState` does. Defaults to `false`.
+   */
+  hashFolderState?: boolean
 }
 
 /** What was resolved for a commit; stored beside its entries. */
