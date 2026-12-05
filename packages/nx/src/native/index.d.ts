@@ -1524,6 +1524,8 @@ export interface NativeOrchestratorOptions {
   /** Something in JS listens for task hash inputs; see `TaskIOService` */
   collectTaskInputs: boolean
   workspaceRoot: string
+  /** `process.execPath` */
+  execPath: string
   parallel: number
   bail: boolean
   doNotSkipCache: boolean
@@ -1561,6 +1563,10 @@ export interface NativeOrchestratorTaskStatic {
   commandHash?: string
   /** `getOwnerTargetForTask` where it is not the task's own target */
   envOwnerTarget?: Array<string>
+  /** `getTaskLaunchSettings`' `streamOutput` */
+  streamOutput: boolean
+  /** What `runCommandsOptionsForTask` merges, as JSON, when JSON carries it exactly */
+  runCommandsOptions?: string
 }
 
 export interface NativeProbeVerdict {

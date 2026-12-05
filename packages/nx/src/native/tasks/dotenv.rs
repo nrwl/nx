@@ -358,6 +358,14 @@ impl DotEnvFiles {
         apply(&parsed, env)
     }
 
+    /// `loadAndExpandDotEnvFile(file, env)`, which fails when it cannot read the file
+    pub fn load_file(&mut self, file: &Path, env: &mut impl EnvVars) -> anyhow::Result<()> {
+        let parsed = self
+            .read(file)
+            .ok_or_else(|| anyhow::anyhow!("Cannot read {}", file.display()))?;
+        apply(&[parsed], env)
+    }
+
     /// `unloadDotEnvFile`: removes the variables `file` would set to the same value
     pub fn unload(&mut self, file: &Path, env: &mut HashMap<String, String>) -> anyhow::Result<()> {
         let mut loaded = HashMap::new();
