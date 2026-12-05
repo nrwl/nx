@@ -26,6 +26,8 @@ import { calculateDefaultProjectName } from '../../config/calculate-default-proj
 import { findInstalledPlugins } from '../../utils/plugins/installed-plugins';
 import {
   getGeneratorInformation,
+  getGeneratorSuggestionLines,
+  lookUpGenerator,
   runGeneratorCallback,
 } from './generator-utils';
 import { getCwd } from '../../utils/path';
@@ -72,8 +74,26 @@ async function promptForCollection(
 
   const deprecatedChoices = new Set<string>();
 
+  // Most collections lack the generator. Check with the non-throwing lookup:
+  // a getGeneratorInformation miss ranks suggestions only to be discarded.
+  const readVisibleGenerators = new Map<string, () => Map<string, string>>();
+  const findInCollection = (collectionName: string) => {
+    const lookUp = lookUpGenerator(
+      collectionName,
+      generatorName,
+      workspaceRoot,
+      projectsConfiguration.projects
+    );
+    readVisibleGenerators.set(collectionName, lookUp.readVisibleGenerators);
+    return lookUp.found;
+  };
+
   for (const collectionName of installedCollections) {
     try {
+      const found = findInCollection(collectionName);
+      if (!found) {
+        continue;
+      }
       const {
         resolvedCollectionName,
         normalizedGeneratorName,
@@ -82,7 +102,8 @@ async function promptForCollection(
         collectionName,
         generatorName,
         workspaceRoot,
-        projectsConfiguration.projects
+        projectsConfiguration.projects,
+        found
       );
       if (hidden) {
         continue;
@@ -104,6 +125,10 @@ async function promptForCollection(
   }[] = [];
   for (const [name] of localPlugins) {
     try {
+      const found = findInCollection(name);
+      if (!found) {
+        continue;
+      }
       const {
         resolvedCollectionName,
         normalizedGeneratorName,
@@ -112,7 +137,8 @@ async function promptForCollection(
         name,
         generatorName,
         workspaceRoot,
-        projectsConfiguration.projects
+        projectsConfiguration.projects,
+        found
       );
       if (hidden) {
         continue;
@@ -200,7 +226,21 @@ async function promptForCollection(
       ].join('\n')
     );
   } else {
-    throw new Error(`Could not find any generators named "${generatorName}"`);
+    throw new Error(
+      [
+        `Could not find any generators named "${generatorName}"`,
+        ...getGeneratorSuggestionLines(
+          generatorName,
+          [...localPlugins.keys(), ...installedCollections].flatMap((name) => {
+            try {
+              return [readVisibleGenerators.get(name)?.() ?? new Map()];
+            } catch {
+              return [];
+            }
+          })
+        ),
+      ].join('\n')
+    );
   }
 }
 
