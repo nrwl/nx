@@ -73,10 +73,7 @@ xxhash-rust = { version = '0.8.5', features = ['xxh3', 'xxh64'] }
 vt100-ctt = { git = "https://github.com/JamesHenry/vt100-rust", rev = "b15dc3b0f7db94167a9c584f1d403899c0cc871d", default-features = false }
 serde = "1.0.219"
 # `float_roundtrip`: options from JS parse to the doubles JS holds
-serde_json = { version = "1.0.140", features = [
-  "float_roundtrip",
-  "raw_value",
-] }
+serde_json = { version = "1.0.140", features = ["float_roundtrip"] }
 static_assertions = "1.1"
 wrap-ansi = "0.1"
 
@@ -161,6 +158,7 @@ static_vcruntime = '3.0'
 assert_fs = "1.0.10"
 criterion = { version = "0.5", features = ["html_reports"] }
 insta = "1.42.2"
+serde_json = { version = "1.0.140", features = ["raw_value"] }
 swc_ecma_parser = "45.1.5"
 swc_ecma_visit = "29.0.0"
 tempfile = "3.13.0"

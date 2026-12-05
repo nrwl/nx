@@ -2,15 +2,18 @@
 // generate(js) with the defaults; parity-corpora.spec.ts checks JS still gives
 // it. node gen-corpus.js > corpus.json. For a larger one: node gen-corpus.js
 // COUNT SEED > big.json, then DOTENV_CORPUS=big.json cargo test -p nx --lib
-// tasks::dotenv
+// tasks::dotenv. Some seeds at 1000 cases run dotenv-expand out of memory.
 const COUNT = 250;
 const SEED = 1;
 
 function generate({ dotenv, expand }, count = COUNT, seed0 = SEED) {
-  let seed = seed0;
+  let seed = seed0 >>> 0;
   const rand = (k) => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return seed % k;
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let t = seed;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * k);
   };
   const tokens = [
     'A',
