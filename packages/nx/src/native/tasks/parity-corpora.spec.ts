@@ -1,0 +1,50 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import * as dotenv from 'dotenv';
+import { expand } from 'dotenv-expand';
+import { normalizeExecutorSchema } from '../../command-line/run/executor-utils';
+import { planPlainCommands } from '../../executors/run-commands/run-commands.impl';
+import { combineOptionsForExecutor } from '../../utils/params';
+
+vi.mock('picocolors', async (importOriginal) => {
+  const pc = await importOriginal<typeof import('picocolors')>();
+  const plain = pc.createColors(false);
+  return { ...plain, default: plain };
+});
+
+// Rust's tests replay these corpora against its ports. When a JS change fails
+// one here, regenerate it with its gen-corpus.js and bring the port in step.
+const corpus = (dir: string) =>
+  JSON.parse(
+    readFileSync(join(__dirname, dir, 'fixtures/corpus.json'), 'utf8')
+  );
+const schema = normalizeExecutorSchema(
+  require('../../executors/run-commands/schema.json')
+);
+
+describe('the corpora Rust replays', () => {
+  it('hold what combineOptionsForExecutor returns', () => {
+    const { generate } = require('./executor_options/fixtures/gen-corpus.js');
+    expect(generate({ combineOptionsForExecutor, schema })).toEqual(
+      corpus('executor_options')
+    );
+  });
+
+  // Its plans hold POSIX paths
+  it.skipIf(process.platform === 'win32')(
+    'hold what planPlainCommands returns',
+    () => {
+      const {
+        generate,
+      } = require('./orchestrator/core/plan_commands/fixtures/gen-corpus.js');
+      expect(
+        generate({ combineOptionsForExecutor, schema, planPlainCommands })
+      ).toEqual(corpus('orchestrator/core/plan_commands'));
+    }
+  );
+
+  it('hold what dotenv and dotenv-expand return', () => {
+    const { generate } = require('./dotenv/fixtures/gen-corpus.js');
+    expect(generate({ dotenv, expand })).toEqual(corpus('dotenv'));
+  });
+});

@@ -50,9 +50,9 @@ fn the_schema_uses_only_the_keywords_read_here() {
                         check(property, &format!("{at}/{name}"));
                     }
                 }
-                "items" | "additionalProperties" if value.as_object().is_some() => {
-                    check(value, &at)
-                }
+                // One schema for every item: `validate_property` reads no tuples
+                "items" => check(value, &at),
+                "additionalProperties" if value.as_object().is_some() => check(value, &at),
                 "oneOf" => {
                     for (i, rule) in value.as_array().unwrap().iter().enumerate() {
                         check(rule, &format!("{at}/{i}"));
@@ -112,17 +112,42 @@ fn reports_the_property_that_breaks_the_schema() {
 
 #[test]
 fn leaves_input_only_js_reads_exactly_to_the_executor() {
-    for input in [
-        r#"{ "overrides": { "constructor": "x" }, "options": { "command": "a" } }"#,
-        r#"{ "overrides": { "has-own-property": "x" }, "options": { "command": "a" } }"#,
-        r#"{ "overrides": {}, "options": { "command": "a", "env": { "toString": "x" } } }"#,
-        r#"{ "overrides": {}, "options": { "command": "a", "_": "pq" } }"#,
-        r#"{ "overrides": {}, "options": { "command": "a", "_": { "length": 1 } } }"#,
-        r#"{ "overrides": {}, "options": "a" }"#,
-        r#"{ "overrides": {}, "configuration": "c", "configurations": { "c": "a" } }"#,
-        r#"{ "overrides": {}, "configuration": "c", "configurations": ["a"] }"#,
+    // Each has a command, so the schema accepts what the guard declines
+    for (input, reason) in [
+        (
+            r#"{ "overrides": { "constructor": "x" }, "options": { "command": "a" } }"#,
+            "'constructor' names a property JS objects inherit",
+        ),
+        (
+            r#"{ "overrides": { "has-own-property": "x" }, "options": { "command": "a" } }"#,
+            "'has-own-property' names a property JS objects inherit",
+        ),
+        (
+            r#"{ "overrides": {}, "options": { "command": "a", "env": { "toString": "x" } } }"#,
+            "'toString' names a property JS objects inherit",
+        ),
+        (
+            r#"{ "overrides": {}, "options": { "command": "a", "_": "pq" } }"#,
+            "JS reads a string '_' as its characters",
+        ),
+        (
+            r#"{ "overrides": {}, "options": { "command": "a", "_": { "length": 1 } } }"#,
+            "JS reads an object '_' by its length",
+        ),
+        (
+            r#"{ "overrides": {}, "options": "a", "configuration": "c", "configurations": { "c": { "command": "echo" } } }"#,
+            "JS spreads options that are not an object",
+        ),
+        (
+            r#"{ "overrides": {}, "options": { "command": "echo" }, "configuration": "c", "configurations": { "c": "a" } }"#,
+            "JS assigns a configuration that is not an object",
+        ),
+        (
+            r#"{ "overrides": {}, "options": { "command": "echo" }, "configuration": "c", "configurations": ["a"] }"#,
+            "JS indexes configurations that are not an object",
+        ),
     ] {
-        assert!(options(input, false).is_err(), "{input}");
+        assert_eq!(options(input, false), Err(reason.to_string()), "{input}");
     }
     // Falsy, as JS tests them
     let input = r#"{ "overrides": { "_": 0 }, "options": { "command": "a" }, "configuration": "", "configurations": { "": { "cwd": 1 } } }"#;
@@ -132,23 +157,36 @@ fn leaves_input_only_js_reads_exactly_to_the_executor() {
     );
 }
 
-/// Replays `RUN_COMMANDS_OPTIONS_CORPUS`, `combineOptionsForExecutor`'s results
-/// for random input, from `fixtures/gen-corpus.js`
+/// Replays `combineOptionsForExecutor`'s results for random input, from
+/// `fixtures/gen-corpus.js`: `fixtures/corpus.json`, which
+/// `parity-corpora.spec.ts` keeps in step with JS, or `RUN_COMMANDS_OPTIONS_CORPUS`
 #[test]
-#[ignore]
 fn matches_combine_options_for_executor_on_a_corpus() {
-    let path = std::env::var("RUN_COMMANDS_OPTIONS_CORPUS").expect("RUN_COMMANDS_OPTIONS_CORPUS");
-    let corpus: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let path = std::env::var("RUN_COMMANDS_OPTIONS_CORPUS").unwrap_or_else(|_| {
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/native/tasks/executor_options/fixtures/corpus.json"
+        )
+        .into()
+    });
+    #[derive(serde::Deserialize)]
+    struct Case<'a> {
+        /// As JS ordered it, which `Value` would not keep
+        #[serde(borrow)]
+        input: &'a serde_json::value::RawValue,
+        verbose: bool,
+        ok: Option<String>,
+        error: Option<String>,
+    }
+    let text = std::fs::read_to_string(path).unwrap();
+    let cases: Vec<Case> = serde_json::from_str(&text).unwrap();
     let mut failures = 0;
-    for case in corpus.as_array().unwrap() {
-        let input = case["input"].as_str().unwrap();
-        let got = run_commands_options(input, case["verbose"].as_bool().unwrap())
-            .map(|o| JsValue::Object(o).stringify());
-        let want = match case["ok"].as_str() {
-            Some(ok) => Ok(ok.to_string()),
-            None => Err(case["error"].as_str().unwrap().to_string()),
-        };
+    for case in cases {
+        let input = case.input.get();
+        let got = run_commands_options(input, case.verbose)
+            .map(|o| JsValue::Object(o).stringify())
+            .map_err(|e| e.lines().next().unwrap_or_default().to_string());
+        let want = case.ok.ok_or_else(|| case.error.unwrap());
         if got != want {
             failures += 1;
             if failures < 10 {
