@@ -1,7 +1,16 @@
 use super::*;
 
 fn options(input: &str, verbose: bool) -> Result<String, String> {
-    run_commands_options(input, verbose).map(|o| JsValue::Object(o).stringify())
+    run_commands_options(input, verbose)
+        .map(|o| JsValue::Object(o).stringify())
+        .map_err(message)
+}
+
+fn message(e: PlanError) -> String {
+    match e {
+        PlanError::Thrown { error, .. } => error.message,
+        PlanError::Unread(reason) => reason,
+    }
 }
 
 // Expectations below are what `combineOptionsForExecutor` returns for the same input
@@ -120,7 +129,7 @@ fn matches_combine_options_for_executor_on_a_corpus() {
         let input = case.input.get();
         let got = run_commands_options(input, case.verbose)
             .map(|o| JsValue::Object(o).stringify())
-            .map_err(|e| e.lines().next().unwrap_or_default().to_string());
+            .map_err(|e| message(e).lines().next().unwrap_or_default().to_string());
         let want = case.ok.ok_or_else(|| case.error.unwrap());
         if got != want {
             failures += 1;

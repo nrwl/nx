@@ -54,6 +54,7 @@ pub use continuous::{
     LaunchCheck, ProbeVerdict, ProducerWait, ReadyWait, ReadyWhenInputs, SharedCheck, StartOutcome,
 };
 use output_style::paint;
+pub(crate) use plan_commands::{JsError, PlanError};
 use plan_commands::{PlanContext, plan_plain_commands};
 pub use run_commands::{CommandsPlan, ForkPlan, LivePids, TaskPlan, kill_live_pids};
 pub use task_env::ProcessEnv;
@@ -1325,9 +1326,20 @@ impl Orchestrator {
         }
         let base_env = self.planned_env(task, extra_env)?;
         let verbose = self.process_env_is("NX_VERBOSE_LOGGING", "true");
-        let options = run_commands_options(input, verbose).ok()?;
+        let options = match run_commands_options(input, verbose) {
+            Ok(options) => options,
+            // Before the command is logged
+            Err(PlanError::Thrown { error, warnings }) => {
+                return Some((TaskPlan::Thrown { error, warnings }, None));
+            }
+            Err(PlanError::Unread(_)) => return None,
+        };
+        let logged = match self.statics[task].stream_output {
+            true => Some(printable_command(&self.graph.tasks[task], input)?),
+            false => None,
+        };
         let mut dotenv = self.env_files.borrow_mut();
-        let mut plan = plan_plain_commands(
+        let planned = plan_plain_commands(
             &options,
             &mut PlanContext {
                 task_id: &self.id(task),
@@ -1337,13 +1349,15 @@ impl Orchestrator {
                 color_supported: self.config.color_supported,
                 dotenv: &mut dotenv,
             },
-        )
-        .ok()?;
-        plan.stream_output = self.statics[task].stream_output;
-        let logged = match plan.stream_output {
-            true => Some(printable_command(&self.graph.tasks[task], input)?),
-            false => None,
+        );
+        let mut plan = match planned {
+            Ok(plan) => plan,
+            Err(PlanError::Thrown { error, warnings }) => {
+                return Some((TaskPlan::Thrown { error, warnings }, logged));
+            }
+            Err(PlanError::Unread(_)) => return None,
         };
+        plan.stream_output = self.statics[task].stream_output;
         plan.prefix = self.prefixed_project(task);
         Some((TaskPlan::Commands(plan), logged))
     }
@@ -1352,7 +1366,12 @@ impl Orchestrator {
     /// gets them
     fn logged_warnings(&self, plan: &TaskPlan) -> Vec<String> {
         match plan {
-            TaskPlan::Commands(plan) if self.config.tui.is_none() => plan.warnings.clone(),
+            TaskPlan::Commands(CommandsPlan { warnings, .. })
+            | TaskPlan::Thrown { warnings, .. }
+                if self.config.tui.is_none() =>
+            {
+                warnings.clone()
+            }
             _ => vec![],
         }
     }
@@ -1804,7 +1823,7 @@ impl Orchestrator {
         let plan = self.plan_in_rust(task, &url_env).await;
         let (outcome, planned) = if let Some((plan, logged)) = plan {
             // Its exit prints nothing
-            let printed = !matches!(plan, TaskPlan::Noop);
+            let printed = !matches!(plan, TaskPlan::Noop | TaskPlan::Thrown { .. });
             let warnings = self.logged_warnings(&plan);
             self.st().running_discrete.insert(task, false);
             let starting = [task];

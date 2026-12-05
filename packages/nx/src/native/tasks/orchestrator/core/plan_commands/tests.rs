@@ -40,7 +40,7 @@ fn plan_json(plan: &CommandsPlan) -> Value {
     value
 }
 
-fn plan(input: &str, env: &[(&str, &str)]) -> Result<CommandsPlan, String> {
+fn plan(input: &str, env: &[(&str, &str)]) -> Result<CommandsPlan, PlanError> {
     let options = run_commands_options(input, false)?;
     let mut dotenv = DotEnvFiles::default();
     plan_plain_commands(
@@ -138,7 +138,10 @@ fn leaves_what_it_cannot_read_exactly_to_js() {
         let input = format!(
             r#"{{ "overrides": {{ "__overrides_unparsed__": {unparsed} }}, "options": {{ "command": "echo" }} }}"#
         );
-        assert_eq!(plan(&input, &[]).unwrap_err(), reason);
+        assert_eq!(
+            plan(&input, &[]).unwrap_err(),
+            PlanError::Unread(reason.into())
+        );
     }
 }
 
@@ -172,14 +175,23 @@ fn reads_args_with_yargs_as_parse_args_does() {
         );
     }
     // A 1 bumps `_` into the string "1", which JS throws on pushing to
-    for (args, throws) in [
-        ("--_ 1", false),
-        ("--_ 1 --", false),
-        ("--_ 1 --_.a=1 x", false),
-        ("--_ 1 x", true),
-        ("--_=1 -- y", true),
+    for (args, thrown) in [
+        ("--_ 1", None),
+        ("--_ 1 --", None),
+        ("--_ 1 --_.a=1 x", None),
+        ("--_ 1 x", Some("argv._.push is not a function")),
+        (
+            "--_=1 -- y",
+            Some("argv[notFlagsArgv].push is not a function"),
+        ),
     ] {
-        assert_eq!(parse_args_string(args).is_err(), throws, "{args}");
+        let thrown = thrown.map(|message| {
+            PlanError::thrown(JsError {
+                name: Some("TypeError"),
+                message: message.into(),
+            })
+        });
+        assert_eq!(parse_args_string(args).err(), thrown, "{args}");
     }
 }
 
@@ -232,6 +244,51 @@ fn warns_of_unknown_options_it_does_not_forward_as_normalize_options_does() {
 }
 
 #[test]
+fn throws_what_run_commands_throws_in_its_order() {
+    let missing = tempfile::tempdir().unwrap().path().join("missing.env");
+    let missing = missing.to_str().unwrap();
+    let thrown = |options: Value| {
+        let input = json!({ "overrides": { "__overrides_unparsed__": [] }, "options": options });
+        match plan(&input.to_string(), &[]) {
+            Err(PlanError::Thrown { error, warnings }) => (error.message, warnings),
+            other => panic!("{options}: {other:?}"),
+        }
+    };
+    let ready_when = "ERROR: Bad executor config for run-commands - \"readyWhen\" can only be used when \"parallel=true\".";
+    // `normalizeOptions` warns before `runCommands` throws
+    assert_eq!(
+        thrown(json!({ "commands": ["a"], "readyWhen": "up", "parallel": false, "obj": {} })),
+        (
+            ready_when.to_string(),
+            vec!["Option \"obj\" was not forwarded to the command for proj:t because its value is an object or array. Use \"args\" to pass extra values to the command.".to_string()]
+        )
+    );
+    // The env is built when a fallback first reads it, so these come first
+    assert_eq!(
+        thrown(json!({ "commands": ["a", "b"], "readyWhen": "up", "parallel": false, "envFile": missing })).0,
+        ready_when
+    );
+    assert_eq!(
+        thrown(json!({ "command": "echo {args.x ?? 1 ?? env.A}", "envFile": missing })).0,
+        "\"{args.x ?? 1 ?? env.A}\" has a fallback after the literal \"1\" that can never be used"
+    );
+    let mixed =
+        "Command should not contain both {args} and {args.*} values. Please choose one to use.";
+    assert_eq!(
+        thrown(json!({ "commands": ["echo {args} {args.y}", "echo {args.x ?? env.A}"], "envFile": missing })).0,
+        mixed
+    );
+    // A command before reads it first
+    assert_eq!(
+        thrown(json!({ "commands": ["echo {args.x ?? env.A}", "echo {args} {args.y}"], "envFile": missing })).0,
+        format!("ENOENT: no such file or directory, open '{missing}'")
+    );
+    // No commands build no env
+    let input = json!({ "overrides": { "__overrides_unparsed__": [] }, "options": { "commands": [], "envFile": missing } });
+    assert!(plan(&input.to_string(), &[]).unwrap().commands.is_empty());
+}
+
+#[test]
 fn leaves_deeply_nested_fallbacks_to_js() {
     let nested =
         |depth: usize| format!("echo {}x{}", "{args.a ?? ".repeat(depth), "}".repeat(depth));
@@ -243,7 +300,7 @@ fn leaves_deeply_nested_fallbacks_to_js() {
     assert_eq!(plan(&input(nested(64)), &[]).unwrap().commands, ["echo x"]);
     assert_eq!(
         plan(&input(nested(2000)), &[]).unwrap_err(),
-        "Fallbacks nest too deep"
+        PlanError::Unread("Fallbacks nest too deep".into())
     );
 }
 
@@ -263,7 +320,9 @@ fn leaves_an_env_file_that_sets_a_key_js_holds_undefined_to_js() {
     // JS expands `A` to "", as its `undefined` hides the file's value
     assert_eq!(
         plan(&input, &[]).unwrap_err(),
-        "JS leaves NX_TASK_TARGET_CONFIGURATION undefined, which hides it from references in the envFile"
+        PlanError::Unread(
+            "JS leaves NX_TASK_TARGET_CONFIGURATION undefined, which hides it from references in the envFile".into()
+        )
     );
     let planned = plan(&input, &[("NX_TASK_TARGET_CONFIGURATION", "dev")]).unwrap();
     assert_eq!(planned.env["A"], "dev");
@@ -371,9 +430,10 @@ fn parses_args_as_yargs_does_on_a_corpus() {
         parsed: Value,
     }
     // JS's throw is `null`
-    let json = |argv: Result<Object, String>| match argv {
+    let json = |argv: Result<Object, PlanError>| match argv {
         Ok(argv) => serde_json::from_str(&JsValue::Object(argv).stringify()).unwrap(),
-        Err(_) => Value::Null,
+        Err(PlanError::Thrown { .. }) => Value::Null,
+        Err(PlanError::Unread(reason)) => json!({ "unread": reason }),
     };
     let corpus: Corpus = serde_json::from_str(include_str!("fixtures/yargs-corpus.json")).unwrap();
     let mut failures = 0;
@@ -425,6 +485,8 @@ fn matches_plan_plain_commands_on_a_corpus() {
         verbose: bool,
         base_env: HashMap<String, String>,
         plan: Value,
+        /// What JS throws, as `JsError::stack` words it
+        thrown: Option<String>,
     }
     let dir = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -439,6 +501,7 @@ fn matches_plan_plain_commands_on_a_corpus() {
     let mut dotenv = DotEnvFiles::default();
     let mut failures = 0;
     let mut planned = 0;
+    let mut thrown = 0;
     let mut left_to_js: HashMap<String, usize> = HashMap::new();
     for case in corpus.cases {
         let input = case.input.get().replace("$FIXTURES", fixtures);
@@ -456,20 +519,31 @@ fn matches_plan_plain_commands_on_a_corpus() {
             )
         });
         let want = &case.plan;
+        let want_thrown = case.thrown.map(|t| t.replace("$FIXTURES", fixtures));
         match got {
             Ok(plan) if plan_json(&plan) == *want => planned += 1,
-            Err(_) if want.is_null() => {}
-            Err(reason) => *left_to_js.entry(reason).or_default() += 1,
-            Ok(plan) => {
+            Err(PlanError::Thrown { error, .. }) if want_thrown == Some(error.stack()) => {
+                thrown += 1
+            }
+            Err(PlanError::Unread(reason)) => *left_to_js.entry(reason).or_default() += 1,
+            got => {
                 failures += 1;
                 if failures < 10 {
-                    eprintln!("{input}\n  got  {}\n  want {want}", plan_json(&plan));
+                    let got = match got {
+                        Ok(plan) => plan_json(&plan),
+                        Err(e) => json!(format!("{e:?}")),
+                    };
+                    eprintln!("{input}\n  got  {got}\n  want {want} {want_thrown:?}");
                 }
             }
         }
     }
-    eprintln!("Left to JS: {left_to_js:#?}");
+    eprintln!("Planned {planned}, thrown {thrown}, left to JS: {left_to_js:#?}");
     assert_eq!(failures, 0);
     // Declining is always safe, so only this catches a slide into it
-    assert!(planned >= 114, "Rust plans only {planned} of the corpus");
+    assert!(planned >= 120, "Rust plans only {planned} of the corpus");
+    assert!(
+        thrown >= 34,
+        "Rust throws as JS does for only {thrown} of the corpus"
+    );
 }
