@@ -1704,21 +1704,15 @@ impl Orchestrator {
 
     /// The output of a task a JS handle stands for, in order, while JS wants it
     pub(super) fn watch_continuous_output(self: &Rc<Self>, task: TaskIdx) {
-        let Some(handle) = self.st().spawned.get(&task).cloned() else {
+        let watch = self.st().spawned.get(&task).and_then(|h| h.watch_output());
+        let Some((mut chunks, drained_tx)) = watch else {
             return;
         };
-        let Some((mut chunks, drained_tx)) = handle.watch_output() else {
-            return;
-        };
-        // Weak: the handle holds the sender this loop waits on
-        let handle = Rc::downgrade(&handle);
         let this = Rc::clone(self);
         let id = self.id(task);
         self.spawn(async move {
             while let Some((output, header)) = chunks.recv().await {
-                if handle.upgrade().is_some_and(|h| h.output_wanted.get()) {
-                    let _ = this.calls().continuous_output(&id, &output, header).await;
-                }
+                let _ = this.calls().continuous_output(&id, &output, header).await;
             }
             let _ = drained_tx.send(());
         });

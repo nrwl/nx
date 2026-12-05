@@ -166,9 +166,9 @@ describe('NativeTaskOrchestrator', () => {
     it('has nothing to wait for once disposed', async () => {
       const { native, orchestrator } = withNative();
       orchestrator.disposed = true;
-      native.continuousTaskExitHandled.mockImplementation(() => {
-        throw new Error('The task orchestrator was disposed');
-      });
+      native.continuousTaskExitHandled.mockRejectedValue(
+        new Error('The task orchestrator was disposed')
+      );
 
       await expect(
         orchestrator.waitForContinuousTaskExit('app:serve')
@@ -409,10 +409,12 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
 
     expect(launchTask).not.toHaveBeenCalled();
     expect(probes).toEqual([]);
-    expect(orchestrator.plan).toHaveBeenCalledWith(task, false, {
-      A: '1',
-      NX_READY_SIGNAL_TASK: task.id,
-    });
+    expect(orchestrator.plan).toHaveBeenCalledWith(
+      task,
+      false,
+      { A: '1', NX_READY_SIGNAL_TASK: task.id },
+      false
+    );
   });
 
   it('should take the signal of a server it probes', async () => {
@@ -464,7 +466,10 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
   it('should start a run-commands readyWhen a JS handle keeps running in JS', async () => {
     const readyWhenPlan = { ...plan, readyWhen: ['ready'] };
     const { orchestrator } = orchestratorFor(null, {
-      plan: vi.fn(() => readyWhenPlan),
+      // As `planNativeRunCommands` declines it
+      plan: vi.fn((_task, _stream, _env, declineReadyWhen) =>
+        declineReadyWhen ? undefined : readyWhenPlan
+      ),
     });
 
     expect(await start(orchestrator)).toEqual({ plan: readyWhenPlan });
@@ -584,10 +589,14 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
 
     it('should settle its handle even when keeping its output fails', async () => {
       const handle = new NativeRunningTask(vi.fn(), vi.fn());
+      handle.returned();
       const { orchestrator } = orchestratorFor(null, {
         nativeRunningTasks: new Map([[task.id, handle]]),
         streamsOutput: () => true,
-        cache: { temporaryOutputPath: () => join(tmpdir(), 'nx-none', 'out') },
+        cache: {
+          temporaryOutputPath: () =>
+            join(mkdtempSync(join(tmpdir(), 'nx-none-')), 'missing', 'out'),
+        },
         options: { lifeCycle: {} },
       });
 
