@@ -1,5 +1,5 @@
 //! run-commands' `planPlainCommands`, for input its port reads exactly. Other
-//! input, such as `args` yargs must parse, is left to JS.
+//! input, such as an option named after a JS prototype member, is left to JS.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -8,9 +8,11 @@ use std::path::Path;
 use super::output_style::CommandStyle;
 use super::run_commands::CommandsPlan;
 use crate::native::tasks::dotenv::DotEnvFiles;
-use crate::native::tasks::executor_options::OBJECT_PROTOTYPE;
 use crate::native::tasks::js_value::{JsObject, JsValue, is_js_whitespace};
 use crate::native::tasks::orchestrator::tokens::{Scope, parse_tokens, render_tokens};
+use yargs::{parse_args_string, parse_unparsed};
+
+mod yargs;
 
 type Object = JsObject<JsValue>;
 
@@ -134,25 +136,24 @@ pub fn plan_plain_commands(options: &Object, cx: &mut PlanContext) -> Result<Com
             unknown.set(&key, value.clone());
         }
     }
-    // `parseArgs` reads `args` with yargs, which matters only to these, and to
-    // a prop key `filterPropKeysFromUnParsedOptions` finds no other value for
-    let prop_key_from_args = |a: &String| {
-        a.strip_prefix("--").is_some_and(|key| {
-            !key.contains('=') && PROP_KEYS.contains(&key) && !unparsed_args.contains(key)
-        })
+    // `parseArgs`
+    let from_args = match args.as_deref().filter(|a| !a.is_empty()) {
+        Some(args) => parse_args_string(args)?,
+        None => Object::default(),
     };
-    if args.as_deref().is_some_and(|a| !a.is_empty())
-        && (!unknown.is_empty()
-            || commands.iter().any(|c| c.command.contains("{args."))
-            || unparsed
-                .iter()
-                .any(|a| a == "--no-color" || a == "--no-parallel" || prop_key_from_args(a)))
-    {
-        return Err("JS parses args with yargs".into());
-    }
     let mut parsed_args = unknown.clone();
-    for (key, value) in unparsed_args.entries() {
+    for (key, value) in from_args.entries().chain(unparsed_args.entries()) {
         parsed_args.set(&key, value.clone());
+    }
+    // JS uses an unknown option only if `parsedArgs[k] === unknownOptions[k]`,
+    // which an object never is once `args` replaces it
+    for (key, value) in from_args.entries() {
+        if unknown
+            .get(&key)
+            .is_some_and(|u| matches!(u, JsValue::Object(_) | JsValue::Array(_)) || u != value)
+        {
+            unknown.remove(&key);
+        }
     }
     let opts = ArgsOptions {
         args,
@@ -596,212 +597,6 @@ fn wrap_arg_into_quotes_if_needed(arg: &str) -> String {
         return format!("\"{}\"", arg.replace('"', "\\\""));
     }
     arg.to_string()
-}
-
-fn is_negative_number(s: &str) -> bool {
-    let Some(rest) = s.strip_prefix('-') else {
-        return false;
-    };
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    match rest.split_once('.') {
-        None => digits(rest),
-        Some((int, frac)) => (int.is_empty() || digits(int)) && digits(frac),
-    }
-}
-
-/// yargs-parser's `setArg`, with no flags declared, no camel-case expansion
-/// and no dot-notation
-fn set_arg(argv: &mut Object, key: &str, value: JsValue) -> Result<(), String> {
-    if OBJECT_PROTOTYPE.contains(&key) {
-        return Err(format!("yargs looks '{key}' up on JS objects"));
-    }
-    let value = match argv.get_mut(key) {
-        Some(JsValue::Array(values)) => {
-            values.push(value);
-            return Ok(());
-        }
-        Some(existing) => JsValue::Array(vec![existing.clone(), value]),
-        None => value,
-    };
-    argv.set(key, value);
-    Ok(())
-}
-
-fn push_positional(argv: &mut Object, arg: &str) {
-    if let Some(JsValue::Array(positional)) = argv.get_mut("_") {
-        positional.push(JsValue::String(arg.to_string()));
-    }
-}
-
-/// yargs-parser's `stripQuotes`
-fn strip_quotes(value: &str) -> &str {
-    match value.chars().next() {
-        Some(q @ ('\'' | '"')) if value.len() > 1 && value.ends_with(q) => {
-            &value[1..value.len() - 1]
-        }
-        _ => value,
-    }
-}
-
-/// `yargsParser(__unparsed__)` as `normalizeArgs` configures it
-fn parse_unparsed(args: &[String]) -> Result<Object, String> {
-    let mut argv = Object::default();
-    argv.set("_", JsValue::Array(vec![]));
-    let mut i = 0;
-    while i < args.len() {
-        let arg = &args[i];
-        let dashes = arg.len() - arg.trim_start_matches('-').len();
-        // What a JS regex's `.` reads
-        let line = &arg[..arg.find(is_line_terminator).unwrap_or(arg.len())];
-        if dashes == 0 || arg == "-" || is_negative_number(arg) {
-            push_positional(&mut argv, arg);
-        } else if dashes == 1 {
-            i = parse_short_option(args, i, line, &mut argv)?;
-        } else if arg == "--" {
-            for rest in &args[i + 1..] {
-                push_positional(&mut argv, rest);
-            }
-            break;
-        } else if dashes >= 3 && matches!(arg[dashes..].chars().next(), None | Some('=')) {
-            push_positional(&mut argv, arg);
-        } else if line[2..].char_indices().skip(1).any(|(_, c)| c == '=') {
-            let eq = arg.find('=').unwrap_or_default();
-            let (key, value) = if eq == 2 {
-                ("-", &arg[3..])
-            } else {
-                (&arg[2..eq], &arg[eq + 1..])
-            };
-            set_arg(&mut argv, key, JsValue::String(strip_quotes(value).into()))?;
-        } else if let Some(key) = line.strip_prefix("--no-").filter(|k| !k.is_empty()) {
-            set_arg(&mut argv, key, JsValue::Bool(false))?;
-        } else if line.len() > 2 {
-            let key = &line[2..];
-            match args.get(i + 1) {
-                Some(next) if !next.starts_with('-') || is_negative_number(next) => {
-                    set_arg(&mut argv, key, JsValue::String(next.clone()))?;
-                    i += 1;
-                }
-                _ => set_arg(&mut argv, key, JsValue::Bool(true))?,
-            }
-        } else {
-            // `--` then a line break matches no option
-            push_positional(&mut argv, arg);
-        }
-        i += 1;
-    }
-    Ok(argv)
-}
-
-fn is_line_terminator(c: char) -> bool {
-    matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
-}
-
-/// yargs-parser's branches for `args[i]`, which has one dash; returns the
-/// index of the last argument it read
-fn parse_short_option(
-    args: &[String],
-    mut i: usize,
-    line: &str,
-    argv: &mut Object,
-) -> Result<usize, String> {
-    let arg = &args[i];
-    if arg.chars().any(|c| c > '\u{FFFF}') {
-        return Err(format!("JS splits '{arg}' into UTF-16 code units"));
-    }
-    let chars: Vec<char> = arg.chars().collect();
-    let code_unit = |j: usize| chars.get(j).filter(|c| !is_line_terminator(**c));
-    if code_unit(1).is_some() && chars.get(2) == Some(&'.') && code_unit(3).is_some() {
-        // `-a.b=c`, if the line holds an `=` after `-a.b`
-        if chars[3..]
-            .iter()
-            .take_while(|c| !is_line_terminator(**c))
-            .skip(1)
-            .any(|c| *c == '=')
-        {
-            // `^-([^=]+)=`, which a leading `=` fails
-            if chars[1] != '=' {
-                let eq = arg.find('=').unwrap_or_default();
-                set_arg(argv, &arg[1..eq], JsValue::String(arg[eq + 1..].into()))?;
-            }
-            return Ok(i);
-        }
-        let key = &line[1..];
-        match args.get(i + 1) {
-            Some(next) if !next.starts_with('-') => {
-                set_arg(argv, key, JsValue::String(next.clone()))?;
-                i += 1;
-            }
-            _ => set_arg(argv, key, JsValue::Bool(true))?,
-        }
-        return Ok(i);
-    }
-    // A group of letters, each a flag until one takes the rest as its value
-    let rest = |from: usize| chars[from..].iter().collect::<String>();
-    let letters = &chars[1..chars.len() - 1];
-    for (j, letter) in letters.iter().enumerate() {
-        let key = letter.to_string();
-        let next = rest(j + 2);
-        if letters.get(j + 1) == Some(&'=') {
-            set_arg(argv, &key, JsValue::String(rest(j + 3)))?;
-            return Ok(i);
-        }
-        if next == "-" {
-            set_arg(argv, &key, JsValue::String(next))?;
-            continue;
-        }
-        if letter.is_ascii_alphabetic() && is_short_option_number(&next)
-            || letters
-                .get(j + 1)
-                .is_some_and(|c| !c.is_ascii_alphanumeric() && *c != '_')
-        {
-            set_arg(argv, &key, JsValue::String(next))?;
-            return Ok(i);
-        }
-        set_arg(argv, &key, JsValue::Bool(true))?;
-    }
-    let last = chars[chars.len() - 1];
-    if last != '-' {
-        let key = last.to_string();
-        match args.get(i + 1) {
-            Some(next) if !looks_like_an_option(next) || is_negative_number(next) => {
-                set_arg(argv, &key, JsValue::String(next.clone()))?;
-                i += 1;
-            }
-            _ => set_arg(argv, &key, JsValue::Bool(true))?,
-        }
-    }
-    Ok(i)
-}
-
-/// `/^-?\d+(\.\d*)?(e-?\d+)?$/`
-fn is_short_option_number(s: &str) -> bool {
-    let digits = |s: &str| s.len() - s.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-    let s = s.strip_prefix('-').unwrap_or(s);
-    let int = digits(s);
-    if int == 0 {
-        return false;
-    }
-    let mut rest = &s[int..];
-    if let Some(fraction) = rest.strip_prefix('.') {
-        rest = &fraction[digits(fraction)..];
-    }
-    if let Some(exponent) = rest.strip_prefix('e') {
-        let exponent = exponent.strip_prefix('-').unwrap_or(exponent);
-        let n = digits(exponent);
-        if n == 0 {
-            return false;
-        }
-        rest = &exponent[n..];
-    }
-    rest.is_empty()
-}
-
-/// `/^(-|--)[^-]/`
-fn looks_like_an_option(s: &str) -> bool {
-    let b = s.as_bytes();
-    let after =
-        |n: usize| b[..n].iter().all(|c| *c == b'-') && b.get(n).is_some_and(|c| *c != b'-');
-    b.len() > 1 && (after(1) || after(2))
 }
 
 /// tokens.ts' `resolveTokens` for `{args.*}`, whose fallbacks can read `env.*`
