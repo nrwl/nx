@@ -135,22 +135,7 @@ export async function runCommands(
     warn
   );
 
-  if (normalized.readyWhenStatus.length && !normalized.parallel) {
-    throw new Error(
-      'ERROR: Bad executor config for run-commands - "readyWhen" can only be used when "parallel=true".'
-    );
-  }
-
-  if (
-    normalized.commands.find(
-      (c: any) => c.prefix || c.prefixColor || c.color || c.bgColor
-    ) &&
-    !options.parallel
-  ) {
-    throw new Error(
-      'ERROR: Bad executor config for run-commands - "prefix", "prefixColor", "color" and "bgColor" can only be set when "parallel=true".'
-    );
-  }
+  checkParallelOnlyOptions(normalized);
 
   // Handle empty commands array - return immediately with success
   if (normalized.commands.length === 0) {
@@ -221,6 +206,24 @@ export async function runCommands(
   }
 }
 
+function checkParallelOnlyOptions(normalized: NormalizedRunCommandsOptions) {
+  if (normalized.readyWhenStatus.length && !normalized.parallel) {
+    throw new Error(
+      'ERROR: Bad executor config for run-commands - "readyWhen" can only be used when "parallel=true".'
+    );
+  }
+  if (
+    normalized.commands.find(
+      (c) => c.prefix || c.prefixColor || c.color || c.bgColor
+    ) &&
+    !normalized.parallel
+  ) {
+    throw new Error(
+      'ERROR: Bad executor config for run-commands - "prefix", "prefixColor", "color" and "bgColor" can only be set when "parallel=true".'
+    );
+  }
+}
+
 /** Commands the native orchestrator runs itself, on a pty or plain processes */
 export interface PlainCommandsPlan {
   commands: string[];
@@ -244,8 +247,9 @@ export interface PlainCommandsPlan {
 
 /**
  * What `runCommands` would run through `ParallelRunningTasks` or
- * `SeriallyRunningTasks` when `usePty` is off. Undefined on Windows, or when
- * it would throw or has nothing to run.
+ * `SeriallyRunningTasks` when `usePty` is off. Throws where `runCommands`
+ * throws before it runs anything, and for an env it cannot build. Undefined
+ * on Windows, or with no commands.
  */
 export function planPlainCommands(
   options: RunCommandsOptions,
@@ -276,6 +280,7 @@ export function planPlainCommands(
   const normalized = normalizeOptions(options, childEnv, taskId, (message) =>
     warnings.push(message)
   );
+  checkParallelOnlyOptions(normalized);
   // `normalizeOptions` sets it for a lone `command`
   const parallel = !!normalized.parallel;
   const readyWhen = normalized.readyWhenStatus.map((s) => s.stringToMatch);
@@ -288,14 +293,6 @@ export function planPlainCommands(
       bgColor,
     })
   );
-  // `runCommands` warns, then throws for these
-  if (
-    !parallel &&
-    (readyWhen.length > 0 ||
-      styles.some((s) => s.prefix || s.prefixColor || s.color || s.bgColor))
-  ) {
-    return undefined;
-  }
   warnings.forEach((message) => warn(message));
   const plainEnv: Record<string, string> = {};
   // `runCommands` builds no env for no commands

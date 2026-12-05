@@ -637,7 +637,7 @@ impl Orchestrator {
         unchecked: Option<String>,
     ) {
         let id = self.id(task);
-        let printed = !matches!(plan, TaskPlan::Noop);
+        let printed = !matches!(plan, TaskPlan::Noop | TaskPlan::Thrown { .. });
         let warn = async {
             if let Some(reason) = &unchecked {
                 handle.wait_started().await;

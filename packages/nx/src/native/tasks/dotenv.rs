@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::SystemTime;
@@ -350,8 +351,52 @@ fn signature(path: &Path) -> std::io::Result<Option<Signature>> {
             let ino = 0;
             Ok(Some((meta.modified().ok(), meta.len(), ino)))
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        // As Node's `throwIfNoEntry: false` reads them
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
         Err(e) => Err(e),
+    }
+}
+
+/// Why a required dotenv file did not load
+#[derive(Debug)]
+pub enum DotEnvError {
+    /// The fs error JS throws, as Node words it
+    Fs(String),
+    Other(anyhow::Error),
+}
+
+impl std::fmt::Display for DotEnvError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            DotEnvError::Fs(message) => f.write_str(message),
+            DotEnvError::Other(e) => write!(f, "{e:#}"),
+        }
+    }
+}
+
+impl std::error::Error for DotEnvError {}
+
+impl From<anyhow::Error> for DotEnvError {
+    fn from(e: anyhow::Error) -> Self {
+        DotEnvError::Other(e)
+    }
+}
+
+/// Node's message for an fs error, such as `ENOENT: no such file or directory, open 'x'`
+fn node_fs_error(e: std::io::Error, syscall: &str, path: &Path) -> DotEnvError {
+    let known = match e.kind() {
+        ErrorKind::NotFound => Some(("ENOENT", "no such file or directory")),
+        ErrorKind::NotADirectory => Some(("ENOTDIR", "not a directory")),
+        ErrorKind::PermissionDenied if cfg!(unix) && e.raw_os_error() == Some(13) => {
+            Some(("EACCES", "permission denied"))
+        }
+        _ => None,
+    };
+    match known {
+        Some((code, text)) => {
+            DotEnvError::Fs(format!("{code}: {text}, {syscall} '{}'", path.display()))
+        }
+        None => DotEnvError::Other(anyhow::anyhow!("Cannot {syscall} {}: {e}", path.display())),
     }
 }
 
@@ -421,17 +466,32 @@ impl DotEnvFiles {
         apply(&parsed, env)
     }
 
-    /// `loadAndExpandDotEnvFile(file, env)`, which fails when it cannot read the file
-    pub fn load_file(&mut self, file: &Path, env: &mut impl EnvVars) -> anyhow::Result<()> {
+    /// `loadEnvVarsFile`'s `loadAndExpandDotEnvFile(file, env)`, which fails
+    /// when `file` is missing, but loads nothing from one it cannot read
+    pub fn load_file(&mut self, file: &Path, env: &mut impl EnvVars) -> Result<(), DotEnvError> {
         self.refuse_vault(file)?;
-        let parsed = self
-            .read(file)
-            .ok_or_else(|| anyhow::anyhow!("Cannot read {}", file.display()))?;
-        apply(&[parsed], env)
+        let parsed = match signature(file) {
+            Ok(Some(_)) => self.read(file).unwrap_or_default(),
+            // dotenv reads it anyway
+            _ => match std::fs::read(file) {
+                Ok(bytes) => parse(&String::from_utf8_lossy(&bytes)),
+                Err(e) => return Err(node_fs_error(e, "open", file)),
+            },
+        };
+        Ok(apply(&[parsed], env)?)
     }
 
     /// `unloadDotEnvFile`: removes the variables `file` would set to the same value
-    pub fn unload(&mut self, file: &Path, env: &mut HashMap<String, String>) -> anyhow::Result<()> {
+    pub fn unload(
+        &mut self,
+        file: &Path,
+        env: &mut HashMap<String, String>,
+    ) -> Result<(), DotEnvError> {
+        match signature(file) {
+            Ok(Some(_)) => {}
+            Ok(None) => return Ok(()),
+            Err(e) => return Err(node_fs_error(e, "stat", file)),
+        }
         let mut loaded = HashMap::new();
         self.load(&[file.to_path_buf()], &mut loaded)?;
         for (key, value) in loaded {

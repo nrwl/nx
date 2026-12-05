@@ -196,6 +196,7 @@ function generate(
   function evaluate(input, verbose, baseEnv, undefinedKeys = []) {
     let plan = null;
     let reason = null;
+    let thrown;
     try {
       const combined = combineOptionsForExecutor(
         JSON.parse(JSON.stringify(input.overrides)),
@@ -223,8 +224,12 @@ function generate(
       );
       if (!p) reason = 'undefined';
       else plan = warnings.length ? { ...p, warnings } : p;
-    } catch {
+    } catch (e) {
       reason = 'throws';
+      // `e.stack ?? e.message` without the frames
+      thrown = (
+        e.stack === undefined ? e.message : `${e.name}: ${e.message}`
+      ).replaceAll(here, fx);
     }
     return {
       input,
@@ -233,6 +238,7 @@ function generate(
       ...(undefinedKeys.length ? { undefinedKeys } : {}),
       plan,
       reason,
+      ...(thrown === undefined ? {} : { thrown }),
     };
   }
   const base = { PATH: '/usr/bin:/bin', HOME: '/home/u', FOO: 'base' };
@@ -250,6 +256,27 @@ function generate(
       [{ command: 'echo', ratio: 9.290599270658301, b: 'x', '+1': 'y' }],
       // As a literal it trips oxlint, which reads it as ...881.3
       [{ command: 'echo', big: Number('824975079681881.2') }],
+      // What JS throws
+      [{ command: '' }],
+      [{ command: 'a', commands: ['b'] }],
+      [{ command: 'echo', parallel: 'yes' }],
+      [{ commands: ['a', 'b'], readyWhen: 'up', parallel: false }],
+      [
+        {
+          commands: [{ command: 'a', color: 'red' }, 'b'],
+          readyWhen: 'up',
+          parallel: false,
+        },
+      ],
+      [{ commands: [{ command: 'a', color: 'red' }], parallel: false }],
+      [{ command: 'echo {args} {args.x}' }],
+      [{ command: 'echo {args.x ?? 1 ?? args.y}' }],
+      [{ command: 'echo', args: '--_ 1 x' }],
+      [{ command: 'echo {args.x ?? env.A}', envFile: `${fx}/missing.env` }],
+      [{ command: 'echo {args.x ?? env.A}', envFile: `${fx}/.env.d/x` }],
+      [{ command: 'echo', envFile: `${fx}/missing.env` }],
+      // A directory loads nothing
+      [{ command: 'echo {args.x ?? env.A}', envFile: fx }],
     ].map(([options, undefinedKeys]) =>
       evaluate(
         { overrides: { __overrides_unparsed__: [] }, options },

@@ -35,6 +35,7 @@ use crate::native::tasks::readiness::LogMatcher;
 
 use super::super::graph::TaskIdx;
 use super::super::host::RunOutcome;
+use super::JsError;
 use super::Orchestrator;
 use super::output_style::{self, CommandStyle, Prefixer};
 
@@ -89,6 +90,14 @@ pub enum TaskPlan {
     Fork(ForkPlan),
     /// `nx:noop`: `launchTask` starts and prints nothing for it
     Noop,
+    /// What `launchTask` catches: it logs the error and fails the task
+    /// without starting it
+    #[serde(skip)]
+    Thrown {
+        error: JsError,
+        /// What `normalizeOptions` warned of before the throw
+        warnings: Vec<String>,
+    },
 }
 
 /// A JS executor run in `run-executor.js`, forked with an IPC channel
@@ -480,6 +489,17 @@ impl Orchestrator {
                 code: 0,
                 terminal_output: String::new(),
             }),
+            TaskPlan::Thrown { error, .. } => {
+                let logged = match self.process_env_is("NX_VERBOSE_LOGGING", "true") {
+                    true => error.stack(),
+                    false => error.message.clone(),
+                };
+                self.calls().log_error(&logged).await?;
+                Ok(RunOutcome {
+                    code: 1,
+                    terminal_output: error.stack(),
+                })
+            }
         };
         self.st().spawned.remove(&task);
         outcome
