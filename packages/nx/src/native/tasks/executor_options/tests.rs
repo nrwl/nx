@@ -200,6 +200,79 @@ fn tells_what_js_throws_from_what_only_js_knows() {
     ));
 }
 
+/// `run_commands_options` passes no project or cwd, which only these read
+#[test]
+fn the_run_commands_schema_defaults_to_no_project_or_cwd() {
+    let properties = field(&RUN_COMMANDS_SCHEMA, "properties").unwrap();
+    for (name, property) in properties.as_object().unwrap().entries() {
+        let source = field(property, "$default").and_then(|d| field(d, "$source"));
+        assert!(
+            !matches!(
+                source.and_then(JsValue::as_str),
+                Some("projectName" | "workingDirectory")
+            ),
+            "{name}"
+        );
+        assert!(
+            !(field(property, "format").and_then(JsValue::as_str) == Some("path")
+                && field(property, "visible") == Some(&JsValue::Bool(false))),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn leaves_properties_that_are_no_object_to_js() {
+    let task = json(r#"{ "overrides": { "r": { "toFixed": [] } } }"#);
+    for properties in ["5", "true", "false"] {
+        let schema = json(&format!(
+            r#"{{ "properties": {{ "r": {{ "type": "object", "properties": {properties} }} }} }}"#
+        ));
+        assert!(
+            matches!(
+                combine_options_for_executor(&task, &schema, None, None, false),
+                Err(CombineError::Unmirrored(_))
+            ),
+            "{properties}"
+        );
+    }
+}
+
+#[test]
+fn leaves_a_ref_cycle_to_js() {
+    for (definition, options) in [
+        (
+            r##"{ "anyOf": [{ "$ref": "#/definitions/x" }] }"##,
+            r#"{ "a": 1 }"#,
+        ),
+        (
+            r##"{ "anyOf": [{ "$ref": "#/definitions/x" }], "default": 1 }"##,
+            "{}",
+        ),
+        (
+            r##"{ "oneOf": [{ "$ref": "#/definitions/x" }, { "type": "string" }] }"##,
+            r#"{ "a": 1 }"#,
+        ),
+        (
+            r##"{ "allOf": [{ "$ref": "#/definitions/x" }] }"##,
+            r#"{ "a": 1 }"#,
+        ),
+    ] {
+        let task = json(&format!(r#"{{ "overrides": {options} }}"#));
+        let schema = json(&format!(
+            r##"{{ "definitions": {{ "x": {definition} }},
+                 "properties": {{ "a": {{ "$ref": "#/definitions/x" }} }} }}"##
+        ));
+        assert!(
+            matches!(
+                combine_options_for_executor(&task, &schema, None, None, false),
+                Err(CombineError::Unmirrored(_))
+            ),
+            "{definition} {options}"
+        );
+    }
+}
+
 /// Replays `combineOptionsForExecutor`'s results for random input to many
 /// schemas, from `fixtures/gen-schemas-corpus.js`: `fixtures/schemas-corpus.json`,
 /// which `parity-corpora.spec.ts` keeps in step with JS, or `EXECUTOR_OPTIONS_CORPUS`

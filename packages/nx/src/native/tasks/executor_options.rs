@@ -168,7 +168,7 @@ fn combine(
     )?;
     warn_deprecations(&combined, properties, warnings);
     validate::set_defaults(&mut combined, properties, definitions)?;
-    validate::validate_object(&combined, schema, definitions)?;
+    validate::validate_object(&combined, schema, definitions, 0)?;
     apply_verbosity(&mut combined, schema, properties, verbose);
     Ok(combined)
 }
