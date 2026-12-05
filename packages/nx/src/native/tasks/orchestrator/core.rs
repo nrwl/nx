@@ -1205,10 +1205,6 @@ impl Orchestrator {
         if executor.is_ok_and(|e| e.as_deref() == Some("nx:noop")) {
             return Some((TaskPlan::Noop, None));
         }
-        // A TUI JS holds itself has no panes here
-        if self.config.tui_enabled && self.config.tui.is_none() {
-            return None;
-        }
         match self.plan_run_commands(task, extra_env) {
             Some(planned) => Some(planned),
             None => self.plan_fork(task, extra_env).await,
@@ -1378,7 +1374,7 @@ impl Orchestrator {
         match plan {
             TaskPlan::Commands(CommandsPlan { warnings, .. })
             | TaskPlan::Thrown { warnings, .. }
-                if self.config.tui.is_none() =>
+                if !self.config.tui_enabled =>
             {
                 warnings.clone()
             }
