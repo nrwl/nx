@@ -3,6 +3,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import type { ProjectGraph } from '../config/project-graph';
 import type { TaskGraph } from '../config/task-graph';
+import { SchemaError } from '../utils/params';
 import { BatchMessageType } from './batch/batch-messages';
 import { NativeTaskOrchestrator } from './native-task-orchestrator';
 import { pruneTaskGraph } from './prune-task-graph';
@@ -18,6 +19,24 @@ const orchestratorWith = (fields: Record<string, unknown>) =>
   Object.assign(Object.create(NativeTaskOrchestrator.prototype), fields);
 
 describe('NativeTaskOrchestrator', () => {
+  it('hands Rust the message of a schema error a call throws', async () => {
+    const message = "Property 'port' does not match the schema.";
+    const orchestrator = orchestratorWith({
+      handlers: {
+        prepareContinuousTask: async () => {
+          throw new SchemaError(message);
+        },
+      },
+    });
+
+    const error = await orchestrator
+      .host({ kind: 'prepareContinuousTask', payload: {} })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toBe(message);
+  });
+
   it('sends the target whose dotenv files an atomized task reads', () => {
     const projectGraph = {
       nodes: {

@@ -38,6 +38,7 @@ import type { NxArgs } from '../utils/command-line-utils';
 import { getDbConnection, getLocalDbConnection } from '../utils/db-connection';
 import { signalToCode } from '../utils/exit-codes';
 import { logger } from '../utils/logger';
+import { SchemaError } from '../utils/params';
 import {
   output,
   printsTaskOutput,
@@ -1198,7 +1199,13 @@ export class NativeTaskOrchestrator {
       .then(() =>
         PERF_LOGGING ? timed(kind, handler, payload) : handler(payload)
       )
-      .then((result) => result ?? null);
+      .then(
+        (result) => result ?? null,
+        // napi reads a thrown `SchemaError`, which is no `Error`, as "[object Object]"
+        (e) => {
+          throw e instanceof SchemaError ? new Error(e.message) : e;
+        }
+      );
   }
 
   private readonly handlers = {
