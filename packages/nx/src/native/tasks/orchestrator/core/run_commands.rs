@@ -51,7 +51,7 @@ pub(super) const DRAIN_AFTER_EXIT: Duration = Duration::from_secs(1);
 /// Matches `RunningNodeProcess.kill`'s wait for the streams to close
 pub(super) const CLOSE_AFTER_KILL: Duration = Duration::from_secs(1);
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandsPlan {
     pub commands: Vec<String>,
@@ -85,7 +85,7 @@ pub enum TaskPlan {
 }
 
 /// A JS executor run in `run-executor.js`, forked with an IPC channel
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ForkPlan {
     /// `[execPath, ...execArgv, cli]`
@@ -103,6 +103,20 @@ pub struct ForkPlan {
     /// `NX_PREFIX_OUTPUT`: streamed lines start with this project's name
     #[serde(default)]
     pub prefix: Option<String>,
+}
+
+// Commands, argv, messages and envs may hold secrets
+impl std::fmt::Debug for CommandsPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (commands, vars) = (self.commands.len(), self.env.len());
+        write!(f, "CommandsPlan({commands} commands, {vars} vars)")
+    }
+}
+
+impl std::fmt::Debug for ForkPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ForkPlan({} vars)", self.env.len())
+    }
 }
 
 /// How a child's output reaches the terminal as it comes
