@@ -8,6 +8,7 @@ use std::path::Path;
 use super::output_style::CommandStyle;
 use super::run_commands::CommandsPlan;
 use crate::native::tasks::dotenv::DotEnvFiles;
+use crate::native::tasks::executor_options::strict_equals;
 use crate::native::tasks::js_value::{JsObject, JsValue, is_js_whitespace};
 use crate::native::tasks::orchestrator::tokens::{Scope, parse_tokens, render_tokens};
 use yargs::{parse_args_string, parse_unparsed};
@@ -146,13 +147,9 @@ pub fn plan_plain_commands(options: &Object, cx: &mut PlanContext) -> Result<Com
     for (key, value) in from_args.entries().chain(unparsed_args.entries()) {
         parsed_args.set(&key, value.clone());
     }
-    // JS uses an unknown option only if `parsedArgs[k] === unknownOptions[k]`,
-    // which an object never is once `args` replaces it
+    // JS uses an unknown option only if `parsedArgs[k] === unknownOptions[k]`
     for (key, value) in from_args.entries() {
-        if unknown
-            .get(&key)
-            .is_some_and(|u| matches!(u, JsValue::Object(_) | JsValue::Array(_)) || u != value)
-        {
+        if unknown.get(&key).is_some_and(|u| !strict_equals(u, value)) {
             unknown.remove(&key);
         }
     }
