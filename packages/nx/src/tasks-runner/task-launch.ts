@@ -237,14 +237,13 @@ export function planNativeRunCommands(
   }
   if (!plan) return undefined;
   if (declineReadyWhen && plan.readyWhen.length > 0) return undefined;
-  if (warnings.length > 0) {
-    // Left to `launchTask`, which shows them in the TUI
-    if (context.tuiEnabled) return undefined;
-    warnings.forEach((message) => logger.warn(message));
-  }
+  // Left to `launchTask`, which shows them in the TUI
+  if (warnings.length > 0 && context.tuiEnabled) return undefined;
   if (streamOutput) {
     output.logCommand(getPrintableCommandArgsForTask(task).join(' '));
   }
+  // After the command, as `runCommands` logs them in `launchTask`
+  warnings.forEach((message) => logger.warn(message));
   return {
     ...plan,
     kind: 'commands',

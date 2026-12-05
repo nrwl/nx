@@ -222,8 +222,7 @@ function generate(
         (m) => warnings.push(m)
       );
       if (!p) reason = 'undefined';
-      else if (warnings.length) reason = 'warns';
-      else plan = p;
+      else plan = warnings.length ? { ...p, warnings } : p;
     } catch {
       reason = 'throws';
     }

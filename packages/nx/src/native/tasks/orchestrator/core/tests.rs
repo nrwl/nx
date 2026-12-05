@@ -1613,6 +1613,48 @@ fn prints_the_command_as_get_printable_command_args_for_task_does() {
 }
 
 #[test]
+fn rust_logs_run_commands_warnings_after_the_command() {
+    let warning = |id: &str| {
+        format!(
+            "Option \"obj\" was not forwarded to the command for {id} because its value is an object or array. Use \"args\" to pass extra values to the command."
+        )
+    };
+    let options = r#"{ "overrides": { "__overrides_unparsed__": [] }, "options": { "command": "echo hi", "obj": { "x": 1 } } }"#;
+    for id in ["streamed", "quiet", "serve-streamed-here"] {
+        let workspace = tempfile::tempdir().unwrap();
+        let host = FakeHost {
+            workspace: Some(workspace.path().into()),
+            process_env: vars(&[("PATH", "/usr/bin:/bin")]),
+            run_commands_options: HashMap::from([(id.to_string(), options.to_string())]),
+            ..Default::default()
+        };
+        let host = run_on(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
+        let calls: Vec<(String, Value)> = host.calls.borrow().clone();
+        assert!(
+            !calls
+                .iter()
+                .any(|(k, _)| k == "runTask" || k == "startContinuous"),
+            "{calls:#?}"
+        );
+        let printed: Vec<Value> = calls
+            .iter()
+            .filter(|(k, p)| k == "log" || (k == "writeTaskOutput" && p["chunk"] != "hi\n"))
+            .map(|(_, p)| p.get("chunk").cloned().unwrap_or_else(|| p.clone()))
+            .collect();
+        let logged = json!({ "message": warning(id), "error": false, "warning": true });
+        let want = match id {
+            "quiet" => vec![logged],
+            _ => vec![
+                json!(format!("\n> nx run {id}:t\n\n")),
+                logged,
+                json!("> echo hi\r\n\r\n"),
+            ],
+        };
+        assert_eq!(printed, want, "{id}");
+    }
+}
+
+#[test]
 fn a_streamed_run_commands_task_logs_its_command_after_start_tasks() {
     let workspace = tempfile::tempdir().unwrap();
     let host = FakeHost {

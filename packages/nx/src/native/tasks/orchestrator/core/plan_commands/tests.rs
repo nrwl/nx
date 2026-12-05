@@ -34,6 +34,9 @@ fn plan_json(plan: &CommandsPlan) -> Value {
     if let Some(tty) = plan.tty {
         value["tty"] = json!(tty);
     }
+    if !plan.warnings.is_empty() {
+        value["warnings"] = json!(plan.warnings);
+    }
     value
 }
 
@@ -43,6 +46,7 @@ fn plan(input: &str, env: &[(&str, &str)]) -> Result<CommandsPlan, String> {
     plan_plain_commands(
         &options,
         &mut PlanContext {
+            task_id: "proj:t",
             root: "/ws",
             base_env: env
                 .iter()
@@ -176,6 +180,54 @@ fn reads_args_with_yargs_as_parse_args_does() {
         ("--_=1 -- y", true),
     ] {
         assert_eq!(parse_args_string(args).is_err(), throws, "{args}");
+    }
+}
+
+#[test]
+fn warns_of_unknown_options_it_does_not_forward_as_normalize_options_does() {
+    // What `planPlainCommands` warns of, in `Object.keys` order
+    for (overrides, options, command, dropped) in [
+        (
+            "[]",
+            r#"{"command": "echo", "obj": {"x": 1}, "9": [1], "arr": [], "1": {"a": 2}, "flag": true}"#,
+            "echo --flag=true",
+            &["1", "9", "obj", "arr"][..],
+        ),
+        (
+            r#"["--obj.y=2"]"#,
+            r#"{"command": "echo", "obj": {"x": 1}, "arr": [1]}"#,
+            "echo --obj.y=2",
+            &["arr"],
+        ),
+        (
+            "[]",
+            r#"{"command": "echo {args.obj}", "obj": {"x": 1}}"#,
+            "echo [object Object]",
+            &[],
+        ),
+        (
+            "[]",
+            r#"{"commands": [{"command": "echo", "forwardAllArgs": false}], "obj": {"x": 1}}"#,
+            "echo",
+            &[],
+        ),
+        (
+            "[]",
+            r#"{"command": "echo", "args": "--obj.x=1", "obj": {"x": 1}}"#,
+            "echo --obj.x=1",
+            &[],
+        ),
+    ] {
+        let input = format!(
+            r#"{{"overrides": {{"__overrides_unparsed__": {overrides}}}, "options": {options}}}"#
+        );
+        let planned = plan(&input, &[]).unwrap();
+        assert_eq!(planned.commands, [command]);
+        let want: Vec<String> = dropped
+            .iter()
+            .map(|option| format!("Option \"{option}\" was not forwarded to the command for proj:t because its value is an object or array. Use \"args\" to pass extra values to the command."))
+            .collect();
+        assert_eq!(planned.warnings, want, "{options}");
     }
 }
 
@@ -394,6 +446,7 @@ fn matches_plan_plain_commands_on_a_corpus() {
             plan_plain_commands(
                 &o,
                 &mut PlanContext {
+                    task_id: "proj:t",
                     root: "/ws/root",
                     base_env: case.base_env,
                     exec_path: &corpus.exec_path,
@@ -418,5 +471,5 @@ fn matches_plan_plain_commands_on_a_corpus() {
     eprintln!("Left to JS: {left_to_js:#?}");
     assert_eq!(failures, 0);
     // Declining is always safe, so only this catches a slide into it
-    assert!(planned >= 104, "Rust plans only {planned} of the corpus");
+    assert!(planned >= 114, "Rust plans only {planned} of the corpus");
 }

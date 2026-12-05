@@ -1330,6 +1330,7 @@ impl Orchestrator {
         let mut plan = plan_plain_commands(
             &options,
             &mut PlanContext {
+                task_id: &self.id(task),
                 root: &self.config.workspace_root.to_string_lossy(),
                 base_env,
                 exec_path: &self.config.exec_path,
@@ -1345,6 +1346,15 @@ impl Orchestrator {
         };
         plan.prefix = self.prefixed_project(task);
         Some((TaskPlan::Commands(plan), logged))
+    }
+
+    /// Run-commands' warnings, which `launchTask` logs unless the TUI's pane
+    /// gets them
+    fn logged_warnings(&self, plan: &TaskPlan) -> Vec<String> {
+        match plan {
+            TaskPlan::Commands(plan) if self.config.tui.is_none() => plan.warnings.clone(),
+            _ => vec![],
+        }
     }
 
     /// Awaits a task's `processTask`, if it was processed
@@ -1795,9 +1805,10 @@ impl Orchestrator {
         let (outcome, planned) = if let Some((plan, logged)) = plan {
             // Its exit prints nothing
             let printed = !matches!(plan, TaskPlan::Noop);
+            let warnings = self.logged_warnings(&plan);
             self.st().running_discrete.insert(task, false);
             let starting = [task];
-            if invocation_loop.is_some() || logged.is_some() {
+            if invocation_loop.is_some() || logged.is_some() || !warnings.is_empty() {
                 // After `startTasks`, as `runTask` does these; a loop exits the host
                 self.pre_run_steps(&starting, group_id).await?;
                 if let Some(chain) = &invocation_loop {
@@ -1806,6 +1817,9 @@ impl Orchestrator {
                 if let Some(command) = logged {
                     let line = logged_command(&command, self.config.color_supported);
                     self.calls().write_task_output(&line, false).await?;
+                }
+                for warning in &warnings {
+                    self.calls().log_warning(warning).await?;
                 }
                 (self.run_planned(task, plan, is_last_task).await?, printed)
             } else {
