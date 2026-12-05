@@ -115,6 +115,8 @@ pub struct NativeOrchestratorOptions {
     pub bail: bool,
     pub do_not_skip_cache: bool,
     pub tui_enabled: bool,
+    /// `printsTaskOutput(resolvedOutputStyle)`
+    pub prints_task_output: bool,
     /// `picocolors`' `isColorSupported`
     pub color_supported: bool,
     pub cache_failures: bool,
@@ -380,6 +382,7 @@ impl NativeTaskOrchestrator {
             bail: options.bail,
             do_not_skip_cache: options.do_not_skip_cache,
             tui_enabled: options.tui_enabled,
+            prints_task_output: options.prints_task_output,
             pty_supported: pty_supported(),
             color_supported: options.color_supported,
             workspace_root: options.workspace_root.into(),
@@ -738,18 +741,20 @@ impl NativeTaskOrchestrator {
         })
     }
 
-    /// A continuous task's process exited; resolves once that is handled
+    /// A continuous task's process exited; resolves once that is handled,
+    /// with why it failed its check
     #[napi]
     pub fn continuous_task_exited<'env>(
         &self,
         env: &'env Env,
         task_id: String,
         code: i32,
-    ) -> Result<PromiseRaw<'env, ()>> {
+    ) -> Result<PromiseRaw<'env, Option<String>>> {
         self.run_job(env, move |o| {
             async move {
                 let idx = o.task_idx(&task_id)?;
-                o.handle_continuous_task_exit(idx, code).await
+                o.handle_continuous_task_exit(idx, code).await?;
+                Ok(o.readiness_failure_reason(idx))
             }
             .boxed_local()
         })

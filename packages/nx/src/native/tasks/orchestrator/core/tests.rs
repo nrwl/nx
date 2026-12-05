@@ -736,6 +736,7 @@ fn orchestrator(
         // As picocolors with colors on
         color_supported: ids.iter().any(|id| id.contains("colored")),
         notify_task_pids: ids.iter().any(|id| id.contains("unchecked")),
+        prints_task_output: true,
         workspace_root: host
             .workspace
             .clone()
@@ -779,6 +780,35 @@ fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
         .build()
         .unwrap();
     tokio::task::LocalSet::new().block_on(&runtime, future)
+}
+
+/// What Rust printed to stderr through `log`
+fn errors_logged(host: &FakeHost) -> Vec<String> {
+    calls_of(host, "log")
+        .iter()
+        .filter(|c| c["error"] == true)
+        .map(|c| c["message"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Where the `log` call with `message` falls in the host's log, which also
+/// holds rows events
+fn logged_at(host: &FakeHost, message: &str) -> usize {
+    let nth = calls_of(host, "log")
+        .iter()
+        .position(|c| c["message"] == message)
+        .unwrap_or_else(|| panic!("no \"{message}\" in {:#?}", host.calls.borrow()));
+    let log = host.log.borrow();
+    (0..log.len())
+        .filter(|&i| log[i] == "log ")
+        .nth(nth)
+        .unwrap()
+}
+
+fn unchecked_warning(reason: &str) -> String {
+    format!(
+        "{reason} Nothing in this run waits for it to be ready, so it runs without a readiness check."
+    )
 }
 
 fn position(log: &[String], line: &str) -> usize {
@@ -2075,10 +2105,10 @@ fn a_planned_server_warns_it_is_unchecked_once_it_has_started() {
         false,
     );
     let log = host.log.borrow().clone();
+    let [warning] = errors_logged(&host).try_into().unwrap();
     // The TUI drops what is appended to a pane before the process starts
     assert!(
-        position(&log, "taskProcessStarted serve-unchecked")
-            < position(&log, "warnUncheckedReadiness serve-unchecked"),
+        position(&log, "taskProcessStarted serve-unchecked") < logged_at(&host, &warning),
         "{log:#?}"
     );
 }
@@ -2580,17 +2610,12 @@ fn an_invalid_ready_when_leaves_a_server_planned_here_unchecked() {
         json!({ "url": "{env.NX_NO_URL}" }),
         SERVING,
     );
-    let host = run_server(host, async |host, _| {
-        logged(host, "warnUncheckedReadiness serve").await
-    });
-    assert_left_to_rust(&host);
-    let [warned] = calls_of(&host, "warnUncheckedReadiness")
-        .try_into()
-        .unwrap();
-    assert_eq!(
-        warned["reason"],
-        "Task \"serve\" has an invalid \"readyWhen\": \"{env.NX_NO_URL}\" has no value."
+    let warning = unchecked_warning(
+        "Task \"serve\" has an invalid \"readyWhen\": \"{env.NX_NO_URL}\" has no value.",
     );
+    let host = run_server(host, async |host, _| logged_message(host, &warning).await);
+    assert_left_to_rust(&host);
+    assert_eq!(errors_logged(&host), [warning]);
     assert!(calls_of(&host, "setTaskReadiness").is_empty());
 }
 
@@ -2860,10 +2885,56 @@ fn a_server_planned_here_prints_its_command_before_a_hold_on_it() {
     let header = at(&|(kind, payload)| {
         kind == "writeTaskOutput" && payload["chunk"].as_str().unwrap().contains("echo serving")
     });
-    assert!(
-        header < at(&|(kind, _)| kind == "onReadinessHold"),
-        "{calls:#?}"
+    let is_hold = |(kind, payload): &(String, Value)| {
+        kind == "log" && payload["message"] == "Waiting for \"serve-streamed-here\" to be ready..."
+    };
+    assert!(header < at(&is_hold), "{calls:#?}");
+    // Logged once, however often dispatch holds it
+    assert_eq!(calls.iter().filter(|c| is_hold(c)).count(), 1, "{calls:#?}");
+}
+
+/// An orchestrator for `serve` alone, with `configure` applied
+fn configured(configure: fn(&mut OrchestratorConfig)) -> (Rc<FakeHost>, Rc<Orchestrator>) {
+    let (host, mut o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("serve", NONE)],
+        1,
+        false,
     );
+    configure(&mut Rc::get_mut(&mut o).unwrap().config);
+    (host, o)
+}
+
+#[test]
+fn a_hold_is_logged_once_and_only_where_task_output_prints() {
+    let logged = |configure| {
+        let (host, o) = configured(configure);
+        block_on(async {
+            o.log_readiness_holds(&["serve".into()]).await.unwrap();
+            o.log_readiness_holds(&["serve".into()]).await.unwrap();
+        });
+        calls_of(&host, "log")
+    };
+    assert_eq!(
+        logged(|_| {}),
+        [json!({ "message": "Waiting for \"serve\" to be ready...", "error": false })]
+    );
+    // The `summary` style
+    assert_eq!(
+        logged(|c| c.prints_task_output = false),
+        Vec::<Value>::new()
+    );
+    assert_eq!(logged(|c| c.tui_enabled = true), Vec::<Value>::new());
+}
+
+#[test]
+fn a_readiness_message_stays_off_stderr_under_the_tui() {
+    let (host, o) = configured(|c| c.tui_enabled = true);
+    block_on(o.print_readiness_message("serve", "Not ready.")).unwrap();
+    assert_eq!(calls_of(&host, "log"), Vec::<Value>::new());
 }
 
 /// `serve` alone in the graph, so it is the last task and gets a pty
@@ -3163,11 +3234,11 @@ fn a_check_here_starts_its_clock_once_its_process_starts() {
         o.request_stop();
         o.cleanup().await.unwrap();
     });
-    let [failure] = calls_of(&host, "reportReadinessFailure")
+    let [failure] = errors_logged(&host)
         .try_into()
         .unwrap_or_else(|_| panic!("{:#?}", host.log.borrow()));
     assert_eq!(
-        failure["message"],
+        failure,
         ready_when::timeout_message(&id, 1, "logMatches \"never printed\"")
     );
     // After the logged command and its header
@@ -3273,13 +3344,11 @@ fn a_log_check_here_times_out_on_a_match_only_in_the_command_header() {
         logged(host, "publishReadiness serve").await
     });
     assert_left_to_rust(&host);
-    let [failure] = calls_of(&host, "reportReadinessFailure")
-        .try_into()
-        .unwrap();
-    assert_eq!(
-        failure["message"],
-        ready_when::timeout_message("serve", 300, "logMatches \"serving\"")
-    );
+    let failure = ready_when::timeout_message("serve", 300, "logMatches \"serving\"");
+    assert_eq!(errors_logged(&host), [failure.as_str()]);
+    // Kept with its output
+    let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
+    assert_eq!(exit["readinessFailure"], failure);
 }
 
 /// Rows in which another process runs `serve`, which is ready

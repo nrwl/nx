@@ -452,7 +452,7 @@ impl Orchestrator {
             if let Some(reason) = &check.unchecked_reason {
                 // A planned run warns once its pane exists
                 if !planned {
-                    self.calls().warn_unchecked_readiness(&id, reason).await?;
+                    self.warn_unchecked_readiness(&id, reason).await?;
                 }
                 // No probe settles the row, and a waiter elsewhere polls it
                 self.publish_readiness(&id, TaskReadiness::Failed, None)
@@ -524,7 +524,7 @@ impl Orchestrator {
             self.calls().start_shared_task(&id).await?;
         }
         if let Some(reason) = &check.unchecked_reason {
-            self.calls().warn_unchecked_readiness(&id, reason).await?;
+            self.warn_unchecked_readiness(&id, reason).await?;
         }
         if let (Some(timeout_ms), Some(timeout_message)) =
             (check.wait_timeout_ms, check.wait_timeout_message)
@@ -630,7 +630,7 @@ impl Orchestrator {
         let warn = async {
             if let Some(reason) = &unchecked {
                 handle.wait_started().await;
-                self.calls().warn_unchecked_readiness(&id, reason).await?;
+                self.warn_unchecked_readiness(&id, reason).await?;
             }
             anyhow::Ok(())
         };
@@ -655,9 +655,10 @@ impl Orchestrator {
             // A JS handle hears all of its output before the exit
             handle.output_drained().await;
             // Its exit is handled even when its output is lost
+            let failure = self.readiness_failure_reason(task);
             if let Err(e) = self
                 .calls()
-                .continuous_task_output(&id, code, &output)
+                .continuous_task_output(&id, code, &output, failure.as_deref())
                 .await
             {
                 self.calls()
@@ -976,8 +977,7 @@ impl Orchestrator {
                 return Err(ReadinessError::Other(wait.timeout_message.clone()));
             }
             if report_holds {
-                self.calls()
-                    .on_readiness_hold(&[producer.to_string()])
+                self.log_readiness_holds(&[producer.to_string()])
                     .await
                     .map_err(other)?;
             }
@@ -1043,9 +1043,10 @@ impl Orchestrator {
             !matches!(e, ReadinessError::NotReady(_)) && self.config.waited_producers.contains(&id);
         match group_id {
             Some(group_id) if fails_producer => {
-                self.calls()
-                    .report_readiness_failure(&id, e.message())
-                    .await?;
+                self.print_readiness_message(&id, e.message()).await?;
+                self.st()
+                    .readiness_failure_reasons
+                    .insert(task, e.message().to_string());
                 let this = Rc::clone(self);
                 let message = e.message().to_string();
                 let task_id = id.clone();
@@ -1075,6 +1076,53 @@ impl Orchestrator {
             }
         }
         self.settle_readiness(task, Err(e));
+        Ok(())
+    }
+
+    /// Why `task` failed its check, if it did
+    pub fn readiness_failure_reason(&self, task: TaskIdx) -> Option<String> {
+        self.st
+            .borrow()
+            .readiness_failure_reasons
+            .get(&task)
+            .cloned()
+    }
+
+    /// `Waiting for "{producer}" to be ready...`, once per producer
+    pub(super) async fn log_readiness_holds(&self, producer_ids: &[String]) -> anyhow::Result<()> {
+        if self.config.tui_enabled || !self.config.prints_task_output {
+            return Ok(());
+        }
+        for id in producer_ids {
+            if self.st().waiting_logged.insert(id.clone()) {
+                self.calls()
+                    .log(&format!("Waiting for \"{id}\" to be ready..."))
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn warn_unchecked_readiness(&self, id: &str, reason: &str) -> anyhow::Result<()> {
+        let message = format!(
+            "{reason} Nothing in this run waits for it to be ready, so it runs without a readiness check."
+        );
+        self.print_readiness_message(id, &message).await
+    }
+
+    /// In the task's pane under the TUI, otherwise on stderr
+    pub(super) async fn print_readiness_message(
+        &self,
+        id: &str,
+        message: &str,
+    ) -> anyhow::Result<()> {
+        if !self.config.tui_enabled {
+            return self.calls().log_error(message).await;
+        }
+        // A run with no `AppLifeCycle` has no pane, here or in JS
+        if let Some(tui) = &self.config.tui {
+            tui.append_plain_task_output(id.to_string(), format!("\r\n{message}\r\n"));
+        }
         Ok(())
     }
 

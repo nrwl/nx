@@ -267,7 +267,6 @@ export class NativeTaskOrchestrator {
     Promise<{ code: number; terminalOutput: string }>
   >();
   private runningRunCommandsTasks = new Map<string, RunningTask>();
-  private waitingLogged = new Set<string>();
   private readonly runningTasksService = getProcessRunningTasksService();
   private readonly waitedProducers: Set<string>;
   // Deduplicated, for the readyWhen inputs Rust reads
@@ -286,7 +285,6 @@ export class NativeTaskOrchestrator {
   private readySignal: ReadySignalServer | undefined;
   private readinessProbes = new Set<Promise<void>>();
   private probeAborts = new Map<string, AbortController>();
-  private readinessFailureReasons = new Map<string, string>();
   private disposed = false;
   private continuousTaskExitHandled = new Map<string, Promise<void>>();
   private signalHandlers: Array<[NodeJS.Signals, () => void]> = [];
@@ -362,6 +360,7 @@ export class NativeTaskOrchestrator {
         doNotSkipCache:
           options.skipNxCache === false || options.skipNxCache === undefined,
         tuiEnabled: this.tuiEnabled,
+        printsTaskOutput: printsTaskOutput(this.resolvedOutputStyle),
         colorSupported: pc.isColorSupported,
         cacheFailures: process.env.NX_CACHE_FAILURES == 'true',
         batch: options.batch,
@@ -918,10 +917,12 @@ export class NativeTaskOrchestrator {
     taskId,
     code,
     terminalOutput,
+    readinessFailure,
   }: {
     taskId: string;
     code: number;
     terminalOutput: string;
+    readinessFailure?: string | null;
   }) {
     const task = this.task(taskId);
     this.printPlannedTaskOutput({ taskId, code, terminalOutput });
@@ -929,19 +930,21 @@ export class NativeTaskOrchestrator {
       writeFileSync(this.cache.temporaryOutputPath(task), terminalOutput);
       this.tasksWithPersistedOutput.add(taskId);
     }
-    this.recordContinuousTerminalOutput(task);
+    this.recordContinuousTerminalOutput(task, readinessFailure);
     this.nativeRunningTasks.get(taskId)?.exited(code, terminalOutput);
     this.nativeRunningTasks.delete(taskId);
   }
 
-  private recordContinuousTerminalOutput(task: Task) {
+  private recordContinuousTerminalOutput(
+    task: Task,
+    readinessFailure?: string | null
+  ) {
     if (!task.hash) return;
     try {
       const outputPath = this.cache.temporaryOutputPath(task);
       // The runner's exit handler wrote the child's transcript alone
-      const reason = this.readinessFailureReasons.get(task.id);
-      if (reason) {
-        appendFileSync(outputPath, `\n${reason}\n`);
+      if (readinessFailure) {
+        appendFileSync(outputPath, `\n${readinessFailure}\n`);
       }
       const { size } = statSync(outputPath);
       this.cache.recordTerminalOutputs([{ hash: task.hash, size }]);
@@ -964,17 +967,21 @@ export class NativeTaskOrchestrator {
             // Synchronously, as TaskOrchestrator's exit handler effectively does
             this.releaseRow(task.id);
           }
+          let readinessFailure: string | null | undefined;
           try {
             // After dispose there is no run left to report to, as in JS
             if (!this.disposed) {
-              await this.native.continuousTaskExited(task.id, code);
+              readinessFailure = await this.native.continuousTaskExited(
+                task.id,
+                code
+              );
             }
           } catch (e) {
             console.error(`Failed to handle the exit of ${task.id}:`, e);
           }
           if (owned) {
             // After the runner's own exit handler, which wrote the file
-            this.recordContinuousTerminalOutput(task);
+            this.recordContinuousTerminalOutput(task, readinessFailure);
           }
           resolve();
         });
@@ -1438,19 +1445,6 @@ export class NativeTaskOrchestrator {
       );
     },
 
-    onReadinessHold: async ({ producerIds }: { producerIds: string[] }) => {
-      for (const producerId of producerIds) {
-        if (
-          !this.waitingLogged.has(producerId) &&
-          !this.tuiEnabled &&
-          printsTaskOutput(this.resolvedOutputStyle)
-        ) {
-          this.waitingLogged.add(producerId);
-          console.log(`Waiting for "${producerId}" to be ready...`);
-        }
-      }
-    },
-
     setEstimatedTaskTimings: async ({
       timings,
     }: {
@@ -1881,6 +1875,7 @@ export class NativeTaskOrchestrator {
       taskId: string;
       code: number;
       terminalOutput: string;
+      readinessFailure: string | null;
     }) => this.continuousTaskOutput(args),
 
     startSharedTask: async ({ taskId }: { taskId: string }) => {
@@ -1908,25 +1903,6 @@ export class NativeTaskOrchestrator {
 
     // Called once the task's process has started: the TUI replaces the task's
     // terminal when it starts, dropping output appended before
-    warnUncheckedReadiness: async ({
-      taskId,
-      reason,
-    }: {
-      taskId: string;
-      reason: string;
-    }) => {
-      const message = `${reason} Nothing in this run waits for it to be ready, so it runs without a readiness check.`;
-      if (this.tuiEnabled) {
-        this.options.lifeCycle.appendTaskOutput?.(
-          taskId,
-          `\r\n${message}\r\n`,
-          false
-        );
-      } else {
-        console.warn(message);
-      }
-    },
-
     abortReadinessProbe: async ({ taskId }: { taskId: string }) => {
       this.probeAborts.get(taskId)?.abort();
     },
@@ -1938,25 +1914,6 @@ export class NativeTaskOrchestrator {
       const stopped = Promise.allSettled(this.readinessProbes);
       this.readySignal?.close();
       await stopped;
-    },
-
-    reportReadinessFailure: async ({
-      taskId,
-      message,
-    }: {
-      taskId: string;
-      message: string;
-    }) => {
-      if (this.tuiEnabled) {
-        this.options.lifeCycle.appendTaskOutput?.(
-          taskId,
-          `\r\n${message}\r\n`,
-          false
-        );
-      } else {
-        console.error(message);
-      }
-      this.readinessFailureReasons.set(taskId, message);
     },
 
     setEndTime: async ({ taskId }: { taskId: string }) => {
