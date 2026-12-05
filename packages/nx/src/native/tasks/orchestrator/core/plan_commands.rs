@@ -357,7 +357,7 @@ fn process_env(
         for key in ["NX_SKIP_NX_CACHE", "NX_TASK_TARGET_CONFIGURATION"] {
             if local.contains_key(key) && !cx.base_env.contains_key(key) {
                 return Err(format!(
-                    "JS leaves {key} undefined, which hides the envFile's value"
+                    "JS leaves {key} undefined, which hides it from references in the envFile"
                 ));
             }
         }

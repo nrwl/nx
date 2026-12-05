@@ -30,7 +30,7 @@ describe('the corpora Rust replays', () => {
     );
   });
 
-  // Its plans hold POSIX paths
+  // planPlainCommands plans nothing on Windows
   it.skipIf(process.platform === 'win32')(
     'hold what planPlainCommands returns',
     () => {
