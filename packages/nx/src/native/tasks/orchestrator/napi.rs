@@ -1,4 +1,5 @@
 use crate::native::metrics::collector::TaskProcessRegistrar;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -20,8 +21,8 @@ use crate::native::tasks::types::TaskGraph;
 
 use super::core::{
     BatchGraph, EstimatesSource, LivePids, Orchestrator, OrchestratorConfig, ProbeVerdict,
-    ProcessEnv, ProducerWait, ReadyWait, RemoteCache, RemoteCacheSource, StartOutcome, TaskStatic,
-    kill_live_pids,
+    ProcessEnv, ProducerWait, ReadyWait, RemoteCache, RemoteCacheSource, StartOutcome, TaskRows,
+    TaskStatic, kill_live_pids,
 };
 use super::graph::{IndexedTaskGraph, OrchestratorTaskGraph};
 use super::hashing::{NativeHasher, TaskHashing};
@@ -437,28 +438,16 @@ impl NativeTaskOrchestrator {
                                 history.get_estimated_task_timings(targets)
                             }) as EstimatesSource
                         });
-                    // Reads only: claims go through JS's process-wide service
-                    let reader = db
+                    let rows = db
                         .and_then(|db| RunningTasksService::new(&External::new(db)).ok())
-                        .map(Rc::new);
-                    let readiness_source = reader.clone().map(|reader| {
-                        Box::new(move |id: &str| {
-                            reader.get_task_readiness(id.to_string()).ok().flatten()
-                        }) as Box<dyn Fn(&str) -> _>
-                    });
-                    let ready_url_source = reader.map(|reader| {
-                        Box::new(move |id: &str| {
-                            reader.get_task_ready_url(id.to_string()).ok().flatten()
-                        }) as Box<dyn Fn(&str) -> _>
-                    });
+                        .map(|rows| Box::new(RefCell::new(rows)) as Box<dyn TaskRows>);
                     let orchestrator = Orchestrator::new(
                         Rc::new(TsfnHost(host)),
                         graph,
                         config,
                         statics,
                         tracker,
-                        readiness_source,
-                        ready_url_source,
+                        rows,
                         estimates_source,
                         cache,
                         Some(Box::new(|| {

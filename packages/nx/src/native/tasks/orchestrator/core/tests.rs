@@ -15,12 +15,15 @@ use super::super::hashing::{PartialHash, TaskHashing};
 use super::super::host::{BatchFork, Host, TaskResult, TaskStatus};
 use super::{
     EstimatesSource, ForkPlan, LocalCache, Orchestrator, OrchestratorConfig, ProcessEnv,
-    RemoteCache, RemoteCacheSource, TaskPlan, TaskStatic,
+    RemoteCache, RemoteCacheSource, TaskPlan, TaskRows, TaskStatic,
 };
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
+use crate::native::db::initialize::initialize_db;
+use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::types::{TaskGraphEdge, TaskTarget};
 use crate::native::workspace::outputs_tracking::OutputFile;
+use napi::bindgen_prelude::External;
 
 /// Holds `hits` by hash, `(code, terminal output)`, and records each write
 #[derive(Default)]
@@ -128,6 +131,8 @@ struct FakeHost {
     continuous_output_delay: Duration,
     /// Given to the orchestrator
     tracker: RefCell<Option<TaskInvocationTracker>>,
+    /// Given to the orchestrator in place of `FakeRows`
+    rows: RefCell<Option<Box<dyn TaskRows>>>,
     /// The workspace root and `process.env`, for task envs
     workspace: Option<std::path::PathBuf>,
     process_env: HashMap<String, String>,
@@ -268,7 +273,9 @@ fn plan(id: &str) -> Value {
         return plan;
     }
     let command = match id {
-        "serve" | "serve-unchecked" | "serve-streamed" => "echo serving; sleep 30",
+        "serve" | "serve-unchecked" | "serve-streamed" | "serve-ready-on-start" => {
+            "echo serving; sleep 30"
+        }
         "serve-late" => "echo serving; sleep 5",
         "serve-crash" => "echo up; exit 3",
         _ if id.starts_with("slowest") => "sleep 2",
@@ -509,10 +516,12 @@ impl Host for FakeHost {
                 "finishBatch" => json!([{ "taskId": "a", "status": "success", "code": 0 }]),
                 "forkTaskGraph" => json!(r#"{"g":1}"#),
                 "runTask" => json!({ "plan": plan(&ids[0]) }),
-                "serviceGetRunningTasks" => json!([]),
-                "resolveContinuousLaunch" => match ids[0].contains("unchecked") {
-                    true => json!({ "uncheckedReason": "Its readyWhen is invalid." }),
-                    false => json!({}),
+                "resolveContinuousLaunch" => match ids[0].as_str() {
+                    id if id.contains("unchecked") => {
+                        json!({ "uncheckedReason": "Its readyWhen is invalid." })
+                    }
+                    id if id.contains("ready-on-start") => json!({ "readyOnStart": true }),
+                    _ => json!({}),
                 },
                 "startContinuous" => {
                     tokio::time::sleep(self.start_continuous_delay).await;
@@ -589,6 +598,37 @@ fn run_on(
         }
     });
     host
+}
+
+/// Logs each write in the host's log. No other process runs anything.
+struct FakeRows(Rc<FakeHost>);
+
+impl FakeRows {
+    fn log(&self, kind: &str, id: &str) -> anyhow::Result<()> {
+        self.0.log.borrow_mut().push(format!("{kind} {id}"));
+        Ok(())
+    }
+}
+
+impl TaskRows for FakeRows {
+    fn running(&self, _: &[String]) -> anyhow::Result<Vec<String>> {
+        Ok(vec![])
+    }
+    fn claim(&self, id: &str) -> anyhow::Result<()> {
+        self.log("claimRow", id)
+    }
+    fn release(&self, id: &str) -> anyhow::Result<()> {
+        self.log("releaseRow", id)
+    }
+    fn readiness(&self, _: &str) -> anyhow::Result<Option<TaskReadiness>> {
+        Ok(None)
+    }
+    fn publish(&self, id: &str, _: TaskReadiness, _: Option<&str>) -> anyhow::Result<()> {
+        self.log("publishReadiness", id)
+    }
+    fn ready_url(&self, _: &str) -> anyhow::Result<Option<String>> {
+        Ok(None)
+    }
 }
 
 fn orchestrator(
@@ -685,14 +725,17 @@ fn orchestrator(
         ..Default::default()
     };
     let tracker = host.tracker.take();
+    let rows = host
+        .rows
+        .take()
+        .unwrap_or_else(|| Box::new(FakeRows(Rc::clone(&host))));
     let o = Orchestrator::new(
         Rc::clone(&host) as Rc<dyn Host>,
         Arc::new(graph),
         config,
         statics,
         tracker,
-        None,
-        None,
+        Some(rows),
         None,
         cache,
         http_cache_source,
@@ -816,7 +859,6 @@ fn estimates_come_from_task_history_not_the_host() {
         Arc::new(graph),
         OrchestratorConfig::default(),
         statics,
-        None,
         None,
         None,
         Some(source),
@@ -2034,13 +2076,16 @@ fn a_server_killed_while_its_header_is_written_does_not_keep_running() {
 }
 
 /// Runs `serve-unchecked`, needed by `app`, until the run ends or fails
-fn run_unchecked_server(host: FakeHost) -> (Rc<FakeHost>, anyhow::Result<()>) {
+fn run_ready_on_start_server(host: FakeHost) -> (Rc<FakeHost>, anyhow::Result<()>) {
     let (host, o) = orchestrator(
         host,
         Arc::default(),
         false,
         false,
-        &[("serve-unchecked", NONE), ("app", &["~serve-unchecked"])],
+        &[
+            ("serve-ready-on-start", NONE),
+            ("app", &["~serve-ready-on-start"]),
+        ],
         1,
         false,
     );
@@ -2067,8 +2112,8 @@ fn run_unchecked_server(host: FakeHost) -> (Rc<FakeHost>, anyhow::Result<()>) {
 #[test]
 fn a_planned_server_whose_start_then_fails_is_killed() {
     let started = std::time::Instant::now();
-    let (host, result) = run_unchecked_server(FakeHost {
-        failing_calls: vec!["servicePublishReadiness"],
+    let (host, result) = run_ready_on_start_server(FakeHost {
+        failing_calls: vec!["setTaskReadiness"],
         ..Default::default()
     });
     assert!(result.is_err());
@@ -2078,15 +2123,63 @@ fn a_planned_server_whose_start_then_fails_is_killed() {
     // Released by its run, as it ends
     let log = host.log.borrow().clone();
     assert!(
-        log.contains(&"serviceRemoveRunningTask serve-unchecked".to_string()),
+        log.contains(&"releaseRow serve-ready-on-start".to_string()),
         "{log:#?}"
     );
 }
 
 #[test]
+fn a_server_holds_its_row_until_it_stops() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rows.db");
+    let open = || {
+        RunningTasksService::new(&External::new(Arc::new(Mutex::new(
+            initialize_db(&path).unwrap(),
+        ))))
+        .unwrap()
+    };
+    let mut elsewhere = open();
+    let id = "serve-ready-on-start".to_string();
+    let host = FakeHost {
+        rows: RefCell::new(Some(Box::new(RefCell::new(open())))),
+        ..Default::default()
+    };
+    let (_host, o) = orchestrator(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[(&id, NONE), ("app", &["~serve-ready-on-start"])],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        o.run_loops(1, 1).await.unwrap();
+        assert_eq!(
+            elsewhere.get_running_tasks(vec![id.clone()]).unwrap(),
+            std::slice::from_ref(&id)
+        );
+        assert_eq!(
+            elsewhere.get_task_readiness(id.clone()).unwrap(),
+            Some(TaskReadiness::Ready)
+        );
+        o.request_stop();
+        o.cleanup().await.unwrap();
+        let runs: Vec<_> = o.st.borrow().continuous_runs.values().cloned().collect();
+        futures::future::join_all(runs).await;
+    });
+    assert_eq!(
+        elsewhere.get_running_tasks(vec![id.clone()]).unwrap(),
+        Vec::<String>::new()
+    );
+    assert_eq!(elsewhere.get_task_readiness(id).unwrap(), None);
+}
+
+#[test]
 fn a_stop_kills_a_planned_server_still_starting() {
     let host = FakeHost {
-        slow_calls: vec![("servicePublishReadiness", Duration::from_millis(300))],
+        slow_calls: vec![("setTaskReadiness", Duration::from_millis(300))],
         ..Default::default()
     };
     let (host, o) = orchestrator(
@@ -2094,7 +2187,10 @@ fn a_stop_kills_a_planned_server_still_starting() {
         Arc::default(),
         false,
         false,
-        &[("serve-unchecked", NONE), ("app", &["~serve-unchecked"])],
+        &[
+            ("serve-ready-on-start", NONE),
+            ("app", &["~serve-ready-on-start"]),
+        ],
         1,
         false,
     );
@@ -2106,7 +2202,7 @@ fn a_stop_kills_a_planned_server_still_starting() {
                 .log
                 .borrow()
                 .iter()
-                .any(|l| l == "servicePublishReadiness serve-unchecked")
+                .any(|l| l == "setTaskReadiness serve-ready-on-start")
             {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
@@ -2188,7 +2284,7 @@ fn a_continuous_task_that_exits_while_needed_fails() {
     let log = host.log.borrow().clone();
     // Its row goes first, so a failed output call cannot strand it
     assert!(
-        position(&log, "serviceRemoveRunningTask serve-crash")
+        position(&log, "releaseRow serve-crash")
             < position(&log, "continuousTaskOutput serve-crash"),
         "{log:#?}"
     );
