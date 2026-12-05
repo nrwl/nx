@@ -2503,8 +2503,9 @@ fn set_group(groups: &mut Vec<bool>, i: usize, value: bool) {
 }
 
 /// `getPrintableCommandArgsForTask(task).join(' ')`, from the `overrides` in
-/// `json`; None where JS would print something else or throw
+/// `json`; None where JS would throw
 fn printable_command(task: &OrchestratorTask, json: &str) -> Option<String> {
+    use crate::native::tasks::js_value::JsValue;
     #[derive(serde::Deserialize)]
     struct WithOverrides {
         overrides: Overrides,
@@ -2512,9 +2513,21 @@ fn printable_command(task: &OrchestratorTask, json: &str) -> Option<String> {
     #[derive(serde::Deserialize)]
     struct Overrides {
         #[serde(rename = "__overrides_unparsed__")]
-        unparsed: Vec<String>,
+        unparsed: JsValue,
     }
     let WithOverrides { overrides } = serde_json::from_str(json).ok()?;
+    // As JS spreads it, and `join` writes each item
+    let unparsed: Vec<String> = match overrides.unparsed {
+        JsValue::String(s) => s.chars().map(String::from).collect(),
+        JsValue::Array(items) => items
+            .iter()
+            .map(|item| match item {
+                JsValue::Null => String::new(),
+                item => item.template(),
+            })
+            .collect(),
+        _ => return None,
+    };
     let target = match task.target.contains(':') {
         true => format!("\"{}\"", task.target),
         false => task.target.clone(),
@@ -2527,7 +2540,7 @@ fn printable_command(task: &OrchestratorTask, json: &str) -> Option<String> {
         "run".to_string(),
         format!("{}:{target}{configuration}", task.project),
     ];
-    args.extend(overrides.unparsed);
+    args.extend(unparsed);
     Some(args.join(" "))
 }
 
