@@ -177,10 +177,11 @@ pub(super) struct SpawnedTask {
     done: watch::Sender<bool>,
     /// A server's `logMatches` check, until its output matches
     log_check: RefCell<Option<(LogMatcher, oneshot::Sender<()>)>>,
-    /// A JS handle's `onOutput` once it subscribes: each chunk with whether it
-    /// is a command header, and a receiver that settles once all reached JS
+    /// The output of a task a JS handle stands for, from its start: each chunk
+    /// with whether it is a command header, and a receiver that settles once
+    /// all reached JS
     output_watch: RefCell<Option<(OutputSender, oneshot::Receiver<()>)>>,
-    /// Whether that output goes on to JS, where a handle may read it
+    /// Whether that output is sent on to JS, where a handle may read it
     pub(super) output_wanted: Cell<bool>,
 }
 
@@ -231,7 +232,7 @@ impl SpawnedTask {
     }
 
     /// The chunks for a JS handle, and a sender to settle once all reached
-    /// JS; `None` if it already subscribed
+    /// JS; `None` if it is already watched
     pub(super) fn watch_output(&self) -> Option<(OutputChunks, oneshot::Sender<()>)> {
         let mut watch = self.output_watch.borrow_mut();
         if watch.is_some() {
@@ -244,6 +245,9 @@ impl SpawnedTask {
     }
 
     fn forward(&self, text: &str, header: bool) {
+        if !self.output_wanted.get() {
+            return;
+        }
         if let Some((sender, _)) = &*self.output_watch.borrow() {
             let _ = sender.send((text.to_string(), header));
         }
@@ -1177,10 +1181,10 @@ impl Orchestrator {
 #[cfg(test)]
 mod tests {
     use super::{CommandsPlan, SpawnedTask, message_to_code, uses_pty};
+    use napi::Either;
 
-    #[test]
-    fn a_settled_log_check_reads_no_more_output() {
-        let handle = SpawnedTask {
+    fn handle() -> SpawnedTask {
+        SpawnedTask {
             pids: Default::default(),
             kill: Default::default(),
             resignals: Default::default(),
@@ -1189,7 +1193,30 @@ mod tests {
             log_check: Default::default(),
             output_watch: Default::default(),
             output_wanted: Default::default(),
-        };
+        }
+    }
+
+    #[test]
+    fn a_kill_keeps_the_code_js_gives_its_signal() {
+        let handle = handle();
+        let name = |s: &str| Some(Either::A(s.to_string()));
+        for (signal, sent, code) in [
+            (None, "SIGTERM", 143),
+            (name("SIGHUP"), "SIGHUP", 129),
+            (name("SIGINT"), "SIGINT", 130),
+            (name("SIGQUIT"), "SIGQUIT", 131),
+            (name("SIGTERM"), "SIGTERM", 143),
+            (name("SIGKILL"), "SIGKILL", 128),
+            (Some(Either::B(2)), "SIGINT", 128),
+        ] {
+            assert_eq!(handle.mark_killed(signal.as_ref()), sent);
+            assert_eq!(handle.killed_code(), Some(code), "{signal:?}");
+        }
+    }
+
+    #[test]
+    fn a_settled_log_check_reads_no_more_output() {
+        let handle = handle();
         drop(handle.watch_log(vec!["ready".into()]));
         handle.tap("still starting");
         assert!(handle.log_check.borrow().is_none());

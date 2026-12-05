@@ -898,15 +898,12 @@ export class NativeTaskOrchestrator {
       this.readySignal ??= new ReadySignalServer();
       Object.assign(launch.env, await this.readySignal.env(taskId));
     }
-    // A log check reads the output of a process JS started
-    let plan =
+    // A log check reads the output of a process JS started. A JS handle
+    // keeps running what a run-commands `readyWhen` run leaves after its match.
+    const plan =
       launch.readyWhen?.kind !== 'logMatches'
-        ? this.plan(task, launch.streamOutput, launch.env)
+        ? this.plan(task, launch.streamOutput, launch.env, jsHandle)
         : undefined;
-    // Rust's run of it ends at the match, leaving commands only JS can kill
-    if (jsHandle && plan?.kind === 'commands' && plan.readyWhen.length) {
-      plan = undefined;
-    }
     if (plan) {
       if (jsProbes) {
         this.startReadinessProbe(taskId);
@@ -944,16 +941,19 @@ export class NativeTaskOrchestrator {
     terminalOutput: string;
     readinessFailure?: string | null;
   }) {
-    const task = this.task(taskId);
-    // First, so a failed write below cannot leave a JS handle hanging
-    this.nativeRunningTasks.get(taskId)?.exited(code, terminalOutput);
-    this.nativeRunningTasks.delete(taskId);
-    this.printPlannedTaskOutput({ taskId, code, terminalOutput });
-    if (task.hash) {
-      writeFileSync(this.cache.temporaryOutputPath(task), terminalOutput);
-      this.tasksWithPersistedOutput.add(taskId);
+    try {
+      const task = this.task(taskId);
+      this.printPlannedTaskOutput({ taskId, code, terminalOutput });
+      if (task.hash) {
+        writeFileSync(this.cache.temporaryOutputPath(task), terminalOutput);
+        this.tasksWithPersistedOutput.add(taskId);
+      }
+      this.recordContinuousTerminalOutput(task, readinessFailure);
+    } finally {
+      // As a JS handle's caller hears its exit after JS handled it
+      this.nativeRunningTasks.get(taskId)?.exited(code, terminalOutput);
+      this.nativeRunningTasks.delete(taskId);
     }
-    this.recordContinuousTerminalOutput(task, readinessFailure);
   }
 
   private recordContinuousTerminalOutput(
@@ -1193,11 +1193,18 @@ export class NativeTaskOrchestrator {
   private plan(
     task: Task,
     streamOutput: boolean,
-    env: NodeJS.ProcessEnv
+    env: NodeJS.ProcessEnv,
+    declineReadyWhen = false
   ): NativePlan | undefined {
     const context = this.launchContext();
     return (
-      planNativeRunCommands(context, task, streamOutput, env) ??
+      planNativeRunCommands(
+        context,
+        task,
+        streamOutput,
+        env,
+        declineReadyWhen
+      ) ??
       planNativeFork(context, task, streamOutput, env, () =>
         this.fullTaskGraphJson()
       )

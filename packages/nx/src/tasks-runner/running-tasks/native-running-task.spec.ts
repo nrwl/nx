@@ -13,6 +13,8 @@ describe('NativeRunningTask', () => {
     const exits: [number, string][] = [];
     task.onExit((code, terminalOutput) => exits.push([code, terminalOutput]));
     const results = task.getResults();
+    task.returned();
+    await nextTurn();
 
     task.exited(130, 'out');
     task.exited(1, 'again');
@@ -29,7 +31,7 @@ describe('NativeRunningTask', () => {
     ]);
   });
 
-  it('hands its first callback the output from before it subscribed', async () => {
+  it('hands each callback that subscribes as it is returned the output so far', async () => {
     const { task, watch } = handle();
     const first: [string, boolean?][] = [];
     const second: [string, boolean?][] = [];
@@ -49,7 +51,26 @@ describe('NativeRunningTask', () => {
       ['> serve', true],
       ['ready', false],
     ]);
-    expect(second).toEqual([['ready', false]]);
+    expect(second).toEqual(first);
+  });
+
+  it('holds an exit that comes before it is returned until its output is heard', async () => {
+    const { task } = handle();
+    const heard: unknown[][] = [];
+    task.output('port in use', false);
+    task.exited(1, 'port in use');
+    task.returned();
+    task.onExit((code) => heard.push(['exit', code]));
+    task.onOutput((output) => heard.push(['output', output]));
+    expect(heard).toEqual([['output', 'port in use']]);
+
+    await nextTurn();
+    expect(heard).toEqual([
+      ['output', 'port in use'],
+      ['exit', 1],
+    ]);
+    task.onOutput((output) => heard.push(['output', output]));
+    expect(heard).toHaveLength(2);
   });
 
   it('stops output nothing subscribed to as it was returned, until something does', async () => {
