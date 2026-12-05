@@ -30,6 +30,7 @@ export {
   applyDaemonEnvFromClient,
   getGraphTimeDotEnvForTask,
   hashDaemonClientEnv,
+  readLockFileSnapshot,
   resolveStartupHost,
 } from 'nx/src/devkit-internals';
 
@@ -82,6 +83,7 @@ export {
   determineProjectNameAndRootOptions,
   ensureRootProjectName,
   resolveImportPath,
+  type ProjectNameAndRootOptions,
 } from './src/generators/project-name-and-root-utils';
 export { isInteractive } from './src/generators/prompt';
 export {
@@ -103,6 +105,7 @@ export {
 export {
   assertSupportedInstalledPackageVersion,
   assertSupportedPackageVersion,
+  getNpmAliasRange,
   getResolvedPackageVersion,
   getSatisfyingInstalledPackageVersion,
 } from './src/utils/version-floor';
@@ -116,6 +119,14 @@ export {
   calculateHashesForCreateNodes,
 } from './src/utils/calculate-hash-for-create-nodes';
 export { loadConfigFile, clearRequireCache } from './src/utils/config-utils';
+export {
+  assertUniqueConfigTargetNames,
+  createConfigFileTargetResolver,
+  type ConfigFileEntry,
+  type ConfigFileNamePatterns,
+  type ConfigFileTargetNames,
+  type ConfigFileTargets,
+} from './src/utils/config-files';
 export {
   isRequireEsmRaceError,
   retryOnRequireEsmRace,
@@ -146,6 +157,11 @@ export {
   type TestFileDirective,
 } from './src/utils/test-file-directives';
 export { dependsOnProjects } from './src/utils/test-file-depends-on';
+export {
+  ensureClassicTypescript,
+  ensureTypescript,
+} from './src/utils/ensure-typescript';
+export * as tsquery from './src/utils/tsquery';
 export { hasIgnoreServerInputsDirective } from './src/utils/ignore-server-inputs-directive';
 export { logShowProjectCommand } from './src/utils/log-show-project-command';
 export { eachValueFrom } from './src/utils/rxjs-for-await';
@@ -214,6 +230,7 @@ export {
   type TasksRunner,
   type UnregisterCallback,
   WholeFileChange,
+  addSyntheticLeadingComment,
   buildPackageJsonPatterns,
   buildPackageJsonWorkspacesMatcher,
   buildProjectGraphAndSourceMapsWithoutDaemon,
@@ -236,6 +253,7 @@ export {
   createRunManyDynamicOutputRenderer,
   createTargetDefaultsResults,
   createTaskId,
+  createTsModuleResolver,
   daemonClient,
   deduceDefaultBase,
   defaultFileRead,
@@ -260,6 +278,7 @@ export {
   findMatchingTargetNames,
   findProjectForPath,
   findProjectsNpmDependencies,
+  flattenApiDiagnosticMessage,
   flushChanges,
   forceRegisterEsmLoader,
   generatePrunedDeployOutput,
@@ -282,12 +301,15 @@ export {
   getNxRequirePaths,
   getOutputs,
   getPrintableCommandArgsForTask,
+  getProjectSourceRoot,
   getRelativeProjectJsonSchemaPath,
   getSerializedArgsForTask,
-  getSourceDirOfDependentProjects,
+  getSyntaxErrors,
   getTargetConfigurationForTask,
   getTargetInputs,
   getPath,
+  getTypescriptAst,
+  getTypescriptBackend,
   getUnparsedOverrideArgs,
   getVcsRemoteInfo,
   getWorkspacePackagesFromGraph,
@@ -298,6 +320,7 @@ export {
   hashFile,
   hashObject,
   hashWithWorkspaceContext,
+  hasParseErrors,
   interpolate,
   isBuiltinModuleImport,
   isCI,
@@ -313,6 +336,8 @@ export {
   killChildOnHostExit,
   killProcessTreeGraceful,
   loadTsFile,
+  matchGlobPaths,
+  matchPluginFiles,
   mergeTargetConfigurations,
   movePeerDependencyToDependencies,
   multiselectPrompt,
@@ -322,9 +347,13 @@ export {
   nxVersion,
   orange,
   parseExecutor,
+  parseTsConfigContent,
   parseVersionFromPackageManagerField,
   pathExists,
   preventRecursionInGraphConstruction,
+  printList,
+  printNode,
+  printNodeUpdate,
   quoteShellArg,
   readCachedProjectConfiguration,
   readFileIfExisting,
@@ -334,10 +363,13 @@ export {
   readNxMigrateConfig,
   readPackageJson,
   readProjectAndTargetFromTargetString,
+  readTsConfig,
+  readTsConfigWithoutFiles,
   registerTsConfigPaths,
   registerTsProject,
   relocatePrunedLocalPathSpec,
   removeTasksFromTaskGraph,
+  requireClassicTypescript,
   requireWithTsconfigFallback,
   resetWorkspaceContext,
   resolveCommandSyntacticSugar,
@@ -354,13 +386,24 @@ export {
   toNewFormat,
   toOldFormat,
   transformLegacyOutputs,
+  tsEnums,
   textPrompt,
   unparse,
   hasTextBunLockfile,
   validateOutputs,
   warnUnshippableLocalPathSpec,
+  unhandledTypescriptBackend,
+  withSourceFileChecker,
+  withTypescriptApi,
   workspaceDataDirectory,
   workspaceRootInner,
+} from 'nx/src/devkit-internals';
+export type {
+  ApiTypescriptBackend,
+  SourceFileChecker,
+  SourceFileSymbol,
+  TsConfigHost,
+  TypescriptAst,
 } from 'nx/src/devkit-internals';
 
 // Release runtime values (releasePublish, releaseVersion, VersionActions) are
@@ -373,3 +416,18 @@ export {
 // `FinalConfigForProject` via nx/src/devkit-internals.
 export type { AfterAllProjectsVersioned } from 'nx/release';
 export { migrateRemovedExecutors } from './src/generators/plugin-migrations/remove-executors';
+export {
+  assertAcceptedOptions,
+  assertOutputOptionsKept,
+  convertWithUninferredTargetsRewritten,
+  isPlainPath,
+  optionsFor,
+  readResolvedTarget,
+  type TargetOptions,
+  type UninferredTargetRewrite,
+} from './src/generators/plugin-migrations/rewrite-uninferred-targets';
+export {
+  mappedConfigFileName,
+  toMappedConfigPath,
+  type MappableConfigOption,
+} from './src/generators/plugin-migrations/mapped-config-files';

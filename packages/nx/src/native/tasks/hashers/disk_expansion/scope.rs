@@ -5,13 +5,11 @@
 //! only the workspace-root project, matches everything it names.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
 use anyhow::Result;
 
 use super::entries::Positive;
 use super::expansion::parse_group;
-use crate::native::glob::{NxGlobSet, build_glob_set};
 use crate::native::utils::path::parent_dirs;
 
 /// The project roots a group needs to decide ownership: each scoped entry's
@@ -30,6 +28,9 @@ impl ProjectScope {
 
     /// The deepest root that is `directory` or holds it.
     fn owner_of_directory(&self, directory: &str) -> Option<&str> {
+        if self.roots.is_empty() {
+            return None;
+        }
         std::iter::once(directory)
             .chain(parent_dirs(directory))
             .find_map(|dir| self.roots.get(dir).map(String::as_str))
@@ -43,12 +44,25 @@ impl ProjectScope {
     /// The roots below where `entry` reads from: projects it cannot match,
     /// so a walk need not enter them. Empty when `entry` is unscoped.
     pub(crate) fn nested_below(&self, entry: &Positive) -> Vec<String> {
-        if self.roots.is_empty() || self.owner_of_directory(&entry.root).is_none() {
-            return vec![];
-        }
-        roots_below(&self.roots, &entry.root)
-            .map(str::to_string)
-            .collect()
+        self.nested_roots(&entry.root).map(str::to_string).collect()
+    }
+
+    pub(super) fn nested_roots<'a>(
+        &'a self,
+        root: &str,
+    ) -> impl Iterator<Item = &'a str> + use<'a> {
+        self.owner_of_directory(root)
+            .map(|_| roots_below(&self.roots, root))
+            .into_iter()
+            .flatten()
+    }
+
+    /// A file already matched below a scoped walk root is vetoed by any
+    /// project root between its parent and the walk root.
+    pub(super) fn crosses_nested_root(&self, root: &str, file: &str) -> bool {
+        parent_dirs(file)
+            .take_while(|parent| parent.len() > root.len())
+            .any(|parent| self.roots.contains(parent))
     }
 
     /// Whether `entry` may match `path`.
@@ -66,12 +80,12 @@ impl ProjectScope {
 /// The roots `ProjectScope` needs for `positives`, from every project root in
 /// the workspace except the workspace root's own (`.`), sorted.
 pub(crate) fn scope_roots(positives: &[Positive], project_roots: &BTreeSet<String>) -> Vec<String> {
-    let all = ProjectScope {
-        roots: project_roots.clone(),
-    };
     let mut needed: BTreeSet<&str> = BTreeSet::new();
     for entry in positives {
-        let Some(owner) = all.owner_of_directory(&entry.root) else {
+        let Some(owner) = std::iter::once(entry.root.as_str())
+            .chain(parent_dirs(&entry.root))
+            .find_map(|dir| project_roots.get(dir).map(String::as_str))
+        else {
             continue;
         };
         needed.insert(owner);
@@ -81,7 +95,10 @@ pub(crate) fn scope_roots(positives: &[Positive], project_roots: &BTreeSet<Strin
 }
 
 /// The roots strictly below `dir`, in order.
-fn roots_below<'a>(roots: &'a BTreeSet<String>, dir: &str) -> impl Iterator<Item = &'a str> {
+fn roots_below<'a>(
+    roots: &'a BTreeSet<String>,
+    dir: &str,
+) -> impl Iterator<Item = &'a str> + use<'a> {
     let below = format!("{dir}/");
     roots
         .range(below.clone()..)
@@ -93,7 +110,7 @@ fn roots_below<'a>(roots: &'a BTreeSet<String>, dir: &str) -> impl Iterator<Item
 /// `globs`' positives matches is also admitted by it. `None` when nothing is
 /// scoped, so every match stands.
 pub(crate) struct ScopedMatcher {
-    entries: Vec<(Positive, Option<Arc<NxGlobSet>>)>,
+    entries: Vec<Positive>,
     scope: ProjectScope,
 }
 
@@ -102,40 +119,16 @@ impl ScopedMatcher {
         if project_roots.is_empty() {
             return Ok(None);
         }
-        let entries = parse_group(globs)?
-            .0
-            .into_iter()
-            .map(|entry| {
-                let set = entry
-                    .remainder
-                    .as_deref()
-                    .map(|rest| build_glob_set(&[rest]))
-                    .transpose()?;
-                Ok((entry, set))
-            })
-            .collect::<Result<_>>()?;
         Ok(Some(Self {
-            entries,
+            entries: parse_group(globs)?.0,
             scope: ProjectScope::new(project_roots),
         }))
     }
 
     pub(crate) fn admits(&self, path: &str) -> bool {
-        self.entries.iter().any(|(entry, set)| {
-            let rest = match entry.root.as_str() {
-                "" => Some(path),
-                root => path.strip_prefix(root).and_then(|rest| match rest {
-                    "" => Some(rest),
-                    _ => rest.strip_prefix('/'),
-                }),
-            };
-            let matched = match (rest, set) {
-                (None, _) => false,
-                (Some(_), None) => true,
-                (Some(rest), Some(set)) => set.is_match(rest),
-            };
-            matched && self.scope.admits(entry, path)
-        })
+        self.entries
+            .iter()
+            .any(|entry| entry.matches(path) && self.scope.admits(entry, path))
     }
 }
 

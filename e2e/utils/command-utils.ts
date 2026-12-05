@@ -9,6 +9,7 @@ import { existsSync } from 'fs-extra';
 import * as isCI from 'is-ci';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
+import { execSyncRecorded, recordCommand } from './cast-recorder';
 import { packageInstall, tmpProjPath } from './create-project-utils';
 import {
   ensureCypressInstallation,
@@ -26,6 +27,19 @@ import {
 import { logError, logInfo, secondsSince } from './log-utils';
 import { promisifiedTreeKill } from './process-utils';
 
+/** The error `execSync` throws on a non-zero exit or timeout. */
+export interface ExecSyncError extends Error {
+  stdout: string;
+  stderr: string;
+  status: number | null;
+  signal: NodeJS.Signals | null;
+  killed?: boolean;
+}
+
+export function isExecSyncError(e: unknown): e is ExecSyncError {
+  return typeof e === 'object' && e !== null && 'stdout' in e && 'stderr' in e;
+}
+
 export interface RunCmdOpts {
   silenceError?: boolean;
   env?: Record<string, string | undefined>;
@@ -36,6 +50,8 @@ export interface RunCmdOpts {
   timeout?: number;
   /** Override daemon mode for this call. Defaults to `true`; set `false` to exercise the non-daemon path. */
   daemon?: boolean;
+  /** Runs in a pseudo-terminal for the recording; stdout and stderr then arrive merged. */
+  tty?: boolean;
 }
 
 /**
@@ -76,7 +92,7 @@ export function runCommand(
     ...childProcessOptions
   } = options ?? {};
   try {
-    const r = execSync(command, {
+    const r = execSyncRecorded(command, {
       cwd: tmpProjPath(),
       stdio: 'pipe',
       env: {
@@ -100,6 +116,7 @@ export function runCommand(
 
     return stripVTControlCharacters(r as string);
   } catch (e) {
+    if (!isExecSyncError(e)) throw e;
     // Intentional: some commands (e.g. `npm ls`) exit non-zero but still produce useful output.
     logError(`Original command: ${command}`, `${e.stdout}\n\n${e.stderr}`);
     if (!failOnError && (e.stdout || e.stderr)) {
@@ -219,8 +236,8 @@ export async function shouldRunCypressTests(): Promise<boolean> {
     return false;
   }
   const startTime = performance.now();
-  // Cypress unzips into a cache shared by the whole machine, so this has to
-  // finish before the suite starts running tests.
+  // Workspace installs skip the Cypress binary, so install it before the suite
+  // runs Cypress.
   await ensureCypressInstallation();
   logInfo(`Cypress ready (${secondsSince(startTime)}s)`);
   return true;
@@ -260,6 +277,7 @@ export function runCommandAsync(
     silenceError: false,
   }
 ): Promise<{ stdout: string; stderr: string; combinedOutput: string }> {
+  const recording = recordCommand(command);
   return new Promise((resolve, reject) => {
     exec(
       command,
@@ -277,6 +295,8 @@ export function runCommandAsync(
         encoding: 'utf-8',
       },
       (err, stdout, stderr) => {
+        recording?.output(`${stdout}${stderr}`);
+        recording?.end(err ? (err.code ?? err.signal ?? 1) : 0);
         if (!opts.silenceError && err) {
           logError(`Original command: ${command}`, `${stdout}\n\n${stderr}`);
           reject(err);
@@ -302,6 +322,36 @@ export function runCommandAsync(
   });
 }
 
+// Commands started by runCommandUntil since the last cleanup, each with its
+// kill once one starts. A test that Jest times out never reaches its own
+// cleanup, so these are stopped after each test.
+const startedCommands = new Map<ChildProcess, Promise<void> | undefined>();
+
+export async function stopRunningCommands(): Promise<void> {
+  await Promise.all([...startedCommands.keys()].map(stopCommand));
+}
+
+// Every caller waits for the same kill, so an afterEach that overlaps the
+// timeout's kill waits for it to finish even after the root process exits
+function stopCommand(p: ChildProcess): Promise<void> {
+  let kill = startedCommands.get(p);
+  if (!kill) {
+    kill = killCommandTree(p).finally(() => startedCommands.delete(p));
+    startedCommands.set(p, kill);
+  }
+  return kill;
+}
+
+async function killCommandTree(p: ChildProcess): Promise<void> {
+  if (p.pid !== undefined && p.exitCode === null && p.signalCode === null) {
+    try {
+      await promisifiedTreeKill(p.pid, 'SIGKILL');
+    } catch (error) {
+      logError('Failed to terminate command', String(error));
+    }
+  }
+}
+
 export function runCommandUntil(
   command: string,
   criteria: (output: string) => boolean,
@@ -309,6 +359,7 @@ export function runCommandUntil(
 ): Promise<ChildProcess> {
   const pm = getPackageManagerCommand();
   const timeout = opts.timeout ?? 30_000;
+  const startedAt = Date.now();
   const p = exec(`${pm.runNx} ${command}`, {
     cwd: tmpProjPath(),
     encoding: 'utf-8',
@@ -323,41 +374,52 @@ export function runCommandUntil(
     },
     windowsHide: false,
   });
+  startedCommands.set(p, undefined);
+  const recording = recordCommand(`nx ${command}`);
+  p.stdout?.on('data', (c) => recording?.output(c.toString()));
+  p.stderr?.on('data', (c) => recording?.output(c.toString()));
+  p.on('close', (code, signal) => recording?.end(code ?? signal ?? 1));
   return new Promise((res, rej) => {
     let output = '';
     let complete = false;
+    // Each output line with the seconds from the command's start to the line's
+    // first character, so a timeout shows how long every phase took
+    const timedLines: string[] = [];
+    let partialLine = '';
+    let partialLineAt = startedAt;
+    const stamp = (at: number, line: string) =>
+      `    [${((at - startedAt) / 1000).toFixed(1)}s] ${line}`;
+    const recordOutput = (text: string) => {
+      const now = Date.now();
+      const [first, ...rest] = text.split('\n');
+      if (!partialLine) partialLineAt = now;
+      partialLine += first;
+      for (const line of rest) {
+        timedLines.push(stamp(partialLineAt, partialLine));
+        partialLine = line;
+        partialLineAt = now;
+      }
+    };
+    const timedOutput = () =>
+      (partialLine
+        ? [...timedLines, stamp(partialLineAt, partialLine)]
+        : timedLines
+      ).join('\n');
 
     const timeoutId = setTimeout(async () => {
       if (!complete) {
         complete = true;
-        if (
-          p.pid !== undefined &&
-          p.exitCode === null &&
-          p.signalCode === null
-        ) {
-          try {
-            await promisifiedTreeKill(p.pid, 'SIGKILL');
-          } catch (error) {
-            logError(
-              'Failed to terminate command after startup timeout',
-              String(error)
-            );
-          }
-        }
-        logError(
-          `Output did not meet the criteria:`,
-          output
-            .split('\n')
-            .map((l) => `    ${l}`)
-            .join('\n')
-        );
+        await stopCommand(p);
+        logError(`Output did not meet the criteria:`, timedOutput());
         rej(new Error(`Timed out after ${timeout}ms waiting for criteria`));
       }
     }, timeout);
 
-    function checkCriteria(c) {
+    function checkCriteria(c: Buffer | string) {
       if (complete) return;
-      output += c.toString();
+      const text = c.toString();
+      output += text;
+      recordOutput(text);
       const strippedOutput = stripVTControlCharacters(output);
       if (criteria(strippedOutput) && !complete) {
         complete = true;
@@ -372,13 +434,7 @@ export function runCommandUntil(
       if (!complete) {
         complete = true;
         clearTimeout(timeoutId);
-        logError(
-          `Original output:`,
-          output
-            .split('\n')
-            .map((l) => `    ${l}`)
-            .join('\n')
-        );
+        logError(`Original output:`, timedOutput());
         rej(new Error(`Exited with ${code}`));
       }
     });
@@ -415,12 +471,16 @@ export function runNgAdd(
     const pmc = getPackageManagerCommand();
     packageInstall(packageName, undefined, version);
     const fullCommand = pmc.run(`ng g ${packageName}:ng-add`, command ?? '');
-    const result = execSync(fullCommand, {
-      cwd: tmpProjPath(),
-      stdio: 'pipe',
-      env: { ...(opts.env || getStrippedEnvironmentVariables()) },
-      encoding: 'utf-8',
-    });
+    const result = execSyncRecorded(
+      fullCommand,
+      {
+        cwd: tmpProjPath(),
+        stdio: 'pipe',
+        env: { ...(opts.env || getStrippedEnvironmentVariables()) },
+        encoding: 'utf-8',
+      },
+      { tty: true }
+    );
 
     const r = stripVTControlCharacters(result);
 
@@ -434,6 +494,7 @@ export function runNgAdd(
 
     return r;
   } catch (e) {
+    if (!isExecSyncError(e)) throw e;
     if (opts.silenceError) {
       return e.stdout;
     } else {
@@ -492,23 +553,27 @@ export function runCLI(
     }${opts.redirectStderr ? ' 2>&1' : ''}`;
     logInfo(`Run Command: ${command}`);
     const startTime = performance.now();
-    const result = execSync(commandToRun, {
-      cwd: opts.cwd || tmpProjPath(),
-      env: {
-        CI: 'true',
-        // Daemon is normally off under CI; force it on so e2e exercises the same
-        // daemon-driven graph + watcher path real users hit. Override via opts.daemon = false.
-        NX_DAEMON: opts.daemon === false ? 'false' : 'true',
-        // Use new versioning by default in e2e tests
-        NX_INTERNAL_USE_LEGACY_VERSIONING: 'false',
-        ...getStrippedEnvironmentVariables(opts.cwd),
-        ...opts.env,
+    const result = execSyncRecorded(
+      commandToRun,
+      {
+        cwd: opts.cwd || tmpProjPath(),
+        env: {
+          CI: 'true',
+          // Daemon is normally off under CI; force it on so e2e exercises the same
+          // daemon-driven graph + watcher path real users hit. Override via opts.daemon = false.
+          NX_DAEMON: opts.daemon === false ? 'false' : 'true',
+          // Use new versioning by default in e2e tests
+          NX_INTERNAL_USE_LEGACY_VERSIONING: 'false',
+          ...getStrippedEnvironmentVariables(opts.cwd),
+          ...opts.env,
+        },
+        encoding: 'utf-8',
+        stdio: 'pipe',
+        maxBuffer: 50 * 1024 * 1024,
+        timeout: timeoutMs,
       },
-      encoding: 'utf-8',
-      stdio: 'pipe',
-      maxBuffer: 50 * 1024 * 1024,
-      timeout: timeoutMs,
-    });
+      { label: `nx ${command}`, tty: opts.tty }
+    );
     logInfo(`Run Command: ${command} (${secondsSince(startTime)}s)`);
 
     if (opts.verbose ?? isVerboseE2ERun()) {
@@ -524,6 +589,7 @@ export function runCLI(
     runCLI.lastExitCode = 0;
     return r;
   } catch (e) {
+    if (!isExecSyncError(e)) throw e;
     if (e.killed || e.signal) {
       const timeoutSec = Math.round(timeoutMs / 1000);
       const processOutput = stripVTControlCharacters(
@@ -580,6 +646,7 @@ export function runLernaCLI(
 
     return r;
   } catch (e) {
+    if (!isExecSyncError(e)) throw e;
     if (e.killed || e.signal) {
       const timeoutSec = Math.round(timeoutMs / 1000);
       const processOutput = stripVTControlCharacters(

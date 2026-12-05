@@ -17,7 +17,20 @@ pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS task_history (
     FOREIGN KEY (hash) REFERENCES task_details (hash)
 );
 CREATE INDEX IF NOT EXISTS hash_idx ON task_history (hash);
-CREATE INDEX IF NOT EXISTS status_idx ON task_history (status);";
+CREATE INDEX IF NOT EXISTS status_idx ON task_history (status);
+CREATE INDEX IF NOT EXISTS flaky_idx ON task_history (hash, code) WHERE status != 'stopped';";
+
+/// Adds `flaky_idx` to a db created before it existed. The index holds a
+/// hash's exit codes in order, so `get_flaky_tasks` reads two entries per hash
+/// however many runs the hash has. Runs under the db lock file, from
+/// `initialize_db`.
+pub(crate) fn add_flaky_index(db: &NxDbConnection) -> anyhow::Result<()> {
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS flaky_idx ON task_history (hash, code) WHERE status != 'stopped'",
+        [],
+    )?;
+    Ok(())
+}
 
 #[napi(object)]
 pub struct TaskRun {
@@ -81,10 +94,13 @@ impl NxTaskHistory {
             .lock()
             .unwrap()
             .prepare(
-                "SELECT hash from task_history
-                    WHERE hash IN rarray(?1) AND status != 'stopped'
-                    GROUP BY hash
-                    HAVING COUNT(DISTINCT code) > 1
+                // A hash is flaky when its runs ended with more than one exit
+                // code, which is when its lowest and highest codes differ.
+                "SELECT DISTINCT hashes.value FROM rarray(?1) AS hashes
+                    WHERE (SELECT MIN(code) FROM task_history
+                            WHERE hash = hashes.value AND status != 'stopped')
+                       <> (SELECT MAX(code) FROM task_history
+                            WHERE hash = hashes.value AND status != 'stopped')
                 ",
             )?
             .query_map([values], |row| row.get(0))?
@@ -133,5 +149,136 @@ impl NxTaskHistory {
             })?
             .map(|r| r.map_err(anyhow::Error::from))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::db::initialize::initialize_db;
+    use crate::native::tasks::details::{HashedTask, TaskDetails};
+
+    fn history_with(runs: &[(&str, &str, i16)]) -> (tempfile::TempDir, NxTaskHistory) {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let db = External::new(Arc::new(Mutex::new(
+            initialize_db(&temp_dir.path().join("test.db")).unwrap(),
+        )));
+        let mut hashes: Vec<&str> = runs.iter().map(|(hash, _, _)| *hash).collect();
+        hashes.sort();
+        hashes.dedup();
+        TaskDetails::new(&db)
+            .unwrap()
+            .record_task_details(
+                hashes
+                    .iter()
+                    .map(|hash| HashedTask {
+                        hash: hash.to_string(),
+                        project: "proj".into(),
+                        target: "build".into(),
+                        configuration: None,
+                    })
+                    .collect(),
+            )
+            .unwrap();
+        let mut history = NxTaskHistory::new(&db).unwrap();
+        history
+            .record_task_runs(
+                runs.iter()
+                    .map(|(hash, status, code)| TaskRun {
+                        hash: hash.to_string(),
+                        status: status.to_string(),
+                        code: *code,
+                        start: 0,
+                        end: 1,
+                    })
+                    .collect(),
+            )
+            .unwrap();
+        (temp_dir, history)
+    }
+
+    fn flaky(history: &NxTaskHistory, hashes: &[&str]) -> Vec<String> {
+        let mut flaky = history
+            .get_flaky_tasks(hashes.iter().map(|h| h.to_string()).collect())
+            .unwrap();
+        flaky.sort();
+        flaky
+    }
+
+    #[test]
+    fn a_hash_is_flaky_when_its_runs_ended_with_different_codes() {
+        let (_dir, history) = history_with(&[
+            ("mixed", "failure", 1),
+            ("mixed", "success", 0),
+            ("mixed", "local-cache", 0),
+            ("passing", "success", 0),
+            ("passing", "local-cache-kept-existing", 0),
+            ("failing", "failure", 1),
+            ("failing", "failure", 1),
+            ("two-failures", "failure", 1),
+            ("two-failures", "failure", 2),
+        ]);
+
+        assert_eq!(
+            flaky(
+                &history,
+                &["mixed", "passing", "failing", "two-failures", "never-ran"]
+            ),
+            vec!["mixed", "two-failures"]
+        );
+    }
+
+    #[test]
+    fn a_stopped_run_does_not_make_a_hash_flaky() {
+        let (_dir, history) = history_with(&[
+            ("stopped-once", "success", 0),
+            ("stopped-once", "stopped", 130),
+            ("only-stopped", "stopped", 130),
+            ("only-stopped", "stopped", 143),
+        ]);
+
+        assert!(flaky(&history, &["stopped-once", "only-stopped"]).is_empty());
+    }
+
+    #[test]
+    fn a_hash_asked_about_twice_is_reported_once() {
+        let (_dir, history) = history_with(&[("mixed", "failure", 1), ("mixed", "success", 0)]);
+
+        assert_eq!(flaky(&history, &["mixed", "mixed"]), vec!["mixed"]);
+    }
+
+    #[test]
+    fn only_the_hashes_asked_about_are_reported() {
+        let (_dir, history) = history_with(&[
+            ("mixed", "failure", 1),
+            ("mixed", "success", 0),
+            ("other", "failure", 1),
+            ("other", "success", 0),
+        ]);
+
+        assert_eq!(flaky(&history, &["mixed"]), vec!["mixed"]);
+    }
+
+    #[test]
+    fn a_db_created_before_the_index_gains_it() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let path = temp_dir.path().join("test.db");
+        initialize_db(&path)
+            .unwrap()
+            .execute("DROP INDEX flaky_idx", [])
+            .unwrap();
+
+        let db = External::new(Arc::new(Mutex::new(initialize_db(&path).unwrap())));
+        let has_index = db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'flaky_idx'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+            .is_some();
+        assert!(has_index);
     }
 }

@@ -3,7 +3,6 @@
  * It encapsulates the package manager specific logic and implementation details.
  */
 
-import { execSync } from 'node:child_process';
 import {
   copyFileSync,
   existsSync,
@@ -13,7 +12,6 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { gte } from 'semver';
 import {
   ProjectGraph,
   ProjectGraphExternalNode,
@@ -61,6 +59,13 @@ import {
   PNPM_LOCK_FILE,
   YARN_LOCK_FILE,
 } from './lock-file-names';
+import { getLockFileName } from './lock-file-paths';
+
+export {
+  getLockFileName,
+  getLockFilePath,
+  lockFileExists,
+} from './lock-file-paths';
 import {
   getNpmLockfileDependencies,
   getNpmLockfileNodes,
@@ -92,12 +97,6 @@ export const AUTO_AFFECTED_LOCK_FILES = [
   BUN_TEXT_LOCK_FILE,
 ] as const;
 
-const YARN_LOCK_PATH = join(workspaceRoot, YARN_LOCK_FILE);
-const NPM_LOCK_PATH = join(workspaceRoot, NPM_LOCK_FILE);
-const PNPM_LOCK_PATH = join(workspaceRoot, PNPM_LOCK_FILE);
-const BUN_LOCK_PATH = join(workspaceRoot, BUN_LOCK_FILE);
-const BUN_TEXT_LOCK_PATH = join(workspaceRoot, BUN_TEXT_LOCK_FILE);
-
 /**
  * Parses the lockfile into external nodes, plus the keyMap that getLockFileDependencies reads.
  * `bunPatchFileHashes` are the patch files of a bun.lock that `lockFileHash` covers.
@@ -112,7 +111,7 @@ export function getLockFileNodes(
   contents: string,
   lockFileHash: string,
   context: CreateNodesContext,
-  bunPatchFileHashes?: Map<string, string>
+  bunPatchFileHashes?: Map<string, string | null>
 ): {
   nodes: Record<string, ProjectGraphExternalNode>;
   keyMap: Map<string, any>;
@@ -149,7 +148,7 @@ export function getLockFileNodesForName(
   contents: string,
   lockFileHash: string,
   packageJson?: PackageJson,
-  bunPatchFileHashes?: Map<string, string>
+  bunPatchFileHashes?: Map<string, string | null>
 ): {
   nodes: Record<string, ProjectGraphExternalNode>;
   keyMap: Map<string, any>;
@@ -262,84 +261,6 @@ export function getLockFileDependencies(
   throw new Error(`Unknown package manager: ${packageManager}`);
 }
 
-export function lockFileExists(packageManager: PackageManager): boolean {
-  if (packageManager === 'yarn') {
-    return existsSync(YARN_LOCK_PATH);
-  }
-  if (packageManager === 'pnpm') {
-    return existsSync(PNPM_LOCK_PATH);
-  }
-  if (packageManager === 'npm') {
-    return existsSync(NPM_LOCK_PATH);
-  }
-  if (packageManager === 'bun') {
-    return existsSync(BUN_LOCK_PATH) || existsSync(BUN_TEXT_LOCK_PATH);
-  }
-  throw new Error(
-    `Unknown package manager ${packageManager} or lock file missing`
-  );
-}
-
-/**
- * Returns lock file name based on the detected package manager in the root
- * @param packageManager
- * @returns
- */
-export function getLockFileName(packageManager: PackageManager): string {
-  if (packageManager === 'yarn') {
-    return YARN_LOCK_FILE;
-  }
-  if (packageManager === 'pnpm') {
-    return PNPM_LOCK_FILE;
-  }
-  if (packageManager === 'npm') {
-    return NPM_LOCK_FILE;
-  }
-  if (packageManager === 'bun') {
-    const lockFilePath = getLockFilePath(packageManager);
-    return lockFilePath.endsWith(BUN_TEXT_LOCK_FILE)
-      ? BUN_TEXT_LOCK_FILE
-      : BUN_LOCK_FILE;
-  }
-  throw new Error(`Unknown package manager: ${packageManager}`);
-}
-
-export function getLockFilePath(packageManager: PackageManager): string {
-  if (packageManager === 'yarn') {
-    return YARN_LOCK_PATH;
-  }
-  if (packageManager === 'pnpm') {
-    return PNPM_LOCK_PATH;
-  }
-  if (packageManager === 'npm') {
-    return NPM_LOCK_PATH;
-  }
-  if (packageManager === 'bun') {
-    try {
-      // Check if text format exists first (prefer over binary)
-      if (existsSync(BUN_TEXT_LOCK_PATH)) {
-        return BUN_TEXT_LOCK_PATH;
-      }
-      // Fall back to binary format
-      if (existsSync(BUN_LOCK_PATH)) {
-        return BUN_LOCK_PATH;
-      }
-
-      const bunVersion = execSync('bun --version', { windowsHide: true })
-        .toString()
-        .trim();
-      // Version-based fallback
-      if (gte(bunVersion, '1.2.0')) {
-        return BUN_TEXT_LOCK_PATH;
-      }
-      return BUN_LOCK_PATH;
-    } catch {
-      return BUN_LOCK_PATH;
-    }
-  }
-  throw new Error(`Unknown package manager: ${packageManager}`);
-}
-
 const BUN_TEXT_LOCKFILE_HINT =
   'Run `bun install --save-text-lockfile` at the workspace root to switch to bun.lock.';
 
@@ -445,7 +366,7 @@ function applyPinnedSpecs(
   pinnedSpecs: PinnedManifestSpec[]
 ): void {
   for (const { depType, name, spec } of pinnedSpecs) {
-    packageJson[depType][name] = spec;
+    (packageJson[depType] ??= {})[name] = spec;
   }
 }
 
@@ -489,7 +410,7 @@ function buildLockFile(
   graph: ProjectGraph,
   packageManager: PackageManager = detectPackageManager(workspaceRoot),
   options?: {
-    onPruneFallback?: (error: Error) => void;
+    onPruneFallback?: (error: unknown) => void;
     workspaceRootPath?: string;
     projectRoot?: string;
     onPinnedSpec?: (pin: PinnedManifestSpec) => void;
@@ -564,6 +485,7 @@ function buildLockFile(
     }
     return content;
   }
+  throw new Error(`Unknown package manager: ${packageManager}`);
 }
 
 /**
@@ -617,7 +539,7 @@ function createPrunedLockfile(
     delete packageJson.resolutions;
   }
   const pinnedSpecs: PinnedManifestSpec[] = [];
-  let pruneError: Error | undefined;
+  let pruneError: unknown;
   const lockFileContent = buildLockFile(packageJson, graph, packageManager, {
     onPruneFallback: (error) => {
       pruneError = error;
@@ -654,7 +576,9 @@ function createPrunedLockfile(
     // The pruning error output is suppressed under a postinstall, so
     // this is the only signal there naming the cause and what the fallback
     // output is missing.
-    const bodyLines = [`The lockfile pruning failed: ${pruneError?.message}`];
+    const bodyLines = [
+      `The lockfile pruning failed: ${pruneError instanceof Error ? pruneError.message : undefined}`,
+    ];
     if (packageManager === 'pnpm') {
       bodyLines.push(
         'The emitted package.json keeps its resolution-time pnpm config (`overrides`, `packageExtensions`), its vendored local-path specifiers point at their original workspace locations, and no local-path artifacts are shipped for it.'
@@ -803,7 +727,7 @@ export function generatePrunedDeployOutput(
         mkdirSync(destinationDir, { recursive: true });
         createdDirs.add(destinationDir);
       }
-      if ('sourcePath' in artifact) {
+      if (hasSourcePath(artifact)) {
         copyFileSync(artifact.sourcePath, destination);
       } else {
         writeFileSync(destination, artifact.content);
@@ -813,7 +737,7 @@ export function generatePrunedDeployOutput(
     for (const artifact of artifacts) {
       options.emit(
         artifact.path,
-        'sourcePath' in artifact
+        hasSourcePath(artifact)
           ? readFileSync(artifact.sourcePath)
           : artifact.content
       );
@@ -821,15 +745,30 @@ export function generatePrunedDeployOutput(
   }
 }
 
+function hasSourcePath(
+  artifact: PrunedDeployArtifact
+): artifact is Extract<PrunedDeployArtifact, { sourcePath: string }> {
+  return 'sourcePath' in artifact;
+}
+
 // generate body lines for error message
-function errorBodyLines(originalError: Error, additionalInfo: string[] = []) {
+function errorBodyLines(
+  originalError: unknown,
+  additionalInfo: string[] = []
+): string[] {
+  const message =
+    originalError instanceof Error
+      ? originalError.message
+      : String(originalError);
+  const stack =
+    originalError instanceof Error ? originalError.stack : undefined;
   return [
     'Please open an issue at `https://github.com/nrwl/nx/issues/new?template=1-bug.yml` and provide a reproduction.',
 
     ...additionalInfo,
 
-    `\nOriginal error: ${originalError.message}\n\n`,
-    originalError.stack,
+    `\nOriginal error: ${message}\n\n`,
+    ...(stack ? [stack] : []),
   ];
 }
 

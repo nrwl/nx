@@ -80,7 +80,7 @@ If you open the repo in [Github Codespace](https://github.com/features/codespace
 > Then, try updating the base image used in [devcontainer.json](.devcontainer/devcontainer.json) and rebuild it, to see if it solved the issue.
 >
 > Current base image is `"mcr.microsoft.com/devcontainers/typescript-node:20-bookworm"` which is based on `Debian-12 (bookworm)`,
-> which comes with `GLIBC v2.36` pre-installed (Nx tools currenlty requires `GLIBC v2.33` or higher).
+> which comes with `GLIBC v2.36` pre-installed (Nx tools currently requires `GLIBC v2.33` or higher).
 
 ## Building the Project
 
@@ -253,7 +253,8 @@ With the pool set, don't add cleanup that deletes claims or the `nx-e2e-port-loc
 when a test, suite, or parent process finishes.
 A child server or pending startup task can still need the port.
 Those claims stay until the shared directory is discarded.
-The configured pool contains 22,768 ports.
+The allocator skips port 10080 because browsers and Node's `fetch()` refuse it.
+The configured pool has 22,767 other ports.
 When no port remains available, `reservePort()` throws `No available ports`.
 `reservePorts(count)` throws `No available run of N consecutive ports` when no suitable block remains,
 even if individual ports are still available.

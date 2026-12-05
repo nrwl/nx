@@ -6,7 +6,10 @@ import {
   readJson,
   type Tree,
 } from '@nx/devkit';
-import { getInstalledPackageVersion } from '@nx/devkit/internal';
+import {
+  getInstalledPackageVersion,
+  type TypescriptAst,
+} from '@nx/devkit/internal';
 import { ensureTypescript } from '@nx/js/internal';
 import { dirname, resolve } from 'path';
 import { lt, validRange } from 'semver';
@@ -61,7 +64,7 @@ type MigrationResult = {
   skipAgentic?: boolean;
 };
 
-let ts: typeof import('typescript');
+let ts: TypescriptAst;
 
 export default async function upgradeToCypress16(
   tree: Tree
@@ -138,9 +141,11 @@ async function findViteBelowFloor(tree: Tree): Promise<string[]> {
 
   const blockers: string[] = [];
   for (const cypressConfigPath of cypressConfigPaths) {
-    const bundler = tree.exists(cypressConfigPath)
-      ? getComponentTestingBundler(tree.read(cypressConfigPath, 'utf-8'))
-      : 'unknown';
+    const contents = tree.exists(cypressConfigPath)
+      ? tree.read(cypressConfigPath, 'utf-8')
+      : null;
+    const bundler =
+      contents !== null ? getComponentTestingBundler(contents) : 'unknown';
     if (bundler === 'other') {
       continue;
     }
@@ -240,6 +245,7 @@ function classifyComponent(
       return 'vite';
     }
     if (
+      presetImport === null ||
       !NX_WEBPACK_CT_PRESETS.includes(presetImport) ||
       value.arguments.some((argument) => ts.isSpreadElement(argument))
     ) {

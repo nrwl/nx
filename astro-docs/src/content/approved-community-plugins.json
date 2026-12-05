@@ -588,5 +588,20 @@
     "name": "@clearlydev/nx-archweave",
     "url": "https://github.com/clearlydev/nx-archweave",
     "description": "Nx generators for an FSD Lite lint rule, frontend/backend boundaries, AI agent rules, GitHub templates and optional AI PR review"
+  },
+  {
+    "name": "nx-orval",
+    "url": "https://github.com/artnikbrothers/nx-orval",
+    "description": "Nx plugin for Orval: inferred, cached orval targets, affected-aware API clients, and generators to add Orval in one command"
+  },
+  {
+    "name": "@loomweaver/devkit",
+    "description": "Nx generators for LoomWeaver, an open-source plugin platform for Angular workbenches: weavers, distributions, frame plugins and integration seams.",
+    "url": "https://github.com/yesbert/loomweaver/tree/main/platform/libs/tooling/devkit"
+  },
+  {
+    "name": "@geekvetica/nx-astro",
+    "description": "Nx plugin for Astro: inferred build, dev, preview, check, sync and test tasks, and generators to create, import and extend Astro apps in an Nx workspace.",
+    "url": "https://github.com/Geekvetica/nx-astro/tree/main/nx-astro"
   }
 ]

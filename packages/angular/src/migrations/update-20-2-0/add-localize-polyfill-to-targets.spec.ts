@@ -8,6 +8,14 @@ import migration, {
   executorsToAddPolyfillTo,
 } from './add-localize-polyfill-to-targets';
 
+function readTargets(tree: Tree, projectName: string) {
+  const { targets } = readProjectConfiguration(tree, projectName);
+  if (!targets) {
+    throw new Error(`Project "${projectName}" has no targets.`);
+  }
+  return targets;
+}
+
 describe('add-localize-polyfill-to-targets migration', () => {
   let tree: Tree;
 
@@ -27,7 +35,7 @@ describe('add-localize-polyfill-to-targets migration', () => {
       await migration(tree);
 
       const project = readProjectConfiguration(tree, 'app1');
-      expect(project.targets.build.options.polyfills).toStrictEqual([
+      expect(project.targets?.build.options.polyfills).toStrictEqual([
         '@angular/localize/init',
       ]);
     }
@@ -50,7 +58,7 @@ describe('add-localize-polyfill-to-targets migration', () => {
       await migration(tree);
 
       const project = readProjectConfiguration(tree, 'app1');
-      expect(project.targets.build.options.polyfills).toStrictEqual([
+      expect(project.targets?.build.options.polyfills).toStrictEqual([
         '@angular/localize/init',
       ]);
     }
@@ -73,7 +81,7 @@ describe('add-localize-polyfill-to-targets migration', () => {
       await migration(tree);
 
       const project = readProjectConfiguration(tree, 'app1');
-      expect(project.targets.build.options.polyfills).toStrictEqual([
+      expect(project.targets?.build.options.polyfills).toStrictEqual([
         '@angular/localize/init',
       ]);
     }
@@ -96,7 +104,7 @@ describe('add-localize-polyfill-to-targets migration', () => {
       await migration(tree);
 
       const project = readProjectConfiguration(tree, 'app1');
-      expect(project.targets.build.options.polyfills).toStrictEqual([
+      expect(project.targets?.build.options.polyfills).toStrictEqual([
         'some-other-polyfill',
         '@angular/localize/init',
       ]);
@@ -114,8 +122,8 @@ describe('add-localize-polyfill-to-targets migration', () => {
 
       await migration(tree);
 
-      const project = readProjectConfiguration(tree, 'app1');
-      expect(project.targets.build.options.polyfills).toBeUndefined();
+      const { build } = readTargets(tree, 'app1');
+      expect(build.options.polyfills).toBeUndefined();
     }
   );
 
@@ -133,7 +141,7 @@ describe('add-localize-polyfill-to-targets migration', () => {
 
     await migration(tree);
 
-    const project = readProjectConfiguration(tree, 'app1');
-    expect(project.targets.build.options.polyfills).toBeUndefined();
+    const { build } = readTargets(tree, 'app1');
+    expect(build.options.polyfills).toBeUndefined();
   });
 });

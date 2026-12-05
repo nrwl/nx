@@ -694,6 +694,34 @@ describe('package-manager', () => {
           `);
       });
 
+      it('should keep the other keys of object-form workspaces', () => {
+        writeFileSync(
+          join(tempWorkspace, 'package.json'),
+          JSON.stringify({
+            workspaces: {
+              packages: ['test'],
+              nohoist: ['**/react-native'],
+              catalog: { react: '^18.0.0' },
+            },
+          })
+        );
+        addPackagePathToWorkspaces(
+          'packages/app',
+          packageManager as PackageManager,
+          ['test'],
+          tempWorkspace
+        );
+        expect(
+          JSON.parse(readFileSync(join(tempWorkspace, 'package.json'), 'utf-8'))
+        ).toEqual({
+          workspaces: {
+            packages: ['test', 'packages/app'],
+            nohoist: ['**/react-native'],
+            catalog: { react: '^18.0.0' },
+          },
+        });
+      });
+
       it('should not add if package path is already in existing workspaces', () => {
         writeFileSync(
           join(tempWorkspace, 'package.json'),
@@ -1106,7 +1134,7 @@ describe('package-manager', () => {
     it('should return bun publish command with registry and tag', () => {
       const commands = getPackageManagerCommand('bun');
       expect(commands.publish(...publishCmdParam)).toEqual(
-        'bun publish --cwd=dist/packages/my-pkg --json --registry=https://registry.npmjs.org/ --tag=latest'
+        'bun publish --cwd=dist/packages/my-pkg --registry=https://registry.npmjs.org/ --tag=latest'
       );
     });
 

@@ -29,6 +29,9 @@ env:
   # incremental partitioning changes codegen. This must reach every build below,
   # including the docker and FreeBSD ones, which forward env explicitly.
   CARGO_INCREMENTAL: '0'
+  # The root Cargo.toml leaves LTO off so local rebuilds stay fast. Forwarded to
+  # the docker and FreeBSD builds like CARGO_INCREMENTAL.
+  CARGO_PROFILE_RELEASE_LTO: fat
   NX_RUN_GROUP: ${{ github.run_id }}-${{ github.run_attempt }}
   CYPRESS_INSTALL_BINARY: 0
   NODE_VERSION: 26.12.1
@@ -194,14 +197,18 @@ jobs:
                 # mise's core node/java backends don't ship musl binaries and fall back to
                 # compile-from-source on Alpine, which fails. Install via apk + tarball instead.
                 echo 'https://dl-cdn.alpinelinux.org/alpine/edge/community' >> /etc/apk/repositories
-                apk add --no-cache curl xz openjdk21 build-base lld dotnet9-sdk
+                apk add --no-cache curl xz openjdk21 build-base lld icu-libs libgcc libstdc++ zlib
 
                 # Java 21
                 export JAVA_HOME=/usr/lib/jvm/java-21-openjdk
                 export PATH=\"\$JAVA_HOME/bin:\$PATH\"
                 java --version
 
-                # .NET 9 SDK (needed by @nx/dotnet plugin)
+                # .NET 9 SDK (needed by @nx/dotnet plugin). Alpine edge dropped dotnet9-sdk after .NET 9 EOL.
+                curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+                bash /tmp/dotnet-install.sh --channel 9.0 --install-dir /usr/local/dotnet
+                export DOTNET_ROOT=/usr/local/dotnet
+                export PATH=\"\$DOTNET_ROOT:\$PATH\"
                 dotnet --version
 
                 # Node.js musl build from unofficial-builds.nodejs.org
@@ -292,14 +299,18 @@ jobs:
                 # mise's core node/java backends don't ship musl binaries and fall back to
                 # compile-from-source on Alpine, which fails. Install via apk + tarball instead.
                 echo 'https://dl-cdn.alpinelinux.org/alpine/edge/community' >> /etc/apk/repositories
-                apk add --no-cache curl xz openjdk21 build-base lld dotnet9-sdk
+                apk add --no-cache curl xz openjdk21 build-base lld icu-libs libgcc libstdc++ zlib
 
                 # Java 21
                 export JAVA_HOME=/usr/lib/jvm/java-21-openjdk
                 export PATH=\"\$JAVA_HOME/bin:\$PATH\"
                 java --version
 
-                # .NET 9 SDK (needed by @nx/dotnet plugin)
+                # .NET 9 SDK (needed by @nx/dotnet plugin). Alpine edge dropped dotnet9-sdk after .NET 9 EOL.
+                curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+                bash /tmp/dotnet-install.sh --channel 9.0 --install-dir /usr/local/dotnet
+                export DOTNET_ROOT=/usr/local/dotnet
+                export PATH=\"\$DOTNET_ROOT:\$PATH\"
                 dotnet --version
 
                 # Node.js musl build from unofficial-builds.nodejs.org. Container is x64;
@@ -416,6 +427,7 @@ jobs:
             -e NX_GRADLE_PROJECT_GRAPH_TIMEOUT \
             -e NX_VERBOSE_LOGGING \
             -e CARGO_INCREMENTAL \
+            -e CARGO_PROFILE_RELEASE_LTO \
             -v ${{ github.workspace }}/.cargo-cache/git/db:/usr/local/cargo/git/db \
             -v ${{ github.workspace }}/.cargo/registry/cache:/usr/local/cargo/registry/cache \
             -v ${{ github.workspace }}/.cargo/registry/index:/usr/local/cargo/registry/index \
@@ -470,6 +482,7 @@ jobs:
           DEBUG: napi:*
           RUSTUP_IO_THREADS: 1
           CARGO_INCREMENTAL: '0'
+          CARGO_PROFILE_RELEASE_LTO: fat
           PLAYWRIGHT_BROWSERS_PATH: 0
           NODE_VERSION: 26.12.1
           NX_GRADLE_DISABLE: 'true'
@@ -480,7 +493,7 @@ jobs:
           operating_system: freebsd
           version: '14.0'
           architecture: x86-64
-          environment_variables: DEBUG RUSTUP_IO_THREADS CARGO_INCREMENTAL CI PLAYWRIGHT_BROWSERS_PATH NODE_VERSION NX_GRADLE_DISABLE NX_DOTNET_DISABLE NX_MAVEN_DISABLE NODE_OPTIONS PNPM_VERSION
+          environment_variables: DEBUG RUSTUP_IO_THREADS CARGO_INCREMENTAL CARGO_PROFILE_RELEASE_LTO CI PLAYWRIGHT_BROWSERS_PATH NODE_VERSION NX_GRADLE_DISABLE NX_DOTNET_DISABLE NX_MAVEN_DISABLE NODE_OPTIONS PNPM_VERSION
           shell: bash
           run: |
             env

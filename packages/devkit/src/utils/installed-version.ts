@@ -42,15 +42,19 @@ export function getInstalledPackageVersion(
  * the cleaned `latestKnownVersion` if provided; otherwise returns `null`.
  *
  * Use this from generator-time contexts where node_modules is not assumed
- * to be present. Executor / runtime code should use
- * `getInstalledPackageVersion` instead.
+ * to be present. Given a workspace root instead of a tree, it reads that
+ * workspace's `package.json` on disk. Executor / runtime code that needs the
+ * installed version should use `getInstalledPackageVersion` instead.
  */
 export function getDeclaredPackageVersion(
-  tree: Tree,
+  treeOrRoot: Tree | string,
   packageName: string,
   latestKnownVersion?: string
 ): string | null {
-  const declared = getDependencyVersionFromPackageJson(tree, packageName);
+  const declared =
+    typeof treeOrRoot === 'string'
+      ? getDependencyVersionFromPackageJson(packageName, treeOrRoot)
+      : getDependencyVersionFromPackageJson(treeOrRoot, packageName);
   if (declared && !isNonSemverDistTag(declared)) {
     const normalized = normalizeSemver(declared);
     if (normalized) return normalized;

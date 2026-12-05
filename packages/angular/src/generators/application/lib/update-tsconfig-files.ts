@@ -19,6 +19,9 @@ export function updateTsconfigFiles(tree: Tree, options: NormalizedSchema) {
   };
 
   const rootTsConfigPath = getRootTsConfigFileName(tree);
+  if (!rootTsConfigPath) {
+    throw new Error('Cannot find the root tsconfig file.');
+  }
 
   const { major: angularMajorVersion } = getInstalledAngularVersionInfo(tree);
   // Angular warns about emitDecoratorMetadata when isolatedModules is enabled,
@@ -67,8 +70,8 @@ export function updateTsconfigFiles(tree: Tree, options: NormalizedSchema) {
     updateJson(tree, tsconfigSpecPath, (json) => {
       json.compilerOptions = {
         ...json.compilerOptions,
-        module: 'commonjs',
-        moduleResolution: 'node10',
+        module: compilerOptions.module,
+        moduleResolution: compilerOptions.moduleResolution,
       };
       json.compilerOptions = getNeededCompilerOptionOverrides(
         tree,

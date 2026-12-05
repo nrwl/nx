@@ -5,14 +5,14 @@ filter: 'type:References'
 ---
 
 Nx Cloud reads CI configuration from a `.nx/pipelines/ci.yaml` file in your workspace.
-The same file format works whether your pipeline runs on [Nx Cloud CI](/docs/features/ci-features#run-ci-on-nx-cloud) or on an external provider such as GitHub Actions.
+The same file format works whether your pipeline runs on [Nx Cloud CI](/docs/features/ci-features#run-ci-on-nx-cloud) or on your own CI provider, such as GitHub Actions.
 
 {% aside type="note" title="Using .nx/ci-config.yaml?" %}
 We've added support for `.nx/pipelines/ci.yaml`. See the [migration guide](/docs/kb/migrate-from-ci-config).
 {% /aside %}
 
 {% tabs syncKey="ci-location" %}
-{% tabitem label="External CI" %}
+{% tabitem label="Bring your own CI" %}
 
 ```yaml
 # .nx/pipelines/ci.yaml
@@ -62,20 +62,22 @@ jobs:
 
 ## Top-level structure
 
-| Section            | Purpose                                                              |
-| ------------------ | -------------------------------------------------------------------- |
-| `worker-templates` | Named worker setups: counts, sizes, and task rules.                  |
-| `launch-templates` | Machine setups that workers and jobs run on.                         |
-| `ultracache`       | Paths that Ultracache ignores.                                       |
-| `self-healing`     | Which tasks self-healing CI can fix.                                 |
-| `name`             | Display name of the pipeline.                                        |
-| `on`               | Events that start the jobs.                                          |
-| `env`              | Environment variables for every job and its workers, on Nx Cloud CI. |
-| `defaults`         | Defaults for the steps in every job.                                 |
-| `jobs`             | The jobs and their steps.                                            |
+The file serves two setups: **Bring your own CI**, where your own CI provider such as GitHub Actions runs the pipeline, and **Nx Cloud CI**, where Nx Cloud runs it.
+The **Used by** column shows which setup uses each section. `Both` means the section applies to either one.
 
-External CI doesn't run `name`, `on`, `env`, `defaults`, and `jobs`, but still validates them, so one file can serve both kinds of run in the same repository.
-On external CI, workers get values from the `env` of their launch template and from [`start-workers --forward-secrets` and `--forward-vars`](/docs/reference/nx-cloud-cli#nx-cloud-start-workers).
+| Section            | Purpose                                              | Used by     |
+| ------------------ | ---------------------------------------------------- | ----------- |
+| `worker-templates` | Named worker setups: counts, sizes, and task rules.  | Both        |
+| `launch-templates` | Machine setups that workers and jobs run on.         | Both        |
+| `ultracache`       | Paths that Ultracache ignores.                       | Both        |
+| `self-healing`     | Which tasks self-healing CI can fix.                 | Both        |
+| `name`             | Display name of the pipeline.                        | Nx Cloud CI |
+| `on`               | Events that start the jobs.                          | Nx Cloud CI |
+| `env`              | Environment variables for every job and its workers. | Nx Cloud CI |
+| `defaults`         | Defaults for the steps in every job.                 | Nx Cloud CI |
+| `jobs`             | The jobs and their steps.                            | Nx Cloud CI |
+
+Your own CI provider ignores the Nx Cloud CI sections, so one file can configure both. There, workers get environment variables from their launch template's `env` and from [`start-workers --forward-secrets` and `--forward-vars`](/docs/reference/nx-cloud-cli#nx-cloud-start-workers).
 
 {% aside type="note" title="File name" %}
 Nx Cloud CI runs every `.yaml` or `.yml` file in `.nx/pipelines` that has an `on` section, so you can name the file something other than `ci.yaml`.
@@ -90,7 +92,7 @@ For editor validation, add the published schema to the first line of the file:
 ## `worker-templates`
 
 Named worker setups, at most 50 entries.
-On external CI, [`start-workers`](/docs/reference/nx-cloud-cli#nx-cloud-start-workers) starts one entry.
+On your own CI provider, [`start-workers`](/docs/reference/nx-cloud-cli#nx-cloud-start-workers) starts one entry.
 On Nx Cloud CI, a job picks one with `workers: <name>`.
 
 An entry is a count string or a map:
@@ -117,7 +119,7 @@ worker-templates:
 A count string lists `<count> <launch-template>` pairs separated by `;`, with at most 20 templates.
 The template names can come from your [`launch-templates`](#launch-templates) or from the [pre-built templates](/docs/kb/launch-templates).
 
-External CI has no job to take a setup from, so every count needs a template name.
+On your own CI provider, Nx Cloud has no job to take a machine setup from, so every count needs a template name.
 A bare count such as `3` only works on Nx Cloud CI, where it reuses the machine setup of the job.
 
 ### `workers`
@@ -202,8 +204,10 @@ Type: `integer`, minimum `0`. Default: `1`.
 
 Runs distributed tasks on a background worker on the machine of the main job.
 On Nx Cloud CI, it's on by default and uses the CPU and memory it detects on the machine.
-Set `cpu` and `memory` to limit what it uses, or set `main-job-worker: false` to run tasks only on the other workers.
-External CI doesn't start this worker from `ci.yaml`.
+Set `cpu` and `memory` to have it plan for only part of the machine, for example to leave room for services the job starts, or set `main-job-worker: false` to run tasks only on the other workers.
+They don't change the machine's size, which comes from the job's `runs-on` launch template.
+With [dynamic task packing](/docs/features/ci-features/distribute-task-execution#packing-budgets), it runs tasks together up to these values times the packing budgets.
+On your own CI provider, `start-workers` doesn't start this worker from `ci.yaml`.
 To send tasks to it, use `agent: main` in [`assignment-rules`](#assignment-rules).
 The name `main` is reserved, so a launch template can't use it.
 
@@ -221,6 +225,7 @@ worker-templates:
 
 Machine setups, keyed by the name that count strings and `runs-on` refer to.
 For the template format, see [launch templates](/docs/kb/launch-templates).
+For the images you can set in `image` and what they contain, see [Nx Cloud CI images](/docs/kb/nx-cloud-ci-images).
 
 ```yaml
 # .nx/pipelines/ci.yaml
@@ -257,7 +262,7 @@ To exclude paths for a single target instead, see the [`ultracache` target prope
 ## `self-healing`
 
 Overrides for [self-healing CI](/docs/features/ci-features/self-healing-ci#advanced-configuration-overrides).
-On external CI, these apply to runs started with `nx-cloud start-workers`.
+On your own CI provider, these apply to runs started with `nx-cloud start-workers`.
 
 ```yaml
 # .nx/pipelines/ci.yaml
@@ -293,7 +298,7 @@ A `launch-templates` file can also keep a top-level `launch-templates:` key, so 
 ## `on`
 
 Named triggers that start the jobs.
-Each trigger needs an `event` of `PR` or `PUSH`.
+Each trigger needs an `event` of `PR`, `PUSH`, or `MERGE_GROUP`.
 
 ```yaml
 # .nx/pipelines/ci.yaml
@@ -305,10 +310,17 @@ on:
   main-pushes:
     event: PUSH
     branches: [main]
+  merge-queue:
+    event: MERGE_GROUP
+    branches: [main]
 ```
 
 Triggers can also filter with `branches-ignore` and `paths`, `PUSH` triggers with `tags` and `tags-ignore`, and `PR` triggers with `types`.
 A positive filter can't be combined with its `-ignore` counterpart.
+`MERGE_GROUP` triggers accept only `branches` and `branches-ignore`, matched against the base branch of the merge group.
+To set one up, see [run Nx Cloud CI on a GitHub merge queue](/docs/kb/nx-cloud-ci-merge-queues).
+One event starts at most 50 jobs across all pipeline files.
+For more information, see [jobs per event](#jobs-per-event).
 
 ## `jobs`
 
@@ -412,17 +424,17 @@ Nx Cloud CI evaluates `${{ <expression> }}` in these keys:
 Launch templates also evaluate `${{ }}` in their `env`.
 Other keys, such as `runs-on` and `workers`, take their value as written.
 
-| Context   | Holds                                                                                                                                                                            |
-| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `nxcloud` | `event_name`, `sha`, `ref`, `ref_name`, `repository`, `repository_owner`, `workspace`, `server_url`, `api_url`, and `is_fork`. `github` reads the same values.                   |
-| `env`     | The `env` of the file and the job.                                                                                                                                               |
-| `job`     | `status`, which is `success` or `failure`.                                                                                                                                       |
-| `steps`   | `<id>.outcome`, `<id>.conclusion`, and `<id>.outputs` of each finished step.                                                                                                     |
-| `needs`   | `<job>.result` of each job in `needs`.                                                                                                                                           |
-| `runner`  | `os`, `arch`, `temp`, `tool_cache`, and `name`.                                                                                                                                  |
-| `secrets` | Stored variables marked secret, and `GITHUB_TOKEN`, a repository token from the GitHub App. `NX_CLOUD_VCS_TOKEN` is the same token. See [keep secrets safe](#keep-secrets-safe). |
-| `vars`    | The other stored variables.                                                                                                                                                      |
-| `inputs`  | The inputs of a step template, inside that template.                                                                                                                             |
+| Context   | Holds                                                                                                                                                                                                     |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `nxcloud` | `event_name` (`push`, `pull_request`, or `merge_group`), `sha`, `ref`, `ref_name`, `repository`, `repository_owner`, `workspace`, `server_url`, `api_url`, and `is_fork`. `github` reads the same values. |
+| `env`     | The `env` of the file and the job.                                                                                                                                                                        |
+| `job`     | `status`, which is `success` or `failure`.                                                                                                                                                                |
+| `steps`   | `<id>.outcome`, `<id>.conclusion`, and `<id>.outputs` of each finished step.                                                                                                                              |
+| `needs`   | `<job>.result` of each job in `needs`.                                                                                                                                                                    |
+| `runner`  | `os`, `arch`, `temp`, `tool_cache`, and `name`.                                                                                                                                                           |
+| `secrets` | Stored variables marked secret, and `GITHUB_TOKEN`, a repository token from the GitHub App. `NX_CLOUD_VCS_TOKEN` is the same token. See [keep secrets safe](#keep-secrets-safe).                          |
+| `vars`    | The other stored variables.                                                                                                                                                                               |
+| `inputs`  | The inputs of a step template, inside that template.                                                                                                                                                      |
 
 The functions are `contains`, `startsWith`, `endsWith`, `format`, `join`, `toJSON`, `fromJSON`, `hashFiles`, and the status functions `success()`, `failure()`, and `always()`.
 `cancelled()` isn't supported.
@@ -470,6 +482,11 @@ jobs:
       - name: Publish
         if: nxcloud.event_name == 'push' && nxcloud.ref_name == 'main'
         run: npx nx release publish --version ${{ steps.version.outputs.value }}
+
+      # Only in the merge queue
+      - name: E2E
+        if: nxcloud.event_name == 'merge_group'
+        run: npx nx affected -t e2e
 
       # A leading ! needs ${{ }} or quotes, because YAML reads a bare ! as a tag
       - name: Upload coverage
@@ -535,13 +552,13 @@ Check `NX_CLOUD_CI` instead.
 
 A step can write to these files to affect later steps:
 
-| File                     | Write                | Effect                                                 | GitHub Actions name    |
-| ------------------------ | -------------------- | ------------------------------------------------------ | ---------------------- |
-| `$NX_CLOUD_ENV`          | `NAME=value`         | Sets `NAME` for the following steps of the job         | `$GITHUB_ENV`          |
-| `$NX_CLOUD_PATH`         | A directory per line | Adds it to the front of `PATH` for the following steps | `$GITHUB_PATH`         |
-| `$NX_CLOUD_OUTPUT`       | `name=value`         | Sets `steps.<id>.outputs.<name>`                       | `$GITHUB_OUTPUT`       |
-| `$NX_CLOUD_STEP_SUMMARY` | Text                 | Saved as the step's summary                            | `$GITHUB_STEP_SUMMARY` |
-| `$NX_CLOUD_STATE`        | `name=value`         | State a step template reads back later                 | `$GITHUB_STATE`        |
+| File                     | Write                | Effect                                                          | GitHub Actions name    |
+| ------------------------ | -------------------- | --------------------------------------------------------------- | ---------------------- |
+| `$NX_CLOUD_ENV`          | `NAME=value`         | Sets `NAME` for the following steps of the job                  | `$GITHUB_ENV`          |
+| `$NX_CLOUD_PATH`         | A directory per line | Adds it to the front of `PATH` for the following steps          | `$GITHUB_PATH`         |
+| `$NX_CLOUD_OUTPUT`       | `name=value`         | Sets `steps.<id>.outputs.<name>`                                | `$GITHUB_OUTPUT`       |
+| `$NX_CLOUD_STEP_SUMMARY` | Markdown             | Shown on the job's check, see [step summaries](#step-summaries) | `$GITHUB_STEP_SUMMARY` |
+| `$NX_CLOUD_STATE`        | `name=value`         | State a step template reads back later                          | `$GITHUB_STATE`        |
 
 ```yaml
 # .nx/pipelines/ci.yaml
@@ -573,20 +590,79 @@ For a multi-line value, write to `$GITHUB_ENV` with `NAME<<EOF`.
     CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 ```
 
-On external CI, [`start-workers --forward-secrets`](/docs/reference/nx-cloud-cli#nx-cloud-start-workers) forwards whatever the main job has, fork runs included, so your CI provider's settings decide whether forks get secrets.
+On your own CI provider, [`start-workers --forward-secrets`](/docs/reference/nx-cloud-cli#nx-cloud-start-workers) forwards whatever the main job has, fork runs included, so your CI provider's settings decide whether forks get secrets.
+
+## Checks on GitHub
+
+Nx Cloud CI posts one `Nx Cloud: <name>` status for each pipeline file, and you can't turn it off while Nx Cloud CI is on.
+It also posts the status on the head commit of a merge group, so the same required check gates pull requests and the merge queue.
+Checks for each job, named `<name> / <job>`, are off by default.
+Turn on **Show check runs for individual Nx Cloud CI jobs** in the VCS integration settings of your workspace to get them.
+The **Re-run** button and step summaries both live on these per-job checks.
+A configuration error in a pipeline file shows as a failed `<file> / configuration` check, with or without the setting.
+
+### Re-run from GitHub
+
+| GitHub button                      | What Nx Cloud CI does                                                                                       |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| **Re-run** on a job's check        | Starts a new attempt of the pipeline file's run. Every job in that file runs again, not only that job.      |
+| **Re-run all checks** on the suite | Starts a new attempt of each Nx Cloud CI run on the commit, except runs that failed on their configuration. |
+
+The **Re-run** button is on per-job checks, so it needs **Show check runs for individual Nx Cloud CI jobs**.
+A new attempt gets new checks, and the checks of earlier attempts stay as they are.
+A run with a job that is still running can't be rerun, and pressing **Re-run** on it does nothing.
+
+Rerunning needs the Nx Cloud GitHub App to receive the **Check run** and **Check suite** events.
+
+### Step summaries
+
+A step can write Markdown to `$NX_CLOUD_STEP_SUMMARY`, and `$GITHUB_STEP_SUMMARY` points to the same file.
+When the job finishes, Nx Cloud CI joins the summaries of its steps in step order and shows them on the job's check under **Details**.
+A job gets a check only with **Show check runs for individual Nx Cloud CI jobs** on.
+
+```yaml
+# .nx/pipelines/ci.yaml
+jobs:
+  main:
+    runs-on: linux-medium-js
+    steps:
+      - name: Affected tasks
+        run: npx nx affected -t lint test build
+      - name: Summarize affected projects
+        run: |
+          echo "## Affected projects" >> "$NX_CLOUD_STEP_SUMMARY"
+          npx nx show projects --affected | sed 's/^/- /' >> "$NX_CLOUD_STEP_SUMMARY"
+```
+
+Step summaries work differently from GitHub Actions in these ways:
+
+- The summary shows once the job finishes, not while it runs.
+- A job's summary is capped at 65,535 characters, and a cut summary ends with `Step summary truncated.`
+- Room goes to steps in the order they finish. When steps run in parallel, a later step can fill the limit and drop an earlier step's summary.
+- Secrets are masked.
+- `::error`, `::warning`, and `::notice` commands don't create annotations.
 
 ## Nx Cloud CI limits
 
 Nx Cloud CI doesn't support these yet:
 
-- Events other than push and pull request, including `schedule`, `workflow_dispatch`, and merge queues.
+- Events other than push, pull request, and merge group, including `schedule` and `workflow_dispatch`.
 - `strategy.matrix`, `concurrency`, `services`, and job `outputs`.
 - Actions from the GitHub Marketplace and `action.yml` files, including `actions/cache` and `actions/upload-artifact`. `uses` runs Nx Cloud step templates.
 - OIDC identity tokens for cloud providers. Use secrets for now.
 - macOS and Windows. Jobs run on Linux.
-- Git LFS. The job image doesn't include it, so a repository that uses LFS checks out pointer files.
 
 A job runs for at most 60 minutes, and that is also the default for `timeout-minutes`.
-You can't turn off the `Nx Cloud: <name>` status while Nx Cloud CI is on.
-Checks for each job, named `<name> / <job>`, are off by default. Turn on **Show check runs for individual Nx Cloud CI jobs** in the VCS integration settings of your workspace.
-A configuration error in a pipeline file shows as a failed `<file> / configuration` check.
+
+### Jobs per event
+
+Nx Cloud CI starts at most 50 jobs for one push, pull request, or merge group event, counted across every pipeline file whose triggers match it.
+It takes pipeline files whole, in file name order, so a file never starts only some of its jobs.
+The file that would take the total past 50, and every file after it, start no jobs.
+Each of those files gets a failed `<file> / configuration` check on GitHub and a configuration error on the pipeline page:
+
+```plaintext
+This event matched <N> jobs. Nx Cloud CI starts at most 50 jobs per event, so no job in this file started.
+```
+
+To stay under the limit, narrow the [triggers](#on) with `branches` or `paths` so fewer pipeline files match one event, or combine work into fewer jobs.

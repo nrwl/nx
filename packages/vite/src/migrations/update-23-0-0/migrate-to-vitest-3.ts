@@ -1,6 +1,6 @@
 import { formatFiles, type Tree, visitNotIgnoredFiles } from '@nx/devkit';
 import { ensureTypescript } from '@nx/js/internal';
-import { ast, query } from '@phenomnomnominal/tsquery';
+import { tsquery, type TypescriptAst } from '@nx/devkit/internal';
 import type {
   Identifier,
   ImportDeclaration,
@@ -21,7 +21,7 @@ import {
   visitVitestConfigFiles,
 } from './lib/vitest-config-files';
 
-let ts: typeof import('typescript');
+let ts: TypescriptAst;
 
 /**
  * Hybrid migration paired with `ai-instructions-for-vitest-3.md`. Applies the
@@ -68,13 +68,14 @@ function processVitestConfig(
   unhandled: string[]
 ): void {
   const contents = tree.read(filePath, 'utf-8');
+  if (contents === null) return;
   // Cheap prechecks: skip parsing if none of the v3 targets appear.
   const hasC8Provider = /['"]c8['"]/.test(contents);
   const hasNoneProvider = /['"]none['"]/.test(contents);
   const hasIndexScripts = contents.includes('indexScripts');
   if (!hasC8Provider && !hasNoneProvider && !hasIndexScripts) return;
 
-  const sourceFile = ast(contents);
+  const sourceFile = tsquery.ast(contents);
   const edits: TextEdit[] = [];
 
   const c8EditCountBefore = edits.length;
@@ -119,7 +120,7 @@ function collectCoverageProviderC8Edits(
   contents: string,
   edits: TextEdit[]
 ): void {
-  const literals = query<StringLiteral>(
+  const literals = tsquery.query<StringLiteral>(
     sourceFile,
     'PropertyAssignment:has(Identifier[name=provider]) > StringLiteral[value=c8]'
   );
@@ -137,7 +138,7 @@ function collectBrowserProviderNoneEdits(
   contents: string,
   edits: TextEdit[]
 ): void {
-  const literals = query<StringLiteral>(
+  const literals = tsquery.query<StringLiteral>(
     sourceFile,
     'PropertyAssignment:has(Identifier[name=provider]) > StringLiteral[value=none]'
   );
@@ -154,7 +155,7 @@ function collectIndexScriptsRenameEdits(
   sourceFile: SourceFile,
   edits: TextEdit[]
 ): void {
-  const identifiers = query<Identifier>(
+  const identifiers = tsquery.query<Identifier>(
     sourceFile,
     'PropertyAssignment > Identifier[name=indexScripts]'
   );
@@ -177,10 +178,14 @@ function processSnapshotEnvironmentImport(
   unhandled: string[]
 ): void {
   const contents = tree.read(filePath, 'utf-8');
+  if (contents === null) return;
   if (!contents.includes('SnapshotEnvironment')) return;
 
-  const sourceFile = ast(contents);
-  const importDecls = query<ImportDeclaration>(sourceFile, 'ImportDeclaration');
+  const sourceFile = tsquery.ast(contents);
+  const importDecls = tsquery.query<ImportDeclaration>(
+    sourceFile,
+    'ImportDeclaration'
+  );
   const edits: TextEdit[] = [];
 
   for (const decl of importDecls) {
@@ -225,6 +230,7 @@ const VITEST_TYPECHECK_RE = /\bvitest\s+typecheck(?=\s|$)/g;
 
 function processPackageJson(tree: Tree, filePath: string): void {
   const contents = tree.read(filePath, 'utf-8');
+  if (contents === null) return;
   let parsed: any;
   try {
     parsed = JSON.parse(contents);
@@ -293,6 +299,7 @@ function processPackageJson(tree: Tree, filePath: string): void {
  */
 function processProjectJson(tree: Tree, filePath: string): void {
   const contents = tree.read(filePath, 'utf-8');
+  if (contents === null) return;
   let parsed: any;
   try {
     parsed = JSON.parse(contents);

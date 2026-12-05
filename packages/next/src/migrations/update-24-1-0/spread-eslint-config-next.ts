@@ -9,6 +9,7 @@ import {
 } from '@nx/devkit';
 import { addImportToFlatConfig, isFlatConfig } from '@nx/eslint/internal';
 import { ensureTypescript } from '@nx/js/internal';
+import type { TypescriptAst } from '@nx/devkit/internal';
 import type * as ts from 'typescript';
 import {
   findConfigWithConflictingPlugin,
@@ -42,7 +43,7 @@ const SETUP_MODULES = new Set([
 ]);
 const RULE_FROM_NEXT_REGISTERED_PLUGIN = /^(?:react|jsx-a11y|import)\/[\w-]+$/;
 
-let tsModule: typeof import('typescript');
+let tsModule: TypescriptAst;
 
 export default async function update(
   tree: Tree
@@ -60,7 +61,11 @@ export default async function update(
     if (!isFlatConfig(path)) {
       return;
     }
-    const source = parseFlatConfig(tree.read(path, 'utf-8'));
+    const content = tree.read(path, 'utf-8');
+    if (content === null) {
+      return;
+    }
+    const source = parseFlatConfig(content);
     const usage = getEslintConfigNextUsage(source);
     if (!usage.registersNextPlugin && !usage.extendsNextThroughCompat) {
       return;
@@ -144,7 +149,7 @@ function findGeneratedNextEntries(
   }
   const compatConfigs = new Set(
     compatElements
-      .flatMap((element) => getCompatExtendsCall(element).arguments)
+      .flatMap((element) => getCompatExtendsCall(element)?.arguments ?? [])
       .map((argument) => (argument as ts.StringLiteralLike).text)
   );
   if (
