@@ -136,7 +136,6 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
       pendingLaunches: new Map([
         [task.id, { env: { A: '1' }, streamOutput: false, readyWhen }],
       ]),
-      ownedContinuousTasks: new Set(),
       runningTasks: new Map(),
       tasksWithPersistedOutput: new Set(),
       plan: () => plan,
@@ -182,7 +181,6 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
       A: '1',
       NX_READY_SIGNAL_TASK: task.id,
     });
-    expect(orchestrator.ownedContinuousTasks.has(task.id)).toBe(true);
   });
 
   it('should take the signal of a server it probes', async () => {
@@ -226,7 +224,6 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
 
     expect(launchTask).toHaveBeenCalledTimes(1);
     expect(probes).toEqual([]);
-    expect(orchestrator.ownedContinuousTasks.has(task.id)).toBe(true);
   });
 
   describe('continuousTaskOutput', () => {
@@ -249,7 +246,6 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
           },
         },
         streamsOutput: () => streamed,
-        ownedContinuousTasks: new Set([task.id]),
         cache: { temporaryOutputPath: () => file },
         options: {
           lifeCycle: {
@@ -278,7 +274,6 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
       ]);
       expect(readFileSync(file, 'utf8')).toBe('serving\n');
       expect(orchestrator.tasksWithPersistedOutput.has(task.id)).toBe(true);
-      expect(orchestrator.ownedContinuousTasks.has(task.id)).toBe(false);
       expect(recorded).toEqual([task.id]);
     });
 
