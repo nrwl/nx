@@ -41,6 +41,7 @@ mod output_style;
 #[cfg(unix)]
 mod plain_child;
 mod run_commands;
+mod task_env;
 #[cfg(all(test, unix))]
 mod tests;
 pub use batch::BatchGraph;
@@ -49,6 +50,8 @@ pub use continuous::{
     LaunchCheck, ProbeVerdict, ProducerWait, ReadyWait, SharedCheck, StartOutcome,
 };
 pub use run_commands::{CommandsPlan, ForkPlan, LivePids, TaskPlan, kill_live_pids};
+pub use task_env::ProcessEnv;
+use task_env::{DotEnvTarget, TaskEnv, TaskEnvs};
 
 /// What the host knows about a task up front, so the schedule never waits on JS
 #[derive(Debug, Clone)]
@@ -64,6 +67,8 @@ pub struct TaskStatic {
     pub hash: Option<String>,
     /// `hashTaskCommand`, set when the task has no custom hasher and may hash in Rust
     pub command_hash: Option<String>,
+    /// `getOwnerTargetForTask` where it is not the task's own target
+    pub env_owner_target: Option<(String, Option<String>)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -80,6 +85,10 @@ pub struct OrchestratorConfig {
     pub pty_supported: bool,
     /// `picocolors`' `isColorSupported` in the host
     pub color_supported: bool,
+    pub workspace_root: std::path::PathBuf,
+    pub process_env: ProcessEnv,
+    /// The TaskIOService wants each task's hash inputs
+    pub collect_task_inputs: bool,
     pub cache_failures: bool,
     pub batch_option: Option<bool>,
     pub initiating_task_ids: HashSet<String>,
@@ -104,6 +113,8 @@ type SharedUnit = Shared<LocalBoxFuture<'static, ()>>;
 #[derive(Default)]
 struct State {
     hashes: Vec<Option<String>>,
+    /// Each task's `getTaskSpecificEnv`, from when it was first read
+    task_envs: HashMap<TaskIdx, Result<Arc<TaskEnv>, String>>,
     processed: HashMap<TaskIdx, SharedHash>,
     /// Sent to step 1's `hashTasks`, so it asks once per task
     hash_requested: HashSet<TaskIdx>,
@@ -385,6 +396,7 @@ pub struct Orchestrator {
     http_cache_source: Option<RemoteCacheSource>,
     /// Without one, every task hashes through the host
     hashing: Option<Arc<dyn TaskHashing>>,
+    task_envs: Arc<TaskEnvs>,
     pid: u32,
     /// Batch workers not yet reaped, which cleanup kills
     batch_pids: LivePids,
@@ -463,6 +475,7 @@ impl Orchestrator {
         hashing: Option<Arc<dyn TaskHashing>>,
     ) -> Rc<Self> {
         let schedule = TasksSchedule::new(Arc::clone(&graph), config.probed_producers.clone());
+        let task_envs = TaskEnvs::new(config.workspace_root.clone(), config.process_env.clone());
         Rc::new(Self {
             host,
             st: RefCell::new(State {
@@ -480,6 +493,7 @@ impl Orchestrator {
             cache,
             http_cache_source,
             hashing,
+            task_envs: Arc::new(task_envs),
             pid: std::process::id(),
             batch_pids: LivePids::default(),
             wake: Notify::new(),
@@ -929,7 +943,7 @@ impl Orchestrator {
         in_js.and(natively)
     }
 
-    /// JS builds the envs and takes the results; planning and hashing run here
+    /// JS takes the results; planning and hashing run here
     async fn hash_natively(&self, tasks: &[TaskIdx], rehash: bool) -> anyhow::Result<()> {
         let to_hash: Vec<TaskIdx> = {
             let st = self.st.borrow();
@@ -943,10 +957,17 @@ impl Orchestrator {
             return Ok(());
         };
         let ids = self.ids(&to_hash);
-        let envs = self.calls().task_envs(&ids).await?;
-        let collect_inputs = envs.collect_inputs;
-        let envs = envs.per_task();
-        let mut partial = blocking(move || hashing.hash(ids, envs, collect_inputs)).await?;
+        let envs = self.task_envs(&to_hash).await?;
+        let collect_inputs = self.config.collect_task_inputs;
+        let mut partial = blocking(move || {
+            let envs = ids
+                .iter()
+                .cloned()
+                .zip(envs.iter().map(|e| e.to_map()))
+                .collect();
+            hashing.hash(ids, envs, collect_inputs)
+        })
+        .await?;
         let hashed = to_hash
             .iter()
             .map(|&t| {
@@ -993,13 +1014,13 @@ impl Orchestrator {
         }
         let this = Rc::clone(self);
         let ids = self.ids(&pending);
+        let tasks = pending.clone();
         // `Shared` clones its output for each awaiter, so the map goes in an Rc
         let batch = self.shared(async move {
-            this.calls()
-                .process_tasks(&ids)
-                .await
-                .map(Rc::new)
-                .map_err(|e| e.to_string())
+            let calls = this.calls();
+            let (processed, ()) =
+                futures::join!(calls.process_tasks(&ids), this.load_task_envs(&tasks));
+            processed.map(Rc::new).map_err(|e| e.to_string())
         });
         for idx in pending {
             let this = Rc::clone(self);
@@ -1010,6 +1031,8 @@ impl Orchestrator {
                     .get(this.graph.id(idx))
                     .cloned()
                     .unwrap_or_default();
+                // `processTask` reads the env before it hashes
+                this.task_env(idx)?;
                 if let Some(error) = processed.error {
                     return Err(error);
                 }
@@ -1018,6 +1041,80 @@ impl Orchestrator {
             });
             self.st().processed.insert(idx, processed);
         }
+    }
+
+    /// What picks the task's dotenv files
+    fn dotenv_target(&self, task: TaskIdx) -> DotEnvTarget {
+        let t = &self.graph.tasks[task];
+        let (target, non_atomized_target) = self.statics[task]
+            .env_owner_target
+            .clone()
+            .unwrap_or_else(|| (t.target.clone(), None));
+        DotEnvTarget {
+            project_root: t.project_root.clone(),
+            target,
+            non_atomized_target,
+            configuration: t.configuration.clone(),
+        }
+    }
+
+    /// Reads the env of each task that has none yet, off this thread
+    async fn load_task_envs(&self, tasks: &[TaskIdx]) {
+        let missing: Vec<(TaskIdx, DotEnvTarget)> = {
+            let st = self.st.borrow();
+            tasks
+                .iter()
+                .filter(|t| !st.task_envs.contains_key(t))
+                .map(|&t| (t, self.dotenv_target(t)))
+                .collect()
+        };
+        if missing.is_empty() {
+            return;
+        }
+        let order: Vec<TaskIdx> = missing.iter().map(|(t, _)| *t).collect();
+        let envs = Arc::clone(&self.task_envs);
+        let read = blocking(move || {
+            Ok(missing
+                .into_iter()
+                .map(|(_, target)| {
+                    envs.task_env(&target)
+                        .map(Arc::new)
+                        .map_err(|e| e.to_string())
+                })
+                .collect::<Vec<_>>())
+        })
+        .await;
+        let mut st = self.st();
+        match read {
+            Ok(read) => {
+                for (t, env) in order.into_iter().zip(read) {
+                    st.task_envs.entry(t).or_insert(env);
+                }
+            }
+            Err(e) => {
+                for t in order {
+                    st.task_envs.entry(t).or_insert_with(|| Err(e.to_string()));
+                }
+            }
+        }
+    }
+
+    /// A task's env, once `load_task_envs` read it
+    fn task_env(&self, task: TaskIdx) -> Result<Arc<TaskEnv>, String> {
+        self.st
+            .borrow()
+            .task_envs
+            .get(&task)
+            .cloned()
+            .unwrap_or_else(|| Err(format!("No env was read for {}", self.graph.id(task))))
+    }
+
+    async fn task_envs(&self, tasks: &[TaskIdx]) -> anyhow::Result<Vec<Arc<TaskEnv>>> {
+        self.load_task_envs(tasks).await;
+        tasks
+            .iter()
+            .map(|&t| self.task_env(t).map_err(|e| anyhow!(e)))
+            .collect()
     }
 
     /// Plans queued discrete tasks before workers take them, so a worker

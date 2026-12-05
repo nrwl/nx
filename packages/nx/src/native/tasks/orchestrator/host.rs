@@ -108,41 +108,6 @@ pub struct RemoteCacheHit {
     pub terminal_output: String,
 }
 
-/// Task envs as one base and each task's changes to it, since most tasks share one.
-/// No `Debug`: the values may be secrets.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TaskEnvs {
-    pub base: HashMap<String, String>,
-    pub overlays: HashMap<String, EnvOverlay>,
-    /// Whether the TaskIOService wants each task's hash inputs
-    pub collect_inputs: bool,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-pub struct EnvOverlay {
-    pub set: HashMap<String, String>,
-    pub unset: Vec<String>,
-}
-
-impl TaskEnvs {
-    pub fn per_task(self) -> HashMap<String, HashMap<String, String>> {
-        let TaskEnvs { base, overlays, .. } = self;
-        overlays
-            .into_iter()
-            .map(|(id, overlay)| {
-                let mut env = base.clone();
-                for key in overlay.unset {
-                    env.remove(&key);
-                }
-                env.extend(overlay.set);
-                (id, env)
-            })
-            .collect()
-    }
-}
-
 /// A task Rust hashed: what `createHashDetails` would put on the task
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -328,11 +293,6 @@ impl HostCalls<'_> {
             json!({ "taskIds": task_ids, "rehash": rehash }),
         )
         .await
-    }
-
-    /// Each task's env, for hashing in Rust
-    pub async fn task_envs(&self, task_ids: &[String]) -> anyhow::Result<TaskEnvs> {
-        self.call("taskEnvs", json!({ "taskIds": task_ids })).await
     }
 
     /// Hashes from Rust, for JS to set on its tasks

@@ -14,8 +14,8 @@ use super::super::graph::{IndexedTaskGraph, OrchestratorTask, OrchestratorTaskGr
 use super::super::hashing::{PartialHash, TaskHashing};
 use super::super::host::{BatchFork, Host, TaskResult, TaskStatus};
 use super::{
-    EstimatesSource, LocalCache, Orchestrator, OrchestratorConfig, RemoteCache, RemoteCacheSource,
-    TaskStatic,
+    EstimatesSource, LocalCache, Orchestrator, OrchestratorConfig, ProcessEnv, RemoteCache,
+    RemoteCacheSource, TaskStatic,
 };
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
@@ -128,6 +128,9 @@ struct FakeHost {
     continuous_output_delay: Duration,
     /// Given to the orchestrator
     tracker: RefCell<Option<TaskInvocationTracker>>,
+    /// The workspace root and `process.env`, for task envs
+    workspace: Option<std::path::PathBuf>,
+    process_env: HashMap<String, String>,
     /// Each `writeTaskOutput` takes this long
     write_delay: Duration,
     /// Calls of these kinds fail
@@ -483,15 +486,6 @@ impl Host for FakeHost {
                     }
                     hashes
                 }
-                "taskEnvs" => json!({
-                    "base": { "A": "1", "B": "2" },
-                    "overlays": Value::Object(
-                        ids.iter()
-                            .map(|id| (id.clone(), json!({ "set": { "C": id }, "unset": ["B"] })))
-                            .collect()
-                    ),
-                    "collectInputs": false,
-                }),
                 "setTaskHashes" => {
                     let hashes = payload["hashes"].as_array().unwrap();
                     for hash in hashes {
@@ -625,6 +619,7 @@ fn orchestrator(
                 project: id.to_string(),
                 target: "t".into(),
                 configuration: None,
+                project_root: None,
                 continuous: id.starts_with("serve"),
                 parallelism: true,
                 cache: cacheable,
@@ -651,6 +646,7 @@ fn orchestrator(
             hash: (!id.starts_with("unhashed") && !id.starts_with("custom"))
                 .then(|| format!("h-{id}")),
             command_hash: id.starts_with("unhashed").then(|| format!("cmd-{id}")),
+            env_owner_target: None,
         })
         .collect();
     let http_cache_source = host.http.clone().map(|remote| {
@@ -668,6 +664,11 @@ fn orchestrator(
         // As picocolors with colors on
         color_supported: ids.iter().any(|id| id.contains("colored")),
         notify_task_pids: ids.iter().any(|id| id.contains("unchecked")),
+        workspace_root: host
+            .workspace
+            .clone()
+            .unwrap_or_else(|| "/nx-orchestrator-tests/no-workspace".into()),
+        process_env: ProcessEnv(Arc::new(host.process_env.clone())),
         ..Default::default()
     };
     let tracker = host.tracker.take();
@@ -782,6 +783,7 @@ fn estimates_come_from_task_history_not_the_host() {
             project: "app".into(),
             target: "build".into(),
             configuration: Some("prod".into()),
+            project_root: None,
             continuous: false,
             parallelism: true,
             cache: false,
@@ -800,6 +802,7 @@ fn estimates_come_from_task_history_not_the_host() {
         overrides_hash: String::new(),
         hash: Some("h".into()),
         command_hash: None,
+        env_owner_target: None,
     }];
     let host = Rc::new(FakeHost::default());
     let asked = Rc::new(RefCell::new(vec![]));
@@ -1167,12 +1170,24 @@ fn uploads_are_not_capped_by_parallel() {
     assert_eq!(remote.most_storing.get(), 3);
 }
 
+fn vars(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
 #[test]
 fn tasks_without_a_custom_hasher_hash_in_rust() {
     let cache = Arc::new(FakeCache::default());
     let hashing = Arc::new(FakeHashing::default());
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::write(workspace.path().join(".env"), "ROOT=r").unwrap();
+    std::fs::write(workspace.path().join(".env.t"), "C=$A").unwrap();
     let host = FakeHost {
         hashing: Some(Arc::clone(&hashing)),
+        workspace: Some(workspace.path().into()),
+        process_env: vars(&[("A", "1"), ("ROOT", "r"), ("NX_LOAD_DOT_ENV_FILES", "true")]),
         ..Default::default()
     };
     let host = run_on(
@@ -1185,7 +1200,7 @@ fn tasks_without_a_custom_hasher_hash_in_rust() {
         false,
     );
     let log = host.log.borrow();
-    position(&log, "taskEnvs unhashed");
+    assert!(!log.iter().any(|call| call.starts_with("taskEnvs")));
     position(&log, "setTaskHashes unhashed");
     position(&log, "hashTasks custom");
 
@@ -1204,11 +1219,14 @@ fn tasks_without_a_custom_hasher_hash_in_rust() {
             "inputs": null,
         })]
     );
+    // The root `.env` is unloaded, then loaded again as one of the task's
     assert_eq!(
         hashing.envs.lock().unwrap()["unhashed"],
-        HashMap::from([
-            ("A".to_string(), "1".to_string()),
-            ("C".to_string(), "unhashed".to_string()),
+        vars(&[
+            ("A", "1"),
+            ("C", "1"),
+            ("ROOT", "r"),
+            ("NX_LOAD_DOT_ENV_FILES", "true")
         ])
     );
     let mut puts = cache.puts.lock().unwrap().clone();
@@ -1216,6 +1234,33 @@ fn tasks_without_a_custom_hasher_hash_in_rust() {
     let mut expected = vec!["js-custom".to_string(), value];
     expected.sort();
     assert_eq!(puts, expected);
+}
+
+#[test]
+fn a_task_whose_env_never_settles_fails() {
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::write(workspace.path().join(".env.t"), "AMP=$SET").unwrap();
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        process_env: vars(&[("SET", "$&"), ("NX_LOAD_DOT_ENV_FILES", "true")]),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        true,
+        false,
+        &[("app", NONE)],
+        1,
+        false,
+    );
+    // As `handleDiscreteWorkerFailure` fails a task whose `processTask` threw
+    let (result, _) = &post_run_results(&host)["app"];
+    assert_eq!(result["status"], "failure");
+    assert_eq!(
+        result["terminalOutput"],
+        "Expanding AMP from its dotenv files never ends"
+    );
 }
 
 #[test]
