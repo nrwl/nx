@@ -1,5 +1,8 @@
 import {
+  cpSync,
   linkSync,
+  readFileSync,
+  utimesSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -23,12 +26,26 @@ vi.mock('node:fs', async (importOriginal) => {
 vi.mock('../../../utils/cache-directory', () => ({
   workspaceDataDirectory: dataDir,
 }));
+const root = vi.hoisted(() => ({ current: '/nonexistent-workspace' }));
+vi.mock('../../../utils/workspace-root', () => ({
+  get workspaceRoot() {
+    return root.current;
+  },
+}));
+vi.mock('../../../hasher/file-hasher', async (importOriginal) => {
+  const hasher =
+    await importOriginal<typeof import('../../../hasher/file-hasher')>();
+  return { ...hasher, hashFile: vi.fn(hasher.hashFile) };
+});
 vi.mock('../../../utils/workspace-context', () => ({
   globWithWorkspaceContext: async () => [],
 }));
 
+import { hashFile } from '../../../hasher/file-hasher';
 import {
-  EvaluationCache,
+  CreateDependenciesCache,
+  CreateMetadataCache,
+  CreateNodesCache,
   LoadResultCache,
   readCallTrace,
   readLoadTrace,
@@ -342,7 +359,7 @@ describe('LoadResultCache', () => {
   });
 });
 
-describe('EvaluationCache', () => {
+describe('CreateNodesCache', () => {
   let dir: string;
   const context = { nxJsonConfiguration: {}, workspaceRoot: '/ws' };
   const results = [['plugin', 'a/config.js', { projects: {} }]] as const;
@@ -362,7 +379,7 @@ describe('EvaluationCache', () => {
     spawned: false,
     env: noEnv,
   });
-  let cache: EvaluationCache;
+  let cache: CreateNodesCache;
   let a: string;
   let b: string;
 
@@ -372,7 +389,7 @@ describe('EvaluationCache', () => {
     b = join(dir, 'b.txt');
     writeFileSync(a, 'a');
     writeFileSync(b, 'b');
-    cache = new EvaluationCache(`plugin-${Math.random()}`, 0, 'plugin');
+    cache = new CreateNodesCache(`plugin-${Math.random()}`, 0, 'plugin');
   });
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
@@ -978,6 +995,399 @@ describe('EvaluationCache', () => {
       writeFileSync(join(pluginCaches, 'new.hash'), '{}');
       expect(await cache.lookup(configFiles, context)).toEqual(results);
     });
+  });
+});
+
+describe('CreateNodesCache stamp', () => {
+  const context = { nxJsonConfiguration: {}, workspaceRoot: '/ws' };
+  const later = () => BigInt(Date.now() + 60_000) * 1_000_000n;
+  let dir: string;
+  let input: string;
+  let cache: CreateNodesCache;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'nodes-stamp-'));
+    input = join(dir, 'input.txt');
+    writeFileSync(input, 'a');
+    cache = new CreateNodesCache(`plugin-${Math.random()}`, 0, 'plugin');
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('should name the entry a call was stored as and answered from', async () => {
+    await cache.store(
+      ['a/config.js'],
+      context,
+      [],
+      reads([input]),
+      later(),
+      true
+    );
+    const stored = cache.stamp;
+    expect(stored).toEqual(expect.any(String));
+
+    cache.stamp = null;
+    expect(await cache.lookup(['a/config.js'], context)).toEqual([]);
+    expect(cache.stamp).toBe(stored);
+  });
+
+  it('should keep the stamp when a hit takes on new stats', async () => {
+    await cache.store(
+      ['a/config.js'],
+      context,
+      [],
+      reads([input]),
+      later(),
+      true
+    );
+    const stored = cache.stamp;
+    utimesSync(input, new Date(0), new Date(0));
+    expect(await cache.lookup(['a/config.js'], context)).toEqual([]);
+    expect(cache.stamp).toBe(stored);
+  });
+
+  it('should clear the stamp on a miss', async () => {
+    await cache.store(
+      ['a/config.js'],
+      context,
+      [],
+      reads([input]),
+      later(),
+      true
+    );
+    writeFileSync(input, 'changed');
+    expect(await cache.lookup(['a/config.js'], context)).toBeNull();
+    expect(cache.stamp).toBeNull();
+  });
+});
+
+describe('CreateDependenciesCache', () => {
+  const later = () => BigInt(Date.now() + 60_000) * 1_000_000n;
+  const dependencies = [{ source: 'a', target: 'b', type: 'static' }] as any[];
+  const file = (name: string, hash = '1') => ({ file: name, hash });
+  const contextWith = (
+    files: Array<{ file: string; hash: string }>,
+    filesToProcess: Array<{ file: string; hash: string }> = []
+  ) =>
+    ({
+      workspaceRoot: '/ws',
+      nxJsonConfiguration: {},
+      projects: { a: { root: 'a' }, b: { root: 'b' } },
+      externalNodes: {},
+      fileMap: { projectFileMap: { a: files }, nonProjectFiles: [] },
+      filesToProcess: {
+        projectFileMap: { a: filesToProcess },
+        nonProjectFiles: [],
+      },
+    }) as any;
+  let dir: string;
+  let input: string;
+  let cache: CreateDependenciesCache;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'deps-cache-'));
+    input = join(dir, 'input.ts');
+    writeFileSync(input, 'import "b";');
+    cache = new CreateDependenciesCache(`plugin-${Math.random()}`, 0, 'plugin');
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('should reuse dependencies until a file it read changes', async () => {
+    const context = contextWith([file('a/index.ts')]);
+    await cache.store(context, dependencies, reads([input]), later(), true, [
+      'fileMap',
+    ]);
+    expect(await cache.lookup(context)).toEqual(dependencies);
+
+    writeFileSync(input, 'changed');
+    expect(await cache.lookup(context)).toBeNull();
+  });
+
+  it('should keep reusing dependencies when a file it did not read changes', async () => {
+    await cache.store(
+      contextWith([file('a/index.ts'), file('a/README.md')]),
+      dependencies,
+      reads([input]),
+      later(),
+      true,
+      ['fileMap', 'filesToProcess']
+    );
+    expect(
+      await cache.lookup(
+        contextWith([file('a/index.ts'), file('a/README.md', '2')])
+      )
+    ).toEqual(dependencies);
+  });
+
+  it('should miss when a project gains a file', async () => {
+    await cache.store(
+      contextWith([file('a/index.ts')]),
+      dependencies,
+      reads([input]),
+      later(),
+      true,
+      ['fileMap', 'filesToProcess']
+    );
+    expect(
+      await cache.lookup(contextWith([file('a/index.ts'), file('a/new.ts')]))
+    ).toBeNull();
+  });
+
+  it('should miss when it is asked to process other files', async () => {
+    const files = [file('a/index.ts')];
+    await cache.store(
+      contextWith(files),
+      dependencies,
+      reads([input]),
+      later(),
+      true,
+      ['fileMap', 'filesToProcess']
+    );
+    expect(
+      await cache.lookup(contextWith(files, [file('a/index.ts', '2')]))
+    ).toBeNull();
+  });
+
+  it('should ignore context fields the plugin never read', async () => {
+    const files = [file('a/index.ts')];
+    await cache.store(
+      contextWith(files),
+      dependencies,
+      reads([input]),
+      later(),
+      true,
+      ['projects']
+    );
+    expect(
+      await cache.lookup(
+        contextWith([...files, file('a/new.ts')], [file('a/new.ts')])
+      )
+    ).toEqual(dependencies);
+  });
+
+  it('should still find the entry for no changes after an edit was stored', async () => {
+    const files = [file('a/index.ts')];
+    const store = (toProcess: Array<{ file: string; hash: string }>) =>
+      cache.store(
+        contextWith(files, toProcess),
+        dependencies,
+        reads([input]),
+        later(),
+        true,
+        ['filesToProcess']
+      );
+    await store([]);
+    await store([file('a/index.ts', '2')]);
+    expect(await cache.lookup(contextWith(files, []))).toEqual(dependencies);
+  });
+
+  it('should keep only the four newest entries', async () => {
+    const files = [file('a/index.ts')];
+    for (const hash of ['1', '2', '3', '4', '5']) {
+      await cache.store(
+        contextWith(files, [file('a/index.ts', hash)]),
+        dependencies,
+        reads([input]),
+        later(),
+        true,
+        ['filesToProcess']
+      );
+    }
+    expect(
+      await cache.lookup(contextWith(files, [file('a/index.ts', '1')]))
+    ).toBeNull();
+    expect(
+      await cache.lookup(contextWith(files, [file('a/index.ts', '2')]))
+    ).toEqual(dependencies);
+  });
+
+  it('should miss when the createNodes entry it replayed from changes', async () => {
+    const context = contextWith([file('a/index.ts')]);
+    await cache.store(
+      context,
+      dependencies,
+      reads([input]),
+      later(),
+      true,
+      [],
+      'one'
+    );
+    expect(await cache.lookup(context, 'one')).toEqual(dependencies);
+    expect(await cache.lookup(context, 'two')).toBeNull();
+  });
+});
+
+describe('CreateMetadataCache', () => {
+  const later = () => BigInt(Date.now() + 60_000) * 1_000_000n;
+  const context = { workspaceRoot: '/ws', nxJsonConfiguration: {} };
+  const graph = (deps: string[]) =>
+    ({
+      nodes: { a: { name: 'a', type: 'lib', data: { root: 'a' } } },
+      dependencies: {
+        a: deps.map((target) => ({ source: 'a', target, type: 'static' })),
+      },
+    }) as any;
+
+  it('should reuse metadata until the graph changes', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'metadata-cache-'));
+    try {
+      const input = join(dir, 'input.txt');
+      writeFileSync(input, 'a');
+      const cache = new CreateMetadataCache(
+        `plugin-${Math.random()}`,
+        0,
+        'plugin'
+      );
+      const metadata = { a: { metadata: { owners: ['x'] } } } as any;
+      await cache.store(
+        graph([]),
+        context,
+        metadata,
+        reads([input]),
+        later(),
+        true
+      );
+      expect(await cache.lookup(graph([]), context)).toEqual(metadata);
+      expect(await cache.lookup(graph(['b']), context)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('portable entries', () => {
+  const later = () => BigInt(Date.now() + 60_000) * 1_000_000n;
+  const context = { nxJsonConfiguration: {}, workspaceRoot: '/ignored' };
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'portable-'));
+  });
+  afterEach(() => {
+    root.current = '/nonexistent-workspace';
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('should hit in a copy of the workspace, by content', async () => {
+    const original = join(dir, 'original');
+    mkdirSync(join(original, 'a'), { recursive: true });
+    writeFileSync(join(original, 'a', 'config.js'), 'one');
+    root.current = original;
+    const name = `plugin-${Math.random()}`;
+    await new CreateNodesCache(name, 0, 'plugin').store(
+      ['a/config.js'],
+      context,
+      [],
+      reads([join(original, 'a', 'config.js')]),
+      later(),
+      true
+    );
+
+    const copy = join(dir, 'copy');
+    cpSync(original, copy, { recursive: true });
+    utimesSync(join(copy, 'a', 'config.js'), new Date(0), new Date(0));
+    root.current = copy;
+    const cache = new CreateNodesCache(name, 0, 'plugin');
+    expect(await cache.lookup(['a/config.js'], context)).toEqual([]);
+
+    writeFileSync(join(copy, 'a', 'config.js'), 'two');
+    expect(await cache.lookup(['a/config.js'], context)).toBeNull();
+  });
+
+  it('should check probed paths in a copy of the workspace', async () => {
+    const original = join(dir, 'original');
+    mkdirSync(original, { recursive: true });
+    writeFileSync(join(original, 'config.js'), 'one');
+    root.current = original;
+    const name = `plugin-${Math.random()}`;
+    await new CreateNodesCache(name, 0, 'plugin').store(
+      ['config.js'],
+      context,
+      [],
+      reads([join(original, 'config.js')], [join(original, 'FLAG')]),
+      later(),
+      true
+    );
+
+    const copy = join(dir, 'copy');
+    cpSync(original, copy, { recursive: true });
+    root.current = copy;
+    const cache = new CreateNodesCache(name, 0, 'plugin');
+    expect(await cache.lookup(['config.js'], context)).toEqual([]);
+
+    writeFileSync(join(copy, 'FLAG'), '');
+    expect(await cache.lookup(['config.js'], context)).toBeNull();
+  });
+
+  it('should take on the stats of a copy once its content matches', async () => {
+    root.current = dir;
+    const file = join(dir, 'config.js');
+    writeFileSync(file, 'one');
+    const name = `plugin-${Math.random()}`;
+    await new CreateNodesCache(name, 0, 'plugin').store(
+      ['config.js'],
+      context,
+      [],
+      reads([file]),
+      later(),
+      true
+    );
+    utimesSync(file, new Date(0), new Date(0));
+    const cache = new CreateNodesCache(name, 0, 'plugin');
+    expect(await cache.lookup(['config.js'], context)).toEqual([]);
+
+    vi.mocked(hashFile).mockClear();
+    expect(await cache.lookup(['config.js'], context)).toEqual([]);
+    expect(hashFile).not.toHaveBeenCalled();
+  });
+
+  it('should store workspace paths relative to the workspace', async () => {
+    root.current = dir;
+    writeFileSync(join(dir, 'config.js'), 'one');
+    const name = `plugin-${Math.random()}`;
+    await new CreateNodesCache(name, 0, 'plugin').store(
+      ['config.js'],
+      context,
+      [],
+      reads([join(dir, 'config.js')]),
+      later(),
+      true
+    );
+    const stored = readdirSync(join(dataDir, 'plugin-evaluations'))
+      .filter((f) => f.endsWith('.json'))
+      .map((f) => readFileSync(join(dataDir, 'plugin-evaluations', f), 'utf8'))
+      .find((f) => f.includes('"config.js"'));
+    expect(stored).toBeDefined();
+    expect(stored).not.toContain(dir);
+  });
+
+  it('should key files of a package outside the workspace by its version', async () => {
+    root.current = join(dir, 'workspace');
+    const pkg = join(dir, 'tools', 'node_modules', 'tool');
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(
+      join(pkg, 'package.json'),
+      JSON.stringify({ name: 'tool', version: '1.0.0' })
+    );
+    writeFileSync(join(pkg, 'index.js'), 'one');
+    const cache = new CreateNodesCache(`plugin-${Math.random()}`, 0, 'plugin');
+    await cache.store(
+      [],
+      context,
+      [],
+      reads([join(pkg, 'index.js')]),
+      later(),
+      true
+    );
+
+    writeFileSync(join(pkg, 'index.js'), 'rebuilt, same release');
+    expect(await cache.lookup([], context)).toEqual([]);
+
+    writeFileSync(
+      join(pkg, 'package.json'),
+      JSON.stringify({ name: 'tool', version: '2.0.0' })
+    );
+    writeFileSync(join(pkg, 'index.js'), 'the next release');
+    expect(await cache.lookup([], context)).toBeNull();
   });
 });
 

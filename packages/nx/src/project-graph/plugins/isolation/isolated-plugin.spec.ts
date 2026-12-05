@@ -10,11 +10,19 @@ import {
   IsolatedPlugin,
   LoadResultPayload,
 } from './isolated-plugin';
+import {
+  CreateDependenciesCache,
+  CreateNodesCache,
+  LoadResultCache,
+} from './evaluation-cache';
+import { readDeclaredManifest } from './plugin-manifest';
+import { isReadTracingEnabled } from './read-tracing';
+import { logger } from '../../../utils/logger';
 
 // We need to mock the dependencies before importing the class
 // These cover the worker lifecycle, which a cached createNodes call skips, and
 // whether tracing is available depends on the machine having built the tracer.
-delete process.env.NX_CREATE_NODES_CACHE;
+delete process.env.NX_PLUGIN_CACHE;
 
 vi.mock('../../../daemon/socket-utils', () => ({
   getPluginOsSocketPath: vi.fn(() => '/mock/socket/path'),
@@ -26,6 +34,16 @@ vi.mock('../../../utils/installation-directory', () => ({
 
 vi.mock('../../../utils/wait-for-socket-connection', () => ({
   waitForSocketConnection: vi.fn(),
+}));
+
+vi.mock('./read-tracing', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./read-tracing')>()),
+  isReadTracingEnabled: vi.fn(() => false),
+}));
+
+vi.mock('./plugin-manifest', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./plugin-manifest')>()),
+  readDeclaredManifest: vi.fn(() => null),
 }));
 
 vi.mock('../resolve-plugin', () => ({
@@ -609,6 +627,22 @@ describe('IsolatedPlugin', () => {
       expect(await plugin.postTasksExecution!({} as any)).toBeUndefined();
       expect(sendRequest).not.toHaveBeenCalled();
     });
+
+    it('does not replay createNodes into a worker that no longer offers it', async () => {
+      const { plugin, sendRequest } = createTestPlugin(
+        createLoadResult({
+          createNodesPattern: '**/build.gradle',
+          hasCreateDependencies: true,
+        })
+      );
+      plugin.lastCreateNodesArgs = [['build.gradle'], {}];
+      plugin.createNodesRanInWorker = false;
+      plugin.workerHooks = new Set(['createDependencies']);
+
+      await plugin.replayCreateNodes();
+
+      expect(sendRequest).not.toHaveBeenCalled();
+    });
   });
 
   describe('a released plugin', () => {
@@ -732,6 +766,161 @@ describe('IsolatedPlugin', () => {
     });
   });
 
+  describe('createDependencies after a cached createNodes', () => {
+    const context = { projects: {} } as any;
+
+    beforeEach(() => {
+      vi.mocked(isReadTracingEnabled).mockReturnValue(true);
+      vi.spyOn(CreateNodesCache.prototype, 'lookup').mockImplementation(
+        async function (this: CreateNodesCache) {
+          this.stamp = 'nodes-entry';
+          return [];
+        }
+      );
+    });
+    afterEach(() => {
+      vi.mocked(isReadTracingEnabled).mockReturnValue(false);
+      vi.restoreAllMocks();
+    });
+
+    it('should rerun createNodes in the worker before computing dependencies', async () => {
+      vi.spyOn(CreateDependenciesCache.prototype, 'lookup').mockResolvedValue(
+        null
+      );
+      const { plugin, sendRequest } = createTestPlugin(
+        createLoadResult({
+          createNodesPattern: '**/*.json',
+          hasCreateDependencies: true,
+        })
+      );
+
+      await plugin.createNodes![1](['a.json'], {} as any);
+      expect(sendRequest).not.toHaveBeenCalled();
+
+      await plugin.createDependencies!(context);
+      expect(sendRequest.mock.calls.map(([type]) => type)).toEqual([
+        'createNodes',
+        'createDependencies',
+      ]);
+      expect(sendRequest.mock.calls[0][1]).toMatchObject({
+        configFiles: ['a.json'],
+      });
+    });
+
+    it('should key cached dependencies on the createNodes entry', async () => {
+      const lookup = vi
+        .spyOn(CreateDependenciesCache.prototype, 'lookup')
+        .mockResolvedValue([]);
+      const { plugin, sendRequest } = createTestPlugin(
+        createLoadResult({
+          createNodesPattern: '**/*.json',
+          hasCreateDependencies: true,
+        })
+      );
+
+      await plugin.createNodes![1](['a.json'], {} as any);
+      await plugin.createDependencies!(context);
+
+      expect(lookup).toHaveBeenCalledWith(context, 'nodes-entry');
+      expect(sendRequest).not.toHaveBeenCalled();
+    });
+
+    it('should not rerun createNodes for a plugin without it', async () => {
+      vi.spyOn(CreateDependenciesCache.prototype, 'lookup').mockResolvedValue(
+        null
+      );
+      const { plugin, sendRequest } = createTestPlugin(
+        createLoadResult({ hasCreateDependencies: true })
+      );
+
+      await plugin.createDependencies!(context);
+      expect(sendRequest.mock.calls.map(([type]) => type)).toEqual([
+        'createDependencies',
+      ]);
+    });
+  });
+
+  describe('with the plugin cache on', () => {
+    const declared = (
+      hooks: Partial<LoadResultPayload>
+    ): LoadResultPayload => ({
+      name: 'test-plugin',
+      createNodesPattern: '**/*.json',
+      hasCreateDependencies: false,
+      hasProcessProjectGraph: false,
+      hasCreateMetadata: false,
+      hasPreTasksExecution: false,
+      hasPostTasksExecution: false,
+      success: true,
+      ...hooks,
+    });
+
+    beforeEach(() => {
+      vi.mocked(isReadTracingEnabled).mockReturnValue(true);
+      vi.spyOn(LoadResultCache.prototype, 'lookup').mockReturnValue(null);
+    });
+    afterEach(() => {
+      vi.mocked(isReadTracingEnabled).mockReturnValue(false);
+      vi.mocked(readDeclaredManifest).mockReturnValue(null);
+      vi.restoreAllMocks();
+    });
+
+    it('should set a plugin up from its manifest without starting a worker', async () => {
+      vi.mocked(readDeclaredManifest).mockReturnValue(declared({}));
+      const spawn = vi
+        .spyOn(IsolatedPlugin.prototype as any, 'spawnAndConnect')
+        .mockResolvedValue(declared({}));
+
+      const plugin = await IsolatedPlugin.load('test-plugin', '/root');
+
+      expect(plugin.createNodes?.[0]).toBe('**/*.json');
+      expect(spawn).not.toHaveBeenCalled();
+      plugin.shutdown();
+    });
+
+    it('should start a worker early for dependencies with nothing cached', async () => {
+      vi.mocked(readDeclaredManifest).mockReturnValue(
+        declared({ hasCreateDependencies: true })
+      );
+      vi.spyOn(CreateDependenciesCache.prototype, 'hasEntry').mockReturnValue(
+        false
+      );
+      const spawn = vi
+        .spyOn(IsolatedPlugin.prototype as any, 'spawnAndConnect')
+        .mockImplementation(async function (this: any) {
+          this._alive = true;
+          return declared({ hasCreateDependencies: true });
+        });
+
+      const plugin = await IsolatedPlugin.load('test-plugin', '/root');
+
+      expect(spawn).toHaveBeenCalledTimes(1);
+      plugin.shutdown();
+    });
+
+    it('should answer createNodes with no matched files without the worker', async () => {
+      const { plugin, sendRequest } = createTestPlugin(
+        createLoadResult({ createNodesPattern: '**/*.json' })
+      );
+
+      expect(await plugin.createNodes![1]([], {} as any)).toEqual([]);
+      expect(sendRequest).not.toHaveBeenCalled();
+    });
+
+    it('should warn when a worker registers other hooks than its manifest declares', () => {
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+      const plugin: any = Object.create(IsolatedPlugin.prototype);
+      plugin.name = 'test-plugin';
+      plugin.expectedHooks = { hooks: 'declared', declared: true };
+
+      plugin.checkExpectedHooks(declared({ hasCreateMetadata: true }));
+
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('nx-plugin.json')
+      );
+    });
+  });
+
   describe('all hook types', () => {
     it('should set up createMetadata correctly', async () => {
       const { plugin, sendRequest } = createTestPlugin(
@@ -754,6 +943,8 @@ describe('IsolatedPlugin', () => {
       expect(sendRequest).toHaveBeenCalledWith('createMetadata', {
         graph,
         context,
+        traceId: undefined,
+        bypassPluginCaches: false,
       });
     });
 

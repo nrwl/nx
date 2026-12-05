@@ -53,6 +53,8 @@ type PluginMessageDefs = DefineMessages<{
           hasCreateMetadata: boolean;
           hasPreTasksExecution: boolean;
           hasPostTasksExecution: boolean;
+          /** Declared in a manifest; a loaded plugin leaves it unset. */
+          dependenciesFromCreateNodes?: boolean;
           /** Present when the worker is traced. */
           envReads?: EnvReads;
           success: true;
@@ -90,12 +92,20 @@ type PluginMessageDefs = DefineMessages<{
   createDependencies: {
     payload: {
       context: CreateDependenciesContext;
+      /** Marks this call's reads in the worker's read log, when it is traced. */
+      traceId?: string;
+      /** Runs the call with plugin result caches off, so it reads every input. */
+      bypassPluginCaches?: boolean;
     };
     result:
       | {
           dependencies: Awaited<
             ReturnType<NonNullable<LoadedNxPlugin['createDependencies']>>
           >;
+          /** Present when the call is traced. */
+          envReads?: EnvReads;
+          /** The context fields the plugin read, when the call is traced. */
+          contextReads?: string[];
           success: true;
         }
       | {
@@ -108,12 +118,18 @@ type PluginMessageDefs = DefineMessages<{
     payload: {
       graph: ProjectGraph;
       context: CreateMetadataContext;
+      /** Marks this call's reads in the worker's read log, when it is traced. */
+      traceId?: string;
+      /** Runs the call with plugin result caches off, so it reads every input. */
+      bypassPluginCaches?: boolean;
     };
     result:
       | {
           metadata: Awaited<
             ReturnType<NonNullable<LoadedNxPlugin['createMetadata']>>
           >;
+          /** Present when the call is traced. */
+          envReads?: EnvReads;
           success: true;
         }
       | {
