@@ -1402,6 +1402,38 @@ fn a_task_whose_env_never_settles_fails() {
 }
 
 #[test]
+fn a_task_hashed_in_rust_whose_env_never_settles_fails_alone() {
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::write(workspace.path().join(".env.e2e-ci"), "AMP=$SET").unwrap();
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        process_env: vars(&[("SET", "$&"), ("NX_LOAD_DOT_ENV_FILES", "true")]),
+        hashing: Some(Arc::default()),
+        env_owner_targets: HashMap::from([(
+            "unhashed-bad".to_string(),
+            ("e2e-ci--a".to_string(), Some("e2e-ci".to_string())),
+        )]),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        true,
+        false,
+        &[("unhashed", NONE), ("unhashed-bad", NONE)],
+        1,
+        false,
+    );
+    let results = post_run_results(&host);
+    assert_eq!(results["unhashed"].0["status"], "success");
+    assert_eq!(results["unhashed-bad"].0["status"], "failure");
+    assert_eq!(
+        results["unhashed-bad"].0["terminalOutput"],
+        "Expanding AMP from its dotenv files never ends"
+    );
+}
+
+#[test]
 fn a_hashed_task_hashes_in_rust_again_only_when_asked_to() {
     let host = FakeHost {
         hashing: Some(Arc::default()),
