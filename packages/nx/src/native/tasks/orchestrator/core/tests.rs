@@ -1735,6 +1735,150 @@ fn a_run_commands_task_fails_with_what_js_throws() {
 }
 
 #[test]
+fn a_run_commands_task_reports_a_missing_env_file_as_its_run_does() {
+    for parallel in [false, true] {
+        for id in ["streamed", "quiet", "serve-streamed-here"] {
+            let workspace = tempfile::tempdir().unwrap();
+            let missing = workspace.path().join("missing.env");
+            let options = json!({
+                "overrides": { "__overrides_unparsed__": [] },
+                "options": { "commands": ["echo a", "echo b"], "parallel": parallel, "envFile": missing }
+            });
+            let host = FakeHost {
+                workspace: Some(workspace.path().into()),
+                process_env: vars(&[("PATH", "/usr/bin:/bin")]),
+                run_commands_options: HashMap::from([(id.to_string(), options.to_string())]),
+                ..Default::default()
+            };
+            let host = run_on(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
+            let calls: Vec<(String, Value)> = host.calls.borrow().clone();
+            assert!(
+                !calls
+                    .iter()
+                    .any(|(k, _)| k == "runTask" || k == "startContinuous"),
+                "{calls:#?}"
+            );
+            let message = format!(
+                "ENOENT: no such file or directory, open '{}'",
+                missing.display()
+            );
+            let mut want = vec![];
+            if id != "quiet" {
+                want.push(json!({ "chunk": format!("\n> nx run {id}:t\n\n"), "stderr": false }));
+            }
+            // Parallel commands build it in `runCommands`' `try`, serial ones in their run
+            let (output, printed) = if parallel {
+                let thrown = format!("ERROR: Something went wrong in run-commands - {message}");
+                want.push(json!({ "message": thrown, "error": true }));
+                (format!("Error: {thrown}"), false)
+            } else {
+                if id != "quiet" {
+                    want.push(json!({ "chunk": message, "stderr": true }));
+                }
+                (message.clone(), true)
+            };
+            let printed_calls: Vec<Value> = calls
+                .iter()
+                .filter(|(k, _)| k == "log" || k == "writeTaskOutput")
+                .map(|(_, p)| p.clone())
+                .collect();
+            assert_eq!(printed_calls, want, "{id} {parallel}");
+            if id == "serve-streamed-here" {
+                assert_eq!(
+                    calls_of(&host, "continuousTaskOutput"),
+                    [json!({
+                        "taskId": id, "code": 1, "terminalOutput": output,
+                        "readinessFailure": null, "print": printed
+                    })]
+                );
+            } else {
+                let [post_run] = host.post_runs.take().try_into().unwrap();
+                let exited = if printed { json!(id) } else { Value::Null };
+                assert_eq!(post_run["exited"], exited, "{id} {parallel}");
+                let result = &post_run["results"][0];
+                assert_eq!(
+                    (&result["code"], &result["terminalOutput"]),
+                    (&json!(1), &json!(output)),
+                    "{id} {parallel}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn run_commands_throws_an_env_error_only_where_its_try_builds_the_env() {
+    let (_, o) = configured(|c| c.pty_supported = true);
+    let serve = o.task_idx("serve").unwrap();
+    let thrown = |commands: usize, parallel: bool, is_last_task: bool| {
+        let plan = TaskPlan::Commands(super::CommandsPlan {
+            commands: vec!["true".into(); commands],
+            headers: vec![String::new(); commands],
+            cwd: String::new(),
+            env: HashMap::new(),
+            stream_output: false,
+            parallel,
+            tty: None,
+            styles: Vec::new(),
+            ready_when: Vec::new(),
+            prefix: None,
+            warnings: Vec::new(),
+            env_error: Some("E".into()),
+        });
+        matches!(
+            o.throw_env_error(serve, plan, is_last_task),
+            TaskPlan::Thrown { .. }
+        )
+    };
+    // A lone pty command
+    assert!(thrown(1, false, true));
+    assert!(!thrown(2, false, true));
+    assert!(!thrown(1, false, false));
+    // Parallel commands
+    assert!(thrown(2, true, true));
+    assert!(thrown(1, true, false));
+}
+
+#[test]
+fn a_verbose_run_logs_the_env_error_before_run_commands_wraps_it() {
+    let workspace = tempfile::tempdir().unwrap();
+    let missing = workspace.path().join("missing.env");
+    let options = json!({
+        "overrides": { "__overrides_unparsed__": [] },
+        "options": { "commands": ["echo a", "echo b"], "envFile": missing }
+    });
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        process_env: vars(&[("PATH", "/usr/bin:/bin"), ("NX_VERBOSE_LOGGING", "true")]),
+        run_commands_options: HashMap::from([("quiet".to_string(), options.to_string())]),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("quiet", NONE)],
+        1,
+        false,
+    );
+    let message = format!(
+        "ENOENT: no such file or directory, open '{}'",
+        missing.display()
+    );
+    assert_eq!(
+        calls_of(&host, "log"),
+        [
+            json!({ "message": format!("Error: {message}"), "error": true }),
+            json!({
+                "message": format!("Error: ERROR: Something went wrong in run-commands - {message}"),
+                "error": true
+            }),
+        ]
+    );
+}
+
+#[test]
 fn a_streamed_run_commands_task_logs_its_command_after_start_tasks() {
     let workspace = tempfile::tempdir().unwrap();
     let host = FakeHost {

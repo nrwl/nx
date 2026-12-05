@@ -1330,7 +1330,12 @@ impl Orchestrator {
             Ok(options) => options,
             // Before the command is logged
             Err(PlanError::Thrown { error, warnings }) => {
-                return Some((TaskPlan::Thrown { error, warnings }, None));
+                let plan = TaskPlan::Thrown {
+                    error,
+                    warnings,
+                    cause: None,
+                };
+                return Some((plan, None));
             }
             Err(PlanError::Unread(_)) => return None,
         };
@@ -1353,7 +1358,12 @@ impl Orchestrator {
         let mut plan = match planned {
             Ok(plan) => plan,
             Err(PlanError::Thrown { error, warnings }) => {
-                return Some((TaskPlan::Thrown { error, warnings }, logged));
+                let plan = TaskPlan::Thrown {
+                    error,
+                    warnings,
+                    cause: None,
+                };
+                return Some((plan, logged));
             }
             Err(PlanError::Unread(_)) => return None,
         };
@@ -1822,6 +1832,7 @@ impl Orchestrator {
         let url_env = self.ready_url_env(task);
         let plan = self.plan_in_rust(task, &url_env).await;
         let (outcome, planned) = if let Some((plan, logged)) = plan {
+            let plan = self.throw_env_error(task, plan, is_last_task);
             // Its exit prints nothing
             let printed = !matches!(plan, TaskPlan::Noop | TaskPlan::Thrown { .. });
             let warnings = self.logged_warnings(&plan);

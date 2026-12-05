@@ -637,6 +637,7 @@ impl Orchestrator {
         unchecked: Option<String>,
     ) {
         let id = self.id(task);
+        let plan = self.throw_env_error(task, plan, is_last_task);
         let printed = !matches!(plan, TaskPlan::Noop | TaskPlan::Thrown { .. });
         let warn = async {
             if let Some(reason) = &unchecked {
@@ -1586,7 +1587,11 @@ impl Orchestrator {
         }
         match self.plan_run_commands(task, extra_env)? {
             // `getReadyWhen` builds the env a plan of no commands skips
-            (TaskPlan::Commands(plan), _) if !plan.commands.is_empty() => Some(plan.env),
+            (TaskPlan::Commands(plan), _)
+                if !plan.commands.is_empty() && plan.env_error.is_none() =>
+            {
+                Some(plan.env)
+            }
             _ => None,
         }
     }
