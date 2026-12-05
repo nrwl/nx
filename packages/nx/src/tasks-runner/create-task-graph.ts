@@ -16,8 +16,13 @@ import {
 import { Task, TaskGraph, TaskGraphEdge } from '../config/task-graph';
 import { TargetDependencies } from '../config/nx-json';
 import { output } from '../utils/output';
-import { TargetDependencyConfig } from '../config/workspace-json-project-json';
+import {
+  TargetConfiguration,
+  TargetDependencyConfig,
+} from '../config/workspace-json-project-json';
 import { findCycles } from './task-graph-utils';
+import { hasOutputOutsideWorkspace } from '../native';
+import { workspaceRoot } from '../utils/workspace-root';
 
 const DUMMY_TASK_TARGET = '__nx_dummy_task__';
 
@@ -454,17 +459,19 @@ export class ProcessTasks {
       project.data
     );
 
+    const outputs = getOutputs(
+      this.projectGraph.nodes,
+      qualifiedTarget,
+      interpolatedOverrides
+    );
+
     return {
       id,
       target: qualifiedTarget,
       projectRoot: project.data.root,
       overrides: interpolatedOverrides,
-      outputs: getOutputs(
-        this.projectGraph.nodes,
-        qualifiedTarget,
-        interpolatedOverrides
-      ),
-      cache: targetConfiguration.cache ?? false,
+      outputs,
+      cache: isCacheable(targetConfiguration, outputs),
       parallelism: targetConfiguration.parallelism ?? true,
       continuous: targetConfiguration.continuous ?? false,
       ultracache: targetConfiguration.ultracache,
@@ -505,6 +512,14 @@ export function createTaskGraph(
     configuration,
     overrides,
     excludeTaskDependencies
+  );
+}
+
+// The cache cannot store or restore an output outside the workspace.
+function isCacheable(target: TargetConfiguration, outputs: string[]) {
+  return (
+    (target.cache ?? false) &&
+    !hasOutputOutsideWorkspace(workspaceRoot, outputs)
   );
 }
 
@@ -562,10 +577,12 @@ export function filterTaskGraphToSelection(
       project.name,
       project.data
     );
+    const outputs = getOutputs(projectGraph.nodes, task.target, overrides);
     tasks[id] = {
       ...task,
       overrides,
-      outputs: getOutputs(projectGraph.nodes, task.target, overrides),
+      outputs,
+      cache: isCacheable(project.data.targets![task.target.target], outputs),
     };
   }
   const pruned = removeTasksFromTaskGraph(
