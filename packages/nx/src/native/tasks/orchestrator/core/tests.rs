@@ -2968,9 +2968,138 @@ fn rust_reads_the_ready_when_of_a_server_another_process_runs() {
         ..planned_server(workspace.path(), json!({ "port": 4999 }), SERVING)
     };
     let host = run_server(host, async |host, _| {
-        logged(host, "startSharedTask serve").await
+        logged_message(host, WAITING_ELSEWHERE).await
     });
     assert!(calls_of(&host, "sharedReadinessCheck").is_empty());
+}
+
+const WAITING_ELSEWHERE: &str = "Waiting for serve in another nx process";
+
+async fn logged_message(host: &FakeHost, message: &str) {
+    let found = tokio::time::timeout(Duration::from_secs(5), async {
+        while !calls_of(host, "log")
+            .iter()
+            .any(|c| c["message"] == message)
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(
+        found.is_ok(),
+        "no \"{message}\" in {:#?}",
+        host.calls.borrow()
+    );
+}
+
+/// Rows in which another process runs `serve` while the flag is set
+struct ServeElsewhereWhile(Rc<Cell<bool>>);
+
+impl TaskRows for ServeElsewhereWhile {
+    fn running(&self, ids: &[String]) -> anyhow::Result<Vec<String>> {
+        let running = self.0.get();
+        Ok(ids
+            .iter()
+            .filter(|id| running && *id == "serve")
+            .cloned()
+            .collect())
+    }
+    fn claim(&self, _: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn release(&self, _: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn readiness(&self, _: &str) -> anyhow::Result<Option<TaskReadiness>> {
+        Ok(Some(TaskReadiness::Ready))
+    }
+    fn publish(&self, _: &str, _: TaskReadiness, _: Option<&str>) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn ready_url(&self, _: &str) -> anyhow::Result<Option<String>> {
+        Ok(None)
+    }
+}
+
+fn served_elsewhere(workspace: &std::path::Path, running: &Rc<Cell<bool>>) -> FakeHost {
+    FakeHost {
+        rows: RefCell::new(Some(Box::new(ServeElsewhereWhile(Rc::clone(running))))),
+        ..planned_server(workspace, json!({ "port": 4999 }), SERVING)
+    }
+}
+
+#[test]
+fn a_server_another_process_runs_exits_once_its_row_is_gone() {
+    let workspace = tempfile::tempdir().unwrap();
+    let running = Rc::new(Cell::new(true));
+    let (host, mut o) = orchestrator(
+        served_elsewhere(workspace.path(), &running),
+        Arc::default(),
+        false,
+        false,
+        &[("serve", NONE)],
+        1,
+        false,
+    );
+    // So the run ends only with its exit
+    Rc::get_mut(&mut o)
+        .unwrap()
+        .config
+        .initiating_task_ids
+        .insert("serve".into());
+    block_on(async {
+        o.init().await.unwrap();
+        let gone = async {
+            logged_message(&host, WAITING_ELSEWHERE).await;
+            running.set(false);
+        };
+        let run = tokio::time::timeout(Duration::from_secs(5), o.run_loops(1, 1));
+        let (ran, ()) = tokio::join!(run, gone);
+        ran.expect("the run never saw serve exit").unwrap();
+    });
+    position(&host.log.borrow(), "endTasks serve");
+    assert!(calls_of(&host, "startSharedTask").is_empty());
+}
+
+#[test]
+fn cleanup_detaches_from_a_server_another_process_runs() {
+    let workspace = tempfile::tempdir().unwrap();
+    let running = Rc::new(Cell::new(true));
+    let host = run_server(
+        served_elsewhere(workspace.path(), &running),
+        async |host, _| logged_message(host, WAITING_ELSEWHERE).await,
+    );
+    assert!(
+        calls_of(&host, "killTask").is_empty(),
+        "{:#?}",
+        host.log.borrow()
+    );
+}
+
+#[test]
+fn a_caller_of_start_continuous_task_gets_js_handle_to_a_server_elsewhere() {
+    let workspace = tempfile::tempdir().unwrap();
+    let running = Rc::new(Cell::new(true));
+    let (host, o) = orchestrator(
+        served_elsewhere(workspace.path(), &running),
+        Arc::default(),
+        false,
+        false,
+        &[("serve", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        let serve = o.task_idx("serve").unwrap();
+        o.start_continuous_task(serve, 0, false).await.unwrap();
+    });
+    assert_eq!(calls_of(&host, "startSharedTask").len(), 1);
+    assert!(
+        calls_of(&host, "log").is_empty(),
+        "{:#?}",
+        host.log.borrow()
+    );
 }
 
 #[test]

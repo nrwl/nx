@@ -5,7 +5,7 @@
 //! the JS event loop, so the JS invariants about what can interleave hold here.
 
 use crate::native::metrics::collector::TaskProcessRegistrar;
-use std::cell::{RefCell, RefMut};
+use std::cell::{Cell, RefCell, RefMut};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -185,6 +185,8 @@ struct State {
     continuous_start_gates: HashMap<TaskIdx, SharedUnit>,
     /// Continuous tasks this thread runs, until their exit is handled
     continuous_runs: HashMap<TaskIdx, SharedUnit>,
+    /// Tasks another process runs, each with whether it was detached
+    shared_tasks: HashMap<TaskIdx, Rc<Cell<bool>>>,
     continuous_tasks_started: usize,
     continuous_seq: usize,
     panic: Option<String>,
@@ -2476,8 +2478,8 @@ impl Orchestrator {
         .await;
     }
 
-    async fn kill(&self, idx: TaskIdx) -> anyhow::Result<()> {
-        if self.kill_spawned(idx).await {
+    async fn kill(self: &Rc<Self>, idx: TaskIdx) -> anyhow::Result<()> {
+        if self.kill_spawned(idx).await || self.detach_shared_task(idx) {
             return Ok(());
         }
         self.calls().kill_task(self.graph.id(idx)).await
