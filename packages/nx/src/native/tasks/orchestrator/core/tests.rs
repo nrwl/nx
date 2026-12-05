@@ -14,8 +14,8 @@ use super::super::graph::{IndexedTaskGraph, OrchestratorTask, OrchestratorTaskGr
 use super::super::hashing::{PartialHash, TaskHashing};
 use super::super::host::{BatchFork, Host, TaskResult, TaskStatus};
 use super::{
-    EstimatesSource, LocalCache, Orchestrator, OrchestratorConfig, ProcessEnv, RemoteCache,
-    RemoteCacheSource, TaskStatic,
+    EstimatesSource, ForkPlan, LocalCache, Orchestrator, OrchestratorConfig, ProcessEnv,
+    RemoteCache, RemoteCacheSource, TaskPlan, TaskStatic,
 };
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
@@ -271,6 +271,7 @@ fn plan(id: &str) -> Value {
         "serve" | "serve-unchecked" | "serve-streamed" => "echo serving; sleep 30",
         "serve-late" => "echo serving; sleep 5",
         "serve-crash" => "echo up; exit 3",
+        _ if id.starts_with("slowest") => "sleep 2",
         _ if id.starts_with("slow") => "sleep 0.5",
         _ => "true",
     };
@@ -1297,11 +1298,163 @@ fn rust_plans_a_run_commands_task_it_dispatches_without_a_plan() {
     assert_eq!(result["status"], "success");
 }
 
+/// The fork Rust plans for `id`, and the command it logs first
+fn planned_fork(
+    id: &str,
+    env: &[(&str, &str)],
+    configure: impl FnOnce(&mut OrchestratorConfig),
+) -> (ForkPlan, Option<String>) {
+    let workspace = tempfile::tempdir().unwrap();
+    let message = r#"{"target":"x","overrides":{"__overrides_unparsed__":["--a"]}}"#;
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        process_env: vars(env),
+        fork_messages: HashMap::from([(id.to_string(), message.to_string())]),
+        ..Default::default()
+    };
+    let (_host, mut o) = orchestrator(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
+    configure(&mut Rc::get_mut(&mut o).unwrap().config);
+    block_on(async {
+        o.init().await.unwrap();
+        o.load_task_envs(&[0]).await;
+        match o.plan_in_rust(0, &HashMap::new()).await {
+            Some((TaskPlan::Fork(plan), logged)) => (plan, logged),
+            _ => panic!("Rust planned no fork for {id}"),
+        }
+    })
+}
+
+#[test]
+fn a_fork_gets_a_pty_where_forks_on_pseudo_terminal_gives_one() {
+    let pty = |c: &mut OrchestratorConfig| c.pty_supported = true;
+    let initiated = |c: &mut OrchestratorConfig| {
+        c.pty_supported = true;
+        c.initiating_project = Some("streamed".into());
+    };
+    let tui = |c: &mut OrchestratorConfig| {
+        c.pty_supported = true;
+        c.tui_enabled = true;
+    };
+    let logged = Some("run streamed:t --a".to_string());
+    // `pseudoTerminalDisabled` without an initiating project
+    let (plan, printed) = planned_fork("streamed", &[], pty);
+    assert!(!plan.pty && plan.stream_output && plan.command_label.is_none());
+    assert_eq!(printed, logged);
+    let (plan, printed) = planned_fork("streamed", &[], initiated);
+    assert!(plan.pty);
+    assert_eq!(plan.command_label.as_deref(), Some("nx run streamed:t --a"));
+    assert_eq!(printed, None);
+    // Prefixed lines need pipes
+    let (plan, printed) = planned_fork("streamed", &[("NX_PREFIX_OUTPUT", "true")], initiated);
+    assert!(!plan.pty);
+    assert_eq!(plan.prefix.as_deref(), Some("streamed"));
+    assert_eq!(printed, logged);
+    // The TUI shows every task on a pty, and streams none
+    let (plan, printed) = planned_fork("a", &[("NX_PREFIX_OUTPUT", "true")], tui);
+    assert!(plan.pty && !plan.stream_output && plan.prefix.is_none());
+    assert_eq!(plan.command_label.as_deref(), Some("nx run a:t --a"));
+    assert_eq!(printed, None);
+    let (plan, printed) = planned_fork("a", &[], |c| c.tui_enabled = true);
+    assert!(!plan.pty && plan.command_label.is_none() && printed.is_none());
+    let (plan, printed) = planned_fork("a", &[], initiated);
+    assert!(!plan.pty && plan.command_label.is_none() && printed.is_none());
+}
+
+#[test]
+fn prints_the_command_as_get_printable_command_args_for_task_does() {
+    let task = |target: &str, configuration: Option<&str>| OrchestratorTask {
+        id: String::new(),
+        project: "p".into(),
+        target: target.into(),
+        configuration: configuration.map(Into::into),
+        project_root: None,
+        continuous: false,
+        parallelism: true,
+        cache: false,
+        outputs: vec![],
+    };
+    let json = r#"{"overrides":{"__overrides_unparsed__":["--a=1","b c"]}}"#;
+    assert_eq!(
+        super::printable_command(&task("a:b", Some("prod")), json).as_deref(),
+        Some(r#"run p:"a:b":prod --a=1 b c"#)
+    );
+    assert_eq!(
+        super::printable_command(&task("t", Some("")), json).as_deref(),
+        Some("run p:t --a=1 b c")
+    );
+    // JS spreads what it finds, or throws
+    for json in [
+        r#"{"overrides":{}}"#,
+        r#"{"overrides":{"__overrides_unparsed__":"ab"}}"#,
+        r#"{"overrides":{"__overrides_unparsed__":[1]}}"#,
+    ] {
+        assert_eq!(
+            super::printable_command(&task("t", None), json),
+            None,
+            "{json}"
+        );
+    }
+    assert_eq!(
+        super::logged_command("run p:t --a", true),
+        "\n\x1b[2m> \x1b[22m\x1b[2mnx run\x1b[22m p:t --a\n\n"
+    );
+    assert_eq!(
+        super::logged_command("run p:t --a", false),
+        "\n> nx run p:t --a\n\n"
+    );
+}
+
+#[test]
+fn a_streamed_run_commands_task_logs_its_command_after_start_tasks() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        process_env: vars(&[("PATH", "/usr/bin:/bin")]),
+        run_commands_options: HashMap::from([(
+            "streamed".to_string(),
+            r#"{ "overrides": { "__overrides_unparsed__": ["--x"] }, "options": { "command": "echo hi" } }"#
+                .to_string(),
+        )]),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("streamed", NONE)],
+        1,
+        false,
+    );
+    let calls: Vec<(String, Value)> = host.calls.borrow().clone();
+    assert!(!calls.iter().any(|(k, _)| k == "runTask"), "{calls:#?}");
+    let started = calls.iter().position(|(k, _)| k == "startTasks").unwrap();
+    let written: Vec<(usize, &Value)> = calls
+        .iter()
+        .enumerate()
+        .filter(|(_, (k, _))| k == "writeTaskOutput")
+        .map(|(i, (_, payload))| (i, payload))
+        .collect();
+    assert!(written[0].0 > started, "{calls:#?}");
+    assert_eq!(
+        written
+            .iter()
+            .map(|(_, w)| w["chunk"].clone())
+            .collect::<Vec<_>>(),
+        [
+            json!("\n> nx run streamed:t --x\n\n"),
+            // run-commands' own header, and the args it forwards
+            json!("> echo hi --x\r\n\r\n"),
+            json!("hi --x\n"),
+        ]
+    );
+    assert_eq!(post_run_results(&host)["streamed"].0["status"], "success");
+}
+
 #[test]
 fn js_plans_the_forks_rust_cannot() {
     let message = r#"{"target":"x"}"#.to_string();
     for (id, host) in [
-        ("streamed", FakeHost::default()),
         (
             "a",
             FakeHost {
@@ -1746,14 +1899,14 @@ fn a_continuous_dependency_runs_here_until_nothing_needs_it() {
         Arc::default(),
         false,
         false,
-        &[("serve", NONE), ("app", &["~serve"]), ("slow", NONE)],
+        &[("serve", NONE), ("app", &["~serve"]), ("slowest", NONE)],
         2,
         false,
     );
     let log = host.log.borrow().clone();
-    // Not at the end of the run: `slow` still runs
+    // Not at the end of the run: `slowest` still runs
     assert!(
-        position(&log, "continuousTaskOutput serve") < position(&log, "postRunSteps slow"),
+        position(&log, "continuousTaskOutput serve") < position(&log, "postRunSteps slowest"),
         "{log:#?}"
     );
     assert_eq!(

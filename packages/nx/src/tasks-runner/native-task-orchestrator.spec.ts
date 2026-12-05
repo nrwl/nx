@@ -136,7 +136,6 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
       pendingLaunches: new Map([
         [task.id, { env: { A: '1' }, streamOutput: false, readyWhen }],
       ]),
-      plannedStreamOutput: new Map(),
       ownedContinuousTasks: new Set(),
       runningTasks: new Map(),
       tasksWithPersistedOutput: new Set(),
@@ -165,7 +164,6 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
     expect(launchTask).not.toHaveBeenCalled();
     expect(probes).toEqual([[task.id, undefined]]);
     expect(orchestrator.ownedContinuousTasks.has(task.id)).toBe(true);
-    expect(orchestrator.plannedStreamOutput.get(task.id)).toBe(false);
   });
 
   it('should start a server whose check reads its log in JS', async () => {
@@ -208,7 +206,7 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
             [task.id]: { ...task, hash: hashed ? task.hash : undefined },
           },
         },
-        plannedStreamOutput: new Map([[task.id, streamed]]),
+        streamsOutput: () => streamed,
         ownedContinuousTasks: new Set([task.id]),
         cache: { temporaryOutputPath: () => file },
         options: {
