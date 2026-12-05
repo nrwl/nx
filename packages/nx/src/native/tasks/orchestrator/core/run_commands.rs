@@ -80,6 +80,9 @@ pub struct CommandsPlan {
     /// command line, or writes into the task's pane under the TUI
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// The fs error JS throws as it builds the env, for the run to report
+    #[serde(skip)]
+    pub env_error: Option<String>,
 }
 
 /// What the host planned for a task Rust runs itself
@@ -97,6 +100,8 @@ pub enum TaskPlan {
         error: JsError,
         /// What `normalizeOptions` warned of before the throw
         warnings: Vec<String>,
+        /// What `runCommands` wrapped, which it logs first when verbose
+        cause: Option<JsError>,
     },
 }
 
@@ -425,6 +430,41 @@ fn uses_pty(
 }
 
 impl Orchestrator {
+    /// `runCommands` builds the env inside its `try` for a lone pty command or
+    /// parallel ones, so it throws the env's error, wrapped. Serial commands
+    /// fail in their run instead
+    pub(super) fn throw_env_error(
+        &self,
+        task: TaskIdx,
+        plan: TaskPlan,
+        is_last_task: bool,
+    ) -> TaskPlan {
+        let TaskPlan::Commands(commands) = &plan else {
+            return plan;
+        };
+        let Some(message) = &commands.env_error else {
+            return plan;
+        };
+        let continuous = self.graph.tasks[task].continuous;
+        let pty = uses_pty(
+            self.config.pty_supported,
+            self.config.tui_enabled,
+            is_last_task,
+            commands,
+            continuous,
+        );
+        if !(commands.parallel || pty && commands.commands.len() == 1) {
+            return plan;
+        }
+        TaskPlan::Thrown {
+            error: JsError::error(format!(
+                "ERROR: Something went wrong in run-commands - {message}"
+            )),
+            warnings: commands.warnings.clone(),
+            cause: Some(JsError::error(message.clone())),
+        }
+    }
+
     pub(super) async fn run_planned(
         self: &Rc<Self>,
         task: TaskIdx,
@@ -489,9 +529,14 @@ impl Orchestrator {
                 code: 0,
                 terminal_output: String::new(),
             }),
-            TaskPlan::Thrown { error, .. } => {
+            TaskPlan::Thrown { error, cause, .. } => {
                 let logged = match self.process_env_is("NX_VERBOSE_LOGGING", "true") {
-                    true => error.stack(),
+                    true => {
+                        if let Some(cause) = cause {
+                            self.calls().log_error(&cause.stack()).await?;
+                        }
+                        error.stack()
+                    }
                     false => error.message.clone(),
                 };
                 self.calls().log_error(&logged).await?;
@@ -541,6 +586,20 @@ impl Orchestrator {
         for (command, header) in plan.commands.iter().zip(&plan.headers) {
             if let Some(killed) = handle.killed_code() {
                 code = killed;
+                break;
+            }
+            // `SeriallyRunningTasks` fails at its first command. `launchTask`
+            // gave it a plain pane, pty or not
+            if let Some(message) = &plan.env_error {
+                if let Some(tui) = self.config.tui.as_ref().filter(|_| pty) {
+                    tui.register_running_plain_task(id.clone());
+                    self.append_warnings(&id, plan);
+                }
+                if let Some(tui) = &self.config.tui {
+                    tui.append_plain_task_output(id.clone(), message.clone());
+                }
+                self.emit(message, true, stream, &mut output).await?;
+                code = 1;
                 break;
             }
             code = if pty {
@@ -1291,6 +1350,7 @@ mod tests {
             ready_when: Vec::new(),
             prefix: None,
             warnings: Vec::new(),
+            env_error: None,
         }
     }
 

@@ -286,15 +286,13 @@ pub fn plan_plain_commands(
         });
     }
     // `runCommands` builds no env for no commands
-    let env = match commands.is_empty() {
-        true => HashMap::new(),
-        false => env.into_env().map_err(|e| match e {
-            // Inside the run, where how JS reports it depends on how it runs
-            PlanError::Thrown { error, .. } => {
-                PlanError::Unread(format!("JS fails the run with \"{}\"", error.message))
-            }
-            unread => unread,
-        })?,
+    let (env, env_error) = match commands.is_empty() {
+        true => (HashMap::new(), None),
+        false => match env.into_env() {
+            Ok(env) => (env, None),
+            Err(PlanError::Thrown { error, .. }) => (HashMap::new(), Some(error.message)),
+            Err(unread) => return Err(unread),
+        },
     };
     let dim = if color_supported {
         "\x1b[2m> \x1b[22m"
@@ -320,6 +318,7 @@ pub fn plan_plain_commands(
         ready_when,
         warnings,
         prefix: None,
+        env_error,
     })
 }
 
