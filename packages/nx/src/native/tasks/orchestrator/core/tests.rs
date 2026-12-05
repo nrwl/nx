@@ -707,7 +707,14 @@ fn orchestrator(
     let statics = ids
         .iter()
         .map(|id| TaskStatic {
-            executor_name: Ok(Some("nx:run-commands".into())),
+            executor_name: Ok(Some(
+                if id.ends_with("noop") {
+                    "nx:noop"
+                } else {
+                    "nx:run-commands"
+                }
+                .into(),
+            )),
             batch_info: Ok((false, false)),
             has_ready_when_config: host.ready_when_inputs.contains_key(*id),
             has_outputs,
@@ -1382,21 +1389,106 @@ fn rust_plans_the_run_commands_tasks_it_reads_exactly() {
 
 #[test]
 fn rust_plans_a_run_commands_task_it_dispatches_without_a_plan() {
+    // `planNativeRunCommands` plans it whatever the command runner
+    for process_env in [vars(&[]), vars(&[("NX_NATIVE_COMMAND_RUNNER", "false")])] {
+        let workspace = tempfile::tempdir().unwrap();
+        let host = FakeHost {
+            workspace: Some(workspace.path().into()),
+            process_env,
+            run_commands_options: HashMap::from([(
+                "a".to_string(),
+                r#"{ "overrides": {}, "options": { "command": "echo a" } }"#.to_string(),
+            )]),
+            ..Default::default()
+        };
+        let host = run_on(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+        let log = host.log.take();
+        assert!(!log.iter().any(|l| l.starts_with("runTask")), "{log:#?}");
+        position(&log, "startTasks a");
+        let (result, _) = &post_run_results(&host)["a"];
+        assert_eq!(result["status"], "success");
+    }
+}
+
+#[test]
+fn rust_runs_a_run_commands_task_with_no_commands() {
     let workspace = tempfile::tempdir().unwrap();
+    let options = |o: &str| format!(r#"{{ "overrides": {{}}, "options": {o} }}"#);
     let host = FakeHost {
         workspace: Some(workspace.path().into()),
-        run_commands_options: HashMap::from([(
-            "a".to_string(),
-            r#"{ "overrides": {}, "options": { "command": "echo a" } }"#.to_string(),
-        )]),
+        run_commands_options: HashMap::from([
+            ("a".to_string(), options(r#"{ "commands": [] }"#)),
+            // Its env, with the file it cannot read, is never built
+            (
+                "b".to_string(),
+                options(
+                    r#"{ "commands": [], "parallel": true, "readyWhen": ["up"],
+                         "envFile": "missing.env" }"#,
+                ),
+            ),
+        ]),
         ..Default::default()
     };
-    let host = run_on(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+    let host = run_on(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE), ("b", NONE)],
+        2,
+        false,
+    );
     let log = host.log.take();
     assert!(!log.iter().any(|l| l.starts_with("runTask")), "{log:#?}");
-    position(&log, "startTasks a");
-    let (result, _) = &post_run_results(&host)["a"];
-    assert_eq!(result["status"], "success");
+    let results = post_run_results(&host);
+    for id in ["a", "b"] {
+        let result = &results[id].0;
+        assert_eq!(
+            (&result["code"], &result["terminalOutput"]),
+            (&json!(0), &json!("")),
+            "{result}"
+        );
+    }
+}
+
+#[test]
+fn a_noop_task_starts_and_prints_nothing() {
+    let run = |id: &str| {
+        let host = run_on(
+            FakeHost::default(),
+            Arc::default(),
+            true,
+            false,
+            &[(id, NONE)],
+            1,
+            false,
+        );
+        let log = host.log.take();
+        assert!(
+            !log.iter()
+                .any(|l| l.starts_with("runTask") || l.starts_with("startContinuous")),
+            "{log:#?}"
+        );
+        host
+    };
+    let host = run("noop");
+    assert!(calls_of(&host, "printPlannedOutput").is_empty());
+    let [post_run] = host.post_runs.take().try_into().unwrap();
+    assert_eq!(post_run["exited"], Value::Null);
+    let result = &post_run["results"][0];
+    assert_eq!(
+        (&result["code"], &result["terminalOutput"]),
+        (&json!(0), &json!(""))
+    );
+    // Its exit stops the run, as a server's does
+    let host = run("serve-noop");
+    assert_eq!(
+        calls_of(&host, "continuousTaskOutput"),
+        [json!({
+            "taskId": "serve-noop", "code": 0, "terminalOutput": "",
+            "readinessFailure": null, "print": false
+        })]
+    );
 }
 
 /// The fork Rust plans for `id`, and the command it logs first

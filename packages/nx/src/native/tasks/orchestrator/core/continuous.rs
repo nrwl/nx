@@ -634,6 +634,7 @@ impl Orchestrator {
         unchecked: Option<String>,
     ) {
         let id = self.id(task);
+        let printed = !matches!(plan, TaskPlan::Noop);
         let warn = async {
             if let Some(reason) = &unchecked {
                 handle.wait_started().await;
@@ -671,7 +672,7 @@ impl Orchestrator {
             let failure = self.readiness_failure_reason(task);
             if let Err(e) = self
                 .calls()
-                .continuous_task_output(&id, code, &output, failure.as_deref())
+                .continuous_task_output(&id, code, &output, failure.as_deref(), printed)
                 .await
             {
                 let _ = self
@@ -1581,7 +1582,8 @@ impl Orchestrator {
             return self.planned_env(task, extra_env);
         }
         match self.plan_run_commands(task, extra_env)? {
-            (TaskPlan::Commands(plan), _) => Some(plan.env),
+            // `getReadyWhen` builds the env a plan of no commands skips
+            (TaskPlan::Commands(plan), _) if !plan.commands.is_empty() => Some(plan.env),
             _ => None,
         }
     }

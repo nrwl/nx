@@ -515,6 +515,7 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
         taskId: task.id,
         code: 143,
         terminalOutput: 'serving\n',
+        print: true,
       });
 
     it('should print output it did not stream, keep it and record it', () => {
@@ -527,6 +528,21 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
       ]);
       expect(readFileSync(file, 'utf8')).toBe('serving\n');
       expect(orchestrator.tasksWithPersistedOutput.has(task.id)).toBe(true);
+      expect(recorded).toEqual([task.id]);
+    });
+
+    it("should keep a noop's output without printing it", () => {
+      const { orchestrator, printed, recorded, file } = outputFor(false, true);
+
+      orchestrator.continuousTaskOutput({
+        taskId: task.id,
+        code: 0,
+        terminalOutput: '',
+        print: false,
+      });
+
+      expect(printed).toEqual([]);
+      expect(readFileSync(file, 'utf8')).toBe('');
       expect(recorded).toEqual([task.id]);
     });
 
