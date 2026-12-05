@@ -313,6 +313,7 @@ function toJson(value: unknown, key: string): unknown {
 
 class Decoder {
   private pos = 1;
+  private depth = 0;
   private strings: string[] = [];
 
   constructor(private readonly buf: Buffer) {}
@@ -425,15 +426,26 @@ class Decoder {
     return Buffer.from(this.buf.subarray(start, start + length));
   }
 
+  private enter(): void {
+    if (++this.depth > MAX_DEPTH) {
+      throw new Error(
+        `Cannot decode a MessagePack value nested deeper than ${MAX_DEPTH} levels`
+      );
+    }
+  }
+
   private array(length: number): unknown[] {
+    this.enter();
     const items = new Array(length);
     for (let i = 0; i < length; i++) {
       items[i] = this.value();
     }
+    this.depth--;
     return items;
   }
 
   private map(length: number): Record<string, unknown> {
+    this.enter();
     const object: Record<string, unknown> = {};
     for (let i = 0; i < length; i++) {
       const key = this.value();
@@ -453,6 +465,7 @@ class Decoder {
         object[key] = value;
       }
     }
+    this.depth--;
     return object;
   }
 

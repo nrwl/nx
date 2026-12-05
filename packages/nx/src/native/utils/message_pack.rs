@@ -20,8 +20,10 @@ fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
-/// Reads a marked payload, resolving string references and BigInts.
-pub fn decode(payload: &[u8]) -> io::Result<Value> {
+/// Reads a marked payload, resolving string references and BigInts. A
+/// reference copies its string, so `max_expanded` caps the bytes references
+/// may add.
+pub fn decode(payload: &[u8], max_expanded: u64) -> io::Result<Value> {
     let Some((&MESSAGE_PACK_MARKER, mut rest)) = payload.split_first() else {
         return Err(invalid(
             "Not a MessagePack payload: it does not begin with the MessagePack marker",
@@ -34,13 +36,14 @@ pub fn decode(payload: &[u8]) -> io::Result<Value> {
             rest.len()
         )));
     }
-    resolve(&mut value, &mut Vec::new())?;
+    let mut budget = max_expanded;
+    resolve(&mut value, &mut Vec::new(), &mut budget)?;
     Ok(value)
 }
 
 /// Reads a marked payload into `T`.
-pub fn deserialize<T: DeserializeOwned>(payload: &[u8]) -> io::Result<T> {
-    rmpv::ext::from_value(decode(payload)?).map_err(|e| invalid(e.to_string()))
+pub fn deserialize<T: DeserializeOwned>(payload: &[u8], max_expanded: u64) -> io::Result<T> {
+    rmpv::ext::from_value(decode(payload, max_expanded)?).map_err(|e| invalid(e.to_string()))
 }
 
 /// Writes `value` as a marked payload.
@@ -50,9 +53,239 @@ pub fn encode(value: &Value) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
+/// A top-level field of a map payload, read without decoding the rest.
+#[derive(Debug, PartialEq)]
+pub enum Field {
+    /// The payload is not a map, or the map has no such key.
+    Missing,
+    /// Present but falsy as JS reads it: nil, false, 0, NaN or "".
+    Falsy,
+    /// A non-empty string.
+    String(String),
+    /// Any other truthy value.
+    Truthy,
+}
+
+/// Finds a top-level field by skipping over every other value, so probing a
+/// project graph response does not build it.
+pub fn top_level_field(payload: &[u8], name: &str) -> io::Result<Field> {
+    let Some((&MESSAGE_PACK_MARKER, rest)) = payload.split_first() else {
+        return Err(invalid(
+            "Not a MessagePack payload: it does not begin with the MessagePack marker",
+        ));
+    };
+    let mut scanner = Scanner {
+        bytes: rest,
+        pos: 0,
+        literals: Vec::new(),
+    };
+    let Some(entries) = scanner.map_len()? else {
+        return Ok(Field::Missing);
+    };
+    for _ in 0..entries {
+        if scanner.key()? == name.as_bytes() {
+            return scanner.field();
+        }
+        scanner.skip_value()?;
+    }
+    Ok(Field::Missing)
+}
+
+/// Walks a payload, remembering where each string literal sits so a
+/// reference can be resolved without copying.
+struct Scanner<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    literals: Vec<(usize, usize)>,
+}
+
+impl<'a> Scanner<'a> {
+    fn take(&mut self, n: usize) -> io::Result<&'a [u8]> {
+        let end = self
+            .pos
+            .checked_add(n)
+            .filter(|end| *end <= self.bytes.len())
+            .ok_or_else(|| invalid("MessagePack payload ended early"))?;
+        let bytes = &self.bytes[self.pos..end];
+        self.pos = end;
+        Ok(bytes)
+    }
+
+    fn byte(&mut self) -> io::Result<u8> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn uint(&mut self, n: usize) -> io::Result<usize> {
+        Ok(self
+            .take(n)?
+            .iter()
+            .fold(0usize, |acc, b| (acc << 8) | usize::from(*b)))
+    }
+
+    fn map_len(&mut self) -> io::Result<Option<usize>> {
+        match self.byte()? {
+            b @ 0x80..=0x8f => Ok(Some(usize::from(b & 0x0f))),
+            0xde => Ok(Some(self.uint(2)?)),
+            0xdf => Ok(Some(self.uint(4)?)),
+            _ => Ok(None),
+        }
+    }
+
+    fn literal(&mut self, len: usize) -> io::Result<&'a [u8]> {
+        let start = self.pos;
+        let bytes = self.take(len)?;
+        self.literals.push((start, len));
+        Ok(bytes)
+    }
+
+    fn reference(&mut self, len: usize) -> io::Result<&'a [u8]> {
+        let index = self.uint(len)?;
+        let &(start, len) = self.literals.get(index).ok_or_else(|| {
+            invalid("MessagePack string reference points past the strings read so far")
+        })?;
+        Ok(&self.bytes[start..start + len])
+    }
+
+    /// A string at the cursor, literal or reference; `None` for anything else,
+    /// which is left unread.
+    fn string(&mut self) -> io::Result<Option<&'a [u8]>> {
+        let at = self.pos;
+        let len = match self.byte()? {
+            b @ 0xa0..=0xbf => return self.literal(usize::from(b & 0x1f)).map(Some),
+            0xd9 => {
+                return {
+                    let n = self.uint(1)?;
+                    self.literal(n).map(Some)
+                };
+            }
+            0xda => {
+                return {
+                    let n = self.uint(2)?;
+                    self.literal(n).map(Some)
+                };
+            }
+            0xdb => {
+                return {
+                    let n = self.uint(4)?;
+                    self.literal(n).map(Some)
+                };
+            }
+            0xd4 => 1,
+            0xd5 => 2,
+            0xd6 => 4,
+            _ => 0,
+        };
+        if len > 0 && self.take(1)?[0] as i8 == STRING_REF_EXTENSION {
+            return self.reference(len).map(Some);
+        }
+        self.pos = at;
+        Ok(None)
+    }
+
+    fn key(&mut self) -> io::Result<&'a [u8]> {
+        self.string()?
+            .ok_or_else(|| invalid("MessagePack map keys must be strings"))
+    }
+
+    fn field(&mut self) -> io::Result<Field> {
+        if let Some(s) = self.string()? {
+            return Ok(if s.is_empty() {
+                Field::Falsy
+            } else {
+                Field::String(String::from_utf8_lossy(s).into_owned())
+            });
+        }
+        let falsy = match self.byte()? {
+            0xc0 | 0xc2 | 0x00 => true,
+            0xcc..=0xd3 => {
+                let width = 1usize << (self.bytes[self.pos - 1] & 0x03);
+                self.take(width)?.iter().all(|b| *b == 0)
+            }
+            0xca => {
+                let f = f32::from_be_bytes(self.take(4)?.try_into().unwrap_or_default());
+                f == 0.0 || f.is_nan()
+            }
+            0xcb => {
+                let f = f64::from_be_bytes(self.take(8)?.try_into().unwrap_or_default());
+                f == 0.0 || f.is_nan()
+            }
+            0xc7 => {
+                let n = self.uint(1)?;
+                let ext = self.take(n + 1)?;
+                // 0n: the sign byte, then words that are all zero.
+                ext[0] as i8 == BIGINT_EXTENSION
+                    && ext.len() > 2
+                    && ext[2..].iter().all(|b| *b == 0)
+            }
+            _ => false,
+        };
+        Ok(if falsy { Field::Falsy } else { Field::Truthy })
+    }
+
+    /// Skips one value, nested values included, without allocating.
+    fn skip_value(&mut self) -> io::Result<()> {
+        let mut remaining: u64 = 1;
+        while remaining > 0 {
+            remaining -= 1;
+            let b = self.byte()?;
+            let children = match b {
+                0x00..=0x7f | 0xe0..=0xff | 0xc0 | 0xc2 | 0xc3 => 0,
+                0x80..=0x8f => 2 * u64::from(b & 0x0f),
+                0x90..=0x9f => u64::from(b & 0x0f),
+                0xa0..=0xbf => {
+                    self.literal(usize::from(b & 0x1f))?;
+                    0
+                }
+                0xd9..=0xdb => {
+                    let n = self.uint(1 << (b - 0xd9))?;
+                    self.literal(n)?;
+                    0
+                }
+                0xc4..=0xc6 => {
+                    let n = self.uint(1 << (b - 0xc4))?;
+                    self.take(n)?;
+                    0
+                }
+                0xc7..=0xc9 => {
+                    let n = self.uint(1 << (b - 0xc7))?;
+                    self.take(n + 1)?;
+                    0
+                }
+                0xd4..=0xd8 => {
+                    self.take(1 + (1 << (b - 0xd4)))?;
+                    0
+                }
+                0xca => {
+                    self.take(4)?;
+                    0
+                }
+                0xcb => {
+                    self.take(8)?;
+                    0
+                }
+                0xcc..=0xcf => {
+                    self.take(1 << (b - 0xcc))?;
+                    0
+                }
+                0xd0..=0xd3 => {
+                    self.take(1 << (b - 0xd0))?;
+                    0
+                }
+                0xdc => self.uint(2)? as u64,
+                0xdd => self.uint(4)? as u64,
+                0xde => 2 * self.uint(2)? as u64,
+                0xdf => 2 * self.uint(4)? as u64,
+                _ => return Err(invalid(format!("Invalid MessagePack byte 0x{b:02x}"))),
+            };
+            remaining += children;
+        }
+        Ok(())
+    }
+}
+
 /// Replaces references and BigInts in the order the encoder wrote them: a
 /// map's key before its value, and items front to back.
-fn resolve(value: &mut Value, strings: &mut Vec<String>) -> io::Result<()> {
+fn resolve(value: &mut Value, strings: &mut Vec<String>, budget: &mut u64) -> io::Result<()> {
     match value {
         Value::String(s) => {
             let s = s
@@ -62,13 +295,13 @@ fn resolve(value: &mut Value, strings: &mut Vec<String>) -> io::Result<()> {
         }
         Value::Array(items) => {
             for item in items {
-                resolve(item, strings)?;
+                resolve(item, strings, budget)?;
             }
         }
         Value::Map(entries) => {
             for (key, item) in entries {
-                resolve(key, strings)?;
-                resolve(item, strings)?;
+                resolve(key, strings, budget)?;
+                resolve(item, strings, budget)?;
             }
         }
         Value::Ext(STRING_REF_EXTENSION, bytes) => {
@@ -83,6 +316,9 @@ fn resolve(value: &mut Value, strings: &mut Vec<String>) -> io::Result<()> {
                     "MessagePack string reference {index} points past the {} strings read so far",
                     strings.len()
                 ))
+            })?;
+            *budget = budget.checked_sub(s.len() as u64).ok_or_else(|| {
+                invalid("MessagePack string references expand past the maximum message size")
             })?;
             *value = Value::from(s.as_str());
         }
@@ -137,7 +373,7 @@ mod tests {
     #[test]
     fn round_trips_a_marked_payload() {
         let value = Value::Map(vec![(Value::from("a"), Value::from(1))]);
-        assert_eq!(decode(&encode(&value).unwrap()).unwrap(), value);
+        assert_eq!(decode(&encode(&value).unwrap(), u64::MAX).unwrap(), value);
     }
 
     #[test]
@@ -147,17 +383,17 @@ mod tests {
             0x82, 0xa4, b'n', b'a', b'm', b'e', 0xa1, b'a', 0xa4, b'l', b'i', b's', b't', 0x92,
             0xd4, 0x02, 0x00, 0xd5, 0x02, 0x00, 0x01,
         ]);
-        let value: serde_json::Value = deserialize(&payload).unwrap();
+        let value: serde_json::Value = deserialize(&payload, u64::MAX).unwrap();
         assert_eq!(
             value,
             serde_json::json!({ "name": "a", "list": ["name", "a"] })
         );
     }
 
-    /// Bytes `encodeMessagePack` in `utils/message-pack.ts` writes for this value;
-    /// regenerate them if the JS encoder changes.
-    #[test]
-    fn reads_what_the_js_encoder_writes() {
+    /// Bytes `encodeMessagePack` in `utils/message-pack.ts` writes for the value
+    /// `reads_what_the_js_encoder_writes` expects; regenerate them if the JS
+    /// encoder changes.
+    fn js_payload() -> Vec<u8> {
         let hex = [
             "c186a56e6f64657382a361707082a46e616d65d40201a4726f6f74a861707073",
             "2f617070a36c696282d40202d40205d40203d40204a46465707392d40201d402",
@@ -166,12 +402,17 @@ mod tests {
             "a9",
         ]
         .concat();
-        let payload: Vec<u8> = (0..hex.len())
+        (0..hex.len())
             .step_by(2)
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
-            .collect();
+            .collect()
+    }
 
-        let value: serde_json::Value = deserialize(&payload).unwrap();
+    #[test]
+    fn reads_what_the_js_encoder_writes() {
+        let payload = js_payload();
+
+        let value: serde_json::Value = deserialize(&payload, u64::MAX).unwrap();
         assert_eq!(
             value,
             serde_json::json!({
@@ -189,28 +430,108 @@ mod tests {
     }
 
     #[test]
+    fn finds_a_top_level_field_without_decoding_the_rest() {
+        let payload = js_payload();
+        // Skips nested maps, references, a uint64, a float and a BigInt first.
+        assert_eq!(
+            top_level_field(&payload, "label").unwrap(),
+            Field::String("café".into())
+        );
+        assert_eq!(top_level_field(&payload, "nodes").unwrap(), Field::Truthy);
+        assert_eq!(
+            top_level_field(&payload, "missing").unwrap(),
+            Field::Missing
+        );
+        assert_eq!(
+            top_level_field(&encode(&Value::from(vec![Value::from(1)])).unwrap(), "x").unwrap(),
+            Field::Missing
+        );
+    }
+
+    #[test]
+    fn reads_a_top_level_field_whose_key_is_a_reference() {
+        // {"type": "type"} written as ["type", {ref 0: "x"}] cannot express a
+        // repeated key, so repeat the value as the later key instead.
+        let payload = marked(&[
+            0x82, 0xa1, b'a', 0xa4, b't', b'y', b'p', b'e', 0xd4, 0x02, 0x01, 0xa1, b'x',
+        ]);
+        assert_eq!(
+            top_level_field(&payload, "type").unwrap(),
+            Field::String("x".into())
+        );
+    }
+
+    #[test]
+    fn reads_falsy_fields_as_js_does() {
+        let mut zero_bigint = vec![0xc7, 9, 0x01, 0];
+        zero_bigint.extend_from_slice(&0u64.to_le_bytes());
+        for value in [
+            vec![0xc0],
+            vec![0xc2],
+            vec![0x00],
+            vec![0xcd, 0, 0],
+            vec![0xcb, 0, 0, 0, 0, 0, 0, 0, 0],
+            vec![0xa0],
+            zero_bigint,
+        ] {
+            let mut payload = vec![0x81, 0xa1, b'e'];
+            payload.extend_from_slice(&value);
+            assert_eq!(
+                top_level_field(&marked(&payload), "e").unwrap(),
+                Field::Falsy,
+                "{value:02x?}"
+            );
+        }
+        for value in [vec![0x01], vec![0xff], vec![0x80], vec![0x90], vec![0xc3]] {
+            let mut payload = vec![0x81, 0xa1, b'e'];
+            payload.extend_from_slice(&value);
+            assert_eq!(
+                top_level_field(&marked(&payload), "e").unwrap(),
+                Field::Truthy,
+                "{value:02x?}"
+            );
+        }
+    }
+
+    #[test]
+    fn caps_how_far_references_expand() {
+        // ["abcdef", ref 0, ref 0]: two references add 12 bytes.
+        let payload = marked(&[
+            0x93, 0xa6, b'a', b'b', b'c', b'd', b'e', b'f', 0xd4, 0x02, 0x00, 0xd4, 0x02, 0x00,
+        ]);
+        assert!(decode(&payload, 12).is_ok());
+        assert!(decode(&payload, 11).is_err());
+    }
+
+    #[test]
     fn reads_a_bigint_that_fits_in_64_bits() {
         let mut negative = vec![0xc7, 9, 0x01, 1];
         negative.extend_from_slice(&5u64.to_le_bytes());
-        assert_eq!(decode(&marked(&negative)).unwrap(), Value::from(-5));
+        assert_eq!(
+            decode(&marked(&negative), u64::MAX).unwrap(),
+            Value::from(-5)
+        );
 
         let mut wide = vec![0xc7, 17, 0x01, 0];
         wide.extend_from_slice(&1u64.to_le_bytes());
         wide.extend_from_slice(&1u64.to_le_bytes());
-        assert!(decode(&marked(&wide)).is_err());
+        assert!(decode(&marked(&wide), u64::MAX).is_err());
     }
 
     #[test]
     fn refuses_malformed_payloads() {
-        assert!(decode(br#"{"a":1}"#).is_err());
-        assert!(decode(&[]).is_err());
-        assert!(decode(&marked(&[0xc0, 0xc0])).is_err(), "trailing bytes");
+        assert!(decode(br#"{"a":1}"#, u64::MAX).is_err());
+        assert!(decode(&[], u64::MAX).is_err());
         assert!(
-            decode(&marked(&[0xd4, 0x02, 0x00])).is_err(),
+            decode(&marked(&[0xc0, 0xc0]), u64::MAX).is_err(),
+            "trailing bytes"
+        );
+        assert!(
+            decode(&marked(&[0xd4, 0x02, 0x00]), u64::MAX).is_err(),
             "reference past the strings read"
         );
         assert!(
-            decode(&marked(&[0xd4, 0x09, 0x00])).is_err(),
+            decode(&marked(&[0xd4, 0x09, 0x00]), u64::MAX).is_err(),
             "unknown extension"
         );
     }
