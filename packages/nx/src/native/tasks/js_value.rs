@@ -32,7 +32,7 @@ impl<V> Default for JsObject<V> {
     }
 }
 
-fn array_index(key: &str) -> Option<u32> {
+pub(crate) fn array_index(key: &str) -> Option<u32> {
     if key.is_empty()
         || (key.len() > 1 && key.starts_with('0'))
         || !key.bytes().all(|b| b.is_ascii_digit())
@@ -209,6 +209,66 @@ pub fn is_js_whitespace(c: char) -> bool {
                 | '\u{3000}'
                 | '\u{feff}'
     )
+}
+
+/// `Number(s)`
+pub fn string_to_number(s: &str) -> f64 {
+    let s = s.trim_matches(is_js_whitespace);
+    let radix_bits = match s.get(..2) {
+        Some("0x" | "0X") => 4,
+        Some("0o" | "0O") => 3,
+        Some("0b" | "0B") => 1,
+        _ => return decimal_to_number(s),
+    };
+    let mut bits = vec![];
+    for c in s[2..].chars() {
+        let Some(digit) = c.to_digit(1 << radix_bits) else {
+            return f64::NAN;
+        };
+        bits.extend((0..radix_bits).rev().map(|i| (digit >> i) & 1 == 1));
+    }
+    if bits.is_empty() {
+        return f64::NAN;
+    }
+    let bits = &bits[bits.iter().position(|&b| b).unwrap_or(bits.len())..];
+    // The 53 leading bits, rounded half to even on the rest
+    let kept = bits.len().min(53);
+    let mut mantissa = bits[..kept].iter().fold(0u64, |m, &b| (m << 1) | b as u64);
+    if let Some((&half, rest)) = bits[kept..].split_first()
+        && half
+        && (rest.contains(&true) || mantissa & 1 == 1)
+    {
+        mantissa += 1;
+    }
+    mantissa as f64 * 2f64.powi((bits.len() - kept) as i32)
+}
+
+fn decimal_to_number(s: &str) -> f64 {
+    if s.is_empty() {
+        return 0.0;
+    }
+    let unsigned = s.strip_prefix(['+', '-']).unwrap_or(s);
+    if unsigned == "Infinity" {
+        return if s.starts_with('-') {
+            f64::NEG_INFINITY
+        } else {
+            f64::INFINITY
+        };
+    }
+    let (mantissa, exponent) = unsigned
+        .split_once(['e', 'E'])
+        .map_or((unsigned, None), |(m, e)| (m, Some(e)));
+    let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = |d: &str| d.bytes().all(|b| b.is_ascii_digit());
+    let exponent_ok = exponent.is_none_or(|e| {
+        let e = e.strip_prefix(['+', '-']).unwrap_or(e);
+        !e.is_empty() && digits(e)
+    });
+    if int.len() + frac.len() == 0 || !digits(int) || !digits(frac) || !exponent_ok {
+        return f64::NAN;
+    }
+    // Rust rounds as JS does, and reads every form left here
+    s.parse().unwrap_or(f64::NAN)
 }
 
 /// `Number.prototype.toString()`
@@ -447,6 +507,71 @@ mod tests {
             "1.7976931348623157e+308",
         ] {
             assert_eq!(parse(js).stringify(), js);
+        }
+    }
+
+    #[test]
+    fn reads_strings_as_number_does() {
+        for (s, js) in [
+            ("", "0"),
+            (" ", "0"),
+            ("\t\n", "0"),
+            ("0", "0"),
+            ("-0", "0"),
+            ("+1", "1"),
+            ("1.", "1"),
+            (".5", "0.5"),
+            ("+.5e-3", "0.0005"),
+            ("5.e2", "500"),
+            (".", "NaN"),
+            ("-", "NaN"),
+            ("+", "NaN"),
+            ("e5", "NaN"),
+            ("1e", "NaN"),
+            ("1e+", "NaN"),
+            ("1E+5", "100000"),
+            ("1e-7", "1e-7"),
+            (" 7 ", "7"),
+            ("\u{a0}7\u{2028}", "7"),
+            ("\u{feff}3", "3"),
+            ("0x1A", "26"),
+            ("0X1a", "26"),
+            ("-0x10", "NaN"),
+            ("0x", "NaN"),
+            ("0b101", "5"),
+            ("0B2", "NaN"),
+            ("0o17", "15"),
+            ("0o8", "NaN"),
+            ("0x1g", "NaN"),
+            ("Infinity", "Infinity"),
+            ("+Infinity", "Infinity"),
+            ("-Infinity", "-Infinity"),
+            ("infinity", "NaN"),
+            ("inf", "NaN"),
+            ("nan", "NaN"),
+            ("NaN", "NaN"),
+            ("1_000", "NaN"),
+            ("1,5", "NaN"),
+            ("\u{661}", "NaN"),
+            ("00012", "12"),
+            ("0012.50", "12.5"),
+            ("1e400", "Infinity"),
+            ("-1e400", "-Infinity"),
+            ("1e-400", "0"),
+            ("9007199254740993", "9007199254740992"),
+            ("0x20000000000001", "9007199254740992"),
+            ("0x20000000000003", "9007199254740996"),
+            ("0x1fffffffffffff8", "144115188075855870"),
+            ("0xfffffffffffff800", "18446744073709550000"),
+            (
+                "0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF",
+                "3.5681192317649e+44",
+            ),
+            ("0.1e1", "1"),
+            ("12abc", "NaN"),
+            ("1 2", "NaN"),
+        ] {
+            assert_eq!(number_to_string(string_to_number(s)), js, "{s:?}");
         }
     }
 
