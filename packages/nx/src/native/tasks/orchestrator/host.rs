@@ -622,9 +622,8 @@ impl HostCalls<'_> {
 
     /// Starts a prepared continuous task's process with `env` added, and with
     /// `js_probes` its readiness probe; it returns the plan for this thread to
-    /// run instead, unless JS checks its log, has no plan for it, or `js_handle`
-    /// keeps a run-commands `readyWhen` running. JS's verdict, and the exit of
-    /// a process JS started, are reported back
+    /// run instead, unless JS checks its log or has no plan for it. JS's
+    /// verdict, and the exit of a process JS started, are reported back
     pub async fn start_continuous(
         &self,
         task_id: &str,

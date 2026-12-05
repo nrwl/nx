@@ -1843,7 +1843,7 @@ fn a_missing_env_file_keeps_the_warnings_and_prefix_of_its_run() {
             .calls
             .borrow()
             .iter()
-            .filter(|(k, _)| k == "log" || k == "writeTaskOutput" || k == "logWarning")
+            .filter(|(k, _)| k == "log" || k == "writeTaskOutput")
             .map(|(_, p)| p.clone())
             .collect();
         (calls, message)
@@ -3651,11 +3651,11 @@ fn a_kill_between_commands_ends_with_the_code_of_its_signal() {
 }
 
 #[test]
-fn a_handle_kills_what_a_run_commands_ready_when_leaves_running() {
+fn a_handle_keeps_what_a_run_commands_ready_when_leaves_running() {
     let workspace = tempfile::tempdir().unwrap();
     let pid_file = workspace.path().join("pid");
     let options = format!(
-        r#"{{ "command": "echo $$ > {}; echo serving; exec sleep 30", "readyWhen": "serving" }}"#,
+        r#"{{ "command": "echo $$ > {}; echo serving; sleep 0.2; echo later; exec sleep 30", "readyWhen": "serving" }}"#,
         pid_file.display()
     );
     let host = planned_server(
@@ -3667,21 +3667,123 @@ fn a_handle_kills_what_a_run_commands_ready_when_leaves_running() {
         logged(host, "continuousTaskOutput serve").await;
         // Its run ended at the match
         assert_eq!(calls_of(host, "continuousTaskOutput")[0]["code"], 0);
-        let pid = std::fs::read_to_string(&pid_file).unwrap();
-        let pid = nix::unistd::Pid::from_raw(pid.trim().parse().unwrap());
-        o.kill_continuous_task(serve, Some(&Either::A("SIGINT".into())))
-            .await;
-        let mut gone = false;
+        // Its handle still hears it
+        let later = || output_chunks(host).iter().any(|(c, _)| c.contains("later"));
         for _ in 0..50 {
-            if nix::sys::signal::kill(pid, None).is_err() {
-                gone = true;
+            if later() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert!(gone, "{pid} still runs after its handle's kill");
+        assert!(later(), "{:#?}", host.log.borrow());
+        // Nothing disposes under it
+        let exit = o.continuous_task_exit_handled(serve);
+        let waited = tokio::time::timeout(Duration::from_millis(100), exit).await;
+        assert!(
+            waited.is_err(),
+            "its exit was handled with its command running"
+        );
+        // As `RunningNodeProcess.kill` waits for the exit
+        o.kill_continuous_task(serve, Some(&Either::A("SIGINT".into())))
+            .await;
+        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        let pid = nix::unistd::Pid::from_raw(pid.trim().parse().unwrap());
+        assert!(
+            nix::sys::signal::kill(pid, None).is_err(),
+            "it runs after its handle's kill"
+        );
     });
     assert_left_to_rust(&host);
+}
+
+#[test]
+fn a_handle_hears_what_a_ready_when_leaves_until_its_pipes_close() {
+    let workspace = tempfile::tempdir().unwrap();
+    // The command has exited by the match; its child still prints
+    let options = r#"{ "command": "(sleep 0.2; echo serving; sleep 0.3; echo later) & exit 0", "readyWhen": "serving" }"#;
+    let host = planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["serving"] }),
+        options,
+    );
+    let host = run_handled_server(host, async |_, _, _| {});
+    let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
+    assert_eq!(exit["code"], 0);
+    assert!(
+        output_chunks(&host)
+            .iter()
+            .any(|(c, _)| c.contains("later")),
+        "{:#?}",
+        host.log.borrow()
+    );
+}
+
+#[test]
+fn a_handle_s_kill_waits_for_what_a_ready_when_leaves_to_close() {
+    let workspace = tempfile::tempdir().unwrap();
+    let closed = workspace.path().join("closed");
+    // An orphan the kill does not reach holds the pipes until `closed` exists
+    let options = format!(
+        r#"{{ "command": "echo serving; ( (while [ ! -e {} ]; do sleep 0.05; done; echo bye) & ); exec sleep 30", "readyWhen": "serving" }}"#,
+        closed.display()
+    );
+    let host = planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["serving"] }),
+        &options,
+    );
+    let host = run_handled_server(host, async move |host, o, serve| {
+        logged(host, "continuousTaskOutput serve").await;
+        let close = tokio::task::spawn_local(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            std::fs::write(&closed, "").unwrap();
+        });
+        let start = std::time::Instant::now();
+        o.kill_continuous_task(serve, None).await;
+        assert!(start.elapsed() >= Duration::from_millis(250));
+        close.await.unwrap();
+    });
+    assert!(output_chunks(&host).iter().any(|(c, _)| c.contains("bye")));
+}
+
+#[test]
+fn a_command_whose_watcher_fails_is_not_killed_by_its_pid_later() {
+    let workspace = tempfile::tempdir().unwrap();
+    let pid_file = workspace.path().join("pid");
+    let options = format!(
+        r#"{{ "command": "echo $$ > {}; exec sleep 30" }}"#,
+        pid_file.display()
+    );
+    let mut host = planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["never"] }),
+        &options,
+    );
+    // Its watcher returns once it has the pid, and the command runs on
+    let id = "serve-unchecked-here";
+    let options = host.run_commands_options.remove("serve").unwrap();
+    host.run_commands_options.insert(id.to_string(), options);
+    let inputs = host.ready_when_inputs.remove("serve").unwrap();
+    host.ready_when_inputs.insert(id.to_string(), inputs);
+    host.failing_calls = vec!["taskProcessStarted"];
+    let (host, o) = orchestrator(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
+    block_on(async {
+        o.init().await.unwrap();
+        let serve = o.task_idx(id).unwrap();
+        o.process_tasks(&[serve]);
+        o.start_continuous_task(serve, 0, true).await.unwrap();
+        let exit = o.continuous_task_exit_handled(serve);
+        tokio::time::timeout(Duration::from_secs(5), exit)
+            .await
+            .unwrap_or_else(|_| panic!("{:#?}", host.log.borrow()));
+        assert!(!o.st.borrow().spawned.contains_key(&serve));
+        while !pid_file.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        let pid = nix::unistd::Pid::from_raw(pid.trim().parse().unwrap());
+        let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
+    });
 }
 
 #[test]
@@ -4031,10 +4133,13 @@ async fn logged_message(host: &FakeHost, message: &str) {
 }
 
 /// Rows in which another process runs `serve` while the flag is set
-struct ServeElsewhereWhile(Rc<Cell<bool>>);
+/// Rows where another process runs `serve` while the flag is set, and how
+/// many times they were read
+struct ServeElsewhereWhile(Rc<Cell<bool>>, Rc<Cell<usize>>);
 
 impl TaskRows for ServeElsewhereWhile {
     fn running(&self, ids: &[String]) -> anyhow::Result<Vec<String>> {
+        self.1.set(self.1.get() + 1);
         let running = self.0.get();
         Ok(ids
             .iter()
@@ -4061,7 +4166,10 @@ impl TaskRows for ServeElsewhereWhile {
 
 fn served_elsewhere(workspace: &std::path::Path, running: &Rc<Cell<bool>>) -> FakeHost {
     FakeHost {
-        rows: RefCell::new(Some(Box::new(ServeElsewhereWhile(Rc::clone(running))))),
+        rows: RefCell::new(Some(Box::new(ServeElsewhereWhile(
+            Rc::clone(running),
+            Rc::default(),
+        )))),
         ..planned_server(workspace, json!({ "port": 4999 }), SERVING)
     }
 }
@@ -4192,9 +4300,16 @@ fn cleanup_detaches_from_a_server_another_process_runs() {
 #[test]
 fn a_handle_to_a_server_elsewhere_is_watched_here_until_it_detaches() {
     let workspace = tempfile::tempdir().unwrap();
-    let running = Rc::new(Cell::new(true));
+    let polls = Rc::new(Cell::new(0));
+    let host = FakeHost {
+        rows: RefCell::new(Some(Box::new(ServeElsewhereWhile(
+            Rc::new(Cell::new(true)),
+            Rc::clone(&polls),
+        )))),
+        ..planned_server(workspace.path(), json!({ "port": 4999 }), SERVING)
+    };
     let (host, o) = orchestrator(
-        served_elsewhere(workspace.path(), &running),
+        host,
         Arc::default(),
         false,
         false,
@@ -4213,6 +4328,10 @@ fn a_handle_to_a_server_elsewhere_is_watched_here_until_it_detaches() {
         tokio::time::timeout(Duration::from_secs(5), exit)
             .await
             .expect("its detach was never handled");
+        // Its rows are no longer read
+        let read = polls.get();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(polls.get(), read);
     });
     assert!(
         calls_of(&host, "killTask").is_empty(),
