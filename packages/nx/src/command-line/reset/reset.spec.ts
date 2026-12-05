@@ -37,6 +37,9 @@ vi.mock('../../utils/package-manager', () => ({
   removeStaleTempInstallDirectories: () => {},
 }));
 vi.mock('../../utils/workspace-root', () => ({ workspaceRoot: '/ws' }));
+vi.mock('../../utils/shared-data-roots', () => ({
+  pruneSharedDataRoots: () => [],
+}));
 vi.mock('../../utils/cache-directory', () => ({
   cacheDir: '/cache',
   workspaceDataDirectory: '/ws/.nx/workspace-data',
@@ -101,6 +104,7 @@ describe('nx reset', () => {
       'Removed the cache directory',
       'Removed the workspace data directory',
       'Removed stale temporary package installs',
+      'Removed shared data of deleted workspaces',
       'Cleaned up the Nx Cloud client',
       'Removed the installed Nx Cloud client',
     ]);

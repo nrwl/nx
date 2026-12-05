@@ -45,6 +45,9 @@ vi.mock('../../native/native-file-cache-location', () => ({
   getNativeFileCacheLocationToDelete: () => null,
 }));
 vi.mock('../../utils/workspace-root', () => ({ workspaceRoot: dirs.root }));
+vi.mock('../../utils/shared-data-roots', () => ({
+  pruneSharedDataRoots: () => [],
+}));
 vi.mock('../../utils/cache-directory', () => ({
   cacheDir: dirs.cache,
   workspaceDataDirectory: dirs.workspaceData,
