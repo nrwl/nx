@@ -309,8 +309,42 @@ fn plan(id: &str) -> Value {
     })
 }
 
-/// `par-*` run their commands in parallel; `prefixed*` prefix what they
-/// stream; `*colored*` have colors on
+/// The run-commands options Rust plans `plan`'s commands from
+fn run_commands_input(id: &str) -> Option<String> {
+    let plan = plan(id);
+    if plan["kind"] != "commands" {
+        return None;
+    }
+    let styles = plan["styles"].as_array();
+    let commands: Vec<Value> = plan["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(i, command)| match styles.and_then(|s| s.get(i)) {
+            Some(style) => {
+                let mut styled = style.clone();
+                styled["command"] = command.clone();
+                styled
+            }
+            None => command.clone(),
+        })
+        .collect();
+    let mut options = json!({
+        "commands": commands,
+        "parallel": plan["parallel"],
+        "cwd": plan["cwd"],
+        "env": plan["env"],
+    });
+    if let Some(ready_when) = plan.get("readyWhen") {
+        options["readyWhen"] = ready_when.clone();
+    }
+    let input = json!({ "overrides": { "__overrides_unparsed__": [] }, "options": options });
+    Some(input.to_string())
+}
+
+/// `par-*` run their commands in parallel; `prefixed*` stream with
+/// `NX_PREFIX_OUTPUT`; `*colored*` have colors on
 fn styled_plan(id: &str) -> Option<Value> {
     let (commands, extra): (&[&str], Value) = match id {
         "par-ok" => (&["sleep 0.3; echo one", "echo two"], json!({})),
@@ -359,11 +393,11 @@ fn styled_plan(id: &str) -> Option<Value> {
         ),
         "prefixed" => (
             &["echo hi; echo there >&2"],
-            json!({ "parallel": false, "streamOutput": true, "prefix": "proj" }),
+            json!({ "parallel": false, "streamOutput": true }),
         ),
         "prefixed-early" => (
             &["echo a"],
-            json!({ "readyWhen": ["never"], "streamOutput": true, "prefix": "proj" }),
+            json!({ "readyWhen": ["never"], "streamOutput": true }),
         ),
         _ => return None,
     };
@@ -723,8 +757,16 @@ fn orchestrator(
                 .then(|| format!("h-{id}")),
             command_hash: id.starts_with("unhashed").then(|| format!("cmd-{id}")),
             env_owner_target: host.env_owner_targets.get(*id).cloned(),
-            stream_output: id.starts_with("streamed") || *id == "serve-streamed-here",
-            run_commands_options: host.run_commands_options.get(*id).cloned(),
+            stream_output: id.starts_with("streamed")
+                || *id == "serve-streamed-here"
+                || plan(id)["streamOutput"] == true,
+            run_commands_options: host.run_commands_options.get(*id).cloned().or_else(|| {
+                let forked = host.fork_messages.contains_key(*id);
+                // Servers still start through JS
+                (!forked && !id.starts_with("serve"))
+                    .then(|| run_commands_input(id))
+                    .flatten()
+            }),
             fork_message: host.fork_messages.get(*id).cloned(),
             ready_when: host.ready_when_inputs.get(*id).cloned(),
         })
@@ -749,7 +791,16 @@ fn orchestrator(
             .workspace
             .clone()
             .unwrap_or_else(|| "/nx-orchestrator-tests/no-workspace".into()),
-        process_env: ProcessEnv(Arc::new(host.process_env.clone())),
+        process_env: ProcessEnv(Arc::new({
+            let mut env = host.process_env.clone();
+            if env.is_empty() {
+                env.insert("PATH".into(), "/usr/bin:/bin".into());
+            }
+            if ids.iter().any(|id| id.starts_with("prefixed")) {
+                env.insert("NX_PREFIX_OUTPUT".into(), "true".into());
+            }
+            env
+        })),
         fork_argv: host.fork_argv.clone(),
         fork_cwd: std::env::temp_dir().to_string_lossy().into(),
         ready_signal_socket: host.ready_signal_socket.clone(),
@@ -4691,7 +4742,7 @@ fn parallel_commands_join_their_output_in_the_order_they_finish() {
     assert_eq!(result["status"], "success");
     assert_eq!(
         output_of(&result),
-        "> header\r\n\r\ntwo\n\r\n> header\r\n\r\none\n"
+        "> echo two\r\n\r\ntwo\n\r\n> sleep 0.3; echo one\r\n\r\none\n"
     );
 }
 
@@ -4721,7 +4772,7 @@ fn the_first_parallel_command_to_fail_stops_the_rest() {
     assert_eq!(result["code"], 1);
     let output = output_of(&result);
     assert!(
-        output.starts_with("> header\r\n\r\nbad\n\r\n"),
+        output.starts_with("> echo bad; exit 2\r\n\r\nbad\n\r\n"),
         "{output:?}"
     );
     assert!(
@@ -4736,7 +4787,10 @@ fn ready_when_ends_the_task_once_its_text_is_printed() {
     let (_, result) = run_one("par-ready");
     assert_eq!(result["status"], "success");
     // Without what the command prints later, as it keeps running
-    assert_eq!(output_of(&result), "> header\r\n\r\nstarting\nup\n");
+    assert_eq!(
+        output_of(&result),
+        "> echo starting; sleep 0.3; echo up; sleep 1; echo late\r\n\r\nstarting\nup\n"
+    );
 }
 
 #[test]
@@ -4744,7 +4798,10 @@ fn ready_when_counts_strings_any_command_prints() {
     let (_, result) = run_one("par-ready-split");
     assert_eq!(result["status"], "success");
     // The command that printed the last string ends the task, with its output
-    assert_eq!(output_of(&result), "> header\r\n\r\nweb-up\n");
+    assert_eq!(
+        output_of(&result),
+        "> sleep 0.3; echo web-up; sleep 1; echo late\r\n\r\nweb-up\n"
+    );
 }
 
 #[test]
@@ -4754,7 +4811,7 @@ fn commands_that_exit_before_ready_when_fail_the_task_with_the_strings_missing()
     assert_eq!(
         output_of(&result),
         concat!(
-            "> header\r\n\r\na\n",
+            "> echo a\r\n\r\na\n",
             r#"Warning: command "echo a" exited before printing the readyWhen text "never""#
         )
     );
@@ -4787,12 +4844,14 @@ fn prefixed_output_streams_each_line_after_the_project_to_stdout() {
     assert_eq!(result["status"], "success");
     let mut written = calls_of(&host, "writeTaskOutput");
     written.sort_by_key(|w| w["chunk"].as_str().unwrap().to_string());
-    // No header: run-commands streams nothing itself
+    // The command `launchTask` logs, and no header: run-commands streams
+    // nothing itself
     assert_eq!(
         written,
         [
-            json!({ "chunk": "proj: hi\n", "stderr": false }),
-            json!({ "chunk": "proj: there\n", "stderr": false }),
+            json!({ "chunk": "\n> nx run prefixed:t\n\n", "stderr": false }),
+            json!({ "chunk": "prefixed: hi\n", "stderr": false }),
+            json!({ "chunk": "prefixed: there\n", "stderr": false }),
         ]
     );
 }
@@ -4804,9 +4863,10 @@ fn the_ready_when_warning_is_prefixed_too() {
     assert_eq!(
         written,
         [
-            json!({ "chunk": "proj: a\n", "stderr": false }),
+            json!({ "chunk": "\n> nx run prefixed-early:t\n\n", "stderr": false }),
+            json!({ "chunk": "prefixed-early: a\n", "stderr": false }),
             json!({
-                "chunk": "proj: Warning: command \"echo a\" exited before printing the readyWhen text \"never\"\n",
+                "chunk": "prefixed-early: Warning: command \"echo a\" exited before printing the readyWhen text \"never\"\n",
                 "stderr": false
             }),
         ]
