@@ -1,5 +1,5 @@
 //! run-commands' `planPlainCommands`, for input its port reads exactly. Other
-//! input, such as a short option in `__unparsed__`, is left to JS.
+//! input, such as `args` yargs must parse, is left to JS.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -643,8 +643,7 @@ fn strip_quotes(value: &str) -> &str {
     }
 }
 
-/// `yargsParser(__unparsed__)` as `normalizeArgs` configures it, for long
-/// options and positional arguments
+/// `yargsParser(__unparsed__)` as `normalizeArgs` configures it
 fn parse_unparsed(args: &[String]) -> Result<Object, String> {
     let mut argv = Object::default();
     argv.set("_", JsValue::Array(vec![]));
@@ -652,12 +651,12 @@ fn parse_unparsed(args: &[String]) -> Result<Object, String> {
     while i < args.len() {
         let arg = &args[i];
         let dashes = arg.len() - arg.trim_start_matches('-').len();
+        // What a JS regex's `.` reads
+        let line = &arg[..arg.find(is_line_terminator).unwrap_or(arg.len())];
         if dashes == 0 || arg == "-" || is_negative_number(arg) {
             push_positional(&mut argv, arg);
         } else if dashes == 1 {
-            return Err(format!("'{arg}' is a short option"));
-        } else if arg.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
-            return Err("yargs' patterns stop at a line break".into());
+            i = parse_short_option(args, i, line, &mut argv)?;
         } else if arg == "--" {
             for rest in &args[i + 1..] {
                 push_positional(&mut argv, rest);
@@ -665,7 +664,7 @@ fn parse_unparsed(args: &[String]) -> Result<Object, String> {
             break;
         } else if dashes >= 3 && matches!(arg[dashes..].chars().next(), None | Some('=')) {
             push_positional(&mut argv, arg);
-        } else if arg[2..].char_indices().skip(1).any(|(_, c)| c == '=') {
+        } else if line[2..].char_indices().skip(1).any(|(_, c)| c == '=') {
             let eq = arg.find('=').unwrap_or_default();
             let (key, value) = if eq == 2 {
                 ("-", &arg[3..])
@@ -673,10 +672,10 @@ fn parse_unparsed(args: &[String]) -> Result<Object, String> {
                 (&arg[2..eq], &arg[eq + 1..])
             };
             set_arg(&mut argv, key, JsValue::String(strip_quotes(value).into()))?;
-        } else if let Some(key) = arg.strip_prefix("--no-").filter(|k| !k.is_empty()) {
+        } else if let Some(key) = line.strip_prefix("--no-").filter(|k| !k.is_empty()) {
             set_arg(&mut argv, key, JsValue::Bool(false))?;
-        } else {
-            let key = &arg[2..];
+        } else if line.len() > 2 {
+            let key = &line[2..];
             match args.get(i + 1) {
                 Some(next) if !next.starts_with('-') || is_negative_number(next) => {
                     set_arg(&mut argv, key, JsValue::String(next.clone()))?;
@@ -684,10 +683,125 @@ fn parse_unparsed(args: &[String]) -> Result<Object, String> {
                 }
                 _ => set_arg(&mut argv, key, JsValue::Bool(true))?,
             }
+        } else {
+            // `--` then a line break matches no option
+            push_positional(&mut argv, arg);
         }
         i += 1;
     }
     Ok(argv)
+}
+
+fn is_line_terminator(c: char) -> bool {
+    matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
+}
+
+/// yargs-parser's branches for `args[i]`, which has one dash; returns the
+/// index of the last argument it read
+fn parse_short_option(
+    args: &[String],
+    mut i: usize,
+    line: &str,
+    argv: &mut Object,
+) -> Result<usize, String> {
+    let arg = &args[i];
+    if arg.chars().any(|c| c > '\u{FFFF}') {
+        return Err(format!("JS splits '{arg}' into UTF-16 code units"));
+    }
+    let chars: Vec<char> = arg.chars().collect();
+    let code_unit = |j: usize| chars.get(j).filter(|c| !is_line_terminator(**c));
+    if code_unit(1).is_some() && chars.get(2) == Some(&'.') && code_unit(3).is_some() {
+        // `-a.b=c`, if the line holds an `=` after `-a.b`
+        if chars[3..]
+            .iter()
+            .take_while(|c| !is_line_terminator(**c))
+            .skip(1)
+            .any(|c| *c == '=')
+        {
+            // `^-([^=]+)=`, which a leading `=` fails
+            if chars[1] != '=' {
+                let eq = arg.find('=').unwrap_or_default();
+                set_arg(argv, &arg[1..eq], JsValue::String(arg[eq + 1..].into()))?;
+            }
+            return Ok(i);
+        }
+        let key = &line[1..];
+        match args.get(i + 1) {
+            Some(next) if !next.starts_with('-') => {
+                set_arg(argv, key, JsValue::String(next.clone()))?;
+                i += 1;
+            }
+            _ => set_arg(argv, key, JsValue::Bool(true))?,
+        }
+        return Ok(i);
+    }
+    // A group of letters, each a flag until one takes the rest as its value
+    let rest = |from: usize| chars[from..].iter().collect::<String>();
+    let letters = &chars[1..chars.len() - 1];
+    for (j, letter) in letters.iter().enumerate() {
+        let key = letter.to_string();
+        let next = rest(j + 2);
+        if letters.get(j + 1) == Some(&'=') {
+            set_arg(argv, &key, JsValue::String(rest(j + 3)))?;
+            return Ok(i);
+        }
+        if next == "-" {
+            set_arg(argv, &key, JsValue::String(next))?;
+            continue;
+        }
+        if letter.is_ascii_alphabetic() && is_short_option_number(&next)
+            || letters
+                .get(j + 1)
+                .is_some_and(|c| !c.is_ascii_alphanumeric() && *c != '_')
+        {
+            set_arg(argv, &key, JsValue::String(next))?;
+            return Ok(i);
+        }
+        set_arg(argv, &key, JsValue::Bool(true))?;
+    }
+    let last = chars[chars.len() - 1];
+    if last != '-' {
+        let key = last.to_string();
+        match args.get(i + 1) {
+            Some(next) if !looks_like_an_option(next) || is_negative_number(next) => {
+                set_arg(argv, &key, JsValue::String(next.clone()))?;
+                i += 1;
+            }
+            _ => set_arg(argv, &key, JsValue::Bool(true))?,
+        }
+    }
+    Ok(i)
+}
+
+/// `/^-?\d+(\.\d*)?(e-?\d+)?$/`
+fn is_short_option_number(s: &str) -> bool {
+    let digits = |s: &str| s.len() - s.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let s = s.strip_prefix('-').unwrap_or(s);
+    let int = digits(s);
+    if int == 0 {
+        return false;
+    }
+    let mut rest = &s[int..];
+    if let Some(fraction) = rest.strip_prefix('.') {
+        rest = &fraction[digits(fraction)..];
+    }
+    if let Some(exponent) = rest.strip_prefix('e') {
+        let exponent = exponent.strip_prefix('-').unwrap_or(exponent);
+        let n = digits(exponent);
+        if n == 0 {
+            return false;
+        }
+        rest = &exponent[n..];
+    }
+    rest.is_empty()
+}
+
+/// `/^(-|--)[^-]/`
+fn looks_like_an_option(s: &str) -> bool {
+    let b = s.as_bytes();
+    let after =
+        |n: usize| b[..n].iter().all(|c| *c == b'-') && b.get(n).is_some_and(|c| *c != b'-');
+    b.len() > 1 && (after(1) || after(2))
 }
 
 /// tokens.ts' `resolveTokens` for `{args.*}`, whose fallbacks can read `env.*`
