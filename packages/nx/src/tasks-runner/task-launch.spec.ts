@@ -150,22 +150,6 @@ describe('planNativeRunCommands', () => {
     ).toBeUndefined();
   });
 
-  it('leaves a task whose planning warns to its start when planning ahead', () => {
-    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
-    const options = { command: 'echo hi', extra: { not: 'forwarded' } };
-    const context = contextFor(options);
-
-    expect(
-      planNativeRunCommands(context, task, false, {}, true)
-    ).toBeUndefined();
-    expect(warn).not.toHaveBeenCalled();
-
-    expect(plan(options)).toMatchObject({ commands: ['echo hi'] });
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining('Option "extra" was not forwarded')
-    );
-  });
-
   it('plans the same commands each time a task is planned', () => {
     const context = contextFor({ commands: [{ command: 'jest' }] });
     const withArgs = {

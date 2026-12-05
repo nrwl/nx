@@ -458,13 +458,9 @@ impl HostCalls<'_> {
         .await
     }
 
-    /// Plans each task as `runTask` would with no extra env, before it runs.
-    /// `None` for a task `runTask` must start.
-    pub async fn plan_tasks(
-        &self,
-        task_ids: &[String],
-    ) -> anyhow::Result<HashMap<String, Option<TaskPlan>>> {
-        self.call("planTasks", json!({ "taskIds": task_ids })).await
+    /// The pruned full task graph's JSON, which a fork's message carries
+    pub async fn fork_task_graph(&self) -> anyhow::Result<String> {
+        self.call("forkTaskGraph", json!({})).await
     }
 
     /// Writes a planned task's or a batch worker's output to the terminal
