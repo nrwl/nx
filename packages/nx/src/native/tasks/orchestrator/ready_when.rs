@@ -20,7 +20,7 @@ use std::fmt;
 
 use serde_json::{Map, Value};
 
-use super::tokens::{Scope, parse_tokens, render_tokens};
+use super::tokens::{Scope, TOO_DEEP, parse_tokens, render_tokens};
 use crate::native::tasks::js_value::number_to_string;
 use crate::native::tasks::readiness::ReadinessProbeConfig;
 use crate::native::tui::utils::format_duration;
@@ -569,6 +569,39 @@ enum RenderError {
     EnvUnknown,
 }
 
+// `options` and `env` are tokens only with a path, so shell text such as
+// `${options}` stays as written
+fn is_token(name: &str, path: Option<&str>) -> bool {
+    match path {
+        None => matches!(name, "workspaceRoot" | "projectRoot" | "projectName"),
+        Some(_) => matches!(name, "options" | "env"),
+    }
+}
+
+/// Whether a string in the config nests fallbacks deeper than Rust parses,
+/// where JS may still resolve them
+pub fn nests_too_deep(config: &Value) -> bool {
+    struct Names;
+    impl Scope for Names {
+        type Error = std::convert::Infallible;
+        fn is_token(&self, name: &str, path: Option<&str>) -> bool {
+            is_token(name, path)
+        }
+        fn text(&self, _: &str, _: Option<&str>, _: &str) -> Result<Option<String>, Self::Error> {
+            Ok(None)
+        }
+        fn no_value(&self, _: &str) -> Result<String, Self::Error> {
+            Ok(String::new())
+        }
+    }
+    match config {
+        Value::String(text) => parse_tokens(text, &Names).is_err_and(|e| e == TOO_DEEP),
+        Value::Array(items) => items.iter().any(nests_too_deep),
+        Value::Object(map) => map.values().any(nests_too_deep),
+        _ => false,
+    }
+}
+
 struct ReadyWhenScope<'a> {
     resolver: &'a Resolver<'a>,
     field: Field,
@@ -577,13 +610,8 @@ struct ReadyWhenScope<'a> {
 impl Scope for ReadyWhenScope<'_> {
     type Error = RenderError;
 
-    // `options` and `env` are tokens only with a path, so shell text such as
-    // `${options}` stays as written
     fn is_token(&self, name: &str, path: Option<&str>) -> bool {
-        match path {
-            None => matches!(name, "workspaceRoot" | "projectRoot" | "projectName"),
-            Some(_) => matches!(name, "options" | "env"),
-        }
+        is_token(name, path)
     }
 
     fn text(
@@ -735,9 +763,12 @@ mod tests {
     fn fails_on_fallbacks_nested_deeper_than_its_stack() {
         let deep = "{options.unset ?? ".repeat(5000) + "4200" + &"}".repeat(5000);
         assert_eq!(
-            check_of(json!({ "port": deep })),
+            check_of(json!({ "port": deep.clone() })),
             Err(invalid("Fallbacks nest too deep"))
         );
+        assert!(nests_too_deep(&json!({ "env": { "A": deep } })));
+        let shallow = "{options.unset ?? ".repeat(64) + "4200" + &"}".repeat(64);
+        assert!(!nests_too_deep(&json!({ "port": shallow })));
     }
 
     #[test]
