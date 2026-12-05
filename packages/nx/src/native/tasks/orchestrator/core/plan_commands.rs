@@ -10,7 +10,7 @@ use super::run_commands::CommandsPlan;
 use crate::native::tasks::dotenv::{DotEnvError, DotEnvFiles, WithUndefined};
 use crate::native::tasks::executor_options::strict_equals;
 use crate::native::tasks::js_value::{JsObject, JsValue, is_js_whitespace};
-use crate::native::tasks::orchestrator::tokens::{Scope, TOO_DEEP, parse_tokens, render_tokens};
+use crate::native::tasks::orchestrator::tokens::{Scope, TokenError, parse_tokens, render_tokens};
 use yargs::{parse_args_string, parse_unparsed};
 
 mod yargs;
@@ -67,7 +67,8 @@ impl JsError {
         }
     }
 
-    /// `e.stack ?? e.message`, without the stack's frames
+    /// `e.stack ?? e.message`, without the stack's frames. Verbose JS logs
+    /// `util.inspect(e)`, which adds the frames and an fs error's fields
     pub fn stack(&self) -> String {
         match self.name {
             Some(name) => format!("{name}: {}", self.message),
@@ -739,9 +740,9 @@ fn resolve_tokens(
     env: &LazyEnv,
 ) -> Result<String, PlanError> {
     let scope = ArgsScope { parsed_args, env };
-    let nodes = parse_tokens(template, &scope).map_err(|e| match e.as_str() {
-        TOO_DEEP => PlanError::Unread(e),
-        _ => PlanError::thrown(JsError::error(e)),
+    let nodes = parse_tokens(template, &scope).map_err(|e| match e {
+        TokenError::UnusedFallback(message) => PlanError::thrown(JsError::error(message)),
+        TokenError::TooDeep => PlanError::Unread(e.to_string()),
     })?;
     render_tokens(&nodes, &scope)
 }

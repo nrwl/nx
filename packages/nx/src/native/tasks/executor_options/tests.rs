@@ -1,9 +1,14 @@
 use super::*;
 
-fn options(input: &str, verbose: bool) -> Result<String, String> {
-    run_commands_options(input, verbose)
-        .map(|o| JsValue::Object(o).stringify())
-        .map_err(message)
+fn options(input: &str, verbose: bool) -> Result<String, PlanError> {
+    run_commands_options(input, verbose).map(|o| JsValue::Object(o).stringify())
+}
+
+/// What JS throws, as `Error` (true) or `SchemaError`
+fn thrown(error: bool, message: &str) -> Result<String, PlanError> {
+    let name = error.then_some("Error");
+    let message = message.into();
+    Err(PlanError::thrown(JsError { name, message }))
 }
 
 fn message(e: PlanError) -> String {
@@ -35,14 +40,26 @@ fn coerces_override_strings_as_js_does() {
     }"#;
     assert_eq!(
         options(input, false),
-        Err("Options did not match schema: {\n  \"command\": [\n    \"a\",\n    \"b\"\n  ],\n  \"args\": [\n    \"--x\"\n  ],\n  \"readyWhen\": [\n    \"up\"\n  ],\n  \"parallel\": false,\n  \"commands\": [\n    \"c\",\n    \"d\"\n  ],\n  \"__unparsed__\": [],\n  \"color\": false,\n  \"forwardAllArgs\": true\n}.\nShould only match one of \n - {\"required\":[\"commands\"]}\n - {\"required\":[\"command\"]}".into())
+        thrown(
+            true,
+            "Options did not match schema: {\n  \"command\": [\n    \"a\",\n    \"b\"\n  ],\n  \"args\": [\n    \"--x\"\n  ],\n  \"readyWhen\": [\n    \"up\"\n  ],\n  \"parallel\": false,\n  \"commands\": [\n    \"c\",\n    \"d\"\n  ],\n  \"__unparsed__\": [],\n  \"color\": false,\n  \"forwardAllArgs\": true\n}.\nShould only match one of \n - {\"required\":[\"commands\"]}\n - {\"required\":[\"command\"]}"
+        )
     );
 }
 
 #[test]
 fn reports_the_property_that_breaks_the_schema() {
     let input = r#"{ "overrides": {}, "options": { "commands": [{ "command": "a", "prefixColor": "pink" }] } }"#;
-    let error = options(input, false).unwrap_err();
+    let Err(PlanError::Thrown {
+        error: JsError {
+            name: None,
+            message: error,
+        },
+        ..
+    }) = options(input, false)
+    else {
+        panic!("not a SchemaError")
+    };
     assert!(
         error.starts_with("Property 'commands' does not match the schema.\n{\n  \"oneOf\": [\n    {\n      \"type\": \"object\","),
         "{error}"
@@ -50,7 +67,10 @@ fn reports_the_property_that_breaks_the_schema() {
     let input = r#"{ "overrides": {}, "options": { "command": "a", "env": { "_": "p" } } }"#;
     assert_eq!(
         options(input, false),
-        Err("Schema does not support positional arguments. Argument 'p' found".into())
+        thrown(
+            false,
+            "Schema does not support positional arguments. Argument 'p' found"
+        )
     );
 }
 
@@ -91,7 +111,8 @@ fn leaves_input_only_js_reads_exactly_to_the_executor() {
             "JS indexes configurations that are not an object",
         ),
     ] {
-        assert_eq!(options(input, false), Err(reason.to_string()), "{input}");
+        let reason = PlanError::Unread(reason.into());
+        assert_eq!(options(input, false), Err(reason), "{input}");
     }
     // Falsy, as JS tests them
     let input = r#"{ "overrides": { "_": 0 }, "options": { "command": "a" }, "configuration": "", "configurations": { "": { "cwd": 1 } } }"#;
