@@ -242,16 +242,19 @@ function generate(
     };
   }
   const base = { PATH: '/usr/bin:/bin', HOME: '/home/u', FOO: 'base' };
+  // `getEnvVariablesForTask` always holds these, undefined when unset, which
+  // JSON drops
+  const unset = ['NX_SKIP_NX_CACHE', 'NX_TASK_TARGET_CONFIGURATION'];
   const execPath = process.execPath;
   process.execPath = EXEC_PATH;
   let cases;
   try {
     // What random input reaches too rarely
     cases = [
-      [{ command: 'echo', envFile: `${fx}/.env.d` }, ['NX_SKIP_NX_CACHE']],
+      [{ command: 'echo', envFile: `${fx}/.env.d` }],
       [
         { command: 'echo', envFile: `${fx}/.env.d` },
-        ['NX_SKIP_NX_CACHE', 'NX_TASK_TARGET_CONFIGURATION'],
+        { NX_SKIP_NX_CACHE: 'true', NX_TASK_TARGET_CONFIGURATION: 'prod' },
       ],
       [{ command: 'echo', ratio: 9.290599270658301, b: 'x', '+1': 'y' }],
       // As a literal it trips oxlint, which reads it as ...881.3
@@ -277,12 +280,12 @@ function generate(
       [{ command: 'echo', envFile: `${fx}/missing.env` }],
       // A directory loads nothing
       [{ command: 'echo {args.x ?? env.A}', envFile: fx }],
-    ].map(([options, undefinedKeys]) =>
+    ].map(([options, set = {}]) =>
       evaluate(
         { overrides: { __overrides_unparsed__: [] }, options },
         false,
-        base,
-        undefinedKeys
+        { ...base, ...set },
+        unset.filter((key) => !(key in set))
       )
     );
     cases.push(
@@ -295,7 +298,8 @@ function generate(
           options: { command: 'echo' },
         },
         false,
-        base
+        base,
+        unset
       )
     );
     for (let i = 0; i < count; i++) {
@@ -309,11 +313,15 @@ function generate(
       if (rand() < 0.3) baseEnv.NX_LOAD_DOT_ENV_FILES = pick(['false', 'true']);
       if (rand() < 0.1) delete baseEnv.PATH;
       if (rand() < 0.1) baseEnv.Path = '/win';
-      // `getEnvVariablesForTask` holds these undefined, which JSON drops
-      const undefinedKeys = [
-        'NX_SKIP_NX_CACHE',
-        'NX_TASK_TARGET_CONFIGURATION',
-      ].filter(() => rand() < 0.4);
+      const set = {
+        NX_SKIP_NX_CACHE: 'true',
+        NX_TASK_TARGET_CONFIGURATION: 'prod',
+      };
+      const undefinedKeys = unset.filter((key) => {
+        if (rand() < 0.4) return true;
+        baseEnv[key] = set[key];
+        return false;
+      });
       cases.push(evaluate(input, verbose, baseEnv, undefinedKeys));
     }
   } finally {
