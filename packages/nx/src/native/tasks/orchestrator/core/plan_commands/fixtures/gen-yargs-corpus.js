@@ -146,8 +146,32 @@ function generate(
         __unparsed__: [],
       });
       args.push({ args: s, parsed: parsedArgs });
-    } catch {
+    } catch (e) {
       // As after `--_ 1 x`, where yargs pushes to `_` once a 1 made it "1"
+      if (!(e instanceof TypeError)) throw e;
+      args.push({ args: s, parsed: null });
+    }
+  }
+  // Fixed cases no seed is sure to draw
+  for (const s of [
+    '--_ 1 x',
+    '--_=1 -- y',
+    '--foo-bar_baz=1',
+    String.fromCharCode(0xa0) + '--a=1',
+    '--0=x --1 y',
+    '--a-é=1 --é-a',
+    '--a.b=2 --a=1',
+    '--a=x --a=y --a=1',
+  ]) {
+    try {
+      const { parsedArgs } = normalizeArgs({
+        command: 'x',
+        args: s,
+        __unparsed__: [],
+      });
+      args.push({ args: s, parsed: parsedArgs });
+    } catch (e) {
+      if (!(e instanceof TypeError)) throw e;
       args.push({ args: s, parsed: null });
     }
   }

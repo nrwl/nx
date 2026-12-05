@@ -198,7 +198,7 @@ fn is(value: Option<&JsValue>, s: &str) -> bool {
 }
 
 /// `a === b`
-fn strict_equals(a: &JsValue, b: &JsValue) -> bool {
+pub(crate) fn strict_equals(a: &JsValue, b: &JsValue) -> bool {
     match (a, b) {
         (JsValue::Null, JsValue::Null) => true,
         (JsValue::Bool(a), JsValue::Bool(b)) => a == b,
