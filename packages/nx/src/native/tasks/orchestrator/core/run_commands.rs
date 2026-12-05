@@ -83,6 +83,8 @@ pub struct CommandsPlan {
 pub enum TaskPlan {
     Commands(CommandsPlan),
     Fork(ForkPlan),
+    /// `nx:noop`: `launchTask` starts and prints nothing for it
+    Noop,
 }
 
 /// A JS executor run in `run-executor.js`, forked with an IPC channel
@@ -445,6 +447,16 @@ impl Orchestrator {
     ) -> anyhow::Result<RunOutcome> {
         let _ended = Ended(&handle);
         let outcome = match &plan {
+            // `runCommands`' `NoopChildProcess`, which `launchTask` gives a pane
+            TaskPlan::Commands(plan) if plan.commands.is_empty() => {
+                if let Some(tui) = &self.config.tui {
+                    tui.register_running_plain_task(self.id(task));
+                }
+                Ok(RunOutcome {
+                    code: 0,
+                    terminal_output: String::new(),
+                })
+            }
             TaskPlan::Commands(plan) => {
                 let pty = uses_pty(
                     self.config.pty_supported,
@@ -460,6 +472,10 @@ impl Orchestrator {
                 }
             }
             TaskPlan::Fork(plan) => self.run_fork(task, plan, &handle).await,
+            TaskPlan::Noop => Ok(RunOutcome {
+                code: 0,
+                terminal_output: String::new(),
+            }),
         };
         self.st().spawned.remove(&task);
         outcome
