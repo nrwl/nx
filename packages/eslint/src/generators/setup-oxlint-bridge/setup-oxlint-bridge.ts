@@ -5,13 +5,14 @@ import {
   logger,
   type Tree,
 } from '@nx/devkit';
-import ts = require('typescript');
+import { ensureTypescript, type TypescriptAst } from '@nx/devkit/internal';
+import type { Statement } from 'typescript';
 import { assertSupportedEslintVersion } from '../../utils/assert-supported-eslint-version';
 import {
   baseEslintConfigFilenames,
   eslintFlatConfigFilenames,
 } from '../../utils/flat-config';
-import { findEslintFile } from '../utils/eslint-file';
+import { findEslintFile, readFileOrThrow } from '../utils/eslint-file';
 import { eslintPluginOxlintVersion, jitiVersion } from '../../utils/versions';
 import type { SetupOxlintBridgeSchema } from './schema';
 
@@ -35,14 +36,16 @@ export async function setupOxlintBridgeGenerator(
       `The ESLint config "${file}" does not appear to be a flat config.`
     );
   }
-  const content = tree.read(file, 'utf-8');
+  const content = readFileOrThrow(tree, file);
   const source = parse(content);
   if (source.statements.some(importsBridge)) {
     logger.info('The config already imports eslint-plugin-oxlint. Skipping.');
     return () => {};
   }
 
-  const format = source.statements.some(ts.isExportAssignment) ? 'mjs' : 'cjs';
+  const format = source.statements.some(typescript().isExportAssignment)
+    ? 'mjs'
+    : 'cjs';
   const updated = injectOxlintBridge(
     content,
     format,
@@ -65,7 +68,16 @@ export async function setupOxlintBridgeGenerator(
   return install;
 }
 
+let ts: TypescriptAst | undefined;
+
+// Loaded on first use, through the adapter, so a workspace on TypeScript 7.1
+// gets the same AST members as one on an earlier TypeScript.
+function typescript(): TypescriptAst {
+  return (ts ??= ensureTypescript());
+}
+
 function parse(content: string) {
+  const ts = typescript();
   return ts.createSourceFile(
     'eslint.config.js',
     content,
@@ -75,7 +87,8 @@ function parse(content: string) {
   );
 }
 
-function importsBridge(stmt: ts.Statement): boolean {
+function importsBridge(stmt: Statement): boolean {
+  const ts = typescript();
   if (ts.isImportDeclaration(stmt)) {
     return (
       ts.isStringLiteral(stmt.moduleSpecifier) &&
@@ -96,7 +109,8 @@ function importsBridge(stmt: ts.Statement): boolean {
   );
 }
 
-function exportValue(stmt: ts.Statement, format: 'mjs' | 'cjs') {
+function exportValue(stmt: Statement, format: 'mjs' | 'cjs') {
+  const ts = typescript();
   if (format === 'mjs' && ts.isExportAssignment(stmt)) return stmt.expression;
   if (
     format === 'cjs' &&
@@ -114,6 +128,7 @@ export function injectOxlintBridge(
   format: 'mjs' | 'cjs',
   configPath: string
 ) {
+  const ts = typescript();
   const source = parse(content);
   for (const stmt of source.statements) {
     const value = exportValue(stmt, format);
