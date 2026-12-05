@@ -123,7 +123,17 @@ function generate(
     if (rand() < 0.3) o.parallel = pick([true, false]);
     if (rand() < 0.15) o.readyWhen = pick(['ready', ['a', 'b'], []]);
     if (rand() < 0.25)
-      o.args = pick(['--watch', '', ['--a', '--b'], '$1 $& $$', '--x="1 2"']);
+      o.args = pick([
+        '--watch',
+        '',
+        ['--a', '--b'],
+        '$1 $& $$',
+        '--x="1 2"',
+        '--port=3000 --foo.bar 1',
+        '--port 4000 --flag',
+        '--obj.x=1 --a-b=0x10',
+        '--name="a b" --json',
+      ]);
     if (rand() < 0.25)
       o.envFile = pick([
         `${fx}/.env.a`,

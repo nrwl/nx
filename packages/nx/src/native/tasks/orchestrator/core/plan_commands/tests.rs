@@ -62,8 +62,11 @@ fn forwards_unknown_options_args_and_unparsed_arguments() {
         "overrides": { "__overrides_unparsed__": ["--foo", "bar", "--name=a b", "--cwd", "x", "pos"] },
         "options": { "command": "echo hi", "args": "--watch", "port": 3000, "cwd": "apps/../a/" }
     }"#;
-    let declined = plan(input, &[("PATH", "/usr/bin"), ("NX_PREFIX_OUTPUT", "1")]).unwrap_err();
-    assert_eq!(declined, "JS parses args with yargs");
+    let planned = plan(input, &[("PATH", "/usr/bin"), ("NX_PREFIX_OUTPUT", "1")]).unwrap();
+    assert_eq!(
+        planned.commands,
+        ["echo hi --port=3000 --watch --foo bar --name=\"a b\" pos"]
+    );
     let input = r#"{
         "overrides": { "__overrides_unparsed__": ["--foo", "bar", "--name=a b", "--cwd", "x", "pos"] },
         "options": { "command": "echo hi", "port": 3000, "cwd": "apps/../a/" }
@@ -124,7 +127,7 @@ fn leaves_what_it_cannot_read_exactly_to_js() {
     for (unparsed, reason) in [
         (
             r#"["--constructor"]"#,
-            "yargs looks 'constructor' up on JS objects",
+            "JS looks 'constructor' up on objects' prototypes",
         ),
         (r#"["-a😀"]"#, "JS splits '-a😀' into UTF-16 code units"),
     ] {
@@ -133,12 +136,47 @@ fn leaves_what_it_cannot_read_exactly_to_js() {
         );
         assert_eq!(plan(&input, &[]).unwrap_err(), reason);
     }
-    // Past `--`, only `yargs(args)` defines `cwd`, which says whether JS drops `sub`
+}
+
+#[test]
+fn reads_args_with_yargs_as_parse_args_does() {
+    // Past `--`, only `yargs(args)` defines `cwd`, so JS drops `sub`
     let input = r#"{
         "overrides": { "__overrides_unparsed__": ["--args=--cwd sub", "--", "--cwd", "sub"], "args": "--cwd sub" },
         "options": { "command": "echo" }
     }"#;
-    assert_eq!(plan(input, &[]).unwrap_err(), "JS parses args with yargs");
+    assert_eq!(plan(input, &[]).unwrap().commands, ["echo --cwd sub --"]);
+    // An unknown option is forwarded only while `args` leaves it `===`
+    for (options, args, want) in [
+        (r#"{"port": 3000}"#, "--port=4000", "echo --port=4000"),
+        (
+            r#"{"port": 3000}"#,
+            "--port=3000",
+            "echo --port=3000 --port=3000",
+        ),
+        (r#"{"port": "3000"}"#, "--port=3000", "echo --port=3000"),
+        (r#"{"o": {"a": 1}}"#, "--o.a=1", "echo --o.a=1"),
+    ] {
+        let mut input: Value = serde_json::from_str(options).unwrap();
+        input["command"] = json!("echo");
+        input["args"] = json!(args);
+        let input = json!({ "overrides": { "__overrides_unparsed__": [] }, "options": input });
+        assert_eq!(
+            plan(&input.to_string(), &[]).unwrap().commands,
+            [want],
+            "{args}"
+        );
+    }
+    // A 1 bumps `_` into the string "1", which JS throws on pushing to
+    for (args, throws) in [
+        ("--_ 1", false),
+        ("--_ 1 --", false),
+        ("--_ 1 --_.a=1 x", false),
+        ("--_ 1 x", true),
+        ("--_=1 -- y", true),
+    ] {
+        assert_eq!(parse_args_string(args).is_err(), throws, "{args}");
+    }
 }
 
 #[test]
@@ -265,29 +303,52 @@ fn parses_short_options_and_line_breaks_as_yargs_does() {
     }
 }
 
-/// Replays what `normalizeArgs` parses from random `__unparsed__` arrays, from
-/// `fixtures/gen-yargs-corpus.js`, which `parity-corpora.spec.ts` keeps in step
+/// Replays what `normalizeArgs` parses from random `__unparsed__` arrays and
+/// `args` strings, from `fixtures/gen-yargs-corpus.js`, which
+/// `parity-corpora.spec.ts` keeps in step
 #[test]
-fn parses_unparsed_args_as_yargs_does_on_a_corpus() {
+fn parses_args_as_yargs_does_on_a_corpus() {
     #[derive(serde::Deserialize)]
-    struct Case {
-        args: Vec<String>,
+    struct Corpus {
+        unparsed: Vec<Case<Vec<String>>>,
+        args: Vec<Case<String>>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Case<T> {
+        args: T,
         parsed: Value,
     }
-    let text = include_str!("fixtures/yargs-corpus.json");
-    let cases: Vec<Case> = serde_json::from_str(text).unwrap();
+    // JS's throw is `null`
+    let json = |argv: Result<Object, String>| match argv {
+        Ok(argv) => serde_json::from_str(&JsValue::Object(argv).stringify()).unwrap(),
+        Err(_) => Value::Null,
+    };
+    let corpus: Corpus = serde_json::from_str(include_str!("fixtures/yargs-corpus.json")).unwrap();
     let mut failures = 0;
-    for case in &cases {
-        let got = parse_unparsed(&case.args).map(|argv| JsValue::Object(argv).stringify());
-        let got: Option<Value> = got.ok().map(|json| serde_json::from_str(&json).unwrap());
-        if got.as_ref() != Some(&case.parsed) {
+    let mut check = |input: &dyn std::fmt::Debug, got: Value, want: &Value| {
+        if got != *want {
             failures += 1;
             if failures < 10 {
-                eprintln!("{:?}\n  got  {got:?}\n  want {}", case.args, case.parsed);
+                eprintln!("{input:?}\n  got  {got:?}\n  want {want}");
             }
         }
+    };
+    for case in &corpus.unparsed {
+        check(&case.args, json(parse_unparsed(&case.args)), &case.parsed);
     }
-    assert_eq!(failures, 0, "of {}", cases.len());
+    // `parsedArgs`, where `__unparsed__`'s `_` replaces the one `args` gives
+    for case in &corpus.args {
+        let parsed = (!case.args.is_empty())
+            .then(|| parse_args_string(&case.args))
+            .transpose()
+            .map(|argv| {
+                let mut parsed = argv.unwrap_or_default();
+                parsed.set("_", JsValue::Array(vec![]));
+                parsed
+            });
+        check(&case.args, json(parsed), &case.parsed);
+    }
+    assert_eq!(failures, 0);
 }
 
 /// Replays `planPlainCommands`' plans after `combineOptionsForExecutor` for
@@ -357,5 +418,5 @@ fn matches_plan_plain_commands_on_a_corpus() {
     eprintln!("Left to JS: {left_to_js:#?}");
     assert_eq!(failures, 0);
     // Declining is always safe, so only this catches a slide into it
-    assert!(planned >= 83, "Rust plans only {planned} of the corpus");
+    assert!(planned >= 104, "Rust plans only {planned} of the corpus");
 }
