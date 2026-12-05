@@ -1419,6 +1419,13 @@ impl Orchestrator {
             None if !statics.has_ready_when_config => None,
             None => return Ok(None),
         };
+        // Without a socket here, JS takes the signal itself
+        if let Some(inputs) = &inputs
+            && ready_when::may_report_ready_url(Some(&inputs.config))
+            && self.config.ready_signal_socket.is_none()
+        {
+            return Ok(None);
+        }
         if self.plan_in_rust(task, &HashMap::new()).await.is_none() {
             return Ok(None);
         }

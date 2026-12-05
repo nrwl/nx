@@ -2722,6 +2722,29 @@ fn js_reads_options_whose_defaults_nest_deeper_than_serde_reads() {
 }
 
 #[test]
+fn js_reads_options_rust_does_not_mirror() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = planned_server_with_schema(
+        workspace.path(),
+        json!({ "port": 0 }),
+        SERVING,
+        r#"{ "properties": 5 }"#,
+    );
+    let host = run_server(host, async |_, _| {});
+    let log = host.log.borrow();
+    let handed_back = position(&log, "prepareContinuousTask serve");
+    assert!(!log[..handed_back].iter().any(|l| l == "log "), "{log:#?}");
+}
+
+#[test]
+fn js_takes_a_signal_it_gave_no_socket_for() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = planned_server(workspace.path(), json!({ "signal": true }), SERVING);
+    let host = run_server(host, async |_, _| {});
+    position(&host.log.borrow(), "prepareContinuousTask serve");
+}
+
+#[test]
 fn parses_the_ready_when_inputs_js_sends() {
     // `native-task-orchestrator.spec.ts` checks JS sends this
     let json = include_str!("../fixtures/ready-when-inputs.json");
