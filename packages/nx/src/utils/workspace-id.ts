@@ -6,6 +6,7 @@ import {
   getVcsRemoteInfo,
   isShallowRepository,
 } from './git-utils';
+import { hostValue, hostValueFor } from './host-value';
 
 /**
  * The workspace's identity: the Nx Cloud id when the workspace has one (most
@@ -36,6 +37,10 @@ export function generateWorkspaceId(
  * a git repository, or a shallow clone without a remote.
  */
 export function deriveRepoKey(directory: string): string | null {
+  const fromHost = hostValueFor<string | null>(REPO_KEY_ENV, directory);
+  if (fromHost !== undefined) {
+    return fromHost;
+  }
   if (inheritedRepoKey?.directory === directory) {
     return inheritedRepoKey.key;
   }
@@ -71,6 +76,13 @@ function readInheritedRepoKey(): {
     key: inherited.slice(0, separator) || null,
     directory: inherited.slice(separator + 1),
   };
+}
+
+/** Set by the host for a traced plugin worker: deriving the key can start `git`. */
+export const REPO_KEY_ENV = 'NX_PLUGIN_WORKER_REPO_KEY';
+
+export function repoKeyForTracedWorker(directory: string): string {
+  return hostValue(directory, deriveRepoKey(directory));
 }
 
 export function computeRepoKey(identity: string, relativePath: string): string {

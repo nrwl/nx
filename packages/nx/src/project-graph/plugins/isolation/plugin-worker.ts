@@ -16,10 +16,15 @@ import { coerceToError } from '../../error-types';
 import { assertNotForeignWorkspaceMessage } from '../../../daemon/message-types/daemon-message';
 import type { LoadedNxPlugin } from '../loaded-nx-plugin';
 import type { NxPlugin } from '../public-api';
+import {
+  type EnvReadRecorder,
+  type EnvReads,
+  recordEnvReads,
+} from './env-reads';
 import { consumeMessage, isPluginWorkerMessage } from './messaging';
 import { setPluginWorkerHostSocket } from './worker-streaming';
 
-import { unlinkSync } from 'fs';
+import { appendFileSync, unlinkSync } from 'fs';
 import { createServer } from 'net';
 import { startAnalytics } from '../../../analytics';
 import { applyDaemonEnvFromClient } from '../../../daemon/client/daemon-environment';
@@ -27,6 +32,9 @@ import { sandboxSocketHint } from '../../../daemon/sandbox-socket-hint';
 import { isPermissionDenied } from '../../../utils/permission-errors';
 import { SOCKET_REFUSED_EXIT_CODE } from '../../../utils/socket-refused-exit-code';
 import { isSandbox } from '../../../utils/is-sandbox';
+import { ANALYTICS_INPUTS_ENV } from '../../../analytics/analytics-inputs';
+import { REPO_KEY_ENV } from '../../../utils/workspace-id';
+import { PACKAGE_MANAGER_ENV } from '../../../utils/host-value';
 import '../../../utils/perf-logging';
 
 type Environment = Pick<
@@ -64,6 +72,46 @@ let connectedAt: number | undefined;
 global.NX_GRAPH_CREATION = true;
 global.NX_PLUGIN_WORKER = true;
 let plugin: LoadedNxPlugin;
+
+// Set by the host when it traces this worker. An env update from the daemon
+// replaces the whole environment, so they are put back after one.
+const traceEnv = process.env.FSTRACE_OUT
+  ? Object.fromEntries(
+      [
+        'FSTRACE_OUT',
+        'FSTRACE_SIP_DIR',
+        'LD_PRELOAD',
+        'DYLD_INSERT_LIBRARIES',
+        ANALYTICS_INPUTS_ENV,
+        REPO_KEY_ENV,
+        PACKAGE_MANAGER_ENV,
+      ]
+        .filter((key) => process.env[key] !== undefined)
+        .map((key) => [key, process.env[key]])
+    )
+  : {};
+
+// What the plugin read while loading. Module-scope reads shape every call.
+let loadEnvReads: EnvReads | undefined;
+
+// Shared by the eager import and the `load` handler, whichever starts first.
+let loadEnvRecorder: EnvReadRecorder | null = null;
+
+// Nx's barrels load first, so its own import-time reads are not recorded as
+// the plugin's.
+function recordPluginEnvReads() {
+  require('../../../devkit-exports');
+  require('../../../devkit-internals');
+  return recordEnvReads();
+}
+
+// The host attributes the reads between a call's markers to that call. Opened
+// write-only, so the tracer never records the marker writes as reads.
+function markTrace(kind: 'begin' | 'end', traceId: string | undefined) {
+  if (traceId && process.env.FSTRACE_OUT) {
+    appendFileSync(process.env.FSTRACE_OUT, `!${kind} ${traceId}\n`);
+  }
+}
 
 const socketPath = process.argv[2];
 const expectedPluginName = process.argv[3];
@@ -174,36 +222,44 @@ const server = createServer((socket) => {
               connectedAt
             );
             return withErrorHandling(async () => {
-              // If we eagerly started importing this exact plugin, await that
-              // already-in-progress promise and just bind the configuration the
-              // host has now sent, instead of importing from scratch.
-              if (eagerLoadPromise && pluginPath === eagerPluginPath) {
-                const { bindPluginModule } = await Promise.resolve(
-                  require(require.resolve('../load-resolved-plugin'))
-                );
-                plugin = bindPluginModule(
-                  await eagerLoadPromise,
-                  pluginConfiguration,
-                  name
-                );
-              } else {
-                process.chdir(root);
-                const { loadResolvedNxPluginAsync } = await Promise.resolve(
-                  require(require.resolve('../load-resolved-plugin'))
-                );
+              loadEnvRecorder ??= traceEnv.FSTRACE_OUT
+                ? recordPluginEnvReads()
+                : null;
+              try {
+                // If we eagerly started importing this exact plugin, await that
+                // already-in-progress promise and just bind the configuration the
+                // host has now sent, instead of importing from scratch.
+                if (eagerLoadPromise && pluginPath === eagerPluginPath) {
+                  const { bindPluginModule } = await Promise.resolve(
+                    require(require.resolve('../load-resolved-plugin'))
+                  );
+                  plugin = bindPluginModule(
+                    await eagerLoadPromise,
+                    pluginConfiguration,
+                    name
+                  );
+                } else {
+                  process.chdir(root);
+                  const { loadResolvedNxPluginAsync } = await Promise.resolve(
+                    require(require.resolve('../load-resolved-plugin'))
+                  );
 
-                // Register the ts-transpiler if we are pointing to a
-                // plain ts file that's not part of a plugin project
-                if (shouldRegisterTSTranspiler) {
-                  (
-                    require('../transpiler') as typeof import('../transpiler')
-                  ).registerPluginTSTranspiler();
+                  // Register the ts-transpiler if we are pointing to a
+                  // plain ts file that's not part of a plugin project
+                  if (shouldRegisterTSTranspiler) {
+                    (
+                      require('../transpiler') as typeof import('../transpiler')
+                    ).registerPluginTSTranspiler();
+                  }
+                  plugin = await loadResolvedNxPluginAsync(
+                    pluginConfiguration,
+                    pluginPath,
+                    name
+                  );
                 }
-                plugin = await loadResolvedNxPluginAsync(
-                  pluginConfiguration,
-                  pluginPath,
-                  name
-                );
+              } finally {
+                loadEnvReads = loadEnvRecorder?.stop();
+                loadEnvRecorder = null;
               }
               measurePhase('handling load message', loadReceivedAt);
               measurePhase('ready');
@@ -226,17 +282,52 @@ const server = createServer((socket) => {
                   'preTasksExecution' in plugin && !!plugin.preTasksExecution,
                 hasPostTasksExecution:
                   'postTasksExecution' in plugin && !!plugin.postTasksExecution,
+                envReads: loadEnvReads,
                 success: true as const,
               };
             });
           },
-          createNodes: async ({ configFiles, context }) =>
+          createNodes: async ({
+            configFiles,
+            context,
+            traceId,
+            bypassPluginCaches,
+          }) =>
             withErrorHandling(async () => {
-              const result = await requireHook(plugin, 'createNodes')[1](
-                configFiles,
-                context
-              );
-              return { result, success: true as const };
+              const pluginCaches = process.env.NX_CACHE_PROJECT_GRAPH;
+              if (bypassPluginCaches) {
+                process.env.NX_CACHE_PROJECT_GRAPH = 'false';
+              }
+              markTrace('begin', traceId);
+              const envRecorder = traceId ? recordEnvReads() : null;
+              try {
+                const result = await requireHook(plugin, 'createNodes')[1](
+                  configFiles,
+                  context
+                );
+                const callEnvReads = envRecorder?.stop();
+                return {
+                  result,
+                  envReads: callEnvReads && {
+                    names: [
+                      ...(loadEnvReads?.names ?? []),
+                      ...callEnvReads.names,
+                    ],
+                    all: !!loadEnvReads?.all || callEnvReads.all,
+                  },
+                  success: true as const,
+                };
+              } finally {
+                envRecorder?.stop();
+                markTrace('end', traceId);
+                if (bypassPluginCaches) {
+                  if (pluginCaches === undefined) {
+                    delete process.env.NX_CACHE_PROJECT_GRAPH;
+                  } else {
+                    process.env.NX_CACHE_PROJECT_GRAPH = pluginCaches;
+                  }
+                }
+              }
             }),
           createDependencies: async ({ context }) =>
             withErrorHandling(async () => {
@@ -267,6 +358,7 @@ const server = createServer((socket) => {
           setWorkerEnv: (env) =>
             withErrorHandling(() => {
               applyDaemonEnvFromClient(env);
+              Object.assign(process.env, traceEnv);
             }),
         });
       },
@@ -335,6 +427,9 @@ if (eagerPluginPath) {
   eagerLoadPromise = new Promise<NxPlugin>((resolve, reject) => {
     setImmediate(async () => {
       try {
+        loadEnvRecorder ??= traceEnv.FSTRACE_OUT
+          ? recordPluginEnvReads()
+          : null;
         const importStartedAt = performance.now();
         const { importPluginModule } = require(
           require.resolve('../load-resolved-plugin')

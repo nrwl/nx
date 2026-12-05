@@ -332,6 +332,43 @@ describe('package-manager', () => {
     afterEach(() => {
       vi.restoreAllMocks();
       vi.clearAllMocks();
+      delete process.env.FSTRACE_OUT;
+      delete process.env.NX_PLUGIN_WORKER_PACKAGE_MANAGER;
+    });
+
+    describe('in a traced plugin worker', () => {
+      beforeEach(() => {
+        vi.spyOn(fs, 'existsSync').mockReturnValue(false);
+        process.env.NX_PLUGIN_WORKER_PACKAGE_MANAGER = JSON.stringify({
+          directory: '/workspace',
+          value: { name: 'pnpm', version: '9.9.9' },
+        });
+      });
+
+      it("should use the host's version without starting a process", () => {
+        process.env.FSTRACE_OUT = '/tmp/worker.log';
+        const execSync = vi.spyOn(childProcess, 'execSync');
+
+        expect(getPackageManagerVersion('pnpm', '/workspace')).toEqual('9.9.9');
+        expect(execSync).not.toHaveBeenCalled();
+      });
+
+      it('should read the version of another package manager itself', () => {
+        process.env.FSTRACE_OUT = '/tmp/worker.log';
+        vi.spyOn(childProcess, 'execSync').mockReturnValue('1.22.10');
+
+        expect(getPackageManagerVersion('yarn', '/workspace')).toEqual(
+          '1.22.10'
+        );
+      });
+
+      it("should ignore the host's version in a process that is not traced", () => {
+        vi.spyOn(childProcess, 'execSync').mockReturnValue('10.0.0');
+
+        expect(getPackageManagerVersion('pnpm', '/workspace')).toEqual(
+          '10.0.0'
+        );
+      });
     });
 
     it('should detect package manager from --version', () => {
