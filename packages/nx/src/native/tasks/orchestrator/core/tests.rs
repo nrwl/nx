@@ -1926,27 +1926,21 @@ fn a_streamed_run_commands_task_logs_its_command_after_start_tasks() {
 }
 
 #[test]
-fn js_plans_tasks_under_a_tui_it_holds_itself() {
+fn plans_tasks_under_a_tui_js_holds_and_drops_what_its_panes_would_get() {
     let workspace = tempfile::tempdir().unwrap();
     let host = FakeHost {
         workspace: Some(workspace.path().into()),
+        process_env: vars(&[("PATH", "/usr/bin:/bin")]),
         run_commands_options: HashMap::from([(
             "a".to_string(),
-            r#"{ "overrides": {}, "options": { "command": "echo a" } }"#.to_string(),
+            r#"{ "overrides": { "__overrides_unparsed__": [] }, "options": { "command": "echo a", "obj": { "x": 1 } } }"#
+                .to_string(),
         )]),
-        fork_messages: HashMap::from([("b".to_string(), r#"{"target":"x"}"#.to_string())]),
         ..Default::default()
     };
-    let (host, mut o) = orchestrator(
-        host,
-        Arc::default(),
-        false,
-        false,
-        &[("a", NONE), ("b", NONE)],
-        1,
-        false,
-    );
-    // `nativeTui` is false: no `AppLifeCycle` came with the TUI
+    let (host, mut o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+    // `nativeTui` is false: no `AppLifeCycle` came with the TUI. JS's pane
+    // calls then reach no life cycle that takes them
     Rc::get_mut(&mut o).unwrap().config.tui_enabled = true;
     block_on(async {
         o.init().await.unwrap();
@@ -1956,9 +1950,15 @@ fn js_plans_tasks_under_a_tui_it_holds_itself() {
             .unwrap();
     });
     let log = host.log.borrow();
-    for id in ["a", "b"] {
-        assert!(log.contains(&format!("runTask {id}")), "{log:#?}");
-    }
+    assert!(!log.iter().any(|l| l.starts_with("runTask")), "{log:#?}");
+    // Its warning went to the TUI's pane in JS
+    assert_eq!(calls_of(&host, "log"), Vec::<Value>::new());
+    let [post_run] = host.post_runs.take().try_into().unwrap();
+    let result = &post_run["results"][0];
+    assert_eq!(
+        (&result["code"], &result["terminalOutput"]),
+        (&json!(0), &json!("> echo a\r\n\r\na\n"))
+    );
 }
 
 #[test]
