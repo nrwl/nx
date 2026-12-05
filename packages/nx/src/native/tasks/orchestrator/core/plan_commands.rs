@@ -7,6 +7,7 @@ use std::path::Path;
 
 use super::output_style::CommandStyle;
 use super::run_commands::CommandsPlan;
+use super::task_env::UNDEFINED_WHEN_UNSET;
 use crate::native::tasks::dotenv::{DotEnvError, DotEnvFiles, WithUndefined};
 use crate::native::tasks::executor_options::strict_equals;
 use crate::native::tasks::js_value::{JsObject, JsValue, is_js_whitespace};
@@ -480,8 +481,7 @@ fn process_env(
             DotEnvError::Other(e) => PlanError::Unread(format!("{e:#}")),
         };
         cx.dotenv.unload(file, &mut local).map_err(thrown)?;
-        // `getEnvVariablesForTask` holds these undefined when unset
-        let undefined: Vec<&str> = ["NX_SKIP_NX_CACHE", "NX_TASK_TARGET_CONFIGURATION"]
+        let undefined: Vec<&str> = UNDEFINED_WHEN_UNSET
             .into_iter()
             .filter(|key| !cx.base_env.contains_key(*key))
             .collect();

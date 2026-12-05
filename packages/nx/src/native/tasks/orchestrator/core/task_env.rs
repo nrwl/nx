@@ -45,6 +45,9 @@ impl TaskEnv {
     }
 }
 
+/// What `getEnvVariablesForTask` holds undefined when unset
+pub const UNDEFINED_WHEN_UNSET: [&str; 2] = ["NX_SKIP_NX_CACHE", "NX_TASK_TARGET_CONFIGURATION"];
+
 /// `getEnvVariablesForTask` with no output path: the env a task's process gets
 pub fn child_env(
     env: &TaskEnv,

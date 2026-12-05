@@ -176,8 +176,8 @@ function generate(
       );
       expected = { ok: JSON.stringify(r) };
     } catch (e) {
-      // The first line: Rust's errors only leave the task to JS
-      expected = { error: e.message.split('\n')[0] };
+      // The first line of its stack, which names its class
+      expected = { error: (e.stack ?? e.message).split('\n')[0] };
     }
     cases.push({ input, verbose, ...expected });
   }
