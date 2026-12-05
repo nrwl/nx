@@ -142,13 +142,19 @@ pub fn plan_plain_commands(options: &Object, cx: &mut PlanContext) -> Result<Com
             unknown.set(&key, value.clone());
         }
     }
-    // `parseArgs` reads `args` with yargs, which matters only to these
+    // `parseArgs` reads `args` with yargs, which matters only to these, and to
+    // a prop key `filterPropKeysFromUnParsedOptions` finds no other value for
+    let prop_key_from_args = |a: &String| {
+        a.strip_prefix("--").is_some_and(|key| {
+            !key.contains('=') && PROP_KEYS.contains(&key) && !unparsed_args.contains(key)
+        })
+    };
     if args.as_deref().is_some_and(|a| !a.is_empty())
         && (!unknown.is_empty()
             || commands.iter().any(|c| c.command.contains("{args."))
             || unparsed
                 .iter()
-                .any(|a| a == "--no-color" || a == "--no-parallel"))
+                .any(|a| a == "--no-color" || a == "--no-parallel" || prop_key_from_args(a)))
     {
         return Err("JS parses args with yargs".into());
     }
@@ -348,6 +354,13 @@ fn process_env(
         cx.dotenv
             .load_file(file, &mut local)
             .map_err(|e| e.to_string())?;
+        for key in ["NX_SKIP_NX_CACHE", "NX_TASK_TARGET_CONFIGURATION"] {
+            if local.contains_key(key) && !cx.base_env.contains_key(key) {
+                return Err(format!(
+                    "JS leaves {key} undefined, which hides the envFile's value"
+                ));
+            }
+        }
     }
     let mut env = local.clone();
     match options.get("env") {
@@ -700,13 +713,24 @@ enum TokenPart {
     Literal(Vec<TokenNode>),
 }
 
+/// Deeper fallbacks would overflow this thread's stack, where JS throws a
+/// `RangeError` past about 1,300
+const MAX_TOKEN_DEPTH: usize = 64;
+
 fn parse_tokens(template: &str) -> Result<Vec<TokenNode>, String> {
+    parse_tokens_at(template, 0)
+}
+
+fn parse_tokens_at(template: &str, depth: usize) -> Result<Vec<TokenNode>, String> {
+    if depth > MAX_TOKEN_DEPTH {
+        return Err("Fallbacks nest too deep".into());
+    }
     let mut nodes = vec![];
     let mut text = String::new();
     let mut index = 0;
     while let Some(open) = template[index..].find('{').map(|o| o + index) {
         let token = match find_closing_brace(template, open) {
-            Some(close) => parse_token(&template[open..=close])?.map(|t| (t, close)),
+            Some(close) => parse_token(&template[open..=close], depth)?.map(|t| (t, close)),
             None => None,
         };
         let Some((token, close)) = token else {
@@ -766,7 +790,7 @@ fn resolve_token(
     String::new()
 }
 
-fn parse_token(raw: &str) -> Result<Option<TokenNode>, String> {
+fn parse_token(raw: &str, depth: usize) -> Result<Option<TokenNode>, String> {
     let sources = split_fallbacks(&raw[1..raw.len() - 1]);
     if parse_reference(&sources[0], true).is_none() {
         return Ok(None);
@@ -780,7 +804,7 @@ fn parse_token(raw: &str) -> Result<Option<TokenNode>, String> {
             None if i < last => Err(format!(
                 "\"{raw}\" has a fallback after the literal \"{source}\" that can never be used"
             )),
-            None => Ok(TokenPart::Literal(parse_tokens(source)?)),
+            None => Ok(TokenPart::Literal(parse_tokens_at(source, depth + 1)?)),
         })
         .collect::<Result<_, _>>()?;
     Ok(Some(TokenNode::Token(parts)))
@@ -849,5 +873,6 @@ fn split_fallbacks(expression: &str) -> Vec<String> {
         .collect()
 }
 
-#[cfg(test)]
+// Windows plans are left to JS
+#[cfg(all(test, unix))]
 mod tests;

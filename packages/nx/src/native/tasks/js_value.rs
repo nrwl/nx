@@ -33,7 +33,10 @@ impl<V> Default for JsObject<V> {
 }
 
 fn array_index(key: &str) -> Option<u32> {
-    if key.is_empty() || (key.len() > 1 && key.starts_with('0')) {
+    if key.is_empty()
+        || (key.len() > 1 && key.starts_with('0'))
+        || !key.bytes().all(|b| b.is_ascii_digit())
+    {
         return None;
     }
     key.parse::<u32>().ok().filter(|&i| i != u32::MAX)
@@ -222,12 +225,18 @@ pub fn number_to_string(n: f64) -> String {
     if n < 0.0 {
         return format!("-{}", number_to_string(-n));
     }
-    // The shortest digits that round-trip, as `d.ddde±x`
-    let scientific = format!("{n:e}");
-    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    // Ryu picks the closest of the shortest digits that round-trip, as JS
+    // does; `{:e}` picks any of them
+    let mut buffer = ryu::Buffer::new();
+    let printed = buffer.format_finite(n);
+    let (mantissa, exponent) = printed.split_once('e').unwrap_or((printed, "0"));
+    let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let all = format!("{int}{frac}");
+    let digits = all.trim_start_matches('0');
+    let mut point = int.len() as i32 - (all.len() - digits.len()) as i32;
+    point += exponent.parse::<i32>().unwrap_or(0);
+    let digits = digits.trim_end_matches('0');
     let k = digits.len() as i32;
-    let point = exponent.parse::<i32>().unwrap_or(0) + 1;
     if k <= point && point <= 21 {
         format!("{digits}{}", "0".repeat((point - k) as usize))
     } else if 0 < point && point <= 21 {
@@ -391,14 +400,17 @@ mod tests {
 
     #[test]
     fn keeps_the_key_order_js_gives_objects() {
-        let value = parse(r#"{"b":1,"2":2,"a":3,"1":4,"01":5,"b":6}"#);
-        assert_eq!(value.stringify(), r#"{"1":4,"2":2,"b":6,"a":3,"01":5}"#);
+        let value = parse(r#"{"b":1,"2":2,"a":3,"1":4,"01":5,"+1":7,"b":6}"#);
+        assert_eq!(
+            value.stringify(),
+            r#"{"1":4,"2":2,"b":6,"a":3,"01":5,"+1":7}"#
+        );
         let JsValue::Object(mut object) = value else {
             unreachable!()
         };
         object.remove("b");
         object.set("b", JsValue::Null);
-        assert_eq!(object.keys(), ["1", "2", "a", "01", "b"]);
+        assert_eq!(object.keys(), ["1", "2", "a", "01", "+1", "b"]);
     }
 
     #[test]
@@ -426,6 +438,15 @@ mod tests {
             (1.0 / 3.0, "0.3333333333333333"),
         ] {
             assert_eq!(number_to_string(n), js, "{n}");
+        }
+        // Parsed from JSON, then printed: shortest digits, closest of those
+        for js in [
+            "9.290599270658301",
+            "824975079681881.2",
+            "5e-324",
+            "1.7976931348623157e+308",
+        ] {
+            assert_eq!(parse(js).stringify(), js);
         }
     }
 

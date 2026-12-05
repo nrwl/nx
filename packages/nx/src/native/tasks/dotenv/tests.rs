@@ -173,12 +173,18 @@ fn unloads_only_values_the_file_sets() {
     assert_eq!(sorted(env), pairs(&[("B", "changed"), ("D", "4")]));
 }
 
-/// Replays `DOTENV_CORPUS`, the npm packages' results for random files, from
-/// `fixtures/gen-corpus.js`
+/// Replays the npm packages' results for random files, from
+/// `fixtures/gen-corpus.js`: `fixtures/corpus.json`, which
+/// `parity-corpora.spec.ts` keeps in step with JS, or `DOTENV_CORPUS`
 #[test]
-#[ignore]
 fn matches_the_npm_packages_on_a_corpus() {
-    let path = std::env::var("DOTENV_CORPUS").expect("DOTENV_CORPUS");
+    let path = std::env::var("DOTENV_CORPUS").unwrap_or_else(|_| {
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/native/tasks/dotenv/fixtures/corpus.json"
+        )
+        .into()
+    });
     let corpus: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let base: HashMap<String, String> = serde_json::from_value(corpus["base"].clone()).unwrap();
