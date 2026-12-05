@@ -86,6 +86,10 @@ pub struct NativeOrchestratorTaskStatic {
     pub command_hash: Option<String>,
     /// `getOwnerTargetForTask` where it is not the task's own target
     pub env_owner_target: Option<Vec<String>>,
+    /// `getTaskLaunchSettings`' `streamOutput`
+    pub stream_output: bool,
+    /// What `runCommandsOptionsForTask` merges, as JSON, when JSON carries it exactly
+    pub run_commands_options: Option<String>,
 }
 
 #[napi(object)]
@@ -95,6 +99,8 @@ pub struct NativeOrchestratorOptions {
     /// Something in JS listens for task hash inputs; see `TaskIOService`
     pub collect_task_inputs: bool,
     pub workspace_root: String,
+    /// `process.execPath`
+    pub exec_path: String,
     pub parallel: u32,
     pub bail: bool,
     pub do_not_skip_cache: bool,
@@ -333,6 +339,8 @@ impl NativeTaskOrchestrator {
                     let mut t = t.into_iter();
                     Some((t.next()?, t.next()))
                 }),
+                stream_output: s.stream_output,
+                run_commands_options: s.run_commands_options,
             })
             .collect();
         let config = OrchestratorConfig {
@@ -345,6 +353,7 @@ impl NativeTaskOrchestrator {
             pty_supported: pty_supported(),
             color_supported: options.color_supported,
             workspace_root: options.workspace_root.into(),
+            exec_path: options.exec_path,
             // `process.env` writes reach the process's env
             process_env: ProcessEnv(Arc::new(
                 std::env::vars_os()
