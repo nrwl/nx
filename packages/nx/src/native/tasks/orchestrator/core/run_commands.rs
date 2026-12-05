@@ -175,6 +175,16 @@ pub(super) struct SpawnedTask {
     log_check: RefCell<Option<(LogMatcher, oneshot::Sender<()>)>>,
 }
 
+/// Wakes a task's waiters however its run ends, a panic included
+struct Ended<'a>(&'a SpawnedTask);
+
+impl Drop for Ended<'_> {
+    fn drop(&mut self) {
+        self.0.started.send_replace(true);
+        self.0.done.send_replace(true);
+    }
+}
+
 impl SpawnedTask {
     /// Settles once the output tapped here shows every pattern
     pub(super) fn watch_log(&self, patterns: Vec<String>) -> oneshot::Receiver<()> {
@@ -185,9 +195,15 @@ impl SpawnedTask {
 
     /// A process's output as shown, never a command header, as `onOutput`
     /// hands it to `waitForLogMatch`
-    #[cfg(unix)]
     fn tap(&self, text: &str) {
         let mut check = self.log_check.borrow_mut();
+        // As `waitForLogMatch` stops reading once its check settles
+        if check
+            .as_ref()
+            .is_some_and(|(_, matched)| matched.is_closed())
+        {
+            *check = None;
+        }
         if check
             .as_mut()
             .is_some_and(|(matcher, _)| matcher.feed(text.to_string()))
@@ -348,6 +364,7 @@ impl Orchestrator {
         is_last_task: bool,
         handle: Rc<SpawnedTask>,
     ) -> anyhow::Result<RunOutcome> {
+        let _ended = Ended(&handle);
         let outcome = match &plan {
             TaskPlan::Commands(plan) => {
                 let pty = uses_pty(
@@ -366,8 +383,6 @@ impl Orchestrator {
             TaskPlan::Fork(plan) => self.run_fork(task, plan, &handle).await,
         };
         self.st().spawned.remove(&task);
-        handle.started.send_replace(true);
-        handle.done.send_replace(true);
         outcome
     }
 
@@ -1070,7 +1085,21 @@ impl Orchestrator {
 
 #[cfg(test)]
 mod tests {
-    use super::{CommandsPlan, message_to_code, uses_pty};
+    use super::{CommandsPlan, SpawnedTask, message_to_code, uses_pty};
+
+    #[test]
+    fn a_settled_log_check_reads_no_more_output() {
+        let handle = SpawnedTask {
+            pids: Default::default(),
+            killed: Default::default(),
+            started: tokio::sync::watch::Sender::new(false),
+            done: tokio::sync::watch::Sender::new(false),
+            log_check: Default::default(),
+        };
+        drop(handle.watch_log(vec!["ready".into()]));
+        handle.tap("still starting");
+        assert!(handle.log_check.borrow().is_none());
+    }
 
     fn plan(commands: usize, parallel: bool) -> CommandsPlan {
         CommandsPlan {

@@ -1,6 +1,7 @@
 //! Port of the continuous-task and readiness regions of `TaskOrchestrator`.
-//! JS probes a Windows signal and the log check of a server it starts, and its
-//! verdicts come back as `readiness_verdict`; this thread probes the rest. A
+//! JS probes a signal it gave no socket for, as on Windows, and the log check
+//! of a server it starts; its verdicts come back as `readiness_verdict`, and
+//! this thread probes the rest. A
 //! server planned here runs here; the host reports the exit of one it starts
 //! to `handle_continuous_task_exit`.
 
@@ -182,7 +183,7 @@ impl From<JsReadyWhen> for NormalizedReadyWhen {
 
 /// What `getReadyWhenInputs` reads, as JS sends it
 pub struct ReadyWhenInputs {
-    config: serde_json::Value,
+    pub(super) config: serde_json::Value,
     run_commands: bool,
     /// Holds `overrides`, `configuration`, `options` and `configurations`
     task: JsValue,
@@ -428,7 +429,7 @@ impl Orchestrator {
             };
             let handle = start.plan.as_ref().map(|_| self.spawned_handle(task));
             if let Some(probe) = probe {
-                self.spawn_probe(task, probe.ready_when, handle.as_deref());
+                self.spawn_probe(task, probe.ready_when, handle.as_ref());
             }
             let planned = start.plan.is_some();
             if let (Some(plan), Some(handle)) = (start.plan, handle) {
@@ -1192,7 +1193,7 @@ impl Orchestrator {
         self: &Rc<Self>,
         task: TaskIdx,
         ready_when: NormalizedReadyWhen,
-        handle: Option<&SpawnedTask>,
+        handle: Option<&Rc<SpawnedTask>>,
     ) {
         if self.stop_requested() || self.st.borrow().cleanup.is_some() {
             return;
@@ -1209,9 +1210,18 @@ impl Orchestrator {
             }
             _ => None,
         };
+        let starting = handle.map(Rc::clone);
         let this = Rc::clone(self);
         let run = self.shared(async move {
             let id = this.id(task);
+            // As JS probes once `launchTask` resolves, so its clock skips the start
+            if let Some(handle) = starting {
+                tokio::select! {
+                    biased;
+                    () = token.cancelled() => return,
+                    () = handle.wait_started() => {}
+                }
+            }
             // As `startReadinessProbe`: a restart drops the last verdict's label
             let pending = this
                 .calls()
@@ -1412,7 +1422,8 @@ impl Orchestrator {
     // region servers planned here
 
     /// `prepareContinuousTask` for a server this thread plans; `None` leaves
-    /// it to JS, as for a log check, which reads output JS collects
+    /// it to JS: a caller that needs JS's handle, a task not planned here,
+    /// input only JS reads exactly, or a signal with no socket here
     async fn prepare_launch(
         self: &Rc<Self>,
         task: TaskIdx,
@@ -1508,7 +1519,7 @@ impl Orchestrator {
 
     /// `getReadyWhenInputs`' data, having logged the warnings JS logs, or the
     /// error JS throws; `None` for input only JS reads exactly
-    async fn ready_when_data(
+    pub(super) async fn ready_when_data(
         &self,
         inputs: &ReadyWhenInputs,
     ) -> anyhow::Result<Option<Result<ReadyWhenData, String>>> {
