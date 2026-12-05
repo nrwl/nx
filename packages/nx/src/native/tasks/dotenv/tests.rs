@@ -1,4 +1,5 @@
 use super::*;
+use crate::native::tasks::executor_options::OBJECT_PROTOTYPE;
 
 fn entries(obj: &JsObject) -> Vec<(String, String)> {
     obj.entries().map(|(k, v)| (k, v.to_string())).collect()
@@ -71,6 +72,55 @@ fn a_value_dotenv_expand_never_finishes_fails() {
 }
 
 #[test]
+fn a_value_that_grows_past_what_js_holds_fails() {
+    // dotenv-expand throws "Invalid string length" on each, as the value doubles
+    for (env_value, file) in [(None, "A=$B\nB=x$`$B"), (Some("$&$'"), "AMP=$SET$SET")] {
+        let mut env: HashMap<String, String> = env_value
+            .map(|v| HashMap::from_iter(pairs(&[("SET", v)])))
+            .unwrap_or_default();
+        let error = apply(&[parse(file)], &mut env).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .ends_with("from its dotenv files never ends"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_vault_dotenv_would_decrypt_fails_the_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let (first, second) = (dir.path().join(".env.build"), dir.path().join(".env"));
+    std::fs::write(&first, "A=plain").unwrap();
+    let key = HashMap::from_iter(pairs(&[(
+        "DOTENV_KEY",
+        "dotenv://:key_1@dotenvx.com/vault/.env.vault?environment=ci",
+    )]));
+    // dotenv checks the vault of the last file that exists
+    std::fs::write(dir.path().join(".env.vault"), "DOTENV_VAULT_CI=x").unwrap();
+    let mut env = HashMap::new();
+    DotEnvFiles::new(&key)
+        .load(&[first.clone(), second.clone()], &mut env)
+        .unwrap();
+    assert_eq!(sorted(env), pairs(&[("A", "plain")]));
+    std::fs::write(dir.path().join(".env.build.vault"), "DOTENV_VAULT_CI=x").unwrap();
+    let error = DotEnvFiles::new(&key)
+        .load(&[first.clone(), second], &mut HashMap::new())
+        .unwrap_err();
+    assert!(
+        error.to_string().starts_with("DOTENV_KEY is set and "),
+        "{error}"
+    );
+    // Without the key dotenv reads the plain files
+    let mut env = HashMap::new();
+    DotEnvFiles::new(&HashMap::new())
+        .load(&[first], &mut env)
+        .unwrap();
+    assert_eq!(sorted(env), pairs(&[("A", "plain")]));
+}
+
+#[test]
 fn loads_files_with_the_first_and_the_env_winning() {
     let dir = tempfile::tempdir().unwrap();
     let (first, second) = (dir.path().join(".env.build"), dir.path().join(".env"));
@@ -123,7 +173,8 @@ fn unloads_only_values_the_file_sets() {
     assert_eq!(sorted(env), pairs(&[("B", "changed"), ("D", "4")]));
 }
 
-/// Replays `DOTENV_CORPUS`, which records the npm packages' results for random files
+/// Replays `DOTENV_CORPUS`, the npm packages' results for random files, from
+/// `fixtures/gen-corpus.js`
 #[test]
 #[ignore]
 fn matches_the_npm_packages_on_a_corpus() {
@@ -149,8 +200,9 @@ fn matches_the_npm_packages_on_a_corpus() {
             }
             continue;
         }
-        // JS finds `$__proto__` on `Object.prototype`
-        if !case["error"].is_null() || files.iter().any(|f| f.contains("__proto__")) {
+        // Not replicated: JS finds these names on `Object.prototype`
+        let inherited = |f: &String| OBJECT_PROTOTYPE.iter().any(|name| f.contains(name));
+        if !case["error"].is_null() || files.iter().any(inherited) {
             continue;
         }
         let env_expected: Vec<(String, String)> =

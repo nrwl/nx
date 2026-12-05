@@ -178,8 +178,8 @@ impl TaskEnvs {
     pub fn new(root: PathBuf, env: ProcessEnv) -> Self {
         Self {
             root,
+            files: Mutex::new(DotEnvFiles::new(&env.0)),
             env,
-            files: Mutex::default(),
             root_unloaded: Mutex::default(),
         }
     }
@@ -363,6 +363,26 @@ mod tests {
                 ("SHELL_SET", "s"),
             ]
             .map(|(k, v)| (k.to_string(), v.to_string()))
+        );
+    }
+
+    #[test]
+    fn reads_the_root_files_again_when_their_stats_change() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".env"), "A=1").unwrap();
+        let envs = envs(dir.path(), &[("A", "1")]);
+        let root = DotEnvTarget {
+            project_root: None,
+            target: "build".into(),
+            non_atomized_target: None,
+            configuration: None,
+        };
+        assert_eq!(envs.task_env(&root).unwrap().to_map(), HashMap::new());
+        // A value the env no longer holds is not unloaded from it
+        std::fs::write(dir.path().join(".env"), "A=22").unwrap();
+        assert_eq!(
+            envs.task_env(&root).unwrap().to_map(),
+            HashMap::from([("A".into(), "1".into())])
         );
     }
 
