@@ -4,12 +4,6 @@ import {
   ProjectGraph,
   ProjectGraphProjectNode,
 } from '../../config/project-graph';
-import { filterAffected } from '../../project-graph/affected/affected-project-graph';
-import {
-  computeAffectedTasks,
-  selectsAffectedTasks,
-  taskGranularityRequirement,
-} from '../../project-graph/affected/affected-tasks';
 import { printAffectedExplanation } from '../../project-graph/affected/print-explanation';
 import {
   explainUnavailable,
@@ -49,14 +43,16 @@ export async function showProjectsHandler(
 
   const explainsTasks =
     args.affected &&
-    selectsAffectedTasks(nxJson) &&
+    (await affectedTasksModule()).selectsAffectedTasks(nxJson) &&
     !!args.withTarget?.length &&
     !args.projects;
   if (isExplaining(nxArgs.explain) && !explainsTasks) {
+    const affectedTasks = await affectedTasksModule();
     throw new Error(
       explainUnavailable(
         [
-          !selectsAffectedTasks(nxJson) && taskGranularityRequirement(),
+          !affectedTasks.selectsAffectedTasks(nxJson) &&
+            affectedTasks.taskGranularityRequirement(),
           !args.affected && '--affected',
           !args.withTarget?.length && 'targets passed with --withTarget (-t)',
         ].filter((requirement): requirement is string => !!requirement),
@@ -67,6 +63,8 @@ export async function showProjectsHandler(
 
   // Affected touches dependencies so it needs to be processed first.
   if (args.affected) {
+    const { computeAffectedTasks, selectsAffectedTasks } =
+      await affectedTasksModule();
     const touchedFiles = await getTouchedFiles(nxArgs);
 
     // With a target, list projects owning an affected task for it, matching `affected -t`.
@@ -184,12 +182,19 @@ function getGraphNodesMatchingPatterns(
   return nodes;
 }
 
-function getAffectedGraph(
+async function getAffectedGraph(
   touchedFiles: FileChange[],
   nxJson: NxJsonConfiguration<'*' | string[]>,
   graph: ProjectGraph
 ) {
+  const { filterAffected } =
+    await import('../../project-graph/affected/affected-project-graph.js');
   return filterAffected(graph, touchedFiles, nxJson);
+}
+
+/** Loaded only for --affected: a plain listing never uses its 30 modules. */
+function affectedTasksModule() {
+  return import('../../project-graph/affected/affected-tasks.js');
 }
 
 async function getTouchedFiles(nxArgs: NxArgs): Promise<FileChange[]> {
