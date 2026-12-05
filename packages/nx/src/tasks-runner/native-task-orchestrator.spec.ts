@@ -1,5 +1,6 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { join } from 'path';
 import type { ProjectGraph } from '../config/project-graph';
 import type { TaskGraph } from '../config/task-graph';
@@ -98,7 +99,7 @@ describe('NativeTaskOrchestrator', () => {
           terminalOutput: '',
         })),
         killContinuousTask: vi.fn(async () => {}),
-        watchContinuousOutput: vi.fn(async () => {}),
+        watchContinuousOutput: vi.fn(),
         continuousTaskExitHandled: vi.fn(async () => {}),
       };
       const orchestrator = orchestratorWith({
@@ -127,6 +128,51 @@ describe('NativeTaskOrchestrator', () => {
         'app:serve'
       );
       expect(orchestrator.nativeRunningTasks.get('app:serve')).toBe(handle);
+      // Nothing subscribed as it was returned
+      await nextTurn();
+      expect(native.watchContinuousOutput).toHaveBeenCalledWith(
+        'app:serve',
+        false
+      );
+    });
+
+    it('keeps output that comes before the start resolves for the handle', async () => {
+      const { native, orchestrator } = withNative();
+      native.startContinuousTask.mockImplementation(async () => {
+        orchestrator.nativeRunningTasks
+          .get('app:serve')
+          .output('> serve', true);
+        return { started: true, terminalOutput: '' };
+      });
+
+      const handle = await orchestrator.startContinuousTask(task, 0);
+      const output: unknown[][] = [];
+      handle.onOutput((...chunk: unknown[]) => output.push(chunk));
+
+      expect(output).toEqual([['> serve', true]]);
+    });
+
+    it('forgets the handle to a server whose start throws', async () => {
+      const { native, orchestrator } = withNative();
+      const failed = new Error('The task orchestrator has stopped');
+      native.startContinuousTask.mockRejectedValue(failed);
+
+      await expect(orchestrator.startContinuousTask(task, 0)).rejects.toBe(
+        failed
+      );
+      expect(orchestrator.nativeRunningTasks.size).toBe(0);
+    });
+
+    it('has nothing to wait for once disposed', async () => {
+      const { native, orchestrator } = withNative();
+      orchestrator.disposed = true;
+      native.continuousTaskExitHandled.mockImplementation(() => {
+        throw new Error('The task orchestrator was disposed');
+      });
+
+      await expect(
+        orchestrator.waitForContinuousTaskExit('app:serve')
+      ).resolves.toBeUndefined();
     });
 
     it('returns the handle JS keeps to a server it started or follows', async () => {
@@ -338,15 +384,18 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
     orchestrator: any,
     {
       jsProbes = false,
+      jsHandle = false,
       env = {},
     }: {
       jsProbes?: boolean;
+      jsHandle?: boolean;
       env?: Record<string, string>;
     } = {}
   ) =>
     orchestrator.startContinuous({
       taskId: task.id,
       isLastTask: false,
+      jsHandle,
       env,
       jsProbes,
     });
@@ -410,6 +459,19 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
     expect(launchTask).toHaveBeenCalledTimes(1);
     expect(vi.mocked(launchTask).mock.calls[0][3]).toEqual({ A: '1', B: '2' });
     expect(probes).toEqual([]);
+  });
+
+  it('should start a run-commands readyWhen a JS handle keeps running in JS', async () => {
+    const readyWhenPlan = { ...plan, readyWhen: ['ready'] };
+    const { orchestrator } = orchestratorFor(null, {
+      plan: vi.fn(() => readyWhenPlan),
+    });
+
+    expect(await start(orchestrator)).toEqual({ plan: readyWhenPlan });
+    expect(await start(orchestrator, { jsHandle: true })).toEqual({
+      plan: null,
+    });
+    expect(launchTask).toHaveBeenCalledTimes(1);
   });
 
   describe('continuousTaskOutput', () => {
@@ -518,6 +580,23 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
         );
         expect(readFileSync(file, 'utf8')).toBe('serving\n\nNot ready.\n');
       });
+    });
+
+    it('should settle its handle even when keeping its output fails', async () => {
+      const handle = new NativeRunningTask(vi.fn(), vi.fn());
+      const { orchestrator } = orchestratorFor(null, {
+        nativeRunningTasks: new Map([[task.id, handle]]),
+        streamsOutput: () => true,
+        cache: { temporaryOutputPath: () => join(tmpdir(), 'nx-none', 'out') },
+        options: { lifeCycle: {} },
+      });
+
+      expect(() => keep(orchestrator)).toThrow();
+      expect(await handle.getResults()).toEqual({
+        code: 143,
+        terminalOutput: 'serving\n',
+      });
+      expect(orchestrator.nativeRunningTasks.size).toBe(0);
     });
 
     it('should not print streamed output again, nor keep it for a task with no hash', () => {

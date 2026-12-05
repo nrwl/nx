@@ -24,7 +24,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::native::profiler;
 use crate::native::pseudo_terminal::child_process::ChildProcess;
 use crate::native::pseudo_terminal::process_killer::{
-    kill_process_tree_graceful, kill_process_tree_internal,
+    kill_process_tree_graceful, kill_process_tree_internal, normalize_signal,
 };
 use crate::native::pseudo_terminal::pseudo_terminal::{
     PseudoTerminal, PseudoTerminalOptions, PtyOutput,
@@ -167,7 +167,11 @@ struct Ipc<'a> {
 pub(super) struct SpawnedTask {
     /// The commands running now, each until it is reaped, and whether it was signaled
     pids: RefCell<HashMap<u32, bool>>,
-    pub(super) killed: Cell<bool>,
+    /// The last kill's signal, and the code a command it stops before its
+    /// start reports, as `signalToCode(killSignal)`
+    kill: Cell<Option<(&'static str, i32)>>,
+    /// A fork's `kill` signals again on every call, as Node's does
+    resignals: Cell<bool>,
     /// Its first process started, with its TUI pane; or it ended without one
     started: watch::Sender<bool>,
     done: watch::Sender<bool>,
@@ -176,6 +180,8 @@ pub(super) struct SpawnedTask {
     /// A JS handle's `onOutput` once it subscribes: each chunk with whether it
     /// is a command header, and a receiver that settles once all reached JS
     output_watch: RefCell<Option<(OutputSender, oneshot::Receiver<()>)>>,
+    /// Whether that output goes on to JS, where a handle may read it
+    pub(super) output_wanted: Cell<bool>,
 }
 
 type OutputSender = mpsc::UnboundedSender<(String, bool)>;
@@ -250,6 +256,33 @@ impl SpawnedTask {
             drop(sender);
             let _ = drained.await;
         }
+    }
+
+    /// Records a kill, `signal ?? 'SIGTERM'` as JS keeps it; the signal to send
+    pub(super) fn mark_killed(&self, signal: Option<&Either<String, i32>>) -> &'static str {
+        let sent = normalize_signal(signal).unwrap_or("SIGTERM");
+        let code = match signal {
+            None => 143,
+            Some(Either::A(name)) => match name.as_str() {
+                "SIGHUP" => 129,
+                "SIGINT" => 130,
+                "SIGQUIT" => 131,
+                "SIGTERM" => 143,
+                _ => 128,
+            },
+            Some(Either::B(_)) => 128,
+        };
+        self.kill.set(Some((sent, code)));
+        sent
+    }
+
+    /// The code a command a kill stops before its start reports
+    fn killed_code(&self) -> Option<i32> {
+        self.kill.get().map(|(_, code)| code)
+    }
+
+    fn kill_signal(&self) -> Option<&'static str> {
+        self.kill.get().map(|(signal, _)| signal)
     }
 
     pub(super) async fn wait_started(&self) {
@@ -387,11 +420,13 @@ impl Orchestrator {
     pub(super) fn spawned_handle(&self, task: TaskIdx) -> Rc<SpawnedTask> {
         let handle = Rc::new(SpawnedTask {
             pids: RefCell::default(),
-            killed: Cell::new(false),
+            kill: Cell::new(None),
+            resignals: Cell::new(false),
             started: watch::Sender::new(false),
             done: watch::Sender::new(false),
             log_check: RefCell::default(),
             output_watch: RefCell::default(),
+            output_wanted: Cell::new(true),
         });
         self.st().spawned.insert(task, Rc::clone(&handle));
         handle
@@ -459,8 +494,8 @@ impl Orchestrator {
         let mut terminal = None;
         let mut code = 0;
         for (command, header) in plan.commands.iter().zip(&plan.headers) {
-            if handle.killed.get() {
-                code = 143;
+            if let Some(killed) = handle.killed_code() {
+                code = killed;
                 break;
             }
             code = if pty {
@@ -568,10 +603,9 @@ impl Orchestrator {
         let id = self.id(task);
         if plan.pty {
             let mut output = String::new();
-            let code = if handle.killed.get() {
-                143
-            } else {
-                self.run_pty_fork(&id, plan, handle, &mut output).await?
+            let code = match handle.killed_code() {
+                Some(code) => code,
+                None => self.run_pty_fork(&id, plan, handle, &mut output).await?,
             };
             return Ok(RunOutcome {
                 code,
@@ -593,12 +627,13 @@ impl Orchestrator {
             None => Stream::Lines,
         };
         let mut output = String::new();
-        if handle.killed.get() {
+        if let Some(code) = handle.killed_code() {
             return Ok(RunOutcome {
-                code: 143,
+                code,
                 terminal_output: output,
             });
         }
+        handle.resignals.set(true);
         let spawn_start = profiler::start();
         let forked = node_fork::fork(&plan.argv, &plan.cwd, &plan.env);
         profiler::record("orchestrator:spawn", spawn_start);
@@ -688,10 +723,12 @@ impl Orchestrator {
         });
         // A kill during an await before the spawn found no pid to signal. Not
         // awaited: until the loop below reaps it, a zombie looks alive.
-        if handle.killed.get() && !handle.first_signals([pid]).is_empty() {
+        if let Some(signal) = handle.kill_signal()
+            && !handle.first_signals([pid]).is_empty()
+        {
             tokio::task::spawn_local(kill_process_tree_graceful(
                 pid as i32,
-                Some(Either::A("SIGTERM".into())),
+                Some(Either::A(signal.into())),
                 None,
             ));
         }
@@ -875,8 +912,8 @@ impl Orchestrator {
         handle: &SpawnedTask,
         output: &mut String,
     ) -> anyhow::Result<i32> {
-        if handle.killed.get() {
-            return Ok(143);
+        if let Some(code) = handle.killed_code() {
+            return Ok(code);
         }
         let (command, cwd, env, quiet, tty) = (
             command.to_string(),
@@ -1053,8 +1090,10 @@ impl Orchestrator {
         handle.pids.borrow_mut().insert(pid, false);
         self.live_pids().lock().unwrap().insert(pid);
         // A kill that came while the pty opened found no pid to signal
-        if handle.killed.get() && !handle.first_signals([pid]).is_empty() {
-            kill_process_tree_graceful(pid as i32, Some(Either::A("SIGTERM".into())), None).await;
+        if let Some(signal) = handle.kill_signal()
+            && !handle.first_signals([pid]).is_empty()
+        {
+            kill_process_tree_graceful(pid as i32, Some(Either::A(signal.into())), None).await;
         }
         if let Some(tui) = &self.config.tui {
             tui.register_running_pty_task(id.to_string(), &pty_handles);
@@ -1110,14 +1149,22 @@ impl Orchestrator {
         Ok(())
     }
 
-    /// `RunningNodeProcess.kill`: SIGTERM the tree, then wait briefly for the end
-    pub(super) async fn kill_spawned(&self, task: TaskIdx, signal: &str) -> bool {
+    /// `RunningNodeProcess.kill`: `signal` to the tree, then wait briefly for the end
+    pub(super) async fn kill_spawned(
+        &self,
+        task: TaskIdx,
+        signal: Option<&Either<String, i32>>,
+    ) -> bool {
         let Some(handle) = self.st.borrow().spawned.get(&task).cloned() else {
             return false;
         };
-        handle.killed.set(true);
+        let signal = handle.mark_killed(signal);
         let running: Vec<u32> = handle.pids.borrow().keys().copied().collect();
-        futures::future::join_all(handle.first_signals(running).into_iter().map(|pid| {
+        let pids = match handle.resignals.get() {
+            true => running,
+            false => handle.first_signals(running),
+        };
+        futures::future::join_all(pids.into_iter().map(|pid| {
             kill_process_tree_graceful(pid as i32, Some(Either::A(signal.into())), None)
         }))
         .await;
@@ -1135,11 +1182,13 @@ mod tests {
     fn a_settled_log_check_reads_no_more_output() {
         let handle = SpawnedTask {
             pids: Default::default(),
-            killed: Default::default(),
+            kill: Default::default(),
+            resignals: Default::default(),
             started: tokio::sync::watch::Sender::new(false),
             done: tokio::sync::watch::Sender::new(false),
             log_check: Default::default(),
             output_watch: Default::default(),
+            output_wanted: Default::default(),
         };
         drop(handle.watch_log(vec!["ready".into()]));
         handle.tap("still starting");

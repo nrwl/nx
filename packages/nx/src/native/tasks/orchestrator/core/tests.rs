@@ -26,6 +26,7 @@ use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadi
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::types::{TaskGraphEdge, TaskTarget};
 use crate::native::workspace::outputs_tracking::OutputFile;
+use napi::Either;
 use napi::bindgen_prelude::External;
 
 /// Holds `hits` by hash, `(code, terminal output)`, and records each write
@@ -2048,7 +2049,10 @@ fn a_continuous_dependency_runs_here_until_nothing_needs_it() {
     );
     assert_eq!(
         calls_of(&host, "startContinuous"),
-        [json!({ "taskId": "serve", "isLastTask": false, "env": {}, "jsProbes": false })]
+        [json!({
+            "taskId": "serve", "isLastTask": false, "jsHandle": false, "env": {},
+            "jsProbes": false
+        })]
     );
     // Killed here, not by the host
     assert!(calls_of(&host, "killTask").is_empty());
@@ -2993,6 +2997,36 @@ fn run_initiating_server(
     host
 }
 
+/// Starts `serve` for a JS handle, as `startContinuousTask` does, runs
+/// `during`, then waits until its exit is handled
+fn run_handled_server(
+    host: FakeHost,
+    during: impl AsyncFnOnce(&Rc<FakeHost>, &Rc<Orchestrator>, TaskIdx),
+) -> Rc<FakeHost> {
+    let (host, o) = orchestrator(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("serve", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        let serve = o.task_idx("serve").unwrap();
+        // As `runContinuousTasks` does first
+        o.process_tasks(&[serve]);
+        o.start_continuous_task(serve, 0, true).await.unwrap();
+        during(&host, &o, serve).await;
+        let exit = o.continuous_task_exit_handled(serve);
+        tokio::time::timeout(Duration::from_secs(10), exit)
+            .await
+            .unwrap_or_else(|_| panic!("{:#?}", host.log.borrow()));
+    });
+    host
+}
+
 fn output_chunks(host: &FakeHost) -> Vec<(String, bool)> {
     calls_of(host, "continuousOutput")
         .iter()
@@ -3007,24 +3041,20 @@ fn output_chunks(host: &FakeHost) -> Vec<(String, bool)> {
 }
 
 #[test]
-fn a_handle_reads_a_server_s_output_from_when_it_subscribes_until_it_exits() {
+fn a_handle_reads_a_server_s_output_from_its_start_until_it_exits() {
     let workspace = tempfile::tempdir().unwrap();
     let mut host = planned_server(
         workspace.path(),
-        json!({ "logMatches": ["later"] }),
-        r#"{ "command": "sleep 0.3; echo later; sleep 0.05; echo last" }"#,
+        json!({ "logMatches": ["last"] }),
+        r#"{ "command": "echo first; sleep 0.05; echo last" }"#,
     );
     // So the exit would overtake output still on its way
     host.slow_calls = vec![("continuousOutput", Duration::from_millis(200))];
-    let host = run_initiating_server(host, false, async |host, o| {
-        // Pending once its process started
-        logged(host, "setTaskReadiness serve").await;
-        o.watch_continuous_output(o.task_idx("serve").unwrap());
-    });
+    let host = run_handled_server(host, async |_, _, _| {});
     assert_eq!(
         output_chunks(&host),
         [
-            ("later\n".to_string(), false),
+            ("first\n".to_string(), false),
             ("last\n".to_string(), false)
         ]
     );
@@ -3040,6 +3070,23 @@ fn a_handle_reads_a_server_s_output_from_when_it_subscribes_until_it_exits() {
 }
 
 #[test]
+fn a_handle_reads_a_server_s_output_only_while_js_wants_it() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["early"] }),
+        r#"{ "command": "sleep 0.2; echo early; sleep 0.3; echo later" }"#,
+    );
+    let host = run_handled_server(host, async |host, o, serve| {
+        // As JS does when nothing subscribed in the turn it got the handle
+        o.want_continuous_output(serve, false);
+        logged(host, "publishReadiness serve").await;
+        o.want_continuous_output(serve, true);
+    });
+    assert_eq!(output_chunks(&host), [("later\n".to_string(), false)]);
+}
+
+#[test]
 fn a_handle_reads_the_headers_a_pty_prints_as_headers() {
     let workspace = tempfile::tempdir().unwrap();
     let host = planned_server(
@@ -3047,6 +3094,7 @@ fn a_handle_reads_the_headers_a_pty_prints_as_headers() {
         json!({ "logMatches": ["two"] }),
         r#"{ "commands": ["sleep 0.3", "echo two"], "parallel": false }"#,
     );
+    // A handle's start is the last task only under the TUI, as in JS
     let host = run_initiating_server(host, true, async |host, o| {
         logged(host, "setTaskReadiness serve").await;
         o.watch_continuous_output(o.task_idx("serve").unwrap());
@@ -3104,12 +3152,47 @@ fn a_handle_kills_its_server_with_the_signal_it_gives() {
     let host = run_initiating_server(host, false, async |host, o| {
         logged(host, "publishReadiness serve").await;
         let serve = o.task_idx("serve").unwrap();
-        o.kill_continuous_task(serve, Some("SIGINT")).await;
+        o.kill_continuous_task(serve, Some(&Either::A("SIGINT".into())))
+            .await;
         o.continuous_task_exit_handled(serve).await;
         position(&host.log.borrow(), "endTasks serve");
     });
     let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
     assert_eq!(exit["code"], 130);
+}
+
+#[test]
+fn a_kill_between_commands_ends_with_the_code_of_its_signal() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["first"] }),
+        // Its output stays open after its process is reaped
+        r#"{ "commands": ["(sleep 1 &); echo first", "sleep 30"], "parallel": false }"#,
+    );
+    let host = run_handled_server(host, async |host, o, serve| {
+        logged(host, "publishReadiness serve").await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        o.kill_continuous_task(serve, Some(&Either::A("SIGINT".into())))
+            .await;
+    });
+    let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
+    assert_eq!(exit["code"], 130);
+}
+
+#[test]
+fn a_handle_gets_a_run_commands_ready_when_from_js() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["serving"] }),
+        r#"{ "command": "echo serving; sleep 30", "readyWhen": "serving" }"#,
+    );
+    let host = run_handled_server(host, async |_, o, serve| {
+        o.kill_continuous_task(serve, None).await;
+    });
+    let [start] = calls_of(&host, "startContinuous").try_into().unwrap();
+    assert_eq!(start["jsHandle"], true);
 }
 
 #[test]
