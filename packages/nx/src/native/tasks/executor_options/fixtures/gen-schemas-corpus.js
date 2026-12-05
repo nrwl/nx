@@ -1,11 +1,12 @@
 // combineOptionsForExecutor's results for random input to nx's executor
 // schemas, less annotations combineOptionsForExecutor never reads, and to a
-// few made up to reach what those leave out. schemas-corpus.json holds the
+// few made up to reach what those leave out, plus a case each just inside and
+// outside the keywords TARGETED holds. schemas-corpus.json holds the
 // schemas as normalizeExecutorSchema returns them, and generate(js, schemas)
 // with the defaults; parity-corpora.spec.ts checks JS still gives those cases.
 // After `nx build nx`: node gen-schemas-corpus.js > schemas-corpus.json. For a
 // larger one: node gen-schemas-corpus.js COUNT SEED > big.json, then
-// EXECUTOR_OPTIONS_CORPUS=big.json cargo test -p nx --lib executor_options
+// EXECUTOR_OPTIONS_CORPUS=$PWD/big.json cargo test -p nx --lib executor_options
 const COUNT = 400;
 const SEED = 1;
 
@@ -179,6 +180,69 @@ const SYNTHETIC = {
   },
 };
 
+// A keyword a property, for the cases just inside and outside each in
+// TARGETED_CASES, which the random ones rarely reach
+const TARGETED = {
+  properties: {
+    atLeast: { type: 'number', minimum: 2, maximum: 5 },
+    between: { type: 'number', exclusiveMinimum: 0, exclusiveMaximum: 5 },
+    tag: { type: 'string', minLength: 2, maxLength: 8 },
+    mode: { const: 'fast' },
+    watch: { anyOf: [{ type: 'boolean' }, { type: 'string', enum: ['poll'] }] },
+    level: { type: 'number', oneOf: [{ minimum: 0 }, { maximum: 10 }] },
+    pair: {
+      type: 'array',
+      items: [{ type: 'string' }],
+      additionalItems: false,
+    },
+    space: { type: 'string', pattern: '^\\s$' },
+    end: { type: 'string', pattern: 'a$' },
+    numberFirst: { type: ['number', 'array'] },
+    arrayFirst: { type: ['array', 'number'] },
+    targets: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { weight: { type: 'number', default: 1 } },
+      },
+    },
+  },
+  patternProperties: { '^x-': { type: 'number' } },
+  additionalProperties: false,
+};
+
+const SPACES = [
+  '\uFEFF',
+  '\u1680',
+  '\u2000',
+  '\u200A',
+  '\u202F',
+  '\u205F',
+  '\u3000',
+  '\r',
+  '\u2029',
+  '\u0085',
+  'a',
+];
+
+const TARGETED_CASES = [
+  ...[1.9, 2, 5, 5.1].map((atLeast) => ({ options: { atLeast } })),
+  ...[0, 0.1, 4.9, 5].map((between) => ({ options: { between } })),
+  ...['a', 'ab', 'abcdefgh', 'abcdefghi'].map((tag) => ({ options: { tag } })),
+  ...['fast', 'slow'].map((mode) => ({ options: { mode } })),
+  ...[true, 'poll', 'nope', 1].map((watch) => ({ options: { watch } })),
+  ...[5, 11, -1].map((level) => ({ options: { level } })),
+  ...[['a'], ['a', 'b']].map((pair) => ({ options: { pair } })),
+  ...SPACES.map((space) => ({ options: { space } })),
+  ...['a', 'a\n', 'ba'].map((end) => ({ options: { end } })),
+  { overrides: { numberFirst: '3' } },
+  { overrides: { arrayFirst: '3' } },
+  { options: { targets: [{}, { weight: 2 }] } },
+  ...[{ 'x-a': 1 }, { 'x-a': 'one' }, { 'y-a': 1 }].map((options) => ({
+    options,
+  })),
+];
+
 const ANNOTATIONS = new Set([
   'description',
   'title',
@@ -248,6 +312,9 @@ function readSchemas(root, normalizeExecutorSchema) {
   for (const [name, schema] of Object.entries(SYNTHETIC)) {
     schemas[name] = normalizeExecutorSchema(structuredClone(schema));
   }
+  schemas['targeted/keywords'] = normalizeExecutorSchema(
+    structuredClone(TARGETED)
+  );
   return schemas;
 }
 
@@ -465,9 +532,48 @@ function generate(
     return keys;
   }
 
+  function run(name, input, projectName, relativeCwd, verbose) {
+    const schema = schemas[name];
+    const seen = clone(input);
+    const warnings = [];
+    const warn = logger.warn;
+    logger.warn = (...v) => warnings.push(v.join(' '));
+    let expected;
+    try {
+      const r = combineOptionsForExecutor(
+        clone(seen.overrides),
+        clone(seen.configuration),
+        {
+          options: clone(seen.options),
+          configurations: clone(seen.configurations),
+        },
+        clone(schema),
+        projectName,
+        relativeCwd,
+        verbose
+      );
+      expected = { ok: JSON.stringify(r) };
+    } catch (e) {
+      expected = { error: e.message };
+    } finally {
+      logger.warn = warn;
+    }
+    return {
+      schema: name,
+      input: seen,
+      projectName,
+      relativeCwd,
+      verbose,
+      ...expected,
+      warnings,
+    };
+  }
+
   const names = Object.keys(schemas);
   const synthetic = names.filter((n) => n.startsWith('synthetic/'));
-  const real = names.filter((n) => !n.startsWith('synthetic/'));
+  const real = names.filter(
+    (n) => !n.startsWith('synthetic/') && !n.startsWith('targeted/')
+  );
   const cases = [];
   for (let i = 0; i < count; i++) {
     const name = rand() < 0.35 ? pick(synthetic) : pick(real);
@@ -511,39 +617,11 @@ function generate(
     const projectName = pick(['proj', 'proj', null]);
     const relativeCwd = pick(['', 'apps/a', 'libs\\b\\c', null]);
     const verbose = rand() < 0.2;
-    const seen = clone(input);
-    const warnings = [];
-    const warn = logger.warn;
-    logger.warn = (...v) => warnings.push(v.join(' '));
-    let expected;
-    try {
-      const r = combineOptionsForExecutor(
-        clone(seen.overrides),
-        clone(seen.configuration),
-        {
-          options: clone(seen.options),
-          configurations: clone(seen.configurations),
-        },
-        clone(schema),
-        projectName,
-        relativeCwd,
-        verbose
-      );
-      expected = { ok: JSON.stringify(r) };
-    } catch (e) {
-      expected = { error: e.message };
-    } finally {
-      logger.warn = warn;
-    }
-    cases.push({
-      schema: name,
-      input: seen,
-      projectName,
-      relativeCwd,
-      verbose,
-      ...expected,
-      warnings,
-    });
+    cases.push(run(name, input, projectName, relativeCwd, verbose));
+  }
+  for (const { overrides = {}, options } of TARGETED_CASES) {
+    const input = options ? { overrides, options } : { overrides };
+    cases.push(run('targeted/keywords', input, 'proj', '', false));
   }
   return cases;
 }
