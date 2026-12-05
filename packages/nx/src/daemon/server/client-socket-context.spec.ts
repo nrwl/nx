@@ -1,5 +1,6 @@
 import type { Socket } from 'net';
 import { withEnvironmentVariables } from '../../internal-testing-utils/with-environment';
+import { decodeMessagePack } from '../../utils/message-pack';
 import {
   clientFormat,
   recordClientFormat,
@@ -50,5 +51,20 @@ describe('client formats', () => {
     withEnvironmentVariables({ NX_USE_BINARY_SERIALIZER: 'false' }, () => {
       expect(clientFormat(socket)).toBe('json');
     });
+    withEnvironmentVariables(
+      { NX_USE_BINARY_SERIALIZER: 'true', NX_NATIVE_EXPERIMENT: 'true' },
+      () => {
+        expect(clientFormat(socket)).toBe('msgpack');
+      }
+    );
+  });
+
+  it('pushes MessagePack to a client that wrote MessagePack', () => {
+    const { socket, payload } = fakeSocket();
+    recordClientFormat(socket, 'msgpack');
+
+    writeStreamingMessage(socket, { type: 'EMIT_LOG' }, 'test');
+
+    expect(decodeMessagePack(payload())).toEqual({ type: 'EMIT_LOG' });
   });
 });

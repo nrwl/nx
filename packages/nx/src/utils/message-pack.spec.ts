@@ -24,6 +24,11 @@ describe('MessagePack codec', () => {
     ['a Date through toJSON', { at: new Date(0) }],
     ['a custom toJSON', { nested: { toJSON: () => ({ replaced: true }) } }],
     [
+      'boxed primitives',
+      // eslint-disable-next-line no-new-wrappers
+      [new String('ab'), new Number(3), new Boolean(false)],
+    ],
+    [
       'undefined, functions and symbols in an object',
       { a: undefined, b: () => 1, c: Symbol('c'), d: 1 },
     ],
@@ -101,6 +106,28 @@ describe('MessagePack codec', () => {
   it('round-trips a BigInt', () => {
     const values = [0n, 1n, -1n, 2n ** 64n, -(2n ** 130n) + 7n];
     expect(roundTrip({ values })).toEqual({ values });
+  });
+
+  it('writes the bytes the Rust reader pins in message_pack.rs', () => {
+    const value = {
+      nodes: {
+        app: { name: 'app', root: 'apps/app' },
+        lib: { name: 'lib', root: 'apps/app' },
+      },
+      deps: ['app', 'lib'],
+      computedAt: 2 ** 40,
+      ratio: 0.5,
+      size: 7n,
+      label: 'café',
+    };
+    expect(encodeMessagePack(value).toString('hex')).toBe(
+      'c186a56e6f64657382a361707082a46e616d65d40201a4726f6f74a8617070732f617070a36c696282d40202d40205d40203d40204a46465707392d40201d40205aa636f6d70757465644174cf0000010000000000a5726174696fcb3fe0000000000000a473697a65c70901000700000000000000a56c6162656ca5636166c3a9'
+    );
+  });
+
+  it('round-trips a BigInt spanning many words', () => {
+    const value = 2n ** 4000n - 12345n;
+    expect(roundTrip([value, -value])).toEqual([value, -value]);
   });
 
   it('writes a repeated string once', () => {

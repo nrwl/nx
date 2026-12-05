@@ -211,7 +211,10 @@ impl<'a> Scanner<'a> {
             }
             0xc7 => {
                 let n = self.uint(1)?;
-                let ext = self.take(n + 1)?;
+                let ext = self.take(
+                    n.checked_add(1)
+                        .ok_or_else(|| invalid("MessagePack length overflows"))?,
+                )?;
                 // 0n: the sign byte, then words that are all zero.
                 ext[0] as i8 == BIGINT_EXTENSION
                     && ext.len() > 2
@@ -248,7 +251,10 @@ impl<'a> Scanner<'a> {
                 }
                 0xc7..=0xc9 => {
                     let n = self.uint(1 << (b - 0xc7))?;
-                    self.take(n + 1)?;
+                    self.take(
+                        n.checked_add(1)
+                            .ok_or_else(|| invalid("MessagePack length overflows"))?,
+                    )?;
                     0
                 }
                 0xd4..=0xd8 => {
@@ -391,8 +397,8 @@ mod tests {
     }
 
     /// Bytes `encodeMessagePack` in `utils/message-pack.ts` writes for the value
-    /// `reads_what_the_js_encoder_writes` expects; regenerate them if the JS
-    /// encoder changes.
+    /// `reads_what_the_js_encoder_writes` expects. `message-pack.spec.ts` pins
+    /// the same bytes, so a change to either side fails a test.
     fn js_payload() -> Vec<u8> {
         let hex = [
             "c186a56e6f64657382a361707082a46e616d65d40201a4726f6f74a861707073",
