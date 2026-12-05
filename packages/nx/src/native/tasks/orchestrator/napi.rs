@@ -90,6 +90,8 @@ pub struct NativeOrchestratorTaskStatic {
     pub stream_output: bool,
     /// What `runCommandsOptionsForTask` merges, as JSON, when JSON carries it exactly
     pub run_commands_options: Option<String>,
+    /// `forkMessage`, for a task `launchTask` forks
+    pub fork_message: Option<String>,
 }
 
 #[napi(object)]
@@ -101,6 +103,10 @@ pub struct NativeOrchestratorOptions {
     pub workspace_root: String,
     /// `process.execPath`
     pub exec_path: String,
+    /// `[execPath, ...execArgv, cli]`, which forked executors run
+    pub fork_argv: Vec<String>,
+    /// `process.cwd()`, where forked executors run
+    pub fork_cwd: String,
     pub parallel: u32,
     pub bail: bool,
     pub do_not_skip_cache: bool,
@@ -341,6 +347,7 @@ impl NativeTaskOrchestrator {
                 }),
                 stream_output: s.stream_output,
                 run_commands_options: s.run_commands_options,
+                fork_message: s.fork_message,
             })
             .collect();
         let config = OrchestratorConfig {
@@ -354,6 +361,8 @@ impl NativeTaskOrchestrator {
             color_supported: options.color_supported,
             workspace_root: options.workspace_root.into(),
             exec_path: options.exec_path,
+            fork_argv: options.fork_argv,
+            fork_cwd: options.fork_cwd,
             // `process.env` writes reach the process's env
             process_env: ProcessEnv(Arc::new(
                 std::env::vars_os()

@@ -94,6 +94,7 @@ import {
   launchTask,
   type NativeForkPlan,
   planNativeFork,
+  forkMessage,
   planNativeRunCommands,
   runCommandsOptionsJson,
   type TaskLaunchContext,
@@ -340,6 +341,12 @@ export class NativeTaskOrchestrator {
         collectTaskInputs: getTaskIOService().hasTaskInputSubscribers(),
         workspaceRoot,
         execPath: process.execPath,
+        forkArgv: [
+          process.execPath,
+          ...process.execArgv,
+          this.forkedProcessTaskRunner.cliPath,
+        ],
+        forkCwd: process.cwd(),
         parallel: typeof options.parallel === 'number' ? options.parallel : 0,
         bail: !!bail,
         doNotSkipCache:
@@ -395,6 +402,15 @@ export class NativeTaskOrchestrator {
       ),
       runCommandsOptions: runCommandsOptionsJson(this.projectGraph, task),
     };
+    try {
+      result.forkMessage = forkMessage(
+        this.projectGraph,
+        task,
+        this.forkedProcessTaskRunner.verbose
+      );
+    } catch {
+      // Left to `runTask`, which throws the same way
+    }
     try {
       result.executorName =
         getExecutorNameForTask(task, this.projectGraph) ?? undefined;
@@ -1057,12 +1073,11 @@ export class NativeTaskOrchestrator {
   private plan(
     task: Task,
     streamOutput: boolean,
-    env: NodeJS.ProcessEnv,
-    ahead = false
+    env: NodeJS.ProcessEnv
   ): NativePlan | undefined {
     const context = this.launchContext();
     return (
-      planNativeRunCommands(context, task, streamOutput, env, ahead) ??
+      planNativeRunCommands(context, task, streamOutput, env) ??
       planNativeFork(context, task, streamOutput, env, () =>
         this.fullTaskGraphJson()
       )
@@ -1461,23 +1476,7 @@ export class NativeTaskOrchestrator {
       }
     },
 
-    planTasks: async ({ taskIds }: { taskIds: string[] }) => {
-      const plans: Record<string, NativePlan | null> = {};
-      for (const taskId of taskIds) {
-        const task = this.task(taskId);
-        // `processTask` sets the env before its first await
-        if (!task.hash || !this.taskSpecificEnvs.has(taskId)) {
-          plans[taskId] = null;
-          continue;
-        }
-        const { streamOutput, env } = await this.launchSettings(task);
-        // Planning a streamed task prints its command, which waits for its run
-        plans[taskId] = streamOutput
-          ? null
-          : (this.plan(task, false, env, true) ?? null);
-      }
-      return plans;
-    },
+    forkTaskGraph: async () => this.fullTaskGraphJson(),
 
     writeTaskOutput: async ({
       chunk,

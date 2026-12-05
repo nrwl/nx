@@ -187,15 +187,12 @@ function runCommandsOptionsForTask(
 /**
  * `launchTask`'s run-commands path as commands for the native orchestrator,
  * which picks a pty or plain child processes to run them. Undefined otherwise.
- * `ahead`: planned before the task starts, so a task whose planning warns is
- * left to plan again at its start.
  */
 export function planNativeRunCommands(
   context: TaskLaunchContext,
   task: Task,
   streamOutput: boolean,
-  env: NodeJS.ProcessEnv,
-  ahead = false
+  env: NodeJS.ProcessEnv
 ):
   | (PlainCommandsPlan & { kind: 'commands'; streamOutput: boolean })
   | undefined {
@@ -212,7 +209,6 @@ export function planNativeRunCommands(
   if (targetConfiguration?.executor !== 'nx:run-commands') {
     return undefined;
   }
-  const collectWarnings = context.tuiEnabled || ahead;
   let plan: PlainCommandsPlan | undefined;
   const warnings: string[] = [];
   try {
@@ -225,16 +221,15 @@ export function planNativeRunCommands(
       task.id,
       workspaceRoot,
       env,
-      collectWarnings ? (message) => warnings.push(message) : undefined
+      context.tuiEnabled ? (message) => warnings.push(message) : undefined
     );
   } catch {
     // `launchTask` reports it
     return undefined;
   }
   if (!plan) return undefined;
-  // Left to `launchTask`, which shows them in the TUI or, planned ahead,
-  // plans again at the start and logs them
-  if (collectWarnings && warnings.length > 0) return undefined;
+  // Left to `launchTask`, which shows them in the TUI
+  if (warnings.length > 0) return undefined;
   if (streamOutput) {
     output.logCommand(getPrintableCommandArgsForTask(task).join(' '));
   }
@@ -275,6 +270,31 @@ export interface NativeForkPlan {
 }
 
 /**
+ * The executor message `run-executor.js` waits for, as JSON without the task
+ * graph; undefined for a task `launchTask` runs without forking
+ */
+export function forkMessage(
+  projectGraph: ProjectGraph,
+  task: Task,
+  isVerbose: boolean
+): string | undefined {
+  const executor = getTargetConfigurationForTask(task, projectGraph)?.executor;
+  if (
+    !executor ||
+    executor === 'nx:noop' ||
+    (executor === 'nx:run-commands' &&
+      process.env.NX_RUN_COMMANDS_DIRECTLY !== 'false')
+  ) {
+    return undefined;
+  }
+  return JSON.stringify({
+    targetDescription: task.target,
+    overrides: task.overrides,
+    isVerbose,
+  });
+}
+
+/**
  * The fork `launchTask` would make, for the native orchestrator to make
  * itself; `undefined` whenever `launchTask` must start the task.
  * `taskGraphJson` is the pruned full task graph's JSON.
@@ -293,19 +313,11 @@ export function planNativeFork(
   ) {
     return undefined;
   }
-  const executor = getTargetConfigurationForTask(
-    task,
-    context.projectGraph
-  )?.executor;
-  if (
-    !executor ||
-    executor === 'nx:noop' ||
-    (executor === 'nx:run-commands' &&
-      process.env.NX_RUN_COMMANDS_DIRECTLY !== 'false')
-  ) {
+  const runner = context.forkedProcessTaskRunner;
+  const message = forkMessage(context.projectGraph, task, runner.verbose);
+  if (message === undefined) {
     return undefined;
   }
-  const runner = context.forkedProcessTaskRunner;
   const pty = runner.forksOnPseudoTerminal(
     streamOutput,
     pseudoTerminalDisabled(context, task)
@@ -314,11 +326,6 @@ export function planNativeFork(
   if (streamOutput && !pty) {
     output.logCommand(args());
   }
-  const message = JSON.stringify({
-    targetDescription: task.target,
-    overrides: task.overrides,
-    isVerbose: runner.verbose,
-  });
   return {
     kind: 'fork',
     argv: [process.execPath, ...process.execArgv, runner.cliPath],
