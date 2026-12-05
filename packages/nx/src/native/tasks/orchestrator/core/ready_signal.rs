@@ -271,11 +271,11 @@ fn ready_signal(payload: &[u8]) -> Option<(String, ReadySignal)> {
     Some((task_id, ReadySignal { url }))
 }
 
-/// The part of V8's serialization format that strings, numbers, booleans and
-/// plain objects use
 /// Deeper objects would overflow this thread's stack. `emitReadySignal` nests two
 const MAX_V8_DEPTH: usize = 32;
 
+/// The part of V8's serialization format that strings, numbers, booleans and
+/// plain objects use
 struct V8Reader<'a> {
     bytes: &'a [u8],
     at: usize,
