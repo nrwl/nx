@@ -481,8 +481,10 @@ impl NativeTaskOrchestrator {
                     );
                 let stopped = tokio::select! {
                     r = &mut loops => {
-                        if let Ok(Ok(r)) = r {
-                            r?;
+                        if let Ok(Ok(Err(e))) = r {
+                            // The loops left running must start nothing more
+                            o.request_stop();
+                            return Err(e);
                         }
                         false
                     }
