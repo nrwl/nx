@@ -1561,7 +1561,7 @@ export interface NativeOrchestratorTaskStatic {
   hash?: string
   /** `hashTaskCommand`, for a task without a custom hasher */
   commandHash?: string
-  /** `getOwnerTargetForTask` where it is not the task's own target */
+  /** `getOwnerTargetForTask`, where it found an atomized target group */
   envOwnerTarget?: Array<string>
   /** `getTaskLaunchSettings`' `streamOutput` */
   streamOutput: boolean

@@ -1,8 +1,11 @@
 //! dotenv 16.4.7's `parse` and dotenv-expand 12.0.3's `expand`, as
-//! `loadAndExpandDotEnvFile` runs them, quirks included. Names that JS finds on
-//! `Object.prototype`, such as `$__proto__`, expand as unset ones do.
+//! `loadAndExpandDotEnvFile` runs them, quirks included. Not replicated: names
+//! on `Object.prototype`, such as `$toString`, expand here as unset ones do,
+//! where JS reads the inherited property. With `DOTENV_KEY` set, dotenv reads
+//! a `.vault` file instead, which loads here refuse, and warns when it is missing.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::SystemTime;
@@ -186,6 +189,8 @@ fn expand_value(
             .or_else(|| running.get(key).map(String::as_str))
     };
     let mut result = value.to_string();
+    // Hashes, as a value can double on each pass
+    let state = RandomState::new();
     let mut seen = HashSet::new();
     let mut passes = 0;
     while let Some((start, end, expression)) = find_reference(&result) {
@@ -193,7 +198,7 @@ fn expand_value(
         if passes > MAX_PASSES {
             return None;
         }
-        seen.insert(result.clone());
+        seen.insert(state.hash_one(&result));
         let template = result[start..end].to_string();
         let splitter = operator(&expression);
         // `split(null)` and `join(null)` use the string "null"
@@ -212,10 +217,10 @@ fn expand_value(
             (rest, lookup(key))
         };
         let replacement = match value.filter(|v| !v.is_empty()) {
-            Some(value) if !seen.contains(value) => value.to_string(),
+            Some(value) if !seen.contains(&state.hash_one(value)) => value.to_string(),
             _ => default,
         };
-        result = replace_first(&result, &template, &replacement);
+        result = replace_first(&result, &template, &replacement)?;
         if running.get(key) == Some(&result) {
             break;
         }
@@ -225,6 +230,13 @@ fn expand_value(
 
 /// Each pass replaces one reference
 const MAX_PASSES: usize = 10_000;
+
+/// V8's longest string, in UTF-16 units, which never outnumber UTF-8 bytes
+#[cfg(not(test))]
+const MAX_STRING_LENGTH: usize = (1 << 29) - 24;
+/// Tests reach the limit without allocating hundreds of MB
+#[cfg(test)]
+const MAX_STRING_LENGTH: usize = 1 << 20;
 
 /// The first `${...}` or `$NAME` with no backslash before it: its span and expression
 fn find_reference(s: &str) -> Option<(usize, usize, String)> {
@@ -265,33 +277,50 @@ fn operator(expression: &str) -> Option<&'static str> {
 }
 
 /// `String.prototype.replace` with a string pattern: the first match only, with
-/// `$$`, `$&`, `` $` `` and `$'` in the replacement
-fn replace_first(s: &str, pattern: &str, replacement: &str) -> String {
+/// `$$`, `$&`, `` $` `` and `$'` in the replacement. None where JS throws
+fn replace_first(s: &str, pattern: &str, replacement: &str) -> Option<String> {
     let Some(at) = s.find(pattern) else {
-        return s.to_string();
+        return Some(s.to_string());
     };
-    let mut out = String::with_capacity(s.len() + replacement.len());
+    let parts = replacement_parts(s, at, pattern, replacement);
+    let len = s.len() - pattern.len() + parts.iter().map(|p| p.len()).sum::<usize>();
+    if len > MAX_STRING_LENGTH {
+        return None;
+    }
+    let mut out = String::with_capacity(len);
     out.push_str(&s[..at]);
-    let mut chars = replacement.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c != '$' {
-            out.push(c);
-            continue;
-        }
-        match chars.peek() {
-            Some('$') => out.push('$'),
-            Some('&') => out.push_str(pattern),
-            Some('`') => out.push_str(&s[..at]),
-            Some('\'') => out.push_str(&s[at + pattern.len()..]),
+    parts.into_iter().for_each(|p| out.push_str(p));
+    out.push_str(&s[at + pattern.len()..]);
+    Some(out)
+}
+
+/// What `replacement`'s `$$`, `$&`, `` $` `` and `$'` write for the match at `at`
+fn replacement_parts<'a>(
+    s: &'a str,
+    at: usize,
+    pattern: &'a str,
+    replacement: &'a str,
+) -> Vec<&'a str> {
+    let mut parts = vec![];
+    let mut rest = replacement;
+    while let Some(i) = rest.find('$') {
+        let (literal, tail) = rest.split_at(i);
+        parts.push(literal);
+        parts.push(match tail.as_bytes().get(1) {
+            Some(b'$') => "$",
+            Some(b'&') => pattern,
+            Some(b'`') => &s[..at],
+            Some(b'\'') => &s[at + pattern.len()..],
             _ => {
-                out.push('$');
+                parts.push("$");
+                rest = &tail[1..];
                 continue;
             }
-        }
-        chars.next();
+        });
+        rest = &tail[2..];
     }
-    out.push_str(&s[at + pattern.len()..]);
-    out
+    parts.push(rest);
+    parts
 }
 
 /// dotenv's `config` with these files' variables, then `expand`
@@ -330,9 +359,39 @@ fn signature(path: &Path) -> std::io::Result<Option<Signature>> {
 #[derive(Default)]
 pub struct DotEnvFiles {
     parsed: HashMap<PathBuf, (Signature, JsObject)>,
+    /// `DOTENV_KEY` is set, so dotenv would read a `.vault` file where one exists
+    vault_key: bool,
 }
 
 impl DotEnvFiles {
+    pub fn new(process_env: &HashMap<String, String>) -> Self {
+        Self {
+            parsed: HashMap::new(),
+            vault_key: process_env.get("DOTENV_KEY").is_some_and(|k| !k.is_empty()),
+        }
+    }
+
+    /// dotenv's `config` decrypts `file`'s vault instead, which this does not
+    fn refuse_vault(&self, file: &Path) -> anyhow::Result<()> {
+        if !self.vault_key {
+            return Ok(());
+        }
+        let vault = if file.to_string_lossy().ends_with(".vault") {
+            file.to_path_buf()
+        } else {
+            let mut vault = file.as_os_str().to_owned();
+            vault.push(".vault");
+            PathBuf::from(vault)
+        };
+        if vault.exists() {
+            anyhow::bail!(
+                "DOTENV_KEY is set and {} exists: NX_NATIVE_EXPERIMENT does not decrypt dotenv vaults",
+                vault.display()
+            );
+        }
+        Ok(())
+    }
+
     /// A file's variables; none when it is missing or unreadable, as dotenv skips it
     fn read(&mut self, path: &Path) -> Option<JsObject> {
         let signature = signature(path).ok().flatten();
@@ -354,12 +413,17 @@ impl DotEnvFiles {
     /// `loadAndExpandDotEnvFile(files, env)`: the first file to set a key wins,
     /// and `env` wins over them all
     pub fn load(&mut self, files: &[PathBuf], env: &mut impl EnvVars) -> anyhow::Result<()> {
+        // dotenv is given the files that exist
+        if let Some(last) = files.iter().rfind(|f| f.exists()) {
+            self.refuse_vault(last)?;
+        }
         let parsed: Vec<JsObject> = files.iter().filter_map(|f| self.read(f)).collect();
         apply(&parsed, env)
     }
 
     /// `loadAndExpandDotEnvFile(file, env)`, which fails when it cannot read the file
     pub fn load_file(&mut self, file: &Path, env: &mut impl EnvVars) -> anyhow::Result<()> {
+        self.refuse_vault(file)?;
         let parsed = self
             .read(file)
             .ok_or_else(|| anyhow::anyhow!("Cannot read {}", file.display()))?;
