@@ -119,6 +119,10 @@ pub struct NativeOrchestratorOptions {
     pub initiating_task_ids: Vec<String>,
     /// `initiatingProject`
     pub initiating_project: Option<String>,
+    /// Where ready signals go, when a task signals and Rust takes them
+    pub ready_signal_socket: Option<String>,
+    /// Why JS could not give a socket
+    pub ready_signal_socket_error: Option<String>,
     pub hashing_deferred_task_ids: Vec<String>,
     pub probed_producers: HashMap<String, Vec<String>>,
     /// `getReadyProducerIds` per task, from the full graph
@@ -378,6 +382,13 @@ impl NativeTaskOrchestrator {
             initiating_task_ids: options.initiating_task_ids.into_iter().collect(),
             // JS tests it for truth
             initiating_project: options.initiating_project.filter(|p| !p.is_empty()),
+            ready_signal_socket: match (
+                options.ready_signal_socket,
+                options.ready_signal_socket_error,
+            ) {
+                (_, Some(error)) => Some(Err(error)),
+                (path, None) => path.map(Ok),
+            },
             hashing_deferred_task_ids: options
                 .hashing_deferred_task_ids
                 .into_iter()

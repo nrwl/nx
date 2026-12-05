@@ -41,6 +41,7 @@ mod output_style;
 #[cfg(unix)]
 mod plain_child;
 mod plan_commands;
+mod ready_signal;
 mod run_commands;
 mod task_env;
 #[cfg(all(test, unix))]
@@ -105,6 +106,9 @@ pub struct OrchestratorConfig {
     pub initiating_task_ids: HashSet<String>,
     /// `initiatingProject`, without which a streamed fork gets no pty
     pub initiating_project: Option<String>,
+    /// The socket for ready signals, or why JS could not make one; `None`
+    /// leaves signals to JS
+    pub ready_signal_socket: Option<Result<String, String>>,
     pub hashing_deferred_task_ids: HashSet<String>,
     /// Probed producers by task id, read from the full graph
     pub probed_producers: HashMap<String, Vec<String>>,
@@ -162,6 +166,9 @@ struct State {
     readiness_holds: Vec<String>,
     cleanup: Option<Shared<LocalBoxFuture<'static, Result<(), String>>>>,
     readiness: HashMap<TaskIdx, Readiness>,
+    /// The probes this thread runs, which a stop waits for
+    probe_runs: Vec<SharedUnit>,
+    ready_signal: Option<Rc<ready_signal::ReadySignalServer>>,
     /// A readiness failure's completion, awaited by the producer's exit
     readiness_failures: HashMap<TaskIdx, SharedUnit>,
     ready_urls: HashMap<String, String>,
@@ -2380,7 +2387,7 @@ impl Orchestrator {
         // Waiters must not sit out a probe once the run is stopping
         self.abort_all_readiness().await?;
         let calls = self.calls();
-        let probes_stopped = calls.stop_readiness_probes();
+        let probes_stopped = self.stop_readiness_probes();
 
         let reason = if self.stop_requested() {
             StopReason::Interrupted
