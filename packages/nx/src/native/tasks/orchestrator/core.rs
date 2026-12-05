@@ -95,6 +95,8 @@ pub struct OrchestratorConfig {
     /// `skipNxCache` is unset or false
     pub do_not_skip_cache: bool,
     pub tui_enabled: bool,
+    /// `printsTaskOutput(resolvedOutputStyle)`: the style is not `summary`
+    pub prints_task_output: bool,
     /// `PseudoTerminal.isSupported()` and `NX_NATIVE_COMMAND_RUNNER` allow a pty
     pub pty_supported: bool,
     /// `picocolors`' `isColorSupported` in the host
@@ -175,6 +177,10 @@ struct State {
     ready_signal: Option<Rc<ready_signal::ReadySignalServer>>,
     /// A readiness failure's completion, awaited by the producer's exit
     readiness_failures: HashMap<TaskIdx, SharedUnit>,
+    /// Why a producer failed its check, appended to its kept output
+    readiness_failure_reasons: HashMap<TaskIdx, String>,
+    /// Producers whose hold was logged; each is logged once
+    waiting_logged: HashSet<String>,
     ready_urls: HashMap<String, String>,
     running_continuous: HashMap<TaskIdx, ContinuousEntry>,
     /// Group and claim of each continuous task started, kept past its entry
@@ -698,7 +704,7 @@ impl Orchestrator {
             holds
         };
         if !holds.is_empty() {
-            self.calls().on_readiness_hold(&holds).await?;
+            self.log_readiness_holds(&holds).await?;
         }
         Ok(())
     }

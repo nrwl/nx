@@ -409,12 +409,6 @@ impl HostCalls<'_> {
             .await
     }
 
-    /// Logs that dispatch holds a task for `producer_id` to be ready
-    pub async fn on_readiness_hold(&self, producer_ids: &[String]) -> anyhow::Result<()> {
-        self.call_unit("onReadinessHold", json!({ "producerIds": producer_ids }))
-            .await
-    }
-
     pub async fn set_estimated_task_timings(
         &self,
         timings: &HashMap<String, f64>,
@@ -664,16 +658,23 @@ impl HostCalls<'_> {
     }
 
     /// What `launchTask` does when a continuous task it started exits: prints
-    /// output that was not streamed and leaves it at the terminal output path
+    /// output that was not streamed and leaves it at the terminal output path,
+    /// with why it failed its check
     pub async fn continuous_task_output(
         &self,
         task_id: &str,
         code: i32,
         terminal_output: &str,
+        readiness_failure: Option<&str>,
     ) -> anyhow::Result<()> {
         self.call_unit(
             "continuousTaskOutput",
-            json!({ "taskId": task_id, "code": code, "terminalOutput": terminal_output }),
+            json!({
+                "taskId": task_id,
+                "code": code,
+                "terminalOutput": terminal_output,
+                "readinessFailure": readiness_failure,
+            }),
         )
         .await
     }
@@ -689,18 +690,6 @@ impl HostCalls<'_> {
             .await
     }
 
-    pub async fn warn_unchecked_readiness(
-        &self,
-        task_id: &str,
-        reason: &str,
-    ) -> anyhow::Result<()> {
-        self.call_unit(
-            "warnUncheckedReadiness",
-            json!({ "taskId": task_id, "reason": reason }),
-        )
-        .await
-    }
-
     pub async fn abort_readiness_probe(&self, task_id: &str) -> anyhow::Result<()> {
         self.call_unit("abortReadinessProbe", json!({ "taskId": task_id }))
             .await
@@ -710,19 +699,6 @@ impl HostCalls<'_> {
     /// probes have settled
     pub async fn stop_readiness_probes(&self) -> anyhow::Result<()> {
         self.call_unit("stopReadinessProbes", Value::Null).await
-    }
-
-    /// Prints why a producer failed its check and keeps it for its log
-    pub async fn report_readiness_failure(
-        &self,
-        task_id: &str,
-        message: &str,
-    ) -> anyhow::Result<()> {
-        self.call_unit(
-            "reportReadinessFailure",
-            json!({ "taskId": task_id, "message": message }),
-        )
-        .await
     }
 
     pub async fn set_end_time(&self, task_id: &str) -> anyhow::Result<()> {

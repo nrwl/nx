@@ -179,6 +179,7 @@ pub(super) struct SpawnedTask {
 }
 
 type OutputSender = mpsc::UnboundedSender<(String, bool)>;
+type OutputChunks = mpsc::UnboundedReceiver<(String, bool)>;
 
 /// Wakes a task's waiters however its run ends, a panic included
 struct Ended<'a>(&'a SpawnedTask);
@@ -225,9 +226,7 @@ impl SpawnedTask {
 
     /// The chunks for a JS handle, and a sender to settle once all reached
     /// JS; `None` if it already subscribed
-    pub(super) fn watch_output(
-        &self,
-    ) -> Option<(mpsc::UnboundedReceiver<(String, bool)>, oneshot::Sender<()>)> {
+    pub(super) fn watch_output(&self) -> Option<(OutputChunks, oneshot::Sender<()>)> {
         let mut watch = self.output_watch.borrow_mut();
         if watch.is_some() {
             return None;

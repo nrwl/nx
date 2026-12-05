@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import type { ProjectGraph } from '../config/project-graph';
@@ -461,6 +461,63 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
       expect(readFileSync(file, 'utf8')).toBe('serving\n');
       expect(orchestrator.tasksWithPersistedOutput.has(task.id)).toBe(true);
       expect(recorded).toEqual([task.id]);
+    });
+
+    describe('with why the server failed its check', () => {
+      const keptWith = (fields: Record<string, unknown>) => {
+        const file = join(mkdtempSync(join(tmpdir(), 'nx-output-')), 'out');
+        const recordTerminalOutputs = vi.fn();
+        const { orchestrator } = orchestratorFor(null, {
+          streamsOutput: () => true,
+          cache: { temporaryOutputPath: () => file, recordTerminalOutputs },
+          options: { lifeCycle: {} },
+          ...fields,
+        });
+        return { orchestrator, file, recordTerminalOutputs };
+      };
+
+      it('should keep it after the output of a server Rust ran', () => {
+        const { orchestrator, file, recordTerminalOutputs } = keptWith({});
+
+        orchestrator.continuousTaskOutput({
+          taskId: task.id,
+          code: 1,
+          terminalOutput: 'serving\n',
+          readinessFailure: 'Not ready.',
+        });
+
+        expect(readFileSync(file, 'utf8')).toBe('serving\n\nNot ready.\n');
+        expect(recordTerminalOutputs).toHaveBeenCalledWith([
+          { hash: task.hash, size: 20 },
+        ]);
+      });
+
+      it('should keep it after the output of a server JS ran', async () => {
+        const { orchestrator, file } = keptWith({
+          native: { continuousTaskExited: vi.fn(async () => 'Not ready.') },
+          continuousTaskExitHandled: new Map(),
+          releaseRow: () => {},
+          // The fixture stubs it
+          trackContinuousExit: (NativeTaskOrchestrator.prototype as any)
+            .trackContinuousExit,
+        });
+        // The runner's own exit handler wrote the transcript
+        writeFileSync(file, 'serving\n');
+        let exit: (code: number) => Promise<void> = async () => {};
+        orchestrator.trackContinuousExit(
+          task,
+          { onExit: (cb: typeof exit) => (exit = cb) },
+          true
+        );
+
+        await exit(1);
+
+        expect(orchestrator.native.continuousTaskExited).toHaveBeenCalledWith(
+          task.id,
+          1
+        );
+        expect(readFileSync(file, 'utf8')).toBe('serving\n\nNot ready.\n');
+      });
     });
 
     it('should not print streamed output again, nor keep it for a task with no hash', () => {

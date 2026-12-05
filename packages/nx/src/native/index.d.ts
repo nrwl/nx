@@ -245,8 +245,11 @@ export declare class NativeTaskOrchestrator {
   watchContinuousOutput(taskId: string): Promise<undefined>
   /** Resolves once the exit of a continuous task this thread started is handled */
   continuousTaskExitHandled(taskId: string): Promise<undefined>
-  /** A continuous task's process exited; resolves once that is handled */
-  continuousTaskExited(taskId: string, code: number): Promise<undefined>
+  /**
+   * A continuous task's process exited; resolves once that is handled,
+   * with why it failed its check
+   */
+  continuousTaskExited(taskId: string, code: number): Promise<string | undefined | null>
   readinessVerdict(taskId: string, verdict: NativeProbeVerdict): Promise<undefined>
   /** Kills the children this orchestrator spawned, for a process exit hook */
   killSpawnedProcesses(): void
@@ -1543,6 +1546,8 @@ export interface NativeOrchestratorOptions {
   bail: boolean
   doNotSkipCache: boolean
   tuiEnabled: boolean
+  /** `printsTaskOutput(resolvedOutputStyle)` */
+  printsTaskOutput: boolean
   /** `picocolors`' `isColorSupported` */
   colorSupported: boolean
   cacheFailures: boolean
