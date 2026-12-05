@@ -149,9 +149,8 @@ pub fn deserialize<T: DeserializeOwned>(payload: &[u8]) -> Result<T> {
     };
     match format_of(payload) {
         Format::Json => serde_json::from_slice(payload).map_err(|e| failed(e.to_string())),
-        Format::MessagePack => {
-            message_pack::deserialize(payload).map_err(|e| failed(e.to_string()))
-        }
+        Format::MessagePack => message_pack::deserialize(payload, max_message_size())
+            .map_err(|e| failed(e.to_string())),
         Format::V8 => Err(failed(
             "The Nx daemon sent a v8-serialized message, which only Node can read".into(),
         )),

@@ -72,6 +72,32 @@ describe('MessagePack codec', () => {
     ]);
   });
 
+  it('reads map16 and array16 headers, which the Rust writer uses', () => {
+    // rmpv writes a map or array of 16 to 65535 entries with a 16-bit length.
+    const entries = Array.from({ length: 16 }, (_, i) => [`k${i}`, i] as const);
+    const map = Buffer.concat([
+      Buffer.from([0xc1, 0xde, 0x00, 0x10]),
+      ...entries.map(([k, v]) =>
+        Buffer.from([0xa0 | k.length, ...Buffer.from(k), v])
+      ),
+    ]);
+    expect(decodeMessagePack(map)).toEqual(Object.fromEntries(entries));
+
+    const array = Buffer.from([
+      0xc1,
+      0xdc,
+      0x00,
+      0x10,
+      ...Array(16).fill(0x07),
+    ]);
+    expect(decodeMessagePack(array)).toEqual(Array(16).fill(7));
+  });
+
+  it('refuses a payload nested past the depth limit', () => {
+    const nested = Buffer.from([0xc1, ...Array(600).fill(0x91), 0xc0]);
+    expect(() => decodeMessagePack(nested)).toThrow(/nested deeper/);
+  });
+
   it('round-trips a BigInt', () => {
     const values = [0n, 1n, -1n, 2n ** 64n, -(2n ** 130n) + 7n];
     expect(roundTrip({ values })).toEqual({ values });

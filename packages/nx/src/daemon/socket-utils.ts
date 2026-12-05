@@ -110,8 +110,9 @@ function serializeAs(data: any, format: SerializationFormat): Buffer {
 
 /**
  * Serialize using `preferred`, falling back between JSON and the binary format
- * when it throws. Neither subsumes the other: JSON cannot represent a BigInt
- * and hits the max string length far sooner, while v8 cannot clone a function.
+ * when it throws. JSON cannot represent a BigInt and hits the max string length
+ * far sooner. v8 cannot clone a function, and MessagePack refuses a value
+ * nested past its depth limit, so each binary format can still fall back.
  *
  * @param data Data to serialize
  * @param preferred Format to attempt first
