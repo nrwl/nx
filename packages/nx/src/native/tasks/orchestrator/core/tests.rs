@@ -1317,7 +1317,8 @@ fn planned_fork(
     block_on(async {
         o.init().await.unwrap();
         o.load_task_envs(&[0]).await;
-        match o.plan_in_rust(0, &HashMap::new()).await {
+        // `plan_fork`: its TUI rows have no TUI handle
+        match o.plan_fork(0, &HashMap::new()).await {
             Some((TaskPlan::Fork(plan), logged)) => (plan, logged),
             _ => panic!("Rust planned no fork for {id}"),
         }
@@ -1449,6 +1450,42 @@ fn a_streamed_run_commands_task_logs_its_command_after_start_tasks() {
         ]
     );
     assert_eq!(post_run_results(&host)["streamed"].0["status"], "success");
+}
+
+#[test]
+fn js_plans_tasks_under_a_tui_it_holds_itself() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        run_commands_options: HashMap::from([(
+            "a".to_string(),
+            r#"{ "overrides": {}, "options": { "command": "echo a" } }"#.to_string(),
+        )]),
+        fork_messages: HashMap::from([("b".to_string(), r#"{"target":"x"}"#.to_string())]),
+        ..Default::default()
+    };
+    let (host, mut o) = orchestrator(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE), ("b", NONE)],
+        1,
+        false,
+    );
+    // `nativeTui` is false: no `AppLifeCycle` came with the TUI
+    Rc::get_mut(&mut o).unwrap().config.tui_enabled = true;
+    block_on(async {
+        o.init().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 0))
+            .await
+            .expect("the run finishes")
+            .unwrap();
+    });
+    let log = host.log.borrow();
+    for id in ["a", "b"] {
+        assert!(log.contains(&format!("runTask {id}")), "{log:#?}");
+    }
 }
 
 #[test]

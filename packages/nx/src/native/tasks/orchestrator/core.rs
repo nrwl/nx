@@ -1150,6 +1150,10 @@ impl Orchestrator {
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
     ) -> Option<(TaskPlan, Option<String>)> {
+        // A TUI JS holds itself has no panes here
+        if self.config.tui_enabled && self.config.tui.is_none() {
+            return None;
+        }
         match self.plan_run_commands(task, extra_env) {
             Some(planned) => Some(planned),
             None => self.plan_fork(task, extra_env).await,
