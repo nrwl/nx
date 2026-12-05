@@ -1,11 +1,14 @@
-//! `combineOptionsForExecutor` with `nx:run-commands`' schema, for the
-//! keywords that schema uses
+//! `combineOptionsForExecutor`, for any executor's schema
 
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use super::js_value::{JsObject, JsValue};
+use super::js_value::{JsObject, JsValue, array_index, string_to_number};
 
-type Object = JsObject<JsValue>;
+mod js_regex;
+mod validate;
+
+pub(crate) type Object = JsObject<JsValue>;
 
 /// nx ships it with its native binary
 static RUN_COMMANDS_SCHEMA: LazyLock<JsValue> = LazyLock::new(|| {
@@ -29,19 +32,93 @@ pub(crate) const OBJECT_PROTOTYPE: [&str; 12] = [
     "toLocaleString",
 ];
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExecutorOptions {
+    pub options: Object,
+    /// What `warnDeprecations` passes `logger.warn`, in order
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CombineError {
+    /// `combineOptionsForExecutor` throws `message`, having logged `warnings`
+    Thrown {
+        message: String,
+        warnings: Vec<String>,
+    },
+    /// Only JS knows what it returns or throws for this input
+    Unmirrored(String),
+}
+
+enum Fail {
+    Thrown(String),
+    Unmirrored(String),
+}
+
+type Check<T = ()> = Result<T, Fail>;
+
+fn thrown<T>(message: String) -> Check<T> {
+    Err(Fail::Thrown(message))
+}
+
+fn unmirrored<T>(reason: impl Into<String>) -> Check<T> {
+    Err(Fail::Unmirrored(reason.into()))
+}
+
+/// `combineOptionsForExecutor`, from `{ overrides, configuration, options,
+/// configurations }` and the schema `normalizeExecutorSchema` returns
+pub fn combine_options_for_executor(
+    task: &JsValue,
+    schema: &JsValue,
+    default_project_name: Option<&str>,
+    relative_cwd: Option<&str>,
+    verbose: bool,
+) -> Result<ExecutorOptions, CombineError> {
+    let mut warnings = vec![];
+    let combined = combine(
+        task,
+        schema,
+        default_project_name,
+        relative_cwd,
+        verbose,
+        &mut warnings,
+    );
+    match combined {
+        Ok(options) => Ok(ExecutorOptions { options, warnings }),
+        Err(Fail::Thrown(message)) => Err(CombineError::Thrown { message, warnings }),
+        Err(Fail::Unmirrored(reason)) => Err(CombineError::Unmirrored(reason)),
+    }
+}
+
 /// `runCommandsOptionsForTask`, from the JSON of `{ overrides, configuration,
 /// options, configurations }`. Errors are for the executor to report, and so
 /// is input that only JS reads exactly.
 pub fn run_commands_options(input: &str, verbose: bool) -> Result<Object, String> {
-    let input: JsValue = serde_json::from_str(input).map_err(|e| e.to_string())?;
-    let part = |key| field(&input, key).filter(|v| **v != JsValue::Null);
+    let task: JsValue = serde_json::from_str(input).map_err(|e| e.to_string())?;
+    match combine_options_for_executor(&task, &RUN_COMMANDS_SCHEMA, None, None, verbose) {
+        Ok(ExecutorOptions { options, warnings }) if warnings.is_empty() => Ok(options),
+        Ok(_) => Err("JS logs deprecation warnings".into()),
+        Err(CombineError::Thrown { message, .. }) => Err(message),
+        Err(CombineError::Unmirrored(reason)) => Err(reason),
+    }
+}
+
+fn combine(
+    task: &JsValue,
+    schema: &JsValue,
+    default_project_name: Option<&str>,
+    relative_cwd: Option<&str>,
+    verbose: bool,
+    warnings: &mut Vec<String>,
+) -> Check<Object> {
+    let part = |key| field(task, key).filter(|v| **v != JsValue::Null);
     let Some(JsValue::Object(overrides)) = part("overrides") else {
-        return Err("The task has no overrides object".into());
+        return unmirrored("The task has no overrides object");
     };
     let options = match part("options") {
         Some(JsValue::Object(options)) => options.clone(),
         None => Object::default(),
-        Some(_) => return Err("JS spreads options that are not an object".into()),
+        Some(_) => return unmirrored("JS spreads options that are not an object"),
     };
     let mut configuration = None;
     if let (Some(name), Some(configurations)) = (
@@ -49,12 +126,12 @@ pub fn run_commands_options(input: &str, verbose: bool) -> Result<Object, String
         part("configurations").filter(|c| c.truthy()),
     ) {
         let JsValue::Object(configurations) = configurations else {
-            return Err("JS indexes configurations that are not an object".into());
+            return unmirrored("JS indexes configurations that are not an object");
         };
         configuration = configurations.get(&name.template()).filter(|c| c.truthy());
     }
     if configuration.is_some_and(|c| c.as_object().is_none()) {
-        return Err("JS assigns a configuration that is not an object".into());
+        return unmirrored("JS assigns a configuration that is not an object");
     }
     for value in [part("overrides"), part("options"), configuration]
         .into_iter()
@@ -67,23 +144,41 @@ pub fn run_commands_options(input: &str, verbose: bool) -> Result<Object, String
         .into_iter()
         .find(|key| OBJECT_PROTOTYPE.contains(&camel_case(key).as_str()))
     {
-        return Err(format!("'{key}' names a property JS objects inherit"));
+        return unmirrored(format!("'{key}' names a property JS objects inherit"));
     }
-    combine_options_for_executor(
-        overrides,
-        options,
-        configuration,
-        &RUN_COMMANDS_SCHEMA,
-        verbose,
-    )
+    let Some(JsValue::Object(properties)) = field(schema, "properties") else {
+        return unmirrored("JS reads properties that are not an object");
+    };
+    inherited_key(schema)?;
+    let definitions = field(schema, "definitions").filter(|d| d.truthy());
+
+    let r = coerce_types_in_options(convert_to_camel_case(overrides, properties), properties)?;
+    let r = convert_aliases(&r, properties)?;
+    let mut combined = options;
+    if let Some(JsValue::Object(configuration)) = configuration {
+        assign(&mut combined, configuration);
+    }
+    let mut combined = convert_aliases(&combined, properties)?;
+    assign(&mut combined, &r);
+    convert_smart_defaults_into_named_params(
+        &mut combined,
+        properties,
+        default_project_name,
+        relative_cwd,
+    )?;
+    warn_deprecations(&combined, properties, warnings);
+    validate::set_defaults(&mut combined, properties, definitions)?;
+    validate::validate_object(&combined, schema, definitions)?;
+    apply_verbosity(&mut combined, schema, properties, verbose);
+    Ok(combined)
 }
 
-fn inherited_key(value: &JsValue) -> Result<(), String> {
+fn inherited_key(value: &JsValue) -> Check {
     match value {
         JsValue::Object(object) => {
             for (key, value) in object.entries() {
                 if OBJECT_PROTOTYPE.contains(&key.as_str()) {
-                    return Err(format!("'{key}' names a property JS objects inherit"));
+                    return unmirrored(format!("'{key}' names a property JS objects inherit"));
                 }
                 inherited_key(value)?;
             }
@@ -96,10 +191,6 @@ fn inherited_key(value: &JsValue) -> Result<(), String> {
 
 fn field<'a>(value: &'a JsValue, key: &str) -> Option<&'a JsValue> {
     value.as_object()?.get(key)
-}
-
-fn properties(schema: &JsValue) -> Option<&Object> {
-    field(schema, "properties")?.as_object()
 }
 
 fn is(value: Option<&JsValue>, s: &str) -> bool {
@@ -131,25 +222,6 @@ fn assign(target: &mut Object, source: &Object) {
     }
 }
 
-fn combine_options_for_executor(
-    overrides: &Object,
-    mut combined: Object,
-    configuration: Option<&JsValue>,
-    schema: &JsValue,
-    verbose: bool,
-) -> Result<Object, String> {
-    let r = coerce_types_in_options(convert_to_camel_case(overrides, schema), schema);
-    if let Some(JsValue::Object(configuration)) = configuration {
-        assign(&mut combined, configuration);
-    }
-    assign(&mut combined, &r);
-    convert_smart_defaults_into_named_params(&mut combined, schema)?;
-    set_defaults(&mut combined, schema);
-    validate_object(&combined, schema)?;
-    apply_verbosity(&mut combined, schema, verbose);
-    Ok(combined)
-}
-
 fn camel_case(input: &str) -> String {
     let dash = input.find('-').map(|i| input[..i].encode_utf16().count());
     if dash.is_none_or(|i| i <= 1) {
@@ -176,289 +248,237 @@ fn camel_case(input: &str) -> String {
     out
 }
 
-fn convert_to_camel_case(parsed: &Object, schema: &JsValue) -> Object {
+fn convert_to_camel_case(parsed: &Object, properties: &Object) -> Object {
     let mut out = Object::default();
     for (key, value) in parsed.entries() {
         let camel = camel_case(&key);
-        let known = properties(schema)
-            .and_then(|p| p.get(&camel))
-            .is_some_and(JsValue::truthy);
+        let known = properties.get(&camel).is_some_and(JsValue::truthy);
         out.set(if known { &camel } else { &key }, value.clone());
     }
     out
 }
 
-fn coerce_types_in_options(mut opts: Object, schema: &JsValue) -> Object {
-    for key in opts.keys() {
-        let description = properties(schema).and_then(|p| p.get(&key));
-        if let Some(value) = opts.get(&key).cloned() {
-            opts.set(&key, coerce_type(description, value));
+/// `findSchemaForProperty`: the property `name` is or is an alias of
+fn find_schema_for_property<'a>(
+    name: &str,
+    properties: &'a Object,
+) -> Check<Option<(String, &'a JsValue)>> {
+    if let Some(description) = properties.get(name) {
+        return Ok(Some((name.to_string(), description)));
+    }
+    let name = JsValue::String(name.to_string());
+    for (key, description) in properties.entries() {
+        if *description == JsValue::Null {
+            return unmirrored("JS reads the alias of a null property schema");
+        }
+        let alias = field(description, "alias").is_some_and(|a| strict_equals(a, &name));
+        let aliases = field(description, "aliases")
+            .and_then(JsValue::as_array)
+            .is_some_and(|a| includes(a, &name));
+        if alias || aliases {
+            return Ok(Some((key, description)));
         }
     }
-    opts
+    Ok(None)
 }
 
-fn coerce_type(prop: Option<&JsValue>, value: JsValue) -> JsValue {
+fn coerce_types_in_options(mut opts: Object, properties: &Object) -> Check<Object> {
+    for key in opts.keys() {
+        let description = find_schema_for_property(&key, properties)?.map(|(_, d)| d);
+        if let Some(value) = opts.get(&key).cloned() {
+            opts.set(&key, coerce_type(description, value)?);
+        }
+    }
+    Ok(opts)
+}
+
+fn normalized_primitive_type(ty: Option<&JsValue>) -> Option<&str> {
+    match ty?.as_str()? {
+        "integer" => Some("number"),
+        ty => Some(ty),
+    }
+}
+
+fn coerce_type(prop: Option<&JsValue>, value: JsValue) -> Check<JsValue> {
     let (Some(prop), JsValue::String(text)) = (prop.filter(|p| p.truthy()), &value) else {
-        return value;
+        return Ok(value);
     };
     if let Some(one_of) = field(prop, "oneOf").filter(|o| o.truthy()) {
-        for alternative in one_of.as_array().unwrap_or_default() {
-            let coerced = coerce_type(Some(alternative), value.clone());
-            if !strict_equals(&coerced, &value) {
-                return coerced;
+        match one_of {
+            JsValue::Array(alternatives) => {
+                for alternative in alternatives {
+                    let coerced = coerce_type(Some(alternative), value.clone())?;
+                    if !strict_equals(&coerced, &value) {
+                        return Ok(coerced);
+                    }
+                }
             }
+            JsValue::Object(_) => return unmirrored("JS reads a oneOf object by its length"),
+            // Its characters, or nothing, are no schemas to coerce to
+            _ => {}
         }
-        return value;
+        return Ok(value);
     }
     let ty = field(prop, "type");
-    if is(ty, "boolean") && (text.contains("true") || text.contains("false")) {
-        return JsValue::Bool(text == "true");
+    if let Some(JsValue::Array(types)) = ty {
+        for ty in types {
+            let mut rule = Object::default();
+            rule.set("type", ty.clone());
+            let coerced = coerce_type(Some(&JsValue::Object(rule)), value.clone())?;
+            if !strict_equals(&coerced, &value) {
+                return Ok(coerced);
+            }
+        }
+        return Ok(value);
+    }
+    let primitive = normalized_primitive_type(ty);
+    if primitive == Some("boolean") && (text.contains("true") || text.contains("false")) {
+        return Ok(JsValue::Bool(text == "true"));
+    }
+    if primitive == Some("number") {
+        let number = string_to_number(text);
+        if !number.is_nan() {
+            return Ok(JsValue::Number(number));
+        }
     }
     if is(ty, "array") {
         let items = field(prop, "items").filter(|items| items.as_array().is_none());
-        return JsValue::Array(
-            text.split(',')
-                .map(|v| coerce_type(items, JsValue::String(v.to_string())))
-                .collect(),
-        );
+        return text
+            .split(',')
+            .map(|v| coerce_type(items, JsValue::String(v.to_string())))
+            .collect::<Check<_>>()
+            .map(JsValue::Array);
     }
-    value
+    Ok(value)
+}
+
+fn convert_aliases(opts: &Object, properties: &Object) -> Check<Object> {
+    let mut out = Object::default();
+    for (key, value) in opts.entries() {
+        match find_schema_for_property(&key, properties)? {
+            Some((name, _)) => out.set(&name, value.clone()),
+            None => out.set(&key, value.clone()),
+        }
+    }
+    Ok(out)
+}
+
+enum Argv {
+    Items(Vec<JsValue>),
+    /// A truthy number or boolean, which has no positions
+    Primitive,
+}
+
+/// `argv[index]`, and the key it reads
+fn positional_arg(argv: &Argv, index: Option<&JsValue>) -> Check<Option<(String, JsValue)>> {
+    let key = index.map_or("undefined".into(), JsValue::template);
+    let at = array_index(&key);
+    match argv {
+        Argv::Items(items) if at.is_some() => Ok(at
+            .and_then(|i| items.get(i as usize))
+            .map(|v| (key, v.clone()))),
+        Argv::Items(items) if key == "length" => {
+            Ok(Some((key, JsValue::Number(items.len() as f64))))
+        }
+        Argv::Primitive if at.is_some() || key == "length" => Ok(None),
+        // Prototypes hold methods under other names
+        _ => unmirrored(format!("JS reads '{key}' of '_' as a positional argument")),
+    }
 }
 
 fn convert_smart_defaults_into_named_params(
     opts: &mut Object,
-    schema: &JsValue,
-) -> Result<(), String> {
-    for (key, description) in properties(schema).into_iter().flat_map(Object::entries) {
-        let source = field(description, "$default").and_then(|d| field(d, "$source"));
-        if is(source, "unparsed") {
+    properties: &Object,
+    default_project_name: Option<&str>,
+    relative_cwd: Option<&str>,
+) -> Check {
+    let argv = match opts.get("_").filter(|a| a.truthy()) {
+        None => Argv::Items(vec![]),
+        Some(JsValue::Array(items)) => Argv::Items(items.clone()),
+        Some(JsValue::String(_)) => return unmirrored("JS reads a string '_' as its characters"),
+        Some(JsValue::Object(_)) => return unmirrored("JS reads an object '_' by its length"),
+        Some(_) => Argv::Primitive,
+    };
+    let project = default_project_name.filter(|p| !p.is_empty());
+    let cwd = relative_cwd
+        .filter(|c| !c.is_empty())
+        .map(|c| c.replace('\\', "/"));
+    let mut used = HashSet::new();
+    for (key, description) in properties.entries() {
+        let default = match description {
+            JsValue::Null => return unmirrored("JS reads $default of a null property schema"),
+            description => field(description, "$default"),
+        };
+        if default == Some(&JsValue::Null) {
+            return unmirrored("JS reads $source of a null $default");
+        }
+        let source = default.and_then(|d| field(d, "$source"));
+        let unset = !opts.contains(&key);
+        let positional = match unset && is(source, "argv") {
+            true => positional_arg(&argv, default.and_then(|d| field(d, "index")))?,
+            false => None,
+        };
+        if let Some((index, value)) = positional.filter(|(_, value)| value.truthy()) {
+            used.insert(index);
+            opts.set(&key, coerce_type(Some(description), value)?);
+        } else if is(source, "unparsed") {
             let unparsed = opts
                 .get("__overrides_unparsed__")
                 .filter(|u| u.truthy())
                 .cloned()
                 .unwrap_or(JsValue::Array(vec![]));
             opts.set(&key, unparsed);
+        } else if unset
+            && is(source, "projectName")
+            && let Some(project) = project
+        {
+            opts.set(&key, JsValue::String(project.to_string()));
+        } else if unset
+            && let Some(cwd) = &cwd
+            && ((is(field(description, "format"), "path")
+                && field(description, "visible") == Some(&JsValue::Bool(false)))
+                || is(source, "workingDirectory"))
+        {
+            opts.set(&key, JsValue::String(cwd.clone()));
         }
     }
-    // No property reads a positional argument, so all are left over
-    match opts.get("_") {
-        Some(JsValue::Array(argv)) if !argv.is_empty() => {}
-        Some(JsValue::Object(_)) => return Err("JS reads an object '_' by its length".into()),
-        Some(argv @ JsValue::String(_)) if argv.truthy() => {
-            return Err("JS reads a string '_' as its characters".into());
-        }
-        _ => {
-            opts.remove("_");
-        }
+    let left_over: Vec<JsValue> = match argv {
+        Argv::Items(items) => items
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| !used.contains(&i.to_string()))
+            .map(|(_, item)| item)
+            .collect(),
+        Argv::Primitive => vec![],
+    };
+    if left_over.is_empty() {
+        opts.remove("_");
+    } else {
+        opts.set("_", JsValue::Array(left_over));
     }
     opts.remove("__overrides_unparsed__");
     Ok(())
 }
 
-fn set_defaults(opts: &mut Object, schema: &JsValue) {
-    if let Some(properties) = properties(schema) {
-        set_defaults_in_object(opts, properties);
-    }
-}
-
-fn set_defaults_in_object(opts: &mut Object, properties: &Object) {
-    for (name, description) in properties.entries() {
-        set_property_default(opts, &name, description);
-    }
-}
-
-fn set_property_default(opts: &mut Object, name: &str, schema: &JsValue) {
-    let empty = Object::default();
-    let mut default = None;
-    if is(field(schema, "type"), "array") {
-        let items = field(schema, "items").filter(|i| i.truthy());
-        let value_is_truthy = opts.get(name).is_some_and(JsValue::truthy);
-        if value_is_truthy && items.is_some_and(|i| is(field(i, "type"), "object")) {
-            let item_properties = items.and_then(properties).unwrap_or(&empty);
-            if let Some(JsValue::Array(values)) = opts.get_mut(name) {
-                for value in values {
-                    if let JsValue::Object(value) = value {
-                        set_defaults_in_object(value, item_properties);
-                    }
-                }
+fn warn_deprecations(opts: &Object, properties: &Object, warnings: &mut Vec<String>) {
+    for key in opts.keys() {
+        let deprecated = properties
+            .get(&key)
+            .and_then(|d| field(d, "x-deprecated"))
+            .filter(|d| d.truthy());
+        match deprecated {
+            Some(JsValue::String(why)) => {
+                warnings.push(format!("Option \"{key}\" is deprecated: {why}"))
             }
-        } else if !value_is_truthy && field(schema, "default").is_some_and(JsValue::truthy) {
-            default = field(schema, "default");
-        }
-    } else {
-        if !opts.contains(name) {
-            default = field(schema, "default");
-        }
-        if is(field(schema, "type"), "object")
-            && let Some(JsValue::Object(value)) = opts.get_mut(name)
-        {
-            set_defaults_in_object(value, properties(schema).unwrap_or(&empty));
-        }
-    }
-    // An invalid default is left unset
-    if let Some(default) = default
-        && validate_property(name, default, Some(schema)).is_ok()
-    {
-        opts.set(name, default.clone());
-    }
-}
-
-fn invalid_schema(name: &str, schema: &JsValue) -> String {
-    format!(
-        "Property '{name}' does not match the schema.\n{}'",
-        schema.stringify_pretty()
-    )
-}
-
-fn validate_object(opts: &Object, schema: &JsValue) -> Result<(), String> {
-    if let Some(one_of) = field(schema, "oneOf").filter(|o| o.truthy()) {
-        let mut matches = vec![];
-        let mut errors = vec![];
-        for description in one_of.as_array().unwrap_or_default() {
-            match validate_object(opts, description) {
-                Ok(()) => matches.push(description.stringify()),
-                Err(e) => errors.push(e),
-            }
-        }
-        let list = |items: Vec<String>| {
-            items
-                .iter()
-                .map(|item| format!(" - {item}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        let opts_json = || JsValue::Object(opts.clone()).stringify_pretty();
-        if matches.is_empty() {
-            return Err(format!(
-                "Options did not match schema: {}.\nPlease fix 1 of the following errors:\n{}",
-                opts_json(),
-                list(errors)
-            ));
-        }
-        if matches.len() > 1 {
-            return Err(format!(
-                "Options did not match schema: {}.\nShould only match one of \n{}",
-                opts_json(),
-                list(matches)
-            ));
-        }
-    }
-    for required in field(schema, "required")
-        .and_then(JsValue::as_array)
-        .unwrap_or_default()
-    {
-        let required = required.template();
-        if !opts.contains(&required) {
-            return Err(format!("Required property '{required}' is missing"));
-        }
-    }
-    let empty = Object::default();
-    let known = properties(schema).unwrap_or(&empty);
-    let additional = field(schema, "additionalProperties");
-    if additional.is_some_and(|a| *a != JsValue::Bool(true)) {
-        for (key, value) in opts.entries().filter(|(key, _)| !known.contains(key)) {
-            if key == "_" {
-                return Err(format!(
-                    "Schema does not support positional arguments. Argument '{}' found",
-                    value.template()
-                ));
-            }
-            match additional {
-                Some(JsValue::Bool(false)) => {
-                    return Err(format!("'{key}' is not found in schema"));
-                }
-                Some(additional @ JsValue::Object(_)) => {
-                    validate_property(&key, value, Some(additional))?
-                }
-                _ => {}
-            }
-        }
-    }
-    for (key, value) in opts.entries() {
-        validate_property(&key, value, known.get(&key))?;
-    }
-    Ok(())
-}
-
-/// `{ type: schema.type, ...rule }`
-fn with_type(schema: &JsValue, rule: &JsValue) -> JsValue {
-    let mut merged = Object::default();
-    if let Some(ty) = field(schema, "type").or_else(|| field(rule, "type")) {
-        merged.set("type", ty.clone());
-    }
-    if let JsValue::Object(rule) = rule {
-        assign(&mut merged, rule);
-    }
-    JsValue::Object(merged)
-}
-
-fn validate_property(name: &str, value: &JsValue, schema: Option<&JsValue>) -> Result<(), String> {
-    let Some(schema) = schema.filter(|s| s.truthy()) else {
-        return Ok(());
-    };
-    if let Some(rules) = field(schema, "oneOf").filter(|r| r.truthy()) {
-        let Some(rules) = rules.as_array() else {
-            return Err("Invalid schema file. oneOf must be an array.".into());
-        };
-        let passing = rules
-            .iter()
-            .filter(|rule| validate_property(name, value, Some(&with_type(schema, rule))).is_ok())
-            .count();
-        if passing != 1 {
-            return Err(invalid_schema(name, schema));
-        }
-        return Ok(());
-    }
-
-    let ty = field(schema, "type");
-    match value {
-        JsValue::String(_) | JsValue::Number(_) | JsValue::Bool(_) => {
-            let does_not_match = format!(
-                "Property '{name}' does not match the schema. '{}'",
-                value.template()
-            );
-            if let Some(ty) = ty.filter(|t| t.truthy())
-                && ty.as_str() != Some(value.type_of())
-            {
-                return Err(format!("{does_not_match} should be a '{}'.", ty.template()));
-            }
-            if let Some(allowed) = field(schema, "enum").filter(|e| e.truthy())
-                && !includes(allowed.as_array().unwrap_or_default(), value)
-            {
-                return Err(format!(
-                    "{does_not_match} should be one of {}.",
-                    allowed.template()
-                ));
-            }
-            Ok(())
-        }
-        JsValue::Array(values) => {
-            if !is(ty, "array") {
-                return Err(invalid_schema(name, schema));
-            }
-            let any = JsValue::Object(Object::default());
-            let items = field(schema, "items")
-                .filter(|i| i.truthy())
-                .unwrap_or(&any);
-            values
-                .iter()
-                .try_for_each(|value| validate_property(name, value, Some(items)))
-        }
-        JsValue::Null if is(ty, "null") => Ok(()),
-        JsValue::Null => Err(invalid_schema(name, schema)),
-        JsValue::Object(object) => {
-            if !is(ty, "object") {
-                return Err(invalid_schema(name, schema));
-            }
-            validate_object(object, schema)
+            Some(_) => warnings.push(format!("Option \"{key}\" is deprecated.")),
+            None => {}
         }
     }
 }
 
-fn apply_verbosity(options: &mut Object, schema: &JsValue, verbose: bool) {
+fn apply_verbosity(options: &mut Object, schema: &JsValue, properties: &Object, verbose: bool) {
     let open = field(schema, "additionalProperties") == Some(&JsValue::Bool(true))
-        || properties(schema).is_some_and(|p| p.contains("verbose"));
+        || properties.contains("verbose");
     if open && verbose {
         options.set("verbose", JsValue::Bool(true));
     }
