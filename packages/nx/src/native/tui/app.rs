@@ -2408,9 +2408,18 @@ impl App {
                         .unwrap_or(TaskStatus::NotStarted);
                     if matches!(task_status, TaskStatus::NotStarted | TaskStatus::Skipped) {
                         // Task is pending - handle keys in dependency view
-                        if let Some(dep_state) = &mut self.dependency_view_states[pane_idx]
-                            && let Some(action) = dep_state.handle_key_event(key)
-                        {
+                        let Some(dep_state) = &mut self.dependency_view_states[pane_idx] else {
+                            return Ok(());
+                        };
+                        if key.code == KeyCode::Char('c') {
+                            let message = if copy_to_clipboard(&dep_state.body_text) {
+                                "Output copied"
+                            } else {
+                                "Copy failed"
+                            };
+                            self.terminal_pane_data[pane_idx].status_message =
+                                Some((message.to_string(), std::time::Instant::now()));
+                        } else if let Some(action) = dep_state.handle_key_event(key) {
                             self.dispatch_action(action);
                         }
                         return Ok(());
@@ -4946,6 +4955,7 @@ mod tests {
             dep_row_hits: Vec::new(),
             dep_row_x_range: (0, 0),
             selection_area: None,
+            body_text: String::new(),
         });
         app.mouse_regions = vec![MouseRegion {
             rect: Rect::new(20, 0, 40, 8),

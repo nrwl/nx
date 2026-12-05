@@ -38,6 +38,8 @@ pub struct DependencyViewState {
     /// Inner text region from the last render, used to bound a drag-based text
     /// selection over the dependency view (mirrors the task list).
     pub selection_area: Option<ratatui::layout::Rect>,
+    /// Plain text of the pane body from the last render, copied by `c`.
+    pub body_text: String,
 }
 
 impl DependencyViewState {
@@ -79,6 +81,7 @@ impl DependencyViewState {
             dep_row_hits: Vec::new(),
             dep_row_x_range: (0, 0),
             selection_area: None,
+            body_text: String::new(),
         }
     }
 
@@ -197,14 +200,9 @@ impl DependencyViewState {
                 }
                 None
             }
-            // Show hint for keys that users might expect to work but don't in dependency view
-            KeyCode::Char('i') | KeyCode::Char('c') => Some(Action::ShowHint(
-                "This task hasn't started yet. Keyboard shortcuts will be available once the task begins running.".to_string(),
-            )),
+            KeyCode::Char('i') => Some(self.no_output_hint()),
             KeyCode::Char('a') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                Some(Action::ShowHint(
-                    "This task hasn't started yet. Keyboard shortcuts will be available once the task begins running.".to_string(),
-                ))
+                Some(self.no_output_hint())
             }
             KeyCode::PageUp => {
                 if has_scrollable_content && self.scroll_offset > 0 {
@@ -222,6 +220,16 @@ impl DependencyViewState {
             }
             _ => None,
         }
+    }
+
+    /// Hint for the output shortcuts, which a task without output can't honor.
+    fn no_output_hint(&self) -> Action {
+        let message = if self.task_status == TaskStatus::Skipped {
+            "This task was skipped and will not run, so it has no output to interact with."
+        } else {
+            "This task hasn't started yet. Keyboard shortcuts will be available once the task begins running."
+        };
+        Action::ShowHint(message.to_string())
     }
 }
 
@@ -507,13 +515,19 @@ impl<'a> DependencyView<'a> {
     }
 
     /// Render the no dependencies message
-    fn render_no_dependencies(&self, state: &DependencyViewState, area: Rect, buf: &mut Buffer) {
+    fn render_no_dependencies(
+        &self,
+        state: &mut DependencyViewState,
+        area: Rect,
+        buf: &mut Buffer,
+    ) {
         let (message, color) = match state.task_status {
             TaskStatus::Skipped => ("Skipped.", THEME.warning),
             _ => ("Waiting for available thread...", THEME.success),
         };
         let no_deps_style = Self::apply_focus_styling(Style::default().fg(color), state.is_focused);
 
+        state.body_text = message.to_string();
         let no_deps_message = vec![Line::from(vec![Span::styled(message, no_deps_style)])];
 
         let paragraph = NxParagraph::new(no_deps_message)
@@ -638,6 +652,12 @@ impl<'a> DependencyView<'a> {
             }
             lines.push(Line::from(spans));
         }
+
+        state.body_text = lines
+            .iter()
+            .map(|line| line.to_string().trim_end().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
 
         // Calculate scrolling parameters
         let content_height = lines.len();
@@ -867,6 +887,7 @@ mod tests {
             dep_row_hits: Vec::new(),
             dep_row_x_range: (0, 0),
             selection_area: None,
+            body_text: String::new(),
         };
 
         let readiness_map = HashMap::new();
@@ -927,6 +948,7 @@ mod tests {
             dep_row_hits: Vec::new(),
             dep_row_x_range: (0, 0),
             selection_area: None,
+            body_text: String::new(),
         };
 
         let readiness_map = HashMap::new();
@@ -1215,6 +1237,7 @@ mod tests {
             dep_row_hits: Vec::new(),
             dep_row_x_range: (0, 0),
             selection_area: None,
+            body_text: String::new(),
         }
     }
 
@@ -1442,6 +1465,57 @@ mod tests {
     }
 
     #[test]
+    fn test_skipped_body_text_holds_the_reason_and_dependencies() {
+        let task_graph = TaskGraph {
+            dependencies: HashMap::from([("app:e2e".to_string(), edges_to(&["lib:build"]))]),
+            ..empty_task_graph()
+        };
+        let mut state = readiness_state(&["lib:build"]);
+        state.task_status = TaskStatus::Skipped;
+        let status_map = HashMap::from([("lib:build".to_string(), TaskStatus::Failure)]);
+
+        render_view(
+            &task_graph,
+            &mut state,
+            &status_map,
+            &HashMap::new(),
+            &HashMap::new(),
+        );
+
+        let lines: Vec<&str> = state.body_text.lines().collect();
+        assert_eq!(lines[0], "Skipped because lib:build failed.");
+        assert_eq!(lines[1], "");
+        assert!(lines[2].ends_with("lib:build"), "{:?}", lines[2]);
+        assert_eq!(lines.len(), 3);
+    }
+
+    #[test]
+    fn test_output_keys_hint_matches_the_task_status() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let hint = |status: TaskStatus, key: KeyEvent| {
+            let mut state = readiness_state(&[]);
+            state.task_status = status;
+            match state.handle_key_event_with_viewport(key, 10) {
+                Some(Action::ShowHint(message)) => message,
+                other => panic!("expected a hint, got {other:?}"),
+            }
+        };
+        let i = KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE);
+        let ctrl_a = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
+
+        for key in [i, ctrl_a] {
+            assert!(hint(TaskStatus::Skipped, key).contains("will not run"));
+            assert!(hint(TaskStatus::NotStarted, key).contains("hasn't started yet"));
+        }
+
+        let mut state = readiness_state(&[]);
+        state.task_status = TaskStatus::Skipped;
+        let c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE);
+        assert_eq!(state.handle_key_event_with_viewport(c, 10), None);
+    }
+
+    #[test]
     fn test_task_without_dependencies_shows_its_status() {
         for (status, message, color) in [
             (TaskStatus::Skipped, "Skipped.", THEME.warning),
@@ -1463,6 +1537,7 @@ mod tests {
             );
             assert_eq!(rows_of(&buf)[2], message);
             assert_eq!(first_text_cell(&buf, 2).fg, color, "{message}");
+            assert_eq!(state.body_text, message);
         }
     }
 }
