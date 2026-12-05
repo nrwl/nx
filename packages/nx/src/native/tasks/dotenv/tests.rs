@@ -106,7 +106,7 @@ fn a_vault_dotenv_would_decrypt_fails_the_load() {
     assert_eq!(sorted(env), pairs(&[("A", "plain")]));
     std::fs::write(dir.path().join(".env.build.vault"), "DOTENV_VAULT_CI=x").unwrap();
     let error = DotEnvFiles::new(&key)
-        .load(&[first.clone(), second], &mut HashMap::new())
+        .load(&[first.clone(), second.clone()], &mut HashMap::new())
         .unwrap_err();
     assert!(
         error.to_string().starts_with("DOTENV_KEY is set and "),
@@ -115,9 +115,17 @@ fn a_vault_dotenv_would_decrypt_fails_the_load() {
     // Without the key dotenv reads the plain files
     let mut env = HashMap::new();
     DotEnvFiles::new(&HashMap::new())
-        .load(&[first], &mut env)
+        .load(std::slice::from_ref(&first), &mut env)
         .unwrap();
     assert_eq!(sorted(env), pairs(&[("A", "plain")]));
+    // With both files there, only `.env`'s vault counts
+    std::fs::write(&second, "B=plain").unwrap();
+    std::fs::remove_file(dir.path().join(".env.vault")).unwrap();
+    let mut env = HashMap::new();
+    DotEnvFiles::new(&key)
+        .load(&[first, second], &mut env)
+        .unwrap();
+    assert_eq!(sorted(env), pairs(&[("A", "plain"), ("B", "plain")]));
 }
 
 #[test]

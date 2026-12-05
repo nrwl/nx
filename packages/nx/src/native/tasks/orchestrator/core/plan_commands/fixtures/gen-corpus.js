@@ -229,56 +229,60 @@ function generate(
   const base = { PATH: '/usr/bin:/bin', HOME: '/home/u', FOO: 'base' };
   const execPath = process.execPath;
   process.execPath = EXEC_PATH;
-  // What random input reaches too rarely
-  const cases = [
-    [{ command: 'echo', envFile: `${fx}/.env.d` }, ['NX_SKIP_NX_CACHE']],
-    [
-      { command: 'echo', envFile: `${fx}/.env.d` },
-      ['NX_SKIP_NX_CACHE', 'NX_TASK_TARGET_CONFIGURATION'],
-    ],
-    [{ command: 'echo', ratio: 9.290599270658301, b: 'x', '+1': 'y' }],
-    // As a literal it trips oxlint, which reads it as ...881.3
-    [{ command: 'echo', big: Number('824975079681881.2') }],
-  ].map(([options, undefinedKeys]) =>
-    evaluate(
-      { overrides: { __overrides_unparsed__: [] }, options },
-      false,
-      base,
-      undefinedKeys
-    )
-  );
-  cases.push(
-    evaluate(
-      {
-        overrides: {
-          __overrides_unparsed__: ['--args=--cwd sub', '--', '--cwd', 'sub'],
-          args: '--cwd sub',
+  let cases;
+  try {
+    // What random input reaches too rarely
+    cases = [
+      [{ command: 'echo', envFile: `${fx}/.env.d` }, ['NX_SKIP_NX_CACHE']],
+      [
+        { command: 'echo', envFile: `${fx}/.env.d` },
+        ['NX_SKIP_NX_CACHE', 'NX_TASK_TARGET_CONFIGURATION'],
+      ],
+      [{ command: 'echo', ratio: 9.290599270658301, b: 'x', '+1': 'y' }],
+      // As a literal it trips oxlint, which reads it as ...881.3
+      [{ command: 'echo', big: Number('824975079681881.2') }],
+    ].map(([options, undefinedKeys]) =>
+      evaluate(
+        { overrides: { __overrides_unparsed__: [] }, options },
+        false,
+        base,
+        undefinedKeys
+      )
+    );
+    cases.push(
+      evaluate(
+        {
+          overrides: {
+            __overrides_unparsed__: ['--args=--cwd sub', '--', '--cwd', 'sub'],
+            args: '--cwd sub',
+          },
+          options: { command: 'echo' },
         },
-        options: { command: 'echo' },
-      },
-      false,
-      base
-    )
-  );
-  for (let i = 0; i < count; i++) {
-    const unparsed = some(argForms, 3).flat();
-    const overrides = { __overrides_unparsed__: unparsed };
-    if (rand() < 0.3) overrides.foo = pick(['ov', true]);
-    if (rand() < 0.15) overrides._ = pick([['p1'], []]);
-    const input = { overrides, options: options() };
-    const verbose = rand() < 0.1;
-    const baseEnv = { ...base, NX_PREFIX_OUTPUT: '1' };
-    if (rand() < 0.3) baseEnv.NX_LOAD_DOT_ENV_FILES = pick(['false', 'true']);
-    if (rand() < 0.1) delete baseEnv.PATH;
-    if (rand() < 0.1) baseEnv.Path = '/win';
-    // `getEnvVariablesForTask` holds these undefined, which JSON drops
-    const undefinedKeys = [
-      'NX_SKIP_NX_CACHE',
-      'NX_TASK_TARGET_CONFIGURATION',
-    ].filter(() => rand() < 0.4);
-    cases.push(evaluate(input, verbose, baseEnv, undefinedKeys));
+        false,
+        base
+      )
+    );
+    for (let i = 0; i < count; i++) {
+      const unparsed = some(argForms, 3).flat();
+      const overrides = { __overrides_unparsed__: unparsed };
+      if (rand() < 0.3) overrides.foo = pick(['ov', true]);
+      if (rand() < 0.15) overrides._ = pick([['p1'], []]);
+      const input = { overrides, options: options() };
+      const verbose = rand() < 0.1;
+      const baseEnv = { ...base, NX_PREFIX_OUTPUT: '1' };
+      if (rand() < 0.3) baseEnv.NX_LOAD_DOT_ENV_FILES = pick(['false', 'true']);
+      if (rand() < 0.1) delete baseEnv.PATH;
+      if (rand() < 0.1) baseEnv.Path = '/win';
+      // `getEnvVariablesForTask` holds these undefined, which JSON drops
+      const undefinedKeys = [
+        'NX_SKIP_NX_CACHE',
+        'NX_TASK_TARGET_CONFIGURATION',
+      ].filter(() => rand() < 0.4);
+      cases.push(evaluate(input, verbose, baseEnv, undefinedKeys));
+    }
+  } finally {
+    process.execPath = execPath;
   }
-  process.execPath = execPath;
   return { execPath: EXEC_PATH, colorSupported: false, cases };
 }
 

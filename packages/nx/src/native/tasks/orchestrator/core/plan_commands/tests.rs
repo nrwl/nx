@@ -174,7 +174,7 @@ fn leaves_an_env_file_that_sets_a_key_js_holds_undefined_to_js() {
     // JS expands `A` to "", as its `undefined` hides the file's value
     assert_eq!(
         plan(&input, &[]).unwrap_err(),
-        "JS leaves NX_TASK_TARGET_CONFIGURATION undefined, which hides the envFile's value"
+        "JS leaves NX_TASK_TARGET_CONFIGURATION undefined, which hides it from references in the envFile"
     );
     let planned = plan(&input, &[("NX_TASK_TARGET_CONFIGURATION", "dev")]).unwrap();
     assert_eq!(planned.env["A"], "dev");
@@ -241,6 +241,7 @@ fn matches_plan_plain_commands_on_a_corpus() {
     let fixtures = &fixtures[1..fixtures.len() - 1];
     let mut dotenv = DotEnvFiles::default();
     let mut failures = 0;
+    let mut planned = 0;
     let mut left_to_js: HashMap<String, usize> = HashMap::new();
     for case in corpus.cases {
         let input = case.input.get().replace("$FIXTURES", fixtures);
@@ -258,7 +259,7 @@ fn matches_plan_plain_commands_on_a_corpus() {
         });
         let want = &case.plan;
         match got {
-            Ok(plan) if plan_json(&plan) == *want => {}
+            Ok(plan) if plan_json(&plan) == *want => planned += 1,
             Err(_) if want.is_null() => {}
             Err(reason) => *left_to_js.entry(reason).or_default() += 1,
             Ok(plan) => {
@@ -271,4 +272,6 @@ fn matches_plan_plain_commands_on_a_corpus() {
     }
     eprintln!("Left to JS: {left_to_js:#?}");
     assert_eq!(failures, 0);
+    // Declining is always safe, so only this catches a slide into it
+    assert!(planned >= 78, "Rust plans only {planned} of the corpus");
 }
