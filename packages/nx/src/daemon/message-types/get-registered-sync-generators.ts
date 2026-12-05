@@ -1,9 +1,12 @@
+import type { DaemonRequest } from './generated/daemon-messages';
+
 export const GET_REGISTERED_SYNC_GENERATORS =
   'GET_REGISTERED_SYNC_GENERATORS' as const;
 
-export type HandleGetRegisteredSyncGeneratorsMessage = {
-  type: typeof GET_REGISTERED_SYNC_GENERATORS;
-};
+export type HandleGetRegisteredSyncGeneratorsMessage = Extract<
+  DaemonRequest,
+  { type: typeof GET_REGISTERED_SYNC_GENERATORS }
+>;
 
 export function isHandleGetRegisteredSyncGeneratorsMessage(
   message: unknown

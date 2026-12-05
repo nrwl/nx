@@ -1,9 +1,11 @@
+import type { DaemonRequest } from './generated/daemon-messages';
+
 export const GET_NX_WORKSPACE_FILES = 'GET_NX_WORKSPACE_FILES' as const;
 
-export type HandleNxWorkspaceFilesMessage = {
-  type: typeof GET_NX_WORKSPACE_FILES;
-  projectRootMap: Record<string, string>;
-};
+export type HandleNxWorkspaceFilesMessage = Extract<
+  DaemonRequest,
+  { type: typeof GET_NX_WORKSPACE_FILES }
+>;
 
 export function isHandleNxWorkspaceFilesMessage(
   message: unknown

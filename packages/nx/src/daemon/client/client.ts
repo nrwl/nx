@@ -64,6 +64,14 @@ import {
   RESET_CONFIGURE_AI_AGENTS_STATUS,
 } from '../message-types/configure-ai-agents';
 import { DaemonMessage } from '../message-types/daemon-message';
+import type {
+  ChangedFile,
+  DaemonEnvelope,
+  DaemonRequest,
+  FileWatcherChanges,
+  FileWatcherConfig,
+  HashTasksRequest,
+} from '../message-types/generated/daemon-messages';
 import {
   FLUSH_SYNC_GENERATOR_CHANGES_TO_DISK,
   type HandleFlushSyncGeneratorChangesToDiskMessage,
@@ -159,6 +167,7 @@ import {
 } from './daemon-socket-messenger';
 
 import { getDaemonEnv, getDaemonSpawnEnv } from './daemon-environment';
+import { nativeExperimentEnabled } from '../../utils/native-experiment';
 
 /** A refused connect: the errno, and the path it was made against. */
 type ConnectRefusal = {
@@ -171,10 +180,7 @@ declare global {
 }
 
 export type UnregisterCallback = () => void;
-export type ChangedFile = {
-  path: string;
-  type: 'create' | 'update' | 'delete';
-};
+export type { ChangedFile };
 
 export enum DaemonStatus {
   CONNECTING,
@@ -261,23 +267,10 @@ export class DaemonClient {
     string,
     (
       error: Error | null | 'reconnecting' | 'reconnected' | 'closed',
-      data: {
-        changedProjects: string[];
-        changedFiles: ChangedFile[];
-      } | null
+      data: FileWatcherChanges | null
     ) => void
   > = new Map();
-  private fileWatcherConfigs: Map<
-    string,
-    {
-      watchProjects: string[] | 'all';
-      includeGlobalWorkspaceFiles?: boolean;
-      includeDependencies?: boolean;
-      allowPartialGraph?: boolean;
-      includeFiles?: string[];
-      excludeFiles?: string[];
-    }
-  > = new Map();
+  private fileWatcherConfigs: Map<string, FileWatcherConfig> = new Map();
 
   // Shared project graph listener connection state
   private projectGraphListenerMessenger: DaemonSocketMessenger | undefined;
@@ -396,7 +389,9 @@ export class DaemonClient {
   }
 
   async requestShutdown(): Promise<void> {
-    return this.sendToDaemonViaQueue({ type: 'REQUEST_SHUTDOWN' });
+    return this.sendToDaemonViaQueue({
+      type: 'REQUEST_SHUTDOWN',
+    } satisfies DaemonRequest);
   }
 
   async getProjectGraphAndSourceMaps(): Promise<{
@@ -407,7 +402,7 @@ export class DaemonClient {
     try {
       const response = await this.sendWithGraphSpinner({
         type: 'REQUEST_PROJECT_GRAPH',
-      });
+      } satisfies DaemonRequest);
       return {
         projectGraph: response.projectGraph,
         sourceMaps: response.sourceMaps,
@@ -419,10 +414,6 @@ export class DaemonClient {
         throw e;
       }
     }
-  }
-
-  async getAllFileData(): Promise<FileData[]> {
-    return await this.sendToDaemonViaQueue({ type: 'REQUEST_FILE_DATA' });
   }
 
   hashTasks(
@@ -437,14 +428,14 @@ export class DaemonClient {
     return this.sendToDaemonViaQueue({
       type: 'HASH_TASKS',
       runnerOptions,
-      perTaskEnvs,
+      perTaskEnvs: perTaskEnvs as HashTasksRequest['perTaskEnvs'],
       ...withoutTaskResults(tasks, taskGraph),
       cwd,
       collectInputs,
       // An External cannot cross the socket: the version names the stored set
       // to hash from. Absent means native hashing.
       ultracacheConfigurationsVersion,
-    });
+    } satisfies DaemonRequest);
   }
 
   hashTasksUpfront(
@@ -459,29 +450,19 @@ export class DaemonClient {
     return this.sendToDaemonViaQueue({
       type: 'HASH_TASKS_UPFRONT',
       runnerOptions,
-      perTaskEnvs,
+      perTaskEnvs: perTaskEnvs as HashTasksRequest['perTaskEnvs'],
       ...withoutTaskResults(tasks, taskGraph),
       cwd,
       collectInputs,
       ultracacheConfigurationsVersion,
-    });
+    } satisfies DaemonRequest);
   }
 
   async registerFileWatcher(
-    config: {
-      watchProjects: string[] | 'all';
-      includeGlobalWorkspaceFiles?: boolean;
-      includeDependencies?: boolean;
-      allowPartialGraph?: boolean;
-      includeFiles?: string[];
-      excludeFiles?: string[];
-    },
+    config: FileWatcherConfig,
     callback: (
       error: Error | null | 'reconnecting' | 'reconnected' | 'closed',
-      data: {
-        changedProjects: string[];
-        changedFiles: ChangedFile[];
-      } | null
+      data: FileWatcherChanges | null
     ) => void
   ): Promise<UnregisterCallback> {
     try {
@@ -623,9 +604,9 @@ export class DaemonClient {
         }
         this.fileWatcherMessenger.sendMessage({
           type: 'REGISTER_FILE_WATCHER',
-          config: this.fileWatcherConfigs.get(callbackId),
+          config: this.fileWatcherConfigs.get(callbackId)!,
           registrationId: callbackId,
-        });
+        } satisfies DaemonRequest);
       } catch (error) {
         fail(error);
       }
@@ -815,7 +796,7 @@ export class DaemonClient {
         this.fileWatcherMessenger.sendMessage({
           type: 'REGISTER_FILE_WATCHER',
           config: cfg,
-        });
+        } satisfies DaemonRequest);
       }
 
       // Successfully reconnected - notify callbacks
@@ -855,7 +836,7 @@ export class DaemonClient {
       if (this.projectGraphListenerMessenger) {
         this.projectGraphListenerMessenger.sendMessage({
           type: REGISTER_PROJECT_GRAPH_LISTENER,
-        });
+        } satisfies DaemonRequest);
         return;
       }
 
@@ -910,7 +891,7 @@ export class DaemonClient {
       );
       this.projectGraphListenerMessenger.sendMessage({
         type: REGISTER_PROJECT_GRAPH_LISTENER,
-      });
+      } satisfies DaemonRequest);
     });
 
     // Return unregister function
@@ -1036,7 +1017,7 @@ export class DaemonClient {
       // Re-register
       this.projectGraphListenerMessenger.sendMessage({
         type: REGISTER_PROJECT_GRAPH_LISTENER,
-      });
+      } satisfies DaemonRequest);
 
       // Successfully reconnected - notify callbacks
       clientLogger.log(`[ProjectGraphListener] Reconnected successfully`);
@@ -1061,23 +1042,21 @@ export class DaemonClient {
       type: 'PROCESS_IN_BACKGROUND',
       requirePath,
       data,
-    });
+    } satisfies DaemonRequest);
   }
 
   recordOutputsHashBatch(entries: TaskOutputs[]): Promise<any> {
     return this.sendToDaemonViaQueue({
       type: 'RECORD_OUTPUTS_HASH_BATCH',
       data: entries,
-    });
+    } satisfies DaemonRequest);
   }
 
-  outputsHashesMatchBatch(
-    entries: { outputs: string[]; hash: string }[]
-  ): Promise<boolean[]> {
+  outputsHashesMatchBatch(entries: TaskOutputs[]): Promise<boolean[]> {
     return this.sendToDaemonViaQueue({
       type: 'OUTPUTS_HASHES_MATCH_BATCH',
       data: entries,
-    });
+    } satisfies DaemonRequest);
   }
 
   glob(globs: string[], exclude?: string[]): Promise<string[]> {
@@ -1406,7 +1385,7 @@ export class DaemonClient {
     }
   }
 
-  private async sendToDaemonViaQueue<T extends DaemonMessage>(
+  protected async sendToDaemonViaQueue<T extends DaemonMessage>(
     messageToDaemon: T,
     spinner?: DelayedSpinner
   ): Promise<any> {
@@ -1634,7 +1613,7 @@ export class DaemonClient {
     // the first message sent to the daemon includes an env prop
     // that updates the process.env values on the daemon.
     if (!this.envReflectionSent && !global.NX_PLUGIN_WORKER) {
-      message.env = getDaemonEnv();
+      message.env = getDaemonEnv() as DaemonEnvelope['env'];
       this.envReflectionSent = true;
     }
     await this.startDaemonIfNecessary();
@@ -1670,7 +1649,7 @@ export class DaemonClient {
     });
   }
 
-  private async registerDaemonProcessWithMetricsService(
+  protected async registerDaemonProcessWithMetricsService(
     daemonPid: number | null
   ) {
     if (!daemonPid) {
@@ -1890,7 +1869,17 @@ export class DaemonClient {
   }
 }
 
-export const daemonClient = new DaemonClient();
+export const daemonClient: DaemonClient = createDaemonClient();
+
+function createDaemonClient(): DaemonClient {
+  if (!nativeExperimentEnabled()) {
+    return new DaemonClient();
+  }
+  // Required here: native-client.ts extends DaemonClient, which must exist first.
+  const { NativeDaemonClient } =
+    require('./native-client') as typeof import('./native-client');
+  return new NativeDaemonClient();
+}
 
 export function isDaemonEnabled() {
   return daemonClient.enabled();
@@ -1970,6 +1959,6 @@ export function daemonProcessException(message: string) {
   return error;
 }
 
-function errorMessage(e: unknown): string {
+export function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }

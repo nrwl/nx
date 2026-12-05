@@ -1,8 +1,7 @@
-import { Task, TaskGraph } from '../../config/task-graph';
 import { getCachedSerializedProjectGraphPromise } from './project-graph-incremental-recomputation';
 import { InProcessTaskHasher } from '../../hasher/task-hasher';
 import { readNxJson } from '../../config/configuration';
-import type { UltracacheConfigurationVersion } from '../message-types/ultracache-configuration-version';
+import type { HashTasksRequest } from '../message-types/generated/daemon-messages';
 import { getUltracacheConfigurationsForVersion } from './ultracache-configuration-state';
 import { planningContextFor } from './planning-context';
 
@@ -12,16 +11,6 @@ import { planningContextFor } from './planning-context';
  */
 let storedProjectGraph: any = null;
 let storedHasher: InProcessTaskHasher | null = null;
-
-interface HashTasksPayload {
-  runnerOptions: any;
-  tasks: Task[];
-  taskGraph: TaskGraph;
-  perTaskEnvs: Record<string, NodeJS.ProcessEnv>;
-  cwd: string;
-  collectInputs?: boolean;
-  ultracacheConfigurationsVersion?: UltracacheConfigurationVersion;
-}
 
 async function getHasher(runnerOptions: any): Promise<InProcessTaskHasher> {
   const { error, projectGraph, rustReferences } =
@@ -46,7 +35,7 @@ async function getHasher(runnerOptions: any): Promise<InProcessTaskHasher> {
   return storedHasher;
 }
 
-export async function handleHashTasks(payload: HashTasksPayload) {
+export async function handleHashTasks(payload: HashTasksRequest) {
   const hasher = await getHasher(payload.runnerOptions);
   const response = await hasher.hashTasks(
     payload.tasks,
@@ -64,7 +53,7 @@ export async function handleHashTasks(payload: HashTasksPayload) {
   };
 }
 
-export async function handleHashTasksUpfront(payload: HashTasksPayload) {
+export async function handleHashTasksUpfront(payload: HashTasksRequest) {
   const hasher = await getHasher(payload.runnerOptions);
   const response = await hasher.hashTasksUpfront(
     payload.tasks,

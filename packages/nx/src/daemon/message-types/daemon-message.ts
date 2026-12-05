@@ -1,17 +1,7 @@
 import { posix, win32 } from 'node:path';
+import type { DaemonMessage } from './generated/daemon-messages';
 
-export type DaemonMessage = {
-  type: string;
-  env?: NodeJS.ProcessEnv;
-  /**
-   * Stamped centrally by `DaemonSocketMessenger.sendMessage`, not by the ~30
-   * sites that construct messages — hence optional. It can also be absent on a
-   * message that predates the field, which is why `isForeignWorkspaceMessage`
-   * treats `undefined` as "not foreign".
-   */
-  workspaceRoot?: string;
-  data?: any;
-};
+export type { DaemonMessage } from './generated/daemon-messages';
 
 export function isDaemonMessage(msg: unknown): msg is DaemonMessage {
   return typeof msg === 'object' && msg !== null && 'type' in msg;

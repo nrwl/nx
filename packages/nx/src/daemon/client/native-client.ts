@@ -1,0 +1,304 @@
+import { ProjectGraphError } from '../../project-graph/error-types';
+import {
+  describeMessage,
+  parseMessage,
+} from '../../utils/consume-messages-from-socket';
+import type { DelayedSpinner } from '../../utils/delayed-spinner';
+import { isSandbox } from '../../utils/is-sandbox';
+import { output } from '../../utils/output';
+import { getPluginResolveConditionNodeArgs } from '../../plugins/js/utils/typescript';
+import { nativeExperimentEnabled } from '../../utils/native-experiment';
+import { nxVersion } from '../../utils/versions';
+import { workspaceRoot } from '../../utils/workspace-root';
+import {
+  NativeDaemonClient as NativeBinding,
+  type NativeDaemonLauncher,
+  type NativeDaemonSubscriptionEvent,
+} from '../../native';
+import { join } from 'path';
+import type { DaemonMessage } from '../message-types/daemon-message';
+import type {
+  FileWatcherChanges,
+  FileWatcherConfig,
+} from '../message-types/generated/daemon-messages';
+import { sandboxSocketHint } from '../sandbox-socket-hint';
+import {
+  DAEMON_DIR_FOR_CURRENT_WORKSPACE,
+  DAEMON_OUTPUT_LOG_FILE,
+} from '../tmp-dir';
+import {
+  DaemonClient,
+  daemonPermissionException,
+  daemonProcessException,
+  errorMessage,
+  type UnregisterCallback,
+  WatcherFailedError,
+} from './client';
+import { VersionMismatchError } from './daemon-socket-messenger';
+import { getDaemonEnv, getDaemonSpawnEnv } from './daemon-environment';
+
+type SubscriptionCallback<T> = (
+  error: Error | null | 'reconnecting' | 'reconnected' | 'closed',
+  data: T | null
+) => void;
+
+interface NativeErrorDetails {
+  code: string;
+  message: string;
+  socketPath?: string;
+  detail?: string;
+  tail?: string;
+}
+
+/**
+ * The daemon client behind `NX_NATIVE_EXPERIMENT`. Messages are built by
+ * `DaemonClient`; connecting, starting, reconnecting and subscribing happen in
+ * Rust (`native/daemon`).
+ */
+export class NativeDaemonClient extends DaemonClient {
+  private native: NativeBinding | undefined;
+
+  private binding(): NativeBinding {
+    this.native ??= new NativeBinding(
+      {
+        workspaceRoot,
+        daemonDir: DAEMON_DIR_FOR_CURRENT_WORKSPACE,
+        nxVersion,
+        isPluginWorker: !!global.NX_PLUGIN_WORKER,
+        nativeExperiment: nativeExperimentEnabled(),
+        launcher: global.NX_PLUGIN_WORKER ? undefined : daemonLauncher(),
+      },
+      async () => definedEntries(getDaemonSpawnEnv()),
+      async () => definedEntries(getDaemonEnv()),
+      ({ level, message }) =>
+        console[level as 'log' | 'warn' | 'error'](message),
+      (pid) => this.registerDaemonProcessWithMetricsService(pid ?? null)
+    );
+    return this.native;
+  }
+
+  protected override async sendToDaemonViaQueue<T extends DaemonMessage>(
+    messageToDaemon: T,
+    spinner?: DelayedSpinner
+  ): Promise<any> {
+    let response: Buffer;
+    try {
+      response = await this.binding().send(
+        messageToDaemon.type,
+        JSON.stringify(messageToDaemon),
+        spinner ? (message) => spinner.setMessage(message) : undefined
+      );
+    } catch (e) {
+      throw toClientError(e);
+    }
+    let parsed: any;
+    try {
+      parsed = parseMessage<any>(response);
+    } catch (e) {
+      throw daemonProcessException(
+        [
+          'Could not deserialize response from Nx daemon.',
+          `Message: ${errorMessage(e)}`,
+          '\n',
+          'Received:',
+          describeMessage(response, { from: 'end' }),
+          '\n',
+        ].join('\n')
+      );
+    }
+    if (parsed?.error) {
+      throw parsed.error;
+    }
+    return parsed;
+  }
+
+  override async registerFileWatcher(
+    config: FileWatcherConfig,
+    callback: SubscriptionCallback<FileWatcherChanges>
+  ): Promise<UnregisterCallback> {
+    try {
+      await this.getProjectGraphAndSourceMaps();
+    } catch (e) {
+      if (!(config.allowPartialGraph && e instanceof ProjectGraphError)) {
+        throw e;
+      }
+    }
+    return this.subscribe(() =>
+      this.binding().registerFileWatcher(JSON.stringify(config), (event) =>
+        forward(event, callback)
+      )
+    );
+  }
+
+  override async registerProjectGraphRecomputationListener(
+    callback: Parameters<
+      DaemonClient['registerProjectGraphRecomputationListener']
+    >[0]
+  ): Promise<UnregisterCallback> {
+    return this.subscribe(() =>
+      this.binding().registerProjectGraphListener((event) =>
+        forward(event, callback)
+      )
+    );
+  }
+
+  private async subscribe(
+    register: () => Promise<number>
+  ): Promise<UnregisterCallback> {
+    let id: number;
+    try {
+      id = await register();
+    } catch (e) {
+      throw toClientError(e);
+    }
+    return () => this.binding().unsubscribe(id);
+  }
+
+  override async isServerAvailable(): Promise<boolean> {
+    try {
+      return await this.binding().isServerAvailable();
+    } catch (e) {
+      throw toClientError(e);
+    }
+  }
+
+  override async startInBackground(): Promise<number> {
+    try {
+      return await this.binding().startInBackground();
+    } catch (e) {
+      throw toClientError(e);
+    }
+  }
+
+  override async stop(): Promise<void> {
+    try {
+      this.binding().stop();
+    } catch (e) {
+      const error = toClientError(e);
+      output.error({
+        title:
+          (error instanceof Error && error.message) ||
+          'Something unexpected went wrong when stopping the daemon server',
+      });
+    }
+  }
+
+  override reset() {
+    super.reset();
+    void this.native?.reset();
+  }
+}
+
+/** How to start a daemon. None of it changes during a run. */
+function daemonLauncher(): NativeDaemonLauncher {
+  return {
+    program: process.execPath,
+    args: [
+      ...getPluginResolveConditionNodeArgs(),
+      join(__dirname, '../server/start.js'),
+    ],
+    cwd: workspaceRoot,
+    logFile: DAEMON_OUTPUT_LOG_FILE,
+  };
+}
+
+function forward<T>(
+  event: NativeDaemonSubscriptionEvent,
+  callback: SubscriptionCallback<T>
+) {
+  switch (event.kind) {
+    case 'data': {
+      let data: T;
+      try {
+        data = parseMessage<T>(event.data!);
+      } catch (e) {
+        return callback(e instanceof Error ? e : new Error(String(e)), null);
+      }
+      return callback(null, data);
+    }
+    case 'watcherFailed':
+      return callback(new WatcherFailedError(event.message!), null);
+    case 'error':
+      // `nx watch` and `nx graph --watch` exit on a version change only when
+      // they see this type.
+      return callback(
+        event.code === 'DAEMON_VERSION_MISMATCH'
+          ? new VersionMismatchError()
+          : new Error(event.message),
+        null
+      );
+    case 'reconnecting':
+    case 'reconnected':
+    case 'closed':
+      return callback(event.kind, null);
+  }
+}
+
+function definedEntries(env: NodeJS.ProcessEnv): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (value !== undefined) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+/** Rebuilds the error the TS client throws for the same failure. */
+function toClientError(e: unknown): unknown {
+  let details: NativeErrorDetails;
+  try {
+    details = JSON.parse((e as Error).message);
+  } catch {
+    return e;
+  }
+  switch (details.code) {
+    case 'DAEMON_VERSION_MISMATCH':
+      return new VersionMismatchError();
+    case 'DAEMON_CONNECT_PERMISSION_DENIED':
+      return daemonPermissionException(details.socketPath!, details.detail!);
+    case 'DAEMON_CONNECT_NOT_FOUND':
+      return daemonProcessException(
+        [
+          'The Daemon Server is not running',
+          ...(isSandbox() ? sandboxSocketHint() : []),
+        ].join('\n')
+      );
+    case 'DAEMON_CONNECT_REFUSED':
+      return daemonProcessException(
+        'A server instance had not been fully shut down. Please try running the command again.'
+      );
+    case 'DAEMON_CONNECT_RESET':
+      return daemonProcessException('Unable to connect to the daemon process.');
+    case 'DAEMON_DESERIALIZE':
+      return daemonProcessException(
+        [
+          'Could not deserialize response from Nx daemon.',
+          `Message: ${details.message}`,
+          '\n',
+          'Received:',
+          details.tail,
+          '\n',
+        ].join('\n')
+      );
+    case 'DAEMON_START_REFUSED_BIND':
+    case 'DAEMON_START_FAILED': {
+      const certain = details.code === 'DAEMON_START_REFUSED_BIND';
+      return daemonProcessException(
+        [
+          details.message,
+          ...(certain || isSandbox() ? sandboxSocketHint({ certain }) : []),
+        ].join('\n')
+      );
+    }
+    case 'DAEMON_NOT_RUNNING':
+    case 'DAEMON_CONNECT_FAILED':
+    case 'DAEMON_CONNECTION_CLOSED':
+    case 'DAEMON_FRAMING':
+    case 'DAEMON_IO':
+    case 'DAEMON_PLUGIN_CONNECTION_LOST':
+      return daemonProcessException(details.message);
+    default:
+      return new Error(details.message);
+  }
+}

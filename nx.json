@@ -160,7 +160,9 @@
       "inputs": [
         "native",
         "{projectRoot}/**/*.snap",
-        "{projectRoot}/src/native/**/fixtures/**/*"
+        "{projectRoot}/src/native/**/fixtures/**/*",
+        "{projectRoot}/src/daemon/message-types/generated/**/*",
+        "{projectRoot}/src/daemon/message-types/__fixtures__/**/*"
       ],
       "executor": "@monodon/rust:test",
       "options": {},

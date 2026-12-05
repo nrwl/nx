@@ -1,21 +1,17 @@
+import type { DaemonRequest } from './generated/daemon-messages';
+
+export type {
+  AgentStatusInfo,
+  ConfigureAiAgentsStatusResponse,
+} from './generated/daemon-messages';
+
 export const GET_CONFIGURE_AI_AGENTS_STATUS =
   'GET_CONFIGURE_AI_AGENTS_STATUS' as const;
 
-export type HandleGetConfigureAiAgentsStatusMessage = {
-  type: typeof GET_CONFIGURE_AI_AGENTS_STATUS;
-};
-
-export type AgentStatusInfo = {
-  name: string;
-  displayName: string;
-};
-
-export type ConfigureAiAgentsStatusResponse = {
-  fullyConfiguredAgents: AgentStatusInfo[];
-  outdatedAgents: AgentStatusInfo[];
-  partiallyConfiguredAgents: AgentStatusInfo[];
-  nonConfiguredAgents: AgentStatusInfo[];
-};
+export type HandleGetConfigureAiAgentsStatusMessage = Extract<
+  DaemonRequest,
+  { type: typeof GET_CONFIGURE_AI_AGENTS_STATUS }
+>;
 
 export function isHandleGetConfigureAiAgentsStatusMessage(
   message: unknown
@@ -31,9 +27,10 @@ export function isHandleGetConfigureAiAgentsStatusMessage(
 export const RESET_CONFIGURE_AI_AGENTS_STATUS =
   'RESET_CONFIGURE_AI_AGENTS_STATUS' as const;
 
-export type HandleResetConfigureAiAgentsStatusMessage = {
-  type: typeof RESET_CONFIGURE_AI_AGENTS_STATUS;
-};
+export type HandleResetConfigureAiAgentsStatusMessage = Extract<
+  DaemonRequest,
+  { type: typeof RESET_CONFIGURE_AI_AGENTS_STATUS }
+>;
 
 export function isHandleResetConfigureAiAgentsStatusMessage(
   message: unknown

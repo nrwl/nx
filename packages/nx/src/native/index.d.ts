@@ -150,6 +150,23 @@ export declare class LogMatcher {
   feed(chunk: string): boolean
 }
 
+export declare class NativeDaemonClient {
+  constructor(options: NativeDaemonClientOptions, spawnEnv?: () => Promise<Record<string, string>>, clientEnv?: () => Promise<Record<string, string>>, onLog?: (log: NativeDaemonLog) => void, onConnected?: (pid: number | null) => void)
+  /**
+   * Sends a message, a JSON object without `workspaceRoot` or `env`, and
+   * resolves with the response bytes, which `parseMessage` reads.
+   */
+  send(messageType: string, message: string, onProgress?: (message: string) => void): Promise<Buffer>
+  isServerAvailable(): Promise<boolean>
+  startInBackground(): Promise<number>
+  stop(): void
+  reset(): Promise<void>
+  /** Resolves with an id for `unsubscribe` once the daemon acknowledges. */
+  registerFileWatcher(config: string, callback: (event: NativeDaemonSubscriptionEvent) => void): Promise<number>
+  registerProjectGraphListener(callback: (event: NativeDaemonSubscriptionEvent) => void): Promise<number>
+  unsubscribe(id: number): void
+}
+
 export declare class NxCache {
   cacheDirectory: string
   constructor(workspaceRoot: string, cachePath: string, dbConnection: ExternalObject<NxDbConnection>, linkTaskDetails?: boolean | undefined | null, maxCacheSize?: number | undefined | null)
@@ -1122,6 +1139,36 @@ export interface MetricsUpdate {
   timestamp: number
   processes: Array<ProcessMetrics>
   metadata: Metadata
+}
+
+export interface NativeDaemonClientOptions {
+  workspaceRoot: string
+  daemonDir: string
+  nxVersion: string
+  isPluginWorker: boolean
+  nativeExperiment: boolean
+  /** How to start a daemon. Without one, the client only connects. */
+  launcher?: NativeDaemonLauncher
+}
+
+export interface NativeDaemonLauncher {
+  program: string
+  args: Array<string>
+  cwd: string
+  logFile: string
+}
+
+export interface NativeDaemonLog {
+  level: string
+  message: string
+}
+
+export interface NativeDaemonSubscriptionEvent {
+  /** `data`, `error`, `watcherFailed`, `reconnecting`, `reconnected` or `closed`. */
+  kind: string
+  data?: Buffer
+  code?: string
+  message?: string
 }
 
 /** Stripped version of the NxJson interface for use in rust */
