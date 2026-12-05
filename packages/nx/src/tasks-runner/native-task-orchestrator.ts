@@ -459,8 +459,11 @@ export class NativeTaskOrchestrator {
     const readyWhen = getReadyWhenConfig(task, this.projectGraph);
     const node = this.projectGraph.nodes[task.target.project];
     const target = node?.data.targets?.[task.target.target];
+    if (readyWhen == null || !target) {
+      return undefined;
+    }
     const schemaJson = exactJson(schema);
-    if (readyWhen == null || !target || schemaJson === undefined) {
+    if (schemaJson === undefined) {
       return undefined;
     }
     let schemaIndex = this.readyWhenSchemas.indexOf(schemaJson);

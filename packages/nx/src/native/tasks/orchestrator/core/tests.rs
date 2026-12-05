@@ -157,6 +157,7 @@ struct FakeHost {
     ready_when_inputs: HashMap<String, Arc<ReadyWhenInputs>>,
     ready_producers: HashMap<String, Vec<String>>,
     probed_producers: HashMap<String, Vec<String>>,
+    ready_url_producers: HashSet<String>,
     waited_producers: HashSet<String>,
     producer_waits: HashMap<String, ProducerWait>,
     fork_argv: Vec<String>,
@@ -740,6 +741,7 @@ fn orchestrator(
         ready_signal_socket: host.ready_signal_socket.clone(),
         ready_producers: host.ready_producers.clone(),
         probed_producers: host.probed_producers.clone(),
+        ready_url_producers: host.ready_url_producers.clone(),
         waited_producers: host.waited_producers.clone(),
         producer_waits: host.producer_waits.clone(),
         ..Default::default()
@@ -2431,12 +2433,21 @@ const SERVE_SCHEMA: &str = r#"{ "properties": {
 /// A run-commands `serve` this thread plans, with `options` as written, and
 /// `ready_when` resolved here against `SERVE_SCHEMA`
 fn planned_server(workspace: &std::path::Path, ready_when: Value, options: &str) -> FakeHost {
+    planned_server_with_schema(workspace, ready_when, options, SERVE_SCHEMA)
+}
+
+fn planned_server_with_schema(
+    workspace: &std::path::Path,
+    ready_when: Value,
+    options: &str,
+    schema: &str,
+) -> FakeHost {
     let inputs = format!(
         r#"{{ "overrides": {{}}, "configuration": "", "options": {options},
              "readyWhen": {ready_when}, "runCommands": true, "schema": 0,
              "projectRoot": "apps/serve", "projectName": "serve", "relativeCwd": "" }}"#
     );
-    let schema: JsValue = serde_json::from_str(SERVE_SCHEMA).unwrap();
+    let schema: JsValue = serde_json::from_str(schema).unwrap();
     let inputs = ReadyWhenInputs::parse(&inputs, &[Some(Arc::new(schema))]).unwrap();
     FakeHost {
         workspace: Some(workspace.into()),
@@ -2511,6 +2522,30 @@ fn a_command_check_here_reads_the_options_in_js_order_after_their_warnings() {
             "warning": true,
         })]
     );
+    let log = host.log.borrow();
+    assert!(position(&log, "log ") < position(&log, "startTasks serve"));
+}
+
+#[test]
+fn a_run_commands_check_here_reads_the_env_its_command_runs_with() {
+    let workspace = tempfile::tempdir().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let options =
+        format!(r#"{{ "command": "echo serving; sleep 30", "env": {{ "PORT": "{port}" }} }}"#);
+    let host = planned_server(
+        workspace.path(),
+        json!({ "port": "{env.PORT}", "host": "127.0.0.1", "interval": 20 }),
+        &options,
+    );
+    let host = run_server(host, async |host, _| {
+        logged(host, "publishReadiness serve").await
+    });
+    assert_left_to_rust(&host);
+    assert_eq!(
+        calls_of(&host, "setTaskReadiness").last(),
+        Some(&json!({ "taskId": "serve", "status": 1 }))
+    );
 }
 
 #[test]
@@ -2577,13 +2612,16 @@ fn a_waited_server_whose_ready_when_is_invalid_fails_before_it_starts() {
     );
 }
 
-#[test]
-fn a_waited_server_whose_check_fails_even_with_a_url_fails_before_its_wait() {
-    let workspace = tempfile::tempdir().unwrap();
+/// `serve`, waited or not, whose producer may report a URL, and whose wait fails
+fn waiting_on_a_url_producer(
+    workspace: &std::path::Path,
+    ready_when: Value,
+    waited: bool,
+) -> Rc<FakeHost> {
     let host = FakeHost {
-        waited_producers: HashSet::from(["serve".to_string()]),
+        waited_producers: HashSet::from_iter(waited.then(|| "serve".to_string())),
         ready_producers: HashMap::from([("serve".to_string(), vec!["elsewhere".to_string()])]),
-        // What the wait would fail with
+        ready_url_producers: HashSet::from(["elsewhere".to_string()]),
         producer_waits: HashMap::from([(
             "elsewhere".to_string(),
             ProducerWait::Invalid {
@@ -2595,20 +2633,52 @@ fn a_waited_server_whose_check_fails_even_with_a_url_fails_before_its_wait() {
                 },
             },
         )]),
-        ..planned_server(
-            workspace.path(),
-            json!({ "url": "{env.NX_READY_URL}" }),
-            SERVING,
-        )
+        ..planned_server(workspace, ready_when, SERVING)
     };
-    let host = run_server(host, async |_, _| {});
+    run_server(host, async |_, _| {})
+}
+
+#[test]
+fn a_waited_server_whose_check_fails_even_with_a_url_fails_before_its_wait() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = waiting_on_a_url_producer(
+        workspace.path(),
+        json!({ "url": "{env.NX_READY_URL}{env.NX_NO_URL}" }),
+        true,
+    );
     let [printed] = calls_of(&host, "printTaskTerminalOutput")
         .try_into()
         .unwrap();
+    // The error with a URL, as JS throws the last
     assert_eq!(
         printed["terminalOutput"],
-        "Task \"serve\" has an invalid \"readyWhen\": \"{env.NX_READY_URL}\" has no value."
+        "Task \"serve\" has an invalid \"readyWhen\": \"{env.NX_NO_URL}\" has no value."
     );
+}
+
+#[test]
+fn a_waited_server_whose_check_passes_with_a_url_waits_for_it() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = waiting_on_a_url_producer(
+        workspace.path(),
+        json!({ "url": "{env.NX_READY_URL}" }),
+        true,
+    );
+    let [printed] = calls_of(&host, "printTaskTerminalOutput")
+        .try_into()
+        .unwrap();
+    assert_eq!(printed["terminalOutput"], "The wait was reached.");
+}
+
+#[test]
+fn an_unwaited_server_whose_check_fails_still_waits() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host =
+        waiting_on_a_url_producer(workspace.path(), json!({ "url": "{env.NX_NO_URL}" }), false);
+    let [printed] = calls_of(&host, "printTaskTerminalOutput")
+        .try_into()
+        .unwrap();
+    assert_eq!(printed["terminalOutput"], "The wait was reached.");
 }
 
 #[test]
@@ -2623,6 +2693,54 @@ fn a_server_planned_here_that_picks_its_port_is_ready_once_started() {
         calls_of(&host, "setTaskReadiness"),
         [json!({ "taskId": "serve", "status": 1 })]
     );
+}
+
+#[test]
+fn js_reads_options_whose_defaults_nest_deeper_than_serde_reads() {
+    let workspace = tempfile::tempdir().unwrap();
+    // Each level of `a` gets the default `b`, 110 deep
+    let deep_default = "{\"b\":".repeat(110) + "1" + &"}".repeat(110);
+    let schema = format!(
+        r##"{{ "definitions": {{ "node": {{ "type": "object", "properties": {{
+                 "a": {{ "$ref": "#/definitions/node" }},
+                 "b": {{ "type": "object", "default": {deep_default} }} }} }} }},
+             "properties": {{ "a": {{ "$ref": "#/definitions/node" }} }} }}"##
+    );
+    let options = format!(
+        r#"{{ "a": {}{{}}{} }}"#,
+        "{\"a\":".repeat(60),
+        "}".repeat(60)
+    );
+    // Read here through the shared check, which plans nothing
+    let host = FakeHost {
+        rows: RefCell::new(Some(Box::new(ServeElsewhere))),
+        ..planned_server_with_schema(workspace.path(), json!({ "port": 4999 }), &options, &schema)
+    };
+    run_server(host, async |host, _| {
+        logged(host, "sharedReadinessCheck serve").await
+    });
+}
+
+#[test]
+fn parses_the_ready_when_inputs_js_sends() {
+    // `native-task-orchestrator.spec.ts` checks JS sends this
+    let json = include_str!("../fixtures/ready-when-inputs.json");
+    assert!(ReadyWhenInputs::parse(json, &[Some(Arc::new(JsValue::Null))]).is_some());
+}
+
+#[test]
+fn js_reads_a_ready_when_whose_fallbacks_nest_deeper_than_rust_parses() {
+    let input = |port: String| {
+        let config = json!({ "port": port }).to_string();
+        let json = format!(
+            r#"{{ "overrides": {{}}, "options": {{}}, "readyWhen": {config}, "runCommands": true,
+                 "schema": 0, "projectRoot": "", "projectName": "serve", "relativeCwd": "" }}"#
+        );
+        ReadyWhenInputs::parse(&json, &[Some(Arc::new(JsValue::Null))])
+    };
+    let nested = |depth: usize| "{options.unset ?? ".repeat(depth) + "4200" + &"}".repeat(depth);
+    assert!(input(nested(64)).is_some());
+    assert!(input(nested(65)).is_none());
 }
 
 #[test]
