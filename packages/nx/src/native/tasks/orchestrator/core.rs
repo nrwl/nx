@@ -52,6 +52,7 @@ use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason, gate};
 pub use continuous::{
     LaunchCheck, ProbeVerdict, ProducerWait, ReadyWait, SharedCheck, StartOutcome,
 };
+use output_style::paint;
 use plan_commands::{PlanContext, plan_plain_commands};
 pub use run_commands::{CommandsPlan, ForkPlan, LivePids, TaskPlan, kill_live_pids};
 pub use task_env::ProcessEnv;
@@ -102,6 +103,8 @@ pub struct OrchestratorConfig {
     pub cache_failures: bool,
     pub batch_option: Option<bool>,
     pub initiating_task_ids: HashSet<String>,
+    /// `initiatingProject`, without which a streamed fork gets no pty
+    pub initiating_project: Option<String>,
     pub hashing_deferred_task_ids: HashSet<String>,
     /// Probed producers by task id, read from the full graph
     pub probed_producers: HashMap<String, Vec<String>>,
@@ -1140,46 +1143,68 @@ impl Orchestrator {
             .unwrap_or_else(|| Err(format!("No env was read for {}", self.graph.id(task))))
     }
 
-    /// `plan`, with `extra_env` as `launch` adds it. None leaves the task to
-    /// JS, which plans what this declines.
+    /// `plan`, with `extra_env` as `launch` adds it, and the command it logs
+    /// first. None leaves the task to JS, which plans what this declines.
     async fn plan_in_rust(
         self: &Rc<Self>,
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
-    ) -> Option<TaskPlan> {
+    ) -> Option<(TaskPlan, Option<String>)> {
         match self.plan_run_commands(task, extra_env) {
-            Some(plan) => Some(plan),
+            Some(planned) => Some(planned),
             None => self.plan_fork(task, extra_env).await,
         }
     }
 
-    /// `planNativeFork` for a task that does not stream its output
+    /// `planNativeFork`, and the command it logs first
     async fn plan_fork(
         self: &Rc<Self>,
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
-    ) -> Option<TaskPlan> {
-        let message = self.statics[task]
-            .fork_message
-            .as_deref()?
-            .strip_suffix('}')?;
+    ) -> Option<(TaskPlan, Option<String>)> {
+        let json = self.statics[task].fork_message.as_deref()?;
+        let message = json.strip_suffix('}')?;
         // With `NX_NATIVE_COMMAND_RUNNER=false` JS forks with a log file
         if cfg!(windows) || self.process_env_is("NX_NATIVE_COMMAND_RUNNER", "false") {
             return None;
         }
         let mut env = self.planned_env(task, extra_env)?;
+        let t = &self.graph.tasks[task];
+        let stream_output = self.statics[task].stream_output;
+        let tui = self.config.tui_enabled;
+        // `forksOnPseudoTerminal`, with `pseudoTerminalDisabled`
+        let pty = self.config.pty_supported
+            && (tui || (self.config.initiating_project.is_some() && !t.continuous))
+            && (tui || (stream_output && self.prefixed_project(task).is_none()));
+        let printed = match pty || stream_output {
+            true => Some(printable_command(t, json)?),
+            false => None,
+        };
         let graph = self.fork_task_graph().await.ok()?;
         env.insert("NX_FORKED_TASK_EXECUTOR".into(), "true".into());
-        Some(TaskPlan::Fork(ForkPlan {
+        let (command_label, logged) = match pty {
+            true => (printed.map(|c| format!("nx {c}")), None),
+            false => (None, printed),
+        };
+        let plan = TaskPlan::Fork(ForkPlan {
             argv: self.config.fork_argv.clone(),
             cwd: self.config.fork_cwd.clone(),
             env,
             message: format!("{message},\"taskGraph\":{graph}}}"),
-            stream_output: false,
-            pty: false,
-            command_label: None,
-            prefix: None,
-        }))
+            stream_output,
+            pty,
+            command_label,
+            prefix: self.prefixed_project(task),
+        });
+        Some((plan, logged))
+    }
+
+    /// `prefixedProject`: the project `NX_PREFIX_OUTPUT` starts streamed lines with
+    fn prefixed_project(&self, task: TaskIdx) -> Option<String> {
+        (self.statics[task].stream_output
+            && self.process_env_is("NX_PREFIX_OUTPUT", "true")
+            && !self.config.tui_enabled)
+            .then(|| self.graph.tasks[task].project.clone())
     }
 
     /// `forkTaskGraph`, asked once
@@ -1207,16 +1232,13 @@ impl Orchestrator {
             .is_some_and(|v| v == value)
     }
 
-    /// The env `getTaskLaunchSettings` gives a task it plans for, or None
-    /// where JS plans differently: the TUI's tasks and streamed ones
+    /// The env `getTaskLaunchSettings` gives a task, which pipes its output
+    /// while the native command runner is on
     fn planned_env(
         &self,
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
     ) -> Option<HashMap<String, String>> {
-        if self.config.tui_enabled || self.statics[task].stream_output {
-            return None;
-        }
         let hash = self.st.borrow().hashes[task].clone()?;
         let task_env = self.task_env(task).ok()?;
         let root = self.config.workspace_root.to_string_lossy();
@@ -1232,12 +1254,12 @@ impl Orchestrator {
         Some(env)
     }
 
-    /// `planNativeRunCommands`
+    /// `planNativeRunCommands`, and the command it logs first
     fn plan_run_commands(
         &self,
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
-    ) -> Option<TaskPlan> {
+    ) -> Option<(TaskPlan, Option<String>)> {
         let input = self.statics[task].run_commands_options.as_deref()?;
         // With `NX_NATIVE_COMMAND_RUNNER=false` its output goes to a log file
         if self.process_env_is("NX_RUN_COMMANDS_DIRECTLY", "false")
@@ -1249,7 +1271,7 @@ impl Orchestrator {
         let verbose = self.process_env_is("NX_VERBOSE_LOGGING", "true");
         let options = run_commands_options(input, verbose).ok()?;
         let mut dotenv = self.env_files.borrow_mut();
-        plan_plain_commands(
+        let mut plan = plan_plain_commands(
             &options,
             &mut PlanContext {
                 root: &self.config.workspace_root.to_string_lossy(),
@@ -1259,8 +1281,14 @@ impl Orchestrator {
                 dotenv: &mut dotenv,
             },
         )
-        .ok()
-        .map(TaskPlan::Commands)
+        .ok()?;
+        plan.stream_output = self.statics[task].stream_output;
+        let logged = match plan.stream_output {
+            true => Some(printable_command(&self.graph.tasks[task], input)?),
+            false => None,
+        };
+        plan.prefix = self.prefixed_project(task);
+        Some((TaskPlan::Commands(plan), logged))
     }
 
     /// Awaits a task's `processTask`, if it was processed
@@ -1708,13 +1736,19 @@ impl Orchestrator {
         let invocation_loop = self.detect_task_invocation_loop(task);
         let url_env = self.ready_url_env(task);
         let plan = self.plan_in_rust(task, &url_env).await;
-        let (outcome, planned) = if let Some(plan) = plan {
+        let (outcome, planned) = if let Some((plan, logged)) = plan {
             self.st().running_discrete.insert(task, false);
             let starting = [task];
-            if let Some(chain) = &invocation_loop {
-                // After `startTasks`, as `runTask` reports it; the host exits
+            if invocation_loop.is_some() || logged.is_some() {
+                // After `startTasks`, as `runTask` does these; a loop exits the host
                 self.pre_run_steps(&starting, group_id).await?;
-                self.calls().report_invocation_loop(chain, &id).await?;
+                if let Some(chain) = &invocation_loop {
+                    self.calls().report_invocation_loop(chain, &id).await?;
+                }
+                if let Some(command) = logged {
+                    let line = logged_command(&command, self.config.color_supported);
+                    self.calls().write_task_output(&line, false).await?;
+                }
                 (self.run_planned(task, plan, is_last_task).await?, true)
             } else {
                 // Spawns without awaiting `startTasks`; the host queue still runs it first
@@ -2412,4 +2446,40 @@ fn set_group(groups: &mut Vec<bool>, i: usize, value: bool) {
         groups.resize(i + 1, false);
     }
     groups[i] = value;
+}
+
+/// `getPrintableCommandArgsForTask(task).join(' ')`, from the `overrides` in
+/// `json`; None where JS would print something else or throw
+fn printable_command(task: &OrchestratorTask, json: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct WithOverrides {
+        overrides: Overrides,
+    }
+    #[derive(serde::Deserialize)]
+    struct Overrides {
+        #[serde(rename = "__overrides_unparsed__")]
+        unparsed: Vec<String>,
+    }
+    let WithOverrides { overrides } = serde_json::from_str(json).ok()?;
+    let target = match task.target.contains(':') {
+        true => format!("\"{}\"", task.target),
+        false => task.target.clone(),
+    };
+    let configuration = match task.configuration.as_deref() {
+        Some(c) if !c.is_empty() => format!(":{c}"),
+        _ => String::new(),
+    };
+    let mut args = vec![
+        "run".to_string(),
+        format!("{}:{target}{configuration}", task.project),
+    ];
+    args.extend(overrides.unparsed);
+    Some(args.join(" "))
+}
+
+/// What `output.logCommand(command)` writes
+fn logged_command(command: &str, colors: bool) -> String {
+    let command = command.strip_prefix("run ").unwrap_or(command);
+    let (arrow, nx_run) = (paint("dim", "> ", colors), paint("dim", "nx run", colors));
+    format!("\n{arrow}{nx_run} {command}\n\n")
 }

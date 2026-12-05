@@ -116,6 +116,8 @@ pub struct NativeOrchestratorOptions {
     pub cache_failures: bool,
     pub batch: Option<bool>,
     pub initiating_task_ids: Vec<String>,
+    /// `initiatingProject`
+    pub initiating_project: Option<String>,
     pub hashing_deferred_task_ids: Vec<String>,
     pub probed_producers: HashMap<String, Vec<String>>,
     /// `getReadyProducerIds` per task, from the full graph
@@ -373,6 +375,8 @@ impl NativeTaskOrchestrator {
             cache_failures: options.cache_failures,
             batch_option: options.batch,
             initiating_task_ids: options.initiating_task_ids.into_iter().collect(),
+            // JS tests it for truth
+            initiating_project: options.initiating_project.filter(|p| !p.is_empty()),
             hashing_deferred_task_ids: options
                 .hashing_deferred_task_ids
                 .into_iter()
