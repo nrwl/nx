@@ -1200,6 +1200,10 @@ impl Orchestrator {
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
     ) -> Option<(TaskPlan, Option<String>)> {
+        let executor = self.statics[task].executor_name.as_ref();
+        if executor.is_ok_and(|e| e.as_deref() == Some("nx:noop")) {
+            return Some((TaskPlan::Noop, None));
+        }
         // A TUI JS holds itself has no panes here
         if self.config.tui_enabled && self.config.tui.is_none() {
             return None;
@@ -1315,10 +1319,8 @@ impl Orchestrator {
         extra_env: &HashMap<String, String>,
     ) -> Option<(TaskPlan, Option<String>)> {
         let input = self.statics[task].run_commands_options.as_deref()?;
-        // With `NX_NATIVE_COMMAND_RUNNER=false` its output goes to a log file
-        if self.process_env_is("NX_RUN_COMMANDS_DIRECTLY", "false")
-            || self.process_env_is("NX_NATIVE_COMMAND_RUNNER", "false")
-        {
+        // Forked through run-executor instead, as `planNativeFork` plans it
+        if self.process_env_is("NX_RUN_COMMANDS_DIRECTLY", "false") {
             return None;
         }
         let base_env = self.planned_env(task, extra_env)?;
@@ -1791,6 +1793,8 @@ impl Orchestrator {
         let url_env = self.ready_url_env(task);
         let plan = self.plan_in_rust(task, &url_env).await;
         let (outcome, planned) = if let Some((plan, logged)) = plan {
+            // Its exit prints nothing
+            let printed = !matches!(plan, TaskPlan::Noop);
             self.st().running_discrete.insert(task, false);
             let starting = [task];
             if invocation_loop.is_some() || logged.is_some() {
@@ -1803,14 +1807,14 @@ impl Orchestrator {
                     let line = logged_command(&command, self.config.color_supported);
                     self.calls().write_task_output(&line, false).await?;
                 }
-                (self.run_planned(task, plan, is_last_task).await?, true)
+                (self.run_planned(task, plan, is_last_task).await?, printed)
             } else {
                 // Spawns without awaiting `startTasks`; the host queue still runs it first
                 let (started, outcome) = futures::join!(
                     self.pre_run_steps(&starting, group_id),
                     self.run_planned(task, plan, is_last_task)
                 );
-                (started.and(outcome)?, true)
+                (started.and(outcome)?, printed)
             }
         } else {
             let started = self

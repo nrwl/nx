@@ -259,7 +259,7 @@ export function planPlainCommands(
   }
   const commands =
     options.command !== undefined ? [options.command] : options.commands;
-  if (!commands?.length) {
+  if (!commands) {
     return undefined;
   }
   const cwd = calculateCwd(options.cwd, { root } as ExecutorContext);
@@ -298,7 +298,9 @@ export function planPlainCommands(
   }
   warnings.forEach((message) => warn(message));
   const plainEnv: Record<string, string> = {};
-  for (const [key, value] of Object.entries(childEnv())) {
+  // `runCommands` builds no env for no commands
+  const builtEnv = normalized.commands.length > 0 ? childEnv() : {};
+  for (const [key, value] of Object.entries(builtEnv)) {
     if (value !== undefined) plainEnv[key] = String(value);
   }
   return {

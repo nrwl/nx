@@ -59,16 +59,6 @@ pub fn plan_plain_commands(options: &Object, cx: &mut PlanContext) -> Result<Com
     if cfg!(windows) {
         return Err("Windows runs commands through JS".into());
     }
-    let has_commands = match options.get("command") {
-        Some(_) => true,
-        None => options
-            .get("commands")
-            .and_then(JsValue::as_array)
-            .is_some_and(|c| !c.is_empty()),
-    };
-    if !has_commands {
-        return Err("There is no command to run".into());
-    }
     let cwd = calculate_cwd(options.get("cwd"), cx.root)?;
 
     // `normalizeOptions`
@@ -172,7 +162,12 @@ pub fn plan_plain_commands(options: &Object, cx: &mut PlanContext) -> Result<Com
         parsed_args,
     };
 
-    let env = process_env(options, &cwd, cx)?;
+    // `runCommands` builds no env for no commands
+    let env = if commands.is_empty() {
+        HashMap::new()
+    } else {
+        process_env(options, &cwd, cx)?
+    };
     let mut forwards_unknown_options = false;
     for c in &mut commands {
         let forward_all_args = c

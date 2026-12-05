@@ -935,15 +935,19 @@ export class NativeTaskOrchestrator {
     code,
     terminalOutput,
     readinessFailure,
+    print,
   }: {
     taskId: string;
     code: number;
     terminalOutput: string;
     readinessFailure?: string | null;
+    print: boolean;
   }) {
     try {
       const task = this.task(taskId);
-      this.printPlannedTaskOutput({ taskId, code, terminalOutput });
+      if (print) {
+        this.printPlannedTaskOutput({ taskId, code, terminalOutput });
+      }
       if (task.hash) {
         writeFileSync(this.cache.temporaryOutputPath(task), terminalOutput);
         this.tasksWithPersistedOutput.add(taskId);
@@ -1905,6 +1909,7 @@ export class NativeTaskOrchestrator {
       code: number;
       terminalOutput: string;
       readinessFailure: string | null;
+      print: boolean;
     }) => this.continuousTaskOutput(args),
 
     startSharedTask: async ({ taskId }: { taskId: string }) => {
