@@ -15,6 +15,7 @@ import {
 } from './is-binary-serializer-enabled';
 import { serialize as v8_serialize } from 'v8';
 import { writeMessage } from '../utils/consume-messages-from-socket';
+import { encodeMessagePack } from '../utils/message-pack';
 import {
   describeRefusal,
   isOwnedPrivateDir,
@@ -101,9 +102,7 @@ function serializeAs(data: any, format: SerializationFormat): Buffer {
     case 'v8':
       return v8_serialize(data);
     case 'msgpack':
-      return (
-        require('../native') as typeof import('../native')
-      ).encodeMessagePack(data);
+      return encodeMessagePack(data);
     case 'json':
       return Buffer.from(JSON.stringify(data), 'utf8');
   }

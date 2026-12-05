@@ -28,7 +28,7 @@ pub enum SubscriptionKind {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SubscriptionEvent {
     /// A notification, as the bytes the daemon sent: JSON for a file watcher,
-    /// JSON or v8 for a project graph listener.
+    /// JSON or MessagePack for a project graph listener.
     Data(Vec<u8>),
     Error {
         code: DaemonErrorCode,
@@ -237,7 +237,7 @@ impl Subscriptions {
 
     fn on_frame(&self, inner: &Inner, frame: &[u8]) {
         // A recomputed graph is only forwarded, so it is not parsed here; JS
-        // reads it, including when the daemon fell back to v8 for it.
+        // reads it, including when the daemon fell back to MessagePack for it.
         if self.kind == SubscriptionKind::ProjectGraphListener {
             self.state.lock().unwrap().framing_failures = 0;
             self.emit(SubscriptionEvent::Data(frame.to_vec()));

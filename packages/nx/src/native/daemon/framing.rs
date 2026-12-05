@@ -4,7 +4,7 @@
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use crate::native::utils::message_pack::MESSAGE_PACK_MARKER;
+use crate::native::utils::message_pack::{self, MESSAGE_PACK_MARKER};
 
 use super::error::{DaemonClientError, Result};
 
@@ -125,10 +125,6 @@ pub fn format_of(payload: &[u8]) -> Format {
     }
 }
 
-pub fn is_json(payload: &[u8]) -> bool {
-    format_of(payload) == Format::Json
-}
-
 /// Whether a payload is a JSON object or a MessagePack map.
 pub fn is_map(payload: &[u8]) -> bool {
     match format_of(payload) {
@@ -154,7 +150,7 @@ pub fn deserialize<T: DeserializeOwned>(payload: &[u8]) -> Result<T> {
     match format_of(payload) {
         Format::Json => serde_json::from_slice(payload).map_err(|e| failed(e.to_string())),
         Format::MessagePack => {
-            rmp_serde::from_slice(&payload[1..]).map_err(|e| failed(e.to_string()))
+            message_pack::deserialize(payload).map_err(|e| failed(e.to_string()))
         }
         Format::V8 => Err(failed(
             "The Nx daemon sent a v8-serialized message, which only Node can read".into(),

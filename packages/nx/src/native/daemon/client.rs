@@ -200,7 +200,7 @@ impl DaemonClient {
         deserialize(&response)
     }
 
-    /// Sends a JSON message without its envelope and returns the response
+    /// Sends a JSON or MessagePack message without its envelope and returns the response
     /// bytes as the daemon sent them, error or not. The workspace root, and on
     /// the first message the client environment, are added here.
     pub async fn send(
@@ -714,9 +714,7 @@ mod tests {
     }
 
     fn message_pack(value: serde_json::Value) -> Vec<u8> {
-        let mut out = vec![message_pack::MESSAGE_PACK_MARKER];
-        out.extend(rmp_serde::to_vec_named(&value).unwrap());
-        out
+        message_pack::encode(&rmpv::ext::to_value(&value).unwrap()).unwrap()
     }
 
     #[test]

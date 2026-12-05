@@ -38,7 +38,7 @@ once_cell = "1.18.0"
 parking_lot = { version = "0.12.1", features = ["send_guard"] }
 napi = { version = "3.16.3", default-features = false, features = [
   "error_anyhow",
-  "napi6",
+  "napi4",
   "tokio_rt",
   "async",
   "chrono_date",
@@ -73,8 +73,7 @@ vt100-ctt = { git = "https://github.com/JamesHenry/vt100-rust", rev = "b15dc3b0f
 serde = "1.0.219"
 serde_json = "1.0.140"
 nx_daemon_protocol = { path = "daemon-protocol" }
-rmp-serde = "1.3.1"
-rmpv = "1.3.1"
+rmpv = { version = "1.3.1", features = ["with-serde"] }
 static_assertions = "1.1"
 wrap-ansi = "0.1"
 

@@ -712,8 +712,6 @@ export declare function connectToNxDb(cacheDir: string, dbName?: string | undefi
 
 export declare function copy(src: string, dest: string): number
 
-export declare function decodeMessagePack(payload: Uint8Array): unknown
-
 export interface DepsOutputsInput {
   dependentTasksOutputFiles: string
   transitive?: boolean
@@ -737,8 +735,6 @@ export declare function diffJson(lhs: string, rhs: string): Array<JsonChange> | 
  * order. `nx release` version plans ignore implicit and config-derived touches.
  */
 export declare function directlyTouchedProjects(projectGraph: ExternalObject<ProjectGraph>, touchedFiles: Array<string>): Array<string>
-
-export declare function encodeMessagePack(value: unknown): Buffer
 
 export interface EnvironmentInput {
   env: string

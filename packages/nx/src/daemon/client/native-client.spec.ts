@@ -1,4 +1,5 @@
 import { serialize as v8Serialize } from 'v8';
+import { decodeMessagePack, encodeMessagePack } from '../../utils/message-pack';
 import { WatcherFailedError } from './client';
 import {
   DaemonModeMismatchError,
@@ -38,19 +39,17 @@ describe('NativeDaemonClient', () => {
   });
 
   describe('MessagePack', () => {
-    const { encodeMessagePack, decodeMessagePack } =
-      require('../../native') as typeof import('../../native');
-
     beforeEach(() => {
       process.env.NX_NATIVE_EXPERIMENT = 'true';
     });
 
     afterEach(() => {
       delete process.env.NX_NATIVE_EXPERIMENT;
+      vi.restoreAllMocks();
     });
 
     it('sends a request JSON cannot hold as MessagePack', async () => {
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
       binding.send.mockResolvedValue(Buffer.from('[]'));
 
       await (new NativeDaemonClient() as any).sendToDaemonViaQueue({
@@ -66,7 +65,6 @@ describe('NativeDaemonClient', () => {
         globs: ['*'],
         size: 1n,
       });
-      warn.mockRestore();
     });
 
     it('parses a MessagePack response', async () => {

@@ -1560,9 +1560,7 @@ async fn a_reply_whose_type_is_not_a_string_reaches_the_caller() {
 }
 
 fn message_pack(value: Value) -> Vec<u8> {
-    let mut out = vec![crate::native::utils::message_pack::MESSAGE_PACK_MARKER];
-    out.extend(rmp_serde::to_vec_named(&value).unwrap());
-    out
+    crate::native::utils::message_pack::encode(&rmpv::ext::to_value(&value).unwrap()).unwrap()
 }
 
 #[tokio::test]

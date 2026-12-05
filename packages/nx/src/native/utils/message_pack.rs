@@ -1,287 +1,126 @@
-//! MessagePack, the binary format socket messages fall back to under
-//! `NX_NATIVE_EXPERIMENT`. A payload begins with `MESSAGE_PACK_MARKER`, a byte
-//! MessagePack never uses and JSON and v8 never begin with, so a receiver tells
-//! the formats apart by the first byte.
+//! Reads and writes the MessagePack that socket messages use under
+//! `NX_NATIVE_EXPERIMENT`; the format is defined by
+//! `packages/nx/src/utils/message-pack.ts`.
 //!
-//! Values convert with `JSON.stringify`'s rules, except that a BigInt survives
-//! as extension type `BIGINT_EXTENSION`: a sign byte, then its 64-bit words,
-//! little-endian.
+//! A payload begins with `MESSAGE_PACK_MARKER`. Every string literal takes the
+//! next index, and extension `STRING_REF_EXTENSION` repeats an earlier string
+//! by that index. Extension `BIGINT_EXTENSION` holds a BigInt as a sign byte
+//! and little-endian 64-bit words. Writing never emits references; a reader
+//! accepts plain MessagePack.
 
-use napi::bindgen_prelude::*;
-use napi::{check_status, sys};
-use rmpv::Value as Mp;
-use std::ptr;
+use rmpv::Value;
+use serde::de::DeserializeOwned;
+use std::io;
 
 pub const MESSAGE_PACK_MARKER: u8 = 0xC1;
-pub const BIGINT_EXTENSION: i8 = 1;
-/// Deeper than any message Nx sends, shallow enough to refuse a cycle before
-/// the stack runs out.
-const MAX_DEPTH: usize = 512;
-/// Integers up to this magnitude encode as integers; larger ones as floats,
-/// as `JSON.parse` would read them.
-const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+const BIGINT_EXTENSION: i8 = 1;
+const STRING_REF_EXTENSION: i8 = 2;
 
-/// A JS value read with `JSON.stringify`'s rules.
-pub struct Encodable(pub Mp);
-
-/// A MessagePack value written as JS with `JSON.parse`'s rules.
-pub struct Decoded(pub Mp);
-
-#[napi(ts_return_type = "Buffer")]
-pub fn encode_message_pack(#[napi(ts_arg_type = "unknown")] value: Encodable) -> Result<Buffer> {
-    let mut out = vec![MESSAGE_PACK_MARKER];
-    rmpv::encode::write_value(&mut out, &value.0)
-        .map_err(|e| Error::from_reason(format!("MessagePack encoding failed: {e}")))?;
-    Ok(out.into())
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
-#[napi(ts_return_type = "unknown")]
-pub fn decode_message_pack(payload: &[u8]) -> Result<Decoded> {
-    decode(payload).map(Decoded)
-}
-
-/// Reads a marked payload.
-pub fn decode(payload: &[u8]) -> Result<Mp> {
-    match payload.split_first() {
-        Some((&MESSAGE_PACK_MARKER, mut rest)) => rmpv::decode::read_value(&mut rest)
-            .map_err(|e| Error::from_reason(format!("MessagePack decoding failed: {e}"))),
-        _ => Err(Error::from_reason(
+/// Reads a marked payload, resolving string references and BigInts.
+pub fn decode(payload: &[u8]) -> io::Result<Value> {
+    let Some((&MESSAGE_PACK_MARKER, mut rest)) = payload.split_first() else {
+        return Err(invalid(
             "Not a MessagePack payload: it does not begin with the MessagePack marker",
-        )),
+        ));
+    };
+    let mut value = rmpv::decode::read_value(&mut rest).map_err(io::Error::other)?;
+    if !rest.is_empty() {
+        return Err(invalid(format!(
+            "MessagePack payload has {} bytes after its value",
+            rest.len()
+        )));
     }
+    resolve(&mut value, &mut Vec::new())?;
+    Ok(value)
+}
+
+/// Reads a marked payload into `T`.
+pub fn deserialize<T: DeserializeOwned>(payload: &[u8]) -> io::Result<T> {
+    rmpv::ext::from_value(decode(payload)?).map_err(|e| invalid(e.to_string()))
 }
 
 /// Writes `value` as a marked payload.
-pub fn encode(value: &Mp) -> std::io::Result<Vec<u8>> {
+pub fn encode(value: &Value) -> io::Result<Vec<u8>> {
     let mut out = vec![MESSAGE_PACK_MARKER];
     rmpv::encode::write_value(&mut out, value)?;
     Ok(out)
 }
 
-pub fn is_message_pack(payload: &[u8]) -> bool {
-    payload.first() == Some(&MESSAGE_PACK_MARKER)
-}
-
-impl FromNapiValue for Encodable {
-    unsafe fn from_napi_value(env: sys::napi_env, value: sys::napi_value) -> Result<Self> {
-        Ok(Self(unsafe { read(env, value, 0) }?.unwrap_or(Mp::Nil)))
-    }
-}
-
-impl TypeName for Encodable {
-    fn type_name() -> &'static str {
-        "unknown"
-    }
-
-    fn value_type() -> ValueType {
-        ValueType::Unknown
-    }
-}
-
-impl ValidateNapiValue for Encodable {}
-
-impl ToNapiValue for Decoded {
-    unsafe fn to_napi_value(env: sys::napi_env, value: Self) -> Result<sys::napi_value> {
-        unsafe { write(env, &value.0) }
-    }
-}
-
-impl TypeName for Decoded {
-    fn type_name() -> &'static str {
-        "unknown"
-    }
-
-    fn value_type() -> ValueType {
-        ValueType::Unknown
-    }
-}
-
-unsafe fn type_of(env: sys::napi_env, value: sys::napi_value) -> Result<sys::napi_valuetype> {
-    let mut kind = 0;
-    check_status!(unsafe { sys::napi_typeof(env, value, &mut kind) })?;
-    Ok(kind)
-}
-
-/// `None` is a value `JSON.stringify` leaves out of an object.
-unsafe fn read(env: sys::napi_env, value: sys::napi_value, depth: usize) -> Result<Option<Mp>> {
-    if depth > MAX_DEPTH {
-        return Err(Error::from_reason(format!(
-            "Cannot encode a value nested deeper than {MAX_DEPTH} levels; it may be circular"
-        )));
-    }
-    let mut value = value;
-    if unsafe { type_of(env, value) }? == sys::ValueType::napi_object {
-        value = unsafe { call_to_json(env, value) }?;
-    }
-    match unsafe { type_of(env, value) }? {
-        sys::ValueType::napi_null => Ok(Some(Mp::Nil)),
-        sys::ValueType::napi_boolean => Ok(Some(Mp::Boolean(unsafe {
-            bool::from_napi_value(env, value)
-        }?))),
-        sys::ValueType::napi_number => {
-            let number = unsafe { f64::from_napi_value(env, value) }?;
-            Ok(Some(if !number.is_finite() {
-                Mp::Nil
-            } else if number.fract() == 0.0 && number.abs() <= MAX_SAFE_INTEGER {
-                Mp::from(number as i64)
-            } else {
-                Mp::F64(number)
-            }))
-        }
-        sys::ValueType::napi_string => Ok(Some(Mp::from(unsafe {
-            String::from_napi_value(env, value)
-        }?))),
-        sys::ValueType::napi_bigint => {
-            let BigInt { sign_bit, words } = unsafe { BigInt::from_napi_value(env, value) }?;
-            let mut bytes = Vec::with_capacity(1 + words.len() * 8);
-            bytes.push(u8::from(sign_bit));
-            for word in words {
-                bytes.extend_from_slice(&word.to_le_bytes());
-            }
-            Ok(Some(Mp::Ext(BIGINT_EXTENSION, bytes)))
-        }
-        sys::ValueType::napi_object => {
-            let mut is_array = false;
-            check_status!(unsafe { sys::napi_is_array(env, value, &mut is_array) })?;
-            if is_array {
-                unsafe { read_array(env, value, depth) }.map(Some)
-            } else {
-                unsafe { read_object(env, value, depth) }.map(Some)
-            }
-        }
-        _ => Ok(None),
-    }
-}
-
-/// `JSON.stringify` replaces an object with what its `toJSON` returns.
-unsafe fn call_to_json(env: sys::napi_env, value: sys::napi_value) -> Result<sys::napi_value> {
-    let mut to_json = ptr::null_mut();
-    check_status!(unsafe {
-        sys::napi_get_named_property(env, value, c"toJSON".as_ptr(), &mut to_json)
-    })?;
-    if unsafe { type_of(env, to_json) }? != sys::ValueType::napi_function {
-        return Ok(value);
-    }
-    let key = unsafe { String::to_napi_value(env, String::new()) }?;
-    let mut result = ptr::null_mut();
-    check_status!(unsafe { sys::napi_call_function(env, value, to_json, 1, &key, &mut result) })?;
-    Ok(result)
-}
-
-unsafe fn read_array(env: sys::napi_env, array: sys::napi_value, depth: usize) -> Result<Mp> {
-    let mut length = 0;
-    check_status!(unsafe { sys::napi_get_array_length(env, array, &mut length) })?;
-    let mut items = Vec::with_capacity(length as usize);
-    for index in 0..length {
-        let mut item = ptr::null_mut();
-        check_status!(unsafe { sys::napi_get_element(env, array, index, &mut item) })?;
-        items.push(unsafe { read(env, item, depth + 1) }?.unwrap_or(Mp::Nil));
-    }
-    Ok(Mp::Array(items))
-}
-
-unsafe fn read_object(env: sys::napi_env, object: sys::napi_value, depth: usize) -> Result<Mp> {
-    let mut keys = ptr::null_mut();
-    check_status!(unsafe {
-        sys::napi_get_all_property_names(
-            env,
-            object,
-            sys::KeyCollectionMode::own_only,
-            sys::KeyFilter::enumerable | sys::KeyFilter::skip_symbols,
-            sys::KeyConversion::numbers_to_strings,
-            &mut keys,
-        )
-    })?;
-    let mut length = 0;
-    check_status!(unsafe { sys::napi_get_array_length(env, keys, &mut length) })?;
-    let mut entries = Vec::with_capacity(length as usize);
-    for index in 0..length {
-        let mut key = ptr::null_mut();
-        check_status!(unsafe { sys::napi_get_element(env, keys, index, &mut key) })?;
-        let mut item = ptr::null_mut();
-        check_status!(unsafe { sys::napi_get_property(env, object, key, &mut item) })?;
-        if let Some(item) = unsafe { read(env, item, depth + 1) }? {
-            entries.push((
-                Mp::from(unsafe { String::from_napi_value(env, key) }?),
-                item,
-            ));
-        }
-    }
-    Ok(Mp::Map(entries))
-}
-
-unsafe fn write(env: sys::napi_env, value: &Mp) -> Result<sys::napi_value> {
+/// Replaces references and BigInts in the order the encoder wrote them: a
+/// map's key before its value, and items front to back.
+fn resolve(value: &mut Value, strings: &mut Vec<String>) -> io::Result<()> {
     match value {
-        Mp::Nil => unsafe { Null::to_napi_value(env, Null) },
-        Mp::Boolean(b) => unsafe { bool::to_napi_value(env, *b) },
-        Mp::Integer(i) => {
-            let number = i
-                .as_i64()
-                .map(|i| i as f64)
-                .or_else(|| i.as_u64().map(|u| u as f64))
-                .unwrap_or_default();
-            unsafe { f64::to_napi_value(env, number) }
+        Value::String(s) => {
+            let s = s
+                .as_str()
+                .ok_or_else(|| invalid("MessagePack string is not valid UTF-8"))?;
+            strings.push(s.to_string());
         }
-        Mp::F32(f) => unsafe { f64::to_napi_value(env, f64::from(*f)) },
-        Mp::F64(f) => unsafe { f64::to_napi_value(env, *f) },
-        Mp::String(s) => match s.as_str() {
-            Some(s) => unsafe { <&str>::to_napi_value(env, s) },
-            None => Err(Error::from_reason("MessagePack string is not valid UTF-8")),
-        },
-        Mp::Binary(bytes) => unsafe { Buffer::to_napi_value(env, bytes.clone().into()) },
-        Mp::Array(items) => {
-            let mut array = ptr::null_mut();
-            check_status!(unsafe {
-                sys::napi_create_array_with_length(env, items.len(), &mut array)
-            })?;
-            for (index, item) in items.iter().enumerate() {
-                let item = unsafe { write(env, item) }?;
-                check_status!(unsafe { sys::napi_set_element(env, array, index as u32, item) })?;
+        Value::Array(items) => {
+            for item in items {
+                resolve(item, strings)?;
             }
-            Ok(array)
         }
-        Mp::Map(entries) => {
-            let mut object = ptr::null_mut();
-            check_status!(unsafe { sys::napi_create_object(env, &mut object) })?;
+        Value::Map(entries) => {
             for (key, item) in entries {
-                let key = match key.as_str() {
-                    Some(key) => key.to_string(),
-                    None => key.to_string(),
-                };
-                let key = unsafe { String::to_napi_value(env, key) }?;
-                let item = unsafe { write(env, item) }?;
-                check_status!(unsafe { sys::napi_set_property(env, object, key, item) })?;
+                resolve(key, strings)?;
+                resolve(item, strings)?;
             }
-            Ok(object)
         }
-        Mp::Ext(BIGINT_EXTENSION, bytes) => {
-            let Some((&sign, words)) = bytes.split_first() else {
-                return Err(Error::from_reason(
-                    "Malformed BigInt in MessagePack payload",
-                ));
+        Value::Ext(STRING_REF_EXTENSION, bytes) => {
+            let index = match bytes.as_slice() {
+                [a] => usize::from(*a),
+                [a, b] => usize::from(u16::from_be_bytes([*a, *b])),
+                [a, b, c, d] => u32::from_be_bytes([*a, *b, *c, *d]) as usize,
+                _ => return Err(invalid("Malformed string reference in MessagePack payload")),
             };
-            if words.len() % 8 != 0 {
-                return Err(Error::from_reason(
-                    "Malformed BigInt in MessagePack payload",
-                ));
-            }
-            let words = words
-                .chunks_exact(8)
-                .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap()))
-                .collect();
-            unsafe {
-                BigInt::to_napi_value(
-                    env,
-                    BigInt {
-                        sign_bit: sign != 0,
-                        words,
-                    },
-                )
-            }
+            let s = strings.get(index).ok_or_else(|| {
+                invalid(format!(
+                    "MessagePack string reference {index} points past the {} strings read so far",
+                    strings.len()
+                ))
+            })?;
+            *value = Value::from(s.as_str());
         }
-        Mp::Ext(kind, _) => Err(Error::from_reason(format!(
-            "Unknown MessagePack extension type {kind}"
-        ))),
+        Value::Ext(BIGINT_EXTENSION, bytes) => *value = bigint(bytes)?,
+        Value::Ext(kind, _) => {
+            return Err(invalid(format!(
+                "Unknown MessagePack extension type {kind}"
+            )));
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// A BigInt as an integer. Rust readers have no wider type, so a BigInt
+/// outside 64 bits is refused.
+fn bigint(bytes: &[u8]) -> io::Result<Value> {
+    let malformed = || invalid("Malformed BigInt in MessagePack payload");
+    let (&sign, words) = bytes.split_first().ok_or_else(malformed)?;
+    if words.is_empty() || words.len() % 8 != 0 {
+        return Err(malformed());
+    }
+    let (low, high) = words.split_at(8);
+    if high.iter().any(|b| *b != 0) {
+        return Err(invalid(
+            "BigInt in MessagePack payload does not fit in 64 bits",
+        ));
+    }
+    let magnitude = u64::from_le_bytes(low.try_into().map_err(|_| malformed())?);
+    if sign == 0 {
+        return Ok(Value::from(magnitude));
+    }
+    match magnitude {
+        m if m <= i64::MAX as u64 => Ok(Value::from(-(m as i64))),
+        m if m == i64::MAX as u64 + 1 => Ok(Value::from(i64::MIN)),
+        _ => Err(invalid(
+            "BigInt in MessagePack payload does not fit in 64 bits",
+        )),
     }
 }
 
@@ -289,16 +128,91 @@ unsafe fn write(env: sys::napi_env, value: &Mp) -> Result<sys::napi_value> {
 mod tests {
     use super::*;
 
+    fn marked(bytes: &[u8]) -> Vec<u8> {
+        let mut out = vec![MESSAGE_PACK_MARKER];
+        out.extend_from_slice(bytes);
+        out
+    }
+
     #[test]
     fn round_trips_a_marked_payload() {
-        let value = Mp::Map(vec![(Mp::from("a"), Mp::from(1))]);
+        let value = Value::Map(vec![(Value::from("a"), Value::from(1))]);
         assert_eq!(decode(&encode(&value).unwrap()).unwrap(), value);
     }
 
     #[test]
-    fn refuses_a_payload_without_the_marker() {
+    fn resolves_string_references_in_encoding_order() {
+        // {"name": "a", "list": ["name", "a"]}, writing each repeat as a reference.
+        let payload = marked(&[
+            0x82, 0xa4, b'n', b'a', b'm', b'e', 0xa1, b'a', 0xa4, b'l', b'i', b's', b't', 0x92,
+            0xd4, 0x02, 0x00, 0xd5, 0x02, 0x00, 0x01,
+        ]);
+        let value: serde_json::Value = deserialize(&payload).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({ "name": "a", "list": ["name", "a"] })
+        );
+    }
+
+    /// Bytes `encodeMessagePack` in `utils/message-pack.ts` writes for this value;
+    /// regenerate them if the JS encoder changes.
+    #[test]
+    fn reads_what_the_js_encoder_writes() {
+        let hex = [
+            "c186a56e6f64657382a361707082a46e616d65d40201a4726f6f74a861707073",
+            "2f617070a36c696282d40202d40205d40203d40204a46465707392d40201d402",
+            "05aa636f6d70757465644174cf0000010000000000a5726174696fcb3fe00000",
+            "00000000a473697a65c70901000700000000000000a56c6162656ca5636166c3",
+            "a9",
+        ]
+        .concat();
+        let payload: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+
+        let value: serde_json::Value = deserialize(&payload).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "nodes": {
+                    "app": { "name": "app", "root": "apps/app" },
+                    "lib": { "name": "lib", "root": "apps/app" },
+                },
+                "deps": ["app", "lib"],
+                "computedAt": 1u64 << 40,
+                "ratio": 0.5,
+                "size": 7,
+                "label": "café",
+            })
+        );
+    }
+
+    #[test]
+    fn reads_a_bigint_that_fits_in_64_bits() {
+        let mut negative = vec![0xc7, 9, 0x01, 1];
+        negative.extend_from_slice(&5u64.to_le_bytes());
+        assert_eq!(decode(&marked(&negative)).unwrap(), Value::from(-5));
+
+        let mut wide = vec![0xc7, 17, 0x01, 0];
+        wide.extend_from_slice(&1u64.to_le_bytes());
+        wide.extend_from_slice(&1u64.to_le_bytes());
+        assert!(decode(&marked(&wide)).is_err());
+    }
+
+    #[test]
+    fn refuses_malformed_payloads() {
         assert!(decode(br#"{"a":1}"#).is_err());
         assert!(decode(&[]).is_err());
+        assert!(decode(&marked(&[0xc0, 0xc0])).is_err(), "trailing bytes");
+        assert!(
+            decode(&marked(&[0xd4, 0x02, 0x00])).is_err(),
+            "reference past the strings read"
+        );
+        assert!(
+            decode(&marked(&[0xd4, 0x09, 0x00])).is_err(),
+            "unknown extension"
+        );
     }
 
     #[test]

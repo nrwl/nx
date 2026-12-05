@@ -1,5 +1,6 @@
 import type { Socket } from 'net';
 import { deserialize } from 'v8';
+import { decodeMessagePack, MESSAGE_PACK_MARKER } from './message-pack';
 
 export const MESSAGE_HEADER_PREFIX = 'NX_MSG_';
 const MESSAGE_HEADER_TERMINATOR = ':'.charCodeAt(0);
@@ -253,8 +254,6 @@ export function consumeMessagesFromSocket(
 }
 
 const V8_HEADER = 0xff;
-/** Matches `MESSAGE_PACK_MARKER` in `native/utils/message_pack.rs`. */
-const MESSAGE_PACK_MARKER = 0xc1;
 
 /**
  * v8 payloads begin with the 0xFF version header and MessagePack payloads with
@@ -270,10 +269,6 @@ export function messageFormat(message: Buffer): 'json' | 'v8' | 'msgpack' {
     default:
       return 'json';
   }
-}
-
-export function isJsonMessage(message: Buffer): boolean {
-  return messageFormat(message) === 'json';
 }
 
 /**
@@ -347,9 +342,7 @@ export function parseMessage<T = unknown>(message: Buffer): T {
     case 'v8':
       return deserialize(message);
     case 'msgpack':
-      return (
-        require('../native') as typeof import('../native')
-      ).decodeMessagePack(message) as T;
+      return decodeMessagePack(message) as T;
     case 'json':
       return JSON.parse(message.toString('utf8'));
   }

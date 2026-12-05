@@ -52,8 +52,8 @@ export function getTopicSubscribers(topic: ProgressTopic): Set<Socket> {
 const clientFormats = new WeakMap<Socket, SerializationFormat>();
 
 /**
- * Pushes to a client use the format it last wrote in, so a client that only
- * reads JSON, such as the native daemon client, can read them.
+ * Pushes to a client use the format it last wrote in, so a client that cannot
+ * read v8, such as the native daemon client, can read them.
  */
 export function recordClientFormat(
   socket: Socket,
