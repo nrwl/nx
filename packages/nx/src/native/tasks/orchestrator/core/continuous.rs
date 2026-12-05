@@ -416,6 +416,9 @@ impl Orchestrator {
                         let line = logged_command(&command, self.config.color_supported);
                         self.calls().write_task_output(&line, false).await?;
                     }
+                    for warning in self.logged_warnings(&plan) {
+                        self.calls().log_warning(&warning).await?;
+                    }
                     ContinuousStart { plan: Some(plan) }
                 }
                 None => {

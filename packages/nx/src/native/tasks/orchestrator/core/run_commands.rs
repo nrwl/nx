@@ -75,6 +75,10 @@ pub struct CommandsPlan {
     /// `NX_PREFIX_OUTPUT`: streamed lines start with this project's name
     #[serde(default)]
     pub prefix: Option<String>,
+    /// `normalizeOptions`' warnings, which `launchTask` prints after the
+    /// command line, or writes into the task's pane under the TUI
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 /// What the host planned for a task Rust runs itself
@@ -496,6 +500,7 @@ impl Orchestrator {
         let pane = self.config.tui.as_ref().filter(|_| !pty);
         if let Some(tui) = pane {
             tui.register_running_plain_task(id.clone());
+            self.append_warnings(&id, plan);
         }
         let pane = pane.map(|_| id.as_str());
         let prefixer = plan
@@ -921,6 +926,17 @@ impl Orchestrator {
         Ok(())
     }
 
+    /// As `launchTask` writes run-commands' warnings into the pane it registered
+    fn append_warnings(&self, id: &str, plan: &CommandsPlan) {
+        let Some(tui) = &self.config.tui else {
+            return;
+        };
+        for warning in &plan.warnings {
+            let line = output_style::paint("yellow", warning, self.config.color_supported);
+            tui.append_plain_task_output(id.to_string(), format!("{line}\r\n"));
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn run_pty_command(
         &self,
@@ -945,12 +961,16 @@ impl Orchestrator {
         let start = move |terminal: &mut PseudoTerminal| {
             terminal.run_command(command, Some(cwd), Some(env), None, Some(quiet), tty, None)
         };
+        let first = terminal.is_none();
         let Some((pid, mut rx)) = self
             .start_on_pty(id, terminal, handle, output, start)
             .await?
         else {
             return Ok(1);
         };
+        if first {
+            self.append_warnings(id, plan);
+        }
         let mut last = String::new();
         let code = loop {
             match rx.recv().await {
@@ -1250,6 +1270,7 @@ mod tests {
             styles: Vec::new(),
             ready_when: Vec::new(),
             prefix: None,
+            warnings: Vec::new(),
         }
     }
 

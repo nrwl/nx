@@ -40,6 +40,7 @@ const PROP_KEYS: [&str; 18] = [
 
 /// What `planPlainCommands` reads besides the options
 pub struct PlanContext<'a> {
+    pub task_id: &'a str,
     pub root: &'a str,
     /// `getEnvVariablesForTask`'s env for the task
     pub base_env: HashMap<String, String>,
@@ -182,9 +183,19 @@ pub fn plan_plain_commands(options: &Object, cx: &mut PlanContext) -> Result<Com
             !c.command.contains("{args.") && (c.command.contains("{args}") || forward_all_args);
         c.command = interpolate_args_into_command(&c.command, &opts, forward_all_args, &env)?;
     }
-    if forwards_unknown_options && opts.drops_unknown_options() {
-        return Err("Planning warns, which JS reports".into());
-    }
+    let warnings = match forwards_unknown_options {
+        true => opts.dropped_unknown_options(),
+        false => vec![],
+    };
+    let warnings = warnings
+        .iter()
+        .map(|option| {
+            format!(
+                "Option \"{option}\" was not forwarded to the command for {} because its value is an object or array. Use \"args\" to pass extra values to the command.",
+                cx.task_id
+            )
+        })
+        .collect();
 
     let styles: Vec<CommandStyle> = commands.iter().map(|c| c.style.clone()).collect();
     let styled = styles.iter().any(|s| {
@@ -218,6 +229,7 @@ pub fn plan_plain_commands(options: &Object, cx: &mut PlanContext) -> Result<Com
         },
         styles,
         ready_when,
+        warnings,
         prefix: None,
     })
 }
@@ -395,15 +407,19 @@ struct ArgsOptions {
 }
 
 impl ArgsOptions {
-    /// `droppedUnknownOptions` is not empty
-    fn drops_unknown_options(&self) -> bool {
+    /// `droppedUnknownOptions`
+    fn dropped_unknown_options(&self) -> Vec<String> {
         let unparsed_keys = self.unparsed_args.keys();
-        self.unknown.entries().any(|(key, value)| {
-            matches!(value, JsValue::Object(_) | JsValue::Array(_))
-                && !unparsed_keys
-                    .iter()
-                    .any(|u| u.starts_with(&format!("{key}.")))
-        })
+        self.unknown
+            .entries()
+            .filter(|(key, value)| {
+                matches!(value, JsValue::Object(_) | JsValue::Array(_))
+                    && !unparsed_keys
+                        .iter()
+                        .any(|u| u.starts_with(&format!("{key}.")))
+            })
+            .map(|(key, _)| key)
+            .collect()
     }
 
     /// `unknownOptionsToArgsArray`

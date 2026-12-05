@@ -209,6 +209,10 @@ describe('planNativeRunCommands', () => {
       });
       expect(logCommand).toHaveBeenCalledTimes(1);
       expect(warn).toHaveBeenCalledTimes(1);
+      // As `launchTask` logs the command before `runCommands` warns
+      expect(logCommand.mock.invocationCallOrder[0]).toBeLessThan(
+        warn.mock.invocationCallOrder[0]
+      );
     } finally {
       vi.restoreAllMocks();
     }
