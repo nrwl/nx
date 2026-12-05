@@ -21,15 +21,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import { gte, lt, parse, satisfies, valid } from 'semver';
 import { dirSync } from 'tmp';
 import { promisify } from 'util';
-import {
-  Pair,
-  ParsedNode,
-  parseDocument,
-  Scalar,
-  YAMLMap,
-  YAMLSeq,
-  stringify as YAMLStringify,
-} from 'yaml';
+import type { Pair, ParsedNode, YAMLSeq as YAMLSeqType } from 'yaml';
 import { readNxJson } from '../config/configuration';
 import { readPackageJson } from '../project-graph/file-utils';
 import {
@@ -57,6 +49,11 @@ import { quoteShellArg } from './shell-quoting';
 import { workspaceRoot } from './workspace-root';
 
 const execAsync = promisify(exec);
+
+// Loaded on use: every nx process imports this file and few of them parse yaml.
+function loadYaml(): typeof import('yaml') {
+  return require('yaml');
+}
 const execFileAsync = promisify(execFile);
 
 /**
@@ -667,7 +664,7 @@ export function modifyYarnRcToFitNewDirectory(contents: string): string {
 export function modifyPnpmWorkspaceYamlToFitNewDirectory(
   contents: string
 ): string {
-  const doc = parseDocument(contents);
+  const doc = loadYaml().parseDocument(contents);
   // Set unconditionally so an empty/comments-only source (null doc.contents)
   // still gets a packages field; doc.set creates the root map.
   doc.set('packages', ['.']);
@@ -1506,6 +1503,13 @@ export function addPackagePathToWorkspaces(
     const packageJsonPath = join(root, 'package.json');
     writeJsonFile(packageJsonPath, updatedPackageJson);
   } else if (packageManager === 'pnpm') {
+    const {
+      parseDocument,
+      Scalar,
+      YAMLMap,
+      YAMLSeq,
+      stringify: YAMLStringify,
+    } = loadYaml();
     const pnpmWorkspacePath = join(root, 'pnpm-workspace.yaml');
     if (existsSync(pnpmWorkspacePath)) {
       const pnpmWorkspaceDocument = parseDocument(
@@ -1532,8 +1536,8 @@ export function addPackagePathToWorkspaces(
           if (packages.value instanceof YAMLSeq === false) {
             packages.value = new YAMLSeq();
           }
-          (packages.value as YAMLSeq).items ??= [];
-          (packages.value as YAMLSeq).items.push(packagePath);
+          (packages.value as YAMLSeqType).items ??= [];
+          (packages.value as YAMLSeqType).items.push(packagePath);
         } else {
           // if the 'packages' key doesn't exist, create it
           const packagesSeq = new YAMLSeq();
