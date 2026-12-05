@@ -1,8 +1,8 @@
 //! Port of the continuous-task and readiness regions of `TaskOrchestrator`.
-//! JS probes a log check and a Windows signal, and its verdicts come back as
-//! `readiness_verdict`; this thread probes the rest. A server planned here runs
-//! here; the host reports the exit of one it starts to
-//! `handle_continuous_task_exit`.
+//! JS probes a Windows signal and the log check of a server it starts, and its
+//! verdicts come back as `readiness_verdict`; this thread probes the rest. A
+//! server planned here runs here; the host reports the exit of one it starts
+//! to `handle_continuous_task_exit`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::FutureExt;
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::native::tasks::executor_options::{
@@ -366,7 +366,7 @@ impl Orchestrator {
                 .map_err(other)?;
             let probe = match check.ready_when.take() {
                 Some(ready_when) => self
-                    .rust_probe(&id, ready_when.into())
+                    .rust_probe(&id, ready_when.into(), false)
                     .map_err(ReadinessError::Other)?,
                 None => None,
             };
@@ -423,12 +423,12 @@ impl Orchestrator {
                         .await?
                 }
             };
+            let handle = start.plan.as_ref().map(|_| self.spawned_handle(task));
             if let Some(probe) = probe {
-                self.spawn_probe(task, probe.ready_when);
+                self.spawn_probe(task, probe.ready_when, handle.as_deref());
             }
             let planned = start.plan.is_some();
-            if let Some(plan) = start.plan {
-                let handle = self.spawned_handle(task);
+            if let (Some(plan), Some(handle)) = (start.plan, handle) {
                 // A stop during the call found nothing to kill: it never starts
                 if self.stop_requested() || self.st.borrow().cleanup.is_some() {
                     handle.killed.set(true);
@@ -1151,15 +1151,17 @@ impl Orchestrator {
         aborted
     }
 
-    /// The probe of a server this thread runs, and the env its server needs;
-    /// `None` for one JS probes: a log check reads output JS collects, and
+    /// The probe of a server, and the env its server needs; `None` for one JS
+    /// probes: a log check reads output only the process's runner sees, and
     /// only a unix socket takes signals here
     fn rust_probe(
         &self,
         id: &str,
         ready_when: NormalizedReadyWhen,
+        runs_here: bool,
     ) -> Result<Option<RustProbe>, String> {
         let env = match &ready_when.check {
+            ReadyCheck::LogMatches(_) if runs_here => HashMap::new(),
             ReadyCheck::LogMatches(_) => return Ok(None),
             ReadyCheck::Signal => match self.ready_signal_env(id) {
                 Some(env) => env?,
@@ -1174,7 +1176,12 @@ impl Orchestrator {
 
     /// Runs the probe until it settles or is cancelled. None starts once the
     /// readiness is aborted: a stop cancels only the probes it finds
-    fn spawn_probe(self: &Rc<Self>, task: TaskIdx, ready_when: NormalizedReadyWhen) {
+    fn spawn_probe(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        ready_when: NormalizedReadyWhen,
+        handle: Option<&SpawnedTask>,
+    ) {
         if self.stop_requested() || self.st.borrow().cleanup.is_some() {
             return;
         }
@@ -1183,6 +1190,13 @@ impl Orchestrator {
             Some(r) if !r.settled && !r.aborted.get() => r.probe = Some(token.clone()),
             _ => return,
         }
+        // Before the run's first output
+        let matched = match (&ready_when.check, handle) {
+            (ReadyCheck::LogMatches(patterns), Some(handle)) => {
+                Some(handle.watch_log(patterns.clone()))
+            }
+            _ => None,
+        };
         let this = Rc::clone(self);
         let run = self.shared(async move {
             let id = this.id(task);
@@ -1192,7 +1206,7 @@ impl Orchestrator {
                 .set_task_readiness(&id, TaskReadiness::Pending)
                 .await;
             let verdict = match pending {
-                Ok(()) => this.probe(task, &ready_when, &token).await,
+                Ok(()) => this.probe(task, &ready_when, matched, &token).await,
                 Err(e) => ProbeVerdict::Failed {
                     message: format!("{e:#}"),
                     not_ready: false,
@@ -1209,11 +1223,12 @@ impl Orchestrator {
         self.st().probe_runs.push(run);
     }
 
-    /// `waitForReadiness`, for every check but a log match
+    /// `waitForReadiness`; `matched` settles once a log check's output matches
     async fn probe(
         &self,
         task: TaskIdx,
         ready_when: &NormalizedReadyWhen,
+        matched: Option<oneshot::Receiver<()>>,
         token: &CancellationToken,
     ) -> ProbeVerdict {
         let id = self.id(task);
@@ -1222,6 +1237,26 @@ impl Orchestrator {
             not_ready: false,
         };
         let timeout = Duration::from_millis(ready_when.timeout_ms.into());
+        if let ReadyCheck::LogMatches(_) = ready_when.check {
+            // Dropped unmatched with its run, whose exit settles the check
+            let matched = async {
+                let matched = match matched {
+                    Some(matched) => matched.await.is_ok(),
+                    None => false,
+                };
+                if !matched {
+                    std::future::pending::<()>().await;
+                }
+            };
+            return tokio::select! {
+                biased;
+                matched = tokio::time::timeout(timeout, matched) => match matched {
+                    Ok(()) => ProbeVerdict::Ready { url: None },
+                    Err(_) => failed(ready_when.timeout_message(&id)),
+                },
+                _ = token.cancelled() => failed(String::new()),
+            };
+        }
         if let ReadyCheck::Signal = ready_when.check {
             let Some(signal) = self.subscribe_ready_signal(&id) else {
                 return failed(ready_when.timeout_message(&id));
@@ -1374,9 +1409,9 @@ impl Orchestrator {
         let statics = &self.statics[task];
         let inputs = match &statics.ready_when {
             _ if !may_plan => return Ok(None),
-            Some(inputs) if !ready_when::checks_log(&inputs.config) => Some(Arc::clone(inputs)),
+            Some(inputs) => Some(Arc::clone(inputs)),
             None if !statics.has_ready_when_config => None,
-            _ => return Ok(None),
+            None => return Ok(None),
         };
         if self.plan_in_rust(task, &HashMap::new()).await.is_none() {
             return Ok(None);
@@ -1417,7 +1452,7 @@ impl Orchestrator {
                 Ok(Some(ready_when)) => {
                     check.probe = true;
                     let rust_probe = self
-                        .rust_probe(&id, ready_when)
+                        .rust_probe(&id, ready_when, true)
                         .map_err(ReadinessError::Other)?;
                     probe = Some(rust_probe.ok_or_else(unplanned)?);
                 }
