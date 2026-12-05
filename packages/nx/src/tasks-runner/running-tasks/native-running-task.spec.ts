@@ -114,11 +114,20 @@ describe('NativeRunningTask', () => {
     await task.getResults();
     task.onOutput((output) => outputs.push(output));
     task.output('later', false);
-    task.close();
-    task.onOutput(() => {});
 
     expect(watch.mock.calls).toEqual([[false], [true]]);
     expect(outputs).toEqual(['later']);
+  });
+
+  it('stops asking for output once Rust sends no more', async () => {
+    const { task, watch } = handle();
+    task.returned();
+    task.exited(0, '');
+    await nextTurn();
+    task.close();
+    task.onOutput(() => {});
+
+    expect(watch.mock.calls).toEqual([[false]]);
   });
 
   it('kills with the signal it is given', async () => {
