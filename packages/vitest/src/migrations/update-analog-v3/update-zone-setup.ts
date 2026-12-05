@@ -1,11 +1,14 @@
 import { globAsync, type Tree } from '@nx/devkit';
-import { getDeclaredPackageVersion } from '@nx/devkit/internal';
+import {
+  ensureTypescript,
+  getDeclaredPackageVersion,
+} from '@nx/devkit/internal';
 import { major } from 'semver';
-import ts = require('typescript');
 
 export default async function updateZoneSetup(tree: Tree) {
   const version = getDeclaredPackageVersion(tree, '@analogjs/vitest-angular');
   if (!version || major(version) !== 3) return;
+  const ts = ensureTypescript();
 
   const files = await globAsync(tree, [
     '**/{vitest.config,vite.config,test-setup,setup-test}.{js,mjs,cjs,ts,mts,cts}',
