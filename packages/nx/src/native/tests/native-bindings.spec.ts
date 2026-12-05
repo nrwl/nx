@@ -53,7 +53,7 @@ describe('wasm bindings', () => {
   }
 
   const cjsExports = () =>
-    exportsOf('nx.wasi.cjs', /^module\.exports\.(\w+)/gm);
+    exportsOf('nx.wasi.cjs', /^\s*module\.exports\.(\w+)/gm);
   const browserExports = () =>
     exportsOf('nx.wasi-browser.js', /^export const (\w+)/gm);
 

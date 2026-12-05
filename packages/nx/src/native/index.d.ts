@@ -31,6 +31,15 @@ export declare class ExternalObject<T> {
     [K: symbol]: T
   }
 }
+
+/**
+ * Which binding artifact the generated loader actually loaded: `'native'` for
+ * a native addon, otherwise the `platformArchABI` of the WASI flavor. Every
+ * flavor napi-rs can build is listed, because `NAPI_RS_NATIVE_LIBRARY_PATH`
+ * can point the loader at a WASI artifact this package does not build itself.
+ */
+export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
+
 export declare class AppLifeCycle {
   constructor(tasks: Array<Task>, initiatingTasks: Array<string>, runMode: RunMode, pinnedTasks: Array<string>, tuiCliArgs: TuiCliArgs, tuiConfig: TuiConfig, titleText: string, workspaceRoot: string, taskGraph: TaskGraph, readyDependencies: Record<string, Array<string>>, isCloudEnabled?: boolean | undefined | null)
   startCommand(threadCount?: number | undefined | null): void
@@ -47,7 +56,7 @@ export declare class AppLifeCycle {
   setTaskReadiness(taskId: string, readiness: TaskReadiness): void
   setTaskTiming(taskId: string, startTime: number, endTime: number): void
   registerForcedShutdownCallback(forcedShutdownCallback: (() => unknown)): void
-  __setCloudMessage(message: string): Promise<void>
+  __setCloudMessage(message: string): void
   setEstimatedTaskTimings(timings: Record<string, number>): void
   registerRunningBatch(batchId: string, batchInfo: BatchInfo): void
   appendBatchOutput(batchId: string, output: string): void
@@ -130,9 +139,7 @@ export declare class HttpRemoteCache {
   store(hash: string, cacheDirectory: string, terminalOutput: string, code: number): Promise<boolean>
 }
 
-export declare class IgnoredIndexReader {
-
-}
+export declare class IgnoredIndexReader {}
 
 export declare class ImportResult {
   file: string
@@ -406,13 +413,13 @@ export declare class UltracacheConfigurationStore {
 }
 
 export declare class WorkspaceContext {
-  workspaceRoot: string
   constructor(workspaceRoot: string, cacheDir: string, options?: WorkspaceContextOptions | undefined | null)
   /**
    * Loads the files the last walk recorded instead of walking. For a
    * process whose host already walked, such as a plugin worker.
    */
   static fromArchive(workspaceRoot: string, cacheDir: string, options?: WorkspaceContextOptions | undefined | null): WorkspaceContext
+  get workspaceRoot(): string
   /**
    * Bumped once per applied batch that changed anything. Equal values
    * mean equal files, so a consumer that remembers the value it computed
@@ -619,7 +626,7 @@ export interface BatchInfo {
 export declare const enum BatchStatus {
   Running = 'Running',
   Success = 'Success',
-  Failure = 'Failure'
+  Failure = 'Failure',
 }
 
 /** What `put` copied into the cache. */
@@ -753,7 +760,7 @@ export declare const enum EventType {
    * The kernel dropped events (e.g. an inotify queue overflow); per-path
    * events cannot be trusted complete and consumers must re-walk.
    */
-  rescan = 'rescan'
+  rescan = 'rescan',
 }
 
 /**
@@ -922,7 +929,7 @@ export declare const enum GroupType {
   Daemon = 'Daemon',
   DaemonSubprocesses = 'DaemonSubprocesses',
   Task = 'Task',
-  Batch = 'Batch'
+  Batch = 'Batch',
 }
 
 export declare function hashArray(input: Array<string | undefined | null>): string
@@ -1012,7 +1019,7 @@ export interface InvocationRecord {
   taskId: string
 }
 
-export const IS_WASM: boolean
+export declare const IS_WASM: boolean
 
 /**
  * Detects if the current process is being run by an AI agent.
@@ -1282,7 +1289,7 @@ export declare function restoreTerminal(): void
 
 export declare const enum RunMode {
   RunOne = 0,
-  RunMany = 1
+  RunMany = 1,
 }
 
 export interface RuntimeInput {
@@ -1351,7 +1358,7 @@ export declare const enum SupportedEditor {
   Cursor = 2,
   Windsurf = 3,
   JetBrains = 4,
-  Unknown = 5
+  Unknown = 5,
 }
 
 /**
@@ -1492,7 +1499,7 @@ export interface TaskOutputs {
 export declare const enum TaskReadiness {
   Pending = 0,
   Ready = 1,
-  Failed = 2
+  Failed = 2,
 }
 
 /**
@@ -1526,7 +1533,7 @@ export declare const enum TaskStatus {
   NotStarted = 6,
   InProgress = 7,
   Shared = 8,
-  Stopped = 9
+  Stopped = 9,
 }
 
 export interface TaskTarget {
@@ -1655,7 +1662,7 @@ export declare const enum UltracacheMode {
    */
   Error = 'error',
   /** Record nothing, so no report is produced and nothing is applied. */
-  Off = 'off'
+  Off = 'off',
 }
 
 export interface UltracacheReport {
@@ -1702,5 +1709,5 @@ export interface WorkspaceContextOptions {
 /** Public NAPI error codes that are for Node */
 export declare const enum WorkspaceErrors {
   ParseError = 'ParseError',
-  Generic = 'Generic'
+  Generic = 'Generic',
 }
