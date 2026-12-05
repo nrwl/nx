@@ -12,7 +12,7 @@ use tokio::task::JoinHandle;
 use super::client::{Connection, DaemonClient, Inner, Poll, is_truthy, with_envelope};
 use super::discovery;
 use super::error::{DaemonClientError, Result};
-use super::framing::{is_json, write_frame};
+use super::framing::{Format, deserialize, format_of, write_frame};
 use super::messages::{DaemonEnvelope, DaemonPush, DaemonRequest, FileWatcherConfig};
 
 /// A framing failure repeats on every redial, so a channel stops re-dialing
@@ -28,8 +28,8 @@ pub enum SubscriptionKind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SubscriptionEvent {
-    /// A notification, as the bytes the daemon sent: JSON for a file watcher,
-    /// JSON or v8 for a project graph listener.
+    /// A notification, as the bytes the daemon sent: JSON, or MessagePack when
+    /// the daemon falls back to it.
     Data(Vec<u8>),
     Error {
         code: String,
@@ -217,25 +217,24 @@ impl Subscriptions {
 
     fn on_frame(&self, inner: &Inner, frame: &[u8]) {
         // A recomputed graph is only forwarded, so it is not parsed here; JS
-        // reads it, including when the daemon fell back to v8 for it.
+        // reads it, including when the daemon fell back to MessagePack for it.
         if self.kind == SubscriptionKind::ProjectGraphListener {
             self.state.lock().unwrap().framing_failures = 0;
             self.emit(SubscriptionEvent::Data(frame.to_vec()));
             return;
         }
-        if !is_json(frame) {
+        if format_of(frame) == Format::V8 {
             self.emit(SubscriptionEvent::Error {
                 code: "DAEMON_DESERIALIZE".into(),
                 message: "The Nx daemon sent a v8-serialized message, which the native client cannot read.".into(),
             });
             return;
         }
-
-        let value: Value = match serde_json::from_slice(frame) {
+        let value: Value = match deserialize(frame) {
             Ok(value) => value,
             Err(e) => {
                 self.emit(SubscriptionEvent::Error {
-                    code: "DAEMON_DESERIALIZE".into(),
+                    code: e.code().into(),
                     message: e.to_string(),
                 });
                 return;

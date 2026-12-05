@@ -1,4 +1,5 @@
 import { serialize as v8Serialize } from 'v8';
+import { decodeMessagePack, encodeMessagePack } from '../../utils/message-pack';
 import { WatcherFailedError } from './client';
 import { VersionMismatchError } from './daemon-socket-messenger';
 import { NativeDaemonClient } from './native-client';
@@ -32,6 +33,47 @@ describe('NativeDaemonClient', () => {
     for (const fn of Object.values(binding)) {
       fn.mockReset();
     }
+  });
+
+  describe('MessagePack', () => {
+    beforeEach(() => {
+      process.env.NX_NATIVE_EXPERIMENT = 'true';
+    });
+
+    afterEach(() => {
+      delete process.env.NX_NATIVE_EXPERIMENT;
+      vi.restoreAllMocks();
+    });
+
+    it('sends a request JSON cannot hold as MessagePack', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      binding.send.mockResolvedValue(Buffer.from('[]'));
+
+      await (new NativeDaemonClient() as any).sendToDaemonViaQueue({
+        type: 'GLOB',
+        globs: ['*'],
+        size: 1n,
+      } as any);
+
+      const sent: Buffer = binding.send.mock.calls[0][1];
+      expect(sent[0]).toBe(0xc1);
+      expect(decodeMessagePack(sent)).toEqual({
+        type: 'GLOB',
+        globs: ['*'],
+        size: 1n,
+      });
+    });
+
+    it('parses a MessagePack response', async () => {
+      binding.send.mockResolvedValue(encodeMessagePack({ files: ['a.ts'] }));
+
+      await expect(
+        (new NativeDaemonClient() as any).sendToDaemonViaQueue({
+          type: 'GLOB',
+          globs: ['*'],
+        } as any)
+      ).resolves.toEqual({ files: ['a.ts'] });
+    });
   });
 
   describe('responses', () => {
@@ -188,7 +230,7 @@ describe('NativeDaemonClient', () => {
 
       expect(binding.send).toHaveBeenCalledWith(
         'REQUEST_PROJECT_GRAPH',
-        expect.any(String),
+        expect.any(Buffer),
         expect.any(Function)
       );
       expect(binding.send.mock.invocationCallOrder[0]).toBeLessThan(

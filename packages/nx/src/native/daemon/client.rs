@@ -18,9 +18,13 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::discovery;
 use super::error::{ConnectFailure, DaemonClientError, Result};
-use super::framing::{is_json, max_message_size, read_frame, write_frame};
+use super::framing::{
+    Format, describe_tail, deserialize, format_of, is_map, max_message_size, read_frame,
+    write_frame,
+};
 use super::messages::{DaemonEnvelope, DaemonMessage, DaemonPush, DaemonRequest, EmitLogLevel};
 use super::subscription::{SubscriptionKind, Subscriptions};
+use crate::native::utils::message_pack;
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
@@ -165,20 +169,13 @@ impl DaemonClient {
             envelope: DaemonEnvelope::default(),
         })?;
         let response = self.send(&message_type, body, on_progress).await?;
-        if !is_json(&response) {
-            return Err(DaemonClientError::Deserialize {
-                message: "The Nx daemon sent a v8-serialized response, which only Node can read"
-                    .into(),
-                tail: String::new(),
-            });
-        }
         if let Some(error) = response_error(&response)? {
             return Err(DaemonClientError::Daemon(error));
         }
-        Ok(serde_json::from_slice(&response)?)
+        deserialize(&response)
     }
 
-    /// Sends a JSON message without its envelope and returns the response
+    /// Sends a JSON or MessagePack message without its envelope and returns the response
     /// bytes as the daemon sent them, error or not. The workspace root, and on
     /// the first message the client environment, are added here.
     pub async fn send(
@@ -480,40 +477,50 @@ struct Probe {
     error: Option<IgnoredAny>,
 }
 
-fn is_object(frame: &[u8]) -> bool {
-    frame
-        .iter()
-        .find(|b| !b.is_ascii_whitespace())
-        .is_some_and(|b| *b == b'{')
-}
-
 /// Recognises the pushes the daemon streams during a request. Reads only the
-/// `type` field; a v8 frame is never a push, since pushes follow the format
-/// the client writes.
+/// `type` field, so a project graph response is not decoded here; a v8 frame
+/// is never a push, since pushes follow the format the client writes.
 fn as_push(frame: &[u8]) -> Result<Option<DaemonPush>> {
-    if !is_json(frame) || !is_object(frame) {
-        return Ok(None);
-    }
-    let failed = |e: serde_json::Error| DaemonClientError::Deserialize {
-        message: e.to_string(),
-        tail: String::from_utf8_lossy(&frame[frame.len().saturating_sub(300)..]).into_owned(),
+    let kind = match format_of(frame) {
+        Format::Json if is_map(frame) => deserialize::<Probe>(frame)?.kind,
+        Format::MessagePack => match message_pack::top_level_field(frame, "type")
+            .map_err(|e| message_pack_error(frame, e))?
+        {
+            message_pack::Field::String(kind) => Some(kind),
+            _ => None,
+        },
+        _ => None,
     };
-    let probe: Probe = serde_json::from_slice(frame).map_err(failed)?;
-    match probe.kind.as_deref() {
-        Some("UPDATE_PROGRESS_MESSAGE" | "EMIT_LOG") => {
-            serde_json::from_slice(frame).map(Some).map_err(failed)
-        }
+    match kind.as_deref() {
+        Some("UPDATE_PROGRESS_MESSAGE" | "EMIT_LOG") => deserialize(frame).map(Some),
         _ => Ok(None),
     }
 }
 
-/// The `error` a JSON response carries, as the TS client reads it.
+/// The `error` a response carries, as the TS client reads it. Only a truthy
+/// error decodes the response.
 fn response_error(response: &[u8]) -> Result<Option<String>> {
-    if !is_object(response) || serde_json::from_slice::<Probe>(response)?.error.is_none() {
+    let present = match format_of(response) {
+        Format::Json => is_map(response) && deserialize::<Probe>(response)?.error.is_some(),
+        Format::MessagePack => !matches!(
+            message_pack::top_level_field(response, "error")
+                .map_err(|e| message_pack_error(response, e))?,
+            message_pack::Field::Missing | message_pack::Field::Falsy
+        ),
+        Format::V8 => false,
+    };
+    if !present {
         return Ok(None);
     }
-    let value: Value = serde_json::from_slice(response)?;
+    let value: Value = deserialize(response)?;
     Ok(is_truthy(&value["error"]).then(|| value["error"].to_string()))
+}
+
+fn message_pack_error(frame: &[u8], error: std::io::Error) -> DaemonClientError {
+    DaemonClientError::Deserialize {
+        message: error.to_string(),
+        tail: describe_tail(frame),
+    }
 }
 
 /// The TS client rejects on `if (parsedResult.error)`.
@@ -537,8 +544,19 @@ fn is_permission_denied(error: &DaemonClientError) -> bool {
     )
 }
 
-/// Puts the envelope's fields at the front of a JSON object.
+/// Puts the envelope's fields at the front of a JSON object, or into a
+/// MessagePack map.
 pub(crate) fn with_envelope(message: &[u8], envelope: &DaemonEnvelope) -> Result<Vec<u8>> {
+    match format_of(message) {
+        Format::Json => with_json_envelope(message, envelope),
+        Format::MessagePack => with_message_pack_envelope(message, envelope),
+        Format::V8 => Err(DaemonClientError::Callback(
+            "The native daemon client cannot send a v8-serialized message".into(),
+        )),
+    }
+}
+
+fn with_json_envelope(message: &[u8], envelope: &DaemonEnvelope) -> Result<Vec<u8>> {
     let start = message
         .iter()
         .position(|b| !b.is_ascii_whitespace())
@@ -561,6 +579,56 @@ pub(crate) fn with_envelope(message: &[u8], envelope: &DaemonEnvelope) -> Result
         out.push(b',');
     }
     out.extend_from_slice(body);
+    Ok(out)
+}
+
+/// Appends the envelope's fields to a MessagePack map, so the daemon's last-wins
+/// read lets them override the message's. Appending keeps every string
+/// reference in the message pointing at the same literal, and leaves the
+/// message's values, BigInts included, as the sender wrote them.
+fn with_message_pack_envelope(message: &[u8], envelope: &DaemonEnvelope) -> Result<Vec<u8>> {
+    use rmpv::Value as Mp;
+
+    let not_a_map =
+        || DaemonClientError::Callback("A daemon message must be a MessagePack map".into());
+    let (count, header_len) = match message.get(1..) {
+        Some([b @ 0x80..=0x8f, ..]) => (usize::from(b & 0x0f), 1),
+        Some([0xde, a, b, ..]) => (usize::from(u16::from_be_bytes([*a, *b])), 3),
+        Some([0xdf, a, b, c, d, ..]) => (u32::from_be_bytes([*a, *b, *c, *d]) as usize, 5),
+        _ => return Err(not_a_map()),
+    };
+
+    let mut fields = Vec::new();
+    if let Some(root) = &envelope.workspace_root {
+        fields.push((Mp::from("workspaceRoot"), Mp::from(root.as_str())));
+    }
+    if let Some(env) = &envelope.env {
+        let env = env
+            .iter()
+            .map(|(key, value)| (Mp::from(key.as_str()), Mp::from(value.as_str())))
+            .collect();
+        fields.push((Mp::from("env"), Mp::Map(env)));
+    }
+
+    let mut out = Vec::with_capacity(message.len() + 64);
+    out.push(message_pack::MESSAGE_PACK_MARKER);
+    let total = u32::try_from(count + fields.len()).map_err(|_| not_a_map())?;
+    match total {
+        0..=15 => out.push(0x80 | total as u8),
+        16..=0xffff => {
+            out.push(0xde);
+            out.extend_from_slice(&(total as u16).to_be_bytes());
+        }
+        _ => {
+            out.push(0xdf);
+            out.extend_from_slice(&total.to_be_bytes());
+        }
+    }
+    out.extend_from_slice(&message[1 + header_len..]);
+    for (key, value) in &fields {
+        rmpv::encode::write_value(&mut out, key).map_err(std::io::Error::other)?;
+        rmpv::encode::write_value(&mut out, value).map_err(std::io::Error::other)?;
+    }
     Ok(out)
 }
 
@@ -673,6 +741,136 @@ mod tests {
         for pid in [None, Some(0), Some(u32::MAX), Some(i32::MAX as u32 + 1)] {
             assert_eq!(signalable_pid(pid), None, "{pid:?}");
         }
+    }
+
+    fn message_pack(value: serde_json::Value) -> Vec<u8> {
+        message_pack::encode(&rmpv::ext::to_value(&value).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn with_envelope_inserts_the_envelope_into_a_message_pack_map() {
+        let envelope = DaemonEnvelope {
+            workspace_root: Some("/repo".into()),
+            env: Some([("PATH".to_string(), "/bin".to_string())].into()),
+        };
+        let out = with_envelope(
+            &message_pack(serde_json::json!({ "type": "GLOB", "globs": [] })),
+            &envelope,
+        )
+        .unwrap();
+
+        let value: Value = deserialize(&out).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({ "workspaceRoot": "/repo", "env": { "PATH": "/bin" }, "type": "GLOB", "globs": [] })
+        );
+        assert!(with_envelope(&[0xff, 0x0f], &envelope).is_err());
+    }
+
+    #[test]
+    fn with_envelope_appends_and_leaves_references_and_bigints_as_written() {
+        // {"type": "GLOB", "glob": ref 1, "size": 7n}
+        let mut message = vec![
+            message_pack::MESSAGE_PACK_MARKER,
+            0x83,
+            0xa4,
+            b't',
+            b'y',
+            b'p',
+            b'e',
+            0xa4,
+            b'G',
+            b'L',
+            b'O',
+            b'B',
+            0xa4,
+            b'g',
+            b'l',
+            b'o',
+            b'b',
+            0xd4,
+            0x02,
+            0x01,
+            0xa4,
+            b's',
+            b'i',
+            b'z',
+            b'e',
+        ];
+        let bigint = [0xc7, 9, 0x01, 0, 7, 0, 0, 0, 0, 0, 0, 0];
+        message.extend_from_slice(&bigint);
+        let env: std::collections::HashMap<String, String> = (0..20)
+            .map(|i| (format!("VAR_{i}"), "v".to_string()))
+            .collect();
+        let envelope = DaemonEnvelope {
+            workspace_root: Some("/repo".into()),
+            env: Some(env.into_iter().collect()),
+        };
+
+        let out = with_envelope(&message, &envelope).unwrap();
+
+        assert_eq!(
+            out[1], 0x85,
+            "three message fields plus two envelope fields"
+        );
+        assert!(
+            out.windows(bigint.len()).any(|w| w == bigint),
+            "BigInt rewritten"
+        );
+        let value: Value = deserialize(&out).unwrap();
+        assert_eq!(value["glob"], "GLOB");
+        assert_eq!(value["size"], 7);
+        assert_eq!(value["workspaceRoot"], "/repo");
+        assert_eq!(value["env"].as_object().unwrap().len(), 20);
+    }
+
+    #[test]
+    fn with_envelope_grows_the_map_header_past_fifteen_entries() {
+        let entries: serde_json::Map<String, serde_json::Value> = (0..15)
+            .map(|i| (format!("k{i}"), serde_json::json!(i)))
+            .collect();
+        let message = message_pack(serde_json::Value::Object(entries));
+        let envelope = DaemonEnvelope {
+            workspace_root: Some("/repo".into()),
+            env: None,
+        };
+
+        let out = with_envelope(&message, &envelope).unwrap();
+
+        assert_eq!(&out[1..4], &[0xde, 0x00, 0x10]);
+        let value: Value = deserialize(&out).unwrap();
+        assert_eq!(value.as_object().unwrap().len(), 16);
+    }
+
+    #[test]
+    fn reads_pushes_and_errors_sent_as_message_pack() {
+        assert!(matches!(
+            as_push(&message_pack(
+                serde_json::json!({ "type": "UPDATE_PROGRESS_MESSAGE", "message": "Hashing" })
+            ))
+            .unwrap(),
+            Some(DaemonPush::UpdateProgress { .. })
+        ));
+        assert!(
+            as_push(&message_pack(serde_json::json!(["a"])))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            response_error(&message_pack(
+                serde_json::json!({ "error": { "message": "boom" } })
+            ))
+            .unwrap()
+            .unwrap()
+            .contains("boom")
+        );
+        assert_eq!(
+            response_error(&message_pack(
+                serde_json::json!({ "error": null, "projectGraph": {} })
+            ))
+            .unwrap(),
+            None
+        );
     }
 
     #[test]

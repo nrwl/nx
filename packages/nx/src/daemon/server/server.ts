@@ -10,7 +10,7 @@ import { hashFile } from '../../native';
 import {
   consumeMessagesFromSocket,
   describeMessage,
-  isJsonMessage,
+  messageFormat,
   parseMessage,
 } from '../../utils/consume-messages-from-socket';
 import '../../utils/perf-logging';
@@ -127,6 +127,7 @@ import { handleFlushSyncGeneratorChangesToDisk } from './handle-flush-sync-gener
 import { handleForceShutdown } from './handle-force-shutdown';
 import { handleClientEnv } from './handle-client-env';
 import { recordClientFormat } from './client-socket-context';
+import type { SerializationFormat } from '../is-binary-serializer-enabled';
 import { handleGetFilesInDirectory } from './handle-get-files-in-directory';
 import { handleGetRegisteredSyncGenerators } from './handle-get-registered-sync-generators';
 import { handleGetPluginCapabilities } from './handle-get-plugin-capabilities';
@@ -287,7 +288,7 @@ export async function handleMessage(socket: Socket, data: Buffer) {
 
   const unparsedPayload = data;
   // Reply in the format the client used.
-  const mode: 'json' | 'v8' = isJsonMessage(unparsedPayload) ? 'json' : 'v8';
+  const mode = messageFormat(unparsedPayload);
   recordClientFormat(socket, mode);
 
   serverLogger.log(`Received raw message of length ${unparsedPayload.length}`);
@@ -638,7 +639,7 @@ export async function handleResult(
   socket: Socket,
   type: string,
   hrFn: () => Promise<HandlerResult>,
-  mode: 'json' | 'v8',
+  mode: SerializationFormat,
   respondToError = respondWithErrorAndExit
 ) {
   let hr: HandlerResult;
