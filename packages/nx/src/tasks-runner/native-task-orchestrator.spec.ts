@@ -40,7 +40,7 @@ describe('NativeTaskOrchestrator', () => {
       .catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(Error);
-    expect(error.message).toBe(message);
+    expect(String(error)).toBe(message);
   });
 
   it('sends the target whose dotenv files an atomized task reads', () => {
