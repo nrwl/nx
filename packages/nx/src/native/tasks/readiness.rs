@@ -1,5 +1,6 @@
 use once_cell::sync::OnceCell;
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 use std::process::Stdio;
@@ -82,14 +83,17 @@ fn system_resolver() -> anyhow::Result<TokioResolver> {
 }
 
 impl Probe {
-    fn from_config(config: &ReadinessProbeConfig, cwd: String) -> anyhow::Result<Self> {
+    fn from_config(
+        config: &ReadinessProbeConfig,
+        cwd: String,
+        env: impl Fn(&str) -> Option<OsString>,
+    ) -> anyhow::Result<Self> {
         match (&config.url, config.port, &config.command) {
             (Some(url), None, None) => {
                 let url = connect_url(url)?;
-                load_extra_roots();
+                load_extra_roots(env("NODE_EXTRA_CA_CERTS"));
                 Ok(Self::Url {
-                    // Read on the JS thread, which a `process.env` write cannot race
-                    direct: no_proxy_matches(&no_proxy_env(), &url),
+                    direct: no_proxy_matches(&no_proxy_env(&env), &url),
                     url,
                     client: OnceCell::new(),
                 })
@@ -152,19 +156,28 @@ async fn http_client(url: &Url, direct: bool, deadline: Instant) -> anyhow::Resu
         Some(addrs) => {
             build_http_client(Route::Loopback(url.host_str().unwrap_or_default(), &addrs))?
         }
-        None if direct => VERIFYING_DIRECT
-            .get_or_try_init(|| build_http_client(Route::Direct))?
-            .clone(),
-        None => VERIFYING
-            .get_or_try_init(|| build_http_client(Route::FromEnv))?
-            .clone(),
+        None if direct => verifying_client(&VERIFYING_DIRECT, Route::Direct).await?,
+        None => verifying_client(&VERIFYING, Route::FromEnv).await?,
     })
 }
 
+// Off the runtime's thread, which runs the orchestrator too
+async fn verifying_client(
+    client: &'static OnceCell<Client>,
+    route: Route<'static>,
+) -> anyhow::Result<Client> {
+    if let Some(client) = client.get() {
+        return Ok(client.clone());
+    }
+    let built = tokio::task::spawn_blocking(move || build_http_client(route)).await??;
+    Ok(client.get_or_init(|| built).clone())
+}
+
 // The order reqwest reads them in
-fn no_proxy_env() -> String {
-    std::env::var("NO_PROXY")
-        .or_else(|_| std::env::var("no_proxy"))
+fn no_proxy_env(env: &impl Fn(&str) -> Option<OsString>) -> String {
+    let read = |name| env(name).and_then(|value| value.into_string().ok());
+    read("NO_PROXY")
+        .or_else(|| read("no_proxy"))
         .unwrap_or_default()
 }
 
@@ -298,11 +311,9 @@ fn with_extra_roots(builder: ClientBuilder) -> reqwest::Result<ClientBuilder> {
         })
 }
 
-// Read on the JS thread, which a `process.env` write cannot race
-fn load_extra_roots() {
+fn load_extra_roots(path: Option<OsString>) {
     EXTRA_ROOTS.get_or_init(|| {
-        std::env::var_os("NODE_EXTRA_CA_CERTS")
-            .map(|path| extra_roots(Path::new(&path)))
+        path.map(|path| extra_roots(Path::new(&path)))
             .unwrap_or_default()
     });
 }
@@ -332,18 +343,30 @@ pub struct ReadinessProbe {
     token: CancellationToken,
 }
 
-#[napi]
 impl ReadinessProbe {
-    #[napi(constructor)]
-    pub fn new(config: ReadinessProbeConfig, cwd: String) -> anyhow::Result<Self> {
+    /// Reads the process env through `env`
+    pub fn with_env(
+        config: ReadinessProbeConfig,
+        cwd: String,
+        env: impl Fn(&str) -> Option<OsString>,
+    ) -> anyhow::Result<Self> {
         Ok(Self {
-            probe: Probe::from_config(&config, cwd)?,
+            probe: Probe::from_config(&config, cwd, env)?,
             timeout: Duration::from_millis(config.timeout.into()),
             interval: config
                 .interval
                 .map_or(DEFAULT_INTERVAL, |ms| Duration::from_millis(ms.into())),
             token: CancellationToken::new(),
         })
+    }
+}
+
+#[napi]
+impl ReadinessProbe {
+    #[napi(constructor)]
+    pub fn new(config: ReadinessProbeConfig, cwd: String) -> anyhow::Result<Self> {
+        // On the JS thread, which a `process.env` write cannot race
+        Self::with_env(config, cwd, |name| std::env::var_os(name))
     }
 
     /// False once the timeout elapses or `cancel` is called.
@@ -812,7 +835,8 @@ mod tests {
                 env: None,
                 interval: None,
             };
-            let Probe::Url { url: built, .. } = Probe::from_config(&config, String::new()).unwrap()
+            let Probe::Url { url: built, .. } =
+                Probe::from_config(&config, String::new(), |_| None).unwrap()
             else {
                 panic!("{url}");
             };
@@ -824,7 +848,7 @@ mod tests {
     fn port_host_may_be_a_bracketed_ipv6_address() {
         let config = port_config(4200, Some("[::1]"), 1);
         assert!(matches!(
-            Probe::from_config(&config, String::new()).unwrap(),
+            Probe::from_config(&config, String::new(), |_| None).unwrap(),
             Probe::Port { host: PortHost::Ip(ip), .. } if ip == Ipv6Addr::LOCALHOST
         ));
     }
@@ -952,6 +976,38 @@ mod tests {
         let cancelled_at = cancelled.await.unwrap();
         assert!(cancelled_at.elapsed() < Duration::from_millis(2000));
         drop(release);
+    }
+
+    #[test]
+    fn reads_no_proxy_through_the_env_it_is_given() {
+        let config = ReadinessProbeConfig {
+            url: Some("http://example.test/".to_string()),
+            port: None,
+            host: None,
+            command: None,
+            env: None,
+            timeout: 0,
+            interval: None,
+        };
+        for (env, direct) in [
+            (vec![("no_proxy", "example.test")], true),
+            (
+                vec![("NO_PROXY", "other.test"), ("no_proxy", "example.test")],
+                false,
+            ),
+            (vec![], false),
+        ] {
+            let read = |name: &str| {
+                env.iter()
+                    .find(|(k, _)| *k == name)
+                    .map(|(_, v)| OsString::from(v))
+            };
+            let probe = Probe::from_config(&config, String::new(), read).unwrap();
+            assert!(
+                matches!(probe, Probe::Url { direct: d, .. } if d == direct),
+                "{env:?}"
+            );
+        }
     }
 
     #[test]

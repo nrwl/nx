@@ -4,8 +4,12 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+#[cfg(unix)]
+use std::time::Duration;
 
 use serde_json::{Map, Value};
+
+use crate::native::tasks::js_value::string_to_number;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
@@ -17,6 +21,8 @@ const HEADER_PREFIX: &[u8] = b"NX_MSG_";
 // `NX_MSG_`, 16 digits and `:`
 const MAX_HEADER_LENGTH: usize = HEADER_PREFIX.len() + 16 + 1;
 const DEFAULT_MAX_MESSAGE_SIZE: f64 = 2.0 * 1024.0 * 1024.0 * 1024.0;
+#[cfg(unix)]
+const ACCEPT_RETRY: Duration = Duration::from_millis(50);
 
 /// What a signal carries: the address the producer listens on, if it said
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,10 +117,20 @@ impl ReadySignalServer {
         let tasks = Rc::clone(&self.tasks);
         let limit = self.max_message_size;
         let accept = tokio::task::spawn_local(async move {
-            while let Ok((stream, _)) = listener.accept().await {
+            loop {
+                let stream = match listener.accept().await {
+                    Ok((stream, _)) => stream,
+                    // As libuv, which keeps listening past EMFILE or ECONNABORTED
+                    Err(_) => {
+                        tokio::time::sleep(ACCEPT_RETRY).await;
+                        continue;
+                    }
+                };
                 let subscriptions = Rc::clone(&subscriptions);
                 let reader = tokio::task::spawn_local(read_messages(stream, limit, subscriptions));
-                tasks.borrow_mut().push(reader.abort_handle());
+                let mut tasks = tasks.borrow_mut();
+                tasks.retain(|task| !task.is_finished());
+                tasks.push(reader.abort_handle());
             }
         });
         self.tasks.borrow_mut().push(accept.abort_handle());
@@ -132,14 +148,8 @@ fn parse_max_message_size(configured: Option<&str>) -> f64 {
     let Some(configured) = configured.filter(|c| !c.is_empty()) else {
         return DEFAULT_MAX_MESSAGE_SIZE;
     };
-    let trimmed = configured.trim();
-    let parsed = if trimmed.is_empty() {
-        Some(0.0)
-    } else {
-        trimmed.parse::<f64>().ok()
-    };
-    match parsed {
-        Some(size) if size.is_finite() && size >= 0.0 => size,
+    match string_to_number(configured) {
+        size if size.is_finite() && size >= 0.0 => size,
         _ => DEFAULT_MAX_MESSAGE_SIZE,
     }
 }
@@ -263,6 +273,9 @@ fn ready_signal(payload: &[u8]) -> Option<(String, ReadySignal)> {
 
 /// The part of V8's serialization format that strings, numbers, booleans and
 /// plain objects use
+/// Deeper objects would overflow this thread's stack. `emitReadySignal` nests two
+const MAX_V8_DEPTH: usize = 32;
+
 struct V8Reader<'a> {
     bytes: &'a [u8],
     at: usize,
@@ -278,7 +291,7 @@ impl<'a> V8Reader<'a> {
             return None;
         }
         self.varint()?;
-        self.value()
+        self.value(0)
     }
 
     fn byte(&mut self) -> Option<u8> {
@@ -306,7 +319,7 @@ impl<'a> V8Reader<'a> {
         None
     }
 
-    fn value(&mut self) -> Option<Value> {
+    fn value(&mut self, depth: usize) -> Option<Value> {
         loop {
             return Some(match self.byte()? {
                 // Aligns a two-byte string
@@ -324,6 +337,7 @@ impl<'a> V8Reader<'a> {
                         .collect();
                     Value::String(String::from_utf16_lossy(&units))
                 }
+                b'o' if depth == MAX_V8_DEPTH => return None,
                 b'o' => {
                     let mut object = Map::new();
                     loop {
@@ -332,10 +346,10 @@ impl<'a> V8Reader<'a> {
                             self.varint()?;
                             break Value::Object(object);
                         }
-                        let Value::String(key) = self.value()? else {
+                        let Value::String(key) = self.value(depth + 1)? else {
                             return None;
                         };
-                        let value = self.value()?;
+                        let value = self.value(depth + 1)?;
                         object.insert(key, value);
                     }
                 }
@@ -364,13 +378,17 @@ mod tests {
     use tokio::io::AsyncWriteExt;
     use tokio::net::UnixStream;
 
+    /// A regression fails rather than hangs
     fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .enable_io()
             .build()
             .unwrap();
-        tokio::task::LocalSet::new().block_on(&runtime, future)
+        let bounded = async { tokio::time::timeout(Duration::from_secs(10), future).await };
+        tokio::task::LocalSet::new()
+            .block_on(&runtime, bounded)
+            .expect("the test finishes")
     }
 
     fn hex(s: &str) -> Vec<u8> {
@@ -430,6 +448,15 @@ mod tests {
     }
 
     #[test]
+    fn drops_a_v8_message_nested_deeper_than_its_stack() {
+        let mut bytes = vec![0xff, 0x0f];
+        for _ in 0..100_000 {
+            bytes.extend_from_slice(b"o\"\x01a");
+        }
+        assert_eq!(ready_signal(&bytes), None);
+    }
+
+    #[test]
     fn reads_only_ready_signals_in_json() {
         assert_eq!(
             ready_signal(&json("a:serve", Some("http://x/"))),
@@ -479,6 +506,10 @@ mod tests {
         assert_eq!(parse_max_message_size(Some("")), DEFAULT_MAX_MESSAGE_SIZE);
         assert_eq!(parse_max_message_size(Some(" 64 ")), 64.0);
         assert_eq!(parse_max_message_size(Some("0")), 0.0);
+        assert_eq!(parse_max_message_size(Some(" ")), 0.0);
+        assert_eq!(parse_max_message_size(Some("0x10")), 16.0);
+        assert_eq!(parse_max_message_size(Some("0b1")), 1.0);
+        assert_eq!(parse_max_message_size(Some("0o7")), 7.0);
         assert_eq!(parse_max_message_size(Some("-1")), DEFAULT_MAX_MESSAGE_SIZE);
         assert_eq!(
             parse_max_message_size(Some("lots")),
@@ -504,7 +535,9 @@ mod tests {
             bytes.extend_from_slice(&late[..5]);
             client.write_all(&bytes).await.unwrap();
             let late_signal = server.subscribe("late");
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            while !server.subscriptions.borrow().early.contains_key("early") {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
             assert_eq!(
                 server.subscribe("early").await.unwrap(),
                 signal(Some("http://e/"))
@@ -536,7 +569,7 @@ mod tests {
             let mut rest = Vec::new();
             broken.read_to_end(&mut rest).await.unwrap();
             assert!(
-                tokio::time::timeout(std::time::Duration::from_millis(50), a)
+                tokio::time::timeout(Duration::from_millis(50), a)
                     .await
                     .is_err()
             );
