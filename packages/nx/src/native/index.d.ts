@@ -236,6 +236,15 @@ export declare class NativeTaskOrchestrator {
   applyFromCacheOrRunBatch(doNotSkipCache: boolean, batch: NativeScheduledBatch, groupId: number): Promise<Array<NativeTaskResult>>
   /** Resolves once the task started, or with why it did not */
   startContinuousTask(taskId: string, groupId: number): Promise<NativeStartOutcome>
+  /** A JS handle's `kill`, for a continuous task this thread runs */
+  killContinuousTask(taskId: string, signal?: string | undefined | null): Promise<undefined>
+  /**
+   * A JS handle's first `onOutput`: the task's output from now on goes to
+   * `continuousOutput`
+   */
+  watchContinuousOutput(taskId: string): Promise<undefined>
+  /** Resolves once the exit of a continuous task this thread started is handled */
+  continuousTaskExitHandled(taskId: string): Promise<undefined>
   /** A continuous task's process exited; resolves once that is handled */
   continuousTaskExited(taskId: string, code: number): Promise<undefined>
   readinessVerdict(taskId: string, verdict: NativeProbeVerdict): Promise<undefined>

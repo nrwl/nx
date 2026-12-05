@@ -173,7 +173,12 @@ pub(super) struct SpawnedTask {
     done: watch::Sender<bool>,
     /// A server's `logMatches` check, until its output matches
     log_check: RefCell<Option<(LogMatcher, oneshot::Sender<()>)>>,
+    /// A JS handle's `onOutput` once it subscribes: each chunk with whether it
+    /// is a command header, and a receiver that settles once all reached JS
+    output_watch: RefCell<Option<(OutputSender, oneshot::Receiver<()>)>>,
 }
+
+type OutputSender = mpsc::UnboundedSender<(String, bool)>;
 
 /// Wakes a task's waiters however its run ends, a panic included
 struct Ended<'a>(&'a SpawnedTask);
@@ -194,8 +199,13 @@ impl SpawnedTask {
     }
 
     /// A process's output as shown, never a command header, as `onOutput`
-    /// hands it to `waitForLogMatch`
+    /// hands it on: to `waitForLogMatch`, and to a JS handle
     fn tap(&self, text: &str) {
+        // Node emits no empty 'data' event
+        if text.is_empty() {
+            return;
+        }
+        self.forward(text, false);
         let mut check = self.log_check.borrow_mut();
         // As `waitForLogMatch` stops reading once its check settles
         if check
@@ -213,12 +223,42 @@ impl SpawnedTask {
         }
     }
 
+    /// The chunks for a JS handle, and a sender to settle once all reached
+    /// JS; `None` if it already subscribed
+    pub(super) fn watch_output(
+        &self,
+    ) -> Option<(mpsc::UnboundedReceiver<(String, bool)>, oneshot::Sender<()>)> {
+        let mut watch = self.output_watch.borrow_mut();
+        if watch.is_some() {
+            return None;
+        }
+        let (sender, chunks) = mpsc::unbounded_channel();
+        let (drained_tx, drained) = oneshot::channel();
+        *watch = Some((sender, drained));
+        Some((chunks, drained_tx))
+    }
+
+    fn forward(&self, text: &str, header: bool) {
+        if let Some((sender, _)) = &*self.output_watch.borrow() {
+            let _ = sender.send((text.to_string(), header));
+        }
+    }
+
+    /// Once the output a JS handle reads has reached it
+    pub(super) async fn output_drained(&self) {
+        let watch = self.output_watch.borrow_mut().take();
+        if let Some((sender, drained)) = watch {
+            drop(sender);
+            let _ = drained.await;
+        }
+    }
+
     pub(super) async fn wait_started(&self) {
         let _ = self.started.subscribe().wait_for(|started| *started).await;
     }
 
     /// Those of `pids` not signaled yet, now marked signaled: as
-    /// `RunningNodeProcess.kill`, each process gets one SIGTERM
+    /// `RunningNodeProcess.kill`, each process gets one signal
     fn first_signals(&self, pids: impl IntoIterator<Item = u32>) -> Vec<u32> {
         let mut running = self.pids.borrow_mut();
         pids.into_iter()
@@ -352,6 +392,7 @@ impl Orchestrator {
             started: watch::Sender::new(false),
             done: watch::Sender::new(false),
             log_check: RefCell::default(),
+            output_watch: RefCell::default(),
         });
         self.st().spawned.insert(task, Rc::clone(&handle));
         handle
@@ -858,7 +899,9 @@ impl Orchestrator {
         let code = loop {
             match rx.recv().await {
                 Some(PtyEvent::Chunk { text, header }) => {
-                    if !header {
+                    if header {
+                        handle.forward(&text, true);
+                    } else {
                         handle.tap(&text);
                     }
                     // `writePrefixedLines`, as `launchTask` writes a quiet pty's output
@@ -931,7 +974,9 @@ impl Orchestrator {
                 event = rx.recv(), if code.is_none() => {
                     let exited = match event {
                         Some(PtyEvent::Chunk { text, header }) => {
-                            if !header {
+                            if header {
+                                handle.forward(&text, true);
+                            } else {
                                 handle.tap(&text);
                             }
                             output.push_str(&text);
@@ -1067,14 +1112,14 @@ impl Orchestrator {
     }
 
     /// `RunningNodeProcess.kill`: SIGTERM the tree, then wait briefly for the end
-    pub(super) async fn kill_spawned(&self, task: TaskIdx) -> bool {
+    pub(super) async fn kill_spawned(&self, task: TaskIdx, signal: &str) -> bool {
         let Some(handle) = self.st.borrow().spawned.get(&task).cloned() else {
             return false;
         };
         handle.killed.set(true);
         let running: Vec<u32> = handle.pids.borrow().keys().copied().collect();
         futures::future::join_all(handle.first_signals(running).into_iter().map(|pid| {
-            kill_process_tree_graceful(pid as i32, Some(Either::A("SIGTERM".into())), None)
+            kill_process_tree_graceful(pid as i32, Some(Either::A(signal.into())), None)
         }))
         .await;
         let mut done = handle.done.subscribe();
@@ -1095,6 +1140,7 @@ mod tests {
             started: tokio::sync::watch::Sender::new(false),
             done: tokio::sync::watch::Sender::new(false),
             log_check: Default::default(),
+            output_watch: Default::default(),
         };
         drop(handle.watch_log(vec!["ready".into()]));
         handle.tap("still starting");

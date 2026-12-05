@@ -299,7 +299,7 @@ impl Orchestrator {
                     st.continuous_tasks_started += 1;
                     id
                 };
-                self.start_continuous_task(task, group_id, true).await?;
+                self.start_continuous_task(task, group_id, false).await?;
 
                 if self
                     .config
@@ -331,17 +331,16 @@ impl Orchestrator {
 
     // region start
 
-    /// `may_plan`: this thread may run the process itself. Callers of
-    /// `startContinuousTask` keep the host's `RunningTask`, so it starts theirs.
+    /// `js_handle`: a caller of `startContinuousTask` keeps a `RunningTask`
     pub async fn start_continuous_task(
         self: &Rc<Self>,
         task: TaskIdx,
         group_id: usize,
-        may_plan: bool,
+        js_handle: bool,
     ) -> anyhow::Result<StartOutcome> {
         let id = self.id(task);
         if self.running_elsewhere(&id)? {
-            return self.start_shared_task(task, group_id, may_plan).await;
+            return self.start_shared_task(task, group_id, !js_handle).await;
         }
 
         // Claimed before the work below, so a sibling process does not start
@@ -351,7 +350,7 @@ impl Orchestrator {
         let prepared: Result<Prepared, ReadinessError> = async {
             let other = |e: anyhow::Error| ReadinessError::Other(format!("{e:#}"));
             self.processed(task).await.map_err(other)?;
-            if let Some(launch) = self.prepare_launch(task, may_plan).await? {
+            if let Some(launch) = self.prepare_launch(task).await? {
                 self.wait_for_ready_dependencies(task).await?;
                 let url_env = self.ready_url_env(task);
                 return self.resolve_launch(task, launch, url_env).await;
@@ -422,7 +421,7 @@ impl Orchestrator {
                         None => (HashMap::new(), check.probe),
                     };
                     self.calls()
-                        .start_continuous(&id, is_last_task, may_plan, &env, js_probes)
+                        .start_continuous(&id, is_last_task, &env, js_probes)
                         .await?
                 }
             };
@@ -473,7 +472,7 @@ impl Orchestrator {
             let _ = gate_tx.send(());
             if self.st.borrow().continuous_runs.contains_key(&task) {
                 // Its run releases the claim as it ends
-                self.kill_spawned(task).await;
+                self.kill_spawned(task, "SIGTERM").await;
             } else {
                 // Nothing releases the claim until the entry below exists
                 self.release_row(&id)?;
@@ -653,6 +652,8 @@ impl Orchestrator {
             self.release_row(&id)?;
             // The reason it failed is appended to the output
             self.readiness_failure_settled(task).await;
+            // A JS handle hears all of its output before the exit
+            handle.output_drained().await;
             // Its exit is handled even when its output is lost
             if let Err(e) = self
                 .calls()
@@ -1421,16 +1422,14 @@ impl Orchestrator {
     // region servers planned here
 
     /// `prepareContinuousTask` for a server this thread plans; `None` leaves
-    /// it to JS: a caller that needs JS's handle, a task not planned here,
-    /// input only JS reads exactly, or a signal with no socket here
+    /// it to JS: a task not planned here, input only JS reads exactly, or a
+    /// signal with no socket here
     async fn prepare_launch(
         self: &Rc<Self>,
         task: TaskIdx,
-        may_plan: bool,
     ) -> Result<Option<RustLaunch>, ReadinessError> {
         let statics = &self.statics[task];
         let inputs = match &statics.ready_when {
-            _ if !may_plan => return Ok(None),
             Some(inputs) => Some(Arc::clone(inputs)),
             None if !statics.has_ready_when_config => None,
             None => return Ok(None),
@@ -1629,6 +1628,35 @@ impl Orchestrator {
                 unchecked_reason: Some(e.0),
                 ..SharedCheck::default()
             }),
+        }
+    }
+
+    /// A JS handle's `onOutput`: the task's output from now on, in order
+    pub fn watch_continuous_output(self: &Rc<Self>, task: TaskIdx) {
+        let handle = self.st().spawned.get(&task).cloned();
+        let Some((mut chunks, drained_tx)) = handle.and_then(|h| h.watch_output()) else {
+            return;
+        };
+        let this = Rc::clone(self);
+        let id = self.id(task);
+        self.spawn(async move {
+            while let Some((output, header)) = chunks.recv().await {
+                let _ = this.calls().continuous_output(&id, &output, header).await;
+            }
+            let _ = drained_tx.send(());
+        });
+    }
+
+    /// A JS handle's `kill`, for a continuous task this thread runs
+    pub async fn kill_continuous_task(&self, task: TaskIdx, signal: Option<&str>) {
+        self.kill_spawned(task, signal.unwrap_or("SIGTERM")).await;
+    }
+
+    /// Resolves once the exit of a continuous task this thread started is handled
+    pub async fn continuous_task_exit_handled(&self, task: TaskIdx) {
+        let exit = self.st.borrow().continuous_exit_handled.get(&task).cloned();
+        if let Some(exit) = exit {
+            exit.await;
         }
     }
 

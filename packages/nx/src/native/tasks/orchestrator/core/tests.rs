@@ -542,9 +542,7 @@ impl Host for FakeHost {
                 },
                 "startContinuous" => {
                     tokio::time::sleep(self.start_continuous_delay).await;
-                    json!({
-                        "plan": if payload["mayPlan"] == true { plan(&ids[0]) } else { Value::Null }
-                    })
+                    json!({ "plan": plan(&ids[0]) })
                 }
                 "writeTaskOutput" => {
                     if let Some(text) = self.panicking_chunk
@@ -2020,9 +2018,7 @@ fn a_continuous_dependency_runs_here_until_nothing_needs_it() {
     );
     assert_eq!(
         calls_of(&host, "startContinuous"),
-        [
-            json!({ "taskId": "serve", "isLastTask": false, "mayPlan": true, "env": {}, "jsProbes": false })
-        ]
+        [json!({ "taskId": "serve", "isLastTask": false, "env": {}, "jsProbes": false })]
     );
     // Killed here, not by the host
     assert!(calls_of(&host, "killTask").is_empty());
@@ -2894,6 +2890,157 @@ fn run_server_on_pty(host: FakeHost) -> Rc<FakeHost> {
     host
 }
 
+/// Runs `serve` alone as the initiating task, so the run lasts until it
+/// exits, with `during` alongside
+fn run_initiating_server(
+    host: FakeHost,
+    pty: bool,
+    during: impl AsyncFnOnce(&Rc<FakeHost>, &Rc<Orchestrator>),
+) -> Rc<FakeHost> {
+    let _real_pty = pty.then(crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty);
+    let (host, mut o) = orchestrator(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("serve", NONE)],
+        1,
+        false,
+    );
+    let config = &mut Rc::get_mut(&mut o).unwrap().config;
+    config.initiating_task_ids.insert("serve".into());
+    config.pty_supported = pty;
+    block_on(async {
+        o.init().await.unwrap();
+        let run = tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 1));
+        let (ran, ()) = tokio::join!(run, during(&host, &o));
+        ran.unwrap_or_else(|_| panic!("{:#?}", host.log.borrow()))
+            .unwrap();
+        o.request_stop();
+        o.cleanup().await.unwrap();
+    });
+    host
+}
+
+fn output_chunks(host: &FakeHost) -> Vec<(String, bool)> {
+    calls_of(host, "continuousOutput")
+        .iter()
+        .map(|c| {
+            assert_eq!(c["taskId"], "serve");
+            (
+                c["output"].as_str().unwrap().to_string(),
+                c["isCommandHeader"] == true,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_handle_reads_a_server_s_output_from_when_it_subscribes_until_it_exits() {
+    let workspace = tempfile::tempdir().unwrap();
+    let mut host = planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["later"] }),
+        r#"{ "command": "sleep 0.3; echo later; sleep 0.05; echo last" }"#,
+    );
+    // So the exit would overtake output still on its way
+    host.slow_calls = vec![("continuousOutput", Duration::from_millis(200))];
+    let host = run_initiating_server(host, false, async |host, o| {
+        // Pending once its process started
+        logged(host, "setTaskReadiness serve").await;
+        o.watch_continuous_output(o.task_idx("serve").unwrap());
+    });
+    assert_eq!(
+        output_chunks(&host),
+        [
+            ("later\n".to_string(), false),
+            ("last\n".to_string(), false)
+        ]
+    );
+    let log = host.log.borrow();
+    let last_output = log
+        .iter()
+        .rposition(|l| l == "continuousOutput serve")
+        .unwrap();
+    assert!(
+        last_output < position(&log, "continuousTaskOutput serve"),
+        "{log:#?}"
+    );
+}
+
+#[test]
+fn a_handle_reads_the_headers_a_pty_prints_as_headers() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["two"] }),
+        r#"{ "commands": ["sleep 0.3", "echo two"], "parallel": false }"#,
+    );
+    let host = run_initiating_server(host, true, async |host, o| {
+        logged(host, "setTaskReadiness serve").await;
+        o.watch_continuous_output(o.task_idx("serve").unwrap());
+    });
+    let chunks = output_chunks(&host);
+    let header = chunks
+        .iter()
+        .position(|(c, header)| *header && c.contains("echo two"));
+    let output = chunks
+        .iter()
+        .position(|(c, header)| !*header && c.contains("two"));
+    assert!(header.is_some() && header < output, "{chunks:#?}");
+}
+
+#[test]
+fn a_caller_of_start_continuous_task_gets_a_server_run_here() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (host, o) = orchestrator(
+        planned_server(
+            workspace.path(),
+            json!({ "logMatches": ["serving"] }),
+            SERVING,
+        ),
+        Arc::default(),
+        false,
+        false,
+        &[("serve", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        let serve = o.task_idx("serve").unwrap();
+        // As `runContinuousTasks` does first
+        o.process_tasks(&[serve]);
+        o.start_continuous_task(serve, 0, true).await.unwrap();
+        o.kill_continuous_task(serve, None).await;
+        o.continuous_task_exit_handled(serve).await;
+    });
+    assert_left_to_rust(&host);
+    let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
+    assert_eq!(exit["code"], 143);
+}
+
+#[test]
+fn a_handle_kills_its_server_with_the_signal_it_gives() {
+    let workspace = tempfile::tempdir().unwrap();
+    let mut host = planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["serving"] }),
+        SERVING,
+    );
+    // So its exit is handled well after its process ends
+    host.slow_calls = vec![("continuousTaskOutput", Duration::from_millis(300))];
+    let host = run_initiating_server(host, false, async |host, o| {
+        logged(host, "publishReadiness serve").await;
+        let serve = o.task_idx("serve").unwrap();
+        o.kill_continuous_task(serve, Some("SIGINT")).await;
+        o.continuous_task_exit_handled(serve).await;
+        position(&host.log.borrow(), "endTasks serve");
+    });
+    let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
+    assert_eq!(exit["code"], 130);
+}
+
 #[test]
 fn a_log_check_here_reads_a_pty_as_its_output_comes() {
     let workspace = tempfile::tempdir().unwrap();
@@ -3367,7 +3514,7 @@ fn a_caller_of_start_continuous_task_gets_js_handle_to_a_server_elsewhere() {
     block_on(async {
         o.init().await.unwrap();
         let serve = o.task_idx("serve").unwrap();
-        o.start_continuous_task(serve, 0, false).await.unwrap();
+        o.start_continuous_task(serve, 0, true).await.unwrap();
     });
     assert_eq!(calls_of(&host, "startSharedTask").len(), 1);
     assert!(

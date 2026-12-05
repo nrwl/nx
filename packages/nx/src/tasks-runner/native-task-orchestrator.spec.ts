@@ -6,6 +6,7 @@ import type { TaskGraph } from '../config/task-graph';
 import { SchemaError } from '../utils/params';
 import { BatchMessageType } from './batch/batch-messages';
 import { NativeTaskOrchestrator } from './native-task-orchestrator';
+import { NativeRunningTask } from './running-tasks/native-running-task';
 import { pruneTaskGraph } from './prune-task-graph';
 import { readySignalSocketPath } from './readiness/ready-signal-server';
 import { launchTask } from './task-launch';
@@ -86,6 +87,71 @@ describe('NativeTaskOrchestrator', () => {
     const inputs = orchestrator.readyWhenInputs(task, { properties: {} });
 
     expect(JSON.parse(inputs)).toEqual(fixture);
+  });
+
+  describe('startContinuousTask', () => {
+    const task = { id: 'app:serve' } as never;
+    const withNative = (runningTasks = new Map()) => {
+      const native = {
+        startContinuousTask: vi.fn(async () => ({
+          started: true,
+          terminalOutput: '',
+        })),
+        killContinuousTask: vi.fn(async () => {}),
+        watchContinuousOutput: vi.fn(async () => {}),
+        continuousTaskExitHandled: vi.fn(async () => {}),
+      };
+      const orchestrator = orchestratorWith({
+        native,
+        runningTasks,
+        nativeRunningTasks: new Map(),
+        continuousTaskExitHandled: new Map(),
+      });
+      return { native, orchestrator };
+    };
+
+    it('returns a handle to the server Rust runs', async () => {
+      const { native, orchestrator } = withNative();
+
+      const handle = await orchestrator.startContinuousTask(task, 0);
+      await handle.kill('SIGINT');
+      await orchestrator.waitForContinuousTaskExit('app:serve');
+
+      expect(handle).toBeInstanceOf(NativeRunningTask);
+      expect(native.startContinuousTask).toHaveBeenCalledWith('app:serve', 0);
+      expect(native.killContinuousTask).toHaveBeenCalledWith(
+        'app:serve',
+        'SIGINT'
+      );
+      expect(native.continuousTaskExitHandled).toHaveBeenCalledWith(
+        'app:serve'
+      );
+      expect(orchestrator.nativeRunningTasks.get('app:serve')).toBe(handle);
+    });
+
+    it('returns the handle JS keeps to a server it started or follows', async () => {
+      const shared = { onExit: () => {} };
+      const { orchestrator } = withNative(new Map([['app:serve', shared]]));
+
+      expect(await orchestrator.startContinuousTask(task, 0)).toBe(shared);
+      expect(orchestrator.nativeRunningTasks.size).toBe(0);
+    });
+
+    it('returns a finished handle to a server that did not start', async () => {
+      const { native, orchestrator } = withNative();
+      native.startContinuousTask.mockResolvedValue({
+        started: false,
+        terminalOutput: 'no start',
+      });
+
+      const handle = await orchestrator.startContinuousTask(task, 0);
+
+      expect(await handle.getResults()).toEqual({
+        code: 1,
+        terminalOutput: 'no start',
+      });
+      expect(orchestrator.nativeRunningTasks.size).toBe(0);
+    });
   });
 
   it('sends the target whose dotenv files an atomized task reads', () => {
@@ -256,6 +322,7 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
         [task.id, { env: { A: '1' }, streamOutput: false, readyWhen }],
       ]),
       runningTasks: new Map(),
+      nativeRunningTasks: new Map(),
       tasksWithPersistedOutput: new Set(),
       plan: vi.fn(() => plan),
       launchContext: () => ({}),
@@ -270,11 +337,9 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
   const start = (
     orchestrator: any,
     {
-      mayPlan = true,
       jsProbes = false,
       env = {},
     }: {
-      mayPlan?: boolean;
       jsProbes?: boolean;
       env?: Record<string, string>;
     } = {}
@@ -282,7 +347,6 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
     orchestrator.startContinuous({
       taskId: task.id,
       isLastTask: false,
-      mayPlan,
       env,
       jsProbes,
     });
@@ -334,12 +398,12 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
     expect(probes).toEqual([[task.id, running]]);
   });
 
-  it('should start the server in JS when Rust may not plan it', async () => {
-    const { orchestrator, probes } = orchestratorFor(null);
+  it('should start a server it has no plan for in JS', async () => {
+    const { orchestrator, probes } = orchestratorFor(null, {
+      plan: vi.fn(() => undefined),
+    });
 
-    expect(
-      await start(orchestrator, { mayPlan: false, env: { B: '2' } })
-    ).toEqual({
+    expect(await start(orchestrator, { env: { B: '2' } })).toEqual({
       plan: null,
     });
 
