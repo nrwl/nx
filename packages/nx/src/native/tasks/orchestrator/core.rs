@@ -77,6 +77,8 @@ pub struct TaskStatic {
     pub stream_output: bool,
     /// What `runCommandsOptionsForTask` merges, as JSON, for a run-commands task
     pub run_commands_options: Option<String>,
+    /// `forkMessage`, for a task `launchTask` forks
+    pub fork_message: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -115,10 +117,15 @@ pub struct OrchestratorConfig {
     pub tui: Option<crate::native::tui::lifecycle::AppLifeCycle>,
     /// `process.execPath`
     pub exec_path: String,
+    /// `[execPath, ...execArgv, cli]`, which forked executors run
+    pub fork_argv: Vec<String>,
+    /// Where forked executors run
+    pub fork_cwd: String,
 }
 
 type SharedHash = Shared<LocalBoxFuture<'static, Result<Option<String>, String>>>;
 type SharedUnit = Shared<LocalBoxFuture<'static, ()>>;
+type SharedJson = Shared<LocalBoxFuture<'static, Result<Rc<String>, String>>>;
 
 #[derive(Default)]
 struct State {
@@ -171,10 +178,6 @@ struct State {
     running_batch: Option<SharedUnit>,
     /// Tasks whose processes this thread spawns, from their plan until they end
     spawned: HashMap<TaskIdx, Rc<run_commands::SpawnedTask>>,
-    /// Plans made ahead for queued tasks; `None` starts through `runTask`
-    plans: HashMap<TaskIdx, Option<TaskPlan>>,
-    /// In-flight `planTasks` calls, by task
-    plan_requests: HashMap<TaskIdx, SharedUnit>,
     /// From `init`: the remote cache, if any
     remote: Option<Remote>,
     /// From `init`: the daemon checks and records outputs
@@ -409,6 +412,8 @@ pub struct Orchestrator {
     task_envs: Arc<TaskEnvs>,
     /// run-commands' `envFile`s, for plans made here
     env_files: RefCell<DotEnvFiles>,
+    /// The pruned full task graph's JSON, which every fork's message carries
+    fork_task_graph: RefCell<Option<SharedJson>>,
     pid: u32,
     /// Batch workers not yet reaped, which cleanup kills
     batch_pids: LivePids,
@@ -508,6 +513,7 @@ impl Orchestrator {
             hashing,
             task_envs: Arc::new(task_envs),
             env_files,
+            fork_task_graph: RefCell::default(),
             pid: std::process::id(),
             batch_pids: LivePids::default(),
             wake: Notify::new(),
@@ -848,7 +854,6 @@ impl Orchestrator {
                     is_last_task,
                 );
             }
-            self.prefetch_plans(parallelism);
 
             // 6. Nothing left to dispatch and nothing in flight
             if !self.schedule.borrow().has_tasks() && self.st.borrow().pending_workers.is_empty() {
@@ -1131,124 +1136,119 @@ impl Orchestrator {
             .collect()
     }
 
-    /// Plans queued discrete tasks before workers take them, so a worker
-    /// spawns without waiting on `runTask`. Once one of the next
-    /// `count` is unplanned, plans up to `2 * count` in one call.
-    fn prefetch_plans(self: &Rc<Self>, count: usize) {
-        if self.config.tui_enabled {
-            return;
-        }
-        let tasks: Vec<TaskIdx> = {
-            let schedule = self.schedule.borrow();
-            let st = self.st.borrow();
-            if st.bailed || st.stop_requested {
-                return;
-            }
-            let unplanned =
-                |t: &TaskIdx| !st.plans.contains_key(t) && !st.plan_requests.contains_key(t);
-            let queued: Vec<TaskIdx> = schedule
-                .scheduled_tasks()
-                .iter()
-                .copied()
-                .filter(|&t| !self.graph.tasks[t].continuous)
-                .take(2 * count)
-                .collect();
-            if !queued.iter().take(count).any(unplanned) {
-                return;
-            }
-            queued
-                .into_iter()
-                .filter(|t| {
-                    // Planning reads the hash and the env `processTask` sets
-                    unplanned(t) && st.processed.contains_key(t) && st.hashes[*t].is_some()
-                })
-                .collect()
-        };
-        let (in_rust, in_js): (Vec<TaskIdx>, Vec<TaskIdx>) = tasks
-            .into_iter()
-            .partition(|&t| self.statics[t].run_commands_options.is_some());
-        self.request_plans(in_js, false);
-        self.request_plans(in_rust, true);
-    }
-
-    /// Plans `tasks` through `planTasks`; with `in_rust`, Rust plans what it can first
-    fn request_plans(self: &Rc<Self>, tasks: Vec<TaskIdx>, in_rust: bool) {
-        if tasks.is_empty() {
-            return;
-        }
-        let this = Rc::clone(self);
-        let mut planned = tasks.clone();
-        let request = self.shared(async move {
-            if in_rust {
-                // Planning reads the hash and env `processTask` sets
-                join_all(planned.iter().map(|&t| this.processed(t))).await;
-                planned.retain(|&t| {
-                    let Some(plan) = this.plan_run_commands(t, &HashMap::new()) else {
-                        return true;
-                    };
-                    let mut st = this.st();
-                    st.plan_requests.remove(&t);
-                    st.plans.insert(t, Some(plan));
-                    false
-                });
-                if planned.is_empty() {
-                    return;
-                }
-            }
-            let ids = this.ids(&planned);
-            // A failed call leaves the tasks to `runTask`, which reports why
-            let mut plans = this.calls().plan_tasks(&ids).await.unwrap_or_default();
-            let mut st = this.st();
-            for (t, id) in planned.iter().zip(&ids) {
-                st.plan_requests.remove(t);
-                st.plans.insert(*t, plans.remove(id).flatten());
-            }
-        });
-        let mut st = self.st();
-        for t in tasks {
-            st.plan_requests.insert(t, request.clone());
-        }
-    }
-
-    /// `planNativeRunCommands`, with `extra_env` as `launch` adds it. None
-    /// leaves the task to JS, which plans what this declines.
-    fn plan_run_commands(
-        &self,
+    /// `plan`, with `extra_env` as `launch` adds it. None leaves the task to
+    /// JS, which plans what this declines.
+    async fn plan_in_rust(
+        self: &Rc<Self>,
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
     ) -> Option<TaskPlan> {
-        let statics = &self.statics[task];
-        let input = statics.run_commands_options.as_deref()?;
-        let env = &self.config.process_env.0;
-        let is = |key, value| env.get(key).is_some_and(|v| v == value);
-        // Planning a streamed task prints its command, and with
-        // `NX_NATIVE_COMMAND_RUNNER=false` its output goes to a log file
-        if self.config.tui_enabled
-            || statics.stream_output
-            || is("NX_RUN_COMMANDS_DIRECTLY", "false")
-            || is("NX_NATIVE_COMMAND_RUNNER", "false")
-        {
+        match self.plan_run_commands(task, extra_env) {
+            Some(plan) => Some(plan),
+            None => self.plan_fork(task, extra_env).await,
+        }
+    }
+
+    /// `planNativeFork` for a task that does not stream its output
+    async fn plan_fork(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        extra_env: &HashMap<String, String>,
+    ) -> Option<TaskPlan> {
+        let message = self.statics[task]
+            .fork_message
+            .as_deref()?
+            .strip_suffix('}')?;
+        // With `NX_NATIVE_COMMAND_RUNNER=false` JS forks with a log file
+        if cfg!(windows) || self.process_env_is("NX_NATIVE_COMMAND_RUNNER", "false") {
+            return None;
+        }
+        let mut env = self.planned_env(task, extra_env)?;
+        let graph = self.fork_task_graph().await.ok()?;
+        env.insert("NX_FORKED_TASK_EXECUTOR".into(), "true".into());
+        Some(TaskPlan::Fork(ForkPlan {
+            argv: self.config.fork_argv.clone(),
+            cwd: self.config.fork_cwd.clone(),
+            env,
+            message: format!("{message},\"taskGraph\":{graph}}}"),
+            stream_output: false,
+            pty: false,
+            command_label: None,
+            prefix: None,
+        }))
+    }
+
+    /// `forkTaskGraph`, asked once
+    fn fork_task_graph(self: &Rc<Self>) -> SharedJson {
+        if let Some(graph) = self.fork_task_graph.borrow().clone() {
+            return graph;
+        }
+        let this = Rc::clone(self);
+        let graph = self.shared(async move {
+            this.calls()
+                .fork_task_graph()
+                .await
+                .map(Rc::new)
+                .map_err(|e| e.to_string())
+        });
+        *self.fork_task_graph.borrow_mut() = Some(graph.clone());
+        graph
+    }
+
+    fn process_env_is(&self, key: &str, value: &str) -> bool {
+        self.config
+            .process_env
+            .0
+            .get(key)
+            .is_some_and(|v| v == value)
+    }
+
+    /// The env `getTaskLaunchSettings` gives a task it plans for, or None
+    /// where JS plans differently: the TUI's tasks and streamed ones
+    fn planned_env(
+        &self,
+        task: TaskIdx,
+        extra_env: &HashMap<String, String>,
+    ) -> Option<HashMap<String, String>> {
+        if self.config.tui_enabled || self.statics[task].stream_output {
             return None;
         }
         let hash = self.st.borrow().hashes[task].clone()?;
         let task_env = self.task_env(task).ok()?;
-        let options = run_commands_options(input, is("NX_VERBOSE_LOGGING", "true")).ok()?;
-        let t = &self.graph.tasks[task];
         let root = self.config.workspace_root.to_string_lossy();
-        let mut base_env = child_env(
+        let mut env = child_env(
             &task_env,
-            t,
+            &self.graph.tasks[task],
             &hash,
             &root,
             !self.config.do_not_skip_cache,
             &self.config.process_env,
         );
-        base_env.extend(extra_env.clone());
+        env.extend(extra_env.clone());
+        Some(env)
+    }
+
+    /// `planNativeRunCommands`
+    fn plan_run_commands(
+        &self,
+        task: TaskIdx,
+        extra_env: &HashMap<String, String>,
+    ) -> Option<TaskPlan> {
+        let input = self.statics[task].run_commands_options.as_deref()?;
+        // With `NX_NATIVE_COMMAND_RUNNER=false` its output goes to a log file
+        if self.process_env_is("NX_RUN_COMMANDS_DIRECTLY", "false")
+            || self.process_env_is("NX_NATIVE_COMMAND_RUNNER", "false")
+        {
+            return None;
+        }
+        let base_env = self.planned_env(task, extra_env)?;
+        let verbose = self.process_env_is("NX_VERBOSE_LOGGING", "true");
+        let options = run_commands_options(input, verbose).ok()?;
         let mut dotenv = self.env_files.borrow_mut();
         plan_plain_commands(
             &options,
             &mut PlanContext {
-                root: &root,
+                root: &self.config.workspace_root.to_string_lossy(),
                 base_env,
                 exec_path: &self.config.exec_path,
                 color_supported: self.config.color_supported,
@@ -1257,15 +1257,6 @@ impl Orchestrator {
         )
         .ok()
         .map(TaskPlan::Commands)
-    }
-
-    /// The task's prefetched plan, once its `planTasks` call settles
-    async fn take_plan(&self, task: TaskIdx) -> Option<TaskPlan> {
-        let request = self.st.borrow().plan_requests.get(&task).cloned();
-        if let Some(request) = request {
-            request.await;
-        }
-        self.st().plans.remove(&task).flatten()
     }
 
     /// Awaits a task's `processTask`, if it was processed
@@ -1712,10 +1703,7 @@ impl Orchestrator {
         let id = self.id(task);
         let invocation_loop = self.detect_task_invocation_loop(task);
         let url_env = self.ready_url_env(task);
-        let plan = match self.take_plan(task).await.filter(|_| url_env.is_empty()) {
-            Some(plan) => Some(plan),
-            None => self.plan_run_commands(task, &url_env),
-        };
+        let plan = self.plan_in_rust(task, &url_env).await;
         let (outcome, planned) = if let Some(plan) = plan {
             self.st().running_discrete.insert(task, false);
             let starting = [task];
