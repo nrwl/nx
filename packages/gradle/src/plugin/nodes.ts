@@ -104,46 +104,6 @@ function extractNxConfigOnly(
   return result;
 }
 
-function toNxPath(value: string): string {
-  return value.replace(/\\/g, '/');
-}
-
-/**
- * Older `dev.nx.gradle.project-graph` builds emit `\` on Windows. Nx matches `/` only, so those
- * filesets hash no files and those outputs are dropped.
- */
-function normalizeInferredPaths(project: Partial<ProjectConfiguration>): void {
-  if (!project.targets) {
-    return;
-  }
-  for (const target of Object.values(project.targets)) {
-    if (!target) {
-      continue;
-    }
-    if (Array.isArray(target.inputs)) {
-      target.inputs = target.inputs.map((input) => {
-        if (typeof input === 'string') {
-          return toNxPath(input);
-        }
-        if (
-          input &&
-          typeof input === 'object' &&
-          'fileset' in input &&
-          typeof input.fileset === 'string'
-        ) {
-          return { ...input, fileset: toNxPath(input.fileset) };
-        }
-        return input;
-      });
-    }
-    if (Array.isArray(target.outputs)) {
-      target.outputs = target.outputs.map((output) =>
-        typeof output === 'string' ? toNxPath(output) : output
-      );
-    }
-  }
-}
-
 export const createNodes: CreateNodes<GradlePluginOptions> = [
   gradleConfigAndTestGlob,
   async (files, options, context) => {
@@ -182,7 +142,6 @@ export const createNodes: CreateNodes<GradlePluginOptions> = [
       // Result 1: Gradle-detected configuration (without nxConfig)
       const gradleConfig = stripNxConfig(project);
       gradleConfig.root = normalizedProjectRoot;
-      normalizeInferredPaths(gradleConfig);
 
       results.push([
         gradleFilePath,

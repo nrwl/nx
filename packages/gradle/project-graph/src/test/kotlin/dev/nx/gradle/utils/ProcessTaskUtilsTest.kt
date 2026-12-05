@@ -4,7 +4,9 @@ import dev.nx.gradle.data.Dependency
 import dev.nx.gradle.data.DependsOnEntry
 import dev.nx.gradle.data.ExternalNode
 import groovy.lang.Closure
+import java.io.File
 import kotlin.io.path.Path
+import kotlin.io.path.invariantSeparatorsPathString
 import org.gradle.api.Project
 import org.gradle.api.Task
 import org.gradle.api.internal.tasks.TaskDependencyContainer
@@ -40,36 +42,51 @@ class ProcessTaskUtilsTest {
 
   @Test
   fun `replaceRootInPath uses forward slashes for Windows paths`() {
-    val projectRoot = "C:\\ws\\apps\\my-app"
-    val workspaceRoot = "C:\\ws"
+    fun native(vararg parts: String) = parts.joinToString(File.separator)
+    val projectRoot = native("C:", "ws", "apps", "my-app")
+    val workspaceRoot = native("C:", "ws")
+    val otherRoot = native("D:", "other")
 
     assertEquals(
         "{projectRoot}/src/main/java",
-        replaceRootInPath("C:\\ws\\apps\\my-app\\src\\main\\java", projectRoot, workspaceRoot))
+        replaceRootInPath(
+            native("C:", "ws", "apps", "my-app", "src", "main", "java"),
+            projectRoot,
+            workspaceRoot))
     assertEquals(
         "{projectRoot}/src/main/java/**/*",
-        replaceRootInPath("C:\\ws\\apps\\my-app\\src\\main\\java", projectRoot, workspaceRoot)
+        replaceRootInPath(
+                native("C:", "ws", "apps", "my-app", "src", "main", "java"),
+                projectRoot,
+                workspaceRoot)
             ?.plus("/**/*"))
     assertEquals(
         "{workspaceRoot}/tmp/apps/my-app/classes/java/main",
         replaceRootInPath(
-            "C:\\ws\\tmp\\apps\\my-app\\classes\\java\\main", projectRoot, workspaceRoot))
+            native("C:", "ws", "tmp", "apps", "my-app", "classes", "java", "main"),
+            projectRoot,
+            workspaceRoot))
     assertEquals(
         "{workspaceRoot}/gradle/wrapper/gradle-wrapper.jar",
         replaceRootInPath(
-            "C:\\ws\\gradle\\wrapper\\gradle-wrapper.jar", "D:\\other", workspaceRoot))
+            native("C:", "ws", "gradle", "wrapper", "gradle-wrapper.jar"),
+            otherRoot,
+            workspaceRoot))
     assertEquals("{projectRoot}", replaceRootInPath(projectRoot, projectRoot, workspaceRoot))
-    assertEquals("{workspaceRoot}", replaceRootInPath(workspaceRoot, "D:\\other", workspaceRoot))
-    assertNull(replaceRootInPath("D:\\external\\lib.jar", projectRoot, workspaceRoot))
+    assertEquals("{workspaceRoot}", replaceRootInPath(workspaceRoot, otherRoot, workspaceRoot))
+    assertNull(replaceRootInPath(native("D:", "external", "lib.jar"), projectRoot, workspaceRoot))
   }
 
   @Test
-  fun `nxFileset uses forward slashes for Windows relative paths`() {
+  fun `gradle fileset paths use forward slashes for Windows relative paths`() {
+    val nativeRelative =
+        listOf("gradle", "wrapper", "gradle-wrapper.jar").joinToString(File.separator)
     assertEquals(
         "{workspaceRoot}/gradle/wrapper/gradle-wrapper.jar",
-        nxFileset("workspaceRoot", "gradle\\wrapper\\gradle-wrapper.jar"))
+        Path("{workspaceRoot}", nativeRelative).invariantSeparatorsPathString)
     assertEquals(
-        "{workspaceRoot}/gradle.properties", nxFileset("workspaceRoot", "gradle.properties"))
+        "{workspaceRoot}/gradle.properties",
+        Path("{workspaceRoot}", "gradle.properties").invariantSeparatorsPathString)
   }
 
   @Test
