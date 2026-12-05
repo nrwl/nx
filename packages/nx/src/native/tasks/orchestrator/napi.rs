@@ -667,7 +667,7 @@ impl NativeTaskOrchestrator {
                 let idx = o.task_idx(&task_id)?;
                 Ok(
                     match o
-                        .start_continuous_task(idx, group_id as usize, false)
+                        .start_continuous_task(idx, group_id as usize, true)
                         .await?
                     {
                         StartOutcome::Started => NativeStartOutcome {
@@ -680,6 +680,59 @@ impl NativeTaskOrchestrator {
                         },
                     },
                 )
+            }
+            .boxed_local()
+        })
+    }
+
+    /// A JS handle's `kill`, for a continuous task this thread runs
+    #[napi]
+    pub fn kill_continuous_task<'env>(
+        &self,
+        env: &'env Env,
+        task_id: String,
+        signal: Option<String>,
+    ) -> Result<PromiseRaw<'env, ()>> {
+        self.run_job(env, move |o| {
+            async move {
+                let idx = o.task_idx(&task_id)?;
+                o.kill_continuous_task(idx, signal.as_deref()).await;
+                Ok(())
+            }
+            .boxed_local()
+        })
+    }
+
+    /// A JS handle's first `onOutput`: the task's output from now on goes to
+    /// `continuousOutput`
+    #[napi]
+    pub fn watch_continuous_output<'env>(
+        &self,
+        env: &'env Env,
+        task_id: String,
+    ) -> Result<PromiseRaw<'env, ()>> {
+        self.run_job(env, move |o| {
+            async move {
+                let idx = o.task_idx(&task_id)?;
+                o.watch_continuous_output(idx);
+                Ok(())
+            }
+            .boxed_local()
+        })
+    }
+
+    /// Resolves once the exit of a continuous task this thread started is handled
+    #[napi]
+    pub fn continuous_task_exit_handled<'env>(
+        &self,
+        env: &'env Env,
+        task_id: String,
+    ) -> Result<PromiseRaw<'env, ()>> {
+        self.run_job(env, move |o| {
+            async move {
+                let idx = o.task_idx(&task_id)?;
+                o.continuous_task_exit_handled(idx).await;
+                Ok(())
             }
             .boxed_local()
         })
