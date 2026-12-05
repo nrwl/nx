@@ -927,8 +927,6 @@ impl Orchestrator {
                 && st.hashes[t]
                     .as_ref()
                     .is_none_or(|h| !st.cache_missed_hashes.contains(h))
-                // Never hashed: processing fails it
-                && !matches!(st.task_envs.get(&t), Some(Err(_)))
         })
     }
 
@@ -978,15 +976,11 @@ impl Orchestrator {
             return Ok(());
         };
         self.load_task_envs(&to_hash).await;
-        // One whose env fails stays unhashed: processing fails it, as
-        // `processTask` throws
-        let (to_hash, envs): (Vec<TaskIdx>, Vec<Arc<TaskEnv>>) = to_hash
+        // As `getTaskSpecificEnv` throws out of JS's coordinator loop
+        let envs = to_hash
             .iter()
-            .filter_map(|&t| Some((t, self.task_env(t).ok()?)))
-            .unzip();
-        if to_hash.is_empty() {
-            return Ok(());
-        }
+            .map(|&t| self.task_env(t).map_err(|e| anyhow!(e)))
+            .collect::<anyhow::Result<Vec<_>>>()?;
         let ids = self.ids(&to_hash);
         let collect_inputs = self.config.collect_task_inputs;
         let mut partial = blocking(move || {
@@ -1043,13 +1037,20 @@ impl Orchestrator {
             return;
         }
         let this = Rc::clone(self);
-        let ids = self.ids(&pending);
         let tasks = pending.clone();
         // `Shared` clones its output for each awaiter, so the map goes in an Rc
         let batch = self.shared(async move {
-            let calls = this.calls();
-            let (processed, ()) =
-                futures::join!(calls.process_tasks(&ids), this.load_task_envs(&tasks));
+            this.load_task_envs(&tasks).await;
+            // JS's `processTask` would expand a failed env forever
+            let ids: Vec<String> = tasks
+                .iter()
+                .filter(|&&t| this.task_env(t).is_ok())
+                .map(|&t| this.id(t))
+                .collect();
+            if ids.is_empty() {
+                return Ok(Rc::default());
+            }
+            let processed = this.calls().process_tasks(&ids).await;
             processed.map(Rc::new).map_err(|e| e.to_string())
         });
         for idx in pending {
