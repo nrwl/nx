@@ -651,7 +651,12 @@ export class NativeTaskOrchestrator {
     void this.native
       .continuousTaskExitHandled(task.id)
       .catch(() => {})
-      .then(() => this.nativeRunningTasks.delete(task.id));
+      .then(() => {
+        nativeTask.close();
+        if (this.nativeRunningTasks.get(task.id) === nativeTask) {
+          this.nativeRunningTasks.delete(task.id);
+        }
+      });
     nativeTask.returned();
     return nativeTask;
   }

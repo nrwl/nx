@@ -131,12 +131,6 @@ describe('NativeTaskOrchestrator', () => {
       expect(native.continuousTaskExitHandled).toHaveBeenCalledWith(
         'app:serve'
       );
-      // Nothing subscribed as it was returned
-      await nextTurn();
-      expect(native.watchContinuousOutput).toHaveBeenCalledWith(
-        'app:serve',
-        false
-      );
     });
 
     it('hands the handle output until no command its exit left runs', async () => {

@@ -679,6 +679,15 @@ impl Orchestrator {
                 self.outlive_exit(task, &handle);
             } else {
                 handle.output_drained().await;
+                // Its commands may have ended since its run did
+                let mut st = self.st();
+                if st
+                    .spawned
+                    .get(&task)
+                    .is_some_and(|h| Rc::ptr_eq(h, &handle))
+                {
+                    st.spawned.remove(&task);
+                }
             }
             let failure = self.readiness_failure_reason(task);
             if let Err(e) = self
@@ -705,7 +714,8 @@ impl Orchestrator {
 
     /// Commands left past the exit, as `ParallelRunningTasks` leaves them: a
     /// JS handle still hears their output, and a kill still reaches them.
-    /// `waitForContinuousTaskExit` waits for them, so no dispose kills them.
+    /// `waitForContinuousTaskExit` waits for them, so `runContinuousTasks`'
+    /// dispose waits for them too.
     fn outlive_exit(self: &Rc<Self>, task: TaskIdx, handle: &Rc<SpawnedTask>) {
         let (gone_tx, gone) = gate();
         self.st().continuous_commands_left.insert(task, gone);

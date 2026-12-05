@@ -133,6 +133,8 @@ struct FakeHost {
     batch_start: Value,
     start_continuous_delay: Duration,
     continuous_output_delay: Duration,
+    /// How long each `continuousOutput` takes
+    chunk_delay: Duration,
     /// Given to the orchestrator
     tracker: RefCell<Option<TaskInvocationTracker>>,
     /// Given to the orchestrator in place of `FakeRows`
@@ -586,6 +588,10 @@ impl Host for FakeHost {
                         panic!("wrote {text}");
                     }
                     tokio::time::sleep(self.write_delay).await;
+                    Value::Null
+                }
+                "continuousOutput" => {
+                    tokio::time::sleep(self.chunk_delay).await;
                     Value::Null
                 }
                 "continuousTaskOutput" => {
@@ -3757,16 +3763,75 @@ fn a_handle_hears_what_a_ready_when_leaves_until_its_pipes_close() {
         json!({ "logMatches": ["serving"] }),
         options,
     );
-    let host = run_handled_server(host, async |_, _, _| {});
+    let host = run_handled_server(host, async |host, o, serve| {
+        // Nothing subscribed as the handle was returned
+        o.want_continuous_output(serve, false);
+        logged(host, "continuousTaskOutput serve").await;
+        // Something subscribes after the exit
+        o.want_continuous_output(serve, true);
+        let exit = o.continuous_task_exit_handled(serve);
+        tokio::time::timeout(Duration::from_secs(5), exit)
+            .await
+            .expect("its commands never ended");
+        assert!(!o.st.borrow().spawned.contains_key(&serve));
+    });
     let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
     assert_eq!(exit["code"], 0);
+    let chunks = output_chunks(&host);
     assert!(
-        output_chunks(&host)
-            .iter()
-            .any(|(c, _)| c.contains("later")),
-        "{:#?}",
-        host.log.borrow()
+        !chunks.iter().any(|(c, _)| c.contains("serving")),
+        "{chunks:?}"
     );
+    assert!(
+        chunks.iter().any(|(c, _)| c.contains("later")),
+        "{chunks:?}"
+    );
+}
+
+#[test]
+fn a_handle_hears_what_a_ready_when_matched_before_its_exit_and_the_rest_after() {
+    let workspace = tempfile::tempdir().unwrap();
+    let options = r#"{ "command": "echo a; sleep 0.05; echo b; sleep 0.05; echo serving; sleep 0.3; echo later", "readyWhen": "serving" }"#;
+    let host = FakeHost {
+        chunk_delay: Duration::from_millis(100),
+        ..planned_server(
+            workspace.path(),
+            json!({ "logMatches": ["serving"] }),
+            options,
+        )
+    };
+    let host = run_handled_server(host, async |_, _, _| {});
+    let calls = host.calls.borrow();
+    let exit = calls
+        .iter()
+        .position(|(kind, _)| kind == "continuousTaskOutput")
+        .unwrap();
+    let chunk = |text: &str| {
+        calls.iter().position(|(kind, payload)| {
+            kind == "continuousOutput" && payload["output"].as_str().unwrap().contains(text)
+        })
+    };
+    assert!(chunk("serving").unwrap() < exit, "{calls:#?}");
+    assert!(chunk("later").unwrap() > exit, "{calls:#?}");
+}
+
+#[test]
+fn servers_with_no_commands_or_a_plan_that_throws_stay_here() {
+    let workspace = tempfile::tempdir().unwrap();
+    let options = r#"{ "commands": [] }"#;
+    let host = planned_server(workspace.path(), json!({ "logMatches": ["a"] }), options);
+    let host = run_handled_server(host, async |_, _, _| {});
+    assert_left_to_rust(&host);
+    let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
+    assert_eq!(exit["code"], 0);
+
+    let options = r#"{ "commands": ["echo a"], "parallel": false, "readyWhen": "a" }"#;
+    let host = planned_server(workspace.path(), json!({ "logMatches": ["a"] }), options);
+    let host = run_handled_server(host, async |_, _, _| {});
+    assert_left_to_rust(&host);
+    let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
+    assert_eq!(exit["code"], 1);
+    assert!(output_chunks(&host).is_empty());
 }
 
 #[test]
@@ -3775,7 +3840,7 @@ fn a_handle_s_kill_waits_for_what_a_ready_when_leaves_to_close() {
     let closed = workspace.path().join("closed");
     // An orphan the kill does not reach holds the pipes until `closed` exists
     let options = format!(
-        r#"{{ "command": "echo serving; ( (while [ ! -e {} ]; do sleep 0.05; done; echo bye) & ); exec sleep 30", "readyWhen": "serving" }}"#,
+        r#"{{ "command": "echo serving; ( (i=0; while [ ! -e {} ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done; echo bye) & ); exec sleep 30", "readyWhen": "serving" }}"#,
         closed.display()
     );
     let host = planned_server(
@@ -4183,7 +4248,6 @@ async fn logged_message(host: &FakeHost, message: &str) {
     );
 }
 
-/// Rows in which another process runs `serve` while the flag is set
 /// Rows where another process runs `serve` while the flag is set, and how
 /// many times they were read
 struct ServeElsewhereWhile(Rc<Cell<bool>>, Rc<Cell<usize>>);
