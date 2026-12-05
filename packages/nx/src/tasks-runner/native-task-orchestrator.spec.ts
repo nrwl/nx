@@ -8,6 +8,7 @@ import { SchemaError } from '../utils/params';
 import { BatchMessageType } from './batch/batch-messages';
 import { NativeTaskOrchestrator } from './native-task-orchestrator';
 import { NativeRunningTask } from './running-tasks/native-running-task';
+import { SharedRunningTask } from './running-tasks/shared-running-task';
 import { pruneTaskGraph } from './prune-task-graph';
 import { readySignalSocketPath } from './readiness/ready-signal-server';
 import { launchTask } from './task-launch';
@@ -96,6 +97,7 @@ describe('NativeTaskOrchestrator', () => {
       const native = {
         startContinuousTask: vi.fn(async () => ({
           started: true,
+          shared: false,
           terminalOutput: '',
         })),
         killContinuousTask: vi.fn(async () => {}),
@@ -107,6 +109,8 @@ describe('NativeTaskOrchestrator', () => {
         runningTasks,
         nativeRunningTasks: new Map(),
         continuousTaskExitHandled: new Map(),
+        taskGraph: { tasks: { 'app:serve': { id: 'app:serve' } } },
+        runningTasksService: { getRunningTasks: () => ['app:serve'] },
       });
       return { native, orchestrator };
     };
@@ -127,7 +131,6 @@ describe('NativeTaskOrchestrator', () => {
       expect(native.continuousTaskExitHandled).toHaveBeenCalledWith(
         'app:serve'
       );
-      expect(orchestrator.nativeRunningTasks.get('app:serve')).toBe(handle);
       // Nothing subscribed as it was returned
       await nextTurn();
       expect(native.watchContinuousOutput).toHaveBeenCalledWith(
@@ -136,13 +139,40 @@ describe('NativeTaskOrchestrator', () => {
       );
     });
 
+    it('hands the handle output until no command its exit left runs', async () => {
+      const { native, orchestrator } = withNative();
+      let commandsGone: () => void;
+      native.continuousTaskExitHandled.mockReturnValue(
+        new Promise<void>((resolve) => (commandsGone = resolve))
+      );
+      const handle = await orchestrator.startContinuousTask(task, 0);
+      const output: unknown[] = [];
+      const exits: number[] = [];
+      handle.onOutput((chunk: unknown) => output.push(chunk));
+      handle.onExit((code: number) => exits.push(code));
+
+      orchestrator.continuousTaskOutput({
+        taskId: 'app:serve',
+        code: 0,
+        terminalOutput: 'serving',
+        print: false,
+      });
+      orchestrator.nativeRunningTasks.get('app:serve').output('later', false);
+      commandsGone!();
+      await nextTurn();
+
+      expect(exits).toEqual([0]);
+      expect(output).toEqual(['later']);
+      expect(orchestrator.nativeRunningTasks.size).toBe(0);
+    });
+
     it('keeps output that comes before the start resolves for the handle', async () => {
       const { native, orchestrator } = withNative();
       native.startContinuousTask.mockImplementation(async () => {
         orchestrator.nativeRunningTasks
           .get('app:serve')
           .output('> serve', true);
-        return { started: true, terminalOutput: '' };
+        return { started: true, shared: false, terminalOutput: '' };
       });
 
       const handle = await orchestrator.startContinuousTask(task, 0);
@@ -175,18 +205,60 @@ describe('NativeTaskOrchestrator', () => {
       ).resolves.toBeUndefined();
     });
 
-    it('returns the handle JS keeps to a server it started or follows', async () => {
-      const shared = { onExit: () => {} };
-      const { orchestrator } = withNative(new Map([['app:serve', shared]]));
+    it('returns the handle JS keeps to a server it started', async () => {
+      const started = { onExit: () => {} };
+      const { orchestrator } = withNative(new Map([['app:serve', started]]));
 
-      expect(await orchestrator.startContinuousTask(task, 0)).toBe(shared);
+      expect(await orchestrator.startContinuousTask(task, 0)).toBe(started);
       expect(orchestrator.nativeRunningTasks.size).toBe(0);
+    });
+
+    it('returns a shared handle to a server another process runs', async () => {
+      const { native, orchestrator } = withNative();
+      native.startContinuousTask.mockResolvedValue({
+        started: true,
+        shared: true,
+        terminalOutput: '',
+      });
+      // Disposed: its polling still hears the row go
+      native.continuousTaskExitHandled.mockRejectedValue(
+        new Error('The task orchestrator was disposed')
+      );
+      const rows = ['app:serve'];
+      orchestrator.runningTasksService = { getRunningTasks: () => rows };
+
+      const handle = await orchestrator.startContinuousTask(task, 0);
+      const exits: number[] = [];
+      handle.onExit((code: number) => exits.push(code));
+      rows.pop();
+      await vi.waitFor(() => expect(exits).toEqual([0]));
+      handle.kill();
+
+      expect(handle).toBeInstanceOf(SharedRunningTask);
+      expect(orchestrator.nativeRunningTasks.size).toBe(0);
+      expect(exits).toEqual([0]);
+    });
+
+    it('detaches a shared handle from the server Rust watches', async () => {
+      const { native, orchestrator } = withNative();
+      native.startContinuousTask.mockResolvedValue({
+        started: true,
+        shared: true,
+        terminalOutput: '',
+      });
+      native.continuousTaskExitHandled.mockReturnValue(new Promise(() => {}));
+
+      const handle = await orchestrator.startContinuousTask(task, 0);
+      handle.kill();
+
+      expect(native.killContinuousTask).toHaveBeenCalledWith('app:serve');
     });
 
     it('returns a finished handle to a server that did not start', async () => {
       const { native, orchestrator } = withNative();
       native.startContinuousTask.mockResolvedValue({
         started: false,
+        shared: false,
         terminalOutput: 'no start',
       });
 
@@ -603,7 +675,6 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
         code: 143,
         terminalOutput: 'serving\n',
       });
-      expect(orchestrator.nativeRunningTasks.size).toBe(0);
     });
 
     it('should not print streamed output again, nor keep it for a task with no hash', () => {

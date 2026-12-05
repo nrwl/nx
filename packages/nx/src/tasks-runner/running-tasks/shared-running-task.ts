@@ -16,8 +16,10 @@ export class SharedRunningTask implements RunningTask {
       if (this.detached) {
         return;
       }
-      // notify exit callbacks
+      // Finished: a later kill has nothing to detach from
+      this.detached = true;
       this.exitCallbacks.forEach((cb) => cb(0));
+      this.exitCallbacks = [];
     });
   }
 

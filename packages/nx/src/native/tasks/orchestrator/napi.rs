@@ -726,7 +726,8 @@ impl NativeTaskOrchestrator {
         })
     }
 
-    /// Resolves once the exit of a continuous task this thread started is handled
+    /// Resolves once the exit of a continuous task this thread started or
+    /// watches is handled, and no command it left runs
     #[napi]
     pub fn continuous_task_exit_handled<'env>(
         &self,

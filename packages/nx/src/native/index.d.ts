@@ -243,7 +243,10 @@ export declare class NativeTaskOrchestrator {
    * blocking, so a subscribe misses nothing printed after it
    */
   watchContinuousOutput(taskId: string, watch: boolean): void
-  /** Resolves once the exit of a continuous task this thread started is handled */
+  /**
+   * Resolves once the exit of a continuous task this thread started or
+   * watches is handled, and no command it left runs
+   */
   continuousTaskExitHandled(taskId: string): Promise<undefined>
   /**
    * A continuous task's process exited; resolves once that is handled,
