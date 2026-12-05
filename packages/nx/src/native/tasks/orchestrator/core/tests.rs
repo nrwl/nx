@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,10 +15,12 @@ use super::super::hashing::{PartialHash, TaskHashing};
 use super::super::host::{BatchFork, Host, TaskResult, TaskStatus};
 use super::{
     EstimatesSource, ForkPlan, LocalCache, Orchestrator, OrchestratorConfig, ProcessEnv,
-    RemoteCache, RemoteCacheSource, TaskPlan, TaskRows, TaskStatic,
+    ProducerWait, ReadyWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskPlan, TaskRows,
+    TaskStatic,
 };
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
 use crate::native::db::initialize::initialize_db;
+use crate::native::tasks::js_value::JsValue;
 use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::types::{TaskGraphEdge, TaskTarget};
@@ -151,6 +153,10 @@ struct FakeHost {
     env_owner_targets: HashMap<String, (String, Option<String>)>,
     /// Each forked task's `forkMessage`, and what forks run
     fork_messages: HashMap<String, String>,
+    ready_when_inputs: HashMap<String, Arc<ReadyWhenInputs>>,
+    ready_producers: HashMap<String, Vec<String>>,
+    waited_producers: HashSet<String>,
+    producer_waits: HashMap<String, ProducerWait>,
     fork_argv: Vec<String>,
 }
 
@@ -694,7 +700,7 @@ fn orchestrator(
         .map(|id| TaskStatic {
             executor_name: Ok(Some("nx:run-commands".into())),
             batch_info: Ok((false, false)),
-            has_ready_when_config: false,
+            has_ready_when_config: host.ready_when_inputs.contains_key(*id),
             has_outputs,
             overrides_hash: String::new(),
             hash: (!id.starts_with("unhashed") && !id.starts_with("custom"))
@@ -704,6 +710,7 @@ fn orchestrator(
             stream_output: id.starts_with("streamed"),
             run_commands_options: host.run_commands_options.get(*id).cloned(),
             fork_message: host.fork_messages.get(*id).cloned(),
+            ready_when: host.ready_when_inputs.get(*id).cloned(),
         })
         .collect();
     let http_cache_source = host.http.clone().map(|remote| {
@@ -729,6 +736,9 @@ fn orchestrator(
         fork_argv: host.fork_argv.clone(),
         fork_cwd: std::env::temp_dir().to_string_lossy().into(),
         ready_signal_socket: host.ready_signal_socket.clone(),
+        ready_producers: host.ready_producers.clone(),
+        waited_producers: host.waited_producers.clone(),
+        producer_waits: host.producer_waits.clone(),
         ..Default::default()
     };
     let tracker = host.tracker.take();
@@ -851,6 +861,7 @@ fn estimates_come_from_task_history_not_the_host() {
         stream_output: false,
         run_commands_options: None,
         fork_message: None,
+        ready_when: None,
     }];
     let host = Rc::new(FakeHost::default());
     let asked = Rc::new(RefCell::new(vec![]));
@@ -2137,14 +2148,22 @@ fn a_planned_server_whose_start_then_fails_is_killed() {
     );
 }
 
-/// Runs `serve`, probed as `ready_when`, under a two-second task; then
-/// `during`, then a stop
+/// Runs `serve`, which JS resolves to `ready_when`, under a two-second task;
+/// then `during`, then a stop
 fn run_probed_server(
     mut host: FakeHost,
     ready_when: Value,
     during: impl AsyncFnOnce(&Rc<FakeHost>, &Rc<Orchestrator>),
 ) -> Rc<FakeHost> {
     host.ready_whens = HashMap::from([("serve".to_string(), ready_when)]);
+    run_server(host, during)
+}
+
+/// Runs `serve` under a two-second task; then `during`, then a stop
+fn run_server(
+    host: FakeHost,
+    during: impl AsyncFnOnce(&Rc<FakeHost>, &Rc<Orchestrator>),
+) -> Rc<FakeHost> {
     let (host, o) = orchestrator(
         host,
         Arc::default(),
@@ -2326,6 +2345,260 @@ fn a_stop_cancels_a_probe_here() {
     assert!(started.elapsed() < Duration::from_secs(10));
     assert!(calls_of(&host, "setTaskReadiness").is_empty());
     assert!(calls_of(&host, "abortReadinessProbe").is_empty());
+}
+
+const SERVE_SCHEMA: &str = r#"{ "properties": {
+    "command": { "type": "string" },
+    "cwd": { "type": "string" },
+    "color": { "type": "boolean", "x-deprecated": "Use FORCE_COLOR." },
+    "port": { "type": "number" }
+} }"#;
+
+/// A run-commands `serve` this thread plans, with `options` as written, and
+/// `ready_when` resolved here against `SERVE_SCHEMA`
+fn planned_server(workspace: &std::path::Path, ready_when: Value, options: &str) -> FakeHost {
+    let inputs = format!(
+        r#"{{ "overrides": {{}}, "configuration": "", "options": {options},
+             "readyWhen": {ready_when}, "runCommands": true, "schema": 0,
+             "projectRoot": "apps/serve", "projectName": "serve", "relativeCwd": "" }}"#
+    );
+    let schema: JsValue = serde_json::from_str(SERVE_SCHEMA).unwrap();
+    let inputs = ReadyWhenInputs::parse(&inputs, &[Some(Arc::new(schema))]).unwrap();
+    FakeHost {
+        workspace: Some(workspace.into()),
+        process_env: vars(&[("PATH", "/usr/bin:/bin")]),
+        run_commands_options: HashMap::from([(
+            "serve".to_string(),
+            format!(r#"{{ "overrides": {{}}, "options": {options} }}"#),
+        )]),
+        ready_when_inputs: HashMap::from([("serve".to_string(), Arc::new(inputs))]),
+        ..Default::default()
+    }
+}
+
+const SERVING: &str = r#"{ "command": "echo serving; sleep 30" }"#;
+
+fn assert_left_to_rust(host: &FakeHost) {
+    let log = host.log.borrow();
+    for kind in [
+        "prepareContinuousTask",
+        "resolveContinuousLaunch",
+        "startContinuous",
+    ] {
+        assert!(!log.contains(&format!("{kind} serve")), "{log:#?}");
+    }
+}
+
+#[test]
+fn rust_resolves_and_probes_the_ready_when_of_a_server_it_plans() {
+    let workspace = tempfile::tempdir().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let host = planned_server(
+        workspace.path(),
+        json!({ "port": port, "host": "127.0.0.1", "interval": 20 }),
+        SERVING,
+    );
+    let host = run_server(host, async |host, _| {
+        logged(host, "publishReadiness serve").await
+    });
+    assert_left_to_rust(&host);
+    assert_eq!(
+        calls_of(&host, "setTaskReadiness"),
+        [json!({ "taskId": "serve", "status": 1 })]
+    );
+}
+
+#[test]
+fn a_command_check_here_reads_the_options_in_js_order_after_their_warnings() {
+    let workspace = tempfile::tempdir().unwrap();
+    let file = workspace.path().join("options.json");
+    let check = format!("printf %s \"$NX_TASK_OPTIONS\" > '{}'", file.display());
+    let host = planned_server(
+        workspace.path(),
+        json!({ "command": check, "interval": 20 }),
+        r#"{ "command": "echo serving; sleep 30", "color": true, "cwd": "." }"#,
+    );
+    let host = run_server(host, async |host, _| {
+        logged(host, "publishReadiness serve").await
+    });
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        r#"{"command":"echo serving; sleep 30","color":true,"cwd":"."}"#
+    );
+    assert_eq!(
+        calls_of(&host, "log"),
+        [json!({
+            "message": "Option \"color\" is deprecated: Use FORCE_COLOR.",
+            "error": false,
+            "warning": true,
+        })]
+    );
+}
+
+#[test]
+fn a_server_whose_options_js_rejects_fails_before_it_starts() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = planned_server(
+        workspace.path(),
+        json!({ "port": 4999 }),
+        r#"{ "command": "echo serving; sleep 30", "color": true, "port": "near" }"#,
+    );
+    let host = run_server(host, async |_, _| {});
+    assert_left_to_rust(&host);
+    let log = host.log.borrow().clone();
+    assert!(position(&log, "log ") < position(&log, "printTaskTerminalOutput serve"));
+    let printed = calls_of(&host, "printTaskTerminalOutput");
+    assert!(
+        printed[0]
+            .to_string()
+            .contains("Property 'port' does not match the schema"),
+        "{printed:#?}"
+    );
+}
+
+#[test]
+fn an_invalid_ready_when_leaves_a_server_planned_here_unchecked() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = planned_server(
+        workspace.path(),
+        json!({ "url": "{env.NX_NO_URL}" }),
+        SERVING,
+    );
+    let host = run_server(host, async |host, _| {
+        logged(host, "warnUncheckedReadiness serve").await
+    });
+    assert_left_to_rust(&host);
+    let [warned] = calls_of(&host, "warnUncheckedReadiness")
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        warned["reason"],
+        "Task \"serve\" has an invalid \"readyWhen\": \"{env.NX_NO_URL}\" has no value."
+    );
+    assert!(calls_of(&host, "setTaskReadiness").is_empty());
+}
+
+#[test]
+fn a_waited_server_whose_ready_when_is_invalid_fails_before_it_starts() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = FakeHost {
+        waited_producers: HashSet::from(["serve".to_string()]),
+        ..planned_server(
+            workspace.path(),
+            json!({ "url": "{env.NX_NO_URL}" }),
+            SERVING,
+        )
+    };
+    let host = run_server(host, async |_, _| {});
+    let [printed] = calls_of(&host, "printTaskTerminalOutput")
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        printed["terminalOutput"],
+        "Task \"serve\" has an invalid \"readyWhen\": \"{env.NX_NO_URL}\" has no value."
+    );
+}
+
+#[test]
+fn a_waited_server_whose_check_fails_even_with_a_url_fails_before_its_wait() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = FakeHost {
+        waited_producers: HashSet::from(["serve".to_string()]),
+        ready_producers: HashMap::from([("serve".to_string(), vec!["elsewhere".to_string()])]),
+        // What the wait would fail with
+        producer_waits: HashMap::from([(
+            "elsewhere".to_string(),
+            ProducerWait::Invalid {
+                message: "The wait was reached.".to_string(),
+                invalid_ready_when: false,
+                row_wait: ReadyWait {
+                    timeout: Duration::from_secs(1),
+                    timeout_message: String::new(),
+                },
+            },
+        )]),
+        ..planned_server(
+            workspace.path(),
+            json!({ "url": "{env.NX_READY_URL}" }),
+            SERVING,
+        )
+    };
+    let host = run_server(host, async |_, _| {});
+    let [printed] = calls_of(&host, "printTaskTerminalOutput")
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        printed["terminalOutput"],
+        "Task \"serve\" has an invalid \"readyWhen\": \"{env.NX_READY_URL}\" has no value."
+    );
+}
+
+#[test]
+fn a_server_planned_here_that_picks_its_port_is_ready_once_started() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = planned_server(workspace.path(), json!({ "port": 0 }), SERVING);
+    let host = run_server(host, async |host, _| {
+        logged(host, "publishReadiness serve").await
+    });
+    assert_left_to_rust(&host);
+    assert_eq!(
+        calls_of(&host, "setTaskReadiness"),
+        [json!({ "taskId": "serve", "status": 1 })]
+    );
+}
+
+#[test]
+fn js_starts_a_server_whose_check_reads_its_log() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["serving"] }),
+        SERVING,
+    );
+    let host = run_server(host, async |_, _| {});
+    assert!(
+        host.log
+            .borrow()
+            .contains(&"prepareContinuousTask serve".to_string())
+    );
+}
+
+/// Rows in which another process runs `serve`, which is ready
+struct ServeElsewhere;
+
+impl TaskRows for ServeElsewhere {
+    fn running(&self, ids: &[String]) -> anyhow::Result<Vec<String>> {
+        Ok(ids.iter().filter(|id| *id == "serve").cloned().collect())
+    }
+    fn claim(&self, _: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn release(&self, _: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn readiness(&self, _: &str) -> anyhow::Result<Option<TaskReadiness>> {
+        Ok(Some(TaskReadiness::Ready))
+    }
+    fn publish(&self, _: &str, _: TaskReadiness, _: Option<&str>) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn ready_url(&self, _: &str) -> anyhow::Result<Option<String>> {
+        Ok(None)
+    }
+}
+
+#[test]
+fn rust_reads_the_ready_when_of_a_server_another_process_runs() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = FakeHost {
+        rows: RefCell::new(Some(Box::new(ServeElsewhere))),
+        ..planned_server(workspace.path(), json!({ "port": 4999 }), SERVING)
+    };
+    let host = run_server(host, async |host, _| {
+        logged(host, "startSharedTask serve").await
+    });
+    assert!(calls_of(&host, "sharedReadinessCheck").is_empty());
 }
 
 #[test]

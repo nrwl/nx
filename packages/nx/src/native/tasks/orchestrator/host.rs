@@ -731,6 +731,15 @@ impl HostCalls<'_> {
             .await
     }
 
+    /// `logger.warn`
+    pub async fn log_warning(&self, message: &str) -> anyhow::Result<()> {
+        self.call_unit(
+            "log",
+            json!({ "message": message, "error": false, "warning": true }),
+        )
+        .await
+    }
+
     pub async fn log_error(&self, message: &str) -> anyhow::Result<()> {
         self.call_unit("log", json!({ "message": message, "error": true }))
             .await

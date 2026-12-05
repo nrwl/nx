@@ -1553,6 +1553,10 @@ export interface NativeOrchestratorOptions {
   producerWaits: Record<string, NativeProducerWait>
   /** Producers anything in the full graph waits on */
   waitedProducers: Array<string>
+  /** Producers in `readyProducers` whose check may report a URL */
+  readyUrlProducers: Array<string>
+  /** The executor schemas the tasks' `readyWhenInputs` name by index */
+  readyWhenSchemas: Array<string>
   /** Absent under WASM, where invocations are not tracked */
   invocationRootPid?: number
   invocationAncestorPids: Array<number>
@@ -1579,6 +1583,8 @@ export interface NativeOrchestratorTaskStatic {
   runCommandsOptions?: string
   /** `forkMessage`, for a task `launchTask` forks */
   forkMessage?: string
+  /** What `getReadyWhenInputs` reads, as JSON, with its schema in `readyWhenSchemas` */
+  readyWhenInputs?: string
 }
 
 export interface NativeProbeVerdict {
