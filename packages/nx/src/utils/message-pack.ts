@@ -20,12 +20,16 @@ const STRING_REF_EXTENSION = 2;
 /** Deeper than any message Nx sends, shallow enough to refuse a cycle. */
 const MAX_DEPTH = 512;
 
-/** Short ASCII strings are copied by hand; `utf8Write` costs more below this. */
+/** The encoder's starting buffer, and what it shrinks back to after a big message. */
+const BUFFER_SIZE = 64 * 1024;
+const RETAINED_BUFFER_LIMIT = 1024 * 1024;
+
+/** Short ASCII strings are copied by hand; `Buffer.write` costs more below this. */
 const INLINE_STRING_LENGTH = 32;
 
 class Encoder {
   busy = false;
-  private buf = Buffer.allocUnsafe(64 * 1024);
+  private buf = Buffer.allocUnsafe(BUFFER_SIZE);
   private pos = 0;
   private strings = new Map<string, number>();
 
@@ -40,6 +44,9 @@ class Encoder {
       return Buffer.from(this.buf.subarray(0, this.pos));
     } finally {
       this.busy = false;
+      if (this.buf.length > RETAINED_BUFFER_LIMIT) {
+        this.buf = Buffer.allocUnsafe(BUFFER_SIZE);
+      }
     }
   }
 
@@ -303,11 +310,18 @@ class Encoder {
   }
 }
 
+/** What `JSON.stringify` writes for `value`: its `toJSON`, then unboxed. */
 function toJson(value: unknown, key: string): unknown {
-  return value !== null &&
-    typeof value === 'object' &&
-    typeof (value as { toJSON?: unknown }).toJSON === 'function'
-    ? (value as { toJSON(key: string): unknown }).toJSON(key)
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (typeof (value as { toJSON?: unknown }).toJSON === 'function') {
+    value = (value as { toJSON(key: string): unknown }).toJSON(key);
+  }
+  return value instanceof String ||
+    value instanceof Number ||
+    value instanceof Boolean
+    ? value.valueOf()
     : value;
 }
 
@@ -496,10 +510,16 @@ class Decoder {
       if (length < 1 || (length - 1) % 8 !== 0) {
         throw new Error('Malformed BigInt in MessagePack payload');
       }
-      let value = 0n;
+      // One hex string keeps a large BigInt linear to rebuild; shifting it
+      // in word by word is quadratic.
+      let hex = '';
       for (let w = (length - 1) / 8 - 1; w >= 0; w--) {
-        value = (value << 64n) | buf.readBigUInt64LE(start + 1 + w * 8);
+        hex += buf
+          .readBigUInt64LE(start + 1 + w * 8)
+          .toString(16)
+          .padStart(16, '0');
       }
+      const value = BigInt(`0x${hex}`);
       return buf[start] ? -value : value;
     }
     throw new Error(`Unknown MessagePack extension type ${type}`);

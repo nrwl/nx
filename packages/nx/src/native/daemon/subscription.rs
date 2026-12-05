@@ -28,8 +28,8 @@ pub enum SubscriptionKind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SubscriptionEvent {
-    /// A notification, as the bytes the daemon sent: JSON for a file watcher,
-    /// JSON or MessagePack for a project graph listener.
+    /// A notification, as the bytes the daemon sent: JSON, or MessagePack when
+    /// the daemon falls back to it.
     Data(Vec<u8>),
     Error {
         code: String,
