@@ -1408,9 +1408,7 @@ async fn the_experiment_mode_comes_from_the_options_not_the_environment() {
 }
 
 fn message_pack(value: Value) -> Vec<u8> {
-    let mut out = vec![crate::native::utils::message_pack::MESSAGE_PACK_MARKER];
-    out.extend(rmp_serde::to_vec_named(&value).unwrap());
-    out
+    crate::native::utils::message_pack::encode(&rmpv::ext::to_value(&value).unwrap()).unwrap()
 }
 
 #[tokio::test]
