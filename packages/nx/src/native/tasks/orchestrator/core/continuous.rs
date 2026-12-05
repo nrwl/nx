@@ -1,11 +1,12 @@
 //! Port of the continuous-task and readiness regions of `TaskOrchestrator`.
-//! Probes, the ready-signal server and the running-tasks rows stay in JS, and
-//! probe verdicts come back as `readiness_verdict`. A server the host plans
-//! runs here; the host reports the exit of one it starts to
+//! JS probes a log check and a Windows signal, and its verdicts come back as
+//! `readiness_verdict`; this thread probes the rest. A server planned here runs
+//! here; the host reports the exit of one it starts to
 //! `handle_continuous_task_exit`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -120,7 +121,7 @@ pub enum StartOutcome {
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LaunchCheck {
-    /// A probe was resolved; `startReadinessProbe` runs it
+    /// A probe was resolved
     #[serde(default)]
     pub probe: bool,
     pub unchecked_reason: Option<String>,
@@ -399,8 +400,8 @@ impl Orchestrator {
             self.check_task_invocation_loop(task).await?;
             let is_last_task = !self.schedule.borrow().has_tasks()
                 && self.st.borrow().running_continuous.is_empty();
-            // Armed first: the host starts the probe in this call, before or
-            // with the process, and a verdict can come back before it returns
+            // Armed first: a probe JS runs starts in this call, before or with
+            // the process, and a verdict can come back before it returns
             if check.probe {
                 self.arm_readiness(task);
             }
@@ -1171,20 +1172,37 @@ impl Orchestrator {
         Ok(Some(RustProbe { ready_when, env }))
     }
 
-    /// Runs the probe until it settles or is cancelled, as `startReadinessProbe` does
+    /// Runs the probe until it settles or is cancelled. None starts once the
+    /// readiness is aborted: a stop cancels only the probes it finds
     fn spawn_probe(self: &Rc<Self>, task: TaskIdx, ready_when: NormalizedReadyWhen) {
+        if self.stop_requested() || self.st.borrow().cleanup.is_some() {
+            return;
+        }
         let token = CancellationToken::new();
-        if let Some(r) = self.st().readiness.get_mut(&task) {
-            r.probe = Some(token.clone());
+        match self.st().readiness.get_mut(&task) {
+            Some(r) if !r.settled && !r.aborted.get() => r.probe = Some(token.clone()),
+            _ => return,
         }
         let this = Rc::clone(self);
         let run = self.shared(async move {
-            let verdict = this.probe(task, &ready_when, &token).await;
+            let id = this.id(task);
+            // As `startReadinessProbe`: a restart drops the last verdict's label
+            let pending = this
+                .calls()
+                .set_task_readiness(&id, TaskReadiness::Pending)
+                .await;
+            let verdict = match pending {
+                Ok(()) => this.probe(task, &ready_when, &token).await,
+                Err(e) => ProbeVerdict::Failed {
+                    message: format!("{e:#}"),
+                    not_ready: false,
+                },
+            };
             if token.is_cancelled() {
                 return;
             }
             if let Err(e) = this.readiness_verdict(task, verdict).await {
-                let message = format!("Failed to report the readiness of {}: {e:#}", this.id(task));
+                let message = format!("Failed to report the readiness of {id}: {e:#}");
                 let _ = this.calls().log_error(&message).await;
             }
         });
@@ -1219,12 +1237,15 @@ impl Orchestrator {
         let Some(config) = ready_when.to_probe_config() else {
             return failed(ready_when.timeout_message(&id));
         };
-        let probe = match ReadinessProbe::new(
+        let env = &self.config.process_env.0;
+        let probe = match ReadinessProbe::with_env(
             config,
             self.config.workspace_root.to_string_lossy().into(),
+            |name| env.get(name).map(OsString::from),
         ) {
             Ok(probe) => probe,
-            Err(e) => return failed(format!("{e:#}")),
+            // As napi formats the error it throws to JS
+            Err(e) => return failed(format!("{e:?}")),
         };
         let waited = probe.wait();
         tokio::pin!(waited);
@@ -1239,7 +1260,7 @@ impl Orchestrator {
         match ready {
             Ok(true) => ProbeVerdict::Ready { url: None },
             Ok(false) => failed(ready_when.timeout_message(&id)),
-            Err(e) => failed(format!("{e:#}")),
+            Err(e) => failed(format!("{e:?}")),
         }
     }
 
@@ -1575,7 +1596,8 @@ impl Orchestrator {
         Some(self.st().ready_signal.as_ref()?.subscribe(id))
     }
 
-    /// Stops JS's probes and this thread's, then the ready-signal server
+    /// Stops JS's probes, waits for this thread's, which `abort_all_readiness`
+    /// cancelled, then closes the ready-signal server
     pub(super) async fn stop_readiness_probes(&self) -> anyhow::Result<()> {
         let runs = std::mem::take(&mut self.st().probe_runs);
         let calls = self.calls();
