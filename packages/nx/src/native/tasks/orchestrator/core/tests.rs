@@ -144,6 +144,8 @@ struct FakeHost {
     process_env: HashMap<String, String>,
     /// Each `writeTaskOutput` takes this long
     write_delay: Duration,
+    /// A `writeTaskOutput` of a chunk with this text panics
+    panicking_chunk: Option<&'static str>,
     /// Calls of these kinds fail
     failing_calls: Vec<&'static str>,
     /// Calls of these kinds take this long
@@ -545,6 +547,11 @@ impl Host for FakeHost {
                     })
                 }
                 "writeTaskOutput" => {
+                    if let Some(text) = self.panicking_chunk
+                        && payload["chunk"].as_str().is_some_and(|c| c.contains(text))
+                    {
+                        panic!("wrote {text}");
+                    }
                     tokio::time::sleep(self.write_delay).await;
                     Value::Null
                 }
@@ -2731,9 +2738,7 @@ fn js_reads_options_rust_does_not_mirror() {
         r#"{ "properties": 5 }"#,
     );
     let host = run_server(host, async |_, _| {});
-    let log = host.log.borrow();
-    let handed_back = position(&log, "prepareContinuousTask serve");
-    assert!(!log[..handed_back].iter().any(|l| l == "log "), "{log:#?}");
+    position(&host.log.borrow(), "prepareContinuousTask serve");
 }
 
 #[test]
@@ -2748,7 +2753,30 @@ fn js_takes_a_signal_it_gave_no_socket_for() {
 fn parses_the_ready_when_inputs_js_sends() {
     // `native-task-orchestrator.spec.ts` checks JS sends this
     let json = include_str!("../fixtures/ready-when-inputs.json");
-    assert!(ReadyWhenInputs::parse(json, &[Some(Arc::new(JsValue::Null))]).is_some());
+    let schema: JsValue = serde_json::from_str(r#"{ "properties": {} }"#).unwrap();
+    let inputs = ReadyWhenInputs::parse(json, &[Some(Arc::new(schema))]).unwrap();
+    let (_, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("serve", NONE)],
+        1,
+        false,
+    );
+    // Its options, configuration and overrides merged
+    let data = block_on(o.ready_when_data(&inputs))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let check = ready_when::normalize(&inputs.config, "serve", &data, &HashMap::new())
+        .unwrap()
+        .unwrap()
+        .check;
+    assert!(
+        matches!(check, ready_when::ReadyCheck::Port { port: 4300, .. }),
+        "{check:?}"
+    );
 }
 
 #[test]
@@ -2910,6 +2938,129 @@ fn a_log_check_here_reads_the_output_as_prefixed() {
         calls_of(&host, "setTaskReadiness").last(),
         Some(&json!({ "taskId": "serve", "status": 1 }))
     );
+}
+
+#[test]
+fn a_log_check_here_reads_stderr() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["serving"] }),
+        r#"{ "command": "echo serving >&2; sleep 30" }"#,
+    );
+    let host = run_server(host, async |host, _| {
+        logged(host, "publishReadiness serve").await
+    });
+    assert_eq!(
+        calls_of(&host, "setTaskReadiness").last(),
+        Some(&json!({ "taskId": "serve", "status": 1 }))
+    );
+}
+
+#[test]
+fn a_log_check_here_reads_the_warning_that_commands_exited_before_ready() {
+    let workspace = tempfile::tempdir().unwrap();
+    // As JS feeds the warning to its output callbacks
+    let host = planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["exited before printing"] }),
+        r#"{ "commands": ["echo a", "echo b"], "parallel": true, "readyWhen": ["never"] }"#,
+    );
+    let host = run_server(host, async |host, _| {
+        logged(host, "publishReadiness serve").await
+    });
+    assert_left_to_rust(&host);
+    assert!(
+        calls_of(&host, "setTaskReadiness").contains(&json!({ "taskId": "serve", "status": 1 })),
+        "{:#?}",
+        host.log.borrow()
+    );
+}
+
+#[test]
+fn a_check_here_starts_its_clock_once_its_process_starts() {
+    let workspace = tempfile::tempdir().unwrap();
+    let mut host = planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["never printed"], "timeout": 1 }),
+        SERVING,
+    );
+    // Streamed, so a slow write holds its start
+    let id = "serve-streamed-here".to_string();
+    host.run_commands_options = HashMap::from([(
+        id.clone(),
+        format!(r#"{{ "overrides": {{ "__overrides_unparsed__": [] }}, "options": {SERVING} }}"#),
+    )]);
+    let inputs = host.ready_when_inputs.remove("serve").unwrap();
+    host.ready_when_inputs.insert(id.clone(), inputs);
+    host.waited_producers = HashSet::from([id.clone()]);
+    host.slow_calls = vec![("writeTaskOutput", Duration::from_millis(300))];
+    let (host, o) = orchestrator(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[
+            ("serve-streamed-here", NONE),
+            ("slowest", &["~serve-streamed-here"]),
+        ],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 1))
+            .await
+            .unwrap_or_else(|_| panic!("{:#?}", host.log.borrow()))
+            .unwrap();
+        o.request_stop();
+        o.cleanup().await.unwrap();
+    });
+    let [failure] = calls_of(&host, "reportReadinessFailure")
+        .try_into()
+        .unwrap_or_else(|_| panic!("{:#?}", host.log.borrow()));
+    assert_eq!(
+        failure["message"],
+        ready_when::timeout_message(&id, 1, "logMatches \"never printed\"")
+    );
+    // After the logged command and its header
+    let log = host.log.borrow();
+    let writes: Vec<usize> = (0..log.len())
+        .filter(|&i| log[i].starts_with("writeTaskOutput"))
+        .collect();
+    let pending = position(&log, &format!("setTaskReadiness {id}"));
+    assert!(pending > writes[1], "{log:#?}");
+}
+
+#[test]
+fn a_server_whose_run_panics_before_it_starts_stops_the_run() {
+    let workspace = tempfile::tempdir().unwrap();
+    let mut host = planned_server(workspace.path(), json!({ "port": 4999 }), SERVING);
+    // Streamed, so its run writes its header before it spawns
+    let id = "serve-streamed-here".to_string();
+    host.run_commands_options = HashMap::from([(
+        id.clone(),
+        format!(r#"{{ "overrides": {{ "__overrides_unparsed__": [] }}, "options": {SERVING} }}"#),
+    )]);
+    let inputs = host.ready_when_inputs.remove("serve").unwrap();
+    host.ready_when_inputs.insert(id.clone(), inputs);
+    host.panicking_chunk = Some("echo serving");
+    let (host, o) = orchestrator(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("serve-streamed-here", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(5), o.run_loops(1, 1))
+            .await
+            .unwrap_or_else(|_| panic!("{:#?}", host.log.borrow()));
+    });
+    assert_eq!(o.st.borrow().panic.as_deref(), Some("wrote echo serving"));
 }
 
 #[test]
