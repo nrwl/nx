@@ -12,7 +12,7 @@ namespace MsbuildAnalyzer;
 /// <summary>
 /// Analyzes .NET projects using MSBuild to generate Nx project configurations.
 /// </summary>
-public static class Analyzer
+public static partial class Analyzer
 {
     /// <summary>
     /// Analyzes a workspace containing .NET projects.
@@ -74,16 +74,9 @@ public static class Analyzer
         ProjectGraph projectGraph;
         using (var graphPerf = PerfLogger.Start("analyze workspace > create project graph"))
         {
-            // Evaluation only. The SDK's default EmbeddedResource, None and Content globs
-            // are switched off: they walk every file under each project directory to
-            // produce items that all sit inside it, and the only items read here are the
-            // explicit ones linked in from outside, which survive. Compile stays on
-            // because its evaluated items are the only faithful answer to "what does this
-            // project compile" (excludes, Remove/Update entries, hand-listed sources),
-            // which per-class test splitting needs; it costs a few milliseconds per
-            // project. The shared context caches SDK resolution and directory listings
-            // across the projects.
-            var globalProperties = new Dictionary<string, string>
+            // Variants need evaluated default resources as well as Compile items.
+            // Opting out retains the lighter evaluation used by unqualified targets.
+            var globalProperties = pluginOptions.TfmVariants ? new Dictionary<string, string>() : new Dictionary<string, string>
             {
                 ["EnableDefaultEmbeddedResourceItems"] = "false",
                 ["EnableDefaultNoneItems"] = "false",
@@ -146,15 +139,19 @@ public static class Analyzer
             foreach (var kvp in nodesByPath)
             {
                 var projectPath = kvp.Key;
-                var nodes = kvp.Value;
+                var nodes = OrderNodes(kvp.Value);
 
                 try
                 {
-                    // For multi-targeting projects, prefer an inner build (has TargetFramework set)
-                    // over the outer build (has TargetFrameworks but no TargetFramework).
-                    // Inner builds have the actual project references.
-                    var primaryNode = nodes.FirstOrDefault(n =>
-                        !string.IsNullOrEmpty(n.ProjectInstance?.GetPropertyValue("TargetFramework")))
+                    // Inner builds carry the project references, so one of them is primary
+                    // for multi-targeting projects.
+                    var primaryTargetFramework = ProjectUtilities.SelectPrimaryTargetFramework(
+                        nodes.First().ProjectInstance.GetPropertyValue("TargetFrameworks"),
+                        nodes.Select(n => n.ProjectInstance.GetPropertyValue("TargetFramework")));
+                    var primaryNode = nodes.FirstOrDefault(n => string.Equals(
+                            n.ProjectInstance.GetPropertyValue("TargetFramework"),
+                            primaryTargetFramework,
+                            StringComparison.OrdinalIgnoreCase))
                         ?? nodes.First();
 
                     if (primaryNode.ProjectInstance is null)
@@ -168,10 +165,10 @@ public static class Analyzer
                     // Collect package references from primary node
                     var packageRefs = CollectPackageReferences(primaryNode.ProjectInstance!);
 
-                    // Collect direct project references from the primary node's ProjectInstance.
-                    // Uses GetItems("ProjectReference") which returns only DIRECT references,
-                    // with glob patterns already evaluated by MSBuild during project loading.
-                    var projectRefs = CollectProjectReferences(primaryNode.ProjectInstance!, projectPath, workspaceRoot);
+                    // Combine direct references across evaluated inner builds.
+                    var projectRefs = nodes.SelectMany(node =>
+                        CollectProjectReferences(node.ProjectInstance, projectPath, workspaceRoot))
+                        .Distinct().ToList();
 
                     // Collect MSBuild properties from primary node
                     var properties = CollectProperties(primaryNode.ProjectInstance!);
@@ -226,7 +223,26 @@ public static class Analyzer
                     evaluationInputs.Add(relativeProjectFile);
                     evaluationInputs.UnionWith(ProjectUtilities.GetWorkspaceRelativePaths(workspaceRoot, importPaths));
 
-                    var targets = TargetBuilder.BuildTargets(
+                    var ridVariants = !isTest && pluginOptions.RidVariants;
+                    var frameworkVariants = pluginOptions.TfmVariants
+                        ? CollectFrameworkVariants(nodes, projectPath, workspaceRoot, nxJson, directoryFilesByDir,
+                            evaluationInputs, ridVariants)
+                        : null;
+                    if (ridVariants && frameworkVariants is not null)
+                    {
+                        frameworkVariants = CollectRidVariants(nodes, frameworkVariants, projectPath, workspaceRoot,
+                            nxJson, directoryFilesByDir, evaluationInputs);
+                    }
+                    if (frameworkVariants is not null)
+                    {
+                        projectRefs = projectRefs.Concat(frameworkVariants.SelectMany(variant =>
+                                variant.References.Values.Concat(variant.RidVariants.SelectMany(runtime => runtime.References.Values)))
+                            .SelectMany(references => references)
+                            .Select(reference => ProjectUtilities.GetRelativeProjectRoot(reference.ProjectFile, workspaceRoot)))
+                            .Distinct().ToList();
+                    }
+
+                    var buildResult = TargetBuilder.BuildTargets(
                         projectName,
                         Path.GetFileName(projectPath),
                         isTest,
@@ -237,7 +253,8 @@ public static class Analyzer
                         workspaceRoot,
                         pluginOptions,
                         nxJson,
-                        directoryBuildInputs
+                        directoryBuildInputs,
+                        frameworkVariants
                     );
 
                     nodesByFile[relativeProjectFile] = new NxProjectGraphNode
@@ -250,10 +267,11 @@ public static class Analyzer
                                 .DefaultIfEmpty(primaryNode.ProjectInstance)
                                 .Select(CollectProperties),
                             isTest),
-                        Targets = targets,
+                        Targets = buildResult.Targets,
                         Metadata = new Models.ProjectMetadata
                         {
-                            Technologies = ProjectUtilities.GetTechnologies(projectPath)
+                            Technologies = ProjectUtilities.GetTechnologies(projectPath),
+                            TargetGroups = buildResult.TargetGroups
                         }
                     };
 
@@ -282,8 +300,20 @@ public static class Analyzer
     }
 
     /// <summary>
-    /// Item types whose includes are build inputs. Only entries resolving outside the
-    /// project directory are declared; the rest are covered by the {projectRoot} input.
+    /// MSBuild lists a project's graph nodes in an order that differs between
+    /// processes. Sorting puts the outer build first, then inner builds by
+    /// framework and global properties, so every union and first-pick is stable.
+    /// </summary>
+    private static List<ProjectGraphNode> OrderNodes(List<ProjectGraphNode> nodes) =>
+        nodes
+            .OrderBy(n => n.ProjectInstance.GetPropertyValue("TargetFramework"), StringComparer.Ordinal)
+            .ThenBy(n => string.Join(";", n.ProjectInstance.GlobalProperties
+                .OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(p => $"{p.Key}={p.Value}")), StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>
+    /// Evaluated item types whose includes feed the build.
     /// </summary>
     private static readonly string[] LinkedItemTypes = { "Compile", "AdditionalFiles", "EmbeddedResource", "Content" };
 

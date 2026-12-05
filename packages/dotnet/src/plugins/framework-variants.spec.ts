@@ -1,0 +1,379 @@
+import {
+  ProjectConfiguration,
+  ProjectGraph,
+  TargetConfiguration,
+  getOutputsForTargetAndConfiguration,
+  logger,
+} from '@nx/devkit';
+import { createTaskGraph } from '@nx/devkit/internal-testing-utils';
+import {
+  interpolateArgsIntoCommand,
+  normalizeRunCommandsArgs,
+} from '@nx/devkit/internal';
+import { mergeUserTargetConfigurations } from './create-nodes';
+
+const leafName = (tfm: string, configuration: string) =>
+  configuration === 'debug' ? `build:${tfm}` : `build:${tfm}:${configuration}`;
+
+function project(): ProjectConfiguration {
+  const leaf = (tfm: string, configuration: string): TargetConfiguration => ({
+    executor: 'nx:run-commands',
+    command: 'dotnet build {args.nxArgs}',
+    options: {
+      cwd: '{projectRoot}',
+      forwardAllArgs: false,
+      args: [
+        '--no-restore',
+        '--framework',
+        tfm,
+        '--configuration',
+        configuration,
+      ],
+      nxArgs: `--no-restore --framework ${tfm} --configuration ${configuration}`,
+      nxOutputs: {
+        output0: `Debug/app/bin/${configuration}/${tfm}/**/*`,
+        exclude1: `Debug/app/bin/${configuration}/${tfm}/**/publish/**/*`,
+      },
+    },
+    outputs: ['{options.nxOutputs.output0}', '!{options.nxOutputs.exclude1}'],
+    cache: true,
+    parallelism: false,
+    inputs: ['default'],
+    metadata: { variantOf: 'build', targetFramework: tfm, configuration },
+  });
+  const leaves = Object.fromEntries(
+    ['net10.0', 'netstandard2.1'].flatMap((tfm) =>
+      ['debug', 'release'].map((configuration) => [
+        leafName(tfm, configuration),
+        leaf(tfm, configuration),
+      ])
+    )
+  );
+  return {
+    name: 'app',
+    root: 'Debug/app',
+    metadata: {
+      targetGroups: {
+        Build: ['build', ...Object.keys(leaves)],
+        Test: ['test'],
+      },
+    },
+    targets: {
+      build: {
+        executor: 'nx:run-commands',
+        command: 'dotnet build',
+        options: { cwd: '{projectRoot}', args: ['--no-restore'] },
+        configurations: {
+          debug: { args: ['--no-restore', '--configuration', 'Debug'] },
+          release: { args: ['--no-restore', '--configuration', 'Release'] },
+        },
+        dependsOn: ['^build'],
+        cache: true,
+        outputs: ['{projectRoot}/bin'],
+      },
+      ...leaves,
+      test: { command: 'dotnet test' },
+    },
+  };
+}
+
+function expectSkipped(merge: () => ProjectConfiguration, message: RegExp) {
+  const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+  try {
+    const result = merge();
+    const skipped = warn.mock.calls
+      .map(([text]) => /Skipping '([^']+)'/.exec(String(text))?.[1])
+      .filter(Boolean);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(message));
+    expect(skipped.length).toBeGreaterThan(0);
+    for (const name of skipped) {
+      expect(result.targets![name!]).toBeUndefined();
+    }
+    expect(result.targets!.build.command).toBe('dotnet build');
+  } finally {
+    warn.mockRestore();
+  }
+}
+
+describe('TFM variant integration with Nx', () => {
+  it.each([undefined, 'debug', 'release'])(
+    'schedules the all-framework build alone and each leaf as itself whatever the CLI configuration (%s)',
+    (configuration) => {
+      const data = mergeUserTargetConfigurations(project(), {});
+      const graph: ProjectGraph = {
+        nodes: { app: { name: 'app', type: 'lib', data } },
+        dependencies: { app: [] },
+      };
+      const base = createTaskGraph(
+        graph,
+        {},
+        ['app'],
+        ['build'],
+        configuration,
+        {}
+      );
+      expect(Object.keys(base.tasks)).toEqual([
+        configuration ? `app:build:${configuration}` : 'app:build',
+      ]);
+      for (const tfm of ['net10.0', 'netstandard2.1']) {
+        for (const leafConfiguration of ['debug', 'release']) {
+          const name = leafName(tfm, leafConfiguration);
+          const tasks = createTaskGraph(
+            graph,
+            {},
+            ['app'],
+            [name],
+            configuration,
+            {}
+          );
+          expect(Object.keys(tasks.tasks)).toEqual([`app:${name}`]);
+          expect(tasks.tasks[`app:${name}`].outputs).toEqual([
+            `Debug/app/bin/${leafConfiguration}/${tfm}/**/*`,
+            `!Debug/app/bin/${leafConfiguration}/${tfm}/**/publish/**/*`,
+          ]);
+        }
+      }
+    }
+  );
+
+  it('preserves required arguments and user args through actual command interpolation', () => {
+    const result = mergeUserTargetConfigurations(project(), {
+      build: {
+        options: { args: ['--verbosity', 'quiet'], color: true },
+        configurations: {
+          release: { args: '--nologo' },
+        },
+      },
+    });
+    const leaf = result.targets!['build:net10.0:release'];
+    expect(result.targets!['build:net10.0'].options.nxArgs).not.toContain(
+      '--nologo'
+    );
+    const command = interpolateArgsIntoCommand(
+      leaf.command!,
+      normalizeRunCommandsArgs({ ...leaf.options, __unparsed__: [] }),
+      false
+    );
+    expect(command).toBe(
+      'dotnet build --no-restore --framework net10.0 --configuration release --verbosity quiet --nologo'
+    );
+    expect(command).not.toContain('nxOutputs');
+    expect(leaf.options.color).toBe(true);
+    expect(result.targets!.build.options.args).toEqual([
+      '--verbosity',
+      'quiet',
+    ]);
+  });
+
+  it.each([
+    '--framework net8.0',
+    '-f:net8.0',
+    '--configuration=Debug',
+    '-c Release',
+    '--runtime osx-arm64',
+    '-r=win-x64',
+    '-p:TargetFramework=net8.0',
+    '/property:Other=value;Configuration=Debug',
+    '--output another',
+    '--arch arm64',
+    '-p:TargetFrameworks=net8.0',
+    '-p:AppendTargetFrameworkToOutputPath=false',
+    '@override.rsp',
+    '--nxArgs=--no-restore',
+    '--nx-args=--no-restore',
+    '--nx--args=--no-restore',
+    '"--nxArgs"=--no-restore',
+    '--nxOutputs.output0=somewhere',
+    '--nx-outputs=somewhere',
+    '--forwardAllArgs',
+    '--forward-all-args',
+    '-p:EnableExtra=true',
+    '--property:Optimize=true',
+    '"--property" "EnableExtra=true"',
+    '--p:EnableExtra=true',
+  ])('skips variants for contradictory user arguments: %s', (args) => {
+    expectSkipped(
+      () =>
+        mergeUserTargetConfigurations(project(), {
+          build: { options: { args } },
+        }),
+      /Cannot override/
+    );
+  });
+
+  it('skips variants for properties that could reintroduce an excluded conditional source', () => {
+    const data = project();
+    data.targets!['build:net10.0'].inputs = [
+      'default',
+      '!{projectRoot}/Conditional.cs',
+    ];
+    expectSkipped(
+      () =>
+        mergeUserTargetConfigurations(data, {
+          build: { options: { args: ['-p:EnableExtra=true'] } },
+        }),
+      /Only --verbosity/
+    );
+    expectSkipped(
+      () =>
+        mergeUserTargetConfigurations(data, {
+          build: { options: { property: 'EnableExtra=true' } },
+        }),
+      /Only --verbosity/
+    );
+  });
+
+  it('keeps user execution options, additional CLI options, inputs, and non-build prerequisites', () => {
+    const result = mergeUserTargetConfigurations(project(), {
+      build: {
+        options: { verbosity: 'quiet', color: true },
+        inputs: ['{workspaceRoot}/custom-input.txt'],
+        dependsOn: ['codegen', '^build'],
+      },
+    });
+    const leaf = result.targets!['build:net10.0'];
+    expect(leaf.options.nxArgs).toContain('--verbosity=quiet');
+    expect(leaf.options.color).toBe(true);
+    expect(leaf.inputs).toEqual([
+      'default',
+      '{workspaceRoot}/custom-input.txt',
+    ]);
+    expect(leaf.dependsOn).toEqual(['codegen']);
+    expect(leaf.parallelism).toBe(false);
+  });
+
+  it.each([
+    '--self-contained true',
+    '--no-self-contained',
+    '--use-current-runtime',
+    '--ucr',
+    '--version-suffix custom',
+    '--unknown-switch',
+  ])('skips variants for non-logging SDK or unknown arguments: %s', (args) => {
+    expectSkipped(
+      () =>
+        mergeUserTargetConfigurations(project(), {
+          build: { options: { args } },
+        }),
+      /Only --verbosity/
+    );
+  });
+
+  it.each([{ env: { EnableExtra: 'true' } }, { envFile: 'conditional.env' }])(
+    'skips variants for target environments that were not evaluated: %j',
+    (options) => {
+      expectSkipped(
+        () => mergeUserTargetConfigurations(project(), { build: { options } }),
+        /target environment/
+      );
+    }
+  );
+
+  it.each([{ parallelism: true }, { outputs: ['{projectRoot}/bin'] }])(
+    'skips variants for unsafe ownership overrides %j',
+    (build) => {
+      expectSkipped(
+        () => mergeUserTargetConfigurations(project(), { build }),
+        /execution\/cache safety/
+      );
+    }
+  );
+
+  it('does not re-enable caching disabled for evaluated safety reasons', () => {
+    const data = project();
+    data.targets!['build:net10.0'].cache = false;
+    expectSkipped(
+      () => mergeUserTargetConfigurations(data, { build: { cache: true } }),
+      /execution\/cache safety/
+    );
+  });
+
+  it('skips variants for hidden unparsed executor arguments', () => {
+    expectSkipped(
+      () =>
+        mergeUserTargetConfigurations(project(), {
+          build: { options: { __unparsed__: ['--nxArgs=--no-restore'] } },
+        }),
+      /Cannot override/
+    );
+  });
+
+  it('leaves a base defaultConfiguration off the leaves, which carry none', () => {
+    const data = mergeUserTargetConfigurations(project(), {
+      build: { defaultConfiguration: 'release' },
+    });
+    expect(data.targets!.build.defaultConfiguration).toBe('release');
+    expect(data.targets!['build:net10.0'].defaultConfiguration).toBeUndefined();
+    expect(data.targets!['build:net10.0'].configurations).toBeUndefined();
+  });
+
+  it('layers base test config onto test leaves without dropping their framework arguments', () => {
+    const node = project();
+    node.targets!['test:net10.0:release'] = {
+      command: 'dotnet test',
+      options: {
+        cwd: '{projectRoot}',
+        args: [
+          '--no-build',
+          '--framework',
+          'net10.0',
+          '--configuration',
+          'Release',
+        ],
+      },
+      dependsOn: ['build:net10.0:release'],
+      outputs: ['{projectRoot}/TestResults/net10.0/release'],
+      metadata: {
+        variantOf: 'test',
+        targetFramework: 'net10.0',
+        configuration: 'release',
+      },
+    };
+
+    const result = mergeUserTargetConfigurations(node, {
+      test: {
+        options: { args: ['--filter', 'Category=Unit'] },
+        configurations: {
+          release: { args: ['--blame'] },
+          debug: { args: ['--debug-only'] },
+        },
+        dependsOn: ['lint'],
+        outputs: ['{projectRoot}/elsewhere'],
+      },
+    });
+
+    const leaf = result.targets!['test:net10.0:release'];
+    expect(leaf.options.args).toEqual([
+      '--no-build',
+      '--framework',
+      'net10.0',
+      '--configuration',
+      'Release',
+      '--filter Category=Unit',
+      '--blame',
+    ]);
+    expect(leaf.configurations).toBeUndefined();
+    expect(leaf.dependsOn).toEqual(['build:net10.0:release']);
+    expect(leaf.outputs).toEqual(['{projectRoot}/TestResults/net10.0/release']);
+    expect(result.targets!.test.dependsOn).toEqual(['lint']);
+  });
+
+  it('removes disabled variants and keeps independent target groups', () => {
+    const result = mergeUserTargetConfigurations(project(), { build: false });
+    expect(Object.keys(result.targets!)).toEqual(['test']);
+    expect(result.metadata!.targetGroups).toEqual({
+      Build: [],
+      Test: ['test'],
+    });
+  });
+
+  it('resolves Release outputs without rewriting a project directory called Debug', () => {
+    const data = project();
+    const outputs = getOutputsForTargetAndConfiguration(
+      { project: 'app', target: 'build:net10.0:release' },
+      {},
+      { name: 'app', type: 'lib', data }
+    );
+    expect(outputs[0]).toBe('Debug/app/bin/release/net10.0/**/*');
+  });
+});

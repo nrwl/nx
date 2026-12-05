@@ -9,7 +9,27 @@ import {
   analyzeProjects,
   isAnalysisErrorResult,
 } from '../analyzer/analyzer-client';
-import { mergeTargetConfigurations } from '@nx/devkit/internal';
+import {
+  mergeTargetConfigurations,
+  runCommandsSchema,
+  serializeOverridesIntoCommandLine,
+} from '@nx/devkit/internal';
+
+const executionOptions = new Set([
+  ...Object.keys(runCommandsSchema.properties),
+  '__unparsed__',
+  'verbose',
+  'no-color',
+  'no-parallel',
+  'usePty',
+  'streamOutput',
+]);
+const ridPublishDirectoryVariable = 'NX_DOTNET_PUBLISH_DIRECTORY';
+const loggingSwitch = String.raw`(?:--nologo|(?:--verbosity(?:=|\s+)|-v(?:[:=]|\s+))(?:quiet|minimal|normal|detailed|diagnostic|q|m|n|d|diag))`;
+const loggingArguments = new RegExp(
+  String.raw`^\s*(?:${loggingSwitch}(?:\s+${loggingSwitch})*)?\s*$`,
+  'i'
+);
 
 export type TargetConfigurationWithName = Partial<TargetConfiguration> & {
   /**
@@ -32,11 +52,11 @@ export type TargetConfigurationWithName = Partial<TargetConfiguration> & {
  *         "build": {
  *           "targetName": "compile",
  *           "options": {
- *             "additionalOption": "value"
+ *             "args": ["--verbosity", "quiet"]
  *           },
  *           "configurations": {
- *             "production": {
- *               "optimization": true
+ *             "release": {
+ *               "args": ["--nologo"]
  *             }
  *           }
  *         },
@@ -51,6 +71,11 @@ export type TargetConfigurationWithName = Partial<TargetConfiguration> & {
  * ```
  */
 export interface DotNetPluginOptions {
+  ridVariants?: boolean;
+  /**
+   * Infer per-TFM build targets for multi-targeted projects. Defaults to true.
+   */
+  tfmVariants?: boolean;
   /**
    * Configuration for the build target.
    * Use `targetName` to rename the target, and provide additional options/configurations to merge with the generated target.
@@ -104,7 +129,7 @@ export interface DotNetPluginOptions {
 // reports them back as evaluationInputs, which covers imports with other extensions.
 // The analyzer partitions matched paths by filename, so nothing is classified here.
 const dotnetProjectGlob =
-  '**/{*.{csproj,fsproj,vbproj,props,targets},Directory.Build.rsp,global.json,nuget.config,NuGet.config,NuGet.Config,.editorconfig}';
+  '**/{*.{csproj,fsproj,vbproj,props,targets,cs,fs,vb,resx},Directory.Build.rsp,global.json,nuget.config,NuGet.config,NuGet.Config,.editorconfig}';
 
 /**
  * Merge user-specified target configurations with the generated targets from the analyzer
@@ -138,11 +163,28 @@ export function mergeUserTargetConfigurations(
   ];
 
   const mergedTargets = { ...node.targets };
+  if (
+    pluginOptions.build === false ||
+    pluginOptions.tfmVariants === false ||
+    pluginOptions.ridVariants === false
+  ) {
+    for (const [name, target] of Object.entries(mergedTargets)) {
+      if (target.metadata?.runtimeIdentifier && target.metadata?.variantOf) {
+        removeTarget(mergedTargets, name);
+      }
+    }
+  }
 
   for (const { targetOption, defaultTargetName, optIn } of targetMappings) {
     if (targetOption === false || (optIn && targetOption === undefined)) {
-      delete mergedTargets[defaultTargetName];
-      removeFromDependsOn(mergedTargets, defaultTargetName);
+      for (const [name, target] of Object.entries(mergedTargets)) {
+        if (
+          name === defaultTargetName ||
+          target.metadata?.variantOf === defaultTargetName
+        ) {
+          removeTarget(mergedTargets, name);
+        }
+      }
       continue;
     }
 
@@ -155,15 +197,53 @@ export function mergeUserTargetConfigurations(
     const generatedTarget =
       mergedTargets[actualTargetName] ?? mergedTargets[defaultTargetName];
 
+    const hasUserConfig = Object.keys(userSpecifiedConfig).length > 0;
+
+    if (hasUserConfig) {
+      for (const [name, variant] of Object.entries(mergedTargets)) {
+        if (
+          variant.metadata?.variantOf !== actualTargetName &&
+          variant.metadata?.variantOf !== defaultTargetName
+        ) {
+          continue;
+        }
+        try {
+          mergedTargets[name] = variant.command?.includes('{args.nxArgs}')
+            ? mergeVariantTarget(userSpecifiedConfig, variant, name)
+            : mergeArgsVariantTarget(userSpecifiedConfig, variant);
+        } catch (e) {
+          logger.warn(
+            `${(e as Error).message} Skipping '${name}' on ${node.root}; '${actualTargetName}' still applies your configuration.`
+          );
+          removeTarget(mergedTargets, name);
+        }
+      }
+    }
+
     if (!generatedTarget) {
       continue;
     }
 
-    const hasUserConfig = Object.keys(userSpecifiedConfig).length > 0;
     const isRenamed = actualTargetName !== defaultTargetName;
 
     // Merge user config with generated target if user config is provided
-    if (hasUserConfig) {
+    if (hasUserConfig && generatedTarget.executor === 'nx:noop') {
+      // An aggregate runs nothing itself, so only its graph-facing fields take user config.
+      mergedTargets[actualTargetName] = {
+        ...generatedTarget,
+        metadata: {
+          ...generatedTarget.metadata,
+          ...userSpecifiedConfig.metadata,
+        },
+        dependsOn: [
+          ...(generatedTarget.dependsOn ?? []),
+          ...(userSpecifiedConfig.dependsOn ?? []),
+        ],
+        defaultConfiguration:
+          userSpecifiedConfig.defaultConfiguration ??
+          generatedTarget.defaultConfiguration,
+      };
+    } else if (hasUserConfig) {
       mergedTargets[actualTargetName] = mergeTargetConfigurations(
         userSpecifiedConfig as TargetConfiguration,
         generatedTarget
@@ -182,7 +262,206 @@ export function mergeUserTargetConfigurations(
   return {
     ...node,
     targets: mergedTargets,
+    ...(node.metadata?.targetGroups && {
+      metadata: {
+        ...node.metadata,
+        targetGroups: Object.fromEntries(
+          Object.entries(node.metadata.targetGroups).map(([group, names]) => [
+            group,
+            names.filter((name) => mergedTargets[name]),
+          ])
+        ),
+      },
+    }),
   };
+}
+
+function removeTarget(
+  targets: Record<string, TargetConfiguration>,
+  name: string
+): void {
+  delete targets[name];
+  removeFromDependsOn(targets, name);
+}
+
+function argsText(args: unknown, name: string): string {
+  if (args === undefined) return '';
+  if (typeof args === 'string') return args;
+  if (Array.isArray(args) && args.every((arg) => typeof arg === 'string'))
+    return args.join(' ');
+  throw new Error(
+    `Expected options.args for .NET target '${name}' to be a string or string array.`
+  );
+}
+
+/**
+ * The user config a variant takes from its base target: shared options plus the
+ * base configuration matching the variant's own. Variants carry no Nx
+ * configurations, so nothing else of `configurations` or `defaultConfiguration`
+ * applies.
+ */
+function userConfigForVariant(
+  user: Partial<TargetConfiguration>,
+  variant: TargetConfiguration
+): {
+  base: Partial<TargetConfiguration>;
+  options: Record<string, unknown> | undefined;
+  configuration: Record<string, unknown> | undefined;
+} {
+  const {
+    configurations,
+    defaultConfiguration: _defaultConfiguration,
+    ...base
+  } = user;
+  const name: unknown = variant.metadata?.configuration;
+  return {
+    base,
+    options: user.options,
+    configuration:
+      typeof name === 'string' ? configurations?.[name] : undefined,
+  };
+}
+
+/**
+ * Layers the base target's user config onto a variant whose arguments are plain
+ * `options.args`, keeping those arguments, its pinned dependency, and its outputs.
+ */
+function mergeArgsVariantTarget(
+  user: Partial<TargetConfiguration>,
+  variant: TargetConfiguration
+): TargetConfiguration {
+  const { base, options, configuration } = userConfigForVariant(user, variant);
+  const merged = mergeTargetConfigurations(base, variant);
+  return {
+    ...merged,
+    command: variant.command,
+    dependsOn: variant.dependsOn,
+    outputs: variant.outputs,
+    options: {
+      ...merged.options,
+      ...configuration,
+      args: [
+        ...(variant.options?.args ?? []),
+        argsText(options?.args, variant.command ?? ''),
+        argsText(configuration?.args, variant.command ?? ''),
+      ].filter(Boolean),
+    },
+    metadata: { ...user.metadata, ...variant.metadata },
+  };
+}
+
+function mergeVariantTarget(
+  user: Partial<TargetConfiguration>,
+  variant: TargetConfiguration,
+  name: string
+): TargetConfiguration {
+  if (
+    user.outputs !== undefined ||
+    (variant.parallelism === false && user.parallelism === true) ||
+    (variant.cache === false && user.cache === true)
+  ) {
+    throw new Error(
+      `Cannot override evaluated output ownership or execution/cache safety of .NET variant '${name}'. Set tfmVariants: false for a custom build target.`
+    );
+  }
+  if (
+    (user.command && user.command !== variant.command) ||
+    (user.executor && user.executor !== 'nx:run-commands')
+  ) {
+    throw new Error(
+      `Cannot replace the command or executor of .NET variant '${name}'. Set tfmVariants: false to use a custom build command.`
+    );
+  }
+  const validate = (options: Record<string, unknown> | undefined): string => {
+    if (
+      Object.keys(variantEnvironment(options?.env, name)).some(
+        (key) => key.toUpperCase() === ridPublishDirectoryVariable
+      )
+    ) {
+      throw new Error(
+        `Cannot override the evaluated RID publish directory for .NET variant '${name}'.`
+      );
+    }
+    const extraOptions = Object.fromEntries(
+      Object.entries(options ?? {}).filter(
+        ([key]) => !executionOptions.has(key)
+      )
+    );
+    const args = [
+      argsText(options?.args, name),
+      ...serializeOverridesIntoCommandLine(extraOptions),
+    ]
+      .filter(Boolean)
+      .join(' ');
+    if (
+      !loggingArguments.test(args) ||
+      Object.keys(options ?? {}).some((key) =>
+        /^(?:commands?|cwd|forwardAllArgs|__unparsed__|env|envFile)$/i.test(key)
+      )
+    ) {
+      throw new Error(
+        `Cannot override evaluated .NET variant '${name}' with evaluation-changing arguments or target environment. Only --verbosity/-v and --nologo are supported as additional switches. Other arguments or environment can change evaluated inputs or output paths. Set tfmVariants: false to preserve a custom build.`
+      );
+    }
+    return args;
+  };
+  const { base, options, configuration } = userConfigForVariant(user, variant);
+  const extraArgs = [validate(options), validate(configuration)]
+    .filter(Boolean)
+    .join(' ');
+  const merged = mergeTargetConfigurations(base, variant);
+  return {
+    ...merged,
+    command: variant.command,
+    executor: variant.executor,
+    dependsOn: [
+      ...(variant.dependsOn ?? []),
+      ...(user.dependsOn ?? []).filter((dependency) => {
+        const owner: unknown = variant.metadata?.variantOf;
+        if (typeof owner !== 'string') return true;
+        return typeof dependency === 'string'
+          ? dependency !== `^${owner}` && dependency !== '^build'
+          : !(
+              dependency.dependencies &&
+              (dependency.target === owner || dependency.target === 'build')
+            );
+      }),
+    ],
+    inputs: [...(variant.inputs ?? []), ...(user.inputs ?? [])],
+    outputs: variant.outputs,
+    parallelism: variant.parallelism,
+    cache: variant.cache === false ? false : (user.cache ?? variant.cache),
+    options: {
+      ...options,
+      ...configuration,
+      ...variant.options,
+      args: [...(variant.options?.args ?? []), extraArgs].filter(Boolean),
+      nxArgs: [variant.options?.nxArgs, extraArgs].filter(Boolean).join(' '),
+    },
+    metadata: { ...user.metadata, ...variant.metadata },
+  };
+}
+
+function variantEnvironment(
+  value: unknown,
+  name: string
+): Record<string, string> {
+  if (value === undefined) return {};
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(
+      `Expected an environment object for .NET variant '${name}'.`
+    );
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => {
+      if (typeof entry !== 'string') {
+        throw new Error(
+          `Expected a string for environment variable '${key}' on .NET variant '${name}'.`
+        );
+      }
+      return [key, entry] as const;
+    })
+  );
 }
 
 /**
@@ -219,6 +498,13 @@ export const createNodes: CreateNodes<DotNetPluginOptions> = [
 
       // Extract target names from new format and create options for analyzer
       const analyzerOptions = {
+        ridVariants:
+          normalizedOptions.build !== false &&
+          normalizedOptions.tfmVariants !== false &&
+          normalizedOptions.ridVariants !== false,
+        tfmVariants:
+          normalizedOptions.build !== false &&
+          normalizedOptions.tfmVariants !== false,
         buildTargetName:
           (normalizedOptions.build && normalizedOptions.build.targetName) ||
           'build',

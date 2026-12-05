@@ -10,7 +10,7 @@ public static partial class TargetBuilder
     /// <summary>
     /// Builds all applicable targets for a .NET project.
     /// </summary>
-    public static Dictionary<string, Target> BuildTargets(
+    public static BuildTargetsResult BuildTargets(
         string projectName,
         string fileName,
         bool isTest,
@@ -21,7 +21,8 @@ public static partial class TargetBuilder
         string workspaceRoot,
         PluginOptions options,
         NxJsonConfig? nxJson,
-        List<string> directoryBuildInputs)
+        List<string> directoryBuildInputs,
+        List<FrameworkVariant>? frameworkVariants = null)
     {
         var targets = new Dictionary<string, Target>();
 
@@ -54,7 +55,19 @@ public static partial class TargetBuilder
             AddPackTarget(targets, fileName, properties, projectDirectory, workspaceRoot, options, productionInput, directoryBuildInputs);
         }
 
-        return targets;
+        // A single-framework variant exists only to carry RID variants.
+        var groups = options.TfmVariants && frameworkVariants is { Count: > 1 }
+            ? AddFrameworkVariantTargets(targets, projectName, isTest, fileName, frameworkVariants, projectDirectory, workspaceRoot, options)
+            : new Dictionary<string, List<string>>();
+        if (!isTest && options.TfmVariants && options.RidVariants && frameworkVariants is not null)
+        {
+            foreach (var group in AddRidVariantTargets(targets, fileName, frameworkVariants, projectDirectory, workspaceRoot, options))
+            {
+                groups.Add(group.Key, group.Value);
+            }
+        }
+
+        return new BuildTargetsResult { Targets = targets, TargetGroups = groups.Count > 0 ? groups : null };
     }
 
     /// <summary>
