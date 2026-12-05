@@ -591,58 +591,6 @@ impl HostCalls<'_> {
             .await
     }
 
-    // region running tasks rows, through the process-wide service
-
-    pub async fn service_get_running_tasks(
-        &self,
-        task_ids: &[String],
-    ) -> anyhow::Result<Vec<String>> {
-        self.call("serviceGetRunningTasks", json!({ "taskIds": task_ids }))
-            .await
-    }
-
-    pub async fn service_add_running_task(&self, task_id: &str) -> anyhow::Result<()> {
-        self.call_unit("serviceAddRunningTask", json!({ "taskId": task_id }))
-            .await
-    }
-
-    pub async fn service_remove_running_task(&self, task_id: &str) -> anyhow::Result<()> {
-        self.call_unit("serviceRemoveRunningTask", json!({ "taskId": task_id }))
-            .await
-    }
-
-    pub async fn service_get_task_readiness(
-        &self,
-        task_id: &str,
-    ) -> anyhow::Result<Option<TaskReadiness>> {
-        let status: Option<u8> = self
-            .call("serviceGetTaskReadiness", json!({ "taskId": task_id }))
-            .await?;
-        status.map(readiness_from_js).transpose()
-    }
-
-    /// Never fails: only other processes read the row
-    pub async fn service_publish_readiness(
-        &self,
-        task_id: &str,
-        status: TaskReadiness,
-        url: Option<&str>,
-    ) -> anyhow::Result<()> {
-        self.call_unit(
-            "servicePublishReadiness",
-            json!({ "taskId": task_id, "status": status as u8, "url": url }),
-        )
-        .await
-    }
-
-    /// The url a producer another process runs reported with its readiness
-    pub async fn read_ready_url(&self, task_id: &str) -> anyhow::Result<Option<String>> {
-        self.call("readReadyUrl", json!({ "taskId": task_id }))
-            .await
-    }
-
-    // endregion
-
     // region continuous tasks and readiness
 
     /// The life cycle's `setTaskReadiness`
@@ -778,15 +726,5 @@ impl HostCalls<'_> {
     pub async fn log_error(&self, message: &str) -> anyhow::Result<()> {
         self.call_unit("log", json!({ "message": message, "error": true }))
             .await
-    }
-}
-
-/// `TaskReadiness` as napi numbers it
-fn readiness_from_js(status: u8) -> anyhow::Result<TaskReadiness> {
-    match status {
-        0 => Ok(TaskReadiness::Pending),
-        1 => Ok(TaskReadiness::Ready),
-        2 => Ok(TaskReadiness::Failed),
-        other => anyhow::bail!("Unknown task readiness {}", other),
     }
 }
