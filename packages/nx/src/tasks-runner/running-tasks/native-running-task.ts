@@ -11,6 +11,8 @@ export class NativeRunningTask implements RunningTask {
   // The output so far, until the turn after it is returned: each callback
   // that subscribes by then hears all of it, as a JS handle's would
   private earlyOutput: Array<[string, boolean]> | null = [];
+  // Rust sends no more output: after the exit when a readyWhen match left commands
+  private closed = false;
 
   constructor(
     private readonly killTask: (signal?: NodeJS.Signals) => Promise<void>,
@@ -58,12 +60,18 @@ export class NativeRunningTask implements RunningTask {
   returned(): void {
     setImmediate(() => {
       this.earlyOutput = null;
-      if (this.exit) {
-        this.notifyExit();
-      } else if (!this.outputCallbacks.length) {
+      if (!this.outputCallbacks.length) {
         this.setWatching(false);
       }
+      if (this.exit) {
+        this.notifyExit();
+      }
     });
+  }
+
+  /** Once Rust sends it no more output */
+  close(): void {
+    this.closed = true;
   }
 
   output(output: string, isCommandHeader: boolean): void {
@@ -92,7 +100,7 @@ export class NativeRunningTask implements RunningTask {
   }
 
   private setWatching(watch: boolean): void {
-    if (this.exit) {
+    if (this.closed) {
       return;
     }
     try {
