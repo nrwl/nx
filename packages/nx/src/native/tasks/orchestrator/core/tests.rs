@@ -2422,7 +2422,7 @@ fn a_continuous_dependency_runs_here_until_nothing_needs_it() {
     assert_eq!(
         calls_of(&host, "startContinuous"),
         [json!({
-            "taskId": "serve", "isLastTask": false, "jsHandle": false, "env": {},
+            "taskId": "serve", "isLastTask": false, "env": {},
             "jsProbes": false
         })]
     );

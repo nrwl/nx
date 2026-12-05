@@ -387,18 +387,15 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
     orchestrator: any,
     {
       jsProbes = false,
-      jsHandle = false,
       env = {},
     }: {
       jsProbes?: boolean;
-      jsHandle?: boolean;
       env?: Record<string, string>;
     } = {}
   ) =>
     orchestrator.startContinuous({
       taskId: task.id,
       isLastTask: false,
-      jsHandle,
       env,
       jsProbes,
     });
@@ -412,12 +409,10 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
 
     expect(launchTask).not.toHaveBeenCalled();
     expect(probes).toEqual([]);
-    expect(orchestrator.plan).toHaveBeenCalledWith(
-      task,
-      false,
-      { A: '1', NX_READY_SIGNAL_TASK: task.id },
-      false
-    );
+    expect(orchestrator.plan).toHaveBeenCalledWith(task, false, {
+      A: '1',
+      NX_READY_SIGNAL_TASK: task.id,
+    });
   });
 
   it('should take the signal of a server it probes', async () => {
@@ -464,22 +459,6 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
     expect(launchTask).toHaveBeenCalledTimes(1);
     expect(vi.mocked(launchTask).mock.calls[0][3]).toEqual({ A: '1', B: '2' });
     expect(probes).toEqual([]);
-  });
-
-  it('should start a run-commands readyWhen a JS handle keeps running in JS', async () => {
-    const readyWhenPlan = { ...plan, readyWhen: ['ready'] };
-    const { orchestrator } = orchestratorFor(null, {
-      // As `planNativeRunCommands` declines it
-      plan: vi.fn((_task, _stream, _env, declineReadyWhen) =>
-        declineReadyWhen ? undefined : readyWhenPlan
-      ),
-    });
-
-    expect(await start(orchestrator)).toEqual({ plan: readyWhenPlan });
-    expect(await start(orchestrator, { jsHandle: true })).toEqual({
-      plan: null,
-    });
-    expect(launchTask).toHaveBeenCalledTimes(1);
   });
 
   describe('continuousTaskOutput', () => {

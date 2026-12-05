@@ -427,7 +427,7 @@ impl Orchestrator {
                         None => (HashMap::new(), check.probe),
                     };
                     self.calls()
-                        .start_continuous(&id, is_last_task, js_handle, &env, js_probes)
+                        .start_continuous(&id, is_last_task, &env, js_probes)
                         .await?
                 }
             };
