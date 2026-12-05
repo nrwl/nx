@@ -39,6 +39,8 @@ pub(super) trait Scope {
 /// `RangeError` past about 1,300
 const MAX_TOKEN_DEPTH: usize = 64;
 
+pub(super) const TOO_DEEP: &str = "Fallbacks nest too deep";
+
 /// Fails on a fallback that follows a literal, or on fallbacks nested too deep
 pub(super) fn parse_tokens(template: &str, scope: &impl Scope) -> Result<Vec<Node>, String> {
     parse_tokens_at(template, scope, 0)
@@ -46,7 +48,7 @@ pub(super) fn parse_tokens(template: &str, scope: &impl Scope) -> Result<Vec<Nod
 
 fn parse_tokens_at(template: &str, scope: &impl Scope, depth: usize) -> Result<Vec<Node>, String> {
     if depth > MAX_TOKEN_DEPTH {
-        return Err("Fallbacks nest too deep".into());
+        return Err(TOO_DEEP.into());
     }
     let mut nodes = Vec::new();
     let mut text = String::new();

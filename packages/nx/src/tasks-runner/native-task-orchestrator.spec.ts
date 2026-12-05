@@ -43,6 +43,51 @@ describe('NativeTaskOrchestrator', () => {
     expect(String(error)).toBe(message);
   });
 
+  // Rust's `ReadyWhenInputs::parse` reads the same fixture
+  it('sends Rust the readyWhen inputs it parses', () => {
+    const fixture = JSON.parse(
+      readFileSync(
+        join(
+          __dirname,
+          '../native/tasks/orchestrator/fixtures/ready-when-inputs.json'
+        ),
+        'utf8'
+      )
+    );
+    const orchestrator = orchestratorWith({
+      readyWhenSchemas: [],
+      projectGraph: {
+        nodes: {
+          web: {
+            name: 'web',
+            data: {
+              root: 'apps/web',
+              targets: {
+                serve: {
+                  executor: 'nx:run-commands',
+                  options: fixture.options,
+                  configurations: fixture.configurations,
+                  readyWhen: fixture.readyWhen,
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    const task = {
+      id: 'web:serve:production',
+      target: { project: 'web', target: 'serve', configuration: 'production' },
+      overrides: fixture.overrides,
+      continuous: true,
+      projectRoot: process.cwd(),
+    };
+
+    const inputs = orchestrator.readyWhenInputs(task, { properties: {} });
+
+    expect(JSON.parse(inputs)).toEqual(fixture);
+  });
+
   it('sends the target whose dotenv files an atomized task reads', () => {
     const projectGraph = {
       nodes: {

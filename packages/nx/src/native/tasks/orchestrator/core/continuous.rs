@@ -205,6 +205,9 @@ impl ReadyWhenInputs {
             relative_cwd: String,
         }
         let fields: Fields = serde_json::from_str(json).ok()?;
+        if ready_when::nests_too_deep(&fields.ready_when) {
+            return None;
+        }
         Some(Self {
             config: fields.ready_when,
             run_commands: fields.run_commands,
@@ -1510,11 +1513,15 @@ impl Orchestrator {
                     return Ok(None);
                 }
                 let options_json = options.stringify();
+                // Defaults can nest the options deeper than serde reads
+                let Ok(parsed) = serde_json::from_str(&options_json) else {
+                    return Ok(None);
+                };
                 let data = ReadyWhenData {
                     workspace_root: self.config.workspace_root.to_string_lossy().into(),
                     project_root: inputs.project_root.clone(),
                     project_name: inputs.project_name.clone(),
-                    options: serde_json::from_str(&options_json)?,
+                    options: parsed,
                     options_json,
                 };
                 (Ok(data), warnings)
