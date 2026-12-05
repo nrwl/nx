@@ -454,6 +454,19 @@ describe('daemon environment', () => {
       delete process.env.NX_WORKSPACE_REPO_KEY;
       expect('NX_WORKSPACE_REPO_KEY' in getDaemonSpawnEnv()).toBe(false);
     });
+
+    it('should keep NX_NATIVE_EXPERIMENT in the spawn env but not reflect it', () => {
+      delete process.env.NX_NATIVE_EXPERIMENT;
+      const base = hashDaemonClientEnv();
+      process.env.NX_NATIVE_EXPERIMENT = 'true';
+
+      expect(getDaemonSpawnEnv().NX_NATIVE_EXPERIMENT).toBe('true');
+      expect(getDaemonEnv().NX_NATIVE_EXPERIMENT).toBeUndefined();
+      expect(hashDaemonClientEnv()).toEqual(base);
+
+      delete process.env.NX_NATIVE_EXPERIMENT;
+      expect('NX_NATIVE_EXPERIMENT' in getDaemonSpawnEnv()).toBe(false);
+    });
   });
 
   describe('applyDaemonEnvFromClient', () => {
