@@ -283,7 +283,6 @@ export class NativeTaskOrchestrator {
   private claimedRows = new Set<string>();
   private continuousTaskExitHandled = new Map<string, Promise<void>>();
   private signalHandlers: Array<[NodeJS.Signals, () => void]> = [];
-  private plannedStreamOutput = new Map<string, boolean>();
   // Last resort: children the native side spawned die with this process
   private readonly killSpawnedOnExit = () => this.native.killSpawnedProcesses();
   private stopRequested = false;
@@ -356,6 +355,7 @@ export class NativeTaskOrchestrator {
         cacheFailures: process.env.NX_CACHE_FAILURES == 'true',
         batch: options.batch,
         initiatingTaskIds: [...initiatingTaskIds],
+        initiatingProject: this.initiatingProject ?? undefined,
         hashingDeferredTaskIds: [...(hashingDeferredTaskIds ?? [])],
         probedProducers: getReadyDependencies(fullTaskGraph, projectGraph),
         readyProducers,
@@ -391,15 +391,7 @@ export class NativeTaskOrchestrator {
       hasOutputs: task.outputs.length > 0,
       overridesHash: hashTaskOverrides(task),
       hash: task.hash,
-      streamOutput: taskStreamsOutput(
-        {
-          initiatingProject: this.initiatingProject,
-          specifiedOutputStyle: this.specifiedOutputStyle,
-          resolvedOutputStyle: this.resolvedOutputStyle,
-        },
-        task,
-        !!task.continuous
-      ),
+      streamOutput: this.streamsOutput(task),
       runCommandsOptions: runCommandsOptionsJson(this.projectGraph, task),
     };
     try {
@@ -805,7 +797,6 @@ export class NativeTaskOrchestrator {
         ? this.plan(task, launch.streamOutput, launch.env)
         : undefined;
     if (plan) {
-      this.plannedStreamOutput.set(taskId, plan.streamOutput);
       this.ownedContinuousTasks.add(taskId);
       if (launch.readyWhen) {
         this.startReadinessProbe(taskId);
@@ -954,16 +945,28 @@ export class NativeTaskOrchestrator {
     }
   }
 
+  private streamsOutput(task: Task) {
+    return taskStreamsOutput(
+      {
+        initiatingProject: this.initiatingProject,
+        specifiedOutputStyle: this.specifiedOutputStyle,
+        resolvedOutputStyle: this.resolvedOutputStyle,
+      },
+      task,
+      !!task.continuous
+    );
+  }
+
   private printPlannedTaskOutput({
     taskId,
     code,
     terminalOutput,
   }: Pick<NativeTaskResult, 'taskId' | 'code' | 'terminalOutput'>) {
-    const streamed = this.plannedStreamOutput.get(taskId);
-    this.plannedStreamOutput.delete(taskId);
-    if (!streamed) {
+    // A plan streams exactly when its task does, whichever side planned it
+    const task = this.task(taskId);
+    if (!this.streamsOutput(task)) {
       this.options.lifeCycle.printTaskTerminalOutput?.(
-        this.task(taskId),
+        task,
         code === 0 ? 'success' : 'failure',
         terminalOutput ?? ''
       );
@@ -1096,7 +1099,6 @@ export class NativeTaskOrchestrator {
     Object.assign(env, extraEnv);
     const plan = this.plan(task, streamOutput, env);
     if (plan) {
-      this.plannedStreamOutput.set(taskId, plan.streamOutput);
       return plan;
     }
     const runningTask = await launchTask(
