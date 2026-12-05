@@ -7,7 +7,7 @@ use std::path::Path;
 
 use super::output_style::CommandStyle;
 use super::run_commands::CommandsPlan;
-use crate::native::tasks::dotenv::{DotEnvError, DotEnvFiles};
+use crate::native::tasks::dotenv::{DotEnvError, DotEnvFiles, WithUndefined};
 use crate::native::tasks::executor_options::strict_equals;
 use crate::native::tasks::js_value::{JsObject, JsValue, is_js_whitespace};
 use crate::native::tasks::orchestrator::tokens::{Scope, TOO_DEEP, parse_tokens, render_tokens};
@@ -479,15 +479,16 @@ fn process_env(
             DotEnvError::Other(e) => PlanError::Unread(format!("{e:#}")),
         };
         cx.dotenv.unload(file, &mut local).map_err(thrown)?;
-        cx.dotenv.load_file(file, &mut local).map_err(thrown)?;
-        for key in ["NX_SKIP_NX_CACHE", "NX_TASK_TARGET_CONFIGURATION"] {
-            if local.contains_key(key) && !cx.base_env.contains_key(key) {
-                return Err(format!(
-                    "JS leaves {key} undefined, which hides it from references in the envFile"
-                )
-                .into());
-            }
-        }
+        // `getEnvVariablesForTask` holds these undefined when unset
+        let undefined: Vec<&str> = ["NX_SKIP_NX_CACHE", "NX_TASK_TARGET_CONFIGURATION"]
+            .into_iter()
+            .filter(|key| !cx.base_env.contains_key(*key))
+            .collect();
+        let mut env = WithUndefined {
+            vars: &mut local,
+            undefined: &undefined,
+        };
+        cx.dotenv.load_file(file, &mut env).map_err(thrown)?;
     }
     let mut env = local.clone();
     match options.get("env") {
