@@ -156,6 +156,7 @@ struct FakeHost {
     fork_messages: HashMap<String, String>,
     ready_when_inputs: HashMap<String, Arc<ReadyWhenInputs>>,
     ready_producers: HashMap<String, Vec<String>>,
+    probed_producers: HashMap<String, Vec<String>>,
     waited_producers: HashSet<String>,
     producer_waits: HashMap<String, ProducerWait>,
     fork_argv: Vec<String>,
@@ -708,7 +709,7 @@ fn orchestrator(
                 .then(|| format!("h-{id}")),
             command_hash: id.starts_with("unhashed").then(|| format!("cmd-{id}")),
             env_owner_target: host.env_owner_targets.get(*id).cloned(),
-            stream_output: id.starts_with("streamed"),
+            stream_output: id.starts_with("streamed") || *id == "serve-streamed-here",
             run_commands_options: host.run_commands_options.get(*id).cloned(),
             fork_message: host.fork_messages.get(*id).cloned(),
             ready_when: host.ready_when_inputs.get(*id).cloned(),
@@ -738,6 +739,7 @@ fn orchestrator(
         fork_cwd: std::env::temp_dir().to_string_lossy().into(),
         ready_signal_socket: host.ready_signal_socket.clone(),
         ready_producers: host.ready_producers.clone(),
+        probed_producers: host.probed_producers.clone(),
         waited_producers: host.waited_producers.clone(),
         producer_waits: host.producer_waits.clone(),
         ..Default::default()
@@ -2641,6 +2643,61 @@ fn a_server_planned_here_is_ready_once_its_log_matches() {
             json!({ "taskId": "serve", "status": 0 }),
             json!({ "taskId": "serve", "status": 1 })
         ]
+    );
+}
+
+#[test]
+fn a_server_planned_here_prints_its_command_before_a_hold_on_it() {
+    let workspace = tempfile::tempdir().unwrap();
+    // Fails soon, so the run ends
+    let mut host = planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["never printed"], "timeout": 300 }),
+        SERVING,
+    );
+    // Streamed, so its command header is written
+    let id = "serve-streamed-here".to_string();
+    host.run_commands_options = HashMap::from([(
+        id.clone(),
+        format!(r#"{{ "overrides": {{ "__overrides_unparsed__": [] }}, "options": {SERVING} }}"#),
+    )]);
+    let inputs = host.ready_when_inputs.remove("serve").unwrap();
+    host.ready_when_inputs.insert(id.clone(), inputs);
+    host.probed_producers = HashMap::from([("slowest".to_string(), vec![id])]);
+    let (host, o) = orchestrator(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[
+            ("serve-streamed-here", NONE),
+            ("slowest", &["~serve-streamed-here"]),
+        ],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 1))
+            .await
+            .unwrap_or_else(|_| panic!("{:#?}", host.log.borrow()))
+            .unwrap();
+        o.request_stop();
+        o.cleanup().await.unwrap();
+    });
+    let calls = host.calls.borrow();
+    let at = |found: &dyn Fn(&(String, Value)) -> bool| {
+        calls
+            .iter()
+            .position(found)
+            .unwrap_or_else(|| panic!("{calls:#?}"))
+    };
+    let header = at(&|(kind, payload)| {
+        kind == "writeTaskOutput" && payload["chunk"].as_str().unwrap().contains("echo serving")
+    });
+    assert!(
+        header < at(&|(kind, _)| kind == "onReadinessHold"),
+        "{calls:#?}"
     );
 }
 
