@@ -134,6 +134,50 @@ fn leaves_what_it_cannot_read_exactly_to_js() {
         );
         assert_eq!(plan(&input, &[]).unwrap_err(), reason);
     }
+    // Past `--`, only `yargs(args)` defines `cwd`, which says whether JS drops `sub`
+    let input = r#"{
+        "overrides": { "__overrides_unparsed__": ["--args=--cwd sub", "--", "--cwd", "sub"], "args": "--cwd sub" },
+        "options": { "command": "echo" }
+    }"#;
+    assert_eq!(plan(input, &[]).unwrap_err(), "JS parses args with yargs");
+}
+
+#[test]
+fn leaves_deeply_nested_fallbacks_to_js() {
+    let nested =
+        |depth: usize| format!("echo {}x{}", "{args.a ?? ".repeat(depth), "}".repeat(depth));
+    let input = |command: String| {
+        format!(
+            r#"{{ "overrides": {{ "__overrides_unparsed__": [] }}, "options": {{ "command": {command:?} }} }}"#
+        )
+    };
+    assert_eq!(plan(&input(nested(64)), &[]).unwrap().commands, ["echo x"]);
+    assert_eq!(
+        plan(&input(nested(2000)), &[]).unwrap_err(),
+        "Fallbacks nest too deep"
+    );
+}
+
+#[test]
+fn leaves_an_env_file_that_sets_a_key_js_holds_undefined_to_js() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(".env.f");
+    std::fs::write(
+        &file,
+        "NX_TASK_TARGET_CONFIGURATION=production\nA=${NX_TASK_TARGET_CONFIGURATION}",
+    )
+    .unwrap();
+    let input = format!(
+        r#"{{ "overrides": {{ "__overrides_unparsed__": [] }}, "options": {{ "command": "echo", "envFile": {:?} }} }}"#,
+        file.to_str().unwrap()
+    );
+    // JS expands `A` to "", as its `undefined` hides the file's value
+    assert_eq!(
+        plan(&input, &[]).unwrap_err(),
+        "JS leaves NX_TASK_TARGET_CONFIGURATION undefined, which hides the envFile's value"
+    );
+    let planned = plan(&input, &[("NX_TASK_TARGET_CONFIGURATION", "dev")]).unwrap();
+    assert_eq!(planned.env["A"], "dev");
 }
 
 #[test]
@@ -162,33 +206,57 @@ fn parses_long_options_as_yargs_does() {
     );
 }
 
-/// Replays `PLAN_COMMANDS_CORPUS`, `planPlainCommands`' plans after
-/// `combineOptionsForExecutor` for random input, from `fixtures/gen-corpus.js`
+/// Replays `planPlainCommands`' plans after `combineOptionsForExecutor` for
+/// random input, from `fixtures/gen-corpus.js`: `fixtures/corpus.json`, which
+/// `parity-corpora.spec.ts` keeps in step with JS, or `PLAN_COMMANDS_CORPUS`
 #[test]
-#[ignore]
 fn matches_plan_plain_commands_on_a_corpus() {
-    let path = std::env::var("PLAN_COMMANDS_CORPUS").expect("PLAN_COMMANDS_CORPUS");
-    let corpus: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let exec_path = corpus["execPath"].as_str().unwrap();
-    let color_supported = corpus["colorSupported"].as_bool().unwrap();
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Corpus<'a> {
+        exec_path: String,
+        color_supported: bool,
+        #[serde(borrow)]
+        cases: Vec<Case<'a>>,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Case<'a> {
+        /// As JS ordered it, which `Value` would not keep
+        #[serde(borrow)]
+        input: &'a serde_json::value::RawValue,
+        verbose: bool,
+        base_env: HashMap<String, String>,
+        plan: Value,
+    }
+    let dir = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/native/tasks/orchestrator/core/plan_commands/fixtures"
+    );
+    let path =
+        std::env::var("PLAN_COMMANDS_CORPUS").unwrap_or_else(|_| format!("{dir}/corpus.json"));
+    let text = std::fs::read_to_string(path).unwrap();
+    let corpus: Corpus = serde_json::from_str(&text).unwrap();
+    let fixtures = serde_json::to_string(dir).unwrap();
+    let fixtures = &fixtures[1..fixtures.len() - 1];
     let mut dotenv = DotEnvFiles::default();
     let mut failures = 0;
     let mut left_to_js: HashMap<String, usize> = HashMap::new();
-    for case in corpus["cases"].as_array().unwrap() {
-        let input = case["input"].as_str().unwrap();
-        let got = run_commands_options(input, case["verbose"].as_bool().unwrap()).and_then(|o| {
+    for case in corpus.cases {
+        let input = case.input.get().replace("$FIXTURES", fixtures);
+        let got = run_commands_options(&input, case.verbose).and_then(|o| {
             plan_plain_commands(
                 &o,
                 &mut PlanContext {
                     root: "/ws/root",
-                    base_env: serde_json::from_value(case["baseEnv"].clone()).unwrap(),
-                    exec_path,
-                    color_supported,
+                    base_env: case.base_env,
+                    exec_path: &corpus.exec_path,
+                    color_supported: corpus.color_supported,
                     dotenv: &mut dotenv,
                 },
             )
         });
-        let want = &case["plan"];
+        let want = &case.plan;
         match got {
             Ok(plan) if plan_json(&plan) == *want => {}
             Err(_) if want.is_null() => {}
