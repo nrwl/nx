@@ -20,7 +20,7 @@ use std::fmt;
 
 use serde_json::{Map, Value};
 
-use super::tokens::{Scope, TOO_DEEP, parse_tokens, render_tokens};
+use super::tokens::{Scope, TokenError, parse_tokens, render_tokens};
 use crate::native::tasks::js_value::number_to_string;
 use crate::native::tasks::readiness::ReadinessProbeConfig;
 use crate::native::tui::utils::format_duration;
@@ -538,7 +538,8 @@ impl Resolver<'_> {
             resolver: self,
             field,
         };
-        let nodes = parse_tokens(written, &scope).map_err(|reason| self.invalid(&reason))?;
+        let nodes =
+            parse_tokens(written, &scope).map_err(|reason| self.invalid(&reason.to_string()))?;
         match render_tokens(&nodes, &scope) {
             Ok(text) => Ok(Rendered::Text(text)),
             Err(RenderError::EnvUnknown) => Ok(Rendered::Deferred(written.clone())),
@@ -595,7 +596,7 @@ pub fn nests_too_deep(config: &Value) -> bool {
         }
     }
     match config {
-        Value::String(text) => parse_tokens(text, &Names).is_err_and(|e| e == TOO_DEEP),
+        Value::String(text) => matches!(parse_tokens(text, &Names), Err(TokenError::TooDeep)),
         Value::Array(items) => items.iter().any(nests_too_deep),
         Value::Object(map) => map.values().any(nests_too_deep),
         _ => false,

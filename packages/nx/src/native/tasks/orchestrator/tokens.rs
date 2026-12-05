@@ -39,16 +39,34 @@ pub(super) trait Scope {
 /// `RangeError` past about 1,300
 const MAX_TOKEN_DEPTH: usize = 64;
 
-pub(super) const TOO_DEEP: &str = "Fallbacks nest too deep";
+#[derive(Debug)]
+pub(super) enum TokenError {
+    /// Fallbacks nested deeper than Rust follows
+    TooDeep,
+    /// A fallback after a literal, which JS throws on
+    UnusedFallback(String),
+}
 
-/// Fails on a fallback that follows a literal, or on fallbacks nested too deep
-pub(super) fn parse_tokens(template: &str, scope: &impl Scope) -> Result<Vec<Node>, String> {
+impl std::fmt::Display for TokenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TokenError::TooDeep => f.write_str("Fallbacks nest too deep"),
+            TokenError::UnusedFallback(message) => f.write_str(message),
+        }
+    }
+}
+
+pub(super) fn parse_tokens(template: &str, scope: &impl Scope) -> Result<Vec<Node>, TokenError> {
     parse_tokens_at(template, scope, 0)
 }
 
-fn parse_tokens_at(template: &str, scope: &impl Scope, depth: usize) -> Result<Vec<Node>, String> {
+fn parse_tokens_at(
+    template: &str,
+    scope: &impl Scope,
+    depth: usize,
+) -> Result<Vec<Node>, TokenError> {
     if depth > MAX_TOKEN_DEPTH {
-        return Err(TOO_DEEP.into());
+        return Err(TokenError::TooDeep);
     }
     let mut nodes = Vec::new();
     let mut text = String::new();
@@ -104,7 +122,7 @@ fn resolve_token<S: Scope>(token: &Token, scope: &S) -> Result<String, S::Error>
     scope.no_value(&token.raw)
 }
 
-fn parse_token(raw: &str, scope: &impl Scope, depth: usize) -> Result<Option<Token>, String> {
+fn parse_token(raw: &str, scope: &impl Scope, depth: usize) -> Result<Option<Token>, TokenError> {
     let sources = split_fallbacks(&raw[1..raw.len() - 1]);
     if parse_reference(sources[0], scope, true).is_none() {
         return Ok(None);
@@ -118,9 +136,9 @@ fn parse_token(raw: &str, scope: &impl Scope, depth: usize) -> Result<Option<Tok
                 return Ok(reference);
             }
             if i < last {
-                return Err(format!(
+                return Err(TokenError::UnusedFallback(format!(
                     "\"{raw}\" has a fallback after the literal \"{source}\" that can never be used"
-                ));
+                )));
             }
             Ok(Part::Literal(parse_tokens_at(source, scope, depth + 1)?))
         })
