@@ -105,6 +105,22 @@ describe('NativeRunningTask', () => {
     expect(outputs).toEqual(['later']);
   });
 
+  it('lets a callback that subscribes after the exit hear what is left running', async () => {
+    const { task, watch } = handle();
+    const outputs: string[] = [];
+    task.returned();
+    task.exited(0, 'serving');
+    await nextTurn();
+    await task.getResults();
+    task.onOutput((output) => outputs.push(output));
+    task.output('later', false);
+    task.close();
+    task.onOutput(() => {});
+
+    expect(watch.mock.calls).toEqual([[false], [true]]);
+    expect(outputs).toEqual(['later']);
+  });
+
   it('kills with the signal it is given', async () => {
     const { task, kill } = handle();
     await task.kill('SIGINT');

@@ -216,8 +216,8 @@ pub(super) enum Forwarded {
     Flush(oneshot::Sender<()>),
 }
 
-/// A command being read. Dropped however its watcher returns, so a kill
-/// never reaches its pid once it may be reused.
+/// A command being read. Dropped however its watcher returns, so no later
+/// kill finds its pid.
 struct Watched<'a> {
     handle: &'a SpawnedTask,
     pid: u32,

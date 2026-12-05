@@ -135,8 +135,31 @@ pub fn resolve(
     data: &ReadyWhenData,
     env: Option<&HashMap<String, String>>,
 ) -> Result<Resolved, InvalidReadyWhen> {
+    let env = env.map_or(Env::Unknown, Env::Known);
+    resolve_in(config, task_id, data, env).map_err(|e| match e {
+        NormalizeError::Invalid(e) => e,
+        NormalizeError::Env(_) => unreachable!("only an env that failed to build fails to read"),
+    })
+}
+
+/// The producer's env as [`resolve_in`] reads it
+#[derive(Clone, Copy)]
+enum Env<'a> {
+    /// Only the process that runs the producer knows it
+    Unknown,
+    Known(&'a HashMap<String, String>),
+    /// What building it threw, which JS throws at its first read
+    Failed(&'a str),
+}
+
+fn resolve_in(
+    config: &Value,
+    task_id: &str,
+    data: &ReadyWhenData,
+    env: Env,
+) -> Result<Resolved, NormalizeError> {
     let resolver = Resolver { task_id, data, env };
-    let invalid = |reason: &str| resolver.invalid(reason);
+    let invalid = |reason: &str| NormalizeError::Invalid(resolver.invalid(reason));
     let empty = Map::new();
     let config = match config {
         Value::Object(config) => config,
@@ -284,23 +307,30 @@ pub enum NormalizeError {
 }
 
 /// The probe of a producer started with `env`; `None` when the server picks
-/// its port. An `env` that failed to build fails only where JS's lazy `env()`
-/// runs: for a value that reads it, or a command check.
+/// its port. An `env` that failed to build fails where JS's lazy `env()`
+/// first runs: at the first value that reads it, or for a command check.
 pub fn normalize(
     config: &Value,
     task_id: &str,
     data: &ReadyWhenData,
     env: Result<&HashMap<String, String>, &str>,
 ) -> Result<Option<NormalizedReadyWhen>, NormalizeError> {
+    let read = match env {
+        Ok(env) => Env::Known(env),
+        Err(e) => Env::Failed(e),
+    };
     let Resolved {
         timeout_ms,
         interval_ms,
         check,
-    } = resolve(config, task_id, data, env.ok()).map_err(NormalizeError::Invalid)?;
+    } = resolve_in(config, task_id, data, read)?;
     let unread = HashMap::new();
     let env = match env {
         Ok(env) => env,
-        Err(e) if check.reads_env() => return Err(NormalizeError::Env(e.to_string())),
+        // `getReadyWhen` builds a command check's env
+        Err(e) if matches!(check, ResolvedCheck::Command(_)) => {
+            return Err(NormalizeError::Env(e.to_string()));
+        }
         Err(_) => &unread,
     };
     let check = match check {
@@ -440,10 +470,6 @@ impl ReadyWhenWait {
 }
 
 impl<T> MaybeDeferred<T> {
-    fn is_deferred(&self) -> bool {
-        matches!(self, Self::Deferred(_))
-    }
-
     // Only a resolution without the producer's env defers a value
     fn known(self) -> T {
         match self {
@@ -451,24 +477,6 @@ impl<T> MaybeDeferred<T> {
             Self::Deferred(written) => {
                 unreachable!("\"{written}\" was deferred with the env known")
             }
-        }
-    }
-}
-
-impl ResolvedCheck {
-    /// Whether `getReadyWhen` calls `env()` for it
-    fn reads_env(&self) -> bool {
-        match self {
-            Self::Url(url) => url.is_deferred(),
-            Self::Port { port, host } => {
-                port.is_deferred() || host.as_ref().is_some_and(MaybeDeferred::is_deferred)
-            }
-            Self::ServerPicksPort { host, .. } => {
-                host.as_ref().is_some_and(MaybeDeferred::is_deferred)
-            }
-            Self::Command(_) => true,
-            Self::LogMatches(matches) => matches.iter().any(MaybeDeferred::is_deferred),
-            Self::Signal => false,
         }
     }
 }
@@ -553,7 +561,7 @@ enum Field {
 struct Resolver<'a> {
     task_id: &'a str,
     data: &'a ReadyWhenData,
-    env: Option<&'a HashMap<String, String>>,
+    env: Env<'a>,
 }
 
 impl Resolver<'_> {
@@ -568,7 +576,7 @@ impl Resolver<'_> {
         &self,
         value: Option<&'v Value>,
         field: Field,
-    ) -> Result<Rendered<'v>, InvalidReadyWhen> {
+    ) -> Result<Rendered<'v>, NormalizeError> {
         let Some(Value::String(written)) = value else {
             return Ok(Rendered::Raw(value));
         };
@@ -576,12 +584,13 @@ impl Resolver<'_> {
             resolver: self,
             field,
         };
-        let nodes =
-            parse_tokens(written, &scope).map_err(|reason| self.invalid(&reason.to_string()))?;
+        let nodes = parse_tokens(written, &scope)
+            .map_err(|reason| NormalizeError::Invalid(self.invalid(&reason.to_string())))?;
         match render_tokens(&nodes, &scope) {
             Ok(text) => Ok(Rendered::Text(text)),
             Err(RenderError::EnvUnknown) => Ok(Rendered::Deferred(written.clone())),
-            Err(RenderError::Invalid(error)) => Err(error),
+            Err(RenderError::EnvFailed(error)) => Err(NormalizeError::Env(error)),
+            Err(RenderError::Invalid(error)) => Err(NormalizeError::Invalid(error)),
         }
     }
 
@@ -592,12 +601,13 @@ impl Resolver<'_> {
         config: &'v Map<String, Value>,
         key: &str,
         field: Field,
-    ) -> Result<Rendered<'v>, InvalidReadyWhen> {
+    ) -> Result<Rendered<'v>, NormalizeError> {
         let rendered = self.resolve(config.get(key), field)?;
         if let Rendered::Text(text) = &rendered
             && text.contains(['{', '}'])
         {
-            return Err(self.invalid(&format!("\"{key}\" contains an unknown placeholder")));
+            let reason = format!("\"{key}\" contains an unknown placeholder");
+            return Err(NormalizeError::Invalid(self.invalid(&reason)));
         }
         Ok(rendered)
     }
@@ -606,6 +616,7 @@ impl Resolver<'_> {
 enum RenderError {
     Invalid(InvalidReadyWhen),
     EnvUnknown,
+    EnvFailed(String),
 }
 
 // `options` and `env` are tokens only with a path, so shell text such as
@@ -705,8 +716,11 @@ impl ReadyWhenScope<'_> {
     }
 
     fn read_env(&self, name: &str) -> Result<Option<&str>, RenderError> {
-        let env = self.resolver.env.ok_or(RenderError::EnvUnknown)?;
-        Ok(read_env(env, name, cfg!(windows)))
+        match self.resolver.env {
+            Env::Unknown => Err(RenderError::EnvUnknown),
+            Env::Failed(error) => Err(RenderError::EnvFailed(error.to_string())),
+            Env::Known(env) => Ok(read_env(env, name, cfg!(windows))),
+        }
     }
 
     /// Whether a value counts as unset, as missing, `null` and `""` always do
@@ -771,18 +785,29 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_with_an_env_that_failed_to_build_only_what_reads_none() {
+    fn normalizes_with_an_env_that_failed_to_build_until_its_first_read() {
         let data = data();
         let failed = |config: Value| normalize(&config, TASK, &data, Err("ENOENT"));
         let env_error = Err(NormalizeError::Env("ENOENT".into()));
         assert!(matches!(failed(json!({ "port": 3000 })), Ok(Some(_))));
         assert!(matches!(failed(json!({ "port": 0 })), Ok(None)));
+        assert!(matches!(
+            failed(json!({ "port": 3000, "host": "" })),
+            Err(NormalizeError::Invalid(_))
+        ));
         assert_eq!(failed(json!({ "command": "true" })), env_error);
-        assert_eq!(failed(json!({ "port": "{env.PORT}" })), env_error);
-        assert_eq!(
-            failed(json!({ "port": 0, "host": "{env.HOST}" })),
-            env_error
-        );
+        for config in [
+            json!({ "url": "http://localhost:{env.PORT}" }),
+            json!({ "port": "{env.PORT}" }),
+            json!({ "port": 3000, "host": "{env.HOST}" }),
+            json!({ "port": 0, "host": "{env.HOST}" }),
+            json!({ "logMatches": ["{env.A}"] }),
+            // JS throws at the read, before it checks what follows
+            json!({ "port": "{env.PORT}", "host": "" }),
+            json!({ "logMatches": ["{env.A}", ""] }),
+        ] {
+            assert_eq!(failed(config.clone()), env_error, "{config}");
+        }
     }
 
     fn normalized(config: Value) -> NormalizedReadyWhen {
