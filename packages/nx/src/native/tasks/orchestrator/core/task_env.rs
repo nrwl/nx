@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::native::tasks::dotenv::{DotEnvFiles, EnvVars, ROOT_DOT_ENV_FILES, Signature};
+use crate::native::tasks::orchestrator::graph::OrchestratorTask;
 
 /// The host's `process.env` when the run started
 #[derive(Clone, Default)]
@@ -42,6 +43,72 @@ impl TaskEnv {
         env.extend(self.set.iter().map(|(k, v)| (k.clone(), v.clone())));
         env
     }
+}
+
+/// `getEnvVariablesForTask` with no output path: the env a task's process gets
+pub fn child_env(
+    env: &TaskEnv,
+    task: &OrchestratorTask,
+    hash: &str,
+    workspace_root: &str,
+    skip_nx_cache: bool,
+    process_env: &ProcessEnv,
+) -> HashMap<String, String> {
+    let host = &process_env.0;
+    let mut res = env.to_map();
+    let mut set = |key: &str, value: Option<String>| match value {
+        Some(value) => res.insert(key.to_string(), value),
+        None => res.remove(key),
+    };
+    // `getForceColorForChild`
+    let force_color = host.get("FORCE_COLOR").cloned().unwrap_or_else(|| {
+        if host
+            .get("NX_ORIGINAL_FORCE_COLOR")
+            .is_some_and(|v| v == "0")
+        {
+            "0".into()
+        } else {
+            "true".into()
+        }
+    });
+    set("FORCE_COLOR", Some(force_color));
+    set("NX_WORKSPACE_ROOT", Some(workspace_root.to_string()));
+    set("NX_SKIP_NX_CACHE", skip_nx_cache.then(|| "true".into()));
+    let pid = std::process::id();
+    set(
+        "NX_INVOCATION_ANCESTOR_PIDS",
+        Some(
+            match host
+                .get("NX_INVOCATION_ANCESTOR_PIDS")
+                .filter(|p| !p.is_empty())
+            {
+                Some(inherited) => format!("{inherited},{pid}"),
+                None => pid.to_string(),
+            },
+        ),
+    );
+    set("NX_TASK_TARGET_PROJECT", Some(task.project.clone()));
+    set("NX_TASK_TARGET_TARGET", Some(task.target.clone()));
+    set("NX_TASK_TARGET_CONFIGURATION", task.configuration.clone());
+    set("NX_TASK_HASH", Some(hash.to_string()));
+    set("LERNA_PACKAGE_NAME", Some(task.project.clone()));
+    if task.target == "test" {
+        set("NX_TERMINAL_CAPTURE_STDERR", Some("true".into()));
+    }
+    set("NX_TUI", Some("false".into()));
+    for key in [
+        "NX_TERMINAL_OUTPUT_PATH",
+        "NX_STREAM_OUTPUT",
+        "NX_PREFIX_OUTPUT",
+        "NX_SET_CLI",
+        "NX_ORIGINAL_FORCE_COLOR",
+        "NX_READY_SIGNAL_SOCKET",
+        "NX_READY_SIGNAL_TASK",
+        "NX_READY_URL",
+    ] {
+        res.remove(key);
+    }
+    res
 }
 
 /// What picks a task's dotenv files
