@@ -666,7 +666,7 @@ impl HostCalls<'_> {
         .await
     }
 
-    /// Follows a task another process runs; its exit is reported back
+    /// `SharedRunningTask`, whose exit is reported back
     pub async fn start_shared_task(&self, task_id: &str) -> anyhow::Result<()> {
         self.call_unit("startSharedTask", json!({ "taskId": task_id }))
             .await
