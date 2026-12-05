@@ -66,25 +66,42 @@ export function isComboDepConstraint(
  * @param tags
  * @returns
  */
+// Results of findDependenciesWithTags per graph, keyed by target project and tags.
+const dependenciesWithTagsCache = new WeakMap<
+  ProjectGraph,
+  Map<string, ProjectGraphProjectNode[][]>
+>();
+
 export function findDependenciesWithTags(
   targetProject: ProjectGraphProjectNode,
   tags: string[],
   graph: ProjectGraph
 ): ProjectGraphProjectNode[][] {
-  // find all reachable projects that have one of the tags and
-  // are reacheable from the targetProject (including self)
-  const allReachableProjects = Object.keys(graph.nodes).filter(
-    (projectName) =>
-      pathExists(graph, targetProject.name, projectName) &&
-      tags.some((tag) => hasTag(graph.nodes[projectName], tag))
-  );
+  let byTarget = dependenciesWithTagsCache.get(graph);
+  if (!byTarget) {
+    byTarget = new Map();
+    dependenciesWithTagsCache.set(graph, byTarget);
+  }
+  const key = JSON.stringify([targetProject.name, tags]);
+  let paths = byTarget.get(key);
+  if (!paths) {
+    // find all reachable projects that have one of the tags and
+    // are reacheable from the targetProject (including self)
+    const allReachableProjects = Object.keys(graph.nodes).filter(
+      (projectName) =>
+        pathExists(graph, targetProject.name, projectName) &&
+        tags.some((tag) => hasTag(graph.nodes[projectName], tag))
+    );
 
-  // return path from targetProject to reachable project
-  return allReachableProjects.map((project) =>
-    targetProject.name === project
-      ? [targetProject]
-      : getPath(graph, targetProject.name, project)
-  );
+    // return path from targetProject to reachable project
+    paths = allReachableProjects.map((project) =>
+      targetProject.name === project
+        ? [targetProject]
+        : getPath(graph, targetProject.name, project)
+    );
+    byTarget.set(key, paths);
+  }
+  return paths;
 }
 
 const regexMap = new Map<string, RegExp>();
