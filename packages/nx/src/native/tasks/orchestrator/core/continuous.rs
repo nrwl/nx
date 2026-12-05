@@ -435,11 +435,14 @@ impl Orchestrator {
                 }
                 let this = Rc::clone(self);
                 let warning = check.unchecked_reason.clone();
+                let started = Rc::clone(&handle);
                 let run = self.shared(async move {
                     this.run_continuous(task, plan, is_last_task, handle, warning)
                         .await;
                 });
                 self.st().continuous_runs.insert(task, run);
+                // As `launchTask` is awaited: its command prints before a hold on it
+                started.wait_started().await;
             }
             self.schedule
                 .borrow_mut()
