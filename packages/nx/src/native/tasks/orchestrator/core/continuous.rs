@@ -25,11 +25,14 @@ use crate::native::tasks::running_tasks_service::TaskReadiness;
 use super::super::graph::TaskIdx;
 use super::super::host::ContinuousStart;
 use super::super::host::{DisplayStatus, TaskResult, TaskStatus};
-use super::super::ready_when::{self, NormalizedReadyWhen, ReadyCheck, ReadyWhenData};
+use super::super::ready_when::{
+    self, NormalizeError, NormalizedReadyWhen, ReadyCheck, ReadyWhenData,
+};
 use super::ready_signal::{ReadySignal, ReadySignalServer};
 use super::run_commands::SpawnedTask;
 use napi::Either;
 
+use super::plan_commands::{self, PlanContext, PlanError};
 use super::{Orchestrator, SharedUnit, TaskPlan, logged_command};
 
 /// Exit codes of a task ended by SIGHUP, SIGINT, SIGQUIT or SIGTERM
@@ -1511,13 +1514,13 @@ impl Orchestrator {
         let Some(inputs) = inputs else {
             return Ok(Some(RustLaunch { ready_when: None }));
         };
-        let Some(env) = self.ready_when_env(task, &inputs, &HashMap::new()) else {
-            return Ok(None);
-        };
         let data = match self.ready_when_data(&inputs).await {
             Ok(Some(data)) => data.map_err(ReadinessError::Other)?,
             Ok(None) => return Ok(None),
             Err(e) => return Err(ReadinessError::Other(format!("{e:#}"))),
+        };
+        let Some(env) = self.ready_when_env(task, &inputs, &data, &HashMap::new()) else {
+            return Ok(None);
         };
         self.check_ready_when_before_wait(task, &inputs, &data, env)?;
         Ok(Some(RustLaunch {
@@ -1538,9 +1541,10 @@ impl Orchestrator {
         let mut probe = None;
         if let Some((inputs, data)) = &launch.ready_when {
             let env = self
-                .ready_when_env(task, inputs, &url_env)
+                .ready_when_env(task, inputs, data, &url_env)
                 .ok_or_else(unplanned)?;
-            match ready_when::normalize(&inputs.config, &id, data, &env) {
+            let env = env.as_ref().map_err(String::as_str);
+            match ready_when::normalize(&inputs.config, &id, data, env) {
                 Ok(Some(ready_when)) => {
                     check.probe = true;
                     let rust_probe = self
@@ -1549,10 +1553,11 @@ impl Orchestrator {
                     probe = Some(rust_probe.ok_or_else(unplanned)?);
                 }
                 Ok(None) => check.ready_on_start = true,
-                Err(e) if self.config.waited_producers.contains(&id) => {
+                Err(NormalizeError::Invalid(e)) if self.config.waited_producers.contains(&id) => {
                     return Err(ReadinessError::Other(e.0));
                 }
-                Err(e) => check.unchecked_reason = Some(e.0),
+                Err(NormalizeError::Invalid(e)) => check.unchecked_reason = Some(e.0),
+                Err(NormalizeError::Env(e)) => return Err(ReadinessError::Other(e)),
             }
         }
         let mut env = url_env;
@@ -1563,24 +1568,36 @@ impl Orchestrator {
         Ok((check, probe, Some(planned)))
     }
 
-    /// The env `getReadyWhen` reads: the task's, or for run-commands its command's
+    /// The env `getReadyWhen` reads: the task's, or for run-commands what
+    /// `processEnv` builds from the options its check reads. `Err` is what
+    /// building that throws, which JS throws only once something reads it.
     fn ready_when_env(
         &self,
         task: TaskIdx,
         inputs: &ReadyWhenInputs,
+        data: &ReadyWhenData,
         extra_env: &HashMap<String, String>,
-    ) -> Option<HashMap<String, String>> {
+    ) -> Option<Result<HashMap<String, String>, String>> {
+        let base_env = self.planned_env(task, extra_env)?;
         if !inputs.run_commands {
-            return self.planned_env(task, extra_env);
+            return Some(Ok(base_env));
         }
-        match self.plan_run_commands(task, extra_env)? {
-            // `getReadyWhen` builds the env a plan of no commands skips
-            (TaskPlan::Commands(plan), _)
-                if !plan.commands.is_empty() && plan.env_error.is_none() =>
-            {
-                Some(plan.env)
-            }
-            _ => None,
+        let mut dotenv = self.env_files.borrow_mut();
+        let built = plan_commands::ready_when_env(
+            &data.options_json,
+            &mut PlanContext {
+                task_id: &self.id(task),
+                root: &self.config.workspace_root.to_string_lossy(),
+                base_env,
+                exec_path: &self.config.exec_path,
+                color_supported: self.config.color_supported,
+                dotenv: &mut dotenv,
+            },
+        );
+        match built {
+            Ok(env) => Some(Ok(env)),
+            Err(PlanError::Thrown { error, .. }) => Some(Err(error.message)),
+            Err(PlanError::Unread(_)) => None,
         }
     }
 
@@ -1634,7 +1651,7 @@ impl Orchestrator {
         task: TaskIdx,
         inputs: &ReadyWhenInputs,
         data: &ReadyWhenData,
-        env: HashMap<String, String>,
+        env: Result<HashMap<String, String>, String>,
     ) -> Result<(), ReadinessError> {
         let id = self.id(task);
         let Some(producers) = self.config.ready_producers.get(&id) else {
@@ -1647,17 +1664,20 @@ impl Orchestrator {
         {
             let url =
                 HashMap::from([("NX_READY_URL".to_string(), "http://localhost/".to_string())]);
-            envs.extend(self.ready_when_env(task, inputs, &url));
+            envs.extend(self.ready_when_env(task, inputs, data, &url));
         }
         let mut failure = None;
         for env in &envs {
+            let env = env.as_ref().map_err(String::as_str);
             match ready_when::normalize(&inputs.config, &id, data, env) {
                 Ok(_) => return Ok(()),
                 Err(e) => failure = Some(e),
             }
         }
+        // As `getReadinessCheck` rethrows the last
         match failure {
-            Some(e) if self.config.waited_producers.contains(&id) => {
+            Some(NormalizeError::Env(e)) => Err(ReadinessError::Other(e)),
+            Some(NormalizeError::Invalid(e)) if self.config.waited_producers.contains(&id) => {
                 Err(ReadinessError::Other(e.0))
             }
             _ => Ok(()),

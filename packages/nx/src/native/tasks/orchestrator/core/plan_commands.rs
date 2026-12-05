@@ -387,6 +387,20 @@ fn normalize(path: &str) -> String {
     if absolute { format!("/{out}") } else { out }
 }
 
+/// `getReadyWhen`'s env for a run-commands server: `processEnv` over the
+/// options its check reads, built apart from its commands' env
+pub fn ready_when_env(
+    options_json: &str,
+    cx: &mut PlanContext,
+) -> Result<HashMap<String, String>, PlanError> {
+    let JsValue::Object(options) = serde_json::from_str(options_json).map_err(|e| e.to_string())?
+    else {
+        return Err("The options are not an object".into());
+    };
+    let cwd = calculate_cwd(options.get("cwd"), cx.root)?;
+    process_env(&options, &cwd, cx)
+}
+
 /// `calculateCwd`
 fn calculate_cwd(cwd: Option<&JsValue>, root: &str) -> Result<String, String> {
     match cwd.filter(|c| c.truthy()) {
