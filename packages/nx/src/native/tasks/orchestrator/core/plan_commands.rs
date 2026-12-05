@@ -2,6 +2,7 @@
 //! input, such as a short option in `__unparsed__`, is left to JS.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::path::Path;
 
 use super::output_style::CommandStyle;
@@ -9,6 +10,7 @@ use super::run_commands::CommandsPlan;
 use crate::native::tasks::dotenv::DotEnvFiles;
 use crate::native::tasks::executor_options::OBJECT_PROTOTYPE;
 use crate::native::tasks::js_value::{JsObject, JsValue, is_js_whitespace};
+use crate::native::tasks::orchestrator::tokens::{Scope, parse_tokens, render_tokens};
 
 type Object = JsObject<JsValue>;
 
@@ -699,178 +701,39 @@ fn resolve_tokens(
     parsed_args: &Object,
     env: &HashMap<String, String>,
 ) -> Result<String, String> {
-    let nodes = parse_tokens(template)?;
-    Ok(render_tokens(&nodes, parsed_args, env))
+    let scope = ArgsScope { parsed_args, env };
+    let nodes = parse_tokens(template, &scope)?;
+    let Ok(rendered) = render_tokens(&nodes, &scope);
+    Ok(rendered)
 }
 
-enum TokenNode {
-    Text(String),
-    Token(Vec<TokenPart>),
+struct ArgsScope<'a> {
+    parsed_args: &'a Object,
+    env: &'a HashMap<String, String>,
 }
 
-enum TokenPart {
-    Reference { name: String, path: Option<String> },
-    Literal(Vec<TokenNode>),
-}
+impl Scope for ArgsScope<'_> {
+    type Error = Infallible;
 
-/// Deeper fallbacks would overflow this thread's stack, where JS throws a
-/// `RangeError` past about 1,300
-const MAX_TOKEN_DEPTH: usize = 64;
-
-fn parse_tokens(template: &str) -> Result<Vec<TokenNode>, String> {
-    parse_tokens_at(template, 0)
-}
-
-fn parse_tokens_at(template: &str, depth: usize) -> Result<Vec<TokenNode>, String> {
-    if depth > MAX_TOKEN_DEPTH {
-        return Err("Fallbacks nest too deep".into());
-    }
-    let mut nodes = vec![];
-    let mut text = String::new();
-    let mut index = 0;
-    while let Some(open) = template[index..].find('{').map(|o| o + index) {
-        let token = match find_closing_brace(template, open) {
-            Some(close) => parse_token(&template[open..=close], depth)?.map(|t| (t, close)),
-            None => None,
-        };
-        let Some((token, close)) = token else {
-            text.push_str(&template[index..=open]);
-            index = open + 1;
-            continue;
-        };
-        text.push_str(&template[index..open]);
-        if !text.is_empty() {
-            nodes.push(TokenNode::Text(std::mem::take(&mut text)));
-        }
-        nodes.push(token);
-        index = close + 1;
-    }
-    text.push_str(&template[index..]);
-    if !text.is_empty() {
-        nodes.push(TokenNode::Text(text));
-    }
-    Ok(nodes)
-}
-
-fn render_tokens(
-    nodes: &[TokenNode],
-    parsed_args: &Object,
-    env: &HashMap<String, String>,
-) -> String {
-    nodes
-        .iter()
-        .map(|node| match node {
-            TokenNode::Text(text) => text.clone(),
-            TokenNode::Token(parts) => resolve_token(parts, parsed_args, env),
-        })
-        .collect()
-}
-
-fn resolve_token(
-    parts: &[TokenPart],
-    parsed_args: &Object,
-    env: &HashMap<String, String>,
-) -> String {
-    for part in parts {
-        let (name, path) = match part {
-            TokenPart::Literal(nodes) => return render_tokens(nodes, parsed_args, env),
-            TokenPart::Reference { name, path } => (name, path.as_deref()),
-        };
-        let value = match path {
-            Some(path) if name == "env" => env.get(path).map(|v| JsValue::String(v.clone())),
-            Some(path) => parsed_args.get(path).cloned(),
-            None => None,
-        };
-        if let Some(value) =
-            value.filter(|v| !matches!(v, JsValue::Null) && *v != JsValue::String(String::new()))
-        {
-            return value.template();
-        }
-    }
-    String::new()
-}
-
-fn parse_token(raw: &str, depth: usize) -> Result<Option<TokenNode>, String> {
-    let sources = split_fallbacks(&raw[1..raw.len() - 1]);
-    if parse_reference(&sources[0], true).is_none() {
-        return Ok(None);
-    }
-    let last = sources.len() - 1;
-    let parts = sources
-        .iter()
-        .enumerate()
-        .map(|(i, source)| match parse_reference(source, i == 0) {
-            Some(reference) => Ok(reference),
-            None if i < last => Err(format!(
-                "\"{raw}\" has a fallback after the literal \"{source}\" that can never be used"
-            )),
-            None => Ok(TokenPart::Literal(parse_tokens_at(source, depth + 1)?)),
-        })
-        .collect::<Result<_, _>>()?;
-    Ok(Some(TokenNode::Token(parts)))
-}
-
-fn parse_reference(source: &str, first: bool) -> Option<TokenPart> {
-    let (name, path) = match source.split_once('.') {
-        Some((name, path)) => (name, Some(path)),
-        None => (source, None),
-    };
-    let is_reference = if name == "env" {
-        // `{env.X}` is no `args` token; only a fallback reads the env
-        !first
-            && path.is_some_and(|p| {
-                !p.is_empty()
-                    && p.bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"_.()-".contains(&b))
-            })
-    } else {
+    // `{env.X}` is no `args` token; only a fallback reads the env
+    fn is_token(&self, name: &str, _: Option<&str>) -> bool {
         name == "args"
-    };
-    is_reference.then(|| TokenPart::Reference {
-        name: name.to_string(),
-        path: path.map(String::from),
-    })
-}
-
-fn find_closing_brace(template: &str, open: usize) -> Option<usize> {
-    let mut depth = 0;
-    for (i, b) in template.bytes().enumerate().skip(open) {
-        if b == b'{' {
-            depth += 1;
-        } else if b == b'}' {
-            depth -= 1;
-            if depth == 0 {
-                return Some(i);
-            }
-        }
     }
-    None
-}
 
-fn split_fallbacks(expression: &str) -> Vec<String> {
-    let bytes = expression.as_bytes();
-    let mut parts = vec![];
-    let mut depth = 0i32;
-    let mut start = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'{' => depth += 1,
-            b'}' => depth -= 1,
-            b'?' if depth == 0 && bytes.get(i + 1) == Some(&b'?') => {
-                parts.push(&expression[start..i]);
-                start = i + 2;
-                i += 1;
-            }
-            _ => {}
-        }
-        i += 1;
+    fn text(&self, name: &str, path: Option<&str>, _: &str) -> Result<Option<String>, Infallible> {
+        let value = match path {
+            Some(path) if name == "env" => self.env.get(path).map(|v| JsValue::String(v.clone())),
+            Some(path) => self.parsed_args.get(path).cloned(),
+            None => None,
+        };
+        Ok(value
+            .filter(|v| !matches!(v, JsValue::Null) && *v != JsValue::String(String::new()))
+            .map(|v| v.template()))
     }
-    parts.push(&expression[start..]);
-    parts
-        .into_iter()
-        .map(|part| part.trim_matches(is_js_whitespace).to_string())
-        .collect()
+
+    fn no_value(&self, _: &str) -> Result<String, Infallible> {
+        Ok(String::new())
+    }
 }
 
 // Windows plans are left to JS

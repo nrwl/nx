@@ -11,8 +11,8 @@
 //!
 //! Config values arrive as JSON, so `undefined` and `null` both read as unset.
 
+mod read;
 mod startup_host;
-mod tokens;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -20,10 +20,12 @@ use std::fmt;
 
 use serde_json::{Map, Value};
 
+use super::tokens::{Scope, parse_tokens, render_tokens};
+use crate::native::tasks::js_value::number_to_string;
 use crate::native::tasks::readiness::ReadinessProbeConfig;
 use crate::native::tui::utils::format_duration;
+use read::{read_env, read_path};
 pub use startup_host::resolve_startup_host;
-use tokens::{Scope, js_number, parse_tokens, read_env, read_path, render_tokens};
 
 pub const DEFAULT_READY_TIMEOUT: u32 = 600_000;
 // Node timers take at most a signed 32-bit count of milliseconds
@@ -589,6 +591,38 @@ impl Scope for ReadyWhenScope<'_> {
         }
     }
 
+    fn text(
+        &self,
+        name: &str,
+        path: Option<&str>,
+        token: &str,
+    ) -> Result<Option<String>, RenderError> {
+        let value = match (name, path) {
+            ("env", Some(path)) => self
+                .read_env(path)?
+                .map(|value| Cow::Owned(Value::String(value.to_string()))),
+            _ => self.read(name, path),
+        };
+        match value {
+            Some(value)
+                if !matches!(&*value, Value::Null)
+                    && value.as_str() != Some("")
+                    && !self.is_unset(&value) =>
+            {
+                self.to_text(&value, token).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn no_value(&self, token: &str) -> Result<String, RenderError> {
+        Err(RenderError::Invalid(
+            self.resolver.invalid(&format!("\"{token}\" has no value")),
+        ))
+    }
+}
+
+impl ReadyWhenScope<'_> {
     fn read(&self, name: &str, path: Option<&str>) -> Option<Cow<'_, Value>> {
         let data = self.resolver.data;
         let text = |value: &str| Some(Cow::Owned(Value::String(value.to_string())));
@@ -613,10 +647,7 @@ impl Scope for ReadyWhenScope<'_> {
         Ok(read_env(env, name, cfg!(windows)))
     }
 
-    fn no_value(&self, token: &str) -> RenderError {
-        RenderError::Invalid(self.resolver.invalid(&format!("\"{token}\" has no value")))
-    }
-
+    /// Whether a value counts as unset, as missing, `null` and `""` always do
     fn is_unset(&self, value: &Value) -> bool {
         !matches!(self.field, Field::Plain) && value.is_boolean()
     }
@@ -624,7 +655,7 @@ impl Scope for ReadyWhenScope<'_> {
     fn to_text(&self, value: &Value, token: &str) -> Result<String, RenderError> {
         match value {
             Value::String(text) => Ok(text.clone()),
-            Value::Number(n) => Ok(js_number(n.as_f64().unwrap_or(f64::NAN))),
+            Value::Number(n) => Ok(number_to_string(n.as_f64().unwrap_or(f64::NAN))),
             Value::Bool(b) => Ok(b.to_string()),
             _ => Err(RenderError::Invalid(
                 self.resolver
@@ -693,6 +724,25 @@ mod tests {
             timeout_ms,
             description: description.to_string(),
         }
+    }
+
+    #[test]
+    fn prints_a_number_as_js_does() {
+        let data = data_with(json!({ "n": 1658206780088562.2 }));
+        let url = normalize_with(json!({ "url": "http://h/{options.n}" }), &data, &[]);
+        assert_eq!(
+            url.unwrap().unwrap().check,
+            ReadyCheck::Url("http://h/1658206780088562.2".to_string())
+        );
+    }
+
+    #[test]
+    fn fails_on_fallbacks_nested_deeper_than_its_stack() {
+        let deep = "{options.unset ?? ".repeat(5000) + "4200" + &"}".repeat(5000);
+        assert_eq!(
+            check_of(json!({ "port": deep })),
+            Err(invalid("Fallbacks nest too deep"))
+        );
     }
 
     #[test]
