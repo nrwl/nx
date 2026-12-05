@@ -283,6 +283,15 @@ fn throws_what_run_commands_throws_in_its_order() {
         thrown(json!({ "commands": ["echo {args.x ?? env.A}", "echo {args} {args.y}"], "envFile": missing })).0,
         format!("ENOENT: no such file or directory, open '{missing}'")
     );
+    // The run reports what building its env throws
+    let input = json!({ "overrides": { "__overrides_unparsed__": [] }, "options": { "command": "echo", "envFile": missing } });
+    let planned = plan(&input.to_string(), &[]).unwrap();
+    assert_eq!(
+        planned.env_error,
+        Some(format!(
+            "ENOENT: no such file or directory, open '{missing}'"
+        ))
+    );
     // No commands build no env
     let input = json!({ "overrides": { "__overrides_unparsed__": [] }, "options": { "commands": [], "envFile": missing } });
     assert!(plan(&input.to_string(), &[]).unwrap().commands.is_empty());
@@ -522,6 +531,11 @@ fn matches_plan_plain_commands_on_a_corpus() {
         let want_thrown = case.thrown.map(|t| t.replace("$FIXTURES", fixtures));
         match got {
             Ok(plan) if plan_json(&plan) == *want => planned += 1,
+            // `planPlainCommands` throws what the run reports
+            Ok(CommandsPlan {
+                env_error: Some(message),
+                ..
+            }) if want_thrown == Some(JsError::error(message.clone()).stack()) => thrown += 1,
             Err(PlanError::Thrown { error, .. }) if want_thrown == Some(error.stack()) => {
                 thrown += 1
             }
@@ -543,7 +557,7 @@ fn matches_plan_plain_commands_on_a_corpus() {
     // Declining is always safe, so only this catches a slide into it
     assert!(planned >= 120, "Rust plans only {planned} of the corpus");
     assert!(
-        thrown >= 34,
+        thrown >= 37,
         "Rust throws as JS does for only {thrown} of the corpus"
     );
 }
