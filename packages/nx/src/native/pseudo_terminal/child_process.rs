@@ -21,7 +21,7 @@ pub struct ChildProcess {
     parser: Arc<RwLock<TerminalParser>>,
     pid: i32,
     process_killer: ProcessKiller,
-    message_receiver: Receiver<PtyOutput>,
+    pub(crate) message_receiver: Receiver<PtyOutput>,
     pub(crate) wait_receiver: Receiver<String>,
     thread_handles: Vec<Sender<()>>,
     writer_arc: Arc<Mutex<Box<dyn Write + Send>>>,

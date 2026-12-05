@@ -538,9 +538,10 @@ fn spawn_output_reader(
         // triggers multi-hundred-millisecond reallocs under the write lock,
         // causing the TUI to hang progressively worse as output accumulates.
         const MAX_RAW_OUTPUT_BYTES: usize = 5 * 1024 * 1024; // 5 MB
-        // Filters reply-eliciting escape sequences out of the captured
-        // copy only — the live stdout passthrough and the TUI parser get
-        // raw bytes, so a running child still talks to the real terminal.
+        // Filters reply-eliciting escape sequences and input-mode sets out of
+        // the captured copy only — the live stdout passthrough and the TUI
+        // parser get raw bytes, so a running child still talks to the real
+        // terminal.
         let mut capture_filter = super::strip_queries::QueryFilter::new();
         let mut capture_decoder = super::utf8_carry::Utf8Carry::default();
         let mut cursor_queries = CursorQueryScanner::default();
@@ -707,6 +708,32 @@ mod tests {
             i += 1;
         }
         drop(pseudo_terminal);
+    }
+
+    #[test]
+    fn captured_output_leaves_out_the_input_modes_conpty_sets() {
+        let mut pseudo_terminal = PseudoTerminal::new(PseudoTerminalOptions::default()).unwrap();
+        let cp = pseudo_terminal
+            .run_command(
+                String::from("echo captured"),
+                None,
+                None,
+                None,
+                Some(true),
+                None,
+                None,
+            )
+            .unwrap();
+        let mut captured = String::new();
+        while !captured.contains("captured") {
+            match cp.message_receiver.recv_timeout(Duration::from_secs(30)) {
+                Ok(PtyOutput::Process(content)) => captured.push_str(&content),
+                Ok(PtyOutput::CommandHeader(_)) => {}
+                Err(e) => panic!("no output in {captured:?}: {e}"),
+            }
+        }
+        assert!(!captured.contains("\x1b[?9001h"), "{captured:?}");
+        assert!(!captured.contains("\x1b[?1004h"), "{captured:?}");
     }
 }
 
