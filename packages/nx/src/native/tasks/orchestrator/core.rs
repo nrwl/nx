@@ -185,7 +185,8 @@ struct State {
     continuous_start_gates: HashMap<TaskIdx, SharedUnit>,
     /// Continuous tasks this thread runs, until their exit is handled
     continuous_runs: HashMap<TaskIdx, SharedUnit>,
-    /// Tasks another process runs, each with whether it was detached
+    /// Servers another process runs that this thread watches; setting the flag
+    /// stops the watch
     shared_tasks: HashMap<TaskIdx, Rc<Cell<bool>>>,
     continuous_tasks_started: usize,
     continuous_seq: usize,
