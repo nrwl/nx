@@ -256,6 +256,14 @@ function generate(
         { command: 'echo', envFile: `${fx}/.env.d` },
         { NX_SKIP_NX_CACHE: 'true', NX_TASK_TARGET_CONFIGURATION: 'prod' },
       ],
+      [
+        { command: 'echo', envFile: `${fx}/.env.d` },
+        { NX_SKIP_NX_CACHE: 'true' },
+      ],
+      [
+        { command: 'echo', envFile: `${fx}/.env.d` },
+        { NX_TASK_TARGET_CONFIGURATION: 'prod' },
+      ],
       [{ command: 'echo', ratio: 9.290599270658301, b: 'x', '+1': 'y' }],
       // As a literal it trips oxlint, which reads it as ...881.3
       [{ command: 'echo', big: Number('824975079681881.2') }],
