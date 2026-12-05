@@ -647,6 +647,11 @@ export class NativeTaskOrchestrator {
     if (runningTask) {
       return runningTask;
     }
+    // Commands a readyWhen match leaves running print past the exit
+    void this.native
+      .continuousTaskExitHandled(task.id)
+      .catch(() => {})
+      .then(() => this.nativeRunningTasks.delete(task.id));
     nativeTask.returned();
     return nativeTask;
   }
@@ -963,7 +968,6 @@ export class NativeTaskOrchestrator {
     } finally {
       // As a JS handle's caller hears its exit after JS handled it
       this.nativeRunningTasks.get(taskId)?.exited(code, terminalOutput);
-      this.nativeRunningTasks.delete(taskId);
     }
   }
 

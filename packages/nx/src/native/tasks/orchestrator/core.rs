@@ -188,6 +188,8 @@ struct State {
     continuous_groups: HashMap<TaskIdx, (usize, bool)>,
     continuous_exit_handled: HashMap<TaskIdx, SharedUnit>,
     continuous_exit_senders: HashMap<TaskIdx, tokio::sync::oneshot::Sender<()>>,
+    /// Open while commands a continuous task's exit left run
+    continuous_commands_left: HashMap<TaskIdx, SharedUnit>,
     /// Open until a starting task's entry exists
     continuous_start_gates: HashMap<TaskIdx, SharedUnit>,
     /// Continuous tasks this thread runs, until their exit is handled

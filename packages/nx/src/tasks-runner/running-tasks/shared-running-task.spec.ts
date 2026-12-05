@@ -64,6 +64,55 @@ describe('SharedRunningTask', () => {
     expect(exits).toEqual([0]);
   });
 
+  it('should not fire exit callbacks again when killed after it finished', async () => {
+    const service = { getRunningTasks: vi.fn(() => [] as string[]) };
+    const detach = vi.fn();
+    const task = new SharedRunningTask(service as any, 't1', {
+      stopped: new Promise(() => {}),
+      detach,
+    });
+    const exits: number[] = [];
+    task.onExit((code) => exits.push(code));
+
+    await vi.advanceTimersByTimeAsync(200);
+    task.kill();
+
+    expect(exits).toEqual([0]);
+    expect(detach).not.toHaveBeenCalled();
+  });
+
+  it('should exit when the row goes while the native orchestrator still watches it', async () => {
+    const service = { getRunningTasks: vi.fn(() => ['t1']) };
+    const task = new SharedRunningTask(service as any, 't1', {
+      stopped: new Promise(() => {}),
+      detach: vi.fn(),
+    });
+    const exits: number[] = [];
+    task.onExit((code) => exits.push(code));
+
+    service.getRunningTasks.mockReturnValue([]);
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(exits).toEqual([0]);
+  });
+
+  it('should not exit again once the native orchestrator stops after a kill', async () => {
+    const service = { getRunningTasks: vi.fn(() => ['t1']) };
+    let stop!: () => void;
+    const task = new SharedRunningTask(service as any, 't1', {
+      stopped: new Promise<void>((resolve) => (stop = resolve)),
+      detach: vi.fn(),
+    });
+    const exits: number[] = [];
+    task.onExit((code) => exits.push(code));
+
+    task.kill();
+    stop();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(exits).toEqual([0]);
+  });
+
   it('should detach the native orchestrator once when killed', () => {
     const service = { getRunningTasks: vi.fn(() => ['t1']) };
     const detach = vi.fn();

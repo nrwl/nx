@@ -29,7 +29,7 @@ use super::super::ready_when::{
     self, NormalizeError, NormalizedReadyWhen, ReadyCheck, ReadyWhenData,
 };
 use super::ready_signal::{ReadySignal, ReadySignalServer};
-use super::run_commands::SpawnedTask;
+use super::run_commands::{Forwarded, SpawnedTask};
 use napi::Either;
 
 use super::plan_commands::{self, PlanContext, PlanError};
@@ -654,6 +654,8 @@ impl Orchestrator {
             Ok(outcome) => (outcome.code, outcome.terminal_output),
             Err(e) => (1, format!("{e:#}")),
         };
+        // A `readyWhen` match ends the run with commands still running
+        let commands_left = handle.commands_left();
         let handled: anyhow::Result<()> = async {
             // Each failure is logged, so its exit is still handled
             if let Err(e) = warned {
@@ -672,7 +674,12 @@ impl Orchestrator {
             // The reason it failed is appended to the output
             self.readiness_failure_settled(task).await;
             // A JS handle hears all of its output before the exit
-            handle.output_drained().await;
+            if commands_left {
+                handle.output_flushed().await;
+                self.outlive_exit(task, &handle);
+            } else {
+                handle.output_drained().await;
+            }
             let failure = self.readiness_failure_reason(task);
             if let Err(e) = self
                 .calls()
@@ -694,6 +701,30 @@ impl Orchestrator {
                 .log_error(&format!("Failed to handle the exit of {id}: {e:#}"))
                 .await;
         }
+    }
+
+    /// Commands left past the exit, as `ParallelRunningTasks` leaves them: a
+    /// JS handle still hears their output, and a kill still reaches them.
+    /// `waitForContinuousTaskExit` waits for them, so no dispose kills them.
+    fn outlive_exit(self: &Rc<Self>, task: TaskIdx, handle: &Rc<SpawnedTask>) {
+        let (gone_tx, gone) = gate();
+        self.st().continuous_commands_left.insert(task, gone);
+        let (this, handle) = (Rc::clone(self), Rc::clone(handle));
+        self.spawn(async move {
+            handle.commands_gone().await;
+            handle.output_drained().await;
+            let mut st = this.st();
+            if st
+                .spawned
+                .get(&task)
+                .is_some_and(|h| Rc::ptr_eq(h, &handle))
+            {
+                st.spawned.remove(&task);
+            }
+            st.continuous_commands_left.remove(&task);
+            drop(st);
+            let _ = gone_tx.send(());
+        });
     }
 
     // endregion
@@ -1729,8 +1760,15 @@ impl Orchestrator {
         let this = Rc::clone(self);
         let id = self.id(task);
         self.spawn(async move {
-            while let Some((output, header)) = chunks.recv().await {
-                let _ = this.calls().continuous_output(&id, &output, header).await;
+            while let Some(forwarded) = chunks.recv().await {
+                match forwarded {
+                    Forwarded::Chunk(output, header) => {
+                        let _ = this.calls().continuous_output(&id, &output, header).await;
+                    }
+                    Forwarded::Flush(flushed) => {
+                        let _ = flushed.send(());
+                    }
+                }
             }
             let _ = drained_tx.send(());
         });
@@ -1755,11 +1793,21 @@ impl Orchestrator {
         }
     }
 
-    /// Resolves once the exit of a continuous task this thread started is handled
+    /// Resolves once the exit of a continuous task this thread started or
+    /// watches is handled, and no command it left runs
     pub async fn continuous_task_exit_handled(&self, task: TaskIdx) {
         let exit = self.st.borrow().continuous_exit_handled.get(&task).cloned();
         if let Some(exit) = exit {
             exit.await;
+        }
+        let left = self
+            .st
+            .borrow()
+            .continuous_commands_left
+            .get(&task)
+            .cloned();
+        if let Some(left) = left {
+            left.await;
         }
     }
 

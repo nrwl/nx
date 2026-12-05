@@ -187,6 +187,8 @@ struct Ipc<'a> {
 pub(super) struct SpawnedTask {
     /// The commands running now, each until it is reaped, and whether it was signaled
     pids: RefCell<HashMap<u32, bool>>,
+    /// How many commands are still read: past its exit, until its pipes close
+    watched: watch::Sender<usize>,
     /// The last kill's signal, and the code a command it stops before its
     /// start reports, as `signalToCode(killSignal)`
     kill: Cell<Option<(&'static str, i32)>>,
@@ -197,16 +199,36 @@ pub(super) struct SpawnedTask {
     done: watch::Sender<bool>,
     /// A server's `logMatches` check, until its output matches
     log_check: RefCell<Option<(LogMatcher, oneshot::Sender<()>)>>,
-    /// The output of a task a JS handle stands for, from its start: each chunk
-    /// with whether it is a command header, and a receiver that settles once
-    /// all reached JS
+    /// The output of a task a JS handle stands for, from its start, and a
+    /// receiver that settles once all reached JS
     output_watch: RefCell<Option<(OutputSender, oneshot::Receiver<()>)>>,
     /// Whether that output is sent on to JS, where a handle may read it
     pub(super) output_wanted: Cell<bool>,
 }
 
-type OutputSender = mpsc::UnboundedSender<(String, bool)>;
-type OutputChunks = mpsc::UnboundedReceiver<(String, bool)>;
+type OutputSender = mpsc::UnboundedSender<Forwarded>;
+type OutputChunks = mpsc::UnboundedReceiver<Forwarded>;
+
+pub(super) enum Forwarded {
+    /// A chunk, and whether it is a command header
+    Chunk(String, bool),
+    /// Settles once the chunks before it reached JS
+    Flush(oneshot::Sender<()>),
+}
+
+/// A command being read. Dropped however its watcher returns, so a kill
+/// never reaches its pid once it may be reused.
+struct Watched<'a> {
+    handle: &'a SpawnedTask,
+    pid: u32,
+}
+
+impl Drop for Watched<'_> {
+    fn drop(&mut self) {
+        self.handle.pids.borrow_mut().remove(&self.pid);
+        self.handle.watched.send_modify(|watched| *watched -= 1);
+    }
+}
 
 /// Wakes a task's waiters however its run ends, a panic included
 struct Ended<'a>(&'a SpawnedTask);
@@ -269,11 +291,23 @@ impl SpawnedTask {
             return;
         }
         if let Some((sender, _)) = &*self.output_watch.borrow() {
-            let _ = sender.send((text.to_string(), header));
+            let _ = sender.send(Forwarded::Chunk(text.to_string(), header));
         }
     }
 
-    /// Once the output a JS handle reads has reached it
+    /// Once the output a JS handle reads so far has reached it
+    pub(super) async fn output_flushed(&self) {
+        let (flushed_tx, flushed) = oneshot::channel();
+        let sent = match &*self.output_watch.borrow() {
+            Some((sender, _)) => sender.send(Forwarded::Flush(flushed_tx)).is_ok(),
+            None => false,
+        };
+        if sent {
+            let _ = flushed.await;
+        }
+    }
+
+    /// Once the output a JS handle reads has reached it, and no more goes on
     pub(super) async fn output_drained(&self) {
         let watch = self.output_watch.borrow_mut().take();
         if let Some((sender, drained)) = watch {
@@ -311,6 +345,23 @@ impl SpawnedTask {
 
     pub(super) async fn wait_started(&self) {
         let _ = self.started.subscribe().wait_for(|started| *started).await;
+    }
+
+    fn watch_pid(&self, pid: u32) -> Watched<'_> {
+        self.pids.borrow_mut().entry(pid).or_insert(false);
+        self.watched.send_modify(|watched| *watched += 1);
+        Watched { handle: self, pid }
+    }
+
+    /// Whether a command is still running or read, as after a `readyWhen` match
+    pub(super) fn commands_left(&self) -> bool {
+        *self.watched.borrow() > 0 || !self.pids.borrow().is_empty()
+    }
+
+    /// Once no command is left
+    pub(super) async fn commands_gone(&self) {
+        let mut watched = self.watched.subscribe();
+        let _ = watched.wait_for(|_| !self.commands_left()).await;
     }
 
     /// Those of `pids` not signaled yet, now marked signaled: as
@@ -479,6 +530,7 @@ impl Orchestrator {
     pub(super) fn spawned_handle(&self, task: TaskIdx) -> Rc<SpawnedTask> {
         let handle = Rc::new(SpawnedTask {
             pids: RefCell::default(),
+            watched: watch::Sender::new(0),
             kill: Cell::new(None),
             resignals: Cell::new(false),
             started: watch::Sender::new(false),
@@ -549,7 +601,7 @@ impl Orchestrator {
         };
         // A `readyWhen` match ends the run with commands still running, which
         // a kill still reaches, as in `ParallelRunningTasks`
-        if handle.pids.borrow().is_empty() {
+        if !handle.commands_left() {
             self.st().spawned.remove(&task);
         }
         outcome
@@ -811,7 +863,7 @@ impl Orchestrator {
         use tokio::net::unix::pipe::Receiver;
 
         let pid = child.pid;
-        handle.pids.borrow_mut().entry(pid).or_insert(false);
+        let _watched = handle.watch_pid(pid);
         self.live_pids().lock().unwrap().insert(pid);
         if let Some(task_processes) = &self.config.task_processes {
             task_processes.register_task_process(id.to_string(), pid as i32);
@@ -1046,12 +1098,13 @@ impl Orchestrator {
             terminal.run_command(command, Some(cwd), Some(env), None, Some(quiet), tty, None)
         };
         let first = terminal.is_none();
-        let Some((pid, mut rx)) = self
+        let Some((watched, mut rx)) = self
             .start_on_pty(id, terminal, handle, output, start)
             .await?
         else {
             return Ok(1);
         };
+        let pid = watched.pid;
         if first {
             self.append_warnings(id, plan);
         }
@@ -1106,12 +1159,13 @@ impl Orchestrator {
             terminal.run_with_fd3(&argv, cwd, env, quiet, label, child_end.as_fd())
         };
         let mut terminal = None;
-        let Some((pid, mut rx)) = self
+        let Some((watched, mut rx)) = self
             .start_on_pty(id, &mut terminal, handle, output, start)
             .await?
         else {
             return Ok(1);
         };
+        let pid = watched.pid;
 
         let mut sender = sender;
         let message = &plan.message;
@@ -1176,14 +1230,14 @@ impl Orchestrator {
 
     /// Opens `terminal` if it isn't, starts a child on it off this thread
     /// and registers it. `None`, with the error in `output`, if it can't.
-    async fn start_on_pty(
+    async fn start_on_pty<'a>(
         &self,
         id: &str,
         terminal: &mut Option<PseudoTerminal>,
-        handle: &SpawnedTask,
+        handle: &'a SpawnedTask,
         output: &mut String,
         start: impl FnOnce(&mut PseudoTerminal) -> napi::Result<ChildProcess> + Send + 'static,
-    ) -> anyhow::Result<Option<(u32, mpsc::UnboundedReceiver<PtyEvent>)>> {
+    ) -> anyhow::Result<Option<(Watched<'a>, mpsc::UnboundedReceiver<PtyEvent>)>> {
         let spawn_start = profiler::start();
         let opened = terminal.take();
         // Opening a pty costs ~1ms: off this thread, so tasks start in parallel
@@ -1211,7 +1265,7 @@ impl Orchestrator {
             }
         };
         let pid = pid as u32;
-        handle.pids.borrow_mut().insert(pid, false);
+        let watched = handle.watch_pid(pid);
         self.live_pids().lock().unwrap().insert(pid);
         // A kill that came while the pty opened found no pid to signal
         if let Some(signal) = handle.kill_signal()
@@ -1253,7 +1307,7 @@ impl Orchestrator {
             output_rx.try_iter().for_each(send);
             let _ = tx.send(PtyEvent::Exited(exit));
         });
-        Ok(Some((pid, rx)))
+        Ok(Some((watched, rx)))
     }
 
     async fn finish_on_pty(
@@ -1293,7 +1347,11 @@ impl Orchestrator {
         }))
         .await;
         let mut done = handle.done.subscribe();
-        let _ = tokio::time::timeout(CLOSE_AFTER_KILL, done.wait_for(|done| *done)).await;
+        let closed = async {
+            let _ = done.wait_for(|done| *done).await;
+            handle.commands_gone().await;
+        };
+        let _ = tokio::time::timeout(CLOSE_AFTER_KILL, closed).await;
         true
     }
 }
@@ -1306,6 +1364,7 @@ mod tests {
     fn handle() -> SpawnedTask {
         SpawnedTask {
             pids: Default::default(),
+            watched: tokio::sync::watch::Sender::new(0),
             kill: Default::default(),
             resignals: Default::default(),
             started: tokio::sync::watch::Sender::new(false),
