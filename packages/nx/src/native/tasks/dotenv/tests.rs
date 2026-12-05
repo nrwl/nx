@@ -181,6 +181,43 @@ fn unloads_only_values_the_file_sets() {
     assert_eq!(sorted(env), pairs(&[("B", "changed"), ("D", "4")]));
 }
 
+/// `loadEnvVarsFile`: JS throws only for a file it finds missing
+#[cfg(unix)]
+#[test]
+fn fails_on_an_env_file_as_node_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    std::fs::write(&file, "A=1").unwrap();
+    let load = |path: &Path| {
+        let mut files = DotEnvFiles::default();
+        let mut env = HashMap::new();
+        files
+            .unload(path, &mut env)
+            .and_then(|()| files.load_file(path, &mut env))
+            .map(|()| sorted(env))
+            .map_err(|e| e.to_string())
+    };
+    let missing = dir.path().join("missing");
+    assert_eq!(
+        load(&missing),
+        Err(format!(
+            "ENOENT: no such file or directory, open '{}'",
+            missing.display()
+        ))
+    );
+    let through = file.join("x");
+    assert_eq!(
+        load(&through),
+        Err(format!(
+            "ENOTDIR: not a directory, open '{}'",
+            through.display()
+        ))
+    );
+    // dotenv parses nothing from what it cannot read
+    assert_eq!(load(dir.path()), Ok(vec![]));
+    assert_eq!(load(&file), Ok(pairs(&[("A", "1")])));
+}
+
 /// Replays the npm packages' results for random files, from
 /// `fixtures/gen-corpus.js`: `fixtures/corpus.json`, which
 /// `parity-corpora.spec.ts` keeps in step with JS, or `DOTENV_CORPUS`

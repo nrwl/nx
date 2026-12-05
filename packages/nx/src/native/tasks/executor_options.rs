@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use super::js_value::{JsObject, JsValue, array_index, string_to_number};
+use super::orchestrator::core::{JsError, PlanError};
 
 mod js_regex;
 mod validate;
@@ -91,16 +92,30 @@ pub fn combine_options_for_executor(
 }
 
 /// `runCommandsOptionsForTask`, from the JSON of `{ overrides, configuration,
-/// options, configurations }`. Errors are for the executor to report, and so
-/// is input that only JS reads exactly.
-pub fn run_commands_options(input: &str, verbose: bool) -> Result<Object, String> {
+/// options, configurations }`
+pub fn run_commands_options(input: &str, verbose: bool) -> Result<Object, PlanError> {
     let task: JsValue = serde_json::from_str(input).map_err(|e| e.to_string())?;
     match combine_options_for_executor(&task, &RUN_COMMANDS_SCHEMA, None, None, verbose) {
         Ok(ExecutorOptions { options, warnings }) if warnings.is_empty() => Ok(options),
-        Ok(_) => Err("JS logs deprecation warnings".into()),
-        Err(CombineError::Thrown { message, .. }) => Err(message),
-        Err(CombineError::Unmirrored(reason)) => Err(reason),
+        Err(CombineError::Thrown { message, warnings }) if warnings.is_empty() => {
+            let name = thrown_as_error(&message).then_some("Error");
+            Err(PlanError::thrown(JsError { name, message }))
+        }
+        Ok(_) | Err(CombineError::Thrown { .. }) => Err("JS logs deprecation warnings".into()),
+        Err(CombineError::Unmirrored(reason)) => Err(reason.into()),
     }
+}
+
+/// Whether JS throws `message` as an `Error` rather than a `SchemaError`
+fn thrown_as_error(message: &str) -> bool {
+    [
+        "Options did not match schema",
+        "Invalid schema file.",
+        "$ref should",
+        "Cannot resolve ",
+    ]
+    .iter()
+    .any(|start| message.starts_with(start))
 }
 
 fn combine(

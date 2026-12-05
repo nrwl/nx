@@ -1655,6 +1655,86 @@ fn rust_logs_run_commands_warnings_after_the_command() {
 }
 
 #[test]
+fn a_run_commands_task_fails_with_what_js_throws() {
+    let ready_when = "ERROR: Bad executor config for run-commands - \"readyWhen\" can only be used when \"parallel=true\".";
+    let schema = "Property 'parallel' does not match the schema. 'yes' should be a 'boolean'.";
+    let cases = [
+        // `runCommands` throws after the command and `normalizeOptions`' warning
+        (
+            r#"{ "commands": ["a"], "readyWhen": "up", "parallel": false, "obj": {} }"#,
+            ready_when,
+            format!("Error: {ready_when}"),
+        ),
+        // A `SchemaError` has no stack, and comes before the command
+        (
+            r#"{ "command": "echo", "parallel": "yes" }"#,
+            schema,
+            schema.to_string(),
+        ),
+    ];
+    for (options, message, output) in cases {
+        for id in ["streamed", "quiet", "serve-streamed-here"] {
+            let workspace = tempfile::tempdir().unwrap();
+            let input = format!(
+                r#"{{ "overrides": {{ "__overrides_unparsed__": [] }}, "options": {options} }}"#
+            );
+            let host = FakeHost {
+                workspace: Some(workspace.path().into()),
+                process_env: vars(&[("PATH", "/usr/bin:/bin")]),
+                run_commands_options: HashMap::from([(id.to_string(), input)]),
+                ..Default::default()
+            };
+            let host = run_on(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
+            let calls: Vec<(String, Value)> = host.calls.borrow().clone();
+            assert!(
+                !calls
+                    .iter()
+                    .any(|(k, _)| k == "runTask" || k == "startContinuous"),
+                "{calls:#?}"
+            );
+            let printed: Vec<Value> = calls
+                .iter()
+                .filter(|(k, _)| k == "log" || k == "writeTaskOutput")
+                .map(|(_, p)| p.get("chunk").cloned().unwrap_or_else(|| p.clone()))
+                .collect();
+            let mut want = vec![];
+            if message == ready_when {
+                if id != "quiet" {
+                    want.push(json!(format!("\n> nx run {id}:t\n\n")));
+                }
+                want.push(json!({
+                    "message": format!("Option \"obj\" was not forwarded to the command for {id} because its value is an object or array. Use \"args\" to pass extra values to the command."),
+                    "error": false,
+                    "warning": true
+                }));
+            }
+            want.push(json!({ "message": message, "error": true }));
+            assert_eq!(printed, want, "{id}");
+            assert!(calls_of(&host, "printPlannedOutput").is_empty());
+            if id == "serve-streamed-here" {
+                assert_eq!(
+                    calls_of(&host, "continuousTaskOutput"),
+                    [json!({
+                        "taskId": id, "code": 1, "terminalOutput": output,
+                        "readinessFailure": null, "print": false
+                    })]
+                );
+            } else {
+                // As a noop's, its exit prints nothing
+                let [post_run] = host.post_runs.take().try_into().unwrap();
+                assert_eq!(post_run["exited"], Value::Null, "{id}");
+                let result = &post_run["results"][0];
+                assert_eq!(
+                    (&result["code"], &result["terminalOutput"]),
+                    (&json!(1), &json!(output)),
+                    "{id}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_streamed_run_commands_task_logs_its_command_after_start_tasks() {
     let workspace = tempfile::tempdir().unwrap();
     let host = FakeHost {

@@ -1,21 +1,80 @@
 //! run-commands' `planPlainCommands`, for input its port reads exactly. Other
 //! input, such as an option named after a JS prototype member, is left to JS.
 
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
-use std::convert::Infallible;
 use std::path::Path;
 
 use super::output_style::CommandStyle;
 use super::run_commands::CommandsPlan;
-use crate::native::tasks::dotenv::DotEnvFiles;
+use crate::native::tasks::dotenv::{DotEnvError, DotEnvFiles};
 use crate::native::tasks::executor_options::strict_equals;
 use crate::native::tasks::js_value::{JsObject, JsValue, is_js_whitespace};
-use crate::native::tasks::orchestrator::tokens::{Scope, parse_tokens, render_tokens};
+use crate::native::tasks::orchestrator::tokens::{Scope, TOO_DEEP, parse_tokens, render_tokens};
 use yargs::{parse_args_string, parse_unparsed};
 
 mod yargs;
 
 type Object = JsObject<JsValue>;
+
+/// Why there is no plan
+#[derive(Debug, PartialEq)]
+pub enum PlanError {
+    /// What JS throws, which fails the task, after `normalizeOptions` warned
+    /// of `warnings`
+    Thrown {
+        error: JsError,
+        warnings: Vec<String>,
+    },
+    /// Input its port does not read exactly, left to JS
+    Unread(String),
+}
+
+impl PlanError {
+    pub fn thrown(error: JsError) -> Self {
+        PlanError::Thrown {
+            error,
+            warnings: vec![],
+        }
+    }
+}
+
+impl From<String> for PlanError {
+    fn from(reason: String) -> Self {
+        PlanError::Unread(reason)
+    }
+}
+
+impl From<&str> for PlanError {
+    fn from(reason: &str) -> Self {
+        PlanError::Unread(reason.into())
+    }
+}
+
+/// An error JS throws
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsError {
+    /// `e.name`, or `None` for a `SchemaError`, which has no stack
+    pub name: Option<&'static str>,
+    pub message: String,
+}
+
+impl JsError {
+    pub fn error(message: impl Into<String>) -> Self {
+        JsError {
+            name: Some("Error"),
+            message: message.into(),
+        }
+    }
+
+    /// `e.stack ?? e.message`, without the stack's frames
+    pub fn stack(&self) -> String {
+        match self.name {
+            Some(name) => format!("{name}: {}", self.message),
+            None => self.message.clone(),
+        }
+    }
+}
 
 /// run-commands' `propKeys`
 const PROP_KEYS: [&str; 18] = [
@@ -57,9 +116,12 @@ struct Command {
     style: CommandStyle,
 }
 
-/// `planPlainCommands(options)`, with `usePty` and `streamOutput` off. An
-/// error is JS's `undefined` or its throw, or input left to JS.
-pub fn plan_plain_commands(options: &Object, cx: &mut PlanContext) -> Result<CommandsPlan, String> {
+/// `planPlainCommands(options)`, with `usePty` and `streamOutput` off, or
+/// what `runCommands` throws before it runs anything
+pub fn plan_plain_commands(
+    options: &Object,
+    cx: &mut PlanContext,
+) -> Result<CommandsPlan, PlanError> {
     if cfg!(windows) {
         return Err("Windows runs commands through JS".into());
     }
@@ -103,7 +165,12 @@ pub fn plan_plain_commands(options: &Object, cx: &mut PlanContext) -> Result<Com
                 .iter()
                 .map(command_from)
                 .collect::<Result<_, _>>()?,
-            _ => return Err("Neither command nor commands is set".into()),
+            Some(commands) if commands.truthy() => return Err("commands is not an array".into()),
+            _ => {
+                return Err(PlanError::thrown(JsError::error(
+                    "ERROR: Bad executor config for run-commands - either \"command\" or \"commands\" must be set.",
+                )));
+            }
         },
     };
 
@@ -161,11 +228,13 @@ pub fn plan_plain_commands(options: &Object, cx: &mut PlanContext) -> Result<Com
         parsed_args,
     };
 
-    // `runCommands` builds no env for no commands
-    let env = if commands.is_empty() {
-        HashMap::new()
-    } else {
-        process_env(options, &cwd, cx)?
+    let task_id = cx.task_id;
+    let color_supported = cx.color_supported;
+    let env = LazyEnv {
+        options,
+        cwd: &cwd,
+        cx: RefCell::new(cx),
+        built: OnceCell::new(),
     };
     let mut forwards_unknown_options = false;
     for c in &mut commands {
@@ -184,12 +253,11 @@ pub fn plan_plain_commands(options: &Object, cx: &mut PlanContext) -> Result<Com
         true => opts.dropped_unknown_options(),
         false => vec![],
     };
-    let warnings = warnings
+    let warnings: Vec<String> = warnings
         .iter()
         .map(|option| {
             format!(
-                "Option \"{option}\" was not forwarded to the command for {} because its value is an object or array. Use \"args\" to pass extra values to the command.",
-                cx.task_id
+                "Option \"{option}\" was not forwarded to the command for {task_id} because its value is an object or array. Use \"args\" to pass extra values to the command."
             )
         })
         .collect();
@@ -201,10 +269,34 @@ pub fn plan_plain_commands(options: &Object, cx: &mut PlanContext) -> Result<Com
             .any(|v| v.as_deref().is_some_and(|v| !v.is_empty()))
     });
     // `runCommands` warns, then throws for these
-    if !parallel && (!ready_when.is_empty() || styled) {
-        return Err("Only parallel commands take readyWhen or styles".into());
+    let serial_only = match (ready_when.is_empty(), styled) {
+        _ if parallel => None,
+        (false, _) => Some("\"readyWhen\" can only be used when \"parallel=true\"."),
+        (true, true) => Some(
+            "\"prefix\", \"prefixColor\", \"color\" and \"bgColor\" can only be set when \"parallel=true\".",
+        ),
+        (true, false) => None,
+    };
+    if let Some(rule) = serial_only {
+        return Err(PlanError::Thrown {
+            error: JsError::error(format!(
+                "ERROR: Bad executor config for run-commands - {rule}"
+            )),
+            warnings,
+        });
     }
-    let dim = if cx.color_supported {
+    // `runCommands` builds no env for no commands
+    let env = match commands.is_empty() {
+        true => HashMap::new(),
+        false => env.into_env().map_err(|e| match e {
+            // Inside the run, where how JS reports it depends on how it runs
+            PlanError::Thrown { error, .. } => {
+                PlanError::Unread(format!("JS fails the run with \"{}\"", error.message))
+            }
+            unread => unread,
+        })?,
+    };
+    let dim = if color_supported {
         "\x1b[2m> \x1b[22m"
     } else {
         "> "
@@ -337,12 +429,37 @@ fn npm_run_path_env(
     env
 }
 
+/// `runCommands`' `env()`: `processEnv`, built the first time it is read
+struct LazyEnv<'a, 'c> {
+    options: &'a Object,
+    cwd: &'a str,
+    cx: RefCell<&'a mut PlanContext<'c>>,
+    built: OnceCell<HashMap<String, String>>,
+}
+
+impl LazyEnv<'_, '_> {
+    fn get(&self) -> Result<&HashMap<String, String>, PlanError> {
+        if let Some(env) = self.built.get() {
+            return Ok(env);
+        }
+        let env = process_env(self.options, self.cwd, &mut self.cx.borrow_mut())?;
+        Ok(self.built.get_or_init(|| env))
+    }
+
+    fn into_env(self) -> Result<HashMap<String, String>, PlanError> {
+        match self.built.into_inner() {
+            Some(env) => Ok(env),
+            None => process_env(self.options, self.cwd, self.cx.into_inner()),
+        }
+    }
+}
+
 /// `processEnv`
 fn process_env(
     options: &Object,
     cwd: &str,
     cx: &mut PlanContext,
-) -> Result<HashMap<String, String>, String> {
+) -> Result<HashMap<String, String>, PlanError> {
     if !cwd.starts_with('/') {
         return Err("npm-run-path resolves a relative cwd against the process's".into());
     }
@@ -354,18 +471,22 @@ fn process_env(
         let JsValue::String(file) = env_file else {
             return Err("envFile is not a string".into());
         };
+        if file.starts_with('~') {
+            return Err("dotenv reads a leading ~ as the home directory".into());
+        }
         let file = Path::new(file);
-        cx.dotenv
-            .unload(file, &mut local)
-            .map_err(|e| e.to_string())?;
-        cx.dotenv
-            .load_file(file, &mut local)
-            .map_err(|e| e.to_string())?;
+        let thrown = |e| match e {
+            DotEnvError::Fs(message) => PlanError::thrown(JsError::error(message)),
+            DotEnvError::Other(e) => PlanError::Unread(format!("{e:#}")),
+        };
+        cx.dotenv.unload(file, &mut local).map_err(thrown)?;
+        cx.dotenv.load_file(file, &mut local).map_err(thrown)?;
         for key in ["NX_SKIP_NX_CACHE", "NX_TASK_TARGET_CONFIGURATION"] {
             if local.contains_key(key) && !cx.base_env.contains_key(key) {
                 return Err(format!(
                     "JS leaves {key} undefined, which hides it from references in the envFile"
-                ));
+                )
+                .into());
             }
         }
     }
@@ -477,13 +598,12 @@ fn interpolate_args_into_command(
     command: &str,
     opts: &ArgsOptions,
     forward_all_args: bool,
-    env: &HashMap<String, String>,
-) -> Result<String, String> {
+    env: &LazyEnv,
+) -> Result<String, PlanError> {
     if command.contains("{args.") && command.contains("{args}") {
-        return Err(
-            "Command should not contain both {args} and {args.*} values. Please choose one to use."
-                .into(),
-        );
+        return Err(PlanError::thrown(JsError::error(
+            "Command should not contain both {args} and {args.*} values. Please choose one to use.",
+        )));
     }
     if command.contains("{args.") {
         return resolve_tokens(command, &opts.parsed_args, env);
@@ -616,30 +736,36 @@ fn wrap_arg_into_quotes_if_needed(arg: &str) -> String {
 fn resolve_tokens(
     template: &str,
     parsed_args: &Object,
-    env: &HashMap<String, String>,
-) -> Result<String, String> {
+    env: &LazyEnv,
+) -> Result<String, PlanError> {
     let scope = ArgsScope { parsed_args, env };
-    let nodes = parse_tokens(template, &scope)?;
-    let Ok(rendered) = render_tokens(&nodes, &scope);
-    Ok(rendered)
+    let nodes = parse_tokens(template, &scope).map_err(|e| match e.as_str() {
+        TOO_DEEP => PlanError::Unread(e),
+        _ => PlanError::thrown(JsError::error(e)),
+    })?;
+    render_tokens(&nodes, &scope)
 }
 
-struct ArgsScope<'a> {
+struct ArgsScope<'a, 'e, 'c> {
     parsed_args: &'a Object,
-    env: &'a HashMap<String, String>,
+    env: &'a LazyEnv<'e, 'c>,
 }
 
-impl Scope for ArgsScope<'_> {
-    type Error = Infallible;
+impl Scope for ArgsScope<'_, '_, '_> {
+    type Error = PlanError;
 
     // `{env.X}` is no `args` token; only a fallback reads the env
     fn is_token(&self, name: &str, _: Option<&str>) -> bool {
         name == "args"
     }
 
-    fn text(&self, name: &str, path: Option<&str>, _: &str) -> Result<Option<String>, Infallible> {
+    fn text(&self, name: &str, path: Option<&str>, _: &str) -> Result<Option<String>, PlanError> {
         let value = match path {
-            Some(path) if name == "env" => self.env.get(path).map(|v| JsValue::String(v.clone())),
+            Some(path) if name == "env" => self
+                .env
+                .get()?
+                .get(path)
+                .map(|v| JsValue::String(v.clone())),
             Some(path) => self.parsed_args.get(path).cloned(),
             None => None,
         };
@@ -648,7 +774,7 @@ impl Scope for ArgsScope<'_> {
             .map(|v| v.template()))
     }
 
-    fn no_value(&self, _: &str) -> Result<String, Infallible> {
+    fn no_value(&self, _: &str) -> Result<String, PlanError> {
         Ok(String::new())
     }
 }

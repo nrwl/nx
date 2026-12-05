@@ -5,18 +5,19 @@
 
 use std::collections::HashMap;
 
+use super::{JsError, PlanError};
 use crate::native::tasks::executor_options::OBJECT_PROTOTYPE;
 use crate::native::tasks::js_value::{JsObject, JsValue, is_js_whitespace, string_to_number};
 
 type Object = JsObject<JsValue>;
 
 /// `yargsParser(__unparsed__)` as `normalizeArgs` configures it
-pub(super) fn parse_unparsed(args: &[String]) -> Result<Object, String> {
+pub(super) fn parse_unparsed(args: &[String]) -> Result<Object, PlanError> {
     Parser::new(false).parse(args)
 }
 
 /// `yargsParser(args.replace(/(^"|"$)/g, ''))` as `parseArgs` configures it
-pub(super) fn parse_args_string(args: &str) -> Result<Object, String> {
+pub(super) fn parse_args_string(args: &str) -> Result<Object, PlanError> {
     let args = args.strip_prefix('"').unwrap_or(args);
     let args = args.strip_suffix('"').unwrap_or(args);
     Parser::new(true).parse(&tokenize_arg_string(args))
@@ -68,7 +69,7 @@ impl Parser {
         }
     }
 
-    fn parse(mut self, args: &[String]) -> Result<Object, String> {
+    fn parse(mut self, args: &[String]) -> Result<Object, PlanError> {
         let mut i = 0;
         while i < args.len() {
             let arg = &args[i];
@@ -82,7 +83,7 @@ impl Parser {
             } else if arg == "--" {
                 // As they are, never coerced
                 if i + 1 < args.len() {
-                    self.positional()?
+                    self.positional("argv[notFlagsArgv]")?
                         .extend(args[i + 1..].iter().map(|a| JsValue::String(a.clone())));
                 }
                 break;
@@ -123,10 +124,10 @@ impl Parser {
         args: &[String],
         mut i: usize,
         line: &str,
-    ) -> Result<usize, String> {
+    ) -> Result<usize, PlanError> {
         let arg = &args[i];
         if arg.chars().any(|c| c > '\u{FFFF}') {
-            return Err(format!("JS splits '{arg}' into UTF-16 code units"));
+            return Err(format!("JS splits '{arg}' into UTF-16 code units").into());
         }
         let strip = self.string_input;
         let chars: Vec<char> = arg.chars().collect();
@@ -195,24 +196,27 @@ impl Parser {
     }
 
     /// `argv._`, which `--_ 1` turns into a string JS then fails to push to
-    fn positional(&mut self) -> Result<&mut Vec<JsValue>, String> {
+    fn positional(&mut self, js: &str) -> Result<&mut Vec<JsValue>, PlanError> {
         match self.argv.get_mut("_") {
             Some(JsValue::Array(positional)) => Ok(positional),
-            _ => Err("argv._.push is not a function".into()),
+            _ => Err(PlanError::thrown(JsError {
+                name: Some("TypeError"),
+                message: format!("{js}.push is not a function"),
+            })),
         }
     }
 
-    fn push_positional(&mut self, arg: &str) -> Result<(), String> {
+    fn push_positional(&mut self, arg: &str) -> Result<(), PlanError> {
         let value = self.maybe_coerce_number(arg.to_string());
-        self.positional()?.push(value);
+        self.positional("argv._")?.push(value);
         Ok(())
     }
 
     /// `setArg`: sets `key`, and its camel-case alias, to `value`
-    fn set_arg(&mut self, key: &str, value: JsValue, strip: bool) -> Result<(), String> {
+    fn set_arg(&mut self, key: &str, value: JsValue, strip: bool) -> Result<(), PlanError> {
         if self.string_input && key.contains('-') {
             if key.chars().any(|c| c > '\u{FFFF}') {
-                return Err(format!("JS upper-cases '{key}' by UTF-16 code units"));
+                return Err(format!("JS upper-cases '{key}' by UTF-16 code units").into());
             }
             let alias: Vec<String> = key.split('.').map(camel_case).collect();
             self.add_new_alias(key, &alias.join("."));
@@ -259,14 +263,14 @@ impl Parser {
 
     /// `setKey`: a repeated key collects its values in an array, unless the
     /// value is 1
-    fn set_key(&mut self, key: &str, value: JsValue) -> Result<(), String> {
+    fn set_key(&mut self, key: &str, value: JsValue) -> Result<(), PlanError> {
         let keys: Vec<&str> = if self.string_input {
             key.split('.').collect()
         } else {
             vec![key]
         };
         if let Some(key) = keys.iter().find(|k| OBJECT_PROTOTYPE.contains(k)) {
-            return Err(format!("JS looks '{key}' up on objects' prototypes"));
+            return Err(format!("JS looks '{key}' up on objects' prototypes").into());
         }
         let (last, path) = keys.split_last().expect("split gives a key");
         let mut o = &mut self.argv;
