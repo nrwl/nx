@@ -73,6 +73,22 @@ describe('NativeRunningTask', () => {
     expect(heard).toHaveLength(2);
   });
 
+  it('holds an exit that comes as it is returned until a later callback heard the output', async () => {
+    const { task } = handle();
+    const heard: unknown[][] = [];
+    task.output('port in use', false);
+    task.returned();
+    task.onExit((code) => heard.push(['exit', code]));
+    task.exited(1, 'port in use');
+    task.onOutput((output) => heard.push(['output', output]));
+
+    await nextTurn();
+    expect(heard).toEqual([
+      ['output', 'port in use'],
+      ['exit', 1],
+    ]);
+  });
+
   it('stops output nothing subscribed to as it was returned, until something does', async () => {
     const { task, watch } = handle();
     const outputs: string[] = [];
