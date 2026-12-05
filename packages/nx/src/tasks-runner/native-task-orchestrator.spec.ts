@@ -149,27 +149,67 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
     });
     return { orchestrator, probes };
   };
-  const start = (orchestrator: any, mayPlan = true) =>
+  const start = (
+    orchestrator: any,
+    {
+      mayPlan = true,
+      jsProbes = false,
+      env = {},
+    }: {
+      mayPlan?: boolean;
+      jsProbes?: boolean;
+      env?: Record<string, string>;
+    } = {}
+  ) =>
     orchestrator.startContinuous({
       taskId: task.id,
       isLastTask: false,
       mayPlan,
+      env,
+      jsProbes,
     });
 
-  it('should hand Rust the plan and start the probe with no process', async () => {
-    const { orchestrator, probes } = orchestratorFor({ kind: 'port' });
+  it('should hand Rust the plan with the env its probe needs', async () => {
+    const { orchestrator, probes } = orchestratorFor({ kind: 'signal' });
 
-    expect(await start(orchestrator)).toEqual({ plan });
+    expect(
+      await start(orchestrator, { env: { NX_READY_SIGNAL_TASK: task.id } })
+    ).toEqual({ plan });
 
     expect(launchTask).not.toHaveBeenCalled();
-    expect(probes).toEqual([[task.id, undefined]]);
+    expect(probes).toEqual([]);
+    expect(orchestrator.pendingLaunches.get(task.id).env).toEqual({
+      A: '1',
+      NX_READY_SIGNAL_TASK: task.id,
+    });
     expect(orchestrator.ownedContinuousTasks.has(task.id)).toBe(true);
+  });
+
+  it('should take the signal of a server it probes', async () => {
+    const { orchestrator, probes } = orchestratorFor(
+      { kind: 'signal' },
+      {
+        readySignal: {
+          env: async (taskId: string) => ({ NX_READY_SIGNAL_TASK: taskId }),
+        },
+      }
+    );
+
+    expect(await start(orchestrator, { jsProbes: true })).toEqual({ plan });
+
+    expect(probes).toEqual([[task.id, undefined]]);
+    expect(orchestrator.pendingLaunches.get(task.id).env).toEqual({
+      A: '1',
+      NX_READY_SIGNAL_TASK: task.id,
+    });
   });
 
   it('should start a server whose check reads its log in JS', async () => {
     const { orchestrator, probes } = orchestratorFor({ kind: 'logMatches' });
 
-    expect(await start(orchestrator)).toEqual({ plan: null });
+    expect(await start(orchestrator, { jsProbes: true })).toEqual({
+      plan: null,
+    });
 
     expect(launchTask).toHaveBeenCalledTimes(1);
     const running = orchestrator.runningTasks.get(task.id);
@@ -180,7 +220,9 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
   it('should start the server in JS when Rust may not plan it', async () => {
     const { orchestrator, probes } = orchestratorFor(null);
 
-    expect(await start(orchestrator, false)).toEqual({ plan: null });
+    expect(await start(orchestrator, { mayPlan: false })).toEqual({
+      plan: null,
+    });
 
     expect(launchTask).toHaveBeenCalledTimes(1);
     expect(probes).toEqual([]);

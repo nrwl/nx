@@ -133,6 +133,9 @@ struct FakeHost {
     tracker: RefCell<Option<TaskInvocationTracker>>,
     /// Given to the orchestrator in place of `FakeRows`
     rows: RefCell<Option<Box<dyn TaskRows>>>,
+    /// What `resolveContinuousLaunch` resolves each server's probe to
+    ready_whens: HashMap<String, Value>,
+    ready_signal_socket: Option<Result<String, String>>,
     /// The workspace root and `process.env`, for task envs
     workspace: Option<std::path::PathBuf>,
     process_env: HashMap<String, String>,
@@ -517,6 +520,9 @@ impl Host for FakeHost {
                 "forkTaskGraph" => json!(r#"{"g":1}"#),
                 "runTask" => json!({ "plan": plan(&ids[0]) }),
                 "resolveContinuousLaunch" => match ids[0].as_str() {
+                    id if self.ready_whens.contains_key(id) => {
+                        json!({ "probe": true, "readyWhen": self.ready_whens[id] })
+                    }
                     id if id.contains("unchecked") => {
                         json!({ "uncheckedReason": "Its readyWhen is invalid." })
                     }
@@ -722,6 +728,7 @@ fn orchestrator(
         process_env: ProcessEnv(Arc::new(host.process_env.clone())),
         fork_argv: host.fork_argv.clone(),
         fork_cwd: std::env::temp_dir().to_string_lossy().into(),
+        ready_signal_socket: host.ready_signal_socket.clone(),
         ..Default::default()
     };
     let tracker = host.tracker.take();
@@ -1990,7 +1997,9 @@ fn a_continuous_dependency_runs_here_until_nothing_needs_it() {
     );
     assert_eq!(
         calls_of(&host, "startContinuous"),
-        [json!({ "taskId": "serve", "isLastTask": false, "mayPlan": true })]
+        [
+            json!({ "taskId": "serve", "isLastTask": false, "mayPlan": true, "env": {}, "jsProbes": false })
+        ]
     );
     // Killed here, not by the host
     assert!(calls_of(&host, "killTask").is_empty());
@@ -2126,6 +2135,197 @@ fn a_planned_server_whose_start_then_fails_is_killed() {
         log.contains(&"releaseRow serve-ready-on-start".to_string()),
         "{log:#?}"
     );
+}
+
+/// Runs `serve`, probed as `ready_when`, under a two-second task; then
+/// `during`, then a stop
+fn run_probed_server(
+    mut host: FakeHost,
+    ready_when: Value,
+    during: impl AsyncFnOnce(&Rc<FakeHost>, &Rc<Orchestrator>),
+) -> Rc<FakeHost> {
+    host.ready_whens = HashMap::from([("serve".to_string(), ready_when)]);
+    let (host, o) = orchestrator(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("serve", NONE), ("slowest", &["~serve"])],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        o.run_loops(1, 1).await.unwrap();
+        during(&host, &o).await;
+        o.request_stop();
+        o.cleanup().await.unwrap();
+    });
+    host
+}
+
+async fn logged(host: &FakeHost, line: &str) {
+    let found = tokio::time::timeout(Duration::from_secs(5), async {
+        while !host.log.borrow().iter().any(|l| l == line) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(found.is_ok(), "no \"{line}\" in {:#?}", host.log.borrow());
+}
+
+#[test]
+fn rust_probes_a_server_and_records_its_readiness() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let host = run_probed_server(
+        FakeHost::default(),
+        json!({ "kind": "port", "port": port, "host": "127.0.0.1", "timeout": 5000, "interval": 20 }),
+        async |host, _| logged(host, "publishReadiness serve").await,
+    );
+    let [start] = calls_of(&host, "startContinuous").try_into().unwrap();
+    assert_eq!(
+        (&start["jsProbes"], &start["env"]),
+        (&json!(false), &json!({}))
+    );
+    assert_eq!(
+        calls_of(&host, "setTaskReadiness"),
+        [json!({ "taskId": "serve", "status": 1 })]
+    );
+    assert!(calls_of(&host, "abortReadinessProbe").is_empty());
+}
+
+#[test]
+fn a_probe_that_times_out_fails_the_check() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let host = run_probed_server(
+        FakeHost::default(),
+        json!({ "kind": "port", "port": port, "host": "127.0.0.1", "timeout": 200, "interval": 20 }),
+        async |host, _| logged(host, "publishReadiness serve").await,
+    );
+    assert_eq!(
+        calls_of(&host, "setTaskReadiness"),
+        [json!({ "taskId": "serve", "status": 2 })]
+    );
+}
+
+#[test]
+fn js_probes_a_log_check() {
+    let host = run_probed_server(
+        FakeHost::default(),
+        json!({ "kind": "logMatches", "logMatches": ["serving"], "timeout": 5000 }),
+        async |_, _| {},
+    );
+    let [start] = calls_of(&host, "startContinuous").try_into().unwrap();
+    assert_eq!(
+        (&start["jsProbes"], &start["env"]),
+        (&json!(true), &json!({}))
+    );
+    assert!(calls_of(&host, "setTaskReadiness").is_empty());
+}
+
+#[test]
+fn a_signal_reaches_the_server_here() {
+    use tokio::io::AsyncWriteExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ready.sock").to_string_lossy().to_string();
+    let host = FakeHost {
+        ready_signal_socket: Some(Ok(path.clone())),
+        ..Default::default()
+    };
+    let socket = path.clone();
+    let host = run_probed_server(
+        host,
+        json!({ "kind": "signal", "timeout": 5000 }),
+        async move |host, o| {
+            let message = json!({
+                "type": "TO_PARENT_FROM_CHILDREN",
+                "message": { "type": "nx-ready-signal:ready", "taskId": "serve", "url": "http://ready.test:1/" },
+            })
+            .to_string();
+            let mut client = tokio::net::UnixStream::connect(&socket).await.unwrap();
+            let frame = format!("NX_MSG_{}:{message}", message.len());
+            client.write_all(frame.as_bytes()).await.unwrap();
+            logged(host, "publishReadiness serve").await;
+            assert_eq!(
+                o.st.borrow().ready_urls.get("serve").map(String::as_str),
+                Some("http://ready.test:1/")
+            );
+        },
+    );
+    let [start] = calls_of(&host, "startContinuous").try_into().unwrap();
+    assert_eq!(start["jsProbes"], false);
+    assert_eq!(
+        start["env"],
+        json!({ "NX_READY_SIGNAL_SOCKET": path, "NX_READY_SIGNAL_TASK": "serve" })
+    );
+    assert_eq!(
+        calls_of(&host, "setTaskReadiness"),
+        [json!({ "taskId": "serve", "status": 1 })]
+    );
+    assert!(!std::path::Path::new(&path).exists());
+}
+
+#[test]
+fn a_server_whose_signal_socket_failed_never_starts() {
+    let host = FakeHost {
+        ready_signal_socket: Some(Err("No socket for you.".into())),
+        ..Default::default()
+    };
+    let host = run_probed_server(
+        host,
+        json!({ "kind": "signal", "timeout": 5000 }),
+        async |_, _| {},
+    );
+    assert!(calls_of(&host, "startContinuous").is_empty());
+    let printed = calls_of(&host, "printTaskTerminalOutput");
+    assert!(
+        printed[0].to_string().contains("No socket for you."),
+        "{printed:#?}"
+    );
+}
+
+#[test]
+fn a_server_whose_signal_socket_cannot_listen_never_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir
+        .path()
+        .join("missing/ready.sock")
+        .to_string_lossy()
+        .to_string();
+    let host = FakeHost {
+        ready_signal_socket: Some(Ok(path.clone())),
+        ..Default::default()
+    };
+    let host = run_probed_server(
+        host,
+        json!({ "kind": "signal", "timeout": 5000 }),
+        async |_, _| {},
+    );
+    assert!(calls_of(&host, "startContinuous").is_empty());
+    let printed = calls_of(&host, "printTaskTerminalOutput");
+    assert!(
+        printed[0].to_string().contains(&format!("listen {path}: ")),
+        "{printed:#?}"
+    );
+}
+
+#[test]
+fn a_stop_cancels_a_probe_here() {
+    let started = std::time::Instant::now();
+    let path = std::env::var("PATH").unwrap();
+    let host = run_probed_server(
+        FakeHost::default(),
+        json!({ "kind": "command", "command": "sleep 30", "env": { "PATH": path }, "timeout": 60000 }),
+        async |host, _| logged(host, "startContinuous serve").await,
+    );
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(calls_of(&host, "setTaskReadiness").is_empty());
+    assert!(calls_of(&host, "abortReadinessProbe").is_empty());
 }
 
 #[test]
