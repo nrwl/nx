@@ -10,6 +10,11 @@ use std::time::SystemTime;
 use regex_automata::meta::Regex;
 use regex_automata::{Anchored, Input};
 
+use super::js_value;
+
+/// String keys in a JS object's order
+pub type JsObject = js_value::JsObject<String>;
+
 /// JS's `\s`
 const JS_SPACE: &str = r"[\t\n\x0B\x0C\r \xA0\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]";
 
@@ -41,67 +46,6 @@ fn is_js_space(c: char) -> bool {
                 | '\u{3000}'
                 | '\u{FEFF}'
     )
-}
-
-/// String keys in a JS object's order: array indices first, ascending, then the rest as added
-#[derive(Debug, Default, Clone, PartialEq)]
-pub struct JsObject {
-    entries: Vec<(String, String)>,
-    index: HashMap<String, usize>,
-}
-
-fn array_index(key: &str) -> Option<u32> {
-    if key.is_empty() || (key.len() > 1 && key.starts_with('0')) {
-        return None;
-    }
-    key.parse::<u32>().ok().filter(|&i| i != u32::MAX)
-}
-
-impl JsObject {
-    pub fn get(&self, key: &str) -> Option<&str> {
-        self.index.get(key).map(|&i| self.entries[i].1.as_str())
-    }
-
-    pub fn contains(&self, key: &str) -> bool {
-        self.index.contains_key(key)
-    }
-
-    pub fn set(&mut self, key: &str, value: String) {
-        match self.index.get(key) {
-            Some(&i) => self.entries[i].1 = value,
-            None => {
-                self.index.insert(key.to_string(), self.entries.len());
-                self.entries.push((key.to_string(), value));
-            }
-        }
-    }
-
-    pub fn keys(&self) -> Vec<String> {
-        let mut indices: Vec<(u32, &str)> = self
-            .entries
-            .iter()
-            .filter_map(|(k, _)| Some((array_index(k)?, k.as_str())))
-            .collect();
-        indices.sort_unstable();
-        indices
-            .into_iter()
-            .map(|(_, k)| k)
-            .chain(
-                self.entries
-                    .iter()
-                    .map(|(k, _)| k.as_str())
-                    .filter(|k| array_index(k).is_none()),
-            )
-            .map(str::to_string)
-            .collect()
-    }
-
-    pub fn entries(&self) -> impl Iterator<Item = (String, &str)> + '_ {
-        self.keys().into_iter().map(|k| {
-            let v = self.get(&k).unwrap_or_default();
-            (k, v)
-        })
-    }
 }
 
 /// Where dotenv reads and writes variables
@@ -213,7 +157,7 @@ fn strip_quotes(value: &str) -> String {
 pub fn expand(parsed: &mut JsObject, env: &mut impl EnvVars) -> anyhow::Result<()> {
     let mut running = HashMap::new();
     for key in parsed.keys() {
-        let raw = parsed.get(&key).unwrap_or_default().to_string();
+        let raw = parsed.get(&key).cloned().unwrap_or_default();
         let value = match env.var(&key) {
             Some(set) if !set.is_empty() && set != raw => set.to_string(),
             _ => expand_value(&raw, &*env, &running).ok_or_else(|| {
