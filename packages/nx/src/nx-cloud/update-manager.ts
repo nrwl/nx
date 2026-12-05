@@ -17,15 +17,12 @@ import { HttpClient, HttpError, HttpResponse } from '../utils/http-client';
 import { debugLog } from './debug-logger';
 import type { CloudTaskRunnerOptions } from './nx-cloud-tasks-runner-shell';
 import type {
+  ReadUltracacheConfigurationFilesResult,
   ReadUltracacheConfigurationsOptions,
   ReadUltracacheConfigurationsResult,
 } from '../ultracache/fetch';
 import * as tar from 'tar-stream';
-import {
-  cacheDir,
-  cacheDirectoryForWorkspace,
-  workspaceDataDirectory,
-} from '../utils/cache-directory';
+import { cacheDir, cacheDirectoryForWorkspace } from '../utils/cache-directory';
 import {
   homeDirIsDistinctFromSharedTmp,
   NX_HOME_TMP_DIR,
@@ -73,11 +70,22 @@ export class NxCloudClientUnavailableError extends Error {
   }
 }
 
+// Raised where an unloadable install can still be replaced by a download, and
+// caught only in verifyOrUpdateNxCloudClient. Never escapes this module.
+class UnloadableClientBundleError extends Error {
+  constructor(fullPath: string) {
+    super(`Installed Nx Cloud client bundle could not be loaded: ${fullPath}`);
+  }
+}
+
 export interface NxCloudClient {
   configureLightClientRequire: () => (paths: string[]) => void;
   commands: Record<string, () => Promise<void>>;
   nxCloudTasksRunner: TasksRunner<CloudTaskRunnerOptions>;
   getRemoteCache: () => RemoteCacheV2;
+  readUltracacheConfigurationFiles?: (
+    options: ReadUltracacheConfigurationsOptions
+  ) => Promise<ReadUltracacheConfigurationFilesResult | null>;
   /** Clients that expose Ultracache configurations; see `fetchUltracacheConfigurations`. */
   readUltracacheConfigurations?: (
     options: ReadUltracacheConfigurationsOptions
@@ -93,9 +101,33 @@ export interface NxCloudClient {
 export async function verifyOrUpdateNxCloudClient(options?: {
   url?: string;
   customProxyConfigPath?: string;
-}): Promise<{ nxCloudClient: NxCloudClient; version: string } | null> {
+}): Promise<{ nxCloudClient: NxCloudClient; version: string }> {
   debugLog('Verifying current cloud bundle');
-  const currentBundle = getLatestInstalledRunnerBundle();
+
+  try {
+    return await loadOrUpdateNxCloudClient(
+      getLatestInstalledRunnerBundle(),
+      options
+    );
+  } catch (e) {
+    if (!(e instanceof UnloadableClientBundleError)) {
+      throw e;
+    }
+    // Nothing can repair the directory on disk, so this attempt runs as if
+    // nothing were installed and downloads a fresh bundle. Passing null keeps
+    // it off both paths that raise this error, so it cannot land back here.
+    debugLog(e.message, ' - downloading a fresh bundle');
+    return await loadOrUpdateNxCloudClient(null, options);
+  }
+}
+
+async function loadOrUpdateNxCloudClient(
+  currentBundle: CloudBundleInstall | null,
+  options?: {
+    url?: string;
+    customProxyConfigPath?: string;
+  }
+): Promise<{ nxCloudClient: NxCloudClient; version: string }> {
   const apiUrl =
     process.env.NX_CLOUD_API || options?.url || 'https://cloud.nx.app';
 
@@ -128,7 +160,12 @@ export async function verifyOrUpdateNxCloudClient(options?: {
         throw new NxCloudEnterpriseOutdatedError(apiUrl);
       }
 
-      const nxCloudClient = require(currentBundle.fullPath);
+      const nxCloudClient = loadInstalledBundle(currentBundle);
+      if (nxCloudClient === null) {
+        // The server is unreachable and the installed copy does not load, so
+        // there is neither a client to run nor a url to download one from.
+        throw new NxCloudClientUnavailableError();
+      }
       if (nxCloudClient.commands === undefined) {
         throw new NxCloudEnterpriseOutdatedError(apiUrl);
       }
@@ -141,10 +178,21 @@ export async function verifyOrUpdateNxCloudClient(options?: {
 
     if (verifyBundleResponse.data.valid) {
       debugLog('Currently installed bundle is valid');
+      if (currentBundle === null) {
+        // Valid with nothing installed leaves nothing to load.
+        throw new NxCloudClientUnavailableError();
+      }
+      const nxCloudClient = loadInstalledBundle(currentBundle);
+      if (nxCloudClient === null) {
+        throw new UnloadableClientBundleError(currentBundle.fullPath);
+      }
+      // Written after the load, so the lock always stands for a bundle that
+      // ran. Writing it first would park a damaged one behind the 30 minute
+      // verification skip.
       writeBundleVerificationLock();
       return {
         version: currentBundle.version,
-        nxCloudClient: require(currentBundle.fullPath),
+        nxCloudClient,
       };
     }
 
@@ -168,7 +216,9 @@ export async function verifyOrUpdateNxCloudClient(options?: {
 
     debugLog('Done: ', installedBundle.fullPath);
 
-    const nxCloudClient = require(installedBundle.fullPath);
+    // Deliberately unguarded. Another download would fetch the same bundle, so
+    // a failure loading a fresh extract is reported rather than retried.
+    const nxCloudClient: NxCloudClient = require(installedBundle.fullPath);
 
     if (nxCloudClient.commands === undefined) {
       throw new NxCloudEnterpriseOutdatedError(apiUrl);
@@ -180,12 +230,35 @@ export async function verifyOrUpdateNxCloudClient(options?: {
     throw new NxCloudClientUnavailableError();
   }
 
+  const nxCloudClient = loadInstalledBundle(currentBundle);
+  if (nxCloudClient === null) {
+    // This path never asks the server about the bundle, so a damaged one is
+    // never replaced on its own.
+    throw new UnloadableClientBundleError(currentBundle.fullPath);
+  }
+
   debugLog('Done: ', currentBundle.fullPath);
 
   return {
     version: currentBundle.version,
-    nxCloudClient: require(currentBundle.fullPath),
+    nxCloudClient,
   };
+}
+
+/**
+ * The installed bundle's exports, or null when the directory does not load.
+ * Any failure counts, not just MODULE_NOT_FOUND, since a truncated file is a
+ * SyntaxError. Being that broad costs nothing, because the retry's own
+ * `require` is unguarded and a failure that was never the disk's fault still
+ * surfaces from there.
+ */
+function loadInstalledBundle(bundle: CloudBundleInstall): NxCloudClient | null {
+  try {
+    return require(bundle.fullPath);
+  } catch (e) {
+    debugLog('Could not load installed cloud bundle: ', bundle.fullPath, e);
+    return null;
+  }
 }
 
 /**
@@ -234,26 +307,41 @@ const runnerBundleInstallDirectory = getBundleInstallDefaultLocation();
 
 const inWorkspace = existsSync(join(workspaceRoot, 'nx.json'));
 
-// Control files live outside the install directory. Released nx versions load
-// any directory there as a bundle, so they would `require` a state directory
-// placed inside it.
-const stateDirectory = inWorkspace
-  ? join(workspaceDataDirectory, 'nx-cloud')
-  : runnerBundleInstallDirectory && `${runnerBundleInstallDirectory}-state`;
+// Control files sit beside the install directory, so every checkout sharing
+// it shares one download lock and record. Released nx versions load any
+// directory inside it as a bundle, which rules out a state directory there.
+const stateDirectory =
+  runnerBundleInstallDirectory && `${runnerBundleInstallDirectory}-state`;
 
-function ensureStateDirectory(): void {
-  mkdirSync(stateDirectory, { recursive: true });
+const NO_INSTALL_DIRECTORY_MESSAGE =
+  'The Nx Cloud client cannot be installed outside a workspace without a home directory separate from the shared temp directory.';
+
+function installDirectory(): string {
+  if (!runnerBundleInstallDirectory) {
+    throw new Error(NO_INSTALL_DIRECTORY_MESSAGE);
+  }
+  return runnerBundleInstallDirectory;
 }
 
-function ensureInstallDirectories(): void {
-  if (inWorkspace) {
-    mkdirSync(runnerBundleInstallDirectory, { recursive: true });
-    return;
+function stateDir(): string {
+  if (!stateDirectory) {
+    throw new Error(NO_INSTALL_DIRECTORY_MESSAGE);
   }
-  if (!runnerBundleInstallDirectory) {
-    throw new Error(
-      'The Nx Cloud client cannot be installed outside a workspace without a home directory separate from the shared temp directory.'
-    );
+  return stateDirectory;
+}
+
+function ensureStateDirectory(): void {
+  mkdirSync(stateDir(), { recursive: true });
+}
+
+function ensureInstallDirectories(): string {
+  if (inWorkspace) {
+    const dir = installDirectory();
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+  if (!runnerBundleInstallDirectory || !NX_HOME_TMP_DIR || !stateDirectory) {
+    throw new Error(NO_INSTALL_DIRECTORY_MESSAGE);
   }
   for (const dir of [
     NX_HOME_TMP_DIR,
@@ -266,25 +354,28 @@ function ensureInstallDirectories(): void {
       throw new DirectoryRefusedError(result.refusal);
     }
   }
+  return runnerBundleInstallDirectory;
 }
 
-const downloadLockFilePath =
-  stateDirectory && join(stateDirectory, 'download.lock');
+function downloadLockFilePath(): string {
+  return join(stateDir(), 'download.lock');
+}
 
 // The record lives beside the lockfile rather than inside it. Windows
 // byte-range locks are mandatory and handle-scoped, so writing to a file this
 // process holds an exclusive lock on fails with ERROR_LOCK_VIOLATION. It also
 // matches the convention elsewhere in nx: project-graph.lock and run.json.lock
 // are never written to.
-const downloadRecordFilePath =
-  stateDirectory && join(stateDirectory, 'download.record');
+function downloadRecordFilePath(): string {
+  return join(stateDir(), 'download.record');
+}
 
 // A version names a directory that is created and later deleted, so a value
 // from the server must not be able to escape the install directory.
 const VALID_BUNDLE_VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 function getLatestInstalledRunnerBundle(): CloudBundleInstall | null {
-  ensureInstallDirectories();
+  const runnerBundleInstallDirectory = ensureInstallDirectories();
 
   try {
     const installedBundles: CloudBundleInstall[] = readdirSync(
@@ -366,7 +457,7 @@ async function verifyCurrentBundle(
 }
 
 function getLatestBundleVerificationTimestamp(): number | null {
-  const lockfilePath = join(stateDirectory, 'verify.lock');
+  const lockfilePath = join(stateDir(), 'verify.lock');
 
   if (existsSync(lockfilePath)) {
     const timestampAsString = readFileSync(lockfilePath, 'utf-8');
@@ -383,7 +474,7 @@ function getLatestBundleVerificationTimestamp(): number | null {
 }
 
 function writeBundleVerificationLock() {
-  const lockfilePath = join(stateDirectory, 'verify.lock');
+  const lockfilePath = join(stateDir(), 'verify.lock');
 
   ensureStateDirectory();
   writeFileSync(lockfilePath, new Date().getTime().toString(), 'utf-8');
@@ -439,10 +530,10 @@ export async function downloadAndExtractClientBundle(
   }
 
   const recordBeforeContending = readDownloadRecord();
-  const lock = !IS_WASM ? new FileLock(downloadLockFilePath) : null;
+  const lock = !IS_WASM ? new FileLock(downloadLockFilePath()) : null;
   let locked = lock?.locked;
   let contended = false;
-  while (locked) {
+  while (lock && locked) {
     debugLog(
       'Another process is downloading the client bundle, waiting for it to complete'
     );
@@ -512,7 +603,7 @@ export async function downloadAndExtractClientBundle(
 // answer that: filesystem mtime granularity is coarser than the race window.
 function readDownloadRecord(): string {
   try {
-    return readFileSync(downloadRecordFilePath, 'utf-8').trim();
+    return readFileSync(downloadRecordFilePath(), 'utf-8').trim();
   } catch {
     return '';
   }
@@ -520,7 +611,11 @@ function readDownloadRecord(): string {
 
 function writeDownloadRecord(version: string, directoryName: string): void {
   ensureStateDirectory();
-  writeFileSync(downloadRecordFilePath, `${version} ${directoryName}`, 'utf-8');
+  writeFileSync(
+    downloadRecordFilePath(),
+    `${version} ${directoryName}`,
+    'utf-8'
+  );
 }
 
 /**
@@ -539,7 +634,7 @@ function recordedBundle(): CloudBundleInstall | null {
   ) {
     return null;
   }
-  const fullPath = join(runnerBundleInstallDirectory, directoryName);
+  const fullPath = join(installDirectory(), directoryName);
   return existsSync(fullPath) ? { version, fullPath } : null;
 }
 
@@ -565,6 +660,7 @@ async function downloadAndExtractBundle(
   // that bundle out from under it - and a holder loading its client in the gap
   // fails with MODULE_NOT_FOUND, which drops the task runner to running
   // without Nx Cloud. A directory nothing else has seen cannot be in use.
+  const runnerBundleInstallDirectory = installDirectory();
   const bundleDirectoryName = `${version}-${randomUUID()}`;
   const bundleExtractLocation = join(
     runnerBundleInstallDirectory,
@@ -661,6 +757,7 @@ async function downloadAndExtractBundle(
 }
 
 function removeOldClientBundles(currentInstallDirectoryName: string) {
+  const runnerBundleInstallDirectory = installDirectory();
   const filesAndFolders = readdirSync(runnerBundleInstallDirectory);
 
   for (let fileOrFolder of filesAndFolders) {

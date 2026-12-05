@@ -8,6 +8,7 @@ import { NxWorkspaceFilesExternals } from '../../native';
 import type { ChangeBatch } from '../../native';
 import { buildProjectGraphUsingProjectFileMap as buildProjectGraphUsingFileMap } from '../../project-graph/build-project-graph';
 import {
+  coerceToError,
   DaemonProjectGraphError,
   ProjectConfigurationsError,
   isAggregateProjectGraphError,
@@ -63,21 +64,34 @@ import {
 } from './restart-checks';
 import { serverLogger } from '../logger';
 
-interface SerializedProjectGraph {
-  error: Error | null;
-  projectGraph: ProjectGraph | null;
-  projectFileMapCache: FileMapCache | null;
-  serializedProjectGraph: string | null;
-  serializedSourceMaps: string | null;
-  sourceMaps: ConfigurationSourceMaps | null;
-  rustReferences: NxWorkspaceFilesExternals | null;
-}
+type SerializedProjectGraph =
+  | {
+      error: null;
+      projectGraph: ProjectGraph;
+      projectFileMapCache: FileMapCache;
+      serializedProjectGraph: string;
+      serializedSourceMaps: string;
+      sourceMaps: ConfigurationSourceMaps;
+      rustReferences: NxWorkspaceFilesExternals | null;
+    }
+  | {
+      error: Error;
+      projectGraph: null;
+      projectFileMapCache: null;
+      serializedProjectGraph: null;
+      serializedSourceMaps: null;
+      sourceMaps: null;
+      rustReferences: null;
+    };
 
-let cachedSerializedProjectGraphPromise: Promise<SerializedProjectGraph>;
+let cachedSerializedProjectGraphPromise:
+  | Promise<SerializedProjectGraph>
+  | null
+  | undefined;
 export let fileMapWithFiles:
   | {
       fileMap: FileMap;
-      rustReferences: NxWorkspaceFilesExternals;
+      rustReferences: NxWorkspaceFilesExternals | undefined;
     }
   | undefined;
 export let currentProjectFileMapCache: FileMapCache | undefined;
@@ -95,12 +109,13 @@ const collectedDeletedFiles = new Map<string, number>();
 const projectGraphRecomputationListeners = new Set<
   (
     projectGraph: ProjectGraph,
-    sourceMaps: ConfigurationSourceMaps,
+    sourceMaps: ConfigurationSourceMaps | null,
     error: Error | null
   ) => void
 >();
 let storedWorkspaceConfigHash: string | undefined;
 let fileChangeCounter = 0;
+let inFlightRecomputation: { fileChangeVersion: number } | null = null;
 let recomputationGeneration = 0;
 
 // The graph the settled cached promise serves, with the generation its
@@ -113,8 +128,9 @@ let recomputationGeneration = 0;
 // computation itself (which knows its generation) and promoted by
 // kickOffRecompute after the outer plugin-hash and cached-pointer identity
 // checks, which can still reject the result.
-let servedGraphState: { graph: ProjectGraph; generation: number } | null = null;
-let servedGraphCandidate: typeof servedGraphState = null;
+type ServedGraphState = { graph: ProjectGraph | null; generation: number };
+let servedGraphState: ServedGraphState | null = null;
+let servedGraphCandidate: ServedGraphState | null = null;
 
 // True after the first successful persistProjectGraphToDisk call. Until
 // that happens, "project-graph.json missing on disk" is the expected
@@ -129,15 +145,15 @@ let cacheHasBeenPersisted = false;
  * return a graph built against a stale plugin set
  * (see spread.test.ts "middle plugin" flake).
  */
-function kickOffRecompute() {
+function kickOffRecompute(): Promise<SerializedProjectGraph> {
   // The cached pointer is about to hold an unsettled promise, so whatever the
   // previous state described is no longer what the cache serves.
   servedGraphState = null;
-  let myPromise: Promise<SerializedProjectGraph>;
-  myPromise = (async () => {
-    // Must resolve, never reject: kickOffRecompute() runs fire-and-forget, so
-    // a rejected myPromise crashes the daemon (unhandled rejection). A throwing
-    // prologue (e.g. plugin load fails) becomes an errorResult the next requester surfaces.
+  const recomputation = { fileChangeVersion: fileChangeCounter };
+  inFlightRecomputation = recomputation;
+  const recompute = async (): Promise<SerializedProjectGraph> => {
+    // Resolve failures as error results. The file watcher can start a rebuild
+    // without a reader to handle a rejected promise.
     try {
       // Single read shared with getPluginsSeparated below. This collapses
       // what would otherwise be two independent nx.json reads (our snap +
@@ -181,10 +197,16 @@ function kickOffRecompute() {
       }
       return result;
     } catch (e) {
-      return errorResult(e);
+      return errorResult(coerceToError(e));
+    } finally {
+      if (inFlightRecomputation === recomputation) {
+        inFlightRecomputation = null;
+      }
     }
-  })();
+  };
+  const myPromise = recompute();
   cachedSerializedProjectGraphPromise = myPromise;
+  return myPromise;
 }
 
 function isStale(expectedHash: string): boolean {
@@ -209,7 +231,7 @@ function successorOf(
     !cachedSerializedProjectGraphPromise ||
     cachedSerializedProjectGraphPromise === myPromise
   ) {
-    kickOffRecompute();
+    return kickOffRecompute();
   }
   return cachedSerializedProjectGraphPromise;
 }
@@ -228,6 +250,7 @@ export async function getCachedSerializedProjectGraphPromise(
   if (socket) {
     subscribeClientToTopic(socket, ProgressTopics.GraphConstruction);
   }
+  let graphPromise = cachedSerializedProjectGraphPromise;
   try {
     // Drain anything the native watcher has buffered before deciding
     // whether the cached graph is fresh. Without this, a file change
@@ -277,12 +300,11 @@ export async function getCachedSerializedProjectGraphPromise(
       invalidateGraphCache();
     }
 
-    // If no compute exists or events are still in collected*, kick one off.
-    // Otherwise reuse whatever is already in flight or cached.
+    // The queue can still contain edits the in-progress rebuild already covers.
     const needsRecompute =
       !cachedSerializedProjectGraphPromise ||
-      collectedUpdatedFiles.size > 0 ||
-      collectedDeletedFiles.size > 0;
+      (inFlightRecomputation?.fileChangeVersion !== fileChangeCounter &&
+        (collectedUpdatedFiles.size > 0 || collectedDeletedFiles.size > 0));
     if (needsRecompute) {
       serverLogger.log(
         cachedSerializedProjectGraphPromise
@@ -290,21 +312,34 @@ export async function getCachedSerializedProjectGraphPromise(
           : 'No in-memory cached project graph found. Recomputing it...'
       );
       kickOffRecompute();
+    } else if (inFlightRecomputation) {
+      serverLogger.log(
+        'Waiting for the in-progress project graph recomputation.'
+      );
     } else {
       serverLogger.log(
         'Reusing in-memory cached project graph because no files changed.'
       );
     }
 
-    // A stale compute returns cachedSerializedProjectGraphPromise (the
-    // newer compute that replaced it); promise unwrapping flattens the
-    // chain so we always end up with the latest real result.
-    const result = await cachedSerializedProjectGraphPromise;
+    graphPromise = cachedSerializedProjectGraphPromise;
+    if (!graphPromise) {
+      throw new Error('No project graph computation is in flight');
+    }
+    let result = await graphPromise;
+    // A replaced rebuild can fail before checking whether it is stale.
+    // Follow its replacement to get the newer result.
+    while (
+      result.error &&
+      cachedSerializedProjectGraphPromise &&
+      cachedSerializedProjectGraphPromise !== graphPromise
+    ) {
+      graphPromise = cachedSerializedProjectGraphPromise;
+      result = await graphPromise;
+    }
 
-    // Even when the loop didn't recompute, write the cache if it's stale on
-    // disk relative to the in-memory result. This protects against
-    // non-daemon processes overwriting the daemon's valid graph with a
-    // stale/errored one.
+    // A non-daemon process can overwrite the disk cache while the daemon
+    // still holds a valid graph.
     if (
       !needsRecompute &&
       result.projectGraph &&
@@ -327,12 +362,13 @@ export async function getCachedSerializedProjectGraphPromise(
 
     return result;
   } catch (e) {
-    // We return the project graph, but we don't want to persist the cache to
-    // serve the same state, as it could cause issues if the error is caused by something
-    // transient
-    cachedSerializedProjectGraphPromise = null;
+    // Let the next reader retry a transient failure without dropping a newer
+    // rebuild that started while this reader was waiting.
+    if (cachedSerializedProjectGraphPromise === graphPromise) {
+      cachedSerializedProjectGraphPromise = null;
+    }
     return {
-      error: e,
+      error: coerceToError(e),
       serializedProjectGraph: null,
       serializedSourceMaps: null,
       sourceMaps: null,
@@ -424,11 +460,13 @@ export function scheduleProjectGraphRecomputation(
     'hash-reported-changes-end'
   );
   // A watching context hands every applied change out once, from one place.
-  routeAppliedChanges(
-    isWatchingWorkspaceContext()
-      ? takeAppliedWorkspaceChanges(workspaceRoot)
-      : batch
-  );
+  if (isWatchingWorkspaceContext()) {
+    routeAppliedChanges(takeAppliedWorkspaceChanges(workspaceRoot));
+  } else if (batch) {
+    routeAppliedChanges(batch);
+  } else {
+    throw new Error('The workspace context is not available');
+  }
 }
 
 /**
@@ -437,6 +475,11 @@ export function scheduleProjectGraphRecomputation(
  * created or updated file carries its hash.
  */
 function scheduleAppliedChanges(batch: ChangeBatch) {
+  if (isEmptyBatch(batch)) {
+    scheduleInitialProjectGraphComputation();
+    return;
+  }
+
   ++fileChangeCounter;
   const { createdFiles, updatedFiles, deletedFiles } = batch;
 
@@ -449,25 +492,17 @@ function scheduleAppliedChanges(batch: ChangeBatch) {
     collectedDeletedFiles.set(file, fileChangeCounter);
   }
 
-  if (!isEmptyBatch(batch)) {
-    const createdFileNames = fileNames(createdFiles);
-    const updatedFileNames = fileNames(updatedFiles);
-    notifyFileChangeListeners({
-      createdFiles: createdFileNames,
-      updatedFiles: updatedFileNames,
-      deletedFiles,
-    });
-    notifyFileWatcherSockets(createdFileNames, updatedFileNames, deletedFiles);
-    // Bump generation synchronously so any in-flight compute fails its
-    // next isStale() check and chains to the newer one. kickOffRecompute
-    // would also bump on first resume, but only after its first await —
-    // a window during which the old compute could falsely pass.
-    ++recomputationGeneration;
-    kickOffRecompute();
-  } else {
-    // Nothing changed, but a daemon with no graph yet still needs one.
-    scheduleInitialProjectGraphComputation();
-  }
+  const createdFileNames = fileNames(createdFiles);
+  const updatedFileNames = fileNames(updatedFiles);
+  notifyFileChangeListeners({
+    createdFiles: createdFileNames,
+    updatedFiles: updatedFileNames,
+    deletedFiles,
+  });
+  notifyFileWatcherSockets(createdFileNames, updatedFileNames, deletedFiles);
+  // Mark older builds stale before the new rebuild waits for plugins.
+  ++recomputationGeneration;
+  kickOffRecompute();
 }
 
 /** Computes the first project graph, unless one is already on its way. */
@@ -480,7 +515,7 @@ export function scheduleInitialProjectGraphComputation() {
 export function registerProjectGraphRecomputationListener(
   listener: (
     projectGraph: ProjectGraph,
-    sourceMaps: ConfigurationSourceMaps,
+    sourceMaps: ConfigurationSourceMaps | null,
     error: Error | null
   ) => void
 ) {
@@ -525,10 +560,14 @@ async function processCollectedUpdatedAndDeletedFiles(
 
     // Config unchanged → patch the existing file map in place.
     if (fileMapWithFiles) {
+      const { rustReferences } = fileMapWithFiles;
+      if (!rustReferences) {
+        throw new Error('The stored file map has no workspace file references');
+      }
       return {
         fileMap: updateFileMap(
           projects,
-          fileMapWithFiles.rustReferences,
+          rustReferences,
           updatedFileHashes,
           deletedFiles
         ),
@@ -548,7 +587,9 @@ async function processCollectedUpdatedAndDeletedFiles(
     // if Nx requests the project graph prior to the error being fixed,
     // the error will be propagated
     serverLogger.log(
-      `Error detected when recomputing project file map: ${e.message}`
+      `Error detected when recomputing project file map: ${
+        e instanceof Error ? e.message : e
+      }`
     );
     resetInternalState();
     throw e;
@@ -631,7 +672,7 @@ async function processFilesAndCreateAndSerializeProjectGraph(
     global.NX_GRAPH_CREATION = true;
 
     let projectConfigurationsResult: ConfigurationResult;
-    let projectConfigurationsError;
+    let projectConfigurationsError: ProjectConfigurationsError | undefined;
 
     try {
       projectConfigurationsResult = await retrieveProjectConfigurations(
@@ -759,18 +800,16 @@ async function processFilesAndCreateAndSerializeProjectGraph(
       // chain hands every awaiting caller the successor's result and keeps
       // this one from being notified or persisted.
       invalidateGraphCache();
-      return chainToLatest(false);
+      return successorOf(myPromise);
     }
     servedGraphCandidate = { graph: g.projectGraph, generation: myGeneration };
     return g;
   } catch (err) {
-    return errorResult(err);
+    return errorResult(coerceToError(err));
   }
 }
 
-function errorResult(
-  error: SerializedProjectGraph['error']
-): SerializedProjectGraph {
+function errorResult(error: Error): SerializedProjectGraph {
   return {
     error,
     projectGraph: null,
@@ -827,6 +866,9 @@ async function createAndSerializeProjectGraph({
 }: ConfigurationResult): Promise<SerializedProjectGraph> {
   try {
     performance.mark('create-project-graph-start');
+    if (!fileMapWithFiles) {
+      throw new Error('The workspace file map has not been computed');
+    }
     const fileMap = copyFileMap(fileMapWithFiles.fileMap);
     const rustReferences = fileMapWithFiles.rustReferences;
     const { projectGraph, projectFileMapCache } =
@@ -867,14 +909,16 @@ async function createAndSerializeProjectGraph({
       serializedProjectGraph,
       serializedSourceMaps,
       sourceMaps,
-      rustReferences,
+      rustReferences: rustReferences ?? null,
     };
   } catch (e) {
     serverLogger.log(
-      `Error detected when creating a project graph: ${e.message}`
+      `Error detected when creating a project graph: ${
+        e instanceof Error ? e.message : e
+      }`
     );
     return {
-      error: e,
+      error: coerceToError(e),
       projectGraph: null,
       projectFileMapCache: null,
       serializedProjectGraph: null,
@@ -928,7 +972,7 @@ function notifyPluginsGraphAborted(plugins: LoadedNxPlugin[]) {
 
 function notifyProjectGraphRecomputationListeners(
   projectGraph: ProjectGraph,
-  sourceMaps: ConfigurationSourceMaps,
+  sourceMaps: ConfigurationSourceMaps | null,
   error: Error | null
 ) {
   for (const listener of projectGraphRecomputationListeners) {

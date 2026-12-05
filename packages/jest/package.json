@@ -92,7 +92,8 @@
   },
   "peerDependencies": {
     "jest": "^29.0.0 || ^30.0.0",
-    "ts-jest": "^29.0.0"
+    "ts-jest": "^29.0.0",
+    "typescript": "^5.8.0 || ^6.0.0"
   },
   "peerDependenciesMeta": {
     "jest": {
@@ -100,12 +101,14 @@
     },
     "ts-jest": {
       "optional": true
+    },
+    "typescript": {
+      "optional": true
     }
   },
   "dependencies": {
     "@nx/devkit": "workspace:*",
     "@nx/js": "workspace:*",
-    "@phenomnomnominal/tsquery": "catalog:typescript",
     "identity-obj-proxy": "catalog:jest",
     "jest-config": "catalog:jest",
     "jest-resolve": "catalog:jest",

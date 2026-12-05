@@ -17,7 +17,7 @@ import {
   updateJson,
   updateNxJson,
 } from '@nx/devkit';
-import { upsertTargetDefault } from '@nx/devkit/internal';
+import { upsertTargetDefault, type TypescriptAst } from '@nx/devkit/internal';
 import { initGenerator as jsInitGenerator } from '@nx/js';
 import {
   ensureTypescript,
@@ -50,7 +50,7 @@ import type {
   SourceFile,
 } from 'typescript';
 
-let ts: typeof import('typescript');
+let ts: TypescriptAst;
 
 // Must match `vitestWorkspaceFiles` in ../../plugins/plugin.ts, or the guards
 // here and inference disagree about what counts as an existing workspace file.
@@ -442,7 +442,7 @@ function updateTsConfig(
   tree: Tree,
   options: VitestGeneratorSchema,
   projectRoot: string,
-  projectType: ProjectType
+  projectType: ProjectType | undefined
 ) {
   const setupFile = tryFindSetupFile(tree, projectRoot);
 
@@ -470,7 +470,9 @@ function updateTsConfig(
       (json) => {
         if (
           json.references &&
-          !json.references.some((r) => r.path === './tsconfig.spec.json')
+          !json.references.some(
+            (r: { path: string }) => r.path === './tsconfig.spec.json'
+          )
         ) {
           json.references.push({
             path: './tsconfig.spec.json',
@@ -650,7 +652,7 @@ function findBuildTarget(project: {
         '@nx/angular:application',
         '@nx/angular:browser-esbuild',
         '@nx/angular:webpack-browser',
-      ].includes(target.executor)
+      ].includes(target.executor ?? '')
     ) {
       return target;
     }
@@ -701,7 +703,7 @@ function rootConfigDeclaresProjects(
   configPath: string
 ): 'declares' | 'missing' | 'unknown' {
   ts ??= ensureTypescript();
-  const { tsquery } = require('@phenomnomnominal/tsquery');
+  const { tsquery } = require('@nx/devkit/internal');
 
   let sourceFile: SourceFile;
   try {

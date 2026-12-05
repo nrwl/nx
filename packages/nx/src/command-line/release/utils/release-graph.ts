@@ -43,14 +43,18 @@ export interface FinalConfigForProject {
   currentVersionResolverMetadata: NxReleaseVersionConfiguration['currentVersionResolverMetadata'];
   fallbackCurrentVersionResolver: NxReleaseVersionConfiguration['fallbackCurrentVersionResolver'];
   versionPrefix: NxReleaseVersionConfiguration['versionPrefix'];
-  preserveLocalDependencyProtocols: NxReleaseVersionConfiguration['preserveLocalDependencyProtocols'];
+  preserveLocalDependencyProtocols: NonNullable<
+    NxReleaseVersionConfiguration['preserveLocalDependencyProtocols']
+  >;
   preserveMatchingDependencyRanges: NxReleaseVersionConfiguration['preserveMatchingDependencyRanges'];
   adjustSemverBumpsForZeroMajorVersion: NxReleaseVersionConfiguration['adjustSemverBumpsForZeroMajorVersion'];
   applyPreidToDependents: NxReleaseVersionConfiguration['applyPreidToDependents'];
   versionActionsOptions: NxReleaseVersionConfiguration['versionActionsOptions'];
   manifestRootsToUpdate: Array<
     Exclude<
-      NxReleaseVersionConfiguration['manifestRootsToUpdate'][number],
+      NonNullable<
+        NxReleaseVersionConfiguration['manifestRootsToUpdate']
+      >[number],
       string
     >
   >;
@@ -134,6 +138,11 @@ export class ReleaseGraph {
     ReleaseGroupWithName,
     Set<string>
   >();
+  /**
+   * Names of release groups that no filter selected, which are only in scope because
+   * `updateDependents` pulled in some of their projects as dependents.
+   */
+  readonly releaseGroupsAddedForDependents = new Set<string>();
   private originalFilteredProjects = new Set<string>();
   private matchedProjectsForFilter = new Set<string>();
 
@@ -349,6 +358,11 @@ export class ReleaseGraph {
         const projectGraphNode = projectGraph.nodes[project];
 
         const releaseGroup = this.projectToReleaseGroup.get(project);
+        if (!releaseGroup) {
+          throw new Error(
+            `No release group found for project "${project}", please report this as a bug on https://github.com/nrwl/nx/issues`
+          );
+        }
 
         const finalConfigForProject = ReleaseGraph.resolveFinalConfigForProject(
           releaseGroup,
@@ -419,6 +433,11 @@ export class ReleaseGraph {
   ): Promise<void> {
     for (const projectName of this.allProjectsConfiguredForNxRelease) {
       const versionActions = this.projectsToVersionActions.get(projectName);
+      if (!versionActions) {
+        throw new Error(
+          `No version actions found for project "${projectName}", please report this as a bug on https://github.com/nrwl/nx/issues`
+        );
+      }
 
       if (!this.projectToDependencies.has(projectName)) {
         this.projectToDependencies.set(projectName, new Set());
@@ -589,6 +608,7 @@ export class ReleaseGraph {
         resolvedVersionPlans: false,
       } as const;
       this.releaseGroups.push(groupForDependents);
+      this.releaseGroupsAddedForDependents.add(group.name);
       // Add the projects from this group that are actually being processed
       const projectsInGroup = new Set(
         group.projects.filter((p) => dependentsToProcess.has(p))
@@ -693,21 +713,11 @@ export class ReleaseGraph {
     const releaseTagPattern = releaseGroup.releaseTag.pattern;
 
     if (finalConfigForProject.currentVersionResolver === 'git-tag') {
-      latestMatchingGitTag = await getLatestGitTagForPattern(
-        releaseTagPattern,
-        {
-          projectName: sanitizeProjectNameForGitTag(projectGraphNode.name),
-          releaseGroupName: releaseGroup.name,
-        },
-        this.resolveRepositoryTags.bind(this),
-        {
-          checkAllBranchesWhen: releaseGroup.releaseTag.checkAllBranchesWhen,
-          preid: preid,
-          requireSemver: releaseGroup.releaseTag.requireSemver,
-          strictPreid: releaseGroup.releaseTag.strictPreid,
-        }
+      latestMatchingGitTag = await this.resolveLatestMatchingGitTag(
+        releaseGroup,
+        projectName,
+        preid
       );
-      this.cachedLatestMatchingGitTag.set(projectName, latestMatchingGitTag);
     }
 
     return resolveCurrentVersion(
@@ -721,6 +731,45 @@ export class ReleaseGraph {
       releaseTagPattern,
       latestMatchingGitTag
     );
+  }
+
+  /**
+   * Resolve and cache the latest git tag matching the release tag pattern of
+   * the given project's release group.
+   *
+   * @internal
+   */
+  async resolveLatestMatchingGitTag(
+    releaseGroup: ReleaseGroupWithName,
+    projectName: string,
+    preid: string
+  ): Promise<Awaited<ReturnType<typeof getLatestGitTagForPattern>>> {
+    const latestMatchingGitTag = await getLatestGitTagForPattern(
+      releaseGroup.releaseTag.pattern,
+      {
+        projectName: sanitizeProjectNameForGitTag(projectName),
+        releaseGroupName: releaseGroup.name,
+      },
+      this.resolveRepositoryTags.bind(this),
+      {
+        checkAllBranchesWhen: releaseGroup.releaseTag.checkAllBranchesWhen,
+        preid: preid,
+        requireSemver: releaseGroup.releaseTag.requireSemver,
+        strictPreid: releaseGroup.releaseTag.strictPreid,
+      }
+    );
+    this.cachedLatestMatchingGitTag.set(projectName, latestMatchingGitTag);
+    return latestMatchingGitTag;
+  }
+
+  /**
+   * The projects matched by the user's filters, before any dependents were
+   * added according to `updateDependents`.
+   *
+   * @internal
+   */
+  getOriginallyFilteredProjects(): ReadonlySet<string> {
+    return this.originalFilteredProjects;
   }
 
   /**

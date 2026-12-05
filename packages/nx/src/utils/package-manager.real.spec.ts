@@ -19,6 +19,7 @@ import { dirname, join, relative } from 'node:path';
 import {
   detectPackageManager,
   getPackageManagerVersion,
+  getPackageManagerVersionSafeAsync,
 } from './package-manager';
 import { setWorkspaceRoot, workspaceRoot } from './workspace-root';
 
@@ -60,6 +61,20 @@ it('detects the pnpm version without creating temporary workspace files', () => 
     expect(statSync(workspace).mtimeMs).toBe(modifiedBefore);
   } finally {
     vi.unstubAllEnvs();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('probes the same version asynchronously', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'nx-npm-version-'));
+
+  try {
+    writeFileSync(join(directory, 'package.json'), '{}');
+
+    await expect(
+      getPackageManagerVersionSafeAsync('npm', directory)
+    ).resolves.toBe(getPackageManagerVersion('npm', directory));
+  } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });

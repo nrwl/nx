@@ -1,7 +1,8 @@
 import type { Mock, MockInstance } from 'vitest';
 import type { CompilerOptions } from 'typescript';
 import { JsxEmit, ModuleKind, ScriptTarget } from 'typescript';
-import { join } from 'path';
+import { dirname, join } from 'path';
+import { symlinkSync } from 'fs';
 import { TempFs } from '../../../internal-testing-utils/temp-fs';
 import {
   loadTsFile,
@@ -23,7 +24,6 @@ import {
 import { createRequire, Module } from 'node:module';
 import {
   mockCjsModule,
-  resetCjsMocks,
   unmockCjsModule,
 } from '../../../internal-testing-utils/cjs-mock';
 {
@@ -127,39 +127,70 @@ describe('isNativeStripPreferred', () => {
   });
 });
 
+/**
+ * Imports a fresh `./register` for a workspace whose `typescript` is the
+ * given install.
+ */
+async function importRegisterInWorkspace(
+  fs: TempFs,
+  typescriptDir: string
+): Promise<typeof import('./register')> {
+  fs.createDirSync('node_modules');
+  symlinkSync(
+    typescriptDir,
+    join(fs.tempDir, 'node_modules/typescript'),
+    'dir'
+  );
+  vi.resetModules();
+  (await import('../../../utils/workspace-root')).setWorkspaceRoot(fs.tempDir);
+  return import('./register');
+}
+
 describe('getTranspiler', () => {
-  // Each case swaps the lazily-required `typescript`; drop the swap afterwards
-  // so the doctored version does not leak into later tests in this file.
-  afterEach(() => {
-    resetCjsMocks();
+  let fs: TempFs;
+
+  beforeEach(() => {
+    fs = new TempFs('nx-get-transpiler');
   });
+
+  afterEach(() => {
+    fs.cleanup();
+  });
+
+  // The classic API under a given version label.
+  function createTypescriptInstall(version: string): string {
+    fs.createFilesSync({
+      'typescript-install/package.json': JSON.stringify({
+        name: 'typescript',
+        version,
+        main: 'index.js',
+      }),
+      'typescript-install/index.js': `module.exports = require(${JSON.stringify(
+        require.resolve('typescript')
+      )});`,
+    });
+    return join(fs.tempDir, 'typescript-install');
+  }
 
   // TS6 requires the suppression flag to avoid hard-erroring on deprecated options.
   it('sets ignoreDeprecations to "6.0" on TypeScript >= 6', async () => {
-    vi.resetModules();
-    // register.ts lazy-requires typescript (CJS channel); replace it there.
-    mockCjsModule(import.meta.url, 'typescript', {
-      ...require('typescript'),
-      versionMajorMinor: '6.0',
-    });
-    const { getTranspiler: fresh } =
-      (await import('./register')) as typeof import('./register');
+    const { getTranspiler } = await importRegisterInWorkspace(
+      fs,
+      createTypescriptInstall('6.0.3')
+    );
     const opts: CompilerOptions = {};
-    fresh(opts);
+    getTranspiler(opts);
     expect(opts.ignoreDeprecations).toEqual('6.0');
   });
 
   // TS5 rejects the '6.0' value (TS5103) so the option must stay absent.
   it('leaves ignoreDeprecations unset on TypeScript < 6', async () => {
-    vi.resetModules();
-    mockCjsModule(import.meta.url, 'typescript', {
-      ...require('typescript'),
-      versionMajorMinor: '5.9',
-    });
-    const { getTranspiler: fresh } =
-      (await import('./register')) as typeof import('./register');
+    const { getTranspiler } = await importRegisterInWorkspace(
+      fs,
+      createTypescriptInstall('5.9.3')
+    );
     const opts: CompilerOptions = {};
-    fresh(opts);
+    getTranspiler(opts);
     expect(opts.ignoreDeprecations).toBeUndefined();
   });
 });
@@ -824,3 +855,243 @@ describe('loadTsFile', () => {
     }
   });
 });
+
+describe('with TypeScript 7.1 as typescript', () => {
+  let fs: TempFs;
+
+  beforeEach(() => {
+    fs = new TempFs('nx-register-ts-api');
+    fs.createFilesSync({ 'tsconfig.json': '{}' });
+    fs.createDirSync('node_modules');
+    symlinkSync(
+      dirname(require.resolve('@typescript/native/package.json')),
+      join(fs.tempDir, 'node_modules/typescript'),
+      'dir'
+    );
+  });
+
+  afterEach(() => {
+    fs.cleanup();
+  });
+
+  it('should ask for TypeScript 6 when a file needs a transpiler, even with swc-node installed', async () => {
+    fs.createFilesSync({
+      'plugin.ts': 'enum Kind { Strip = 1 }\nexport default Kind.Strip;\n',
+    });
+
+    expect(
+      await runInWorkspace(
+        fs,
+        `loadTsFile(${JSON.stringify(join(fs.tempDir, 'plugin.ts'))}).default`
+      )
+    ).toEqual({
+      ok: false,
+      message: expect.stringContaining(
+        'needs the TypeScript 6 API, but the workspace\'s "typescript" is 7.1'
+      ),
+    });
+  }, 60_000);
+
+  it('should warn that swc-node needs TypeScript 6 when Node cannot strip types', async () => {
+    expect(
+      await runInWorkspace(
+        fs,
+        `{
+          const warnings = [];
+          console.warn = (message) => warnings.push(message);
+          require(process.argv[3]).registerTranspiler({});
+          return warnings;
+        }`,
+        { stripTypes: false }
+      )
+    ).toEqual({
+      ok: true,
+      value: [
+        expect.stringContaining(
+          'Running local ts files with swc-node or ts-node needs the TypeScript 6 API'
+        ),
+      ],
+    });
+  }, 60_000);
+});
+
+describe('with TypeScript 7.0 as typescript', () => {
+  let fs: TempFs;
+
+  beforeEach(() => {
+    fs = new TempFs('nx-register-ts-7-0');
+    fs.createFilesSync({
+      'node_modules/typescript/package.json': JSON.stringify({
+        name: 'typescript',
+        version: '7.0.2',
+        exports: {
+          '.': './lib/version.cjs',
+          './package.json': './package.json',
+        },
+      }),
+      'node_modules/typescript/lib/version.cjs':
+        "module.exports = { version: '7.0.2' };",
+    });
+  });
+
+  afterEach(() => {
+    fs.cleanup();
+  });
+
+  it('should report the unsupported version when a file needs a transpiler and none is installed', async () => {
+    fs.createFilesSync({
+      'tsconfig.json': '{}',
+      'plugin.ts': 'enum Kind { Strip = 1 }\nexport default Kind.Strip;\n',
+    });
+
+    expect(
+      await runInWorkspace(
+        fs,
+        `loadTsFile(${JSON.stringify(join(fs.tempDir, 'plugin.ts'))}).default`,
+        { hide: 'loaders' }
+      )
+    ).toEqual({
+      ok: false,
+      message: expect.stringContaining('TypeScript 7.0.2 has no stable API'),
+    });
+  }, 60_000);
+
+  it("should keep a JavaScript plugin's missing dependency error", async () => {
+    fs.createFilesSync({
+      'plugin.cjs': "require('missing-pkg');\n",
+    });
+
+    expect(
+      await runInWorkspace(
+        fs,
+        `handleImport(${JSON.stringify(join(fs.tempDir, 'plugin.cjs'))})`,
+        { keepSwcNode: true }
+      )
+    ).toEqual({
+      ok: false,
+      message: expect.stringContaining("Cannot find module 'missing-pkg'"),
+    });
+  }, 60_000);
+});
+
+describe('without TypeScript', () => {
+  let fs: TempFs;
+
+  beforeEach(() => {
+    fs = new TempFs('nx-register-no-ts');
+    fs.createFilesSync({ 'tsconfig.json': '{}' });
+  });
+
+  afterEach(() => {
+    fs.cleanup();
+  });
+
+  it('should ask for a transpiler when native type stripping rejects a file', async () => {
+    fs.createFilesSync({
+      'plugin.ts': 'enum Kind { Strip = 1 }\nexport default Kind.Strip;\n',
+    });
+
+    expect(
+      await runInWorkspace(
+        fs,
+        `loadTsFile(${JSON.stringify(join(fs.tempDir, 'plugin.ts'))}).default`,
+        { hide: 'loaders-and-typescript' }
+      )
+    ).toEqual({
+      ok: false,
+      message: expect.stringContaining(
+        'Install @swc-node/register and @swc/core (or ts-node)'
+      ),
+    });
+  }, 60_000);
+
+  it('should ask for typescript in the workspace when Nx needs it', async () => {
+    expect(
+      await runInWorkspace(
+        fs,
+        `require(process.argv[3]).registerTranspiler({})`,
+        { hide: 'loaders-and-typescript' }
+      )
+    ).toEqual({
+      ok: false,
+      message: expect.stringContaining(
+        `Could not find TypeScript in ${fs.tempDir}. Install "typescript" in the workspace.`
+      ),
+    });
+  }, 60_000);
+});
+
+// The vitest setup compiles every required .ts file with swc-node, so the
+// loads under test run in a child that drops swc-node once nx is loaded.
+// `keepSwcNode` keeps it for loads that require nx modules lazily.
+async function runInWorkspace(
+  fs: TempFs,
+  load: string,
+  {
+    hide,
+    keepSwcNode = false,
+    stripTypes = true,
+  }: {
+    hide?: 'loaders' | 'loaders-and-typescript';
+    keepSwcNode?: boolean;
+    stripTypes?: boolean;
+  } = {}
+): Promise<unknown> {
+  const { fork } = require('node:child_process');
+  fs.createFilesSync({
+    'entry.cjs': `
+const Module = require('node:module');
+const findPath = Module._findPath;
+// Nx looks packages up with Module._findPath, which require() also uses.
+const { hide, keepSwcNode, stripTypes } = JSON.parse(process.argv[5]);
+if (!stripTypes) {
+  Object.defineProperty(process.features, 'typescript', { value: false });
+}
+let hidden = hide ? /^(@swc-node\\/register|ts-node)(\\/|$)/ : null;
+Module._findPath = function (request, ...rest) {
+  return hidden?.test(request) ? false : findPath.call(this, request, ...rest);
+};
+const revert = require(process.argv[2]).register();
+const { loadTsFile } = require(process.argv[3]);
+const { handleImport } = require(process.argv[4]);
+if (!keepSwcNode) {
+  revert();
+}
+if (hide === 'loaders-and-typescript') {
+  hidden = /^(@swc-node\\/register|ts-node|typescript)(\\/|$)/;
+}
+Promise.resolve()
+  .then(() => ${load})
+  .then(
+    (value) => process.send({ ok: true, value }),
+    (e) => process.send({ ok: false, message: String(e) })
+  );
+`,
+  });
+  const { NODE_OPTIONS, ...env } = process.env;
+  const child = fork(
+    join(fs.tempDir, 'entry.cjs'),
+    [
+      require.resolve('@swc-node/register/register'),
+      require.resolve('./register'),
+      require.resolve('../../../utils/handle-import'),
+      JSON.stringify({ hide, keepSwcNode, stripTypes }),
+    ],
+    {
+      cwd: process.cwd(),
+      env: { ...env, NX_WORKSPACE_ROOT_PATH: fs.tempDir },
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+    }
+  );
+  let stderr = '';
+  child.stderr.on('data', (chunk) => (stderr += chunk));
+  const result = await new Promise<unknown>((resolve, reject) => {
+    child.once('message', resolve);
+    child.once('error', reject);
+    child.once('exit', (code) =>
+      reject(new Error(`exited with ${code} before replying:\n${stderr}`))
+    );
+  });
+  child.kill();
+  return result;
+}

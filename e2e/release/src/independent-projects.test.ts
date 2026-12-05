@@ -56,6 +56,7 @@ expect.addSnapshotSerializer({
           'Skipped lock file update because {package-manager-specific reason}.'
         )
         .replaceAll(getSelectedPackageManager(), '{package-manager}')
+        .replaceAll(`${e2eRegistryUrl}/`, '{registryUrl}')
         .replaceAll(e2eRegistryUrl, '{registryUrl}')
         // We trim each line to reduce the chances of snapshot flakiness
         .split('\n')
@@ -601,7 +602,7 @@ describe('nx release - independent projects', () => {
           release: {
             ...json.release,
             changelog: {
-              ...json.release.changelog,
+              ...json.release?.changelog,
               git: {
                 commit: false,
                 tag: false,
@@ -1017,7 +1018,7 @@ describe('nx release - independent projects', () => {
 
       `);
 
-      // Should only contain the 1 project from group2
+      // Should contain the 1 project from group2, then only pkg2 from group1 because it depends on pkg3
       expect(runCLI(`release publish -g group2 -d`)).toMatchInlineSnapshot(`
 
         NX   Running target nx-release-publish for project {project-name}:
@@ -1061,9 +1062,8 @@ describe('nx release - independent projects', () => {
         Critical path: {DURATION} (1 task)
         Recoverable time: {DURATION}
 
-        NX   Running target nx-release-publish for 2 projects:
+        NX   Running target nx-release-publish for project {project-name}:
 
-        - {project-name}
         - {project-name}
 
         With additional flags:
@@ -1093,35 +1093,13 @@ describe('nx release - independent projects', () => {
 
         Would publish to {registryUrl} with tag "latest", but [dry-run] was set
 
-        > nx run {project-name}:nx-release-publish
 
 
-        📦  @proj/{project-name}@X.X.X-dry-run
-        === Tarball Contents ===
-
-        XXXB CHANGELOG.md
-        XXB  index.js
-        XXXB package.json
-        XXB  project.json
-        === Tarball Details ===
-        name:          @proj/{project-name}
-        version:       X.X.X-dry-run
-        filename:      proj-{project-name}-X.X.X-dry-run.tgz
-        package size: XXXB
-        unpacked size: XXXB
-        shasum:        {SHASUM}
-        integrity: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-        total files:   4
-
-        Would publish to {registryUrl} with tag "latest", but [dry-run] was set
-
-
-
-        NX   Successfully ran target nx-release-publish for 2 projects
+        NX   Successfully ran target nx-release-publish for project {project-name}
 
 
         Run duration: {DURATION}
-        Cache: 0/2 hit (0%)
+        Cache: 0/1 hit (0%)
         Critical path: {DURATION} (1 task)
         Recoverable time: {DURATION}
 
@@ -1157,22 +1135,19 @@ describe('nx release - independent projects', () => {
 
       expect(
         releaseOutput.match(new RegExp(`New version 1\.2\.1 written`, 'g'))
-          .length
-      ).toEqual(1);
+      ).toHaveLength(1);
 
       expect(
         releaseOutput.match(new RegExp(`New version 1\.4\.1 written`, 'g'))
-          .length
-      ).toEqual(2);
+      ).toHaveLength(2);
 
       expect(
         releaseOutput.match(new RegExp(`New version 1\.6\.1 written`, 'g'))
-          .length
-      ).toEqual(1);
+      ).toHaveLength(1);
 
       expect(
-        releaseOutput.match(new RegExp(`Generating an entry in `, 'g')).length
-      ).toEqual(3);
+        releaseOutput.match(new RegExp(`Generating an entry in `, 'g'))
+      ).toHaveLength(3);
 
       expect(
         releaseOutput.match(
@@ -1180,8 +1155,8 @@ describe('nx release - independent projects', () => {
             `Successfully ran target nx-release-publish for 3 projects`,
             'g'
           )
-        ).length
-      ).toEqual(1);
+        )
+      ).toHaveLength(1);
     });
 
     it('should allow versioning projects independently with conventional commits', async () => {
@@ -1243,21 +1218,21 @@ describe('nx release - independent projects', () => {
             `Resolved the specifier as "minor" using git history and the conventional commits standard`,
             'g'
           )
-        ).length
-      ).toEqual(1);
+        )
+      ).toHaveLength(1);
       expect(
         releaseOutput.match(
           new RegExp(
             `New version 1\\.4\\.0 written to manifest: my-pkg-1\\d*`,
             'g'
           )
-        ).length
-      ).toEqual(1);
+        )
+      ).toHaveLength(1);
       expect(
         releaseOutput.match(
           new RegExp(`- \\*\\*${pkg1}:\\*\\* new feature 1`, 'g')
-        ).length
-      ).toEqual(1);
+        )
+      ).toHaveLength(1);
 
       expect(
         releaseOutput.match(
@@ -1265,8 +1240,8 @@ describe('nx release - independent projects', () => {
             `New version 1\\.5\\.1 written to manifest: my-pkg-2\\d*`,
             'g'
           )
-        ).length
-      ).toEqual(2);
+        )
+      ).toHaveLength(2);
 
       expect(
         releaseOutput.match(
@@ -1274,24 +1249,23 @@ describe('nx release - independent projects', () => {
             `Resolved the specifier as "patch" using git history and the conventional commits standard`,
             'g'
           )
-        ).length
-      ).toEqual(2);
+        )
+      ).toHaveLength(2);
       expect(
         releaseOutput.match(
           new RegExp(
             `New version 1\\.8\\.1 written to manifest: my-pkg-3\\d*`,
             'g'
           )
-        ).length
-      ).toEqual(1);
+        )
+      ).toHaveLength(1);
       expect(
         releaseOutput.match(new RegExp(`- \\*\\*${pkg3}:\\*\\* new fix 3`, 'g'))
-          .length
-      ).toEqual(1);
+      ).toHaveLength(1);
 
       expect(
-        releaseOutput.match(new RegExp(`Generating an entry in `, 'g')).length
-      ).toEqual(3);
+        releaseOutput.match(new RegExp(`Generating an entry in `, 'g'))
+      ).toHaveLength(3);
 
       expect(
         releaseOutput.match(
@@ -1299,8 +1273,8 @@ describe('nx release - independent projects', () => {
             `Successfully ran target nx-release-publish for 3 projects`,
             'g'
           )
-        ).length
-      ).toEqual(1);
+        )
+      ).toHaveLength(1);
     });
 
     it('should include dependent projects in the commit message when using --projects filter with updateDependents', async () => {
@@ -1341,8 +1315,8 @@ describe('nx release - independent projects', () => {
             `New version 999\\.9\\.9-dependent-commit-test\\.1 written`,
             'g'
           )
-        ).length
-      ).toBeGreaterThanOrEqual(1);
+        )
+      ).not.toBeNull();
 
       // pkg2 should also be versioned (dependent of pkg3)
       expect(releaseOutput).toContain(

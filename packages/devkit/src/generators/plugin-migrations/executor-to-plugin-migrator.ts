@@ -7,7 +7,6 @@ import type {
 } from 'nx/src/config/workspace-json-project-json';
 import {
   readJson,
-  readNxJson,
   readProjectConfiguration,
   getProjects,
   updateNxJson,
@@ -36,6 +35,7 @@ import {
   isGlobPattern,
   mergeTargetConfigurations,
   readTargetDefaultsForTarget,
+  resolveApplicableTargetDefaults,
   retrieveProjectConfigurations,
   globalSpinner,
 } from 'nx/src/devkit-internals';
@@ -58,12 +58,25 @@ import {
   uninferredTargetWarning,
   type MissingPair,
   retainedResidualsWarning,
+  takenOverTargetWarning,
   type PackageJsonIdentitySource,
   revertedTargetsWarning,
+  unexpressibleTargetDefaultsWarning,
   unverifiedPairsWarning,
   verificationErrorsWarning,
 } from './conversion-warnings';
-import { deleteMatchingProperties } from './plugin-migration-utils';
+import {
+  deleteMatchingProperties,
+  readRequiredNxJson,
+  stableStringify,
+} from './plugin-migration-utils';
+import {
+  appendTargetDefaultEntry,
+  correctTargetDefaultsShift,
+  withCorrection,
+  type ShiftPair,
+  type TargetDefaultsShiftInputs,
+} from './target-defaults-shift';
 
 export type InferredTargetConfiguration = TargetConfiguration & {
   name: string;
@@ -82,9 +95,18 @@ type SkipProjectFilter = (
   projectConfiguration: ProjectConfiguration
 ) => false | string;
 
+/**
+ * The plugin options that infer `targetName` on the project. Object-valued
+ * options of a project's targets merge key by key.
+ */
+type TargetPluginOptionMapper<T> = (
+  targetName: string,
+  projectConfiguration: ProjectConfiguration
+) => Partial<T>;
+
 type MigrationDefinition<T> = {
   executors: string[];
-  targetPluginOptionMapper: (targetName: string) => Partial<T>;
+  targetPluginOptionMapper: TargetPluginOptionMapper<T>;
   postTargetTransformer: PostTargetTransformer;
   skipProjectFilter?: SkipProjectFilter;
   skipTargetFilter?: SkipTargetFilter;
@@ -130,7 +152,8 @@ interface ExecutorScope<T> {
   executor: string;
   migration: MigrationDefinition<T>;
   targetAndProjects: Map<string, Set<string>>;
-  inferenceOptionSetIdsByTarget: Map<string, number>;
+  /** target name -> project name -> inference option set id */
+  inferenceOptionSetIds: Map<string, Map<string, number>>;
 }
 
 /**
@@ -145,24 +168,6 @@ export interface MigrationScope<T> {
   optionSetGroups: InferenceOptionSet<T>[];
   /** per (migration, executor) slice used to drive residual computation */
   executorScopes: ExecutorScope<T>[];
-}
-
-export function stableStringify(value: unknown): string {
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value) ?? 'undefined';
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map(stableStringify).join(',')}]`;
-  }
-  const keys = Object.keys(value as Record<string, unknown>).sort();
-  return `{${keys
-    .map(
-      (k) =>
-        JSON.stringify(k) +
-        ':' +
-        stableStringify((value as Record<string, unknown>)[k])
-    )
-    .join(',')}}`;
 }
 
 /**
@@ -199,8 +204,11 @@ export function collectMigrationScope<T>(
 
     for (const executor of migration.executors) {
       const targetAndProjects = new Map<string, Set<string>>();
-      const inferenceOptionSetIdsByTarget = new Map<string, number>();
-      const inferenceOptionsByTarget = new Map<string, Partial<T>>();
+      const inferenceOptionSetIds = new Map<string, Map<string, number>>();
+      const inferenceOptionsByTarget = new Map<
+        string,
+        Map<string, Partial<T>>
+      >();
       // Fresh per executor to preserve the previous per-migrator semantics
       // (each executor got its own migrator + skipped set).
       const skippedForExecutor = new Set<string>();
@@ -251,63 +259,68 @@ export function collectMigrationScope<T>(
             return;
           }
 
-          if (!inferenceOptionsByTarget.has(targetName)) {
-            inferenceOptionsByTarget.set(
-              targetName,
-              migration.targetPluginOptionMapper(targetName)
-            );
-          }
-          const inferenceOptions = inferenceOptionsByTarget.get(targetName);
+          const inferenceOptions = migration.targetPluginOptionMapper(
+            targetName,
+            projectGraph.nodes[projectName].data
+          );
 
           // One registration cannot map different target names through the
           // same option
           const existing = claimedOptionsByProject.get(projectName);
-          const takenOption = Object.keys(inferenceOptions).find(
-            (option) =>
-              existing?.[option] !== undefined &&
-              !isDeepEqual(existing[option], inferenceOptions[option])
+          const takenOption = findConflictingPluginOption(
+            existing,
+            inferenceOptions
           );
           if (takenOption && !migration.allowSharedOptionOverwrite) {
             log.warn(
-              `The ${targetName} target on project "${projectName}" cannot be migrated. The "${takenOption}" plugin option is already set to "${existing[takenOption]}" by another target of the project, and the plugin can only infer one target per option. The target keeps its current configuration; rerun the migration once the other target is inferred to convert it.`
+              `The ${targetName} target on project "${projectName}" cannot be migrated. The "${takenOption.option}" plugin option is already set to ${JSON.stringify(takenOption.current)} by another target of the project, and the plugin can only infer one target per option. The target keeps its current configuration; rerun the migration once the other target is inferred to convert it.`
             );
             return;
           }
-          claimedOptionsByProject.set(projectName, {
-            ...(existing ?? ({} as T)),
-            ...inferenceOptions,
-          } as T);
+          claimedOptionsByProject.set(
+            projectName,
+            mergePluginOptions(existing, inferenceOptions)
+          );
 
-          if (!targetAndProjects.has(targetName)) {
-            targetAndProjects.set(targetName, new Set());
-          }
-          targetAndProjects.get(targetName).add(projectName);
+          const targetProjects =
+            targetAndProjects.get(targetName) ?? new Set<string>();
+          const targetInferenceOptions =
+            inferenceOptionsByTarget.get(targetName) ??
+            new Map<string, Partial<T>>();
+          targetAndProjects.set(targetName, targetProjects);
+          inferenceOptionsByTarget.set(targetName, targetInferenceOptions);
+          targetProjects.add(projectName);
+          targetInferenceOptions.set(projectName, inferenceOptions);
         }
       );
 
-      for (const [targetName, projs] of targetAndProjects) {
-        const inferenceOptions = inferenceOptionsByTarget.get(targetName);
-        const key = stableStringify(inferenceOptions);
-        if (!optionSetGroupsByKey.has(key)) {
-          optionSetGroupsByKey.set(key, {
-            id: optionSetGroupsByKey.size,
-            options: inferenceOptions,
-            targetNames: new Set(),
-            migratedRoots: new Set(),
-          });
-        }
-        const optionSetGroup = optionSetGroupsByKey.get(key);
-        optionSetGroup.targetNames.add(targetName);
-        inferenceOptionSetIdsByTarget.set(targetName, optionSetGroup.id);
-
-        for (const project of projs) {
+      for (const [targetName, optionsByProject] of inferenceOptionsByTarget) {
+        const optionSetIdsByProject = new Map<string, number>();
+        inferenceOptionSetIds.set(targetName, optionSetIdsByProject);
+        for (const [project, inferenceOptions] of optionsByProject) {
+          const key = stableStringify(inferenceOptions);
+          let optionSetGroup = optionSetGroupsByKey.get(key);
+          if (!optionSetGroup) {
+            optionSetGroup = {
+              id: optionSetGroupsByKey.size,
+              options: inferenceOptions,
+              targetNames: new Set(),
+              migratedRoots: new Set(),
+            };
+            optionSetGroupsByKey.set(key, optionSetGroup);
+          }
+          optionSetGroup.targetNames.add(targetName);
+          optionSetIdsByProject.set(project, optionSetGroup.id);
           optionSetGroup.migratedRoots.add(
             projectGraph.nodes[project].data.root
           );
-          pluginOptionsByProject.set(project, {
-            ...(pluginOptionsByProject.get(project) ?? ({} as T)),
-            ...inferenceOptions,
-          } as T);
+          pluginOptionsByProject.set(
+            project,
+            mergePluginOptions(
+              pluginOptionsByProject.get(project),
+              inferenceOptions
+            )
+          );
         }
       }
 
@@ -319,7 +332,7 @@ export function collectMigrationScope<T>(
         executor,
         migration,
         targetAndProjects,
-        inferenceOptionSetIdsByTarget,
+        inferenceOptionSetIds,
       });
     }
   }
@@ -361,6 +374,8 @@ export interface ResidualEntry {
    * (see `writeResidualTarget`); the verification phase then leaves it alone.
    */
   keptPreMigration?: boolean;
+  /** Read once the final nx.json is written; see `correctTargetDefaultsShift`. */
+  targetDefaultsShift: TargetDefaultsShiftInputs;
 }
 
 /** project name -> (target name -> residual entry) */
@@ -419,6 +434,7 @@ export async function computeResidualByProject<T>(
   projectGraph: ProjectGraph,
   scope: MigrationScope<T>,
   inferredTargetsByOptionSet: InferredTargetsByOptionSet,
+  rawInferredTargetsByOptionSet: InferredTargetsByOptionSet,
   nxJson: NxJsonConfiguration,
   projectConfigsByName: Map<string, ProjectConfiguration> = getProjects(tree)
 ): Promise<ResidualByProject> {
@@ -432,14 +448,15 @@ export async function computeResidualByProject<T>(
       ) ?? {};
 
     for (const [targetName, projectNames] of executorScope.targetAndProjects) {
-      const optionSetId =
-        executorScope.inferenceOptionSetIdsByTarget.get(targetName);
-      if (optionSetId === undefined) {
-        throw new Error(
-          `Could not find an inference option set for target "${targetName}".`
-        );
-      }
       for (const projectName of projectNames) {
+        const optionSetId = executorScope.inferenceOptionSetIds
+          .get(targetName)
+          ?.get(projectName);
+        if (optionSetId === undefined) {
+          throw new Error(
+            `Could not find an inference option set for target "${targetName}".`
+          );
+        }
         const root = projectGraph.nodes[projectName].data.root;
         const fullInferredTarget = getFullInferredTarget(
           inferredTargetsByOptionSet,
@@ -454,15 +471,21 @@ export async function computeResidualByProject<T>(
           projectConfigsByName,
           projectName
         );
-        const preMigrationTarget = structuredClone(
-          projectConfig.targets[targetName]
-        );
+        const projectTargetConfig = projectConfig.targets?.[targetName];
+        if (!projectTargetConfig) {
+          throw new Error(
+            `Could not find the "${targetName}" target of project "${projectName}".`
+          );
+        }
+        const preMigrationTarget = structuredClone(projectTargetConfig);
         // Later steps mutate the merged target, which may retain nested
         // references from either input
         let projectTarget = mergeTargetConfigurations(
-          structuredClone(projectConfig.targets[targetName]),
+          structuredClone(projectTargetConfig),
           structuredClone(targetDefaultsForExecutor)
         );
+        const projectOwnedFields = Object.keys(projectTarget);
+        const projectOwnedOptions = Object.keys(projectTarget.options ?? {});
         delete projectTarget.executor;
 
         deleteMatchingProperties(projectTarget, strippedInferredTarget);
@@ -491,17 +514,76 @@ export async function computeResidualByProject<T>(
           structuredClone(fullInferredTarget)
         );
 
-        if (!residualByProject.has(projectName)) {
-          residualByProject.set(projectName, new Map());
+        let projectResiduals = residualByProject.get(projectName);
+        if (!projectResiduals) {
+          projectResiduals = new Map();
+          residualByProject.set(projectName, projectResiduals);
         }
-        residualByProject
-          .get(projectName)
-          .set(targetName, { residual, baselineFinal, preMigrationTarget });
+        const rawInferredByName =
+          rawInferredTargetsByOptionSet.get(optionSetId)?.get(root) ??
+          new Map<string, TargetConfiguration>();
+        const siblingExecutors: Record<string, string | undefined> = {};
+        for (const [siblingName, sibling] of rawInferredByName) {
+          if (siblingName !== targetName) {
+            siblingExecutors[siblingName] = effectiveExecutor(sibling);
+          }
+        }
+        // Targets an earlier run converted are inferred under another
+        // registration, so only the graph shows them.
+        for (const [siblingName, sibling] of Object.entries(
+          projectGraph.nodes[projectName].data.targets ?? {}
+        )) {
+          const configured = projectConfig.targets?.[siblingName];
+          if (
+            siblingName !== targetName &&
+            !Object.hasOwn(siblingExecutors, siblingName) &&
+            configured?.executor === undefined &&
+            configured?.command === undefined
+          ) {
+            siblingExecutors[siblingName] = sibling.executor;
+          }
+        }
+        const targetDefaultsShift: TargetDefaultsShiftInputs = {
+          defaultsBefore:
+            resolveApplicableTargetDefaults(
+              targetName,
+              nxJson.targetDefaults,
+              preMigrationTarget.executor,
+              { projectName, projectNode: projectGraph.nodes[projectName] }
+            )?.config ?? {},
+          projectOwned: {
+            fields: [
+              ...new Set([...projectOwnedFields, ...Object.keys(residual)]),
+            ],
+            options: [
+              ...new Set([
+                ...projectOwnedOptions,
+                ...Object.keys(residual.options ?? {}),
+              ]),
+            ],
+          },
+          rawInferred: structuredClone(
+            rawInferredByName.get(targetName) ?? fullInferredTarget
+          ),
+          inferredExecutor: effectiveExecutor(fullInferredTarget),
+          siblingExecutors,
+        };
+
+        projectResiduals.set(targetName, {
+          residual,
+          baselineFinal,
+          preMigrationTarget,
+          targetDefaultsShift,
+        });
       }
     }
   }
 
   return residualByProject;
+}
+
+function effectiveExecutor(target: TargetConfiguration): string | undefined {
+  return target.executor ?? (target.command ? 'nx:run-commands' : undefined);
 }
 
 /**
@@ -552,11 +634,8 @@ function writeResidualTarget(
   residual: TargetConfiguration,
   logger?: typeof devkitLogger
 ): boolean {
-  const projectConfig = readCachedProjectConfiguration(
-    tree,
-    projectConfigsByName,
-    projectName
-  );
+  const projectConfig: ProjectConfiguration & { '// targets'?: string } =
+    readCachedProjectConfiguration(tree, projectConfigsByName, projectName);
 
   const identitySource = packageJsonAuthorsTargetIdentity(
     tree,
@@ -570,10 +649,14 @@ function writeResidualTarget(
     return false;
   }
 
+  const targets = projectConfig.targets;
+  if (!targets) {
+    throw new Error(`Project "${projectName}" has no targets.`);
+  }
   if (Object.keys(residual).length > 0) {
-    projectConfig.targets[targetName] = residual;
+    targets[targetName] = residual;
   } else {
-    delete projectConfig.targets[targetName];
+    delete targets[targetName];
   }
 
   if (!projectConfig['// targets']) {
@@ -585,10 +668,10 @@ function writeResidualTarget(
 
   // `updateProjectConfiguration` writes a package-based project (no
   // project.json) by spreading the config over package.json `nx`, and deletes an
-  // empty `targets` from this very (cached) object before the spread. Two
-  // consequences: the old `nx.targets` entry (executor included) survives in
-  // package.json, and the cache can no longer take a later write (the Phase 4
-  // revert). Delete the entry here and keep the cache writable.
+  // empty `targets` from this very (cached) object before the spread, so the
+  // cache can no longer take a later write (the Phase 4 revert). Older nx
+  // versions also keep the old `nx.targets` entry (executor included) in
+  // package.json. Delete the entry here and keep the cache writable.
   if (!projectConfig.targets) {
     projectConfig.targets = {};
     deletePackageJsonTarget(tree, projectConfig.root, targetName);
@@ -625,6 +708,53 @@ function readCachedProjectConfiguration(
   const readProjectConfig = readProjectConfiguration(tree, projectName);
   projectConfigsByName.set(projectName, readProjectConfig);
   return readProjectConfig;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The first option `next` sets to a different value than `existing`. Plain
+ * object values conflict only on a key both set differently.
+ */
+function findConflictingPluginOption<T>(
+  existing: T | undefined,
+  next: Partial<T>
+): { option: string; current: unknown } | undefined {
+  const existingOptions: Record<string, unknown> = isPlainObject(existing)
+    ? existing
+    : {};
+  for (const [option, value] of Object.entries(next)) {
+    const current = existingOptions[option];
+    if (current === undefined) {
+      continue;
+    }
+    const conflicts =
+      isPlainObject(current) && isPlainObject(value)
+        ? Object.keys(value).some(
+            (key) =>
+              current[key] !== undefined &&
+              !isDeepEqual(current[key], value[key])
+          )
+        : !isDeepEqual(current, value);
+    if (conflicts) {
+      return { option, current };
+    }
+  }
+  return undefined;
+}
+
+function mergePluginOptions<T>(existing: T | undefined, next: Partial<T>): T {
+  const merged = { ...(existing ?? {}) } as Record<string, unknown>;
+  for (const [option, value] of Object.entries(next)) {
+    const current = merged[option];
+    merged[option] =
+      isPlainObject(current) && isPlainObject(value)
+        ? { ...current, ...value }
+        : value;
+  }
+  return merged as T;
 }
 
 function isDeepEqual(a: unknown, b: unknown): boolean {
@@ -764,14 +894,7 @@ export function appendPluginScopedTargetDefault(
     filter: { plugin: pluginPath },
     ...structuredClone(common),
   };
-  nxJson.targetDefaults ??= {};
-  const existing = nxJson.targetDefaults[targetName];
-  nxJson.targetDefaults[targetName] =
-    existing === undefined
-      ? [entry]
-      : Array.isArray(existing)
-        ? [...existing, entry]
-        : [existing, entry];
+  appendTargetDefaultEntry(nxJson, targetName, entry);
   return entry;
 }
 
@@ -787,8 +910,9 @@ export function removeHoistedTargetDefault(
   targetName: string,
   entry: TargetDefaultArrayEntry
 ): void {
-  const value = nxJson.targetDefaults?.[targetName];
-  if (!Array.isArray(value)) {
+  const targetDefaults = nxJson.targetDefaults;
+  const value = targetDefaults?.[targetName];
+  if (!targetDefaults || !Array.isArray(value)) {
     return;
   }
   const entryKey = stableStringify(entry);
@@ -800,12 +924,12 @@ export function removeHoistedTargetDefault(
     }
   }
   if (remaining.length === 0) {
-    delete nxJson.targetDefaults[targetName];
+    delete targetDefaults[targetName];
   } else if (remaining.length === 1 && remaining[0].filter === undefined) {
     const { filter: _filter, ...config } = remaining[0];
-    nxJson.targetDefaults[targetName] = config;
+    targetDefaults[targetName] = config;
   } else {
-    nxJson.targetDefaults[targetName] = remaining;
+    targetDefaults[targetName] = remaining;
   }
 }
 
@@ -933,9 +1057,15 @@ function computeInferredExecutorByPair<T>(
   const inferredExecutorByPair = new Map<string, string | undefined>();
   for (const executorScope of scope.executorScopes) {
     for (const [targetName, projectNames] of executorScope.targetAndProjects) {
-      const optionSetId =
-        executorScope.inferenceOptionSetIdsByTarget.get(targetName);
       for (const projectName of projectNames) {
+        const optionSetId = executorScope.inferenceOptionSetIds
+          .get(targetName)
+          ?.get(projectName);
+        if (optionSetId === undefined) {
+          throw new Error(
+            `Could not find an inference option set for target "${targetName}".`
+          );
+        }
         const root = projectGraph.nodes[projectName]?.data.root;
         const inferredTarget = getFullInferredTarget(
           inferredTargetsByOptionSet,
@@ -943,12 +1073,9 @@ function computeInferredExecutorByPair<T>(
           root,
           targetName
         );
-        const inferredExecutor =
-          inferredTarget.executor ??
-          (inferredTarget.command ? 'nx:run-commands' : undefined);
         inferredExecutorByPair.set(
           `${projectName}\t${targetName}`,
-          inferredExecutor
+          effectiveExecutor(inferredTarget)
         );
       }
     }
@@ -1108,12 +1235,12 @@ function hoistCommonAndWrite<T>(
   const projectsByTarget = new Map<string, string[]>();
   for (const [projectName, targetMap] of residualByProject) {
     for (const [targetName, entry] of targetMap) {
-      if (!residualsByTarget.has(targetName)) {
-        residualsByTarget.set(targetName, []);
-        projectsByTarget.set(targetName, []);
-      }
-      residualsByTarget.get(targetName).push(entry.residual);
-      projectsByTarget.get(targetName).push(projectName);
+      const targetResiduals = residualsByTarget.get(targetName) ?? [];
+      const targetProjects = projectsByTarget.get(targetName) ?? [];
+      residualsByTarget.set(targetName, targetResiduals);
+      projectsByTarget.set(targetName, targetProjects);
+      targetResiduals.push(entry.residual);
+      targetProjects.push(projectName);
     }
   }
 
@@ -1131,7 +1258,7 @@ function hoistCommonAndWrite<T>(
   let packageJsonAuthoredIdentity = false;
   // Deterministic target-name order for stable nx.json output.
   for (const targetName of [...residualsByTarget.keys()].sort()) {
-    const residuals = residualsByTarget.get(targetName);
+    const residuals = residualsByTarget.get(targetName) ?? [];
     const projects = projectsByTarget.get(targetName) ?? [];
     // Partition the target's projects. A target's identity is authored in a
     // default layer when either:
@@ -1207,7 +1334,7 @@ function hoistCommonAndWrite<T>(
   // this tail check would pass on a plugins array that is not final; such
   // invocations never reach this hoist, since a batch child defers
   // centralization entirely to the finalize pass (see BatchConversionSession).
-  if (!pluginRegistrationsFormTail(readNxJson(tree), pluginPath)) {
+  if (!pluginRegistrationsFormTail(readRequiredNxJson(tree), pluginPath)) {
     const skippedTargets = centralizableTargets();
     if (skippedTargets.length > 0) {
       retainResiduals(
@@ -1224,7 +1351,7 @@ function hoistCommonAndWrite<T>(
   // residuals. In-memory only, no inference or graph pass.
   const preflightTargets = centralizableTargets();
   if (preflightTargets.length > 0) {
-    const currentTargetDefaults = readNxJson(tree).targetDefaults;
+    const currentTargetDefaults = readRequiredNxJson(tree).targetDefaults;
     // The pair's effective executor decides whether an executor-keyed default
     // outranks the appended exact key.
     const inferredExecutorByPair = computeInferredExecutorByPair(
@@ -1254,6 +1381,10 @@ function hoistCommonAndWrite<T>(
         nonExactNameTargets.push(targetName);
         continue;
       }
+      const common = commonByTarget.get(targetName);
+      if (!common) {
+        continue;
+      }
       const excludedProjects =
         excludedProjectsByTarget.get(targetName) ?? new Set<string>();
       const eligiblePairs = (projectsByTarget.get(targetName) ?? [])
@@ -1268,7 +1399,7 @@ function hoistCommonAndWrite<T>(
         hoistChangesExistingTargetDefaults(
           currentTargetDefaults,
           targetName,
-          commonByTarget.get(targetName),
+          common,
           pluginPath,
           eligiblePairs,
           projectGraph.nodes
@@ -1322,13 +1453,13 @@ function hoistCommonAndWrite<T>(
   }
 
   // Update nx.json targetDefaults: hoist commons, drop dead executor entries.
-  const nxJson = readNxJson(tree);
+  const nxJson = readRequiredNxJson(tree);
   nxJson.targetDefaults ??= {};
 
   const hoistedByTarget = new Map<string, TargetDefaultArrayEntry>();
   for (const targetName of [...commonByTarget.keys()].sort()) {
     const common = commonByTarget.get(targetName);
-    if (Object.keys(common).length === 0) {
+    if (!common || Object.keys(common).length === 0) {
       continue;
     }
     hoistedByTarget.set(
@@ -1413,8 +1544,13 @@ function mergeInputs(
   target: TargetConfiguration,
   inferredTarget: TargetConfiguration
 ) {
+  const targetInputs = target.inputs;
+  const inferredInputs = inferredTarget.inputs;
+  if (!targetInputs || !inferredInputs) {
+    return;
+  }
   const isInputInferred = (input: string | InputDefinition) => {
-    return inferredTarget.inputs.some((inferredInput) => {
+    return inferredInputs.some((inferredInput) => {
       try {
         deepStrictEqual(input, inferredInput);
         return true;
@@ -1424,12 +1560,12 @@ function mergeInputs(
     });
   };
 
-  if (target.inputs.every(isInputInferred)) {
+  if (targetInputs.every(isInputInferred)) {
     delete target.inputs;
     return;
   }
 
-  const inferredTargetExternalDependencyInput = inferredTarget.inputs.find(
+  const inferredTargetExternalDependencyInput = inferredInputs.find(
     (i): i is { externalDependencies: string[] } =>
       typeof i !== 'string' && 'externalDependencies' in i
   );
@@ -1439,14 +1575,14 @@ function mergeInputs(
     return;
   }
 
-  const targetExternalDependencyInput = target.inputs.find(
+  const targetExternalDependencyInput = targetInputs.find(
     (i): i is { externalDependencies: string[] } =>
       typeof i !== 'string' && 'externalDependencies' in i
   );
   if (!targetExternalDependencyInput) {
     // the target doesn't have an externalDependencies input, so we can just
     // add the inferred one
-    target.inputs.push(inferredTargetExternalDependencyInput);
+    targetInputs.push(inferredTargetExternalDependencyInput);
   } else {
     // the target has an externalDependencies input, so we need to merge them
     targetExternalDependencyInput.externalDependencies = Array.from(
@@ -1491,14 +1627,7 @@ export async function migrateProjectExecutorsToPlugin<T>(
   pluginPath: string,
   createNodesV2: CreateNodes<T>,
   defaultPluginOptions: T,
-  migrations: Array<{
-    executors: string[];
-    targetPluginOptionMapper: (targetName: string) => Partial<T>;
-    postTargetTransformer: PostTargetTransformer;
-    skipProjectFilter?: SkipProjectFilter;
-    skipTargetFilter?: SkipTargetFilter;
-    allowSharedOptionOverwrite?: boolean;
-  }>,
+  migrations: MigrationDefinition<T>[],
   specificProjectToMigrate?: string,
   logger?: typeof devkitLogger
 ): Promise<Map<string, Record<string, string>>> {
@@ -1523,14 +1652,7 @@ export async function migrateProjectExecutorsToPluginV1<T>(
   pluginPath: string,
   createNodes: CreateNodes<T>,
   defaultPluginOptions: T,
-  migrations: Array<{
-    executors: string[];
-    targetPluginOptionMapper: (targetName: string) => Partial<T>;
-    postTargetTransformer: PostTargetTransformer;
-    skipProjectFilter?: SkipProjectFilter;
-    skipTargetFilter?: SkipTargetFilter;
-    allowSharedOptionOverwrite?: boolean;
-  }>,
+  migrations: MigrationDefinition<T>[],
   specificProjectToMigrate?: string
 ): Promise<Map<string, Record<string, string>>> {
   const projects = await migrateProjects(
@@ -1566,14 +1688,19 @@ export async function inferOncePerOptionSet<T>(
   scope: MigrationScope<T>
 ): Promise<{
   inferredTargetsByOptionSet: InferredTargetsByOptionSet;
+  /** The targets the plugin returned for each migrated root, before targetDefaults. */
+  rawInferredTargetsByOptionSet: InferredTargetsByOptionSet;
   matchedConfigFiles: string[];
   erroredConfigFiles: string[];
   rawMatchedConfigFiles: string[];
   inferredExecutors: Set<string>;
   inferredRoots: Set<string>;
+  nonMigratedInferredTargetNames: Map<string, Set<string>>;
   createNodesErrors: CreateNodesFileError[];
 }> {
   const inferredTargetsByOptionSet: InferredTargetsByOptionSet = new Map();
+  const nonMigratedInferredTargetNames = new Map<string, Set<string>>();
+  const rawInferredTargetsByOptionSet: InferredTargetsByOptionSet = new Map();
   const rawMatchedFiles = new Set<string>();
   const inferredRoots = new Set<string>();
   const erroredConfigFiles = new Set<string>();
@@ -1583,11 +1710,13 @@ export async function inferOncePerOptionSet<T>(
   if (scope.optionSetGroups.length === 0) {
     return {
       inferredTargetsByOptionSet,
+      rawInferredTargetsByOptionSet,
       rawMatchedConfigFiles: [],
       matchedConfigFiles: [],
       erroredConfigFiles: [],
       inferredExecutors,
       inferredRoots,
+      nonMigratedInferredTargetNames,
       createNodesErrors,
     };
   }
@@ -1597,6 +1726,9 @@ export async function inferOncePerOptionSet<T>(
     for (const group of scope.optionSetGroups) {
       const inferredByRoot: InferredTargetsByRoot = new Map();
       inferredTargetsByOptionSet.set(group.id, inferredByRoot);
+      const pluginResults: CreateNodesResultArray = [];
+      const record = (results: CreateNodesResultArray) =>
+        pluginResults.push(...(results ?? []));
       const {
         result,
         erroredConfigFiles: groupErroredConfigFiles,
@@ -1605,9 +1737,13 @@ export async function inferOncePerOptionSet<T>(
         tree,
         { plugin: pluginPath, options: group.options },
         pluginPath,
-        createNodes,
-        createNodesV2,
+        eraseOptionsType(recordingCreateNodes(createNodes, record)),
+        eraseOptionsType(recordingCreateNodes(createNodesV2, record)),
         nxJson
+      );
+      rawInferredTargetsByOptionSet.set(
+        group.id,
+        rawTargetsByRoot(pluginResults, group.migratedRoots)
       );
       for (const file of groupErroredConfigFiles) {
         erroredConfigFiles.add(file);
@@ -1647,6 +1783,16 @@ export async function inferOncePerOptionSet<T>(
         // every inferred root would retain up to (option sets x roots) targets
         // for nothing.
         if (!group.migratedRoots.has(root)) {
+          for (const targetName of group.targetNames) {
+            if (projectConfig.targets?.[targetName]) {
+              let targetNames = nonMigratedInferredTargetNames.get(root);
+              if (!targetNames) {
+                targetNames = new Set();
+                nonMigratedInferredTargetNames.set(root, targetNames);
+              }
+              targetNames.add(targetName);
+            }
+          }
           continue;
         }
 
@@ -1658,12 +1804,12 @@ export async function inferOncePerOptionSet<T>(
           // Store the FULL inferred (command-based) target. Residual
           // computation strips `command`/`options.cwd` at the point of use;
           // `baselineFinal` (the equivalence oracle) needs the full form.
-          if (!inferredByRoot.has(root)) {
-            inferredByRoot.set(root, new Map());
+          let inferredTargets = inferredByRoot.get(root);
+          if (!inferredTargets) {
+            inferredTargets = new Map();
+            inferredByRoot.set(root, inferredTargets);
           }
-          inferredByRoot
-            .get(root)
-            .set(targetName, structuredClone(inferredTarget));
+          inferredTargets.set(targetName, structuredClone(inferredTarget));
         }
       }
     }
@@ -1681,6 +1827,7 @@ export async function inferOncePerOptionSet<T>(
 
   return {
     inferredTargetsByOptionSet,
+    rawInferredTargetsByOptionSet,
     // Every config file the plugin's glob matched, independent of whether this
     // pass inferred a project from it. The registration step needs the full set
     // to decide include coverage against non-migrated PROJECT roots: a project
@@ -1696,8 +1843,72 @@ export async function inferOncePerOptionSet<T>(
     erroredConfigFiles: [...erroredConfigFiles],
     inferredExecutors,
     inferredRoots,
+    // Roots outside an option set's migrated roots, with the option set's target
+    // names the plugin infers for them. A root migrated under another option set
+    // can appear here too.
+    nonMigratedInferredTargetNames,
     createNodesErrors,
   };
+}
+
+type CreateNodesResultArray = Awaited<ReturnType<CreateNodes[1]>>;
+
+function recordingCreateNodes<T>(
+  createNodes: CreateNodes<T> | undefined,
+  record: (results: CreateNodesResultArray) => void
+): CreateNodes<T> | undefined {
+  if (!createNodes) {
+    return undefined;
+  }
+  const [pattern, fn] = createNodes;
+  return [
+    pattern,
+    async (...args) => {
+      try {
+        const results = await fn(...args);
+        record(results);
+        return results;
+      } catch (e) {
+        if (isAggregateCreateNodesError(e)) {
+          record(e.partialResults);
+        }
+        throw e;
+      }
+    },
+  ];
+}
+
+function rawTargetsByRoot(
+  pluginResults: CreateNodesResultArray,
+  roots: Set<string>
+): InferredTargetsByRoot {
+  const targetsByRoot: InferredTargetsByRoot = new Map();
+  for (const [, result] of pluginResults) {
+    for (const [root, project] of Object.entries(result?.projects ?? {})) {
+      if (!roots.has(root)) {
+        continue;
+      }
+      let targets = targetsByRoot.get(root);
+      if (!targets) {
+        targets = new Map();
+        targetsByRoot.set(root, targets);
+      }
+      for (const [targetName, target] of Object.entries(
+        project.targets ?? {}
+      )) {
+        targets.set(
+          targetName,
+          targets.has(targetName)
+            ? mergeTargetConfigurations(
+                structuredClone(target),
+                targets.get(targetName)
+              )
+            : structuredClone(target)
+        );
+      }
+    }
+  }
+  return targetsByRoot;
 }
 
 /**
@@ -1709,24 +1920,29 @@ export async function inferOncePerOptionSet<T>(
  * the file.
  */
 function isFileOwnedByAnyRoot(file: string, roots: Set<string>): boolean {
+  return findOwningRoot(file, roots) !== undefined;
+}
+
+/** The innermost root in `roots` that owns `file`, per `isFileOwnedByAnyRoot`. */
+function findOwningRoot(file: string, roots: Set<string>): string | undefined {
   if (roots.has(file)) {
-    return true;
+    return file;
   }
   const firstSlash = file.indexOf('/');
   if (firstSlash === -1) {
     // A workspace-root-level file is owned only by the root project.
-    return roots.has('.');
+    return roots.has('.') ? '.' : undefined;
   }
   let dir = file;
   let slash = dir.lastIndexOf('/');
   while (slash !== -1) {
     dir = dir.slice(0, slash);
     if (roots.has(dir)) {
-      return true;
+      return dir;
     }
     slash = dir.lastIndexOf('/');
   }
-  return false;
+  return undefined;
 }
 
 // Minimatch metacharacters plus extglob prefix operators (`!+@()`). A path
@@ -1770,15 +1986,15 @@ export function generatedIncludeRoots(
 }
 
 /**
- * Whether a registration's `include` globs already cover every config file the
- * plugin globs that is owned by an inferred project root (so the registration
- * can be left unscoped). Plugin inference is a pure function of the matched
- * config-file set, so this answers what the old per-project
- * `arePluginIncludesRequired` re-inference computed without running any
- * additional inference, differing only on matched files that contribute no
- * project: those are invisible here, so an `include` the old diff-based check
- * kept for their sake is now deleted, letting future config files in such
- * locations infer eagerly. The Phase 4 verification pass guards the current
+ * The config files a registration's `include` globs leave out. When none are
+ * left out, every config file the plugin globs that is owned by an inferred
+ * project root is covered, so the registration can be left unscoped. Plugin
+ * inference is a pure function of the matched config-file set, so this answers
+ * what the old per-project `arePluginIncludesRequired` re-inference computed
+ * without running any additional inference, differing only on matched files
+ * that contribute no project: those are invisible here, so an `include` the old
+ * diff-based check kept for their sake is now deleted, letting future config
+ * files in such locations infer eagerly. The Phase 4 verification pass guards the current
  * behavioral outcome either way.
  *
  * Every glob this generator emits scopes to a single root (`*` for the root
@@ -1787,19 +2003,19 @@ export function generatedIncludeRoots(
  * running minimatch (whose `#matchGlobstar`/`slashSplit` dominate at scale) per
  * (file, glob). Only user-authored includes or any `exclude` fall through.
  */
-function includeCoversAllConfigFiles(
+function configFilesOutsideInclude(
   include: string[] | undefined,
   exclude: string[] | undefined,
   configFiles: string[]
-): boolean {
+): string[] {
   if (!include || include.length === 0) {
-    return true;
+    return [];
   }
   if (!exclude || exclude.length === 0) {
     const includeRoots = generatedIncludeRoots(include);
     if (includeRoots) {
-      return configFiles.every((file) =>
-        isFileOwnedByAnyRoot(file, includeRoots)
+      return configFiles.filter(
+        (file) => !isFileOwnedByAnyRoot(file, includeRoots)
       );
     }
   }
@@ -1811,10 +2027,10 @@ function includeCoversAllConfigFiles(
   // so the fenced-off configs get inferred (and executed). `findMatchingConfigFiles`
   // applies include/exclude with Nx's exact ordered semantics, so coverage holds
   // only when every config file survives the same filter Nx would run.
-  return (
-    findMatchingConfigFiles(configFiles, include, exclude ?? []).length ===
-    configFiles.length
+  const covered = new Set(
+    findMatchingConfigFiles(configFiles, include, exclude ?? [])
   );
+  return configFiles.filter((file) => !covered.has(file));
 }
 
 /** One harvested verification error, attributable to a plugin registration. */
@@ -1935,7 +2151,7 @@ async function runVerificationPass<T>(
    */
   erroredConfigFiles: string[];
 }> {
-  const nxJson = readNxJson(tree);
+  const nxJson = readRequiredNxJson(tree);
   const registrations = (nxJson.plugins ?? []).filter(
     (plugin): plugin is string | ExpandedPluginConfiguration =>
       plugin === pluginPath ||
@@ -1950,7 +2166,11 @@ async function runVerificationPass<T>(
     const plugins = registrations.map(
       (registration) =>
         new LoadedNxPlugin(
-          { createNodes, createNodesV2, name: pluginPath },
+          {
+            createNodes: eraseOptionsType(createNodes),
+            createNodesV2: eraseOptionsType(createNodesV2),
+            name: pluginPath,
+          },
           registration
         )
     );
@@ -2041,10 +2261,12 @@ async function verifyAndFallback<T>(
   for (const [projectName, targetMap] of residualByProject) {
     const root = projectGraph.nodes[projectName]?.data?.root;
     for (const targetName of targetMap.keys()) {
-      if (!migratedRootsByTarget.has(targetName)) {
-        migratedRootsByTarget.set(targetName, new Set());
+      let migratedRoots = migratedRootsByTarget.get(targetName);
+      if (!migratedRoots) {
+        migratedRoots = new Set();
+        migratedRootsByTarget.set(targetName, migratedRoots);
       }
-      migratedRootsByTarget.get(targetName).add(root);
+      migratedRoots.add(root);
     }
   }
 
@@ -2081,13 +2303,12 @@ async function verifyAndFallback<T>(
   }
 
   if (revertedTargets.size > 0) {
-    const nxJson = readNxJson(tree);
+    const nxJson = readRequiredNxJson(tree);
     for (const targetName of revertedTargets) {
-      removeHoistedTargetDefault(
-        nxJson,
-        targetName,
-        hoistedByTarget.get(targetName)
-      );
+      const hoisted = hoistedByTarget.get(targetName);
+      if (hoisted) {
+        removeHoistedTargetDefault(nxJson, targetName, hoisted);
+      }
     }
     updateNxJson(tree, nxJson);
     for (const [projectName, targetMap] of residualByProject) {
@@ -2206,6 +2427,70 @@ async function verifyAndFallback<T>(
 }
 
 /**
+ * Correct the targetDefaults resolution the conversion shifted for migrated
+ * targets. Runs after verification, the last writer of nx.json and of the
+ * residuals, so it sees both in their final state.
+ */
+function keepTargetDefaultsStable(
+  tree: Tree,
+  projectGraph: ProjectGraph,
+  pluginPath: string,
+  residualByProject: ResidualByProject,
+  projectConfigsByName: Map<string, ProjectConfiguration>,
+  logger: typeof devkitLogger | undefined
+): void {
+  const pairs: ShiftPair[] = [];
+  for (const [projectName, targetMap] of residualByProject) {
+    for (const [targetName, entry] of targetMap) {
+      if (entry.keptPreMigration) {
+        continue;
+      }
+      const projectConfig = readCachedProjectConfiguration(
+        tree,
+        projectConfigsByName,
+        projectName
+      );
+      pairs.push({
+        projectName,
+        targetName,
+        projectNode: projectGraph.nodes[projectName],
+        inputs: entry.targetDefaultsShift,
+        written: projectConfig.targets?.[targetName] ?? {},
+      });
+    }
+  }
+
+  const nxJson = readRequiredNxJson(tree);
+  const before = stableStringify(nxJson.targetDefaults);
+  const { projectCorrections, unexpressible } = correctTargetDefaultsShift(
+    nxJson,
+    pluginPath,
+    pairs
+  );
+  if (stableStringify(nxJson.targetDefaults) !== before) {
+    updateNxJson(tree, nxJson);
+  }
+  for (const { projectName, targetName, correction } of projectCorrections) {
+    const written =
+      readCachedProjectConfiguration(tree, projectConfigsByName, projectName)
+        .targets?.[targetName] ?? {};
+    writeResidualTarget(
+      tree,
+      projectConfigsByName,
+      projectName,
+      targetName,
+      withCorrection(written, correction),
+      logger
+    );
+  }
+  if (unexpressible.size > 0) {
+    (logger ?? devkitLogger).warn(
+      unexpressibleTargetDefaultsWarning(unexpressible)
+    );
+  }
+}
+
+/**
  * Recover the default option keys a plugin fills into its options object during
  * `createNodes` (Phase 1 mutated each option-set object in place if the plugin
  * does so). A key qualifies only if it is not one of our own
@@ -2311,8 +2596,8 @@ function stageDeferredPlan<T>(
 
   batchStaging.stagePlan({
     pluginPath,
-    createNodes,
-    createNodesV2,
+    createNodes: eraseOptionsType(createNodes),
+    createNodesV2: eraseOptionsType(createNodesV2),
     logger,
     pluginPreRegistered,
     residualByProject,
@@ -2339,17 +2624,10 @@ async function migrateProjects<T>(
   tree: Tree,
   projectGraph: ProjectGraph,
   pluginPath: string,
-  createNodes: CreateNodes<T>,
-  createNodesV2: CreateNodes<T>,
+  createNodes: CreateNodes<T> | undefined,
+  createNodesV2: CreateNodes<T> | undefined,
   defaultPluginOptions: T,
-  migrations: Array<{
-    executors: string[];
-    targetPluginOptionMapper: (targetName: string) => Partial<T>;
-    postTargetTransformer: PostTargetTransformer;
-    skipProjectFilter?: SkipProjectFilter;
-    skipTargetFilter?: SkipTargetFilter;
-    allowSharedOptionOverwrite?: boolean;
-  }>,
+  migrations: MigrationDefinition<T>[],
   specificProjectToMigrate?: string,
   logger?: typeof devkitLogger
 ): Promise<Map<string, Record<string, string>>> {
@@ -2371,14 +2649,16 @@ async function migrateProjects<T>(
   const projectConfigsByName = getProjects(tree);
 
   // Phase 1: Infer (once per distinct option set) for the whole workspace.
-  const nxJson = readNxJson(tree);
+  const nxJson = readRequiredNxJson(tree);
   const {
     inferredTargetsByOptionSet,
+    rawInferredTargetsByOptionSet,
     matchedConfigFiles,
     erroredConfigFiles: erroredConfigFilesFromInference,
     rawMatchedConfigFiles,
     inferredExecutors,
     inferredRoots,
+    nonMigratedInferredTargetNames,
     createNodesErrors,
   } = await inferOncePerOptionSet(
     tree,
@@ -2405,6 +2685,7 @@ async function migrateProjects<T>(
     projectGraph,
     scope,
     inferredTargetsByOptionSet,
+    rawInferredTargetsByOptionSet,
     nxJson,
     projectConfigsByName
   );
@@ -2434,9 +2715,22 @@ async function migrateProjects<T>(
   // its final state first. The pre-registration state is captured here for the
   // hoist's dead-entry removal gate, which needs to know whether this
   // migration added the registration.
-  const pluginPreRegistered = (readNxJson(tree).plugins ?? []).some((plugin) =>
-    isRegistrationOfPlugin(plugin, pluginPath)
+  const pluginPreRegistered = (readRequiredNxJson(tree).plugins ?? []).some(
+    (plugin) => isRegistrationOfPlugin(plugin, pluginPath)
   );
+  const migratedTargetNamesByProject = new Map<string, Set<string>>();
+  for (const { targetAndProjects } of scope.executorScopes) {
+    for (const [targetName, projectNames] of targetAndProjects) {
+      for (const projectName of projectNames) {
+        let targetNames = migratedTargetNamesByProject.get(projectName);
+        if (!targetNames) {
+          targetNames = new Set();
+          migratedTargetNamesByProject.set(projectName, targetNames);
+        }
+        targetNames.add(targetName);
+      }
+    }
+  }
   addPluginRegistrations(
     tree,
     projects,
@@ -2446,7 +2740,12 @@ async function migrateProjects<T>(
     spinner,
     matchedConfigFiles,
     erroredConfigFilesFromInference,
-    rawMatchedConfigFiles
+    rawMatchedConfigFiles,
+    migratedTargetNamesByProject,
+    nonMigratedInferredTargetNames,
+    projectConfigsByName,
+    rootsWithExecutorTarget(projectConfigsByName, migrations),
+    logger ?? devkitLogger
   );
 
   // An open batch session (`infer-targets` with several plugins selected)
@@ -2522,11 +2821,43 @@ async function migrateProjects<T>(
       Boolean(specificProjectToMigrate),
       logger
     );
+    keepTargetDefaultsStable(
+      tree,
+      projectGraph,
+      pluginPath,
+      residualByProject,
+      projectConfigsByName,
+      logger
+    );
   }
 
   spinner.succeed(`Migrated configuration for ${projects.size} project(s).\n`);
 
   return projects;
+}
+
+/**
+ * Compares both ways over the keys this migration can set, so a registration
+ * that sets such an option the migrated projects leave unset does not absorb
+ * them, and the reverse. Registration keys the migration never sets (e.g. one
+ * written by the plugin's init generator) do not block a match.
+ */
+function hasSameEffectiveOptions(
+  registrationOptions: Record<string, unknown>,
+  options: Record<string, unknown>,
+  defaultPluginOptions: Record<string, unknown>,
+  migrationKeys: Set<string>
+): boolean {
+  const keys = new Set([
+    ...Object.keys(registrationOptions).filter((key) => migrationKeys.has(key)),
+    ...Object.keys(options),
+  ]);
+  return [...keys].every((key) =>
+    isDeepEqual(
+      registrationOptions[key] ?? defaultPluginOptions?.[key],
+      options[key] ?? defaultPluginOptions?.[key]
+    )
+  );
 }
 
 function addPluginRegistrations<T>(
@@ -2554,9 +2885,15 @@ function addPluginRegistrations<T>(
   // this migration's inference pass produced a project from. Used to detect
   // config files owned by NON-MIGRATED projects that the plugin would infer once
   // the registration is workspace-wide, see below.
-  rawMatchedConfigFiles: string[]
+  rawMatchedConfigFiles: string[],
+  migratedTargetNamesByProject: Map<string, Set<string>>,
+  nonMigratedInferredTargetNames: Map<string, Set<string>>,
+  projectConfigsByName: Map<string, ProjectConfiguration>,
+  // Roots of projects with a target on an executor this conversion migrates.
+  executorTargetRoots: Set<string>,
+  logger: typeof devkitLogger
 ) {
-  const nxJson = readNxJson(tree);
+  const nxJson = readRequiredNxJson(tree);
 
   // Config files owned by a NON-MIGRATED project keep the `include` scoped.
   // `matchedConfigFiles` only lists roots THIS pass inferred; a non-migrated
@@ -2573,58 +2910,294 @@ function addPluginRegistrations<T>(
       migratedRoots.add(root);
     }
   }
-  const nonMigratedProjectRoots = new Set<string>();
+  const nonMigratedNodesByRoot = new Map<string, ProjectGraphProjectNode>();
   for (const node of Object.values(projectGraph.nodes)) {
     const root = node?.data?.root;
     if (root && !migratedRoots.has(root)) {
-      nonMigratedProjectRoots.add(root);
+      nonMigratedNodesByRoot.set(root, node);
     }
   }
-  const nonMigratedProjectConfigFiles = rawMatchedConfigFiles.filter((file) =>
-    isFileOwnedByAnyRoot(file, nonMigratedProjectRoots)
-  );
+  const nonMigratedProjectRoots = new Set(nonMigratedNodesByRoot.keys());
 
   // Fold errored files (broken configs the plugin would fail to infer) and
   // non-migrated project configs (roots the plugin would infer workspace-wide)
   // into the coverage set: an unscoped `include` is chosen only when neither lies
-  // outside the migrated roots.
-  const coverageConfigFiles = [
-    ...matchedConfigFiles,
-    ...erroredConfigFiles,
-    ...nonMigratedProjectConfigFiles,
-  ];
+  // outside the migrated roots. Each file records why it keeps an `include`, as
+  // the project root or config file the warning names.
+  const keptIncludeReasons: KeptIncludeReasons = {
+    notMigrated: new Map(),
+    nothingToMigrate: new Map(),
+    newProjects: new Map(),
+    otherOptions: new Map(),
+    errored: new Map(),
+  };
+  const projectRoots = new Set([...migratedRoots, ...nonMigratedProjectRoots]);
+  const recordProjectConfigFile = (file: string) => {
+    const root = findOwningRoot(file, projectRoots);
+    if (root === undefined) {
+      keptIncludeReasons.newProjects.set(file, file);
+    } else if (migratedRoots.has(root)) {
+      keptIncludeReasons.otherOptions.set(file, root);
+    } else if (executorTargetRoots.has(root)) {
+      keptIncludeReasons.notMigrated.set(file, root);
+    } else {
+      keptIncludeReasons.nothingToMigrate.set(file, root);
+    }
+  };
+  for (const file of matchedConfigFiles) {
+    recordProjectConfigFile(file);
+  }
+  for (const file of rawMatchedConfigFiles) {
+    if (isFileOwnedByAnyRoot(file, nonMigratedProjectRoots)) {
+      recordProjectConfigFile(file);
+    }
+  }
+  for (const file of erroredConfigFiles) {
+    for (const labelsByFile of Object.values(keptIncludeReasons)) {
+      labelsByFile.delete(file);
+    }
+    keptIncludeReasons.errored.set(file, file);
+  }
+  const coverageConfigFiles = Object.values(keptIncludeReasons).flatMap(
+    (labelsByFile) => [...labelsByFile.keys()]
+  );
+
+  const ownerRootByPath = buildOwnerRootByPath(
+    Object.values(projectGraph.nodes).map((node) => node.data.root),
+    nonMigratedInferredTargetNames.keys()
+  );
+  const ownerOf = (file: string) => findProjectForPath(file, ownerRootByPath);
+  const configFilesByOwner = new Map<string, string[]>();
+  for (const file of rawMatchedConfigFiles) {
+    const owner = ownerOf(file);
+    if (owner == null) {
+      continue;
+    }
+    let ownerConfigFiles = configFilesByOwner.get(owner);
+    if (!ownerConfigFiles) {
+      ownerConfigFiles = [];
+      configFilesByOwner.set(owner, ownerConfigFiles);
+    }
+    ownerConfigFiles.push(file);
+  }
+  const takenOver = findTakenOverTargets(
+    tree,
+    projectConfigsByName,
+    nonMigratedInferredTargetNames,
+    nonMigratedNodesByRoot,
+    configFilesByOwner
+  );
+
+  /**
+   * Rewrites `registration.exclude` so it fences off the non-migrated projects
+   * whose targets the widened registration would take over, and admits every
+   * project this run migrates or `before` already reached. Returns the fenced
+   * roots.
+   */
+  const fenceRegistration = (
+    registration: ExpandedPluginConfiguration,
+    before: Pick<ExpandedPluginConfiguration, 'include' | 'exclude'> | null,
+    { targetNames, roots }: { targetNames: Set<string>; roots: string[] },
+    laterPluginRegistered: boolean
+  ): Set<string> => {
+    const migratedGlobs = new Set(roots.map(rootIncludeGlob));
+    const kept = (registration.exclude ?? []).filter(
+      (glob) => !migratedGlobs.has(glob)
+    );
+    const baseline = { include: registration.include, exclude: kept };
+
+    const fenced = new Map<string, TakenOverTarget[]>();
+    for (const entry of takenOver) {
+      if (
+        !targetNames.has(entry.targetName) ||
+        !reachesConfigFiles(baseline, entry.configFiles) ||
+        (before && reachesConfigFiles(before, entry.configFiles))
+      ) {
+        continue;
+      }
+      const root = entry.node.data.root;
+      let fencedEntries = fenced.get(root);
+      if (!fencedEntries) {
+        fencedEntries = [];
+        fenced.set(root, fencedEntries);
+      }
+      fencedEntries.push(entry);
+    }
+
+    const added = [...fenced.keys()].map((root) => ({
+      root,
+      glob: rootIncludeGlob(root),
+    }));
+    const withFences = [...kept, ...added.map(({ glob }) => glob)];
+    const mustStayReached = new Map(
+      roots.map((root) => [root, configFilesByOwner.get(root) ?? []])
+    );
+    if (before) {
+      for (const [root, ownFiles] of configFilesByOwner) {
+        if (!mustStayReached.has(root)) {
+          mustStayReached.set(
+            root,
+            findMatchingConfigFiles(
+              ownFiles,
+              before.include ?? [],
+              before.exclude ?? []
+            )
+          );
+        }
+      }
+    }
+    for (const [root, reachedFiles] of mustStayReached) {
+      if (
+        findMatchingConfigFiles(reachedFiles, [], withFences).length <
+        reachedFiles.length
+      ) {
+        added.push({ root, glob: `!${rootIncludeGlob(root)}` });
+      }
+    }
+    // Shallower roots first, so a re-admitted migrated root wins over the
+    // fence of the project it sits in, and a fence nested under it wins again.
+    // A later duplicate of an entry overrides it, so the earlier one is dropped.
+    const sortedExclude = () => {
+      added.sort((a, b) => rootDepth(a.root) - rootDepth(b.root));
+      const globs = added.map(({ glob }) => glob);
+      return [...kept.filter((glob) => !globs.includes(glob)), ...globs];
+    };
+    let exclude = sortedExclude();
+
+    // A re-admit also reopens files an existing entry excludes deeper down.
+    // Exclude them again after it: by their owner's root glob when that glob
+    // reaches only files that should stay out, otherwise file by file.
+    if (added.some(({ glob }) => glob.startsWith('!'))) {
+      const touched = new Set([...fenced.keys(), ...roots]);
+      const untouched = rawMatchedConfigFiles.filter((file) => {
+        const owner = ownerOf(file);
+        return owner == null || !touched.has(owner);
+      });
+      const admittedBefore = new Set(
+        findMatchingConfigFiles(untouched, [], kept)
+      );
+      const excludedBefore = new Set(
+        untouched.filter((file) => !admittedBefore.has(file))
+      );
+      const reopenedByOwner = new Map<ReturnType<typeof ownerOf>, string[]>();
+      for (const file of findMatchingConfigFiles(untouched, [], exclude)) {
+        if (excludedBefore.has(file)) {
+          const owner = ownerOf(file);
+          reopenedByOwner.set(owner, [
+            ...(reopenedByOwner.get(owner) ?? []),
+            file,
+          ]);
+        }
+      }
+      for (const [owner, files] of reopenedByOwner) {
+        const ownerGlob = owner == null ? null : rootIncludeGlob(owner);
+        if (
+          owner != null &&
+          ownerGlob &&
+          findMatchingConfigFiles(rawMatchedConfigFiles, [ownerGlob], []).every(
+            (file) => {
+              const fileOwner = ownerOf(file);
+              return (
+                excludedBefore.has(file) ||
+                (fileOwner != null && fenced.has(fileOwner))
+              );
+            }
+          )
+        ) {
+          added.push({ root: owner, glob: ownerGlob });
+        } else {
+          added.push(...files.map((file) => ({ root: file, glob: file })));
+        }
+      }
+      exclude = sortedExclude();
+    }
+
+    if (exclude.length > 0) {
+      registration.exclude = exclude;
+    } else {
+      delete registration.exclude;
+    }
+    for (const [root, entries] of fenced) {
+      for (const { node, targetName, target } of entries) {
+        logger.warn(
+          takenOverTargetWarning(
+            pluginPath,
+            node.name,
+            root,
+            targetName,
+            target,
+            rootIncludeGlob(root),
+            laterPluginRegistered
+          )
+        );
+      }
+    }
+    return new Set(fenced.keys());
+  };
+  // Files a fence covers need no include coverage, so the include can still be
+  // dropped while the exclude stays.
+  const coverageOutside = (fencedRoots: Set<string>) =>
+    fencedRoots.size > 0
+      ? coverageConfigFiles.filter((file) => {
+          const owner = ownerOf(file);
+          return owner == null || !fencedRoots.has(owner);
+        })
+      : coverageConfigFiles;
 
   const registrationGroups = new Map<
     string,
-    { options: Record<string, string>; include: string[] }
+    {
+      options: Record<string, string>;
+      include: string[];
+      targetNames: Set<string>;
+      roots: string[];
+    }
   >();
   for (const [project, options] of projects.entries()) {
-    const projectIncludeGlob =
-      projectGraph.nodes[project].data.root === '.'
-        ? '*'
-        : join(projectGraph.nodes[project].data.root, '**/*');
+    const root = projectGraph.nodes[project].data.root;
+    const projectIncludeGlob = rootIncludeGlob(root);
     const key = stableStringify(options);
-    if (!registrationGroups.has(key)) {
-      registrationGroups.set(key, { options, include: [] });
+    let group = registrationGroups.get(key);
+    if (!group) {
+      group = {
+        options,
+        include: [],
+        targetNames: new Set(),
+        roots: [],
+      };
+      registrationGroups.set(key, group);
     }
-    registrationGroups.get(key).include.push(projectIncludeGlob);
+    group.include.push(projectIncludeGlob);
+    group.roots.push(root);
+    for (const targetName of migratedTargetNamesByProject.get(project) ?? []) {
+      group.targetNames.add(targetName);
+    }
+  }
+
+  const migrationKeys = new Set(Object.keys(defaultPluginOptions ?? {}));
+  for (const options of projects.values()) {
+    for (const key of Object.keys(options)) {
+      migrationKeys.add(key);
+    }
   }
 
   let index = 0;
-  for (const { options, include } of registrationGroups.values()) {
+  for (const group of registrationGroups.values()) {
+    const { options, include } = group;
     index++;
     spinner.updateText(
       `${index}/${registrationGroups.size} - Applying plugin configuration...`
     );
-    const existingPlugin = nxJson.plugins?.find(
+    const registeredPlugins = nxJson.plugins ?? [];
+    const existingPlugin = registeredPlugins.find(
       (plugin): plugin is ExpandedPluginConfiguration =>
         typeof plugin !== 'string' &&
         plugin.plugin === pluginPath &&
-        Object.keys(options).every(
-          (key) =>
-            plugin.options[key] === options[key] ||
-            (plugin.options[key] === undefined &&
-              options[key] === defaultPluginOptions[key])
+        hasSameEffectiveOptions(
+          (plugin.options ?? {}) as Record<string, unknown>,
+          options,
+          defaultPluginOptions as Record<string, unknown>,
+          migrationKeys
         )
     );
 
@@ -2635,43 +3208,241 @@ function addPluginRegistrations<T>(
         options,
         include: [...include],
       };
+      const fencedRoots = fenceRegistration(plugin, null, group, false);
 
-      if (
-        includeCoversAllConfigFiles(
-          plugin.include,
-          plugin.exclude,
-          coverageConfigFiles
-        )
-      ) {
+      const uncovered = configFilesOutsideInclude(
+        plugin.include,
+        plugin.exclude,
+        coverageOutside(fencedRoots)
+      );
+      if (uncovered.length === 0) {
         delete plugin.include;
+      } else {
+        logger.warn(
+          keptIncludeWarning(pluginPath, uncovered, keptIncludeReasons)
+        );
       }
 
       nxJson.plugins.push(plugin);
-    } else if (existingPlugin.include) {
-      for (const projectIncludeGlob of include) {
-        if (
-          !existingPlugin.include.some((include) =>
-            minimatch(projectIncludeGlob, include, { dot: true })
-          )
-        ) {
-          existingPlugin.include.push(projectIncludeGlob);
+    } else {
+      const before = {
+        include: existingPlugin.include && [...existingPlugin.include],
+        exclude: existingPlugin.exclude && [...existingPlugin.exclude],
+      };
+      const existingInclude = existingPlugin.include;
+      if (existingInclude) {
+        for (const projectIncludeGlob of include) {
+          if (
+            !existingInclude.some((include) =>
+              minimatch(projectIncludeGlob, include, { dot: true })
+            )
+          ) {
+            existingInclude.push(projectIncludeGlob);
+          }
         }
       }
+      const position = registeredPlugins.indexOf(existingPlugin);
+      const fencedRoots = fenceRegistration(
+        existingPlugin,
+        before,
+        group,
+        registeredPlugins
+          .slice(position + 1)
+          .some((plugin) => !isRegistrationOfPlugin(plugin, pluginPath))
+      );
 
-      if (
-        includeCoversAllConfigFiles(
-          existingPlugin.include,
-          existingPlugin.exclude,
-          coverageConfigFiles
-        )
-      ) {
+      const uncovered = configFilesOutsideInclude(
+        existingPlugin.include,
+        existingPlugin.exclude,
+        coverageOutside(fencedRoots)
+      );
+      if (uncovered.length === 0) {
         delete existingPlugin.include;
+      } else {
+        logger.warn(
+          keptIncludeWarning(pluginPath, uncovered, keptIncludeReasons)
+        );
       }
     }
   }
   spinner.updateText(`Migrations done`);
 
   updateNxJson(tree, nxJson);
+}
+
+/**
+ * `LoadedNxPlugin` types plugin options as `unknown`, but a plugin only ever
+ * receives the options of its own registrations.
+ */
+function eraseOptionsType<T>(
+  createNodes: CreateNodes<T> | undefined
+): CreateNodes | undefined {
+  return createNodes as CreateNodes | undefined;
+}
+
+function rootIncludeGlob(root: string): string {
+  return root === '.' ? '*' : join(root, '**/*');
+}
+
+function reachesConfigFiles(
+  registration: Pick<ExpandedPluginConfiguration, 'include' | 'exclude'>,
+  configFiles: string[]
+): boolean {
+  return (
+    findMatchingConfigFiles(
+      configFiles,
+      registration.include ?? [],
+      registration.exclude ?? []
+    ).length > 0
+  );
+}
+
+function rootDepth(root: string): number {
+  return root === '.' ? 0 : root.split('/').length;
+}
+
+interface TakenOverTarget {
+  node: ProjectGraphProjectNode;
+  targetName: string;
+  target: TargetConfiguration;
+  /** The plugin's matched config files whose closest project root is the node's. */
+  configFiles: string[];
+}
+
+/**
+ * Targets of non-migrated projects that the plugin infers under the same name
+ * and whose identity comes from another plugin. An identity authored in
+ * project.json or package.json merges after every plugin, so it is never
+ * replaced.
+ */
+function findTakenOverTargets(
+  tree: Tree,
+  projectConfigsByName: Map<string, ProjectConfiguration>,
+  nonMigratedInferredTargetNames: Map<string, Set<string>>,
+  nonMigratedNodesByRoot: Map<string, ProjectGraphProjectNode>,
+  configFilesByOwner: Map<string, string[]>
+): TakenOverTarget[] {
+  const takenOver: TakenOverTarget[] = [];
+  for (const [root, targetNames] of nonMigratedInferredTargetNames) {
+    const node = nonMigratedNodesByRoot.get(root);
+    const configFiles = configFilesByOwner.get(root);
+    if (!node || !configFiles) {
+      continue;
+    }
+    for (const targetName of targetNames) {
+      const target = node.data.targets?.[targetName];
+      if (
+        target &&
+        !treeAuthorsTargetIdentity(
+          tree,
+          projectConfigsByName.get(node.name),
+          root,
+          targetName
+        )
+      ) {
+        takenOver.push({ node, targetName, target, configFiles });
+      }
+    }
+  }
+  return takenOver;
+}
+
+function treeAuthorsTargetIdentity(
+  tree: Tree,
+  project: ProjectConfiguration | undefined,
+  root: string,
+  targetName: string
+): boolean {
+  const target = project?.targets?.[targetName];
+  if (target?.executor !== undefined || target?.command !== undefined) {
+    return true;
+  }
+  const source = packageJsonAuthorsTargetIdentity(tree, root, targetName);
+  return source === 'script' || source === 'nxTargets';
+}
+
+/** Config file -> the project root or config file a kept-include warning names. */
+interface KeptIncludeReasons {
+  notMigrated: Map<string, string>;
+  nothingToMigrate: Map<string, string>;
+  newProjects: Map<string, string>;
+  otherOptions: Map<string, string>;
+  errored: Map<string, string>;
+}
+
+function rootsWithExecutorTarget(
+  projectConfigsByName: Map<string, ProjectConfiguration>,
+  migrations: Array<{ executors: string[] }>
+): Set<string> {
+  const executors = new Set(migrations.flatMap((m) => m.executors));
+  const roots = new Set<string>();
+  for (const project of projectConfigsByName.values()) {
+    if (
+      Object.values(project.targets ?? {}).some(
+        (target) =>
+          target.executor !== undefined && executors.has(target.executor)
+      )
+    ) {
+      roots.add(project.root);
+    }
+  }
+  return roots;
+}
+
+const KEPT_INCLUDE_LIST_LIMIT = 5;
+
+function keptIncludeWarning(
+  pluginPath: string,
+  uncoveredConfigFiles: string[],
+  reasons: KeptIncludeReasons
+): string {
+  const list = (labelsByFile: Map<string, string>) => {
+    const labels = [
+      ...new Set(
+        uncoveredConfigFiles
+          .filter((file) => labelsByFile.has(file))
+          .map((file) => labelsByFile.get(file))
+      ),
+    ];
+    const shown = labels.slice(0, KEPT_INCLUDE_LIST_LIMIT).join(', ');
+    return labels.length > KEPT_INCLUDE_LIST_LIMIT
+      ? `${shown} and ${labels.length - KEPT_INCLUDE_LIST_LIMIT} more`
+      : shown;
+  };
+  const lines: string[] = [];
+  const notMigrated = list(reasons.notMigrated);
+  if (notMigrated) {
+    lines.push(
+      `projects that were not migrated: ${notMigrated}. Migrate them too to drop the "include".`
+    );
+  }
+  const nothingToMigrate = list(reasons.nothingToMigrate);
+  if (nothingToMigrate) {
+    lines.push(
+      `projects with no target this conversion can migrate: ${nothingToMigrate}. The "include" keeps the plugin from adding targets to them.`
+    );
+  }
+  const newProjects = list(reasons.newProjects);
+  if (newProjects) {
+    lines.push(
+      `config files outside any project, where the plugin would create a new project: ${newProjects}.`
+    );
+  }
+  const errored = list(reasons.errored);
+  if (errored) {
+    lines.push(
+      `config files the plugin fails to load: ${errored}. Fix them to drop the "include".`
+    );
+  }
+  const otherOptions = list(reasons.otherOptions);
+  if (otherOptions) {
+    lines.push(
+      `projects migrated with different plugin options, which have their own registration: ${otherOptions}. Give them the same plugin options to share one registration.`
+    );
+  }
+  return `convert-to-inferred kept an explicit "include" list on the ${pluginPath} registration in nx.json. Without it, the plugin would also apply to:\n${lines
+    .map((line) => `  - ${line}`)
+    .join('\n')}`;
 }
 
 interface CreateNodesFileError {
@@ -2700,11 +3471,13 @@ function dropUninferredTargets<T>(
   const keptProjects = new Set<string>();
   for (const executorScope of scope.executorScopes) {
     for (const [targetName, projectNames] of executorScope.targetAndProjects) {
-      const optionSetId =
-        executorScope.inferenceOptionSetIdsByTarget.get(targetName);
       for (const projectName of projectNames) {
+        const optionSetId = executorScope.inferenceOptionSetIds
+          .get(targetName)
+          ?.get(projectName);
         const root = projectGraph.nodes[projectName].data.root;
         if (
+          optionSetId !== undefined &&
           inferredTargetsByOptionSet
             .get(optionSetId)
             ?.get(root)

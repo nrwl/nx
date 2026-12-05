@@ -20,7 +20,9 @@ export function createGlobPatternsForDependencies(
     );
   }
   try {
-    return jsGenerateGlobs(dirPath, fileGlobPattern);
+    return jsGenerateGlobs(dirPath, fileGlobPattern, {
+      includeLibraryBuilderEntryPoints: true,
+    });
   } catch (e) {
     /**
      * It should not be possible to reach this point when the utility is invoked as part of the normal
@@ -33,7 +35,7 @@ export function createGlobPatternsForDependencies(
      */
     console.warn(
       '\nWARNING: There was an error creating glob patterns, returning an empty array\n' +
-        `${e.message}\n`
+        `${e instanceof Error ? e.message : e}\n`
     );
     return [];
   }

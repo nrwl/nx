@@ -4,7 +4,7 @@ import {
   readProjectConfiguration,
   updateJson,
   type NxJsonConfiguration,
-  type TargetDefaults,
+  type TargetConfiguration,
   type Tree,
 } from '@nx/devkit';
 import * as devkit from '@nx/devkit';
@@ -16,8 +16,39 @@ import migration, {
 // Fixtures use the record-shaped targetDefaults (keyed by target name or
 // executor) that this migration reads.
 type LegacyNxJson = Omit<NxJsonConfiguration, 'targetDefaults'> & {
-  targetDefaults?: TargetDefaults;
+  targetDefaults?: Record<string, Partial<TargetConfiguration>>;
 };
+
+function readTargets(tree: Tree, projectName: string) {
+  const { targets } = readProjectConfiguration(tree, projectName);
+  if (!targets) {
+    throw new Error(`Project "${projectName}" has no targets.`);
+  }
+  return targets;
+}
+
+function readConfigurations(target: Partial<TargetConfiguration>) {
+  if (!target.configurations) {
+    throw new Error('Target has no configurations.');
+  }
+  return target.configurations;
+}
+
+function readTargetDefaults(tree: Tree) {
+  const { targetDefaults } = readJson<LegacyNxJson>(tree, 'nx.json');
+  if (!targetDefaults) {
+    throw new Error('nx.json has no targetDefaults.');
+  }
+  return targetDefaults;
+}
+
+function readTargetDefault(tree: Tree, key: string) {
+  const targetDefault = readTargetDefaults(tree)[key];
+  if (!targetDefault) {
+    throw new Error(`nx.json has no targetDefaults entry for "${key}".`);
+  }
+  return targetDefault;
+}
 
 describe('remove-external-options-from-js-executors migration', () => {
   let tree: Tree;
@@ -60,23 +91,14 @@ describe('remove-external-options-from-js-executors migration', () => {
 
       await migration(tree);
 
-      const project = readProjectConfiguration(tree, 'lib1');
-      expect(project.targets.build.options.external).toBeUndefined();
-      expect(
-        project.targets.build.options.externalBuildTargets
-      ).toBeUndefined();
-      expect(
-        project.targets.build.configurations.development.external
-      ).toBeUndefined();
-      expect(
-        project.targets.build.configurations.development.externalBuildTargets
-      ).toBeUndefined();
-      expect(
-        project.targets.build.configurations.production.external
-      ).toBeUndefined();
-      expect(
-        project.targets.build.configurations.production.externalBuildTargets
-      ).toBeUndefined();
+      const { build } = readTargets(tree, 'lib1');
+      const { development, production } = readConfigurations(build);
+      expect(build.options.external).toBeUndefined();
+      expect(build.options.externalBuildTargets).toBeUndefined();
+      expect(development.external).toBeUndefined();
+      expect(development.externalBuildTargets).toBeUndefined();
+      expect(production.external).toBeUndefined();
+      expect(production.externalBuildTargets).toBeUndefined();
     }
   );
 
@@ -108,10 +130,10 @@ describe('remove-external-options-from-js-executors migration', () => {
 
       await migration(tree);
 
-      const project = readProjectConfiguration(tree, 'lib1');
-      expect(project.targets.build.options).toBeUndefined();
+      const { build } = readTargets(tree, 'lib1');
+      expect(build.options).toBeUndefined();
       // we keep them because users might rely on them, e.g. in scripts, CI, etc.
-      expect(project.targets.build.configurations).toEqual({
+      expect(build.configurations).toEqual({
         development: {},
         production: {},
       });
@@ -145,21 +167,21 @@ describe('remove-external-options-from-js-executors migration', () => {
     await migration(tree);
 
     const project = readProjectConfiguration(tree, 'lib1');
-    expect(project.targets.build.options.external).toEqual(['react']);
-    expect(project.targets.build.options.externalBuildTargets).toEqual([
+    expect(project.targets?.build?.options?.external).toEqual(['react']);
+    expect(project.targets?.build?.options?.externalBuildTargets).toEqual([
       'build',
     ]);
-    expect(project.targets.build.configurations.development.external).toBe(
+    expect(project.targets?.build?.configurations?.development.external).toBe(
       'all'
     );
     expect(
-      project.targets.build.configurations.development.externalBuildTargets
+      project.targets?.build?.configurations?.development.externalBuildTargets
     ).toEqual(['build']);
-    expect(project.targets.build.configurations.production.external).toBe(
+    expect(project.targets?.build?.configurations?.production.external).toBe(
       'none'
     );
     expect(
-      project.targets.build.configurations.production.externalBuildTargets
+      project.targets?.build?.configurations?.production.externalBuildTargets
     ).toEqual(['build', 'build-prod']);
   });
 
@@ -195,25 +217,14 @@ describe('remove-external-options-from-js-executors migration', () => {
 
       await migration(tree);
 
-      const nxJson = readJson<LegacyNxJson>(tree, 'nx.json');
-      expect(nxJson.targetDefaults.build.options.external).toBeUndefined();
-      expect(
-        nxJson.targetDefaults.build.options.externalBuildTargets
-      ).toBeUndefined();
-      expect(
-        nxJson.targetDefaults.build.configurations.development.external
-      ).toBeUndefined();
-      expect(
-        nxJson.targetDefaults.build.configurations.development
-          .externalBuildTargets
-      ).toBeUndefined();
-      expect(
-        nxJson.targetDefaults.build.configurations.production.external
-      ).toBeUndefined();
-      expect(
-        nxJson.targetDefaults.build.configurations.production
-          .externalBuildTargets
-      ).toBeUndefined();
+      const build = readTargetDefault(tree, 'build');
+      const { development, production } = readConfigurations(build);
+      expect(build.options.external).toBeUndefined();
+      expect(build.options.externalBuildTargets).toBeUndefined();
+      expect(development.external).toBeUndefined();
+      expect(development.externalBuildTargets).toBeUndefined();
+      expect(production.external).toBeUndefined();
+      expect(production.externalBuildTargets).toBeUndefined();
     }
   );
 
@@ -244,11 +255,11 @@ describe('remove-external-options-from-js-executors migration', () => {
 
       await migration(tree);
 
-      const nxJson = readJson<LegacyNxJson>(tree, 'nx.json');
-      expect(nxJson.targetDefaults.build.options).toBeUndefined();
+      const build = readTargetDefault(tree, 'build');
+      expect(build.options).toBeUndefined();
       // we keep them because users might rely on them, e.g. in scripts, CI, etc.
       // they might be applying them from target defaults
-      expect(nxJson.targetDefaults.build.configurations).toEqual({
+      expect(build.configurations).toEqual({
         development: {},
         production: {},
       });
@@ -286,25 +297,14 @@ describe('remove-external-options-from-js-executors migration', () => {
 
       await migration(tree);
 
-      const nxJson = readJson<LegacyNxJson>(tree, 'nx.json');
-      expect(nxJson.targetDefaults[executor].options.external).toBeUndefined();
-      expect(
-        nxJson.targetDefaults[executor].options.externalBuildTargets
-      ).toBeUndefined();
-      expect(
-        nxJson.targetDefaults[executor].configurations.development.external
-      ).toBeUndefined();
-      expect(
-        nxJson.targetDefaults[executor].configurations.development
-          .externalBuildTargets
-      ).toBeUndefined();
-      expect(
-        nxJson.targetDefaults[executor].configurations.production.external
-      ).toBeUndefined();
-      expect(
-        nxJson.targetDefaults[executor].configurations.production
-          .externalBuildTargets
-      ).toBeUndefined();
+      const executorDefault = readTargetDefault(tree, executor);
+      const { development, production } = readConfigurations(executorDefault);
+      expect(executorDefault.options.external).toBeUndefined();
+      expect(executorDefault.options.externalBuildTargets).toBeUndefined();
+      expect(development.external).toBeUndefined();
+      expect(development.externalBuildTargets).toBeUndefined();
+      expect(production.external).toBeUndefined();
+      expect(production.externalBuildTargets).toBeUndefined();
     }
   );
 
@@ -326,10 +326,10 @@ describe('remove-external-options-from-js-executors migration', () => {
 
       await migration(tree);
 
-      const nxJson = readJson<LegacyNxJson>(tree, 'nx.json');
-      expect(nxJson.targetDefaults[executor]).toBeUndefined();
+      const targetDefaults = readTargetDefaults(tree);
+      expect(targetDefaults[executor]).toBeUndefined();
       // sibling defaults are untouched
-      expect(nxJson.targetDefaults.build).toEqual({ cache: true });
+      expect(targetDefaults.build).toEqual({ cache: true });
     }
   );
 });

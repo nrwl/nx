@@ -36,11 +36,41 @@ export function generateWorkspaceId(
  * a git repository, or a shallow clone without a remote.
  */
 export function deriveRepoKey(directory: string): string | null {
+  if (inheritedRepoKey?.directory === directory) {
+    return inheritedRepoKey.key;
+  }
   const identity = getRepoIdentity(directory);
-  if (!identity) {
+  const key = identity
+    ? computeRepoKey(identity, getGitRootRelativePath(directory) ?? '')
+    : null;
+  process.env.NX_WORKSPACE_REPO_KEY = `${key ?? ''}|${directory}`;
+  return key;
+}
+
+/**
+ * The key a parent nx process derived, read once at load. Without a remote the
+ * derivation runs git, and every plugin worker and nested nx would repeat it.
+ * Only what was inherited is trusted, so this process still sees a remote that
+ * changes under it.
+ */
+const inheritedRepoKey = readInheritedRepoKey();
+
+function readInheritedRepoKey(): {
+  key: string | null;
+  directory: string;
+} | null {
+  const inherited = process.env.NX_WORKSPACE_REPO_KEY;
+  if (inherited === undefined) {
     return null;
   }
-  return computeRepoKey(identity, getGitRootRelativePath(directory) ?? '');
+  const separator = inherited.indexOf('|');
+  if (separator === -1) {
+    return null;
+  }
+  return {
+    key: inherited.slice(0, separator) || null,
+    directory: inherited.slice(separator + 1),
+  };
 }
 
 export function computeRepoKey(identity: string, relativePath: string): string {

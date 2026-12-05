@@ -2,6 +2,7 @@ import { lstatSync } from 'node:fs';
 import { basename, delimiter } from 'node:path';
 import { hashObject } from '../../hasher/file-hasher';
 import { isOwnedRealDirectory } from '../../utils/owned-private-dir';
+import { readPerfLoggingMode } from '../../utils/perf-logging-mode';
 
 const DAEMON_ENV_REQUIRED_SETTINGS = {
   NX_PROJECT_GLOB_CACHE: 'false',
@@ -56,6 +57,12 @@ const DAEMON_ENV_VARS_EXCLUSIONS = new Set([
   // Read when the daemon resolves its cache directories at startup. Pinned at
   // spawn instead, so one client's opt-out never reaches later clients.
   'NX_ALLOW_INSECURE_DIRECTORIES',
+  // Analytics dimension only. Differs between a run launched through a
+  // package manager and one launched from the bin. Pinned at spawn instead.
+  'NX_ANALYTICS_PACKAGE_MANAGER_VERSION',
+  // Identifies the repository and cannot affect the graph. Pinned at spawn
+  // instead, so the daemon and its plugin workers do not derive it again.
+  'NX_WORKSPACE_REPO_KEY',
 
   // Nx UI/logging vars (don't affect graph structure)
   'NX_TUI',
@@ -79,15 +86,28 @@ const DAEMON_ENV_VARS_EXCLUSIONS = new Set([
   'SUPERSET_AGENT_ID',
   'GEMINI_CLI',
   'COPILOT_CLI',
+  'GROK_SESSION_ID',
   'AI_AGENT',
 
   // Set per session or per release alongside the detection vars above, so they
   // churn the daemon's environment across sessions of the same agent. Named
   // rather than prefix-matched: COPILOT_HOME and COPILOT_GITHUB_TOKEN share the
-  // prefix and are kept on purpose, and CLAUDE_PID is not under CLAUDE_CODE_.
+  // prefix and are kept on purpose, CLAUDE_PID is not under CLAUDE_CODE_, and
+  // an AGY_ prefix could collide with unrelated user vars.
   'COPILOT_AGENT_SESSION_ID',
   'COPILOT_CLI_BINARY_VERSION',
   'CLAUDE_PID',
+  'AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP',
+
+  // Grok Build sets these per turn, session or process. Named rather than
+  // prefix-matched: user config can read GROK_ vars, and isSandbox() reads
+  // CURSOR_SANDBOX.
+  'GROK_HOST_SERVER_REMOTE_SETTINGS_FILE',
+  'GROK_PERMISSION_CLI_RULES',
+  'CURSOR_CONVERSATION_ID',
+  'CURSOR_REQUEST_ID',
+  'CURSOR_PRIVATE_INFERENCE_CONFIG',
+  '__CURSOR_SANDBOX_ENV_RESTORE',
 
   // Editors / IDEs
   'NX_CONSOLE',
@@ -220,9 +240,10 @@ const DAEMON_ENV_PREFIX_EXCLUSIONS = [
   'JETBRAINS_',
   'ELECTRON_',
 
-  // AI agent harnesses (per-session ids; the bare CLAUDECODE/CLAUDE_CODE
-  // detection vars are excluded above)
+  // AI agent harnesses (per-session ids and runtime vars; the bare
+  // CLAUDECODE/CLAUDE_CODE detection vars are excluded above)
   'CLAUDE_CODE_',
+  'ANTIGRAVITY_',
 
   // Shell prompts / integrations (per-command and per-session state)
   'ATUIN_',
@@ -288,7 +309,7 @@ function isExcludedEnvVar(key: string): boolean {
  * typically does not).
  */
 export function hashDaemonClientEnv(): string {
-  const env: Record<string, string> = {};
+  const env: NodeJS.ProcessEnv = {};
   for (const key in process.env) {
     if (
       !isExcludedEnvVar(key) &&
@@ -352,8 +373,12 @@ export function getDaemonClientEnvGeneration(): number {
  * - NX_MAX_MESSAGE_SIZE and NX_ALLOW_INSECURE_DIRECTORIES: excluded from
  *   reflection (see above), so the value here holds for the daemon's whole
  *   lifetime. Changing either therefore needs a daemon restart (`nx reset`).
+ * - NX_ANALYTICS_PACKAGE_MANAGER_VERSION: without it, the daemon resolves
+ *   the version itself at startup, which can spawn the package manager.
  * - TMPDIR: without it, os.tmpdir() in the daemon and every process it
  *   starts falls back to the shared /tmp instead of the user's own.
+ * - NX_PERF_LOGGING, when it names a report directory: the daemon defaults to
+ *   `true`, which logs and writes no report.
  */
 export function getDaemonSpawnEnv() {
   const env = withoutBerryBinFoldersOnPath(getDaemonEnv());
@@ -372,6 +397,17 @@ export function getDaemonSpawnEnv() {
   if (process.env.NX_ALLOW_INSECURE_DIRECTORIES !== undefined) {
     env.NX_ALLOW_INSECURE_DIRECTORIES =
       process.env.NX_ALLOW_INSECURE_DIRECTORIES;
+  }
+  if (process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION !== undefined) {
+    env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION =
+      process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION;
+  }
+  if (process.env.NX_WORKSPACE_REPO_KEY !== undefined) {
+    env.NX_WORKSPACE_REPO_KEY = process.env.NX_WORKSPACE_REPO_KEY;
+  }
+  const { reportDir } = readPerfLoggingMode();
+  if (reportDir) {
+    env.NX_PERF_LOGGING = reportDir;
   }
   return env;
 }

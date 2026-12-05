@@ -137,6 +137,9 @@
       "path": "./tools/documentation/create-embeddings"
     },
     {
+      "path": "./tools/e2e-recordings"
+    },
+    {
       "path": "./tools/workspace-plugin"
     },
     {

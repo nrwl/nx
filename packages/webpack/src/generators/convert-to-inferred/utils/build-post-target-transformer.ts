@@ -1,14 +1,32 @@
 import type { TargetConfiguration, Tree } from '@nx/devkit';
 import {
+  ensureTypescript,
+  printNodeUpdate,
   processTargetOutputs,
   toProjectRelativePath,
+  tsquery,
+  type TypescriptAst,
 } from '@nx/devkit/internal';
-import { ast, query } from '@phenomnomnominal/tsquery';
-import * as ts from 'typescript';
+import type {
+  CallExpression,
+  NewExpression,
+  ObjectLiteralExpression,
+  SourceFile,
+  VariableStatement,
+} from 'typescript';
 import type { WebpackExecutorOptions } from '../../../executors/webpack/schema';
-import type { NxAppWebpackPluginOptions } from '../../../plugins/nx-webpack-plugin/nx-app-webpack-plugin-options';
-import { hasMigratedConfigValues, toPropertyAssignment } from './ast';
+import type {
+  AdditionalEntryPoint,
+  NxAppWebpackPluginOptions,
+} from '../../../plugins/nx-webpack-plugin/nx-app-webpack-plugin-options';
+import {
+  hasMigratedConfigValues,
+  toPropertyAssignment,
+  toPropertyName,
+} from './ast';
 import type { MigrationContext, TransformerContext } from './types';
+
+let ts: TypescriptAst;
 
 export function buildPostTargetTransformerFactory(
   migrationContext: MigrationContext
@@ -67,11 +85,17 @@ function processOptions(
   pluginOptions: ExtractedOptions;
   webpackConfigPath: string;
 } {
-  const webpackConfigPath = target.options.webpackConfig;
-  delete target.options.webpackConfig;
+  const options = target.options;
+  const webpackConfigPath = options?.webpackConfig;
+  if (!options || !webpackConfigPath) {
+    throw new Error(
+      `The "webpackConfig" option is missing for project ${context.projectName}.`
+    );
+  }
+  delete options.webpackConfig;
 
   const pluginOptions: ExtractedOptions = {
-    default: extractPluginOptions(target.options, context),
+    default: extractPluginOptions(options, context),
   };
 
   if (target.configurations && Object.keys(target.configurations).length) {
@@ -102,12 +126,12 @@ function extractPluginOptions(
   context: TransformerContext,
   configName?: string
 ): NxAppWebpackPluginOptions {
-  const pluginOptions: NxAppWebpackPluginOptions = {};
+  const pluginOptions: NxAppWebpackPluginOptions & Record<string, unknown> = {};
 
   for (const [key, value] of Object.entries(options)) {
     if (pathOptions.has(key)) {
       pluginOptions[key] = toProjectRelativePath(value, context.projectRoot);
-      delete options[key];
+      Reflect.deleteProperty(options, key);
     } else if (assetsOptions.has(key)) {
       pluginOptions[key] = value.map((asset: string | { input: string }) => {
         if (typeof asset === 'string') {
@@ -117,7 +141,7 @@ function extractPluginOptions(
         asset.input = toProjectRelativePath(asset.input, context.projectRoot);
         return asset;
       });
-      delete options[key];
+      Reflect.deleteProperty(options, key);
     } else if (key === 'fileReplacements') {
       pluginOptions.fileReplacements = value.map(
         (replacement: { replace: string; with: string }) => ({
@@ -130,13 +154,15 @@ function extractPluginOptions(
       );
       delete options.fileReplacements;
     } else if (key === 'additionalEntryPoints') {
-      pluginOptions.additionalEntryPoints = value.map((entryPoint) => {
-        entryPoint.entryPath = toProjectRelativePath(
-          entryPoint.entryPath,
-          context.projectRoot
-        );
-        return entryPoint;
-      });
+      pluginOptions.additionalEntryPoints = value.map(
+        (entryPoint: AdditionalEntryPoint) => {
+          entryPoint.entryPath = toProjectRelativePath(
+            entryPoint.entryPath,
+            context.projectRoot
+          );
+          return entryPoint;
+        }
+      );
       delete options.additionalEntryPoints;
     } else if (key === 'memoryLimit') {
       pluginOptions.memoryLimit = value;
@@ -157,7 +183,7 @@ function extractPluginOptions(
       delete options.standardWebpackConfigFunction;
     } else {
       pluginOptions[key] = value;
-      delete options[key];
+      Reflect.deleteProperty(options, key);
     }
   }
 
@@ -169,14 +195,14 @@ function updateWebpackConfig(
   webpackConfig: string,
   pluginOptions: ExtractedOptions
 ): void {
-  let sourceFile: ts.SourceFile;
-  let webpackConfigText: string;
-
-  const updateSources = () => {
-    webpackConfigText = tree.read(webpackConfig, 'utf-8');
-    sourceFile = ast(webpackConfigText);
+  const readSources = () => {
+    const text = tree.read(webpackConfig, 'utf-8');
+    if (text === null) {
+      throw new Error(`Cannot read ${webpackConfig}`);
+    }
+    return { text, sourceFile: tsquery.ast(text) };
   };
-  updateSources();
+  let { text: webpackConfigText, sourceFile } = readSources();
 
   // A target kept on its executor is converted again on rerun, and its options
   // are already in the config.
@@ -191,7 +217,7 @@ function updateWebpackConfig(
     webpackConfig,
     pluginOptions
   );
-  updateSources();
+  ({ text: webpackConfigText, sourceFile } = readSources());
 
   setOptionsInNxWebpackPlugin(
     tree,
@@ -199,7 +225,7 @@ function updateWebpackConfig(
     sourceFile,
     webpackConfig
   );
-  updateSources();
+  ({ text: webpackConfigText, sourceFile } = readSources());
 
   setOptionsInLegacyNxPlugin(
     tree,
@@ -212,21 +238,22 @@ function updateWebpackConfig(
 function setOptionsInWebpackConfig(
   tree: Tree,
   text: string,
-  sourceFile: ts.SourceFile,
+  sourceFile: SourceFile,
   webpackConfig: string,
   pluginOptions: ExtractedOptions
 ): void {
+  ts ??= ensureTypescript();
   const { default: defaultOptions, ...configurationOptions } = pluginOptions;
 
   const optionsSelector =
     'VariableStatement:has(VariableDeclaration:has(Identifier[name=options]))';
-  let optionsVariable = query<ts.VariableStatement>(
+  let optionsVariable = tsquery.query<VariableStatement>(
     sourceFile,
     optionsSelector
   )[0];
 
   if (!optionsVariable) {
-    const plugin = query<ts.NewExpression>(
+    const plugin = tsquery.query<NewExpression>(
       sourceFile,
       'NewExpression:has(Identifier[name=NxAppWebpackPlugin])'
     )[0];
@@ -237,20 +264,21 @@ function setOptionsInWebpackConfig(
       );
     }
     text = `const options = ${argument?.getText(sourceFile) ?? '{}'};\n${text}`;
-    sourceFile = ast(text);
-    optionsVariable = query<ts.VariableStatement>(
+    sourceFile = tsquery.ast(text);
+    optionsVariable = tsquery.query<VariableStatement>(
       sourceFile,
       optionsSelector
     )[0];
   }
 
-  let defaultOptionsObject: ts.ObjectLiteralExpression;
-  const optionsObject = query<ts.ObjectLiteralExpression>(
+  let defaultOptionsObject: ObjectLiteralExpression;
+  const optionsObject = tsquery.query<ObjectLiteralExpression>(
     optionsVariable,
     'ObjectLiteralExpression'
   )[0];
   if (optionsObject.properties.length === 0) {
-    defaultOptionsObject = ts.factory.createObjectLiteralExpression(
+    defaultOptionsObject = ts.factory.updateObjectLiteralExpression(
+      optionsObject,
       Object.entries(defaultOptions).map(([key, value]) =>
         toPropertyAssignment(key, value)
       )
@@ -267,12 +295,15 @@ function setOptionsInWebpackConfig(
             property.name.text === key
         )
     );
-    defaultOptionsObject = ts.factory.createObjectLiteralExpression([
-      ...optionsObject.properties,
-      ...filteredDefaultOptions.map(([key, value]) =>
-        toPropertyAssignment(key, value)
-      ),
-    ]);
+    defaultOptionsObject = ts.factory.updateObjectLiteralExpression(
+      optionsObject,
+      [
+        ...optionsObject.properties,
+        ...filteredDefaultOptions.map(([key, value]) =>
+          toPropertyAssignment(key, value)
+        ),
+      ]
+    );
   }
 
   /**
@@ -303,7 +334,7 @@ function setOptionsInWebpackConfig(
                   ...(configurationOptions
                     ? Object.entries(configurationOptions).map(([key, value]) =>
                         ts.factory.createPropertyAssignment(
-                          key,
+                          toPropertyName(key),
                           ts.factory.createObjectLiteralExpression(
                             Object.entries(value).map(([key, value]) =>
                               toPropertyAssignment(key, value)
@@ -326,10 +357,8 @@ function setOptionsInWebpackConfig(
   text = `${text.slice(0, optionsVariable.getStart())}
     // These options were migrated by @nx/webpack:convert-to-inferred from
     // the project.json file and merged with the options in this file
-    ${ts
-      .createPrinter()
-      .printNode(ts.EmitHint.Unspecified, configValuesVariable, sourceFile)}
-    
+    ${printNodeUpdate(optionsVariable, configValuesVariable, webpackConfig)}
+
     // Determine the correct configValue to use based on the configuration
     const configuration = process.env.NX_TASK_TARGET_CONFIGURATION || 'default';
 
@@ -355,12 +384,13 @@ function setOptionsInWebpackConfig(
 function setOptionsInNxWebpackPlugin(
   tree: Tree,
   text: string,
-  sourceFile: ts.SourceFile,
+  sourceFile: SourceFile,
   webpackConfig: string
 ): void {
+  ts ??= ensureTypescript();
   const nxAppWebpackPluginSelector =
     'PropertyAssignment:has(Identifier[name=plugins]) NewExpression:has(Identifier[name=NxAppWebpackPlugin])';
-  const nxAppWebpackPlugin = query<ts.NewExpression>(
+  const nxAppWebpackPlugin = tsquery.query<NewExpression>(
     sourceFile,
     nxAppWebpackPluginSelector
   )[0];
@@ -373,13 +403,11 @@ function setOptionsInNxWebpackPlugin(
     [ts.factory.createIdentifier('buildOptions')]
   );
 
-  text = `${text.slice(0, nxAppWebpackPlugin.getStart())}${ts
-    .createPrinter()
-    .printNode(
-      ts.EmitHint.Unspecified,
-      updatedNxAppWebpackPlugin,
-      sourceFile
-    )}${text.slice(nxAppWebpackPlugin.getEnd())}`;
+  text = `${text.slice(0, nxAppWebpackPlugin.getStart())}${printNodeUpdate(
+    nxAppWebpackPlugin,
+    updatedNxAppWebpackPlugin,
+    webpackConfig
+  )}${text.slice(nxAppWebpackPlugin.getEnd())}`;
 
   tree.write(webpackConfig, text);
 }
@@ -387,12 +415,13 @@ function setOptionsInNxWebpackPlugin(
 function setOptionsInLegacyNxPlugin(
   tree: Tree,
   text: string,
-  sourceFile: ts.SourceFile,
+  sourceFile: SourceFile,
   webpackConfig: string
 ): void {
+  ts ??= ensureTypescript();
   const legacyNxPluginSelector =
     'AwaitExpression CallExpression:has(Identifier[name=useLegacyNxPlugin])';
-  const legacyNxPlugin = query<ts.CallExpression>(
+  const legacyNxPlugin = tsquery.query<CallExpression>(
     sourceFile,
     legacyNxPluginSelector
   )[0];
@@ -406,13 +435,11 @@ function setOptionsInLegacyNxPlugin(
     [legacyNxPlugin.arguments[0], ts.factory.createIdentifier('buildOptions')]
   );
 
-  text = `${text.slice(0, legacyNxPlugin.getStart())}${ts
-    .createPrinter()
-    .printNode(
-      ts.EmitHint.Unspecified,
-      updatedLegacyNxPlugin,
-      sourceFile
-    )}${text.slice(legacyNxPlugin.getEnd())}`;
+  text = `${text.slice(0, legacyNxPlugin.getStart())}${printNodeUpdate(
+    legacyNxPlugin,
+    updatedLegacyNxPlugin,
+    webpackConfig
+  )}${text.slice(legacyNxPlugin.getEnd())}`;
 
   tree.write(webpackConfig, text);
 }
@@ -423,7 +450,7 @@ function getMemoryLimitFromServeTarget(
 ): number | undefined {
   const { targets } = context.projectGraph.nodes[context.projectName].data;
 
-  const serveTarget = Object.values(targets).find(
+  const serveTarget = Object.values(targets ?? {}).find(
     (target) =>
       target.executor === '@nx/webpack:dev-server' ||
       target.executor === '@nrwl/web:dev-server'

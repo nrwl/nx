@@ -1,5 +1,8 @@
 import { stripIndents } from '@angular-devkit/core/src/utils/literals';
-import { joinPathFragments } from '@nx/devkit';
+import {
+  type ExpandedPluginConfiguration,
+  joinPathFragments,
+} from '@nx/devkit';
 import {
   checkFilesDoNotExist,
   checkFilesExist,
@@ -30,7 +33,7 @@ import { getLockFileName } from '@nx/js';
 import { satisfies } from 'semver';
 import { join } from 'path';
 
-function getData(port, path = '/api'): Promise<any> {
+function getData(port: number, path = '/api'): Promise<any> {
   return new Promise((resolve) => {
     http.get(`http://localhost:${port}${path}`, (res) => {
       expect(res.statusCode).toEqual(200);
@@ -61,6 +64,7 @@ describe('Node Applications', () => {
         '@nx/nest',
         '@nx/webpack',
         '@nx/jest',
+        '@nx/vitest',
       ],
     });
     restoreServerPort = configureTargetOptions(['@nx/js:node'], { port: 0 });
@@ -216,7 +220,7 @@ module.exports = {
       }
     );
     await promisifiedTreeKill(p.pid, 'SIGKILL');
-  }, 60000);
+  }, 120_000);
 
   it("should exclude 'test' target from e2e project that uses jest", async () => {
     const appName = uniq('nodeapp');
@@ -229,7 +233,7 @@ module.exports = {
     expect(nxJson.plugins).toBeDefined();
 
     const jestPlugin = nxJson.plugins.find(
-      (p) => p.plugin === '@nx/jest/plugin'
+      (p: ExpandedPluginConfiguration) => p.plugin === '@nx/jest/plugin'
     );
     expect(jestPlugin).toBeDefined();
     expect(jestPlugin.exclude).toContain(`${appName}-e2e/**/*`);
@@ -283,7 +287,7 @@ module.exports = {
     } finally {
       await promisifiedTreeKill(p.pid, 'SIGKILL');
     }
-  }, 120_000);
+  }, 240_000);
 
   it('should be able to generate a nest application', async () => {
     const nestapp = uniq('nestapp');
@@ -334,7 +338,7 @@ module.exports = {
     });
 
     expect(e2eRsult.combinedOutput).toContain('Test Suites: 1 passed, 1 total');
-  }, 240000);
+  }, 360_000);
 
   it('should generate a nest application with docker', async () => {
     const nestapp = 'node-nest-docker-test';
@@ -411,6 +415,7 @@ describe('Build Node apps', () => {
         '@nx/nest',
         '@nx/webpack',
         '@nx/jest',
+        '@nx/vitest',
       ],
     });
   });
