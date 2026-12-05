@@ -13,6 +13,7 @@ use super::super::graph::TaskIdx;
 use super::super::graph::{IndexedTaskGraph, OrchestratorTask, OrchestratorTaskGraph};
 use super::super::hashing::{PartialHash, TaskHashing};
 use super::super::host::{BatchFork, Host, TaskResult, TaskStatus};
+use super::super::ready_when;
 use super::{
     EstimatesSource, ForkPlan, LocalCache, Orchestrator, OrchestratorConfig, ProcessEnv,
     ProducerWait, ReadyWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskPlan, TaskRows,
@@ -2623,18 +2624,117 @@ fn a_server_planned_here_that_picks_its_port_is_ready_once_started() {
 }
 
 #[test]
-fn js_starts_a_server_whose_check_reads_its_log() {
+fn a_server_planned_here_is_ready_once_its_log_matches() {
     let workspace = tempfile::tempdir().unwrap();
     let host = planned_server(
         workspace.path(),
         json!({ "logMatches": ["serving"] }),
         SERVING,
     );
-    let host = run_server(host, async |_, _| {});
-    assert!(
-        host.log
-            .borrow()
-            .contains(&"prepareContinuousTask serve".to_string())
+    let host = run_server(host, async |host, _| {
+        logged(host, "publishReadiness serve").await
+    });
+    assert_left_to_rust(&host);
+    assert_eq!(
+        calls_of(&host, "setTaskReadiness"),
+        [
+            json!({ "taskId": "serve", "status": 0 }),
+            json!({ "taskId": "serve", "status": 1 })
+        ]
+    );
+}
+
+/// `serve` alone in the graph, so it is the last task and gets a pty
+fn run_server_on_pty(host: FakeHost) -> Rc<FakeHost> {
+    let _real_pty = crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty();
+    let (host, mut o) = orchestrator(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("serve", NONE)],
+        1,
+        false,
+    );
+    Rc::get_mut(&mut o).unwrap().config.pty_supported = true;
+    block_on(async {
+        o.init().await.unwrap();
+        o.run_loops(1, 1).await.unwrap();
+        logged(&host, "publishReadiness serve").await;
+        o.request_stop();
+        o.cleanup().await.unwrap();
+    });
+    assert_left_to_rust(&host);
+    host
+}
+
+#[test]
+fn a_log_check_here_reads_a_pty_as_its_output_comes() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = run_server_on_pty(planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["serving"] }),
+        SERVING,
+    ));
+    assert_eq!(
+        calls_of(&host, "setTaskReadiness").last(),
+        Some(&json!({ "taskId": "serve", "status": 1 }))
+    );
+}
+
+#[test]
+fn a_log_check_here_skips_the_header_a_pty_prints() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = run_server_on_pty(planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["serving"], "timeout": 300 }),
+        r#"{ "command": "echo started; sleep 30 # serving" }"#,
+    ));
+    assert_eq!(
+        calls_of(&host, "setTaskReadiness").last(),
+        Some(&json!({ "taskId": "serve", "status": 2 }))
+    );
+}
+
+#[test]
+fn a_log_check_here_reads_the_output_as_prefixed() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["web serving"] }),
+        r#"{ "commands": [{ "command": "echo serving; sleep 30", "prefix": "web" }], "parallel": true }"#,
+    );
+    let host = run_server(host, async |host, _| {
+        logged(host, "publishReadiness serve").await
+    });
+    assert_left_to_rust(&host);
+    assert_eq!(
+        calls_of(&host, "setTaskReadiness").last(),
+        Some(&json!({ "taskId": "serve", "status": 1 }))
+    );
+}
+
+#[test]
+fn a_log_check_here_times_out_on_a_match_only_in_the_command_header() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = FakeHost {
+        waited_producers: HashSet::from(["serve".to_string()]),
+        ..planned_server(
+            workspace.path(),
+            json!({ "logMatches": ["serving"], "timeout": 300 }),
+            r#"{ "command": "echo started; sleep 30 # serving" }"#,
+        )
+    };
+    let host = run_server(host, async |host, _| {
+        logged(host, "publishReadiness serve").await
+    });
+    assert_left_to_rust(&host);
+    let [failure] = calls_of(&host, "reportReadinessFailure")
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        failure["message"],
+        ready_when::timeout_message("serve", 300, "logMatches \"serving\"")
     );
 }
 

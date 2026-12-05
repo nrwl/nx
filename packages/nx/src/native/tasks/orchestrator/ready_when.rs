@@ -346,11 +346,6 @@ pub fn may_report_ready_url(config: Option<&Value>) -> bool {
     config.and_then(probe_key) == Some("signal")
 }
 
-/// A log check reads the producer's output
-pub fn checks_log(config: &Value) -> bool {
-    probe_key(config) == Some("logMatches")
-}
-
 fn probe_key(config: &Value) -> Option<&'static str> {
     let Value::Object(config) = config else {
         return None;
