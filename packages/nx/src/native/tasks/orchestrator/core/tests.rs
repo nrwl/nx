@@ -3064,6 +3064,54 @@ fn a_server_whose_run_panics_before_it_starts_stops_the_run() {
 }
 
 #[test]
+fn a_stop_while_a_server_starts_cancels_its_probe_before_pending() {
+    let workspace = tempfile::tempdir().unwrap();
+    let mut host = planned_server(workspace.path(), json!({ "port": 4999 }), SERVING);
+    // Streamed, so a slow write holds its start
+    let id = "serve-streamed-here".to_string();
+    host.run_commands_options = HashMap::from([(
+        id.clone(),
+        format!(r#"{{ "overrides": {{ "__overrides_unparsed__": [] }}, "options": {SERVING} }}"#),
+    )]);
+    let inputs = host.ready_when_inputs.remove("serve").unwrap();
+    host.ready_when_inputs.insert(id.clone(), inputs);
+    host.slow_calls = vec![("writeTaskOutput", Duration::from_millis(300))];
+    let (host, o) = orchestrator(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("serve-streamed-here", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        let this = Rc::clone(&o);
+        // As napi's `run` cleans up on a stop while the loops still run
+        let loops = o.spawn(async move { this.run_loops(1, 1).await });
+        let header = tokio::time::timeout(Duration::from_secs(5), async {
+            while host
+                .log
+                .borrow()
+                .iter()
+                .filter(|l| l.starts_with("writeTaskOutput"))
+                .count()
+                < 2
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        header.await.unwrap();
+        o.request_stop();
+        o.cleanup().await.unwrap();
+        let _ = loops.await;
+    });
+    let log = host.log.borrow();
+    assert!(!log.contains(&format!("setTaskReadiness {id}")), "{log:#?}");
+}
+
+#[test]
 fn a_log_check_here_times_out_on_a_match_only_in_the_command_header() {
     let workspace = tempfile::tempdir().unwrap();
     let host = FakeHost {
@@ -3202,6 +3250,9 @@ fn a_server_another_process_runs_exits_once_its_row_is_gone() {
         o.init().await.unwrap();
         let gone = async {
             logged_message(&host, WAITING_ELSEWHERE).await;
+            // Past a few polls that find its row
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            assert!(!host.log.borrow().contains(&"endTasks serve".to_string()));
             running.set(false);
         };
         let run = tokio::time::timeout(Duration::from_secs(5), o.run_loops(1, 1));
@@ -3210,6 +3261,79 @@ fn a_server_another_process_runs_exits_once_its_row_is_gone() {
     });
     position(&host.log.borrow(), "endTasks serve");
     assert!(calls_of(&host, "startSharedTask").is_empty());
+}
+
+/// Rows in which another process runs `serve` while the next read says so;
+/// a read past the queue fails
+struct ServeElsewhereReads(Rc<RefCell<std::collections::VecDeque<bool>>>);
+
+impl TaskRows for ServeElsewhereReads {
+    fn running(&self, ids: &[String]) -> anyhow::Result<Vec<String>> {
+        match self.0.borrow_mut().pop_front() {
+            Some(true) => Ok(ids.iter().filter(|id| *id == "serve").cloned().collect()),
+            Some(false) => Ok(vec![]),
+            None => anyhow::bail!("database is locked"),
+        }
+    }
+    fn claim(&self, _: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn release(&self, _: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn readiness(&self, _: &str) -> anyhow::Result<Option<TaskReadiness>> {
+        Ok(Some(TaskReadiness::Ready))
+    }
+    fn publish(&self, _: &str, _: TaskReadiness, _: Option<&str>) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn ready_url(&self, _: &str) -> anyhow::Result<Option<String>> {
+        Ok(None)
+    }
+}
+
+#[test]
+fn a_watch_that_cannot_read_the_rows_warns_once_and_keeps_polling() {
+    let workspace = tempfile::tempdir().unwrap();
+    // Running at start, then failed reads until the row is gone
+    let reads = Rc::new(RefCell::new([true].into_iter().collect()));
+    let (host, mut o) = orchestrator(
+        FakeHost {
+            rows: RefCell::new(Some(Box::new(ServeElsewhereReads(Rc::clone(&reads))))),
+            ..planned_server(workspace.path(), json!({ "port": 4999 }), SERVING)
+        },
+        Arc::default(),
+        false,
+        false,
+        &[("serve", NONE)],
+        1,
+        false,
+    );
+    Rc::get_mut(&mut o)
+        .unwrap()
+        .config
+        .initiating_task_ids
+        .insert("serve".into());
+    block_on(async {
+        o.init().await.unwrap();
+        let run = tokio::time::timeout(Duration::from_secs(5), o.run_loops(1, 1));
+        let recovered = async {
+            logged_message(&host, "Failed to watch serve: database is locked").await;
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            reads.borrow_mut().push_back(false);
+        };
+        let (ran, ()) = tokio::join!(run, recovered);
+        ran.expect("the watch stopped at the error").unwrap();
+    });
+    let warnings = calls_of(&host, "log")
+        .into_iter()
+        .filter(|c| {
+            c["message"]
+                .as_str()
+                .is_some_and(|m| m.starts_with("Failed to watch"))
+        })
+        .count();
+    assert_eq!(warnings, 1);
 }
 
 #[test]

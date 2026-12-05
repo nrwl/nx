@@ -1,9 +1,8 @@
 //! Port of the continuous-task and readiness regions of `TaskOrchestrator`.
 //! JS probes a signal it gave no socket for, as on Windows, and the log check
 //! of a server it starts; its verdicts come back as `readiness_verdict`, and
-//! this thread probes the rest. A
-//! server planned here runs here; the host reports the exit of one it starts
-//! to `handle_continuous_task_exit`.
+//! this thread probes the rest. A server planned here runs here; the host
+//! reports the exit of one it starts to `handle_continuous_task_exit`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -1643,6 +1642,7 @@ impl Orchestrator {
         self.st().shared_tasks.insert(task, Rc::clone(&detached));
         let this = Rc::clone(self);
         self.spawn(async move {
+            let mut warned = false;
             loop {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 if detached.get() {
@@ -1651,11 +1651,13 @@ impl Orchestrator {
                 match this.running_elsewhere(&id) {
                     Ok(true) => {}
                     Ok(false) => break,
-                    Err(e) => {
+                    // Kept polling, so a busy database recovers
+                    Err(e) if !warned => {
+                        warned = true;
                         let message = format!("Failed to watch {id}: {e:#}");
                         let _ = this.calls().log_error(&message).await;
-                        return;
                     }
+                    Err(_) => {}
                 }
             }
             this.st().shared_tasks.remove(&task);
