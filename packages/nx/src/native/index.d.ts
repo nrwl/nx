@@ -1539,6 +1539,8 @@ export interface NativeOrchestratorOptions {
   cacheFailures: boolean
   batch?: boolean
   initiatingTaskIds: Array<string>
+  /** `initiatingProject` */
+  initiatingProject?: string
   hashingDeferredTaskIds: Array<string>
   probedProducers: Record<string, Array<string>>
   /** `getReadyProducerIds` per task, from the full graph */
