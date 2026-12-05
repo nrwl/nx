@@ -84,7 +84,7 @@ pub struct NativeOrchestratorTaskStatic {
     pub hash: Option<String>,
     /// `hashTaskCommand`, for a task without a custom hasher
     pub command_hash: Option<String>,
-    /// `getOwnerTargetForTask` where it is not the task's own target
+    /// `getOwnerTargetForTask`, where it found an atomized target group
     pub env_owner_target: Option<Vec<String>>,
     /// `getTaskLaunchSettings`' `streamOutput`
     pub stream_output: bool,

@@ -139,6 +139,8 @@ struct FakeHost {
     slow_calls: Vec<(&'static str, Duration)>,
     /// Each run-commands task's `runCommandsOptions`
     run_commands_options: HashMap<String, String>,
+    /// Each atomized task's `envOwnerTarget`
+    env_owner_targets: HashMap<String, (String, Option<String>)>,
 }
 
 /// Hashes `id` as `p-{id}`, and keeps the envs it was given
@@ -648,7 +650,7 @@ fn orchestrator(
             hash: (!id.starts_with("unhashed") && !id.starts_with("custom"))
                 .then(|| format!("h-{id}")),
             command_hash: id.starts_with("unhashed").then(|| format!("cmd-{id}")),
-            env_owner_target: None,
+            env_owner_target: host.env_owner_targets.get(*id).cloned(),
             stream_output: false,
             run_commands_options: host.run_commands_options.get(*id).cloned(),
         })
@@ -1304,6 +1306,37 @@ fn rust_plans_a_run_commands_task_it_dispatches_without_a_plan() {
     position(&log, "startTasks a");
     let (result, _) = &post_run_results(&host)["a"];
     assert_eq!(result["status"], "success");
+}
+
+#[test]
+fn an_atomized_task_loads_its_target_groups_env_files() {
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::write(workspace.path().join(".env.e2e-ci"), "GROUP=g").unwrap();
+    std::fs::write(workspace.path().join(".env.t"), "OWN=t").unwrap();
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        process_env: vars(&[("NX_LOAD_DOT_ENV_FILES", "true")]),
+        hashing: Some(Arc::default()),
+        env_owner_targets: HashMap::from([(
+            "unhashed".to_string(),
+            ("e2e-ci--a".to_string(), Some("e2e-ci".to_string())),
+        )]),
+        ..Default::default()
+    };
+    let hashing = host.hashing.clone().unwrap();
+    run_on(
+        host,
+        Arc::default(),
+        true,
+        false,
+        &[("unhashed", NONE)],
+        1,
+        false,
+    );
+    assert_eq!(
+        hashing.envs.lock().unwrap()["unhashed"],
+        vars(&[("GROUP", "g"), ("NX_LOAD_DOT_ENV_FILES", "true")])
+    );
 }
 
 #[test]
