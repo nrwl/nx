@@ -1,4 +1,12 @@
 import { EventEmitter } from 'node:events';
+import {
+  ANALYZER_CANCELLED_MESSAGE,
+  analyzeProjects,
+  cancelPendingAnalysis,
+  clearCache,
+  getAnalysisTimeoutMs,
+  readCachedAnalysisResult,
+} from './analyzer-client';
 
 vi.mock('node:fs', async () => ({
   ...(await vi.importActual<any>('node:fs')),
@@ -47,23 +55,13 @@ function fakeChild(pid = 123) {
 }
 
 describe('analyzeProjects', () => {
-  let analyzeProjects: typeof import('./analyzer-client').analyzeProjects;
-  let getAnalysisTimeoutMs: typeof import('./analyzer-client').getAnalysisTimeoutMs;
-  let readCachedAnalysisResult: typeof import('./analyzer-client').readCachedAnalysisResult;
-  let ANALYZER_CANCELLED_MESSAGE: string;
-
-  beforeEach(async () => {
-    vi.resetModules();
+  beforeEach(() => {
+    cancelPendingAnalysis();
+    clearCache();
     vi.clearAllMocks();
     mocks.hashWithWorkspaceContext.mockImplementation(async () => 'files-hash');
     mocks.pluginCacheGet.mockReturnValue(undefined);
     delete process.env.NX_DOTNET_PROJECT_GRAPH_TIMEOUT;
-    ({
-      analyzeProjects,
-      getAnalysisTimeoutMs,
-      readCachedAnalysisResult,
-      ANALYZER_CANCELLED_MESSAGE,
-    } = await import('./analyzer-client'));
   });
 
   it('should stream the options then the file list over stdin and parse stdout', async () => {
@@ -139,6 +137,44 @@ describe('analyzeProjects', () => {
     expect('error' in result && result.error.message).toMatch(
       /exited with code 1: boom/
     );
+  });
+
+  it('should explain that dotnet is missing when spawning it fails with ENOENT', async () => {
+    const child = fakeChild();
+    mocks.safeSpawn.mockReturnValue(child);
+
+    const promise = analyzeProjects(['a/a.csproj']);
+    await new Promise(setImmediate);
+    child.emit(
+      'error',
+      Object.assign(new Error('spawn dotnet ENOENT'), { code: 'ENOENT' })
+    );
+
+    const result = await promise;
+    expect('error' in result && result.error.message).toMatch(
+      /The \.NET CLI \(`dotnet`\) was not found/
+    );
+  });
+
+  it('should explain that dotnet is missing when cmd.exe cannot find it on Windows', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      const child = fakeChild();
+      mocks.safeSpawn.mockReturnValue(child);
+
+      const promise = analyzeProjects(['a/a.csproj']);
+      await new Promise(setImmediate);
+      child.stderr.emit('data', "'dotnet' is not recognized");
+      child.emit('close', 9009);
+
+      const result = await promise;
+      expect('error' in result && result.error.message).toMatch(
+        /The \.NET CLI \(`dotnet`\) was not found/
+      );
+    } finally {
+      Object.defineProperty(process, 'platform', platform!);
+    }
   });
 
   it('should kill the analyzer and fail with a timeout error when it hangs', async () => {

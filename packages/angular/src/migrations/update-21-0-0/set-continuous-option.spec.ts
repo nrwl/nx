@@ -6,6 +6,14 @@ import {
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration, { continuousExecutors } from './set-continuous-option';
 
+function readTargets(tree: Tree, projectName: string) {
+  const { targets } = readProjectConfiguration(tree, projectName);
+  if (!targets) {
+    throw new Error(`Project "${projectName}" has no targets.`);
+  }
+  return targets;
+}
+
 vi.mock('@nx/devkit', async () => ({
   ...(await vi.importActual<any>('@nx/devkit')),
   formatFiles: vi.fn(),
@@ -35,7 +43,7 @@ describe('set-continuous-option migration', () => {
       await migration(tree);
 
       const project = readProjectConfiguration(tree, 'app1');
-      expect(project.targets.serve.continuous).toBe(true);
+      expect(project.targets?.serve.continuous).toBe(true);
     }
   );
 
@@ -55,7 +63,7 @@ describe('set-continuous-option migration', () => {
     await migration(tree);
 
     const project = readProjectConfiguration(tree, 'app1');
-    expect(project.targets.serve.continuous).toBe(false);
+    expect(project.targets?.serve.continuous).toBe(false);
   });
 
   it('should not modify targets using other executors', async () => {
@@ -72,7 +80,7 @@ describe('set-continuous-option migration', () => {
 
     await migration(tree);
 
-    const project = readProjectConfiguration(tree, 'app1');
-    expect(project.targets.build.continuous).toBeUndefined();
+    const { build } = readTargets(tree, 'app1');
+    expect(build.continuous).toBeUndefined();
   });
 });

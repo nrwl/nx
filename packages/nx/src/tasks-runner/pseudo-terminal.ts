@@ -75,6 +75,9 @@ export class PseudoTerminal {
     this.childProcesses.delete(cp);
     if (this.childProcesses.size === 0) {
       activePseudoTerminals.delete(this);
+      // Defensive: the native reaper closes the pty before the exit reaches
+      // here, so this normally finds it closed already.
+      this.rustPseudoTerminal.shutdown();
       if (this.initialized) {
         this.pseudoIPC.close();
         this.initialized = false;
@@ -93,7 +96,7 @@ export class PseudoTerminal {
     }: {
       cwd?: string;
       execArgv?: string[];
-      jsEnv?: Record<string, string>;
+      jsEnv?: NodeJS.ProcessEnv;
       quiet?: boolean;
       tty?: boolean;
     } = {}
@@ -103,7 +106,7 @@ export class PseudoTerminal {
       this.rustPseudoTerminal.runCommand(
         command,
         cwd,
-        jsEnv,
+        jsEnv as Record<string, string> | undefined,
         execArgv,
         quiet,
         tty
@@ -127,8 +130,8 @@ export class PseudoTerminal {
     }: {
       cwd?: string;
       execArgv?: string[];
-      jsEnv?: Record<string, string>;
-      quiet?: boolean;
+      jsEnv?: NodeJS.ProcessEnv;
+      quiet: boolean;
       commandLabel?: string;
     }
   ) {
@@ -142,7 +145,7 @@ export class PseudoTerminal {
         script,
         this.pseudoIPCPath,
         cwd,
-        jsEnv,
+        jsEnv as Record<string, string> | undefined,
         execArgv,
         quiet,
         commandLabel

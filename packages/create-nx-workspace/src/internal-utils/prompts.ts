@@ -14,6 +14,8 @@ import { isCI } from '../utils/ci/is-ci';
 import {
   Agent,
   agentDisplayMap,
+  removedAgentDisplayMap,
+  removedAgents,
   supportedAgents,
 } from '../create-workspace-options';
 import { detectAiAgentName, isAiAgent } from '../utils/ai/ai-output';
@@ -137,22 +139,27 @@ export async function determineTemplate(
 
 export async function determineAiAgents(
   parsedArgs: yargs.Arguments<{
-    aiAgents?: (Agent | 'none')[];
+    aiAgents?: string[];
     interactive?: boolean;
   }>
 ): Promise<Agent[]> {
-  if (parsedArgs.aiAgents) {
-    const filtered = parsedArgs.aiAgents.filter((a) => a !== 'none') as Agent[];
-    if (filtered.length > 0) {
-      return filtered;
+  const aiAgents = parsedArgs.aiAgents;
+  if (aiAgents) {
+    const removed = removedAgents.filter((a) => aiAgents.includes(a));
+    if (removed.length > 0) {
+      const names = removed.map((a) => removedAgentDisplayMap[a]);
+      const list = new Intl.ListFormat('en').format(names);
+      output.warn({
+        title: `Nx no longer configures ${list}. Continuing with the other agents.`,
+      });
     }
-    return [];
+    return aiAgents.filter((a): a is Agent =>
+      supportedAgents.includes(a as Agent)
+    );
   }
   const detected = detectAiAgentName();
-  // Detection is broader than what the generator can configure — `copilot-cli`
-  // is reported so CNW can switch to agent output, but has no generator branch,
-  // and `copilot` is the VS Code extension, whose branch installs Nx Console.
-  // Mirrors the same guard in nx's `ai/detect-ai-agent.ts`.
+  // Detection is broader than what the generator can configure (e.g.
+  // `copilot-cli`, `gemini`). Mirrors the guard in nx's `ai/detect-ai-agent.ts`.
   if (detected && supportedAgents.includes(detected as Agent)) {
     return [detected as Agent];
   }

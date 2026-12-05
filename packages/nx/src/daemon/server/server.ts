@@ -4,8 +4,10 @@ import { SOCKET_REFUSED_EXIT_CODE } from '../../utils/socket-refused-exit-code';
 import { createServer, Server, Socket } from 'net';
 import { join } from 'path';
 import { startAnalytics } from '../../analytics';
+import { coerceToError } from '../../project-graph/error-types';
 import { hashArray } from '../../hasher/file-hasher';
 import { hashFile } from '../../native';
+import { fileSignature } from '../../utils/file-signature';
 import {
   consumeMessagesFromSocket,
   describeMessage,
@@ -64,7 +66,9 @@ import {
 } from '../message-types/get-sync-generator-changes';
 import {
   GLOB,
+  GLOB_PLUGIN_FILES,
   isHandleGlobMessage,
+  isHandleGlobPluginFilesMessage,
   isHandleMultiGlobMessage,
   MULTI_GLOB,
 } from '../message-types/glob';
@@ -83,8 +87,10 @@ import { isRegisterProjectGraphListenerMessage } from '../message-types/register
 import {
   isHandlePostTasksExecutionMessage,
   isHandlePreTasksExecutionMessage,
+  isHandleShouldRunPostTasksExecutionMessage,
   POST_TASKS_EXECUTION,
   PRE_TASKS_EXECUTION,
+  SHOULD_RUN_POST_TASKS_EXECUTION,
 } from '../message-types/run-tasks-execution-hooks';
 import {
   GET_ESTIMATED_TASK_TIMINGS,
@@ -108,7 +114,7 @@ import { registerFileChangeListener } from './file-watching/file-change-events';
 import {
   hasRegisteredFileWatcherSockets,
   notifyFileWatcherSocketsOfError,
-  registeredFileWatcherSockets,
+  registerFileWatcherSocket,
   removeRegisteredFileWatcherSocket,
 } from './file-watching/file-watcher-sockets';
 import {
@@ -124,7 +130,11 @@ import { handleGetRegisteredSyncGenerators } from './handle-get-registered-sync-
 import { handleGetPluginCapabilities } from './handle-get-plugin-capabilities';
 import { handleSelectAffectedTasks } from './handle-select-affected-tasks';
 import { handleGetSyncGeneratorChanges } from './handle-get-sync-generator-changes';
-import { handleGlob, handleMultiGlob } from './handle-glob';
+import {
+  handleGlob,
+  handleGlobPluginFiles,
+  handleMultiGlob,
+} from './handle-glob';
 import { handleHashGlob, handleHashMultiGlob } from './handle-hash-glob';
 import { handleHashTasks, handleHashTasksUpfront } from './handle-hash-tasks';
 import {
@@ -147,6 +157,7 @@ import {
 import {
   handleRunPostTasksExecution,
   handleRunPreTasksExecution,
+  handleShouldRunPostTasksExecution,
 } from './handle-tasks-execution-hooks';
 import { handleUpdateWorkspaceContext } from './handle-update-workspace-context';
 import {
@@ -273,15 +284,13 @@ export async function handleMessage(socket: Socket, data: Buffer) {
   resetInactivityTimeout(handleInactivityTimeout);
 
   const unparsedPayload = data;
-  let payload;
   // Reply in the format the client used.
   const mode: 'json' | 'v8' = isJsonMessage(unparsedPayload) ? 'json' : 'v8';
 
   serverLogger.log(`Received raw message of length ${unparsedPayload.length}`);
 
-  try {
-    payload = parseMessage<any>(unparsedPayload);
-  } catch (e) {
+  const parsed = tryParsePayload(unparsedPayload);
+  if (!parsed) {
     await respondWithErrorAndExit(
       socket,
       `Invalid payload from the client`,
@@ -293,6 +302,7 @@ export async function handleMessage(socket: Socket, data: Buffer) {
       )
     );
   }
+  const payload = parsed?.payload;
   serverLogger.log(`Received ${mode} message of type ${payload.type}`);
 
   // A mismatch means the client reached the wrong daemon (e.g. a shared
@@ -301,7 +311,11 @@ export async function handleMessage(socket: Socket, data: Buffer) {
     try {
       assertNotForeignWorkspaceMessage(payload, workspaceRoot);
     } catch (e) {
-      await respondWithError(socket, `Workspace root mismatch`, e);
+      await respondWithError(
+        socket,
+        `Workspace root mismatch`,
+        coerceToError(e)
+      );
       return;
     }
   }
@@ -370,22 +384,55 @@ export async function handleMessage(socket: Socket, data: Buffer) {
       mode
     );
   } else if (payload.type === 'REGISTER_FILE_WATCHER') {
-    registeredFileWatcherSockets.push({ socket, config: payload.config });
-    // A client must not announce readiness until this socket is subscribed.
-    // Older clients do not request an acknowledgement and expect only changes.
-    if (payload.registrationId) {
-      await handleResult(
-        socket,
-        'REGISTER_FILE_WATCHER',
-        async () => ({
-          description: 'File watcher registered',
-          response: {
-            type: 'FILE_WATCHER_REGISTERED',
-            registrationId: payload.registrationId,
-          },
-        }),
-        mode
-      );
+    // Registration throws on an invalid include/exclude glob. That is the
+    // client's mistake, so report it to that client and keep the daemon alive
+    // for every other watcher.
+    try {
+      registerFileWatcherSocket({ socket, config: payload.config });
+      // A client must not announce readiness until this socket is subscribed.
+      // Older clients do not request an acknowledgement and expect only changes.
+      if (payload.registrationId) {
+        await handleResult(
+          socket,
+          'REGISTER_FILE_WATCHER',
+          async () => ({
+            description: 'File watcher registered',
+            response: {
+              type: 'FILE_WATCHER_REGISTERED',
+              registrationId: payload.registrationId,
+            },
+          }),
+          mode
+        );
+      }
+    } catch (error) {
+      const normalizedError =
+        error instanceof Error ? error : new Error(String(error));
+      if (payload.registrationId) {
+        serverLogger.requestLog(
+          `Rejecting file watcher registration.`,
+          normalizedError.message
+        );
+        await handleResult(
+          socket,
+          'REGISTER_FILE_WATCHER',
+          async () => ({
+            description: 'File watcher registration failed',
+            response: {
+              type: 'FILE_WATCHER_REGISTRATION_FAILED',
+              registrationId: payload.registrationId,
+              message: normalizedError.message,
+            },
+          }),
+          mode
+        );
+      } else {
+        await respondWithError(
+          socket,
+          '[REGISTER_FILE_WATCHER]',
+          normalizedError
+        );
+      }
     }
   } else if (isRegisterProjectGraphListenerMessage(payload)) {
     registeredProjectGraphListenerSockets.push(socket);
@@ -401,6 +448,13 @@ export async function handleMessage(socket: Socket, data: Buffer) {
       socket,
       MULTI_GLOB,
       () => handleMultiGlob(payload.globs, payload.exclude),
+      mode
+    );
+  } else if (isHandleGlobPluginFilesMessage(payload)) {
+    await handleResult(
+      socket,
+      GLOB_PLUGIN_FILES,
+      () => handleGlobPluginFiles(payload.plugins),
       mode
     );
   } else if (isHandleNxWorkspaceFilesMessage(payload)) {
@@ -525,6 +579,13 @@ export async function handleMessage(socket: Socket, data: Buffer) {
       socket,
       POST_TASKS_EXECUTION,
       () => handleRunPostTasksExecution(payload.context),
+      mode
+    );
+  } else if (isHandleShouldRunPostTasksExecutionMessage(payload)) {
+    await handleResult(
+      socket,
+      SHOULD_RUN_POST_TASKS_EXECUTION,
+      () => handleShouldRunPostTasksExecution(),
       mode
     );
   } else if (isHandleGetNxConsoleStatusMessage(payload)) {
@@ -659,14 +720,24 @@ function daemonIsOutdated(): string | null {
   return null;
 }
 
+const lockFiles = [
+  'package-lock.json',
+  'yarn.lock',
+  'pnpm-lock.yaml',
+  'bun.lockb',
+  'bun.lock',
+].map((file) => join(workspaceRoot, file));
+
+let existingLockSignature: string | undefined;
+
 function lockFileHashChanged(): boolean {
-  const lockFiles = [
-    join(workspaceRoot, 'package-lock.json'),
-    join(workspaceRoot, 'yarn.lock'),
-    join(workspaceRoot, 'pnpm-lock.yaml'),
-    join(workspaceRoot, 'bun.lockb'),
-    join(workspaceRoot, 'bun.lock'),
-  ];
+  // This runs every 20ms, so the lock files are hashed again only when the
+  // stat data of one of them changes.
+  const signature = lockFiles.map(fileSignature).join('|');
+  if (signature === existingLockSignature) {
+    return false;
+  }
+  existingLockSignature = signature;
 
   const existingFiles = lockFiles.filter((file) => existsSync(file));
   const lockHashes = existingFiles.map((file) => hashFile(file));
@@ -712,14 +783,26 @@ const handleWorkspaceChanges: WorkspaceChangesListener = (err, batch) => {
       return;
     }
 
+    if (!batch) {
+      throw new Error('The workspace watcher reported no changes');
+    }
     routeAppliedChanges(batch);
-  } catch (err) {
+  } catch (e) {
+    const err = coerceToError(e);
     serverLogger.watcherLog(`Unexpected workspace error`, err.message);
     console.error(err);
     workspaceWatcherError = err;
     notifyFileWatcherSocketsOfError(err);
   }
 };
+
+function tryParsePayload(data: Buffer) {
+  try {
+    return { payload: parseMessage<any>(data) };
+  } catch {
+    return undefined;
+  }
+}
 
 export async function startServer(): Promise<Server> {
   // The workspace context owns the daemon's one watch and starts it before
@@ -857,7 +940,7 @@ export async function startServer(): Promise<Server> {
 
           return resolve(server);
         } catch (err) {
-          await handleWorkspaceChanges(err, null);
+          await handleWorkspaceChanges(coerceToError(err), null);
         }
       });
     } catch (err) {

@@ -2,7 +2,6 @@ import type { TSESLint } from '@typescript-eslint/utils';
 import { ESLintUtils } from '@typescript-eslint/utils';
 import type { AST } from 'jsonc-eslint-parser';
 import { readFileSync } from 'fs';
-import { query } from '@phenomnomnominal/tsquery';
 
 import {
   ProjectConfiguration,
@@ -11,12 +10,14 @@ import {
 } from '@nx/devkit';
 import { loadTsFile, requireWithTsconfigFallback } from '@nx/js/internal';
 import {
+  getTypescriptAst,
   ImplementationResolutionError,
   PromptResolutionError,
   resolveImplementation,
   resolvePrompt,
   resolveSchema,
   SchemaResolutionError,
+  tsquery,
 } from '@nx/devkit/internal';
 import * as path from 'path';
 import { valid } from 'semver';
@@ -259,7 +260,10 @@ export function checkCollectionFileNode(
     { collectionNode: generatorsRootNode, key: 'generators' },
     { collectionNode: executorsRootNode, key: 'executors' },
     { collectionNode: buildersRootNode, key: 'builders' },
-  ].filter(({ collectionNode }) => !!collectionNode);
+  ].filter(
+    (entry): entry is { collectionNode: AST.JSONProperty; key: string } =>
+      !!entry.collectionNode
+  );
 
   for (const { collectionNode, key } of collectionNodes) {
     if (collectionNode.value.type !== 'JSONObjectExpression') {
@@ -430,7 +434,7 @@ export function validateImplementationNode(
   } else {
     const [implementationPath, identifier] =
       implementationNode.value.value.split('#');
-    let resolvedPath: string;
+    let resolvedPath: string | undefined;
 
     try {
       resolvedPath = resolveImplementation(
@@ -540,7 +544,7 @@ export function validatePackageGroup(
     if (packageGroupNode.value.type === 'JSONArrayExpression') {
       // Look at entries which are an object
       const members = packageGroupNode.value.elements.filter(
-        (x) => x.type === 'JSONObjectExpression'
+        (x) => x?.type === 'JSONObjectExpression'
       );
       // validate that the version property exists and is valid
       for (const member of members) {
@@ -655,7 +659,7 @@ export function checkIfIdentifierIsFunction(
   identifier: string
 ): boolean {
   try {
-    const ts = require('typescript');
+    const ts = getTypescriptAst();
     const sourceCode = readFileSync(filePath, 'utf-8');
     const sourceFile = ts.createSourceFile(
       filePath,
@@ -664,7 +668,7 @@ export function checkIfIdentifierIsFunction(
       true
     );
 
-    const exportedFunctions = query(
+    const exportedFunctions = tsquery.query(
       sourceFile,
       `
       FunctionDeclaration[name.text="${identifier}"][modifiers],

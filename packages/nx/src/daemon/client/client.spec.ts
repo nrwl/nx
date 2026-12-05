@@ -50,6 +50,15 @@ vi.mock('../logger', () => ({
   clientLogger: { log: vi.fn() },
 }));
 
+// handleImport loads through `require`, which loads a second DelayedSpinner
+// that the spies below never see.
+vi.mock('../../utils/handle-import', () => ({
+  handleImport: async (path: string, relativeTo?: string) =>
+    import(
+      relativeTo ? (await import('node:path')).resolve(relativeTo, path) : path
+    ),
+}));
+
 // Real by default — the probe tests below need a genuine connect errno — and
 // replaced with a fake socket only where the close handler is under test.
 vi.mock('net', async () => {

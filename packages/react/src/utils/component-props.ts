@@ -1,8 +1,9 @@
 import { ensureTypescript } from '@nx/js/internal';
 import type * as ts from 'typescript';
 import { parseComponentPropsInfo } from './ast-utils';
+import type { TypescriptAst } from '@nx/devkit/internal';
 
-let tsModule: typeof import('typescript');
+let tsModule: TypescriptAst;
 
 // TODO: candidate to refactor with the angular component story
 export function getArgsDefaultValue(property: ts.SyntaxKind): string {
@@ -45,8 +46,8 @@ export function getComponentPropDefaults(
 
   const info = parseComponentPropsInfo(sourceFile, cmpDeclaration);
 
-  let propsTypeName: string = null;
-  let inlineTypeString: string = null;
+  let propsTypeName: string | null = null;
+  let inlineTypeString: string | null = null;
   let props: {
     name: string;
     defaultValue: any;
@@ -60,8 +61,13 @@ export function getComponentPropDefaults(
   if (info) {
     propsTypeName = info.propsTypeName;
     inlineTypeString = info.inlineTypeString;
-    props = info.props.map((member) => {
+    const mappedProps = info.props.map((member) => {
       if (tsModule.isPropertySignature(member)) {
+        if (!member.type) {
+          throw new Error(
+            `Cannot determine the type of the "${member.name.getText()}" prop.`
+          );
+        }
         if (member.type.kind === tsModule.SyntaxKind.FunctionType) {
           argTypes.push({
             name: member.name.getText(),
@@ -83,7 +89,9 @@ export function getComponentPropDefaults(
         };
       }
     });
-    props = props.filter((p) => p && p.defaultValue !== undefined);
+    props = mappedProps.filter(
+      (p): p is NonNullable<typeof p> => !!p && p.defaultValue !== undefined
+    );
   }
   return { propsTypeName, inlineTypeString, props, argTypes };
 }

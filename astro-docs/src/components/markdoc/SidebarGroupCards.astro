@@ -2,6 +2,7 @@
 import { getCollection } from 'astro:content';
 import Cards from './Cards.astro';
 import LinkCard from './LinkCard.astro';
+import { slugifySidebarLabel as slugify } from '../../utils/llms';
 
 export interface Props {
   group: string;
@@ -33,14 +34,6 @@ function findGroup(
 interface LinkItem {
   label: string;
   href: string;
-}
-
-function slugify(label: string): string {
-  return label
-    .replace(/\.NET/g, 'dotnet')
-    .toLowerCase()
-    .replace(/[^a-z0-9_]+/g, '-')
-    .replace(/^-+|-+$/g, '');
 }
 
 // Build base URL path from the group prop segments

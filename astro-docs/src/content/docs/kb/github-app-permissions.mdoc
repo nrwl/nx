@@ -14,6 +14,11 @@ If your workspaces use repositories from more than one GitHub organization, see 
 The Nx Cloud GitHub App no longer requests the `Administration` (read & write) permission. It was previously required to generate new workspaces from the browser; that feature has since been removed, so we've dropped the permission to reduce the access we request.
 {% /callout %}
 
+{% callout type="note" title="Merge queues (read) permission added." %}
+Existing installations keep working without it.
+An organization owner accepts the update under **Organization settings** > **GitHub Apps** > **Nx Cloud** > **Configure** before [Nx Cloud CI can run on merge queues](/docs/kb/nx-cloud-ci-merge-queues) in that organization.
+{% /callout %}
+
 ## Required permissions
 
 Most of the permissions below are scoped to individual repositories.
@@ -26,6 +31,7 @@ Repository permissions:
 - `Contents: Read & Write`
 - `Commit Statuses: Read & Write`
 - `Issues: Read & Write`
+- `Merge queues: Read`
 - `Metadata: Read`
 - `Pull requests: Read & Write`
 - `Workflows: Read & Write`
@@ -67,6 +73,12 @@ Organization permissions:
 **Used for:** PR comments, because GitHub uses the Issues API for them (see "Pull requests" below). Also used to write labels on pull requests, which GitHub exposes through the same Issues API.
 
 **When it's used:** During CI runs and when posting status comments.
+
+### Merge queues (read)
+
+**Used for:** Receiving merge group events. GitHub sends them only to apps with this permission, and Nx Cloud CI uses them to run on merge queues.
+
+**When it's used:** When GitHub creates or removes a merge group in a repository with a `MERGE_GROUP` trigger in its pipeline files.
 
 ### Metadata (read)
 

@@ -5,13 +5,37 @@ import {
   WatcherFailedError,
 } from '../../daemon/client/client';
 import { VersionMismatchError } from '../../daemon/client/daemon-socket-messenger';
+import { normalizeWatchGlobs } from '../../daemon/server/file-watching/glob-filter';
 import { output } from '../../utils/output';
+import { isErrorLike } from '../../utils/is-error-like';
 
 export interface WatchArguments {
   projects?: string[];
   all?: boolean;
   includeDependencies?: boolean;
   includeGlobalWorkspaceFiles?: boolean;
+  /**
+   * Glob patterns for changed file paths that should re-trigger the watched
+   * command. A changed file must match at least one include pattern to count.
+   * When omitted, all files are included.
+   *
+   * Patterns are anchored at the workspace root and matched against
+   * workspace-root-relative paths, so `**\/*.ts` matches anywhere while
+   * `*.ts` only matches the workspace root itself. Negated (`!`) patterns are
+   * rejected — use {@link WatchArguments.excludeFiles} instead.
+   */
+  includeFiles?: string[];
+  /**
+   * Glob patterns for changed file paths that should never re-trigger the
+   * watched command. A file matching any exclude pattern is always ignored,
+   * even if it matched an include pattern.
+   *
+   * These are file globs, not project names — use
+   * {@link WatchArguments.projects} to choose which projects are watched.
+   * Anchoring and negation follow the same rules as
+   * {@link WatchArguments.includeFiles}.
+   */
+  excludeFiles?: string[];
   verbose?: boolean;
   command?: string;
   initialRun?: boolean;
@@ -162,6 +186,8 @@ export async function watch(args: WatchArguments) {
     'g'
   );
 
+  const command = args.command ?? '';
+
   if (!daemonClient.enabled()) {
     output.error({
       title:
@@ -172,7 +198,7 @@ export async function watch(args: WatchArguments) {
 
   if (
     args.includeGlobalWorkspaceFiles &&
-    args.command.match(projectReplacementRegex)
+    command.match(projectReplacementRegex)
   ) {
     output.error({
       title: 'Invalid command',
@@ -184,14 +210,24 @@ export async function watch(args: WatchArguments) {
     process.exit(1);
   }
 
+  let includeFiles: string[] | undefined;
+  let excludeFiles: string[] | undefined;
+  try {
+    includeFiles = normalizeWatchGlobs(args.includeFiles, '--includeFiles');
+    excludeFiles = normalizeWatchGlobs(args.excludeFiles, '--excludeFiles');
+  } catch (e) {
+    output.error({ title: isErrorLike(e) ? e.message : String(e) });
+    process.exit(1);
+  }
+
   args.verbose &&
     output.logSingleLine('running with args: ' + JSON.stringify(args));
   args.verbose && output.logSingleLine('starting watch process');
 
-  const whatToWatch = args.all ? 'all' : args.projects;
+  const whatToWatch = args.all ? 'all' : (args.projects ?? []);
 
   const batchQueue = new BatchCommandRunner(
-    args.command ?? '',
+    command,
     args.projectNameEnvName,
     args.fileChangesEnvName
   );
@@ -208,11 +244,33 @@ export async function watch(args: WatchArguments) {
     await batchQueue.enqueue(initialProjects, []);
   }
 
+  // Echoed unconditionally, not behind --verbose: when a pattern matches
+  // nothing the command simply never runs, and the terminal is otherwise
+  // silent forever. Seeing the patterns as the daemon received them, next to
+  // the anchoring rule, is what turns "nx watch is hung" into "I typed
+  // `*.ts`".
+  if (includeFiles?.length || excludeFiles?.length) {
+    output.note({
+      title: 'Watching with file filters',
+      bodyLines: [
+        ...(includeFiles?.length
+          ? [`includeFiles: ${includeFiles.map((p) => `"${p}"`).join(' ')}`]
+          : []),
+        ...(excludeFiles?.length
+          ? [`excludeFiles: ${excludeFiles.map((p) => `"${p}"`).join(' ')}`]
+          : []),
+        'Patterns are matched against workspace-root-relative paths, so use "**/*.ts" rather than "*.ts" to match nested files.',
+      ],
+    });
+  }
+
   await daemonClient.registerFileWatcher(
     {
       watchProjects: whatToWatch,
       includeDependencies: args.includeDependencies,
       includeGlobalWorkspaceFiles: args.includeGlobalWorkspaceFiles,
+      includeFiles,
+      excludeFiles,
     },
     async (err, data) => {
       if (err === 'reconnecting') {
@@ -253,9 +311,12 @@ export async function watch(args: WatchArguments) {
         // `data` is null on the error path; falling through dereferences it.
         return;
       }
+      if (!data) {
+        return;
+      }
 
       // Only pass the projects to the queue if the command has a replacement for projects
-      if (args.command.match(projectReplacementRegex)) {
+      if (command.match(projectReplacementRegex)) {
         batchQueue.enqueue(data.changedProjects, data.changedFiles);
       } else {
         batchQueue.enqueue([], data.changedFiles);

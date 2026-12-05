@@ -6,6 +6,7 @@ import * as devkit from '@nx/devkit';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AngularRspackPluginOptions } from '../models';
 import * as postcssConfiguration from '../utils/postcss-configuration';
+import type { NgRspackPlugin } from '../plugins/ng-rspack';
 import { READY_SIGNAL_PLUGIN } from '../utils/dev-server-ready-signal';
 import { isRspackV2 } from '../utils/rspack-version';
 import { handleConfigurations } from './config-utils/user-defined-config-helpers';
@@ -22,6 +23,17 @@ vi.mock('@nx/devkit', async (importOriginal) => ({
   createProjectGraphAsync: async () => null,
   readCachedProjectGraph: () => null,
 }));
+
+function findNgRspackPlugin(config: Configuration) {
+  const plugin = config.plugins?.find(
+    (candidate): candidate is NgRspackPlugin =>
+      candidate?.constructor.name === 'NgRspackPlugin'
+  );
+  if (!plugin) {
+    throw new Error('Config has no NgRspackPlugin.');
+  }
+  return plugin;
+}
 
 describe('createConfig', () => {
   const configBase: AngularRspackPluginOptions = {
@@ -235,12 +247,13 @@ describe('createConfig', () => {
       expect(configs).toHaveLength(2);
       const [browserPlugin, serverPlugin] = configs.map((config) =>
         config.plugins?.find(
-          (plugin) => plugin?.constructor.name === 'NgRspackPlugin'
+          (plugin): plugin is NgRspackPlugin =>
+            plugin?.constructor.name === 'NgRspackPlugin'
         )
       );
-      expect(browserPlugin['sharedLicenseInputs']).toBeInstanceOf(Map);
-      expect(browserPlugin['sharedLicenseInputs']).toBe(
-        serverPlugin['sharedLicenseInputs']
+      expect(browserPlugin?.['sharedLicenseInputs']).toBeInstanceOf(Map);
+      expect(browserPlugin?.['sharedLicenseInputs']).toBe(
+        serverPlugin?.['sharedLicenseInputs']
       );
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -264,12 +277,13 @@ describe('createConfig', () => {
       expect(configs).toHaveLength(2);
       const [browserPlugin, serverPlugin] = configs.map((config) =>
         config.plugins?.find(
-          (plugin) => plugin?.constructor.name === 'NgRspackPlugin'
+          (plugin): plugin is NgRspackPlugin =>
+            plugin?.constructor.name === 'NgRspackPlugin'
         )
       );
-      expect(browserPlugin['sharedAngularPlugin']).toBeDefined();
-      expect(browserPlugin['sharedAngularPlugin']).toBe(
-        serverPlugin['sharedAngularPlugin']
+      expect(browserPlugin?.['sharedAngularPlugin']).toBeDefined();
+      expect(browserPlugin?.['sharedAngularPlugin']).toBe(
+        serverPlugin?.['sharedAngularPlugin']
       );
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -357,7 +371,7 @@ describe('createConfig', () => {
         const serverExportsRule = findServerExportsRule(configs[1]);
 
         expect(serverExportsRule).toBeDefined();
-        expect(serverExportsRule.options.engineWiring).toMatchObject({
+        expect(serverExportsRule?.options.engineWiring).toMatchObject({
           mainServerEntry: join(root, 'src', 'main.server.ts'),
           baseHref: '/app/',
           // Posix-normalized by the config, so a native join would fail on
@@ -391,7 +405,7 @@ describe('createConfig', () => {
       });
 
       const manifestModuleRequest = (
-        findServerExportsRule(configs[1]).options.engineWiring as Record<
+        findServerExportsRule(configs[1])?.options.engineWiring as Record<
           string,
           unknown
         >
@@ -426,9 +440,9 @@ describe('createConfig', () => {
         });
 
         const serverExportsRule = findServerExportsRule(configs[1]);
-        expect(serverExportsRule.options.engineWiring).toBeDefined();
+        expect(serverExportsRule?.options.engineWiring).toBeDefined();
         expect(
-          (serverExportsRule.options.engineWiring as Record<string, unknown>)
+          (serverExportsRule?.options.engineWiring as Record<string, unknown>)
             .manifestModuleRequest
         ).toBeUndefined();
         expect(
@@ -487,7 +501,7 @@ describe('createConfig', () => {
         });
 
         const serverExportsRule = findServerExportsRule(configs[1]);
-        expect(serverExportsRule.options.engineWiring).toMatchObject({
+        expect(serverExportsRule?.options.engineWiring).toMatchObject({
           allowedHosts: ['example.com'],
         });
       } finally {
@@ -509,8 +523,181 @@ describe('createConfig', () => {
       });
 
       const serverExportsRule = findServerExportsRule(configs[1]);
-      expect(serverExportsRule.options.engineWiring).toBeDefined();
+      expect(serverExportsRule?.options.engineWiring).toBeDefined();
     } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 10000);
+
+  it('should reload on source changes only for SSR apps served by a separate server', async () => {
+    const root = await createSsrProjectRoot();
+    vi.stubEnv('WEBPACK_SERVE', 'true');
+    try {
+      const [forkedSsrConfig] = await _createConfig({
+        ...configBase,
+        root,
+        server: './src/main.server.ts',
+        ssr: { entry: './src/server.ts' },
+      });
+      expect((forkedSsrConfig.devServer || {}).watchFiles).toEqual([
+        './src/**/*.*',
+        './public/**/*.*',
+      ]);
+
+      const [devServerSsrConfig] = await _createConfig({
+        ...configBase,
+        root,
+        server: './src/main.server.ts',
+        ssr: { entry: './src/server.ts', serveFromDevServer: true },
+      });
+      const [browserOnlyConfig] = await _createConfig({ ...configBase, root });
+      for (const config of [devServerSsrConfig, browserOnlyConfig]) {
+        expect(config.devServer).not.toHaveProperty('watchFiles');
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 10000);
+
+  it('should keep devServer overrides off the server build while serving', async () => {
+    const root = await createSsrProjectRoot();
+    vi.stubEnv('WEBPACK_SERVE', 'true');
+    try {
+      const [browserConfig, serverConfig] = await _createConfig(
+        {
+          ...configBase,
+          root,
+          server: './src/main.server.ts',
+          ssr: { entry: './src/server.ts' },
+        },
+        { devServer: { headers: { 'x-override': '1' } } }
+      );
+
+      expect(browserConfig.devServer).toMatchObject({
+        headers: { 'x-override': '1' },
+      });
+      expect(serverConfig.devServer).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 10000);
+
+  it('should warn once per process that serving SSR from a separate server is deprecated', async () => {
+    // A fresh module, since earlier tests already printed the warning.
+    vi.resetModules();
+    const { _createConfig: createFreshConfig } =
+      await import('./create-config.js');
+    const root = await createSsrProjectRoot();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const deprecationWarnings = () =>
+      warnSpy.mock.calls.filter(([message]) =>
+        String(message).includes('Serving SSR from a separate server')
+      );
+    const options: AngularRspackPluginOptions = {
+      ...configBase,
+      root,
+      server: './src/main.server.ts',
+      ssr: { entry: './src/server.ts' },
+    };
+    try {
+      await createFreshConfig(options);
+      vi.stubEnv('WEBPACK_SERVE', 'true');
+      await createFreshConfig({
+        ...options,
+        ssr: { entry: './src/server.ts', serveFromDevServer: true },
+      });
+      await createFreshConfig({ ...configBase, root });
+      // Graph creation inside `rspack serve` inherits its environment.
+      global.NX_GRAPH_CREATION = true;
+      await createFreshConfig(options);
+      delete global.NX_GRAPH_CREATION;
+      expect(deprecationWarnings()).toHaveLength(0);
+
+      await createFreshConfig(options);
+      await createFreshConfig(options);
+      expect(deprecationWarnings()).toEqual([
+        [
+          'WARNING: Serving SSR from a separate server on PORT is deprecated and will be removed in Nx 25. Set "ssr.serveFromDevServer: true" in the createConfig options to serve SSR from the dev server.',
+        ],
+      ]);
+    } finally {
+      delete global.NX_GRAPH_CREATION;
+      vi.unstubAllEnvs();
+      warnSpy.mockRestore();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 20000);
+
+  it.each([
+    ['prerender', { prerender: { discoverRoutes: true } }],
+    ['appShell', { appShell: true }],
+  ])(
+    'should prerender with %s only outside the dev server',
+    async (_option, prerenderOptions) => {
+      const root = await createSsrProjectRoot();
+      const hasPrerenderPlugin = (config: Configuration) =>
+        config.plugins?.some(
+          (plugin) => plugin?.constructor.name === 'PrerenderPlugin'
+        );
+      const options: AngularRspackPluginOptions = {
+        ...configBase,
+        root,
+        server: './src/main.server.ts',
+        ssr: { entry: './src/server.ts' },
+        ...prerenderOptions,
+      };
+      try {
+        const [, buildServerConfig] = await _createConfig(options);
+        expect(hasPrerenderPlugin(buildServerConfig)).toBe(true);
+
+        vi.stubEnv('WEBPACK_SERVE', 'true');
+        const [, serveServerConfig] = await _createConfig(options);
+        expect(hasPrerenderPlugin(serveServerConfig)).toBe(false);
+      } finally {
+        vi.unstubAllEnvs();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+    10000
+  );
+
+  it('should leave documents to the SSR middleware only with ssr.serveFromDevServer while serving', async () => {
+    const root = await createSsrProjectRoot();
+    vi.stubEnv('WEBPACK_SERVE', 'true');
+    try {
+      const ssrOptions: AngularRspackPluginOptions = {
+        ...configBase,
+        root,
+        server: './src/main.server.ts',
+      };
+      const [devServerSsrConfig] = await _createConfig({
+        ...ssrOptions,
+        ssr: { entry: './src/server.ts', serveFromDevServer: true },
+      });
+      expect(devServerSsrConfig.devServer).toMatchObject({
+        historyApiFallback: false,
+        devMiddleware: { index: false },
+      });
+
+      const [forkedSsrConfig] = await _createConfig({
+        ...ssrOptions,
+        ssr: { entry: './src/server.ts' },
+      });
+      const [browserOnlyConfig] = await _createConfig({ ...configBase, root });
+      for (const config of [forkedSsrConfig, browserOnlyConfig]) {
+        expect(config.devServer).toMatchObject({
+          historyApiFallback: expect.objectContaining({
+            index: '/index.html',
+          }),
+        });
+        expect((config.devServer || {}).devMiddleware).not.toHaveProperty(
+          'index'
+        );
+      }
+    } finally {
+      vi.unstubAllEnvs();
       await rm(root, { recursive: true, force: true });
     }
   }, 10000);
@@ -529,7 +716,7 @@ describe('createConfig', () => {
       });
 
       const serverExportsRule = findServerExportsRule(configs[1]);
-      expect(serverExportsRule.options.engineWiring).toMatchObject({
+      expect(serverExportsRule?.options.engineWiring).toMatchObject({
         allowedHosts: [
           'example.com',
           '*.example.com',
@@ -541,7 +728,7 @@ describe('createConfig', () => {
         ],
       });
       expect(
-        (serverExportsRule.options.engineWiring as Record<string, unknown>)
+        (serverExportsRule?.options.engineWiring as Record<string, unknown>)
           .disableHostCheck
       ).toBeUndefined();
     } finally {
@@ -566,7 +753,7 @@ describe('createConfig', () => {
       });
 
       const serverExportsRule = findServerExportsRule(configs[1]);
-      expect(serverExportsRule.options.engineWiring).toMatchObject({
+      expect(serverExportsRule?.options.engineWiring).toMatchObject({
         allowedHosts: [
           'example.com',
           '*.example.com',
@@ -597,7 +784,7 @@ describe('createConfig', () => {
       });
 
       const serverExportsRule = findServerExportsRule(configs[1]);
-      expect(serverExportsRule.options.engineWiring).toMatchObject({
+      expect(serverExportsRule?.options.engineWiring).toMatchObject({
         allowedHosts: ['localhost', '*.localhost', '127.0.0.1', '[::1]'],
         disableHostCheck: true,
       });
@@ -629,7 +816,7 @@ describe('createConfig', () => {
         });
 
         const serverExportsRule = findServerExportsRule(configs[1]);
-        expect(serverExportsRule.options.engineWiring).toMatchObject({
+        expect(serverExportsRule?.options.engineWiring).toMatchObject({
           allowedHosts: [
             'localhost',
             '*.localhost',
@@ -722,7 +909,7 @@ describe('createConfig', () => {
 
       const serverExportsRule = findServerExportsRule(configs[1]);
       expect(serverExportsRule).toBeDefined();
-      expect(serverExportsRule.options.engineWiring).toBeUndefined();
+      expect(serverExportsRule?.options.engineWiring).toBeUndefined();
       expect(warnSpy).toHaveBeenCalledWith(
         expect.stringContaining(
           'Locale inlining ("localize") disables the "@angular/ssr" application engine wiring'
@@ -812,7 +999,12 @@ describe('createConfig', () => {
           outputDirs.map((dir) => join(root, 'dist', dir))
         );
         expect(
-          configs[0].plugins?.some((plugin) => plugin?.[READY_SIGNAL_PLUGIN])
+          configs[0].plugins?.some(
+            (plugin) =>
+              !!plugin &&
+              READY_SIGNAL_PLUGIN in plugin &&
+              !!plugin[READY_SIGNAL_PLUGIN]
+          )
         ).toBe(true);
         expect(warnSpy).not.toHaveBeenCalled();
       },
@@ -905,10 +1097,9 @@ describe('createConfig', () => {
     const configs = await _createConfig(configBase);
 
     expect(configs).toHaveLength(1);
-    const browserPlugin = configs[0].plugins?.find(
-      (plugin) => plugin?.constructor.name === 'NgRspackPlugin'
-    );
-    expect(browserPlugin['sharedAngularPlugin']).toBeUndefined();
+    expect(
+      findNgRspackPlugin(configs[0])['sharedAngularPlugin']
+    ).toBeUndefined();
   }, 10000);
 
   it('should turn lazy compilation off on rspack 2 unless overridden, keep overrides off the server, and leave it unset on rspack 1', async () => {
@@ -1275,12 +1466,11 @@ describe('createConfig', () => {
 
         const plugins = config[0].plugins;
         const NgRspackPlugin = plugins?.find(
-          (plugin) => plugin?.constructor.name === 'NgRspackPlugin'
+          (plugin): plugin is NgRspackPlugin =>
+            plugin?.constructor.name === 'NgRspackPlugin'
         );
         expect(NgRspackPlugin).toBeDefined();
-        expect(
-          NgRspackPlugin['pluginOptions'] as AngularRspackPluginOptions
-        ).toEqual(
+        expect(NgRspackPlugin?.pluginOptions).toEqual(
           expect.objectContaining({
             browser: `./src/${fileNameSegment}.main.ts`,
             skipTypeChecking,

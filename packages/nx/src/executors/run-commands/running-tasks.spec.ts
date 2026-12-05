@@ -1,5 +1,6 @@
 import * as figures from 'figures';
 import { EventEmitter } from 'events';
+import { join } from 'path';
 import { stripVTControlCharacters } from 'util';
 import type { MockInstance } from 'vitest';
 import { output } from '../../utils/output';
@@ -38,7 +39,7 @@ vi.mock('../../native', async (importOriginal) => ({
 
 import { PseudoTerminal } from '../../tasks-runner/pseudo-terminal';
 import { runCommands, type RunCommandsOptions } from './run-commands.impl';
-import { ParallelRunningTasks } from './running-tasks';
+import { ParallelRunningTasks, processEnv } from './running-tasks';
 
 function captureStdout(cb: () => void): string {
   const original = process.stdout.write;
@@ -321,5 +322,34 @@ describe('run-commands completion', () => {
     const { code, terminalOutput } = await task.getResults();
     expect(code).toBe(143);
     expect(stripVTControlCharacters(terminalOutput)).not.toContain('> second');
+  });
+});
+
+describe('processEnv', () => {
+  const localBin = join('node_modules', '.bin');
+  const originalPlatform = process.platform;
+  const setPlatform = (value: NodeJS.Platform) =>
+    Object.defineProperty(process, 'platform', { value });
+
+  afterEach(() => setPlatform(originalPlatform));
+
+  it('adds the local bin folders to PATH when a lowercase path comes first', () => {
+    setPlatform('linux');
+    const env = processEnv(false, process.cwd(), {}, undefined, {
+      path: 'lower',
+      PATH: 'upper',
+    });
+    expect(env.PATH).toContain(localBin);
+    expect(env.path).toBe('lower');
+  });
+
+  it('adds the local bin folders to the last PATH-like key on Windows', () => {
+    setPlatform('win32');
+    const env = processEnv(false, process.cwd(), {}, undefined, {
+      PATH: 'first',
+      Path: 'last',
+    });
+    expect(env.Path).toContain(localBin);
+    expect(env.PATH).toBe('first');
   });
 });

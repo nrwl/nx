@@ -13,8 +13,14 @@ import {
   workspaceDataDirectory,
   applyTestFileDirectives,
   quoteShellArg,
+  createConfigFileTargetResolver,
+  assertUniqueConfigTargetNames,
+  type ConfigFileEntry,
+  type ConfigFileTargetNames,
+  type ConfigFileTargets,
 } from '@nx/devkit/internal';
 import {
+  escapeGlob,
   CreateNodesContext,
   createNodesFromFiles,
   CreateNodes,
@@ -47,6 +53,7 @@ import {
   type RawTsconfigJsonCache,
 } from '@nx/js/internal';
 import { getInstalledJestMajorVersion } from '../utils/versions';
+import { jestConfigFileNamePatterns } from '../utils/config/config-file';
 import { createRequire } from 'node:module';
 
 // Node passes a stand-in require, without a cache, require.extensions or
@@ -80,6 +87,16 @@ export interface JestPluginOptions {
    * @default true when disableJestRuntime is false, false otherwise
    */
   useJestResolver?: boolean;
+  /**
+   * Maps a config file name in a project root to the targets that run it,
+   * e.g. `{ "jest.config.e2e.ts": { "target": "e2e", "ci": "e2e-ci" } }`. A
+   * string value is shorthand for `{ "target": <value> }`. A file other than
+   * `jest.config.<ext>` infers a CI target only from its entry's `ci`. An entry
+   * for `jest.config.<ext>` overrides `targetName` and `ciTargetName` for that
+   * file, and a field it leaves out falls back to the top-level option. Names
+   * must match `jest.config*.{cjs,mjs,js,cts,mts,ts}`.
+   */
+  configFiles?: Record<string, string | ConfigFileEntry>;
 }
 
 type IsolatedModulesResult = {
@@ -89,7 +106,7 @@ type IsolatedModulesResult = {
 
 type JestTargets = Awaited<ReturnType<typeof buildJestTargets>>;
 
-const jestConfigGlob = '**/jest.config.{cjs,mjs,js,cts,mts,ts}';
+const jestConfigGlob = '**/jest.config*.{cjs,mjs,js,cts,mts,ts}';
 
 export const createNodes: CreateNodes<JestPluginOptions> = [
   jestConfigGlob,
@@ -109,36 +126,56 @@ export const createNodes: CreateNodes<JestPluginOptions> = [
       context.workspaceRoot
     );
 
-    options = normalizeOptions(options);
+    const resolveTargetNames = createConfigFileTargetResolver(
+      '@nx/jest/plugin',
+      options?.configFiles,
+      jestConfigFileNamePatterns,
+      {
+        target: {
+          name: 'targetName',
+          value: options?.targetName,
+          default: 'test',
+        },
+        ci: { name: 'ciTargetName', value: options?.ciTargetName },
+      }
+    );
+    const normalizedOptions = normalizeOptions(options);
 
     const packageManager = detectPackageManager(context.workspaceRoot);
     const pmc = getPackageManagerCommand(packageManager);
 
-    const { roots: projectRoots, configFiles: validConfigFiles } =
-      configFiles.reduce(
-        (acc, configFile) => {
-          const potentialRoot = dirname(configFile);
-          if (
-            checkIfConfigFileShouldBeProject(
-              configFile,
-              potentialRoot,
-              isInPackageManagerWorkspaces,
-              context
-            )
-          ) {
-            acc.roots.push(potentialRoot);
-            acc.configFiles.push(configFile);
-          }
-          return acc;
-        },
-        {
-          roots: [],
-          configFiles: [],
-        } as {
-          roots: string[];
-          configFiles: string[];
-        }
+    const projectRoots: string[] = [];
+    const validConfigFiles: string[] = [];
+    const configFileTargets: JestConfigFileTargets[] = [];
+    const configFileIndexesByRoot = new Map<string, number[]>();
+    for (const configFile of configFiles) {
+      const fileTargets = getConfigFileTargets(
+        configFile,
+        normalizedOptions,
+        resolveTargetNames
       );
+      const potentialRoot = dirname(configFile);
+      if (
+        !fileTargets ||
+        !checkIfConfigFileShouldBeProject(
+          configFile,
+          potentialRoot,
+          isInPackageManagerWorkspaces,
+          context
+        )
+      ) {
+        continue;
+      }
+      let rootIndexes = configFileIndexesByRoot.get(potentialRoot);
+      if (!rootIndexes) {
+        rootIndexes = [];
+        configFileIndexesByRoot.set(potentialRoot, rootIndexes);
+      }
+      rootIndexes.push(validConfigFiles.length);
+      projectRoots.push(potentialRoot);
+      validConfigFiles.push(configFile);
+      configFileTargets.push(fileTargets);
+    }
 
     const lockFilePattern = getLockFileName(packageManager);
 
@@ -193,7 +230,7 @@ export const createNodes: CreateNodes<JestPluginOptions> = [
 
     const hashes = await calculateHashesForCreateNodes(
       projectRoots,
-      options,
+      normalizedOptions,
       context,
       loadedConfigs.map(({ externalFiles }) => [
         lockFilePattern,
@@ -201,34 +238,69 @@ export const createNodes: CreateNodes<JestPluginOptions> = [
       ])
     );
 
+    const builtTargets = new Map<number, Promise<JestTargets>>();
+    const getTargets = (idx: number): Promise<JestTargets> => {
+      let targets = builtTargets.get(idx);
+      if (!targets) {
+        targets = buildOrReadCachedTargets(idx);
+        builtTargets.set(idx, targets);
+      }
+      return targets;
+    };
+    const buildOrReadCachedTargets = async (
+      idx: number
+    ): Promise<JestTargets> => {
+      const configFilePath = validConfigFiles[idx];
+      const fileTargets = configFileTargets[idx];
+      // Config files in one root share the root's hash
+      const hash = hashes[idx] + configFilePath;
+      const loadedConfig = loadedConfigs[idx];
+      if ('error' in loadedConfig) {
+        throw loadedConfig.error;
+      }
+      let jestTargets = targetsCache.get(hash);
+      if (!jestTargets) {
+        jestTargets = await buildJestTargets(
+          loadedConfig.rawConfig,
+          loadedConfig.needsDtsInputs,
+          configFilePath,
+          projectRoots[idx],
+          fileTargets.options,
+          fileTargets.jestCommand,
+          context,
+          presetCache,
+          pmc
+        );
+        targetsCache.set(hash, jestTargets);
+      }
+      return jestTargets;
+    };
+    // A failed sibling reports its own error, so it infers nothing here.
+    const getInferredTargets = async (
+      idx: number
+    ): Promise<ConfigFileTargets> => ({
+      configFile: validConfigFiles[idx],
+      isDefault: configFileTargets[idx].isDefault,
+      targetNames: Object.keys(
+        (await getTargets(idx).catch(() => null))?.targets ?? {}
+      ),
+    });
+
     try {
       return await createNodesFromFiles(
-        async (configFilePath, options, context, idx) => {
+        async (_configFilePath, _options, _context, idx) => {
           const projectRoot = projectRoots[idx];
-          const hash = hashes[idx];
-          const loadedConfig = loadedConfigs[idx];
-          if ('error' in loadedConfig) {
-            throw loadedConfig.error;
-          }
-          const { rawConfig, needsDtsInputs } = loadedConfig;
-
-          if (!targetsCache.has(hash)) {
-            targetsCache.set(
-              hash,
-              await buildJestTargets(
-                rawConfig,
-                needsDtsInputs,
-                configFilePath,
-                projectRoot,
-                options,
-                context,
-                presetCache,
-                pmc
+          assertUniqueConfigTargetNames(
+            '@nx/jest/plugin',
+            projectRoot,
+            await getInferredTargets(idx),
+            await Promise.all(
+              (configFileIndexesByRoot.get(projectRoot) ?? []).map(
+                getInferredTargets
               )
-            );
-          }
-
-          const { targets, metadata } = targetsCache.get(hash);
+            )
+          );
+          const { targets, metadata } = await getTargets(idx);
 
           return {
             projects: {
@@ -241,7 +313,7 @@ export const createNodes: CreateNodes<JestPluginOptions> = [
           };
         },
         validConfigFiles,
-        options,
+        normalizedOptions,
         context
       );
     } finally {
@@ -251,6 +323,37 @@ export const createNodes: CreateNodes<JestPluginOptions> = [
 ];
 
 export const createNodesV2 = createNodes;
+
+interface JestConfigFileTargets {
+  isDefault: boolean;
+  options: NormalizedJestPluginOptions;
+  jestCommand: string;
+}
+
+/** The targets a config file infers, or undefined when it infers none. */
+function getConfigFileTargets(
+  configFile: string,
+  options: NormalizedJestPluginOptions,
+  resolveTargetNames: (fileName: string) => ConfigFileTargetNames | undefined
+): JestConfigFileTargets | undefined {
+  const fileName = posix.basename(configFile);
+  const names = resolveTargetNames(fileName);
+  if (!names) {
+    return undefined;
+  }
+  return {
+    isDefault: names.isDefault,
+    options: {
+      ...options,
+      targetName: names.target,
+      ciTargetName: names.ci,
+      ...(names.isDefault ? {} : { ciGroupName: undefined }),
+    },
+    jestCommand: names.isDefault
+      ? 'jest'
+      : `jest --config ${quoteShellArg(fileName)}`,
+  };
+}
 
 function buildPackageJsonWorkspacesMatcher(
   workspaceRoot: string
@@ -310,7 +413,8 @@ async function buildJestTargets(
   needsDtsInputs: boolean,
   configFilePath: string,
   projectRoot: string,
-  options: JestPluginOptions,
+  options: NormalizedJestPluginOptions,
+  jestCommand: string,
   context: CreateNodesContext,
   presetCache: Record<string, unknown>,
   pmc: ReturnType<typeof getPackageManagerCommand>
@@ -331,7 +435,7 @@ async function buildJestTargets(
   };
 
   const target: TargetConfiguration = (targets[options.targetName] = {
-    command: 'jest',
+    command: jestCommand,
     options: {
       cwd: projectRoot,
       // Jest registers ts-node with module CJS https://github.com/SimenB/jest/blob/v29.6.4/packages/jest-config/src/readConfigFileAndSetRootDir.ts#L117-L119
@@ -395,7 +499,7 @@ async function buildJestTargets(
     target.outputs = outputs;
     cache = target.cache = cacheable;
 
-    if (options?.ciTargetName) {
+    if (options?.ciTargetName && groupName !== null) {
       const { specs, testMatch } = await getTestPaths(
         projectRoot,
         rawConfig,
@@ -403,7 +507,7 @@ async function buildJestTargets(
         context,
         presetCache
       );
-      const targetGroup = [];
+      const targetGroup: string[] = [];
       const dependsOn: TargetConfiguration['dependsOn'] = [];
       metadata = {
         targetGroups: {
@@ -442,7 +546,7 @@ async function buildJestTargets(
 
         targets[targetName] = applyTestFileDirectives(
           {
-            command: `jest --runTestsByPath ${quoteShellArg(relativePath)}`,
+            command: `${jestCommand} --runTestsByPath ${quoteShellArg(relativePath)}`,
             cache,
             inputs,
             outputs,
@@ -505,7 +609,7 @@ async function buildJestTargets(
       config = await readConfig(
         {
           _: [],
-          $0: undefined,
+          $0: '',
         },
         // Jest resolves a relative rootDir only when it reads the file itself.
         rawConfig.rootDir ? { ...rawConfig, rootDir } : rawConfig,
@@ -526,7 +630,7 @@ async function buildJestTargets(
     target.outputs = outputs;
     cache = target.cache = cacheable;
 
-    if (options?.ciTargetName) {
+    if (options?.ciTargetName && groupName !== null) {
       // nx-ignore-next-line
       const { default: Runtime } = requireJestUtil<
         typeof import('jest-runtime')
@@ -555,7 +659,7 @@ async function buildJestTargets(
       const testPaths = new Set(specs.tests.map(({ path }) => path).sort());
 
       if (testPaths.size > 0) {
-        const targetGroup = [];
+        const targetGroup: string[] = [];
         metadata = {
           targetGroups: {
             [groupName]: targetGroup,
@@ -592,7 +696,7 @@ async function buildJestTargets(
           });
           targets[targetName] = applyTestFileDirectives(
             {
-              command: `jest --runTestsByPath ${quoteShellArg(relativePath)}`,
+              command: `${jestCommand} --runTestsByPath ${quoteShellArg(relativePath)}`,
               cache,
               inputs,
               outputs,
@@ -648,7 +752,7 @@ async function buildJestTargets(
 }
 
 async function getInputs(
-  namedInputs: NxJsonConfiguration['namedInputs'],
+  namedInputs: NonNullable<NxJsonConfiguration['namedInputs']>,
   rawConfig: any,
   rootDir: string,
   projectRoot: string,
@@ -758,7 +862,7 @@ function resolvePresetInputWithoutJestResolver(
   rootDir: string,
   projectRoot: string,
   workspaceRoot: string
-): TargetConfiguration['inputs'][number] | null {
+): NonNullable<TargetConfiguration['inputs']>[number] | null {
   if (!presetValue) return null;
 
   const presetPath = replaceRootDirInPath(rootDir, presetValue);
@@ -786,7 +890,7 @@ function resolvePresetInputWithJestResolver(
   jestResolve: typeof import('jest-resolve').default,
   moduleDirectories?: string[],
   modulePaths?: string[]
-): TargetConfiguration['inputs'][number] | null {
+): NonNullable<TargetConfiguration['inputs']>[number] | null {
   if (!presetValue) return null;
 
   let presetPath = replaceRootDirInPath(rootDir, presetValue);
@@ -837,9 +941,9 @@ function classifyResolvedPath(
     relative(absoluteProjectRoot, absolutePath)
   );
   if (relToProject.startsWith('..')) {
-    return joinPathFragments('{workspaceRoot}', relToWorkspace);
+    return `{workspaceRoot}/${escapeGlob(relToWorkspace)}`;
   }
-  return joinPathFragments('{projectRoot}', relToProject);
+  return `{projectRoot}/${escapeGlob(relToProject)}`;
 }
 
 function extractPackageName(value: string): string {
@@ -904,8 +1008,9 @@ function createJestResolveFilePathResolver(
   const absoluteProjectRoot = resolve(workspaceRoot, projectRoot);
   const cache = new Map<string, FilePathInput>();
   return (filePath: string): FilePathInput => {
-    if (cache.has(filePath)) {
-      return cache.get(filePath);
+    const cached = cache.get(filePath);
+    if (cached !== undefined) {
+      return cached;
     }
 
     const resolvedPath = replaceRootDirInPath(rootDir, filePath);
@@ -973,10 +1078,12 @@ function isPathOutside(relativePath: string): boolean {
   );
 }
 
-function normalizeOptions(options: JestPluginOptions): JestPluginOptions {
-  options ??= {};
-  options.targetName ??= 'test';
-  return options;
+type NormalizedJestPluginOptions = JestPluginOptions & { targetName: string };
+
+function normalizeOptions(
+  options: JestPluginOptions | undefined
+): NormalizedJestPluginOptions {
+  return { ...options, targetName: options?.targetName ?? 'test' };
 }
 
 let resolvedJestPaths: Record<string, string>;

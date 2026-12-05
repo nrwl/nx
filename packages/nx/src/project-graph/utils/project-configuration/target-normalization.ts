@@ -8,6 +8,7 @@ import {
   parseExecutor,
 } from '../../../command-line/run/executor-utils';
 import { readJsonFile } from '../../../utils/fileutils';
+import type { PackageJson } from '../../../utils/package-json';
 import { toProjectName } from '../../../config/to-project-name';
 import {
   isProjectWithExistingNameError,
@@ -33,11 +34,14 @@ import { join } from 'path';
 export function validateProject(
   project: ProjectConfiguration,
   // name -> project
-  knownProjects: Record<string, ProjectConfiguration>
-) {
+  knownProjects: Record<string, ProjectConfiguration>,
+  workspaceRoot: string
+): asserts project is ProjectConfiguration & { name: string } {
   if (!project.name) {
     try {
-      const { name } = readJsonFile(join(project.root, 'package.json'));
+      const { name } = readJsonFile<PackageJson>(
+        join(workspaceRoot, project.root, 'package.json')
+      );
       if (!name) {
         throw new Error(`Project at ${project.root} has no name provided.`);
       }
@@ -45,7 +49,8 @@ export function validateProject(
     } catch {
       throw new ProjectWithNoNameError(project.root);
     }
-  } else if (
+  }
+  if (
     knownProjects[project.name] &&
     knownProjects[project.name].root !== project.root
   ) {
@@ -127,6 +132,7 @@ const KNOWN_ULTRACACHE_KEYS = new Set<string>([
   'collectStats',
   'ignoreReads',
   'ignoreWrites',
+  'includeUnstableFiles',
   NX_SPREAD_TOKEN,
 ]);
 
@@ -187,7 +193,7 @@ function validateTargetUltracache(
   for (const key of Object.keys(ultracache)) {
     if (!KNOWN_ULTRACACHE_KEYS.has(key)) {
       errors.push(
-        `"ultracache.${key}" for target ${where} is not an ultracache option. Supported options are "mode", "collectStats", "ignoreReads" and "ignoreWrites".`
+        `"ultracache.${key}" for target ${where} is not an ultracache option. Supported options are "mode", "collectStats", "ignoreReads", "ignoreWrites" and "includeUnstableFiles".`
       );
     }
   }
@@ -206,13 +212,13 @@ function validateTargetUltracache(
     );
   }
 
-  if (
-    ultracache.collectStats !== undefined &&
-    typeof ultracache.collectStats !== 'boolean'
-  ) {
-    errors.push(
-      `"ultracache.collectStats" for target ${where} must be a boolean, but it is ${describeUltracacheValue(ultracache.collectStats)}.`
-    );
+  for (const key of ['collectStats', 'includeUnstableFiles'] as const) {
+    const value = ultracache[key];
+    if (value !== undefined && typeof value !== 'boolean') {
+      errors.push(
+        `"ultracache.${key}" for target ${where} must be a boolean, but it is ${describeUltracacheValue(value)}.`
+      );
+    }
   }
 
   for (const key of ['ignoreReads', 'ignoreWrites'] as const) {
@@ -319,7 +325,9 @@ export function validateAndNormalizeProjectRootMap(
     const project = projectRootMap[root];
     // We're setting `// targets` as a comment `targets` is empty due to Project Crystal.
     // Strip it before returning configuration for usage.
-    if (project['// targets']) delete project['// targets'];
+    if ('// targets' in project && project['// targets']) {
+      delete project['// targets'];
+    }
 
     // We initially did this in the project.json plugin, but
     // that resulted in project.json files without names causing
@@ -342,7 +350,7 @@ export function validateAndNormalizeProjectRootMap(
     }
 
     try {
-      validateProject(project, projects);
+      validateProject(project, projects, workspaceRoot);
       projects[project.name] = project;
     } catch (e) {
       if (isProjectWithNoNameError(e)) {

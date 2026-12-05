@@ -1,13 +1,13 @@
 import { homedir } from 'os';
 import { join } from 'path';
+import { lt, major, prerelease, valid } from 'semver';
 import { parse as parseToml } from 'smol-toml';
 import {
   AgentDefinition,
   HANDOFFS_DIR_NAME,
   MIGRATE_RUNS_RELATIVE_DIR,
+  type VersionOutputReading,
 } from './types';
-
-// --- Claude Code ---------------------------------------------------------
 
 function claudeCodeWellKnownPaths(): string[] {
   if (process.platform === 'win32') {
@@ -18,13 +18,21 @@ function claudeCodeWellKnownPaths(): string[] {
 }
 
 /**
- * The run directory names Nx will interpolate into a permission rule. A rule
- * is a gitignore pattern, which reads `*?[]\` as syntax, and `--allowedTools`
- * splits its value on commas and spaces, so a name carrying any of those
- * would change what the rule authorizes rather than what it names. The
- * leading character rejects `.` and `..`.
+ * The run directory names Nx will interpolate into a permission rule. Claude
+ * Code reads a rule's path as a gitignore pattern, with `*?[]\` as syntax, and
+ * Copilot CLI and Grok Build read it as a glob. `--allowedTools` also splits
+ * its value on commas and spaces, so a name carrying any of those would change
+ * what the rule authorizes rather than what it names. The leading character
+ * rejects `.` and `..`.
  */
 const RULE_SAFE_RUN_DIR_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
+
+function runHandoffsPattern(runDirName: string): string | null {
+  if (!RULE_SAFE_RUN_DIR_NAME.test(runDirName)) {
+    return null;
+  }
+  return `${MIGRATE_RUNS_RELATIVE_DIR}/${runDirName}/${HANDOFFS_DIR_NAME}/**`;
+}
 
 /**
  * Pre-authorizes the handoff write. Claude Code's default permission mode
@@ -46,10 +54,8 @@ const RULE_SAFE_RUN_DIR_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 export function claudeCodeHandoffAllowedTools(
   runDirName: string
 ): string | null {
-  if (!RULE_SAFE_RUN_DIR_NAME.test(runDirName)) {
-    return null;
-  }
-  return `Edit(${MIGRATE_RUNS_RELATIVE_DIR}/${runDirName}/${HANDOFFS_DIR_NAME}/**)`;
+  const pattern = runHandoffsPattern(runDirName);
+  return pattern === null ? null : `Edit(${pattern})`;
 }
 
 export const claudeCodeDefinition: AgentDefinition = {
@@ -58,8 +64,6 @@ export const claudeCodeDefinition: AgentDefinition = {
   binaryNames: ['claude'],
   wellKnownPaths: claudeCodeWellKnownPaths,
 };
-
-// --- OpenAI Codex --------------------------------------------------------
 
 function codexWellKnownPaths(): string[] {
   return [];
@@ -99,8 +103,6 @@ const codexDefinition: AgentDefinition = {
   wellKnownPaths: codexWellKnownPaths,
 };
 
-// --- OpenCode ------------------------------------------------------------
-
 function opencodeWellKnownPaths(): string[] {
   if (process.platform === 'win32') {
     return [];
@@ -125,12 +127,123 @@ export const opencodeDefinition: AgentDefinition = {
   displayName: 'OpenCode',
   binaryNames: ['opencode'],
   wellKnownPaths: opencodeWellKnownPaths,
+  readVersionOutput: readOpencodeVersionOutput,
 };
 
-// --- Registry ------------------------------------------------------------
+// Earlier 2.x releases can leave `--prompt` unsent, and a prerelease's version
+// doesn't say whether it has the fix:
+// https://github.com/anomalyco/opencode/pull/51938
+const OPENCODE_2_MIN_VERSION = '2.0.19';
+
+// 1.x prints a bare version and 2.x `opencode v<version>`. 2.x prereleases
+// are versioned 0.0.0-*, so the shape tells the releases apart, not the number.
+function readOpencodeVersionOutput(stdout: string): VersionOutputReading {
+  const firstLine = stdout.split(/\r?\n/)[0].trim();
+  if (firstLine.startsWith('opencode v')) {
+    const version = firstLine.slice('opencode v'.length);
+    if (!valid(version) || prerelease(version) !== null) {
+      return {
+        kind: 'unsupported',
+        reason: `OpenCode ${version} is not a stable release, so Nx can't tell whether it sends its starting prompt; install a stable release of OpenCode, ${OPENCODE_2_MIN_VERSION} or later`,
+      };
+    }
+    if (lt(version, OPENCODE_2_MIN_VERSION)) {
+      return {
+        kind: 'unsupported',
+        reason: `OpenCode ${version} can leave its starting prompt unsent; update OpenCode to ${OPENCODE_2_MIN_VERSION} or later`,
+      };
+    }
+    return { kind: 'launchable', details: { opencodeMajor: 2 } };
+  }
+  return /^\d+\.\d+\.\d+/.test(firstLine)
+    ? { kind: 'launchable', details: { opencodeMajor: 1 } }
+    : { kind: 'unrecognized' };
+}
+
+// The install script's default for a non-root user. On Windows the script
+// installs through WinGet instead.
+function copilotCliWellKnownPaths(): string[] {
+  if (process.platform === 'win32') {
+    return [];
+  }
+  return [join(homedir(), '.local', 'bin', 'copilot')];
+}
+
+/**
+ * Pre-authorizes the handoff write, as {@link claudeCodeHandoffAllowedTools}
+ * does for Claude Code. Copilot CLI matches a relative path by its trailing
+ * segments, so the rule also admits this run's handoffs path nested anywhere
+ * in the workspace, which nx never reads. An absolute path would put the
+ * workspace path, glob syntax included, into the rule.
+ */
+export function copilotCliHandoffAllowTool(runDirName: string): string | null {
+  const pattern = runHandoffsPattern(runDirName);
+  return pattern === null ? null : `write(${pattern})`;
+}
+
+const copilotCliDefinition: AgentDefinition = {
+  id: 'copilot',
+  displayName: 'GitHub Copilot CLI',
+  binaryNames: ['copilot'],
+  wellKnownPaths: copilotCliWellKnownPaths,
+  // AWS Copilot CLI also installs a `copilot` binary.
+  readVersionOutput: (stdout) =>
+    stdout.startsWith('GitHub Copilot CLI ')
+      ? { kind: 'launchable', details: {} }
+      : { kind: 'unrecognized' },
+};
+
+// The install scripts' default locations.
+function antigravityWellKnownPaths(): string[] {
+  if (process.platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA;
+    return localAppData ? [join(localAppData, 'agy', 'bin', 'agy.exe')] : [];
+  }
+  return [join(homedir(), '.local', 'bin', 'agy')];
+}
+
+const antigravityDefinition: AgentDefinition = {
+  id: 'antigravity',
+  displayName: 'Antigravity CLI',
+  binaryNames: ['agy'],
+  wellKnownPaths: antigravityWellKnownPaths,
+};
+
+// The install scripts' default location.
+function grokWellKnownPaths(): string[] {
+  const grokHome = process.env.GROK_HOME || join(homedir(), '.grok');
+  const binary = process.platform === 'win32' ? 'grok.exe' : 'grok';
+  return [join(grokHome, 'bin', binary)];
+}
+
+// Prints `grok 2.0.9 (<commit>, public 1.0.100) [unified]`. The 1.x CLI it
+// replaces installs a `grok` binary too, and so do unrelated products.
+function readGrokVersionOutput(stdout: string): VersionOutputReading {
+  const version = valid(/^grok (\S+) \(/.exec(stdout)?.[1]);
+  if (version === null) {
+    return { kind: 'unrecognized' };
+  }
+  return major(version) >= 2
+    ? { kind: 'launchable', details: {} }
+    : {
+        kind: 'unsupported',
+        reason: `Nx supports Grok Build 2.0 or later and this is ${version}; run \`grok update --channel unified\` to update it`,
+      };
+}
+
+const grokDefinition: AgentDefinition = {
+  id: 'grok',
+  displayName: 'Grok Build',
+  binaryNames: ['grok'],
+  wellKnownPaths: grokWellKnownPaths,
+  readVersionOutput: readGrokVersionOutput,
+};
 
 export const AGENT_DEFINITIONS: readonly AgentDefinition[] = [
   claudeCodeDefinition,
   codexDefinition,
   opencodeDefinition,
+  copilotCliDefinition,
+  antigravityDefinition,
+  grokDefinition,
 ];
