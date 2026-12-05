@@ -71,7 +71,7 @@ pub struct TaskStatic {
     pub hash: Option<String>,
     /// `hashTaskCommand`, set when the task has no custom hasher and may hash in Rust
     pub command_hash: Option<String>,
-    /// `getOwnerTargetForTask` where it is not the task's own target
+    /// `getOwnerTargetForTask`, where it found an atomized target group
     pub env_owner_target: Option<(String, Option<String>)>,
     /// `getTaskLaunchSettings`' `streamOutput`
     pub stream_output: bool,
@@ -488,6 +488,7 @@ impl Orchestrator {
     ) -> Rc<Self> {
         let schedule = TasksSchedule::new(Arc::clone(&graph), config.probed_producers.clone());
         let task_envs = TaskEnvs::new(config.workspace_root.clone(), config.process_env.clone());
+        let env_files = RefCell::new(DotEnvFiles::new(&config.process_env.0));
         Rc::new(Self {
             host,
             st: RefCell::new(State {
@@ -506,7 +507,7 @@ impl Orchestrator {
             http_cache_source,
             hashing,
             task_envs: Arc::new(task_envs),
-            env_files: RefCell::default(),
+            env_files,
             pid: std::process::id(),
             batch_pids: LivePids::default(),
             wake: Notify::new(),
