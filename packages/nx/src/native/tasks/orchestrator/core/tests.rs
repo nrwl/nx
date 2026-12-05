@@ -1485,10 +1485,24 @@ fn prints_the_command_as_get_printable_command_args_for_task_does() {
         Some("run p:t --a=1 b c")
     );
     // JS spreads what it finds, or throws
+    for (unparsed, printed) in [
+        (r#""""#, "run p:t"),
+        (r#""ab""#, "run p:t a b"),
+        (
+            r#"[1, null, true, [2, null], {}]"#,
+            "run p:t 1  true 2, [object Object]",
+        ),
+    ] {
+        let json = format!(r#"{{"overrides":{{"__overrides_unparsed__":{unparsed}}}}}"#);
+        assert_eq!(
+            super::printable_command(&task("t", None), &json).as_deref(),
+            Some(printed),
+            "{json}"
+        );
+    }
     for json in [
         r#"{"overrides":{}}"#,
-        r#"{"overrides":{"__overrides_unparsed__":"ab"}}"#,
-        r#"{"overrides":{"__overrides_unparsed__":[1]}}"#,
+        r#"{"overrides":{"__overrides_unparsed__":1}}"#,
     ] {
         assert_eq!(
             super::printable_command(&task("t", None), json),
