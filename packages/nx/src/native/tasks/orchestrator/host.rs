@@ -682,12 +682,6 @@ impl HostCalls<'_> {
         .await
     }
 
-    /// `SharedRunningTask`, whose exit is reported back
-    pub async fn start_shared_task(&self, task_id: &str) -> anyhow::Result<()> {
-        self.call_unit("startSharedTask", json!({ "taskId": task_id }))
-            .await
-    }
-
     pub async fn shared_readiness_check(&self, task_id: &str) -> anyhow::Result<SharedCheck> {
         self.call("sharedReadinessCheck", json!({ "taskId": task_id }))
             .await

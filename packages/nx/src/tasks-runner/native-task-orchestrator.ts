@@ -623,15 +623,25 @@ export class NativeTaskOrchestrator {
         this.nativeRunningTasks.delete(task.id);
         throw e;
       });
-    // One JS started or follows in another process
+    // One JS started
     const runningTask = this.runningTasks.get(task.id);
-    if (!start.started || runningTask) {
+    if (!start.started || start.shared || runningTask) {
       this.nativeRunningTasks.delete(task.id);
     }
     if (!start.started) {
       return new NoopChildProcess({
         code: 1,
         terminalOutput: start.terminalOutput,
+      });
+    }
+    if (start.shared) {
+      return new SharedRunningTask(this.runningTasksService!, task.id, {
+        // Disposed: its own polling still hears the other process end
+        stopped: this.native
+          .continuousTaskExitHandled(task.id)
+          .catch(() => new Promise<void>(() => {})),
+        detach: () =>
+          void this.native.killContinuousTask(task.id).catch(() => {}),
       });
     }
     if (runningTask) {
@@ -1900,15 +1910,6 @@ export class NativeTaskOrchestrator {
       readinessFailure: string | null;
       print: boolean;
     }) => this.continuousTaskOutput(args),
-
-    startSharedTask: async ({ taskId }: { taskId: string }) => {
-      const runningTask = new SharedRunningTask(
-        this.runningTasksService!,
-        taskId
-      );
-      this.runningTasks.set(taskId, runningTask);
-      this.trackContinuousExit(this.task(taskId), runningTask, false);
-    },
 
     sharedReadinessCheck: async ({ taskId }: { taskId: string }) => {
       const task = this.task(taskId);
