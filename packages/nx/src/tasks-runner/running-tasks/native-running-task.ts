@@ -78,7 +78,9 @@ export class NativeRunningTask implements RunningTask {
       return;
     }
     this.exit = { code, terminalOutput };
-    this.notifyExit();
+    if (!this.earlyOutput) {
+      this.notifyExit();
+    }
   }
 
   private notifyExit(): void {
