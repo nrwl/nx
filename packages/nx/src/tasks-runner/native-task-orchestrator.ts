@@ -881,13 +881,11 @@ export class NativeTaskOrchestrator {
   private async startContinuous({
     taskId,
     isLastTask,
-    jsHandle,
     env,
     jsProbes,
   }: {
     taskId: string;
     isLastTask: boolean;
-    jsHandle: boolean;
     env: Record<string, string>;
     jsProbes: boolean;
   }): Promise<{ plan: NativePlan | null }> {
@@ -898,11 +896,10 @@ export class NativeTaskOrchestrator {
       this.readySignal ??= new ReadySignalServer();
       Object.assign(launch.env, await this.readySignal.env(taskId));
     }
-    // A log check reads the output of a process JS started. A JS handle
-    // keeps running what a run-commands `readyWhen` run leaves after its match.
+    // A log check reads the output of a process JS started
     const plan =
       launch.readyWhen?.kind !== 'logMatches'
-        ? this.plan(task, launch.streamOutput, launch.env, jsHandle)
+        ? this.plan(task, launch.streamOutput, launch.env)
         : undefined;
     if (plan) {
       if (jsProbes) {
@@ -1197,18 +1194,11 @@ export class NativeTaskOrchestrator {
   private plan(
     task: Task,
     streamOutput: boolean,
-    env: NodeJS.ProcessEnv,
-    declineReadyWhen = false
+    env: NodeJS.ProcessEnv
   ): NativePlan | undefined {
     const context = this.launchContext();
     return (
-      planNativeRunCommands(
-        context,
-        task,
-        streamOutput,
-        env,
-        declineReadyWhen
-      ) ??
+      planNativeRunCommands(context, task, streamOutput, env) ??
       planNativeFork(context, task, streamOutput, env, () =>
         this.fullTaskGraphJson()
       )
@@ -1887,7 +1877,6 @@ export class NativeTaskOrchestrator {
     startContinuous: (args: {
       taskId: string;
       isLastTask: boolean;
-      jsHandle: boolean;
       env: Record<string, string>;
       jsProbes: boolean;
     }) => this.startContinuous(args),

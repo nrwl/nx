@@ -629,7 +629,6 @@ impl HostCalls<'_> {
         &self,
         task_id: &str,
         is_last_task: bool,
-        js_handle: bool,
         env: &HashMap<String, String>,
         js_probes: bool,
     ) -> anyhow::Result<ContinuousStart> {
@@ -638,7 +637,6 @@ impl HostCalls<'_> {
             json!({
                 "taskId": task_id,
                 "isLastTask": is_last_task,
-                "jsHandle": js_handle,
                 "env": env,
                 "jsProbes": js_probes,
             }),

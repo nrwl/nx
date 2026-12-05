@@ -199,8 +199,7 @@ export function planNativeRunCommands(
   context: TaskLaunchContext,
   task: Task,
   streamOutput: boolean,
-  env: NodeJS.ProcessEnv,
-  declineReadyWhen = false
+  env: NodeJS.ProcessEnv
 ):
   | (PlainCommandsPlan & {
       kind: 'commands';
@@ -240,7 +239,6 @@ export function planNativeRunCommands(
     return undefined;
   }
   if (!plan) return undefined;
-  if (declineReadyWhen && plan.readyWhen.length > 0) return undefined;
   if (streamOutput) {
     output.logCommand(getPrintableCommandArgsForTask(task).join(' '));
   }
