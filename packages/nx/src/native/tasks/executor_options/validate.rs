@@ -105,7 +105,7 @@ fn set_property_default(
     }
     // An invalid default is left unset
     if let Some(default) = default {
-        match validate_property(name, default, Some(schema), definitions) {
+        match validate_property(name, default, Some(schema), definitions, 0) {
             Ok(()) => opts.set(name, default.clone()),
             Err(Fail::Thrown(_)) => {}
             Err(unknown) => return Err(unknown),
@@ -139,14 +139,13 @@ fn resolve_definition<'a>(
     }
 }
 
-/// `schema.properties ?? {}`, as `Object.keys` and lookups read it
+/// `schema.properties ?? {}`. Lookups in any other value find what it inherits,
+/// such as a number's `toFixed`
 fn properties_of(schema: &JsValue) -> Check<Option<&Object>> {
     match field(schema, "properties") {
         Some(JsValue::Object(properties)) => Ok(Some(properties)),
-        Some(JsValue::String(_) | JsValue::Array(_)) => {
-            unmirrored("JS reads properties that are not an object")
-        }
-        _ => Ok(None),
+        None | Some(JsValue::Null) => Ok(None),
+        Some(_) => unmirrored("JS reads properties that are not an object"),
     }
 }
 
@@ -178,6 +177,7 @@ pub(super) fn validate_object(
     opts: &Object,
     schema: &JsValue,
     definitions: Option<&JsValue>,
+    depth: usize,
 ) -> Check {
     if *schema == JsValue::Null {
         return unmirrored("JS reads anyOf of a null schema");
@@ -190,7 +190,7 @@ pub(super) fn validate_object(
         let mut passed = false;
         let mut unknown = None;
         for alternative in alternatives {
-            match validate_object(opts, alternative, definitions) {
+            match validate_object(opts, alternative, definitions, depth + 1) {
                 Ok(()) => passed = true,
                 Err(Fail::Thrown(e)) => errors.push(e),
                 Err(e) => unknown = unknown.or(Some(e)),
@@ -213,7 +213,7 @@ pub(super) fn validate_object(
         let mut matches = vec![];
         let mut errors = vec![];
         for alternative in alternatives {
-            match validate_object(opts, alternative, definitions) {
+            match validate_object(opts, alternative, definitions, depth + 1) {
                 Ok(()) => matches.push(alternative.stringify()),
                 Err(Fail::Thrown(e)) => errors.push(e),
                 Err(unknown) => return Err(unknown),
@@ -275,17 +275,17 @@ pub(super) fn validate_object(
                     return thrown(format!("'{key}' is not found in schema"));
                 }
                 Some(additional @ (JsValue::Object(_) | JsValue::Array(_) | JsValue::Null)) => {
-                    validate_property(&key, value, Some(additional), definitions)?
+                    validate_property(&key, value, Some(additional), definitions, depth + 1)?
                 }
                 _ => {}
             }
         }
     }
     for (key, value) in opts.entries() {
-        validate_property(&key, value, known(&key), definitions)?;
+        validate_property(&key, value, known(&key), definitions, depth + 1)?;
         for (pattern, schema) in patterns.into_iter().flat_map(Object::entries) {
             if test(&pattern, &key)? {
-                validate_property(&key, value, Some(schema), definitions)?;
+                validate_property(&key, value, Some(schema), definitions, depth + 1)?;
             }
         }
     }
@@ -319,11 +319,18 @@ fn passing(
     schema: &JsValue,
     rules: &[JsValue],
     definitions: Option<&JsValue>,
+    depth: usize,
 ) -> (usize, Option<Fail>) {
     let mut passed = 0;
     let mut unknown = None;
     for rule in rules {
-        match validate_property(name, value, Some(&with_type(schema, rule)), definitions) {
+        match validate_property(
+            name,
+            value,
+            Some(&with_type(schema, rule)),
+            definitions,
+            depth + 1,
+        ) {
             Ok(()) => passed += 1,
             Err(Fail::Thrown(_)) => {}
             Err(e) => unknown = unknown.or(Some(e)),
@@ -332,15 +339,23 @@ fn passing(
     (passed, unknown)
 }
 
+/// Past this, a `$ref` cycle would overflow the stack, where JS's answer
+/// depends on how deep its own stack is
+const MAX_DEPTH: usize = 256;
+
 fn validate_property(
     name: &str,
     value: &JsValue,
     schema: Option<&JsValue>,
     definitions: Option<&JsValue>,
+    depth: usize,
 ) -> Check {
     let Some(schema) = schema.filter(|s| s.truthy()) else {
         return Ok(());
     };
+    if depth > MAX_DEPTH {
+        return unmirrored("JS may overflow its stack on this schema");
+    }
     let schema = match field(schema, "$ref").filter(|r| r.truthy()) {
         Some(reference) => resolve_definition(reference, definitions)?,
         None => schema,
@@ -350,7 +365,7 @@ fn validate_property(
         let JsValue::Array(rules) = rules else {
             return thrown("Invalid schema file. oneOf must be an array.".into());
         };
-        let (passed, unknown) = passing(name, value, schema, rules, definitions);
+        let (passed, unknown) = passing(name, value, schema, rules, definitions, depth);
         if let Some(unknown) = unknown.filter(|_| passed < 2) {
             return Err(unknown);
         }
@@ -363,7 +378,7 @@ fn validate_property(
         let JsValue::Array(rules) = rules else {
             return thrown("Invalid schema file. anyOf must be an array.".into());
         };
-        let (passed, unknown) = passing(name, value, schema, rules, definitions);
+        let (passed, unknown) = passing(name, value, schema, rules, definitions, depth);
         if let Some(unknown) = unknown.filter(|_| passed == 0) {
             return Err(unknown);
         }
@@ -378,7 +393,13 @@ fn validate_property(
         };
         // `every` stops at the first rule that fails
         for rule in rules {
-            match validate_property(name, value, Some(&with_type(schema, rule)), definitions) {
+            match validate_property(
+                name,
+                value,
+                Some(&with_type(schema, rule)),
+                definitions,
+                depth + 1,
+            ) {
                 Ok(()) => {}
                 Err(Fail::Thrown(_)) => return invalid_schema(name, schema),
                 Err(unknown) => return Err(unknown),
@@ -410,8 +431,13 @@ fn validate_property(
                 for ty in types {
                     let mut rule = Object::default();
                     rule.set("type", ty.clone());
-                    match validate_property(name, value, Some(&JsValue::Object(rule)), definitions)
-                    {
+                    match validate_property(
+                        name,
+                        value,
+                        Some(&JsValue::Object(rule)),
+                        definitions,
+                        depth + 1,
+                    ) {
                         Ok(()) => passed = true,
                         Err(Fail::Thrown(_)) => {}
                         Err(e) => unknown = unknown.or(Some(e)),
@@ -529,13 +555,19 @@ fn validate_property(
                 Some(JsValue::Array(tuple)) => {
                     for (i, value) in values.iter().enumerate() {
                         if let Some(item) = tuple.get(i) {
-                            validate_property(name, value, Some(item), definitions)?;
+                            validate_property(name, value, Some(item), definitions, depth + 1)?;
                             continue;
                         }
                         match field(schema, "additionalItems") {
                             Some(JsValue::Bool(false)) => return invalid_schema(name, schema),
                             Some(additional @ (JsValue::Object(_) | JsValue::Array(_))) => {
-                                validate_property(name, value, Some(additional), definitions)?
+                                validate_property(
+                                    name,
+                                    value,
+                                    Some(additional),
+                                    definitions,
+                                    depth + 1,
+                                )?
                             }
                             _ => {}
                         }
@@ -546,7 +578,7 @@ fn validate_property(
                     let any = JsValue::Object(Object::default());
                     let items = items.filter(|i| i.truthy()).unwrap_or(&any);
                     values.iter().try_for_each(|value| {
-                        validate_property(name, value, Some(items), definitions)
+                        validate_property(name, value, Some(items), definitions, depth + 1)
                     })
                 }
             }
@@ -565,7 +597,7 @@ fn validate_property(
             if !is(ty, "object") {
                 return invalid_schema(name, schema);
             }
-            validate_object(object, schema, definitions)
+            validate_object(object, schema, definitions, depth + 1)
         }
     }
 }
