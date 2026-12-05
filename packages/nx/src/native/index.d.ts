@@ -1541,6 +1541,10 @@ export interface NativeOrchestratorOptions {
   initiatingTaskIds: Array<string>
   /** `initiatingProject` */
   initiatingProject?: string
+  /** Where ready signals go, when a task signals and Rust takes them */
+  readySignalSocket?: string
+  /** Why JS could not give a socket */
+  readySignalSocketError?: string
   hashingDeferredTaskIds: Array<string>
   probedProducers: Record<string, Array<string>>
   /** `getReadyProducerIds` per task, from the full graph */
