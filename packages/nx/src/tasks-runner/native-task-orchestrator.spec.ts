@@ -373,7 +373,10 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
       plan: vi.fn(() => plan),
       launchContext: () => ({}),
       trackContinuousExit: () => {},
-      startReadinessProbe(taskId: string) {
+      startReadinessProbe(
+        this: { runningTasks: Map<string, unknown> },
+        taskId: string
+      ) {
         probes.push([taskId, this.runningTasks.get(taskId)]);
       },
       ...fields,
