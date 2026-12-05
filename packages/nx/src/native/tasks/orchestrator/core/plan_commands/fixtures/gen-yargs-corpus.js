@@ -1,0 +1,85 @@
+// What normalizeArgs' yargsParser call reads from random `__unparsed__`
+// arrays. yargs-corpus.json is generate(js) with the defaults;
+// parity-corpora.spec.ts checks JS still gives it. After `nx build nx`:
+// node gen-yargs-corpus.js > yargs-corpus.json
+const COUNT = 2000;
+const SEED = 7;
+
+function generate({ normalizeArgs }, count = COUNT, seed0 = SEED) {
+  let seed = seed0 >>> 0;
+  const rand = () => {
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let t = seed;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const pick = (xs) => xs[Math.floor(rand() * xs.length)];
+  const prefixes = ['', '-', '-', '-', '-', '--', '--', '---'];
+  const pieces = [
+    'a',
+    'b',
+    'x',
+    'p',
+    'e',
+    'E',
+    '1',
+    '5',
+    '0',
+    '.',
+    '.',
+    '=',
+    '=',
+    '-',
+    '_',
+    '\n',
+    '\r',
+    String.fromCharCode(0x2028),
+    'é',
+    "'",
+    '"',
+    ' ',
+    'true',
+    'no-',
+    'ab',
+    '3000',
+    'e5',
+    '.5',
+    '1.',
+    '1e',
+    '-1',
+    '_x',
+  ];
+  const whole = ['--', '-', '---', '-1.5', '-.5', 'true', '--no-', '-1'];
+  const arg = () => {
+    if (rand() < 0.1) return pick(whole);
+    let s = pick(prefixes);
+    const n = Math.floor(rand() * 5);
+    for (let i = 0; i < n; i++) s += pick(pieces);
+    return s;
+  };
+  const cases = [];
+  for (let i = 0; i < count; i++) {
+    const args = Array.from({ length: 1 + Math.floor(rand() * 4) }, arg);
+    const { unparsedCommandArgs } = normalizeArgs({
+      command: 'x',
+      __unparsed__: args,
+    });
+    cases.push({ args, parsed: unparsedCommandArgs });
+  }
+  return cases;
+}
+
+module.exports = { generate };
+
+if (require.main === module) {
+  const nx = require('path').resolve(__dirname, '../../../../../../..');
+  const { normalizeArgs } = require(
+    `${nx}/dist/src/executors/run-commands/run-commands.impl.js`
+  );
+  const [count, seed] = process.argv.slice(2).map(Number);
+  const cases = generate({ normalizeArgs }, count, seed);
+  // A case a line, so a regenerated corpus diffs case by case
+  const lines = cases.map((c) => JSON.stringify(c)).join(',\n');
+  process.stdout.write(`[\n${lines}\n]\n`);
+}

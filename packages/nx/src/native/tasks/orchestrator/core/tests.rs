@@ -1356,8 +1356,8 @@ fn rust_plans_the_run_commands_tasks_it_reads_exactly() {
         process_env: vars(&[("PATH", "/usr/bin:/bin")]),
         run_commands_options: HashMap::from([
             ("b".to_string(), input(r#"["--x=1"]"#)),
-            // A short option is left to `runTask`
-            ("c".to_string(), input(r#"["-x"]"#)),
+            // yargs reads this key off a JS object
+            ("c".to_string(), input(r#"["--constructor"]"#)),
         ]),
         ..Default::default()
     };

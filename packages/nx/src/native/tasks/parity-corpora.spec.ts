@@ -3,7 +3,10 @@ import { join } from 'path';
 import * as dotenv from 'dotenv';
 import { expand } from 'dotenv-expand';
 import { normalizeExecutorSchema } from '../../command-line/run/executor-utils';
-import { planPlainCommands } from '../../executors/run-commands/run-commands.impl';
+import {
+  normalizeArgs,
+  planPlainCommands,
+} from '../../executors/run-commands/run-commands.impl';
 import { logger } from '../../utils/logger';
 import { combineOptionsForExecutor } from '../../utils/params';
 
@@ -54,6 +57,15 @@ describe('the corpora Rust replays', () => {
       ).toEqual(corpus('orchestrator/core/plan_commands'));
     }
   );
+
+  it('hold what normalizeArgs parses from unparsed args', () => {
+    const {
+      generate,
+    } = require('./orchestrator/core/plan_commands/fixtures/gen-yargs-corpus.js');
+    expect(generate({ normalizeArgs })).toEqual(
+      corpus('orchestrator/core/plan_commands', 'yargs-corpus.json')
+    );
+  });
 
   it('hold what dotenv and dotenv-expand return', () => {
     const { generate } = require('./dotenv/fixtures/gen-corpus.js');

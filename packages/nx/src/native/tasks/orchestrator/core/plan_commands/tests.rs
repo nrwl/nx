@@ -122,12 +122,11 @@ fn expands_dollar_patterns_as_string_replace_does() {
 #[test]
 fn leaves_what_it_cannot_read_exactly_to_js() {
     for (unparsed, reason) in [
-        (r#"["-f"]"#, "'-f' is a short option"),
         (
             r#"["--constructor"]"#,
             "yargs looks 'constructor' up on JS objects",
         ),
-        (r#"["--a\nb"]"#, "yargs' patterns stop at a line break"),
+        (r#"["-a😀"]"#, "JS splits '-a😀' into UTF-16 code units"),
     ] {
         let input = format!(
             r#"{{ "overrides": {{ "__overrides_unparsed__": {unparsed} }}, "options": {{ "command": "echo" }} }}"#
@@ -206,6 +205,91 @@ fn parses_long_options_as_yargs_does() {
     );
 }
 
+#[test]
+fn forwards_and_reads_short_options_as_plan_plain_commands_does() {
+    let input = |unparsed: &str, command: &str| {
+        format!(
+            r#"{{ "overrides": {{ "__overrides_unparsed__": {unparsed} }}, "options": {{ "command": {command:?} }} }}"#
+        )
+    };
+    // What `planPlainCommands` plans for each
+    for (unparsed, command, want) in [
+        (
+            r#"["-p", "3000", "-abc", "-n5"]"#,
+            "serve",
+            "serve -p 3000 -abc -n5",
+        ),
+        (
+            r#"["-p", "3000"]"#,
+            "serve --port={args.p}",
+            "serve --port=3000",
+        ),
+        (r#"["-x", "--a\nb=c"]"#, "echo", "echo -x --a\nb=c"),
+    ] {
+        let planned = plan(&input(unparsed, command), &[]).unwrap();
+        assert_eq!(planned.commands, [want], "{unparsed}");
+    }
+}
+
+#[test]
+fn parses_short_options_and_line_breaks_as_yargs_does() {
+    // What `normalizeArgs` returns for each
+    for (args, want) in [
+        (&["-=.x=y", "-k"][..], r#"{"_":[],"k":true}"#),
+        (&["-a.b=c"], r#"{"_":[],"a.b":"c"}"#),
+        (&["-a.=b=c"], r#"{"_":[],"a.":"b=c"}"#),
+        (&["-a.b", "v"], r#"{"_":[],"a.b":"v"}"#),
+        (&["-a.b", "-v"], r#"{"_":[],"a.b":true,"v":true}"#),
+        (&["-p", "3000"], r#"{"_":[],"p":"3000"}"#),
+        (&["-abc=1"], r#"{"_":[],"a":true,"b":true,"c":"1"}"#),
+        (&["-n5"], r#"{"_":[],"n":"5"}"#),
+        (&["-a-"], r#"{"_":[],"a":"-"}"#),
+        (&["-p", "--", "q"], r#"{"_":["q"],"p":"--"}"#),
+        (&["-x\u{2028}y"], r#"{"_":[],"x":"\u2028y"}"#),
+        (&["-a.b\u{2028}=c"], r#"{"_":[],"a.b":true}"#),
+        (&["--a\nb=c"], r#"{"_":[],"a":true}"#),
+        (&["--a=b\nc"], r#"{"_":[],"a":"b\nc"}"#),
+        (&["--no-x\ny"], r#"{"_":[],"x":false}"#),
+        (&["--\nx"], r#"{"_":["--\nx"]}"#),
+        (&["-ab", "-1"], r#"{"_":[],"a":true,"b":"-1"}"#),
+        (&["-ab", "--"], r#"{"_":[],"a":true,"b":"--"}"#),
+    ] {
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let got = JsValue::Object(parse_unparsed(&args).unwrap()).stringify();
+        let got: Value = serde_json::from_str(&got).unwrap();
+        assert_eq!(
+            got,
+            serde_json::from_str::<Value>(want).unwrap(),
+            "{args:?}"
+        );
+    }
+}
+
+/// Replays what `normalizeArgs` parses from random `__unparsed__` arrays, from
+/// `fixtures/gen-yargs-corpus.js`, which `parity-corpora.spec.ts` keeps in step
+#[test]
+fn parses_unparsed_args_as_yargs_does_on_a_corpus() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        args: Vec<String>,
+        parsed: Value,
+    }
+    let text = include_str!("fixtures/yargs-corpus.json");
+    let cases: Vec<Case> = serde_json::from_str(text).unwrap();
+    let mut failures = 0;
+    for case in &cases {
+        let got = parse_unparsed(&case.args).map(|argv| JsValue::Object(argv).stringify());
+        let got: Option<Value> = got.ok().map(|json| serde_json::from_str(&json).unwrap());
+        if got.as_ref() != Some(&case.parsed) {
+            failures += 1;
+            if failures < 10 {
+                eprintln!("{:?}\n  got  {got:?}\n  want {}", case.args, case.parsed);
+            }
+        }
+    }
+    assert_eq!(failures, 0, "of {}", cases.len());
+}
+
 /// Replays `planPlainCommands`' plans after `combineOptionsForExecutor` for
 /// random input, from `fixtures/gen-corpus.js`: `fixtures/corpus.json`, which
 /// `parity-corpora.spec.ts` keeps in step with JS, or `PLAN_COMMANDS_CORPUS`
@@ -273,5 +357,5 @@ fn matches_plan_plain_commands_on_a_corpus() {
     eprintln!("Left to JS: {left_to_js:#?}");
     assert_eq!(failures, 0);
     // Declining is always safe, so only this catches a slide into it
-    assert!(planned >= 78, "Rust plans only {planned} of the corpus");
+    assert!(planned >= 83, "Rust plans only {planned} of the corpus");
 }
