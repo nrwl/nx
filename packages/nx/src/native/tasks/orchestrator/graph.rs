@@ -15,6 +15,7 @@ pub struct OrchestratorTask {
     pub project: String,
     pub target: String,
     pub configuration: Option<String>,
+    pub project_root: Option<String>,
     pub continuous: bool,
     pub parallelism: bool,
     pub cache: bool,

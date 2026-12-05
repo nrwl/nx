@@ -20,7 +20,7 @@ use crate::native::tasks::types::TaskGraph;
 
 use super::core::{
     BatchGraph, EstimatesSource, LivePids, Orchestrator, OrchestratorConfig, ProbeVerdict,
-    ProducerWait, ReadyWait, RemoteCache, RemoteCacheSource, StartOutcome, TaskStatic,
+    ProcessEnv, ProducerWait, ReadyWait, RemoteCache, RemoteCacheSource, StartOutcome, TaskStatic,
     kill_live_pids,
 };
 use super::graph::{IndexedTaskGraph, OrchestratorTaskGraph};
@@ -84,12 +84,17 @@ pub struct NativeOrchestratorTaskStatic {
     pub hash: Option<String>,
     /// `hashTaskCommand`, for a task without a custom hasher
     pub command_hash: Option<String>,
+    /// `getOwnerTargetForTask` where it is not the task's own target
+    pub env_owner_target: Option<Vec<String>>,
 }
 
 #[napi(object)]
 pub struct NativeOrchestratorOptions {
     /// Something in JS listens for task pids; see `TaskIOService`
     pub notify_task_pids: bool,
+    /// Something in JS listens for task hash inputs; see `TaskIOService`
+    pub collect_task_inputs: bool,
+    pub workspace_root: String,
     pub parallel: u32,
     pub bail: bool,
     pub do_not_skip_cache: bool,
@@ -324,6 +329,10 @@ impl NativeTaskOrchestrator {
                 overrides_hash: s.overrides_hash,
                 hash: s.hash,
                 command_hash: s.command_hash,
+                env_owner_target: s.env_owner_target.and_then(|t| {
+                    let mut t = t.into_iter();
+                    Some((t.next()?, t.next()))
+                }),
             })
             .collect();
         let config = OrchestratorConfig {
@@ -335,6 +344,14 @@ impl NativeTaskOrchestrator {
             tui_enabled: options.tui_enabled,
             pty_supported: pty_supported(),
             color_supported: options.color_supported,
+            workspace_root: options.workspace_root.into(),
+            // `process.env` writes reach the process's env
+            process_env: ProcessEnv(Arc::new(
+                std::env::vars_os()
+                    .map(|(k, v)| (k.to_string_lossy().into(), v.to_string_lossy().into()))
+                    .collect(),
+            )),
+            collect_task_inputs: options.collect_task_inputs,
             cache_failures: options.cache_failures,
             batch_option: options.batch,
             initiating_task_ids: options.initiating_task_ids.into_iter().collect(),

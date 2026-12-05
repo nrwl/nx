@@ -4,7 +4,7 @@ import { join } from 'path';
 import type { ProjectGraph } from '../config/project-graph';
 import type { TaskGraph } from '../config/task-graph';
 import { BatchMessageType } from './batch/batch-messages';
-import { envOverlay, NativeTaskOrchestrator } from './native-task-orchestrator';
+import { NativeTaskOrchestrator } from './native-task-orchestrator';
 import { pruneTaskGraph } from './prune-task-graph';
 import { launchTask } from './task-launch';
 
@@ -13,41 +13,42 @@ vi.mock('./task-launch', async (original) => ({
   launchTask: vi.fn(async () => ({ onExit: () => {} })),
 }));
 
-describe('envOverlay', () => {
-  it('should hold only what differs from the base', () => {
-    expect(
-      envOverlay(
-        { SHARED: '1', CHANGED: 'base', BASE_ONLY: 'x' },
-        { SHARED: '1', CHANGED: 'task', TASK_ONLY: 'y' }
-      )
-    ).toEqual({
-      set: { CHANGED: 'task', TASK_ONLY: 'y' },
-      unset: ['BASE_ONLY'],
-    });
-  });
-
-  it('should treat keys named like Object.prototype members as plain keys', () => {
-    const env = JSON.parse('{"__proto__": "p", "constructor": "c"}');
-    const overlay = envOverlay({ toString: 'base' }, env);
-    expect(Object.keys(overlay.set).sort()).toEqual([
-      '__proto__',
-      'constructor',
-    ]);
-    expect(overlay.set['constructor']).toBe('c');
-    expect(overlay.unset).toEqual(['toString']);
-  });
-
-  it('should be empty for the base itself', () => {
-    const base = { A: '1' };
-    expect(envOverlay(base, base)).toEqual({ set: {}, unset: [] });
-  });
-});
-
 // Built without its constructor, which starts the Rust orchestrator
 const orchestratorWith = (fields: Record<string, unknown>) =>
   Object.assign(Object.create(NativeTaskOrchestrator.prototype), fields);
 
 describe('NativeTaskOrchestrator', () => {
+  it('sends the target whose dotenv files an atomized task reads', () => {
+    const projectGraph = {
+      nodes: {
+        web: {
+          data: {
+            metadata: { targetGroups: { E2E: ['e2e-ci--a', 'e2e-ci'] } },
+            targets: {
+              'e2e-ci--a': { metadata: { nonAtomizedTarget: 'e2e-ci' } },
+              'e2e-ci': {},
+              build: {},
+            },
+          },
+        },
+      },
+    };
+    const orchestrator = orchestratorWith({ projectGraph, projects: {} });
+    const envOwnerTarget = (target: string) =>
+      orchestrator.readTaskStatic(
+        {
+          id: `web:${target}`,
+          target: { project: 'web', target },
+          outputs: [],
+          overrides: {},
+        },
+        false
+      ).envOwnerTarget;
+
+    expect(envOwnerTarget('e2e-ci--a')).toEqual(['e2e-ci--a', 'e2e-ci']);
+    expect(envOwnerTarget('build')).toBeUndefined();
+  });
+
   it('should kill the children Rust holds before ending its thread on dispose', async () => {
     const calls: string[] = [];
     const orchestrator = orchestratorWith({

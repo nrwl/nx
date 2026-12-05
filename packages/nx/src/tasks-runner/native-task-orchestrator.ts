@@ -86,6 +86,7 @@ import {
   getEnvVariablesForBatchProcess,
   getInvocationAncestorPids,
   getInvocationRootPid,
+  getOwnerTargetForTask,
   getTaskSpecificEnv,
 } from './task-env';
 import {
@@ -334,6 +335,8 @@ export class NativeTaskOrchestrator {
       {
         notifyTaskPids:
           !forkedTaskExecutor && getTaskIOService().hasTaskPidSubscribers(),
+        collectTaskInputs: getTaskIOService().hasTaskInputSubscribers(),
+        workspaceRoot,
         parallel: typeof options.parallel === 'number' ? options.parallel : 0,
         bail: !!bail,
         doNotSkipCache:
@@ -394,6 +397,17 @@ export class NativeTaskOrchestrator {
       result.preferBatch = !!preferBatch;
     } catch (e) {
       result.batchInfoError = errorMessage(e);
+    }
+    try {
+      const [target, nonAtomizedTarget] = getOwnerTargetForTask(
+        task,
+        this.projectGraph
+      );
+      if (nonAtomizedTarget) {
+        result.envOwnerTarget = [target, nonAtomizedTarget];
+      }
+    } catch {
+      // Left to `processTask`, whose env reads it too
     }
     if (hashesInRust) {
       try {
@@ -1159,20 +1173,6 @@ export class NativeTaskOrchestrator {
       );
     },
 
-    taskEnvs: async ({ taskIds }: { taskIds: string[] }) => {
-      const envs = taskIds.map((id) =>
-        getTaskSpecificEnv(this.task(id), this.projectGraph)
-      );
-      const base = envs[0] ?? {};
-      return {
-        base,
-        overlays: Object.fromEntries(
-          taskIds.map((id, i) => [id, envOverlay(base, envs[i])])
-        ),
-        collectInputs: getTaskIOService().hasTaskInputSubscribers(),
-      };
-    },
-
     setTaskHashes: async ({
       hashes,
     }: {
@@ -1929,17 +1929,4 @@ export class NativeTaskOrchestrator {
       process.exit(1);
     },
   };
-}
-
-/** `env` as changes to `base`, so a wave's shared env crosses to Rust once */
-export function envOverlay(base: NodeJS.ProcessEnv, env: NodeJS.ProcessEnv) {
-  // Own keys only: an env may hold `toString` or `__proto__`
-  const set: Record<string, string> = Object.create(null);
-  for (const key of Object.keys(env)) {
-    if (!Object.hasOwn(base, key) || env[key] !== base[key]) {
-      set[key] = env[key]!;
-    }
-  }
-  const unset = Object.keys(base).filter((key) => !Object.hasOwn(env, key));
-  return { set, unset };
 }
