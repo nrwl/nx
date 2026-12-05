@@ -1,0 +1,317 @@
+//! `getTaskSpecificEnv`: the env tasks hash and run with
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use crate::native::tasks::dotenv::{DotEnvFiles, EnvVars, ROOT_DOT_ENV_FILES, Signature};
+
+/// The host's `process.env` when the run started
+#[derive(Clone, Default)]
+pub struct ProcessEnv(pub Arc<HashMap<String, String>>);
+
+// The values may be secrets
+impl std::fmt::Debug for ProcessEnv {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ProcessEnv({} vars)", self.0.len())
+    }
+}
+
+/// A task's env: what every task starts from, and what its dotenv files set
+pub struct TaskEnv {
+    base: Arc<HashMap<String, String>>,
+    set: HashMap<String, String>,
+}
+
+impl EnvVars for TaskEnv {
+    fn var(&self, key: &str) -> Option<&str> {
+        self.set
+            .get(key)
+            .or_else(|| self.base.get(key))
+            .map(String::as_str)
+    }
+
+    fn set_var(&mut self, key: &str, value: String) {
+        self.set.insert(key.to_string(), value);
+    }
+}
+
+impl TaskEnv {
+    pub fn to_map(&self) -> HashMap<String, String> {
+        let mut env = (*self.base).clone();
+        env.extend(self.set.iter().map(|(k, v)| (k.clone(), v.clone())));
+        env
+    }
+}
+
+/// What picks a task's dotenv files
+pub struct DotEnvTarget {
+    pub project_root: Option<String>,
+    /// `getOwnerTargetForTask`
+    pub target: String,
+    pub non_atomized_target: Option<String>,
+    pub configuration: Option<String>,
+}
+
+/// `getEnvPathsForTask`: most specific first, the project's before the workspace's
+fn env_paths(task: &DotEnvTarget) -> Vec<String> {
+    let non_empty = |s: &Option<String>| s.clone().filter(|s| !s.is_empty());
+    let non_atomized = non_empty(&task.non_atomized_target);
+    let mut identifiers = vec![];
+    if let Some(configuration) = non_empty(&task.configuration) {
+        identifiers.push(format!("{}.{configuration}", task.target));
+        if let Some(non_atomized) = &non_atomized {
+            identifiers.push(format!("{non_atomized}.{configuration}"));
+        }
+        identifiers.push(configuration);
+    }
+    identifiers.push(task.target.clone());
+    identifiers.extend(non_atomized);
+    identifiers.push(String::new());
+    [non_empty(&task.project_root), None]
+        .into_iter()
+        .flat_map(|root| {
+            let dir = root.map(|r| format!("{r}/")).unwrap_or_default();
+            identifiers
+                .iter()
+                .flat_map(move |id| {
+                    if id.is_empty() {
+                        vec![
+                            format!("{dir}.env.local"),
+                            format!("{dir}.local.env"),
+                            format!("{dir}.env"),
+                        ]
+                    } else {
+                        vec![
+                            format!("{dir}.env.{id}.local"),
+                            format!("{dir}.env.{id}"),
+                            format!("{dir}.{id}.local.env"),
+                            format!("{dir}.{id}.env"),
+                        ]
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// The env, with the stats of the root files it was read with
+type RootUnloaded = (Vec<Option<Signature>>, Arc<HashMap<String, String>>);
+
+/// Builds task envs off the core thread
+pub struct TaskEnvs {
+    root: PathBuf,
+    env: ProcessEnv,
+    files: Mutex<DotEnvFiles>,
+    /// `getRootUnloadedEnv`, kept while the root files' stats match
+    root_unloaded: Mutex<Option<RootUnloaded>>,
+}
+
+impl TaskEnvs {
+    pub fn new(root: PathBuf, env: ProcessEnv) -> Self {
+        Self {
+            root,
+            env,
+            files: Mutex::default(),
+            root_unloaded: Mutex::default(),
+        }
+    }
+
+    /// The env without the values Nx loaded from the root dotenv files on start
+    fn root_unloaded(
+        &self,
+        files: &mut DotEnvFiles,
+    ) -> anyhow::Result<Arc<HashMap<String, String>>> {
+        let signature = DotEnvFiles::root_signature(&self.root);
+        let mut kept = self.root_unloaded.lock().unwrap_or_else(|e| e.into_inner());
+        if let (Some(signature), Some((kept_signature, env))) = (&signature, kept.as_ref())
+            && signature == kept_signature
+        {
+            return Ok(Arc::clone(env));
+        }
+        let mut env = (*self.env.0).clone();
+        for file in ROOT_DOT_ENV_FILES {
+            files.unload(&self.root.join(file), &mut env)?;
+        }
+        let env = Arc::new(env);
+        if let Some(signature) = signature {
+            *kept = Some((signature, Arc::clone(&env)));
+        }
+        Ok(env)
+    }
+
+    pub fn task_env(&self, task: &DotEnvTarget) -> anyhow::Result<TaskEnv> {
+        let mut files = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        let mut env = TaskEnv {
+            base: self.root_unloaded(&mut files)?,
+            set: HashMap::new(),
+        };
+        if self
+            .env
+            .0
+            .get("NX_LOAD_DOT_ENV_FILES")
+            .is_some_and(|v| v == "true")
+        {
+            let paths: Vec<PathBuf> = env_paths(task).iter().map(|f| self.root.join(f)).collect();
+            files.load(&paths, &mut env)?;
+        }
+        Ok(env)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target(
+        project_root: Option<&str>,
+        non_atomized_target: Option<&str>,
+        configuration: Option<&str>,
+    ) -> DotEnvTarget {
+        DotEnvTarget {
+            project_root: project_root.map(Into::into),
+            target: "e2e--a".into(),
+            non_atomized_target: non_atomized_target.map(Into::into),
+            configuration: configuration.map(Into::into),
+        }
+    }
+
+    // `getEnvPathsForTask`'s results
+    #[test]
+    fn lists_env_files_as_get_env_paths_for_task_does() {
+        assert_eq!(
+            env_paths(&target(Some("apps/web"), Some("e2e"), Some("ci"))),
+            [
+                "apps/web/.env.e2e--a.ci.local",
+                "apps/web/.env.e2e--a.ci",
+                "apps/web/.e2e--a.ci.local.env",
+                "apps/web/.e2e--a.ci.env",
+                "apps/web/.env.e2e.ci.local",
+                "apps/web/.env.e2e.ci",
+                "apps/web/.e2e.ci.local.env",
+                "apps/web/.e2e.ci.env",
+                "apps/web/.env.ci.local",
+                "apps/web/.env.ci",
+                "apps/web/.ci.local.env",
+                "apps/web/.ci.env",
+                "apps/web/.env.e2e--a.local",
+                "apps/web/.env.e2e--a",
+                "apps/web/.e2e--a.local.env",
+                "apps/web/.e2e--a.env",
+                "apps/web/.env.e2e.local",
+                "apps/web/.env.e2e",
+                "apps/web/.e2e.local.env",
+                "apps/web/.e2e.env",
+                "apps/web/.env.local",
+                "apps/web/.local.env",
+                "apps/web/.env",
+                ".env.e2e--a.ci.local",
+                ".env.e2e--a.ci",
+                ".e2e--a.ci.local.env",
+                ".e2e--a.ci.env",
+                ".env.e2e.ci.local",
+                ".env.e2e.ci",
+                ".e2e.ci.local.env",
+                ".e2e.ci.env",
+                ".env.ci.local",
+                ".env.ci",
+                ".ci.local.env",
+                ".ci.env",
+                ".env.e2e--a.local",
+                ".env.e2e--a",
+                ".e2e--a.local.env",
+                ".e2e--a.env",
+                ".env.e2e.local",
+                ".env.e2e",
+                ".e2e.local.env",
+                ".e2e.env",
+                ".env.local",
+                ".local.env",
+                ".env",
+            ]
+        );
+        assert_eq!(
+            env_paths(&target(None, None, Some(""))),
+            [
+                ".env.e2e--a.local",
+                ".env.e2e--a",
+                ".e2e--a.local.env",
+                ".e2e--a.env",
+                ".env.local",
+                ".local.env",
+                ".env",
+                ".env.e2e--a.local",
+                ".env.e2e--a",
+                ".e2e--a.local.env",
+                ".e2e--a.env",
+                ".env.local",
+                ".local.env",
+                ".env",
+            ]
+        );
+    }
+
+    fn envs(root: &std::path::Path, vars: &[(&str, &str)]) -> TaskEnvs {
+        let env = vars
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        TaskEnvs::new(root.to_path_buf(), ProcessEnv(Arc::new(env)))
+    }
+
+    #[test]
+    fn unloads_the_root_files_then_loads_the_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".env"), "ROOT=r\nSHARED=root").unwrap();
+        std::fs::create_dir_all(dir.path().join("apps/web")).unwrap();
+        std::fs::write(
+            dir.path().join("apps/web/.env.build"),
+            "SHARED=web\nOWN=$ROOT",
+        )
+        .unwrap();
+        let envs = envs(
+            dir.path(),
+            &[
+                ("ROOT", "r"),
+                ("SHARED", "root"),
+                ("SHELL_SET", "s"),
+                ("NX_LOAD_DOT_ENV_FILES", "true"),
+            ],
+        );
+        let web = DotEnvTarget {
+            project_root: Some("apps/web".into()),
+            target: "build".into(),
+            non_atomized_target: None,
+            configuration: None,
+        };
+        let mut env: Vec<_> = envs.task_env(&web).unwrap().to_map().into_iter().collect();
+        env.sort();
+        assert_eq!(
+            env,
+            [
+                ("NX_LOAD_DOT_ENV_FILES", "true"),
+                ("OWN", "r"),
+                ("ROOT", "r"),
+                ("SHARED", "web"),
+                ("SHELL_SET", "s"),
+            ]
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+        );
+    }
+
+    #[test]
+    fn loads_no_task_files_unless_asked_to() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".env"), "ROOT=r").unwrap();
+        std::fs::write(dir.path().join(".env.build"), "OWN=o").unwrap();
+        let envs = envs(dir.path(), &[("ROOT", "r"), ("KEEP", "k")]);
+        let build = DotEnvTarget {
+            project_root: None,
+            target: "build".into(),
+            non_atomized_target: None,
+            configuration: None,
+        };
+        let env = envs.task_env(&build).unwrap().to_map();
+        assert_eq!(env, HashMap::from([("KEEP".into(), "k".into())]));
+    }
+}

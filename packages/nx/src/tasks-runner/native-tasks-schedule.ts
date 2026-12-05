@@ -31,6 +31,7 @@ export function toOrchestratorTaskGraph(
         project: task.target.project,
         target: task.target.target,
         configuration: task.target.configuration,
+        projectRoot: task.projectRoot,
         continuous: !!task.continuous,
         parallelism: task.parallelism !== false,
         cache: !!task.cache,
