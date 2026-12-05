@@ -314,27 +314,43 @@ fn leaves_deeply_nested_fallbacks_to_js() {
 }
 
 #[test]
-fn leaves_an_env_file_that_sets_a_key_js_holds_undefined_to_js() {
+fn expands_an_env_file_around_the_keys_js_holds_undefined() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(".env.f");
     std::fs::write(
         &file,
-        "NX_TASK_TARGET_CONFIGURATION=production\nA=${NX_TASK_TARGET_CONFIGURATION}",
+        "NX_TASK_TARGET_CONFIGURATION=production\nA=${NX_TASK_TARGET_CONFIGURATION}\nB=${NX_SKIP_NX_CACHE:-d}\nC=${NX_TASK_TARGET_CONFIGURATION:+set}",
     )
     .unwrap();
     let input = format!(
         r#"{{ "overrides": {{ "__overrides_unparsed__": [] }}, "options": {{ "command": "echo", "envFile": {:?} }} }}"#,
         file.to_str().unwrap()
     );
-    // JS expands `A` to "", as its `undefined` hides the file's value
+    // Their `undefined` hides the file's own value from its references
+    let planned = plan(&input, &[]).unwrap();
+    let env = |planned: &CommandsPlan, key: &str| planned.env.get(key).cloned();
     assert_eq!(
-        plan(&input, &[]).unwrap_err(),
-        PlanError::Unread(
-            "JS leaves NX_TASK_TARGET_CONFIGURATION undefined, which hides it from references in the envFile".into()
-        )
+        [
+            "NX_TASK_TARGET_CONFIGURATION",
+            "A",
+            "B",
+            "C",
+            "NX_SKIP_NX_CACHE"
+        ]
+        .map(|k| env(&planned, k)),
+        [
+            Some("production".into()),
+            Some(String::new()),
+            Some("d".into()),
+            Some(String::new()),
+            None
+        ]
     );
     let planned = plan(&input, &[("NX_TASK_TARGET_CONFIGURATION", "dev")]).unwrap();
-    assert_eq!(planned.env["A"], "dev");
+    assert_eq!(
+        ["NX_TASK_TARGET_CONFIGURATION", "A", "C"].map(|k| env(&planned, k)),
+        [Some("dev".into()), Some("dev".into()), Some("set".into())]
+    );
 }
 
 #[test]
@@ -555,7 +571,7 @@ fn matches_plan_plain_commands_on_a_corpus() {
     eprintln!("Planned {planned}, thrown {thrown}, left to JS: {left_to_js:#?}");
     assert_eq!(failures, 0);
     // Declining is always safe, so only this catches a slide into it
-    assert!(planned >= 120, "Rust plans only {planned} of the corpus");
+    assert!(planned >= 124, "Rust plans only {planned} of the corpus");
     assert!(
         thrown >= 37,
         "Rust throws as JS does for only {thrown} of the corpus"
