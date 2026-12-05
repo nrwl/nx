@@ -237,6 +237,7 @@ impl Orchestrator {
         // As `launchTask` does for a `RunningNodeProcess`
         let pane = self.config.tui.as_ref().map(|tui| {
             tui.register_running_plain_task(id.clone());
+            self.append_warnings(&id, plan);
         });
         let colors = self.config.color_supported;
         let prefixer = plan
