@@ -62,7 +62,8 @@ describe('the corpora Rust replays', () => {
     const {
       generate,
     } = require('./orchestrator/core/plan_commands/fixtures/gen-yargs-corpus.js');
-    expect(generate({ normalizeArgs })).toEqual(
+    // As the file holds it, where -0 is 0
+    expect(JSON.parse(JSON.stringify(generate({ normalizeArgs })))).toEqual(
       corpus('orchestrator/core/plan_commands', 'yargs-corpus.json')
     );
   });
