@@ -141,6 +141,9 @@ struct FakeHost {
     run_commands_options: HashMap<String, String>,
     /// Each atomized task's `envOwnerTarget`
     env_owner_targets: HashMap<String, (String, Option<String>)>,
+    /// Each forked task's `forkMessage`, and what forks run
+    fork_messages: HashMap<String, String>,
+    fork_argv: Vec<String>,
 }
 
 /// Hashes `id` as `p-{id}`, and keeps the envs it was given
@@ -503,7 +506,7 @@ impl Host for FakeHost {
                 }
                 "startBatch" => self.batch_start.clone(),
                 "finishBatch" => json!([{ "taskId": "a", "status": "success", "code": 0 }]),
-                "planTasks" => each(&plan),
+                "forkTaskGraph" => json!(r#"{"g":1}"#),
                 "runTask" => json!({ "plan": plan(&ids[0]) }),
                 "serviceGetRunningTasks" => json!([]),
                 "resolveContinuousLaunch" => match ids[0].contains("unchecked") {
@@ -653,6 +656,7 @@ fn orchestrator(
             env_owner_target: host.env_owner_targets.get(*id).cloned(),
             stream_output: false,
             run_commands_options: host.run_commands_options.get(*id).cloned(),
+            fork_message: host.fork_messages.get(*id).cloned(),
         })
         .collect();
     let http_cache_source = host.http.clone().map(|remote| {
@@ -675,6 +679,8 @@ fn orchestrator(
             .clone()
             .unwrap_or_else(|| "/nx-orchestrator-tests/no-workspace".into()),
         process_env: ProcessEnv(Arc::new(host.process_env.clone())),
+        fork_argv: host.fork_argv.clone(),
+        fork_cwd: std::env::temp_dir().to_string_lossy().into(),
         ..Default::default()
     };
     let tracker = host.tracker.take();
@@ -764,24 +770,6 @@ fn a_task_with_dependents_hands_its_slot_to_the_one_it_unblocks() {
 }
 
 #[test]
-fn queued_tasks_spawn_from_plans_fetched_ahead() {
-    let log = run(
-        &[("a", NONE), ("b", NONE), ("c", NONE)],
-        1,
-        false,
-        Duration::ZERO,
-    );
-    let run_tasks: Vec<&String> = log.iter().filter(|l| l.starts_with("runTask")).collect();
-    // The first task is dispatched before any plan; the last one keeps its plan
-    assert_eq!(run_tasks, ["runTask a"], "{log:#?}");
-    position(&log, "planTasks b,c");
-    assert!(
-        started(&log, "b") < position(&log, "postRunSteps b"),
-        "{log:#?}"
-    );
-}
-
-#[test]
 fn estimates_come_from_task_history_not_the_host() {
     let graph = IndexedTaskGraph::new(OrchestratorTaskGraph {
         tasks: vec![OrchestratorTask {
@@ -811,6 +799,7 @@ fn estimates_come_from_task_history_not_the_host() {
         env_owner_target: None,
         stream_output: false,
         run_commands_options: None,
+        fork_message: None,
     }];
     let host = Rc::new(FakeHost::default());
     let asked = Rc::new(RefCell::new(vec![]));
@@ -1258,7 +1247,7 @@ fn rust_plans_the_run_commands_tasks_it_reads_exactly() {
         process_env: vars(&[("PATH", "/usr/bin:/bin")]),
         run_commands_options: HashMap::from([
             ("b".to_string(), input(r#"["--x=1"]"#)),
-            // A short option is left to `planTasks`
+            // A short option is left to `runTask`
             ("c".to_string(), input(r#"["-x"]"#)),
         ]),
         ..Default::default()
@@ -1273,7 +1262,7 @@ fn rust_plans_the_run_commands_tasks_it_reads_exactly() {
         false,
     );
     let log = host.log.take();
-    position(&log, "planTasks c");
+    position(&log, "runTask c");
     assert!(
         started(&log, "b") < position(&log, "postRunSteps b"),
         "{log:#?}"
@@ -1306,6 +1295,52 @@ fn rust_plans_a_run_commands_task_it_dispatches_without_a_plan() {
     position(&log, "startTasks a");
     let (result, _) = &post_run_results(&host)["a"];
     assert_eq!(result["status"], "success");
+}
+
+#[test]
+fn rust_plans_forks_with_the_task_graph_it_asks_for_once() {
+    let workspace = tempfile::tempdir().unwrap();
+    let script = r#"
+        read -r line <&3
+        [ "$line" = '{"target":"x","taskGraph":{"g":1}}' ] || exit 9
+        [ "$NX_FORKED_TASK_EXECUTOR" = true ] || exit 8
+        echo "forked $NX_TASK_TARGET_PROJECT"
+    "#;
+    let message = r#"{"target":"x"}"#.to_string();
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        fork_messages: HashMap::from([("a".into(), message.clone()), ("b".into(), message)]),
+        fork_argv: ["/bin/sh", "-c", script].map(String::from).to_vec(),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE), ("b", NONE)],
+        1,
+        false,
+    );
+    let log = host.log.take();
+    assert!(!log.iter().any(|l| l.starts_with("runTask")), "{log:#?}");
+    assert_eq!(
+        log.iter()
+            .filter(|l| l.starts_with("forkTaskGraph"))
+            .count(),
+        1,
+        "{log:#?}"
+    );
+    let results = post_run_results(&host);
+    for id in ["a", "b"] {
+        let (result, _) = &results[id];
+        assert_eq!(result["status"], "success", "{result}");
+        assert_eq!(
+            result["terminalOutput"],
+            format!("forked {id}\n"),
+            "{log:#?} {results:#?}"
+        );
+    }
 }
 
 #[test]
@@ -1526,8 +1561,14 @@ fn a_planned_task_in_an_invocation_loop_is_reported_once_it_has_started() {
     tracker(&db, vec![ROOT_PID])
         .register_task(parent, "b".into(), String::new())
         .unwrap();
+    let workspace = tempfile::tempdir().unwrap();
     let host = FakeHost {
         tracker: RefCell::new(Some(tracker(&db, vec![ROOT_PID, parent]))),
+        workspace: Some(workspace.path().into()),
+        run_commands_options: HashMap::from([(
+            "b".to_string(),
+            r#"{ "overrides": {}, "options": { "command": "true" } }"#.to_string(),
+        )]),
         ..Default::default()
     };
     let host = run_on(
@@ -1540,8 +1581,7 @@ fn a_planned_task_in_an_invocation_loop_is_reported_once_it_has_started() {
         false,
     );
     let log = host.log.borrow().clone();
-    // Queued, so planned ahead, and not left to `runTask`
-    position(&log, "planTasks b");
+    // Planned here, and not left to `runTask`
     assert!(!log.contains(&"runTask b".to_string()), "{log:#?}");
     assert!(
         position(&log, "startTasks b") < position(&log, "reportInvocationLoop b"),

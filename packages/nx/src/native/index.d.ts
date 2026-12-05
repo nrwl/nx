@@ -1526,6 +1526,10 @@ export interface NativeOrchestratorOptions {
   workspaceRoot: string
   /** `process.execPath` */
   execPath: string
+  /** `[execPath, ...execArgv, cli]`, which forked executors run */
+  forkArgv: Array<string>
+  /** `process.cwd()`, where forked executors run */
+  forkCwd: string
   parallel: number
   bail: boolean
   doNotSkipCache: boolean
@@ -1567,6 +1571,8 @@ export interface NativeOrchestratorTaskStatic {
   streamOutput: boolean
   /** What `runCommandsOptionsForTask` merges, as JSON, when JSON carries it exactly */
   runCommandsOptions?: string
+  /** `forkMessage`, for a task `launchTask` forks */
+  forkMessage?: string
 }
 
 export interface NativeProbeVerdict {
