@@ -7,11 +7,17 @@ import { SchemaError } from '../utils/params';
 import { BatchMessageType } from './batch/batch-messages';
 import { NativeTaskOrchestrator } from './native-task-orchestrator';
 import { pruneTaskGraph } from './prune-task-graph';
+import { readySignalSocketPath } from './readiness/ready-signal-server';
 import { launchTask } from './task-launch';
 
 vi.mock('./task-launch', async (original) => ({
   ...(await original<typeof import('./task-launch')>()),
   launchTask: vi.fn(async () => ({ onExit: () => {} })),
+}));
+
+vi.mock('./readiness/ready-signal-server', async (original) => ({
+  ...(await original<typeof import('./readiness/ready-signal-server')>()),
+  readySignalSocketPath: vi.fn(() => '/sockets/ready'),
 }));
 
 // Built without its constructor, which starts the Rust orchestrator
@@ -135,6 +141,55 @@ describe('NativeTaskOrchestrator', () => {
   });
 });
 
+describe('NativeTaskOrchestrator ready signal socket', () => {
+  const platform = process.platform;
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: platform });
+    vi.clearAllMocks();
+  });
+
+  const orchestratorFor = (readyWhen: unknown) =>
+    orchestratorWith({
+      taskGraph: {
+        tasks: {
+          'app:serve': {
+            id: 'app:serve',
+            target: { project: 'app', target: 'serve' },
+            continuous: true,
+          },
+        },
+      },
+      projectGraph: {
+        nodes: { app: { data: { targets: { serve: { readyWhen } } } } },
+      },
+    });
+
+  it('hands Rust a socket when a server may signal', () => {
+    expect(orchestratorFor({ signal: true }).readySignalSocket()).toEqual({
+      readySignalSocket: '/sockets/ready',
+    });
+  });
+
+  it('hands Rust no socket when no server may report a url', () => {
+    expect(orchestratorFor(null).readySignalSocket()).toEqual({});
+    expect(readySignalSocketPath).not.toHaveBeenCalled();
+  });
+
+  it('hands Rust no socket on Windows, where JS takes the signals', () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    expect(orchestratorFor({ signal: true }).readySignalSocket()).toEqual({});
+  });
+
+  it('hands Rust the reason it has no socket', () => {
+    vi.mocked(readySignalSocketPath).mockImplementationOnce(() => {
+      throw new Error('The socket path is too long');
+    });
+    expect(orchestratorFor({ signal: true }).readySignalSocket()).toEqual({
+      readySignalSocketError: 'The socket path is too long',
+    });
+  });
+});
+
 describe('NativeTaskOrchestrator continuous tasks', () => {
   afterEach(() => vi.clearAllMocks());
 
@@ -157,7 +212,7 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
       ]),
       runningTasks: new Map(),
       tasksWithPersistedOutput: new Set(),
-      plan: () => plan,
+      plan: vi.fn(() => plan),
       launchContext: () => ({}),
       trackContinuousExit: () => {},
       startReadinessProbe(taskId: string) {
@@ -196,7 +251,7 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
 
     expect(launchTask).not.toHaveBeenCalled();
     expect(probes).toEqual([]);
-    expect(orchestrator.pendingLaunches.get(task.id).env).toEqual({
+    expect(orchestrator.plan).toHaveBeenCalledWith(task, false, {
       A: '1',
       NX_READY_SIGNAL_TASK: task.id,
     });
@@ -237,11 +292,14 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
   it('should start the server in JS when Rust may not plan it', async () => {
     const { orchestrator, probes } = orchestratorFor(null);
 
-    expect(await start(orchestrator, { mayPlan: false })).toEqual({
+    expect(
+      await start(orchestrator, { mayPlan: false, env: { B: '2' } })
+    ).toEqual({
       plan: null,
     });
 
     expect(launchTask).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(launchTask).mock.calls[0][3]).toEqual({ A: '1', B: '2' });
     expect(probes).toEqual([]);
   });
 
