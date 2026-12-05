@@ -7,7 +7,7 @@
 //! - [`check`] is `checkReadyWhen`: the wait of a producer another process may run.
 //! - [`normalize`] is `getReadyWhen` from its inputs: the env is known, and a
 //!   command check gets that env plus `NX_TASK_OPTIONS`. For `nx:run-commands`
-//!   the caller passes the env its command runs with, as JS works it out.
+//!   the caller passes the env `processEnv` builds, or what building it threw.
 //!
 //! Config values arrive as JSON, so `undefined` and `null` both read as unset.
 
@@ -275,18 +275,34 @@ pub fn check(
     })
 }
 
-/// The probe of a producer started with `env`; `None` when the server picks its port
+/// Why [`normalize`] gives no probe
+#[derive(Debug, PartialEq)]
+pub enum NormalizeError {
+    Invalid(InvalidReadyWhen),
+    /// What building the env threw
+    Env(String),
+}
+
+/// The probe of a producer started with `env`; `None` when the server picks
+/// its port. An `env` that failed to build fails only where JS's lazy `env()`
+/// runs: for a value that reads it, or a command check.
 pub fn normalize(
     config: &Value,
     task_id: &str,
     data: &ReadyWhenData,
-    env: &HashMap<String, String>,
-) -> Result<Option<NormalizedReadyWhen>, InvalidReadyWhen> {
+    env: Result<&HashMap<String, String>, &str>,
+) -> Result<Option<NormalizedReadyWhen>, NormalizeError> {
     let Resolved {
         timeout_ms,
         interval_ms,
         check,
-    } = resolve(config, task_id, data, Some(env))?;
+    } = resolve(config, task_id, data, env.ok()).map_err(NormalizeError::Invalid)?;
+    let unread = HashMap::new();
+    let env = match env {
+        Ok(env) => env,
+        Err(e) if check.reads_env() => return Err(NormalizeError::Env(e.to_string())),
+        Err(_) => &unread,
+    };
     let check = match check {
         ResolvedCheck::ServerPicksPort { .. } => return Ok(None),
         ResolvedCheck::Url(url) => ReadyCheck::Url(url.known()),
@@ -424,6 +440,10 @@ impl ReadyWhenWait {
 }
 
 impl<T> MaybeDeferred<T> {
+    fn is_deferred(&self) -> bool {
+        matches!(self, Self::Deferred(_))
+    }
+
     // Only a resolution without the producer's env defers a value
     fn known(self) -> T {
         match self {
@@ -431,6 +451,24 @@ impl<T> MaybeDeferred<T> {
             Self::Deferred(written) => {
                 unreachable!("\"{written}\" was deferred with the env known")
             }
+        }
+    }
+}
+
+impl ResolvedCheck {
+    /// Whether `getReadyWhen` calls `env()` for it
+    fn reads_env(&self) -> bool {
+        match self {
+            Self::Url(url) => url.is_deferred(),
+            Self::Port { port, host } => {
+                port.is_deferred() || host.as_ref().is_some_and(MaybeDeferred::is_deferred)
+            }
+            Self::ServerPicksPort { host, .. } => {
+                host.as_ref().is_some_and(MaybeDeferred::is_deferred)
+            }
+            Self::Command(_) => true,
+            Self::LogMatches(matches) => matches.iter().any(MaybeDeferred::is_deferred),
+            Self::Signal => false,
         }
     }
 }
@@ -726,7 +764,25 @@ mod tests {
         data: &ReadyWhenData,
         vars: &[(&str, &str)],
     ) -> Result<Option<NormalizedReadyWhen>, InvalidReadyWhen> {
-        normalize(&config, TASK, data, &env(vars))
+        normalize(&config, TASK, data, Ok(&env(vars))).map_err(|e| match e {
+            NormalizeError::Invalid(e) => e,
+            NormalizeError::Env(e) => panic!("{e}"),
+        })
+    }
+
+    #[test]
+    fn normalizes_with_an_env_that_failed_to_build_only_what_reads_none() {
+        let data = data();
+        let failed = |config: Value| normalize(&config, TASK, &data, Err("ENOENT"));
+        let env_error = Err(NormalizeError::Env("ENOENT".into()));
+        assert!(matches!(failed(json!({ "port": 3000 })), Ok(Some(_))));
+        assert!(matches!(failed(json!({ "port": 0 })), Ok(None)));
+        assert_eq!(failed(json!({ "command": "true" })), env_error);
+        assert_eq!(failed(json!({ "port": "{env.PORT}" })), env_error);
+        assert_eq!(
+            failed(json!({ "port": 0, "host": "{env.HOST}" })),
+            env_error
+        );
     }
 
     fn normalized(config: Value) -> NormalizedReadyWhen {

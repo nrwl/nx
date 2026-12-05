@@ -3100,6 +3100,47 @@ fn waiting_on_a_url_producer(
 }
 
 #[test]
+fn a_server_whose_check_reads_an_env_it_cannot_build_fails_before_its_wait() {
+    let workspace = tempfile::tempdir().unwrap();
+    let missing = workspace.path().join("missing.env");
+    let options = format!(
+        r#"{{ "command": "echo serving; sleep 30", "envFile": "{}" }}"#,
+        missing.display()
+    );
+    // Not waited: only an `InvalidReadyWhenError` is survived
+    let host = FakeHost {
+        ready_producers: HashMap::from([("serve".to_string(), vec!["elsewhere".to_string()])]),
+        producer_waits: HashMap::from([(
+            "elsewhere".to_string(),
+            ProducerWait::Invalid {
+                message: "The wait was reached.".to_string(),
+                invalid_ready_when: false,
+                row_wait: ReadyWait {
+                    timeout: Duration::from_secs(1),
+                    timeout_message: String::new(),
+                },
+            },
+        )]),
+        ..planned_server(
+            workspace.path(),
+            json!({ "url": "http://localhost:{env.PORT}" }),
+            &options,
+        )
+    };
+    let host = run_server(host, async |_, _| {});
+    let [printed] = calls_of(&host, "printTaskTerminalOutput")
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        printed["terminalOutput"],
+        format!(
+            "ENOENT: no such file or directory, open '{}'",
+            missing.display()
+        )
+    );
+}
+
+#[test]
 fn a_waited_server_whose_check_fails_even_with_a_url_fails_before_its_wait() {
     let workspace = tempfile::tempdir().unwrap();
     let host = waiting_on_a_url_producer(
@@ -3223,7 +3264,7 @@ fn parses_the_ready_when_inputs_js_sends() {
         .unwrap()
         .unwrap()
         .unwrap();
-    let check = ready_when::normalize(&inputs.config, "serve", &data, &HashMap::new())
+    let check = ready_when::normalize(&inputs.config, "serve", &data, Ok(&HashMap::new()))
         .unwrap()
         .unwrap()
         .check;
@@ -3641,6 +3682,57 @@ fn a_handle_kills_what_a_run_commands_ready_when_leaves_running() {
         assert!(gone, "{pid} still runs after its handle's kill");
     });
     assert_left_to_rust(&host);
+}
+
+#[test]
+fn a_server_s_check_reads_its_env_file_only_as_js_builds_it() {
+    let workspace = tempfile::tempdir().unwrap();
+    let missing = workspace.path().join("missing.env");
+    let options = format!(
+        r#"{{ "command": "echo serving; sleep 30", "envFile": "{}" }}"#,
+        missing.display()
+    );
+    let enoent = format!(
+        "ENOENT: no such file or directory, open '{}'",
+        missing.display()
+    );
+    // A check that reads no env leaves the error to the run
+    let host = planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["serving"] }),
+        &options,
+    );
+    let host = run_handled_server(host, async |_, _, _| {});
+    assert_left_to_rust(&host);
+    let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
+    assert_eq!(exit["code"], 1);
+    assert!(exit["terminalOutput"].as_str().unwrap().contains(&enoent));
+    // One that reads it fails the server before it starts, as `env()` throws
+    let (host, o) = orchestrator(
+        planned_server(
+            workspace.path(),
+            json!({ "url": "http://localhost:{env.PORT}" }),
+            &options,
+        ),
+        Arc::default(),
+        false,
+        false,
+        &[("serve", NONE)],
+        1,
+        false,
+    );
+    let start = block_on(async {
+        o.init().await.unwrap();
+        let serve = o.task_idx("serve").unwrap();
+        o.process_tasks(&[serve]);
+        o.start_continuous_task(serve, 0, true).await.unwrap()
+    });
+    assert_left_to_rust(&host);
+    assert!(
+        matches!(&start, super::StartOutcome::Noop(output) if output.contains(&enoent)),
+        "{:#?}",
+        host.log.borrow()
+    );
 }
 
 #[test]
