@@ -132,8 +132,8 @@ fn leaves_input_only_js_reads_exactly_to_the_executor() {
     );
 }
 
-/// Replays `RUN_COMMANDS_OPTIONS_CORPUS`, which records `combineOptionsForExecutor`'s
-/// results for random input
+/// Replays `RUN_COMMANDS_OPTIONS_CORPUS`, `combineOptionsForExecutor`'s results
+/// for random input, from `fixtures/gen-corpus.js`
 #[test]
 #[ignore]
 fn matches_combine_options_for_executor_on_a_corpus() {

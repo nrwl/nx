@@ -162,8 +162,8 @@ fn parses_long_options_as_yargs_does() {
     );
 }
 
-/// Replays `PLAN_COMMANDS_CORPUS`, which records `planPlainCommands`' plans,
-/// after `combineOptionsForExecutor`, for random input
+/// Replays `PLAN_COMMANDS_CORPUS`, `planPlainCommands`' plans after
+/// `combineOptionsForExecutor` for random input, from `fixtures/gen-corpus.js`
 #[test]
 #[ignore]
 fn matches_plan_plain_commands_on_a_corpus() {
