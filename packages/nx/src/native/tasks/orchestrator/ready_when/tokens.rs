@@ -297,48 +297,6 @@ pub(super) fn js_number(n: f64) -> String {
     if n < 0.0 { format!("-{body}") } else { body }
 }
 
-/// `JSON.stringify` in JS. Object keys keep `serde_json`'s order
-pub(super) fn js_json_stringify(value: &Value) -> String {
-    let mut json = String::new();
-    write_json(value, &mut json);
-    json
-}
-
-fn write_json(value: &Value, json: &mut String) {
-    match value {
-        Value::Null => json.push_str("null"),
-        Value::Bool(b) => json.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) => match n.as_f64() {
-            Some(n) if n.is_finite() => json.push_str(&js_number(n)),
-            _ => json.push_str("null"),
-        },
-        // serde_json escapes a string exactly as JSON.stringify does
-        Value::String(_) => json.push_str(&value.to_string()),
-        Value::Array(items) => {
-            json.push('[');
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    json.push(',');
-                }
-                write_json(item, json);
-            }
-            json.push(']');
-        }
-        Value::Object(map) => {
-            json.push('{');
-            for (i, (key, item)) in map.iter().enumerate() {
-                if i > 0 {
-                    json.push(',');
-                }
-                json.push_str(&Value::String(key.clone()).to_string());
-                json.push(':');
-                write_json(item, json);
-            }
-            json.push('}');
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,19 +321,6 @@ mod tests {
         ] {
             assert_eq!(js_number(n), text, "{n:e}");
         }
-    }
-
-    #[test]
-    fn stringifies_json_as_js_does() {
-        assert_eq!(
-            js_json_stringify(&json!({
-                "a": [1, 2.5, 5e9, null, true],
-                "b": { "c": "q\"\\\n\u{1}\u{2028}é" },
-                "d": {}
-            })),
-            r#"{"a":[1,2.5,5000000000,null,true],"b":{"c":"q\"\\\n\u0001"#.to_string()
-                + "\u{2028}é\"},\"d\":{}}"
-        );
     }
 
     #[test]

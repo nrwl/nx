@@ -51,7 +51,7 @@ use crate::native::tasks::executor_options::run_commands_options;
 pub use batch::BatchGraph;
 use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason, gate};
 pub use continuous::{
-    LaunchCheck, ProbeVerdict, ProducerWait, ReadyWait, SharedCheck, StartOutcome,
+    LaunchCheck, ProbeVerdict, ProducerWait, ReadyWait, ReadyWhenInputs, SharedCheck, StartOutcome,
 };
 use output_style::paint;
 use plan_commands::{PlanContext, plan_plain_commands};
@@ -81,6 +81,8 @@ pub struct TaskStatic {
     pub run_commands_options: Option<String>,
     /// `forkMessage`, for a task `launchTask` forks
     pub fork_message: Option<String>,
+    /// What `getReadyWhenInputs` reads, when JSON carries it exactly
+    pub ready_when: Option<Arc<ReadyWhenInputs>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -118,6 +120,8 @@ pub struct OrchestratorConfig {
     pub producer_waits: HashMap<String, ProducerWait>,
     /// Producers anything in the full graph waits on (`hasReadyWaiter`)
     pub waited_producers: HashSet<String>,
+    /// Producers in `ready_producers` whose check may report a URL
+    pub ready_url_producers: HashSet<String>,
     /// Children this thread spawned, shared with the JS thread's exit hook
     pub live_pids: LivePids,
     /// The TUI, for pty tasks spawned here
@@ -2519,7 +2523,7 @@ fn printable_command(task: &OrchestratorTask, json: &str) -> Option<String> {
 }
 
 /// What `output.logCommand(command)` writes
-fn logged_command(command: &str, colors: bool) -> String {
+pub(super) fn logged_command(command: &str, colors: bool) -> String {
     let command = command.strip_prefix("run ").unwrap_or(command);
     let (arrow, nx_run) = (paint("dim", "> ", colors), paint("dim", "nx run", colors));
     format!("\n{arrow}{nx_run} {command}\n\n")

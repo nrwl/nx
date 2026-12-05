@@ -7,21 +7,27 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::FutureExt;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+use crate::native::tasks::executor_options::{
+    CombineError, ExecutorOptions, combine_options_for_executor,
+};
+use crate::native::tasks::js_value::JsValue;
 use crate::native::tasks::readiness::ReadinessProbe;
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 
 use super::super::graph::TaskIdx;
+use super::super::host::ContinuousStart;
 use super::super::host::{DisplayStatus, TaskResult, TaskStatus};
-use super::super::ready_when::{NormalizedReadyWhen, ReadyCheck};
+use super::super::ready_when::{self, NormalizedReadyWhen, ReadyCheck, ReadyWhenData};
 use super::ready_signal::{ReadySignal, ReadySignalServer};
 use super::run_commands::SpawnedTask;
-use super::{Orchestrator, SharedUnit, TaskPlan};
+use super::{Orchestrator, SharedUnit, TaskPlan, logged_command};
 
 /// Exit codes of a task ended by SIGHUP, SIGINT, SIGQUIT or SIGTERM
 const EXPECTED_TERMINATION_SIGNALS: [i32; 4] = [129, 130, 131, 143];
@@ -173,6 +179,48 @@ impl From<JsReadyWhen> for NormalizedReadyWhen {
     }
 }
 
+/// What `getReadyWhenInputs` reads, as JS sends it
+pub struct ReadyWhenInputs {
+    config: serde_json::Value,
+    run_commands: bool,
+    /// Holds `overrides`, `configuration`, `options` and `configurations`
+    task: JsValue,
+    schema: Arc<JsValue>,
+    project_root: String,
+    project_name: String,
+    relative_cwd: String,
+}
+
+impl ReadyWhenInputs {
+    pub fn parse(json: &str, schemas: &[Option<Arc<JsValue>>]) -> Option<Self> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Fields {
+            ready_when: serde_json::Value,
+            run_commands: bool,
+            schema: usize,
+            project_root: String,
+            project_name: String,
+            relative_cwd: String,
+        }
+        let fields: Fields = serde_json::from_str(json).ok()?;
+        Some(Self {
+            config: fields.ready_when,
+            run_commands: fields.run_commands,
+            task: serde_json::from_str(json).ok()?,
+            schema: Arc::clone(schemas.get(fields.schema)?.as_ref()?),
+            project_root: fields.project_root,
+            project_name: fields.project_name,
+            relative_cwd: fields.relative_cwd,
+        })
+    }
+}
+
+/// A server this thread plans, with what its `readyWhen` reads
+struct RustLaunch {
+    ready_when: Option<(Arc<ReadyWhenInputs>, ReadyWhenData)>,
+}
+
 /// `getReadinessCheck` for a task another process runs
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -180,6 +228,23 @@ pub struct SharedCheck {
     pub wait_timeout_ms: Option<u64>,
     pub wait_timeout_message: Option<String>,
     pub unchecked_reason: Option<String>,
+}
+
+/// A server's check, its probe here, and its plan here with the command it logs
+type Prepared = (
+    LaunchCheck,
+    Option<RustProbe>,
+    Option<(TaskPlan, Option<String>)>,
+);
+
+/// JS reads a number past `f64`'s range in a token, where JSON writes null
+fn is_finite(value: &JsValue) -> bool {
+    match value {
+        JsValue::Number(n) => n.is_finite(),
+        JsValue::Array(items) => items.iter().all(is_finite),
+        JsValue::Object(object) => object.entries().all(|(_, value)| is_finite(value)),
+        JsValue::Null | JsValue::Bool(_) | JsValue::String(_) => true,
+    }
 }
 
 /// A probe this thread runs, and the env its server starts with
@@ -279,9 +344,14 @@ impl Orchestrator {
         // a duplicate while this one prepares
         self.claim_row(&id)?;
 
-        let prepared: Result<(LaunchCheck, Option<RustProbe>), ReadinessError> = async {
+        let prepared: Result<Prepared, ReadinessError> = async {
             let other = |e: anyhow::Error| ReadinessError::Other(format!("{e:#}"));
             self.processed(task).await.map_err(other)?;
+            if let Some(launch) = self.prepare_launch(task, may_plan).await? {
+                self.wait_for_ready_dependencies(task).await?;
+                let url_env = self.ready_url_env(task);
+                return self.resolve_launch(task, launch, url_env).await;
+            }
             self.calls()
                 .prepare_continuous_task(&id)
                 .await
@@ -293,13 +363,16 @@ impl Orchestrator {
                 .resolve_continuous_launch(&id, &url_env)
                 .await
                 .map_err(other)?;
-            let probe = self
-                .rust_probe(&id, check.ready_when.take())
-                .map_err(ReadinessError::Other)?;
-            Ok((check, probe))
+            let probe = match check.ready_when.take() {
+                Some(ready_when) => self
+                    .rust_probe(&id, ready_when.into())
+                    .map_err(ReadinessError::Other)?,
+                None => None,
+            };
+            Ok((check, probe, None))
         }
         .await;
-        let (check, probe) = match prepared {
+        let (check, probe, planned_here) = match prepared {
             Ok(prepared) => prepared,
             Err(e) => {
                 self.release_row(&id)?;
@@ -331,14 +404,24 @@ impl Orchestrator {
             if check.probe {
                 self.arm_readiness(task);
             }
-            let (env, js_probes) = match &probe {
-                Some(probe) => (probe.env.clone(), false),
-                None => (HashMap::new(), check.probe),
+            let start = match planned_here {
+                Some((plan, logged)) => {
+                    if let Some(command) = logged {
+                        let line = logged_command(&command, self.config.color_supported);
+                        self.calls().write_task_output(&line, false).await?;
+                    }
+                    ContinuousStart { plan: Some(plan) }
+                }
+                None => {
+                    let (env, js_probes) = match &probe {
+                        Some(probe) => (probe.env.clone(), false),
+                        None => (HashMap::new(), check.probe),
+                    };
+                    self.calls()
+                        .start_continuous(&id, is_last_task, may_plan, &env, js_probes)
+                        .await?
+                }
             };
-            let start = self
-                .calls()
-                .start_continuous(&id, is_last_task, may_plan, &env, js_probes)
-                .await?;
             if let Some(probe) = probe {
                 self.spawn_probe(task, probe.ready_when);
             }
@@ -410,7 +493,7 @@ impl Orchestrator {
                 let _ = processed.await;
             });
         }
-        let check = match self.calls().shared_readiness_check(&id).await {
+        let check = match self.shared_readiness_check(task).await {
             Ok(check) => check,
             Err(e) => {
                 return self
@@ -1073,11 +1156,8 @@ impl Orchestrator {
     fn rust_probe(
         &self,
         id: &str,
-        ready_when: Option<JsReadyWhen>,
+        ready_when: NormalizedReadyWhen,
     ) -> Result<Option<RustProbe>, String> {
-        let Some(ready_when) = ready_when.map(NormalizedReadyWhen::from) else {
-            return Ok(None);
-        };
         let env = match &ready_when.check {
             ReadyCheck::LogMatches(_) => return Ok(None),
             ReadyCheck::Signal => match self.ready_signal_env(id) {
@@ -1257,6 +1337,210 @@ impl Orchestrator {
                 .await?;
         }
         Ok(StartOutcome::Noop(message.to_string()))
+    }
+
+    // endregion
+
+    // region servers planned here
+
+    /// `prepareContinuousTask` for a server this thread plans; `None` leaves
+    /// it to JS, as for a log check, which reads output JS collects
+    async fn prepare_launch(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        may_plan: bool,
+    ) -> Result<Option<RustLaunch>, ReadinessError> {
+        let statics = &self.statics[task];
+        let inputs = match &statics.ready_when {
+            _ if !may_plan => return Ok(None),
+            Some(inputs) if !ready_when::checks_log(&inputs.config) => Some(Arc::clone(inputs)),
+            None if !statics.has_ready_when_config => None,
+            _ => return Ok(None),
+        };
+        if self.plan_in_rust(task, &HashMap::new()).await.is_none() {
+            return Ok(None);
+        }
+        let Some(inputs) = inputs else {
+            return Ok(Some(RustLaunch { ready_when: None }));
+        };
+        let Some(env) = self.ready_when_env(task, &inputs, &HashMap::new()) else {
+            return Ok(None);
+        };
+        let data = match self.ready_when_data(&inputs).await {
+            Ok(Some(data)) => data.map_err(ReadinessError::Other)?,
+            Ok(None) => return Ok(None),
+            Err(e) => return Err(ReadinessError::Other(format!("{e:#}"))),
+        };
+        self.check_ready_when_before_wait(task, &inputs, &data, env)?;
+        Ok(Some(RustLaunch {
+            ready_when: Some((inputs, data)),
+        }))
+    }
+
+    /// `resolveContinuousLaunch`, and the plan `startContinuous` returns
+    async fn resolve_launch(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        launch: RustLaunch,
+        url_env: HashMap<String, String>,
+    ) -> Result<Prepared, ReadinessError> {
+        let id = self.id(task);
+        let unplanned = || ReadinessError::Other(format!("Nx could not plan \"{id}\" here"));
+        let mut check = LaunchCheck::default();
+        let mut probe = None;
+        if let Some((inputs, data)) = &launch.ready_when {
+            let env = self
+                .ready_when_env(task, inputs, &url_env)
+                .ok_or_else(unplanned)?;
+            match ready_when::normalize(&inputs.config, &id, data, &env) {
+                Ok(Some(ready_when)) => {
+                    check.probe = true;
+                    let rust_probe = self
+                        .rust_probe(&id, ready_when)
+                        .map_err(ReadinessError::Other)?;
+                    probe = Some(rust_probe.ok_or_else(unplanned)?);
+                }
+                Ok(None) => check.ready_on_start = true,
+                Err(e) if self.config.waited_producers.contains(&id) => {
+                    return Err(ReadinessError::Other(e.0));
+                }
+                Err(e) => check.unchecked_reason = Some(e.0),
+            }
+        }
+        let mut env = url_env;
+        if let Some(probe) = &probe {
+            env.extend(probe.env.clone());
+        }
+        let planned = self.plan_in_rust(task, &env).await.ok_or_else(unplanned)?;
+        Ok((check, probe, Some(planned)))
+    }
+
+    /// The env `getReadyWhen` reads: the task's, or for run-commands its command's
+    fn ready_when_env(
+        &self,
+        task: TaskIdx,
+        inputs: &ReadyWhenInputs,
+        extra_env: &HashMap<String, String>,
+    ) -> Option<HashMap<String, String>> {
+        if !inputs.run_commands {
+            return self.planned_env(task, extra_env);
+        }
+        match self.plan_run_commands(task, extra_env)? {
+            (TaskPlan::Commands(plan), _) => Some(plan.env),
+            _ => None,
+        }
+    }
+
+    /// `getReadyWhenInputs`' data, having logged the warnings JS logs, or the
+    /// error JS throws; `None` for input only JS reads exactly
+    async fn ready_when_data(
+        &self,
+        inputs: &ReadyWhenInputs,
+    ) -> anyhow::Result<Option<Result<ReadyWhenData, String>>> {
+        let combined = combine_options_for_executor(
+            &inputs.task,
+            &inputs.schema,
+            Some(&inputs.project_name),
+            Some(&inputs.relative_cwd),
+            self.process_env_is("NX_VERBOSE_LOGGING", "true"),
+        );
+        let (data, warnings) = match combined {
+            Ok(ExecutorOptions { options, warnings }) => {
+                let options = JsValue::Object(options);
+                if !is_finite(&options) {
+                    return Ok(None);
+                }
+                let options_json = options.stringify();
+                let data = ReadyWhenData {
+                    workspace_root: self.config.workspace_root.to_string_lossy().into(),
+                    project_root: inputs.project_root.clone(),
+                    project_name: inputs.project_name.clone(),
+                    options: serde_json::from_str(&options_json)?,
+                    options_json,
+                };
+                (Ok(data), warnings)
+            }
+            Err(CombineError::Thrown { message, warnings }) => (Err(message), warnings),
+            Err(CombineError::Unmirrored(_)) => return Ok(None),
+        };
+        for warning in &warnings {
+            self.calls().log_warning(warning).await?;
+        }
+        Ok(Some(data))
+    }
+
+    /// `checkReadyWhenBeforeWait`: `NX_READY_URL` is known only after the
+    /// wait, so this fails only when the check fails without it and, if a
+    /// producer may report one, with a URL too
+    fn check_ready_when_before_wait(
+        &self,
+        task: TaskIdx,
+        inputs: &ReadyWhenInputs,
+        data: &ReadyWhenData,
+        env: HashMap<String, String>,
+    ) -> Result<(), ReadinessError> {
+        let id = self.id(task);
+        let Some(producers) = self.config.ready_producers.get(&id) else {
+            return Ok(());
+        };
+        let mut envs = vec![env];
+        if producers
+            .iter()
+            .any(|p| self.config.ready_url_producers.contains(p))
+        {
+            let url =
+                HashMap::from([("NX_READY_URL".to_string(), "http://localhost/".to_string())]);
+            envs.extend(self.ready_when_env(task, inputs, &url));
+        }
+        let mut failure = None;
+        for env in &envs {
+            match ready_when::normalize(&inputs.config, &id, data, env) {
+                Ok(_) => return Ok(()),
+                Err(e) => failure = Some(e),
+            }
+        }
+        match failure {
+            Some(e) if self.config.waited_producers.contains(&id) => {
+                Err(ReadinessError::Other(e.0))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// `sharedReadinessCheck`, here where this thread reads the `readyWhen`
+    async fn shared_readiness_check(&self, task: TaskIdx) -> anyhow::Result<SharedCheck> {
+        let id = self.id(task);
+        let statics = &self.statics[task];
+        if !statics.has_ready_when_config {
+            return Ok(SharedCheck::default());
+        }
+        let data = match &statics.ready_when {
+            Some(inputs) => self
+                .ready_when_data(inputs)
+                .await?
+                .map(|data| data.map(|data| (inputs, data))),
+            None => None,
+        };
+        let (inputs, data) = match data {
+            Some(data) => data.map_err(anyhow::Error::msg)?,
+            None => return self.calls().shared_readiness_check(&id).await,
+        };
+        match ready_when::check(&inputs.config, &id, &data) {
+            Ok(wait) => Ok(SharedCheck {
+                wait_timeout_ms: Some(wait.timeout_ms.into()),
+                wait_timeout_message: Some(ready_when::timeout_message(
+                    &id,
+                    wait.timeout_ms,
+                    &wait.description,
+                )),
+                unchecked_reason: None,
+            }),
+            Err(e) if self.config.waited_producers.contains(&id) => Err(anyhow::Error::msg(e.0)),
+            Err(e) => Ok(SharedCheck {
+                unchecked_reason: Some(e.0),
+                ..SharedCheck::default()
+            }),
+        }
     }
 
     // endregion

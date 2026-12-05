@@ -21,13 +21,14 @@ use crate::native::tasks::types::TaskGraph;
 
 use super::core::{
     BatchGraph, EstimatesSource, LivePids, Orchestrator, OrchestratorConfig, ProbeVerdict,
-    ProcessEnv, ProducerWait, ReadyWait, RemoteCache, RemoteCacheSource, StartOutcome, TaskRows,
-    TaskStatic, kill_live_pids,
+    ProcessEnv, ProducerWait, ReadyWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource,
+    StartOutcome, TaskRows, TaskStatic, kill_live_pids,
 };
 use super::graph::{IndexedTaskGraph, OrchestratorTaskGraph};
 use super::hashing::{NativeHasher, TaskHashing};
 use super::host::{Host, TaskResult};
 use super::schedule_napi::NativeScheduledBatch;
+use crate::native::tasks::js_value::JsValue;
 use crate::native::tasks::running_tasks_service::RunningTasksService;
 use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::tasks::types::TaskTarget;
@@ -93,6 +94,8 @@ pub struct NativeOrchestratorTaskStatic {
     pub run_commands_options: Option<String>,
     /// `forkMessage`, for a task `launchTask` forks
     pub fork_message: Option<String>,
+    /// What `getReadyWhenInputs` reads, as JSON, with its schema in `readyWhenSchemas`
+    pub ready_when_inputs: Option<String>,
 }
 
 #[napi(object)]
@@ -131,6 +134,10 @@ pub struct NativeOrchestratorOptions {
     pub producer_waits: HashMap<String, NativeProducerWait>,
     /// Producers anything in the full graph waits on
     pub waited_producers: Vec<String>,
+    /// Producers in `readyProducers` whose check may report a URL
+    pub ready_url_producers: Vec<String>,
+    /// The executor schemas the tasks' `readyWhenInputs` name by index
+    pub ready_when_schemas: Vec<String>,
     /// Absent under WASM, where invocations are not tracked
     pub invocation_root_pid: Option<u32>,
     pub invocation_ancestor_pids: Vec<u32>,
@@ -332,9 +339,18 @@ impl NativeTaskOrchestrator {
                 "Task statics are not aligned with the task graph",
             ));
         }
+        let schemas: Vec<Option<Arc<JsValue>>> = options
+            .ready_when_schemas
+            .iter()
+            .map(|schema| serde_json::from_str(schema).ok().map(Arc::new))
+            .collect();
         let statics: Vec<TaskStatic> = statics
             .into_iter()
             .map(|s| TaskStatic {
+                ready_when: s
+                    .ready_when_inputs
+                    .and_then(|json| ReadyWhenInputs::parse(&json, &schemas))
+                    .map(Arc::new),
                 executor_name: match s.executor_name_error {
                     Some(e) => Err(e),
                     None => Ok(s.executor_name),
@@ -401,6 +417,7 @@ impl NativeTaskOrchestrator {
                 .map(|(id, w)| (id, to_producer_wait(w)))
                 .collect(),
             waited_producers: options.waited_producers.into_iter().collect(),
+            ready_url_producers: options.ready_url_producers.into_iter().collect(),
             live_pids: LivePids::default(),
             tui: tui.cloned(),
         };
