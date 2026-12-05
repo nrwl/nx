@@ -2480,7 +2480,7 @@ impl Orchestrator {
     }
 
     async fn kill(self: &Rc<Self>, idx: TaskIdx) -> anyhow::Result<()> {
-        if self.kill_spawned(idx).await || self.detach_shared_task(idx) {
+        if self.kill_spawned(idx, "SIGTERM").await || self.detach_shared_task(idx) {
             return Ok(());
         }
         self.calls().kill_task(self.graph.id(idx)).await
