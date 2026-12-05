@@ -339,6 +339,7 @@ impl Orchestrator {
                 &mut rx,
                 quiet,
                 prefixer.as_deref(),
+                handle,
             )
             .await
         }
@@ -432,6 +433,7 @@ impl Orchestrator {
         rx: &mut mpsc::UnboundedReceiver<Event>,
         quiet: Stream<'_>,
         prefixer: Option<&Prefixer>,
+        handle: &SpawnedTask,
     ) -> anyhow::Result<RunOutcome> {
         let found = |children: &[Rc<ParallelChild>]| children[0].shared.found.borrow().clone();
         // What each command left once it exited without settling the task
@@ -477,6 +479,7 @@ impl Orchestrator {
             }
             if closed.iter().all(Option::is_some) {
                 let warning = exited_before_ready_warning(plan, &found(children));
+                handle.tap(&warning);
                 if let (true, Some(tui)) = (pane, &self.config.tui) {
                     tui.append_plain_task_output(id.to_string(), warning.clone());
                 }
