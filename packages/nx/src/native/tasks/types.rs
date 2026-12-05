@@ -188,6 +188,7 @@ pub struct TaskGraphEdge {
 // Nx Cloud decodes this shape by `TASK_GRAPH_FORMAT` in `nx-cloud-internals.ts`; bump it when the shape changes.
 /// Graph of Tasks to be executed
 #[napi(object)]
+#[derive(Clone)]
 pub struct TaskGraph {
     /// IDs of Tasks which do not have any dependencies and are thus ready to execute immediately
     pub roots: Vec<String>,

@@ -27,12 +27,28 @@ import { getCliPath, getPrintableCommandArgsForTask } from './utils';
 
 const forkScript = join(__dirname, './fork.js');
 
-const workerPath = join(__dirname, './batch/run-batch.js');
+export const workerPath = join(__dirname, './batch/run-batch.js');
+
+export function logBatchStart(executorName: string, batchTaskGraph: TaskGraph) {
+  const count = Object.keys(batchTaskGraph.tasks).length;
+  if (count > 1) {
+    output.logSingleLine(
+      `Running ${output.bold(count)} ${output.bold(
+        'tasks'
+      )} with ${output.bold(executorName)}`
+    );
+  } else {
+    const args = getPrintableCommandArgsForTask(
+      Object.values(batchTaskGraph.tasks)[0]
+    );
+    output.logCommand(args.join(' '));
+  }
+}
 
 export class ForkedProcessTaskRunner {
   cliPath = getCliPath();
 
-  private readonly verbose = process.env.NX_VERBOSE_LOGGING === 'true';
+  readonly verbose = process.env.NX_VERBOSE_LOGGING === 'true';
   private processes = new Set<RunningTask | BatchProcess>();
   private processMessageHandler = (message: Serializable) => {
     this.pseudoTerminals.forEach((p) => {
@@ -69,19 +85,7 @@ export class ForkedProcessTaskRunner {
     env: NodeJS.ProcessEnv,
     printsOutput = true
   ): Promise<BatchProcess> {
-    const count = Object.keys(batchTaskGraph.tasks).length;
-    if (count > 1) {
-      output.logSingleLine(
-        `Running ${output.bold(count)} ${output.bold(
-          'tasks'
-        )} with ${output.bold(executorName)}`
-      );
-    } else {
-      const args = getPrintableCommandArgsForTask(
-        Object.values(batchTaskGraph.tasks)[0]
-      );
-      output.logCommand(args.join(' '));
-    }
+    logBatchStart(executorName, batchTaskGraph);
 
     const p = fork(workerPath, {
       stdio: ['inherit', 'pipe', 'pipe', 'ipc'],
@@ -173,18 +177,7 @@ export class ForkedProcessTaskRunner {
       disablePseudoTerminal: boolean;
     }
   ): Promise<RunningTask | PseudoTtyProcess> {
-    const shouldPrefix =
-      streamOutput &&
-      process.env.NX_PREFIX_OUTPUT === 'true' &&
-      !this.tuiEnabled;
-
-    // streamOutput would be false if we are running multiple targets
-    // there's no point in running the commands in a pty if we are not streaming the output
-    if (
-      PseudoTerminal.isSupported() &&
-      !disablePseudoTerminal &&
-      (this.tuiEnabled || (streamOutput && !shouldPrefix))
-    ) {
+    if (this.forksOnPseudoTerminal(streamOutput, disablePseudoTerminal)) {
       // Use pseudo-terminal for interactive tasks that can support user input
       return this.forkProcessWithPseudoTerminal(task, {
         temporaryOutputPath,
@@ -203,6 +196,21 @@ export class ForkedProcessTaskRunner {
         env,
       });
     }
+  }
+
+  forksOnPseudoTerminal(streamOutput: boolean, disablePseudoTerminal: boolean) {
+    const shouldPrefix =
+      streamOutput &&
+      process.env.NX_PREFIX_OUTPUT === 'true' &&
+      !this.tuiEnabled;
+
+    // streamOutput would be false if we are running multiple targets
+    // there's no point in running the commands in a pty if we are not streaming the output
+    return (
+      PseudoTerminal.isSupported() &&
+      !disablePseudoTerminal &&
+      (this.tuiEnabled || (streamOutput && !shouldPrefix))
+    );
   }
 
   private async createPseudoTerminal() {

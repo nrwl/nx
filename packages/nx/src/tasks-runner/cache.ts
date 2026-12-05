@@ -7,6 +7,7 @@ import { getCurrentMachineId } from '../utils/machine-id-cache';
 import { NxJsonConfiguration, readNxJson } from '../config/nx-json';
 import { Task } from '../config/task-graph';
 import {
+  CachedOutputs,
   HttpRemoteCache,
   IS_WASM,
   CachedResult as NativeCacheResult,
@@ -177,6 +178,19 @@ export class DbCache {
     }
   }
 
+  /** The native cache, which the native task orchestrator reads and writes */
+  get nativeCache(): NxCache {
+    return this.cache;
+  }
+
+  /** Which remote cache `init` found: the HTTP one Rust calls itself, or one only JS can */
+  remoteCacheKind(): 'http' | 'js' | null {
+    if (!this.remoteCache) {
+      return null;
+    }
+    return this.remoteCache instanceof HttpRemoteCache ? 'http' : 'js';
+  }
+
   async get(task: Task): Promise<CachedResult | null> {
     const hash = getTaskHash(task);
     const res = this.cache.get(hash);
@@ -231,7 +245,6 @@ export class DbCache {
     // 1. Local: one rarray SQL query + parallel terminal output reads.
     //    batchResults is index-aligned with tasks, so we walk in lockstep.
     const batchResults = this.cache.getBatch(hashes);
-    const remoteCache = this.remoteCache;
     const remoteMisses: Task[] = [];
     for (const [i, task] of tasks.entries()) {
       const res = batchResults[i];
@@ -241,37 +254,48 @@ export class DbCache {
           terminalOutput: res.terminalOutput ?? '',
           remote: false,
         });
-      } else if (remoteCache) {
+      } else {
         remoteMisses.push(task);
       }
     }
 
+    for (const [hash, res] of await this.getRemoteBatch(remoteMisses)) {
+      results.set(hash, res);
+    }
+    return results;
+  }
+
+  /** The remote cache's entries for `tasks`, by hash, restored locally */
+  async getRemoteBatch(
+    tasks: Task[]
+  ): Promise<Map<string, CachedResult & { remote: boolean }>> {
+    const results = new Map<string, CachedResult & { remote: boolean }>();
+    const remoteCache = this.remoteCache;
+    if (!remoteCache || tasks.length === 0) return results;
+
     // Remote misses are fetched before --parallel gates task execution, and
     // RemoteCache has no batch retrieve. Cap in-flight calls so a cold run
     // cannot open one connection per task.
-    if (remoteCache && remoteMisses.length > 0) {
-      await mapWithConcurrency(
-        remoteMisses,
-        remoteCacheRetrieveConcurrency(this.options.parallel),
-        async (task) => {
-          const hash = getTaskHash(task);
-          let res: NativeCacheResult | null;
-          try {
-            res = await remoteCache.retrieve(hash, this.cache.cacheDirectory);
-          } catch (e) {
-            handleRemoteCacheError(e, 'read from', task);
-            return;
-          }
-          const terminalOutput = res
-            ? this.applyRemoteCacheResults(task, res)
-            : null;
-          if (res && terminalOutput !== null) {
-            results.set(hash, { ...res, terminalOutput, remote: true });
-          }
+    await mapWithConcurrency(
+      tasks,
+      remoteCacheRetrieveConcurrency(this.options.parallel),
+      async (task) => {
+        const hash = getTaskHash(task);
+        let res: NativeCacheResult | null;
+        try {
+          res = await remoteCache.retrieve(hash, this.cache.cacheDirectory);
+        } catch (e) {
+          handleRemoteCacheError(e, 'read from', task);
+          return;
         }
-      );
-    }
-
+        const terminalOutput = res
+          ? this.applyRemoteCacheResults(task, res)
+          : null;
+        if (res && terminalOutput !== null) {
+          results.set(hash, { ...res, terminalOutput, remote: true });
+        }
+      }
+    );
     return results;
   }
 
@@ -306,10 +330,28 @@ export class DbCache {
     code: number
   ) {
     const hash = getTaskHash(task);
-    const { expandedOutputs, files, outputsBelowALink } = await tryAndRetry(
-      async () => this.cache.put(hash, terminalOutput, outputs, code)
+    const written = await tryAndRetry(async () =>
+      this.cache.put(hash, terminalOutput, outputs, code)
     );
+    await this.finishPut(task, terminalOutput, code, written);
+    return written.files;
+  }
 
+  /**
+   * What follows a task's local cache write: the outputs notice, the warning
+   * for linked outputs, and the remote upload
+   */
+  async finishPut(
+    task: Task,
+    terminalOutput: string,
+    code: number,
+    {
+      expandedOutputs,
+      outputsBelowALink,
+    }: Pick<CachedOutputs, 'expandedOutputs' | 'outputsBelowALink'>,
+    upload = true
+  ): Promise<void> {
+    const hash = getTaskHash(task);
     // Notify TaskIOService of actual output files
     getTaskIOService().notifyTaskOutputs(task.id, expandedOutputs);
 
@@ -321,12 +363,12 @@ export class DbCache {
           ...outputsBelowALink.map((o) => `- ${o}`),
         ],
       });
-      return files;
+      return;
     }
 
     const remoteCache = this.remoteCache;
-    if (!remoteCache) {
-      return files;
+    if (!remoteCache || !upload) {
+      return;
     }
 
     // The upload gets its own retry loop, separate from the local write above,
@@ -341,8 +383,6 @@ export class DbCache {
     } catch (e) {
       handleRemoteCacheError(e, 'write to', task);
     }
-
-    return files;
   }
 
   /**
@@ -359,6 +399,24 @@ export class DbCache {
     return tryAndRetry(async () =>
       this.cache.copyFilesFromCache(cachedResult, outputs)
     );
+  }
+
+  /**
+   * `copyFilesFromCache` for many tasks in one native call, which restores
+   * them in parallel. If it fails, each is restored on its own, with retries.
+   */
+  async copyFilesFromCacheBatch(
+    entries: { cachedResult: CachedResult; outputs: string[] }[]
+  ) {
+    try {
+      return this.cache.copyFilesFromCacheBatch(entries);
+    } catch {
+      return Promise.all(
+        entries.map(({ cachedResult, outputs }) =>
+          this.copyFilesFromCache('', cachedResult, outputs)
+        )
+      );
+    }
   }
 
   removeOldCacheRecords() {

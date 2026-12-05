@@ -39,7 +39,8 @@ use tracing::{debug, trace, trace_span};
 
 /// NAPI-compatible struct for returning hash inputs to JavaScript
 #[napi(object)]
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HashInputs {
     /// Expanded file paths that were used as inputs
     pub files: Vec<String>,
@@ -279,8 +280,22 @@ fn intern_value(interner: &DashMap<String, Arc<str>>, value: String) -> Arc<str>
     }
 }
 
+/// Shares its state, caches included, with clones such as the native orchestrator's
 #[napi]
+#[derive(Clone)]
 pub struct TaskHasher {
+    state: Arc<TaskHasherState>,
+}
+
+impl std::ops::Deref for TaskHasher {
+    type Target = TaskHasherState;
+
+    fn deref(&self) -> &TaskHasherState {
+        &self.state
+    }
+}
+
+pub struct TaskHasherState {
     /// The context\'s index of the directories hashed from disk, see
     /// `register_prefixes`.
     ignored_index: Arc<IgnoredIndexReader>,
@@ -337,24 +352,26 @@ impl TaskHasher {
         >,
     ) -> Self {
         Self {
-            ignored_index: Arc::clone(ignored_index),
-            workspace_root,
-            project_graph: Arc::clone(project_graph),
-            project_file_map: Arc::clone(project_file_map),
-            all_workspace_files: Arc::clone(all_workspace_files),
-            ts_config: ts_config.to_vec(),
-            ts_config_paths,
-            root_tsconfig_path,
-            options,
-            external_cache: Arc::new(DashMap::new()),
-            workspace_file_set_cache: WorkspaceFileSetCache::new(),
-            project_file_set_cache: ProjectFileSetCache::new(),
-            workspace_file_indices_cache: WorkspaceFileIndicesCache::new(),
-            project_file_indices_cache: ProjectFileIndicesCache::new(),
-            tracked_scopes: TrackedScopes::default(),
-            tracked_values: Default::default(),
-            all_externals_hash: OnceCell::new(),
-            workspace_file_index: WorkspaceFileIndex::new(Arc::clone(&all_workspace_files)),
+            state: Arc::new(TaskHasherState {
+                ignored_index: Arc::clone(ignored_index),
+                workspace_root,
+                project_graph: Arc::clone(project_graph),
+                project_file_map: Arc::clone(project_file_map),
+                all_workspace_files: Arc::clone(all_workspace_files),
+                ts_config: ts_config.to_vec(),
+                ts_config_paths,
+                root_tsconfig_path,
+                options,
+                external_cache: Arc::new(DashMap::new()),
+                workspace_file_set_cache: WorkspaceFileSetCache::new(),
+                project_file_set_cache: ProjectFileSetCache::new(),
+                workspace_file_indices_cache: WorkspaceFileIndicesCache::new(),
+                project_file_indices_cache: ProjectFileIndicesCache::new(),
+                tracked_scopes: TrackedScopes::default(),
+                tracked_values: Default::default(),
+                all_externals_hash: OnceCell::new(),
+                workspace_file_index: WorkspaceFileIndex::new(Arc::clone(&all_workspace_files)),
+            }),
         }
     }
 
@@ -619,6 +636,17 @@ impl TaskHasher {
         &self,
         #[napi(ts_arg_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
         hash_plans: &External<HashPlans>,
+        per_task_envs: HashMap<String, HashMap<String, String>>,
+        cwd: String,
+        collect_task_inputs: Option<bool>,
+    ) -> anyhow::Result<TaskHashes> {
+        self.hash_planned(hash_plans, per_task_envs, cwd, collect_task_inputs)
+    }
+
+    /// `hash_plans` for plans held in Rust, as the native orchestrator's are
+    pub(crate) fn hash_planned(
+        &self,
+        hash_plans: &HashPlans,
         per_task_envs: HashMap<String, HashMap<String, String>>,
         cwd: String,
         collect_task_inputs: Option<bool>,
@@ -1472,28 +1500,30 @@ mod tests {
             })
             .collect();
         TaskHasher {
-            ignored_index: Arc::new(ignored_index),
-            workspace_root: workspace_root.to_string_lossy().to_string(),
-            project_graph: Arc::new(ProjectGraph {
-                nodes: HashMap::new(),
-                dependencies: HashMap::new(),
-                external_nodes: HashMap::new(),
+            state: Arc::new(TaskHasherState {
+                ignored_index: Arc::new(ignored_index),
+                workspace_root: workspace_root.to_string_lossy().to_string(),
+                project_graph: Arc::new(ProjectGraph {
+                    nodes: HashMap::new(),
+                    dependencies: HashMap::new(),
+                    external_nodes: HashMap::new(),
+                }),
+                project_file_map: Arc::new(project_file_map),
+                all_workspace_files: Arc::clone(&all_workspace_files),
+                ts_config: Vec::new(),
+                ts_config_paths: HashMap::new(),
+                root_tsconfig_path: None,
+                options: None,
+                external_cache: Arc::new(DashMap::new()),
+                workspace_file_set_cache: WorkspaceFileSetCache::new(),
+                project_file_set_cache: ProjectFileSetCache::new(),
+                workspace_file_indices_cache: WorkspaceFileIndicesCache::new(),
+                project_file_indices_cache: ProjectFileIndicesCache::new(),
+                tracked_scopes: TrackedScopes::default(),
+                tracked_values: Default::default(),
+                all_externals_hash: OnceCell::new(),
+                workspace_file_index: WorkspaceFileIndex::new(all_workspace_files),
             }),
-            project_file_map: Arc::new(project_file_map),
-            all_workspace_files: Arc::clone(&all_workspace_files),
-            ts_config: Vec::new(),
-            ts_config_paths: HashMap::new(),
-            root_tsconfig_path: None,
-            options: None,
-            external_cache: Arc::new(DashMap::new()),
-            workspace_file_set_cache: WorkspaceFileSetCache::new(),
-            project_file_set_cache: ProjectFileSetCache::new(),
-            workspace_file_indices_cache: WorkspaceFileIndicesCache::new(),
-            project_file_indices_cache: ProjectFileIndicesCache::new(),
-            tracked_scopes: TrackedScopes::default(),
-            tracked_values: Default::default(),
-            all_externals_hash: OnceCell::new(),
-            workspace_file_index: WorkspaceFileIndex::new(all_workspace_files),
         }
     }
 

@@ -59,6 +59,10 @@ class TaskIOService {
     this.pidCallbacks.push(callback);
   }
 
+  hasTaskPidSubscribers(): boolean {
+    return this.pidCallbacks.length > 0;
+  }
+
   /**
    * Returns true if any callbacks are registered for task input notifications.
    * Used to avoid expensive input collection in the hasher when nobody is listening.
@@ -175,8 +179,16 @@ export function registerTaskProcessStart(
   task: Pick<Task, 'id' | 'ultracache'>,
   pid: number
 ): void {
+  notifyTaskProcessStart(task, pid);
+  getProcessMetricsService().registerTaskProcess(task.id, pid);
+}
+
+/** The pid subscribers' half of {@link registerTaskProcessStart} */
+export function notifyTaskProcessStart(
+  task: Pick<Task, 'id' | 'ultracache'>,
+  pid: number
+): void {
   if (task.ultracache?.mode !== 'off') {
     getTaskIOService().notifyPidUpdate({ taskId: task.id, pid });
   }
-  getProcessMetricsService().registerTaskProcess(task.id, pid);
 }

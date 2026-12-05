@@ -1,0 +1,1135 @@
+//! Runs the tasks the host planned: `nx:run-commands` on a pseudo terminal or
+//! as plain child processes, as `runCommands` does, and JS executors forked
+//! over pipes or on a pseudo terminal, as `forkProcessWithPrefixAndNotTTY`
+//! and `forkProcessWithPseudoTerminal` do.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+#[cfg(unix)]
+use std::os::unix::process::ExitStatusExt;
+#[cfg(unix)]
+use std::process::ExitStatus;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+#[cfg(unix)]
+use futures::FutureExt;
+use napi::Either;
+use serde::Deserialize;
+#[cfg(unix)]
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::sync::{mpsc, oneshot, watch};
+
+use crate::native::profiler;
+use crate::native::pseudo_terminal::child_process::ChildProcess;
+use crate::native::pseudo_terminal::process_killer::{
+    kill_process_tree_graceful, kill_process_tree_internal,
+};
+use crate::native::pseudo_terminal::pseudo_terminal::{
+    PseudoTerminal, PseudoTerminalOptions, PtyOutput,
+};
+#[cfg(unix)]
+use crate::native::pseudo_terminal::utf8_carry::Utf8Carry;
+use crate::native::tasks::readiness::LogMatcher;
+
+use super::super::graph::TaskIdx;
+use super::super::host::RunOutcome;
+use super::Orchestrator;
+use super::output_style::{self, CommandStyle, Prefixer};
+
+#[cfg(unix)]
+mod parallel;
+#[cfg(unix)]
+use super::{node_fork, plain_child};
+#[cfg(unix)]
+use parallel::ParallelChild;
+
+/// As `whenStdioClosed`: a descendant can hold the pipes open. JS waits on a
+/// fork's 'close' with no limit
+#[cfg(unix)]
+pub(super) const DRAIN_AFTER_EXIT: Duration = Duration::from_secs(1);
+/// Matches `RunningNodeProcess.kill`'s wait for the streams to close
+pub(super) const CLOSE_AFTER_KILL: Duration = Duration::from_secs(1);
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandsPlan {
+    pub commands: Vec<String>,
+    /// The `> command` line printed before each command
+    pub headers: Vec<String>,
+    pub cwd: String,
+    pub env: HashMap<String, String>,
+    pub stream_output: bool,
+    /// `ParallelRunningTasks` runs them, unless a lone one gets a pty
+    pub parallel: bool,
+    /// run-commands' `tty` option, for a pseudo terminal
+    #[serde(default)]
+    pub tty: Option<bool>,
+    /// run-commands' `prefix`, `prefixColor`, `color` and `bgColor`, by command
+    #[serde(default)]
+    pub styles: Vec<CommandStyle>,
+    /// run-commands' `readyWhen`: the task ends once every one is printed
+    #[serde(default)]
+    pub ready_when: Vec<String>,
+    /// `NX_PREFIX_OUTPUT`: streamed lines start with this project's name
+    #[serde(default)]
+    pub prefix: Option<String>,
+}
+
+/// What the host planned for a task Rust runs itself
+#[derive(Deserialize, Debug)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TaskPlan {
+    Commands(CommandsPlan),
+    Fork(ForkPlan),
+}
+
+/// A JS executor run in `run-executor.js`, forked with an IPC channel
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForkPlan {
+    /// `[execPath, ...execArgv, cli]`
+    pub argv: Vec<String>,
+    pub cwd: String,
+    pub env: HashMap<String, String>,
+    /// `{ targetDescription, overrides, taskGraph, isVerbose }`, as JSON
+    pub message: String,
+    pub stream_output: bool,
+    /// Run on a pty, as `forksOnPseudoTerminal` decides
+    #[serde(default)]
+    pub pty: bool,
+    /// The pty's header, `nx run …`
+    pub command_label: Option<String>,
+    /// `NX_PREFIX_OUTPUT`: streamed lines start with this project's name
+    #[serde(default)]
+    pub prefix: Option<String>,
+}
+
+// Commands, argv, messages and envs may hold secrets
+impl std::fmt::Debug for CommandsPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (commands, vars) = (self.commands.len(), self.env.len());
+        write!(f, "CommandsPlan({commands} commands, {vars} vars)")
+    }
+}
+
+impl std::fmt::Debug for ForkPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ForkPlan({} vars)", self.env.len())
+    }
+}
+
+/// How a child's output reaches the terminal as it comes
+#[derive(Clone, Copy)]
+enum Stream<'a> {
+    Off,
+    Raw,
+    /// `addPrefixTransformer()`: non-empty lines only
+    #[cfg_attr(not(unix), allow(dead_code))]
+    Lines,
+    /// `NX_PREFIX_OUTPUT`: non-empty lines after the project's name
+    #[cfg_attr(not(unix), allow(dead_code))]
+    Prefixed(&'a Prefixer),
+}
+
+impl Stream<'_> {
+    fn of(stream_output: bool) -> Self {
+        if stream_output {
+            Stream::Raw
+        } else {
+            Stream::Off
+        }
+    }
+}
+
+/// Pids of the children running, for a synchronous kill on process exit
+pub type LivePids = Arc<Mutex<HashSet<u32>>>;
+
+pub fn kill_live_pids(live: &LivePids) {
+    let pids: Vec<u32> = live
+        .lock()
+        .map(|p| p.iter().copied().collect())
+        .unwrap_or_default();
+    for pid in pids {
+        kill_process_tree_internal(pid as i32, None);
+    }
+}
+
+/// A forked child's channel and the message that starts it
+#[cfg(unix)]
+struct Ipc<'a> {
+    messages: node_fork::IpcReceiver,
+    sender: node_fork::IpcSender,
+    message: &'a str,
+}
+
+pub(super) struct SpawnedTask {
+    /// The commands running now, each until it is reaped, and whether it was signaled
+    pids: RefCell<HashMap<u32, bool>>,
+    pub(super) killed: Cell<bool>,
+    /// Its first process started, with its TUI pane; or it ended without one
+    started: watch::Sender<bool>,
+    done: watch::Sender<bool>,
+    /// A server's `logMatches` check, until its output matches
+    log_check: RefCell<Option<(LogMatcher, oneshot::Sender<()>)>>,
+}
+
+impl SpawnedTask {
+    /// Settles once the output tapped here shows every pattern
+    pub(super) fn watch_log(&self, patterns: Vec<String>) -> oneshot::Receiver<()> {
+        let (matched, receiver) = oneshot::channel();
+        *self.log_check.borrow_mut() = Some((LogMatcher::new(patterns), matched));
+        receiver
+    }
+
+    /// A process's output as shown, never a command header, as `onOutput`
+    /// hands it to `waitForLogMatch`
+    #[cfg(unix)]
+    fn tap(&self, text: &str) {
+        let mut check = self.log_check.borrow_mut();
+        if check
+            .as_mut()
+            .is_some_and(|(matcher, _)| matcher.feed(text.to_string()))
+            && let Some((_, matched)) = check.take()
+        {
+            let _ = matched.send(());
+        }
+    }
+
+    pub(super) async fn wait_started(&self) {
+        let _ = self.started.subscribe().wait_for(|started| *started).await;
+    }
+
+    /// Those of `pids` not signaled yet, now marked signaled: as
+    /// `RunningNodeProcess.kill`, each process gets one SIGTERM
+    fn first_signals(&self, pids: impl IntoIterator<Item = u32>) -> Vec<u32> {
+        let mut running = self.pids.borrow_mut();
+        pids.into_iter()
+            .filter(|pid| {
+                running
+                    .get_mut(pid)
+                    .is_some_and(|signaled| !std::mem::replace(signaled, true))
+            })
+            .collect()
+    }
+}
+
+enum PtyEvent {
+    Chunk { text: String, header: bool },
+    Exited(Option<String>),
+}
+
+/// `messageToCode`, for portable_pty's `ExitStatus` display
+fn message_to_code(message: &str) -> i32 {
+    if let Some(signal) = message.strip_prefix("Terminated by ") {
+        let signal = signal.trim();
+        for (name, code) in [
+            ("Hangup", 129),
+            ("Interrupt", 130),
+            ("Quit", 131),
+            ("Abort", 134),
+            ("Killed", 137),
+            ("Terminated", 143),
+        ] {
+            if signal.starts_with(name) {
+                return code;
+            }
+        }
+        128
+    } else if let Some(code) = message.strip_prefix("Exited with code ") {
+        code.trim().parse().unwrap_or(1)
+    } else if message == "Success" {
+        0
+    } else {
+        1
+    }
+}
+
+#[cfg(unix)]
+pub(super) fn signal_to_code(status: &ExitStatus) -> i32 {
+    if let Some(code) = status.code() {
+        return code;
+    }
+    match status.signal() {
+        Some(1) => 129,
+        Some(2) => 130,
+        Some(3) => 131,
+        Some(15) => 143,
+        _ => 128,
+    }
+}
+
+/// One of a child's output pipes, until it closes
+#[cfg(unix)]
+pub(super) struct Pipe<R> {
+    reader: Option<R>,
+    pub carry: Utf8Carry,
+    buf: Vec<u8>,
+}
+
+#[cfg(unix)]
+impl<R: AsyncRead + Unpin> Pipe<R> {
+    pub fn new(reader: Option<R>) -> Self {
+        Self {
+            reader,
+            carry: Utf8Carry::default(),
+            buf: vec![0u8; 64 * 1024],
+        }
+    }
+
+    pub fn open(&self) -> bool {
+        self.reader.is_some()
+    }
+
+    /// The next decoded text; closes the pipe at its end
+    pub async fn read(&mut self) -> String {
+        let Some(reader) = self.reader.as_mut() else {
+            return String::new();
+        };
+        match reader.read(&mut self.buf).await {
+            Ok(n) if n > 0 => self.carry.feed(&self.buf[..n]),
+            _ => {
+                self.reader = None;
+                self.carry.flush()
+            }
+        }
+    }
+}
+
+/// `runCommands`' choice: `usePty` is `tuiEnabled || isLastTask`. Several
+/// commands in parallel never get one, nor does a lone command with a prefix,
+/// nor one with `readyWhen` in a discrete task: the pty would ignore it.
+fn uses_pty(
+    pty_supported: bool,
+    tui_enabled: bool,
+    is_last_task: bool,
+    plan: &CommandsPlan,
+    continuous: bool,
+) -> bool {
+    pty_supported
+        && (tui_enabled || is_last_task)
+        && !(plan.parallel && plan.commands.len() > 1)
+        && !plan
+            .styles
+            .first()
+            .is_some_and(|style| style.prefix.is_some())
+        && (plan.ready_when.is_empty() || continuous)
+}
+
+impl Orchestrator {
+    pub(super) async fn run_planned(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        plan: TaskPlan,
+        is_last_task: bool,
+    ) -> anyhow::Result<RunOutcome> {
+        let handle = self.spawned_handle(task);
+        self.run_spawned(task, plan, is_last_task, handle).await
+    }
+
+    /// The handle a kill finds a task's processes by, from before they start
+    pub(super) fn spawned_handle(&self, task: TaskIdx) -> Rc<SpawnedTask> {
+        let handle = Rc::new(SpawnedTask {
+            pids: RefCell::default(),
+            killed: Cell::new(false),
+            started: watch::Sender::new(false),
+            done: watch::Sender::new(false),
+            log_check: RefCell::default(),
+        });
+        self.st().spawned.insert(task, Rc::clone(&handle));
+        handle
+    }
+
+    pub(super) async fn run_spawned(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        plan: TaskPlan,
+        is_last_task: bool,
+        handle: Rc<SpawnedTask>,
+    ) -> anyhow::Result<RunOutcome> {
+        let outcome = match &plan {
+            TaskPlan::Commands(plan) => {
+                let pty = uses_pty(
+                    self.config.pty_supported,
+                    self.config.tui_enabled,
+                    is_last_task,
+                    plan,
+                    self.graph.tasks[task].continuous,
+                );
+                if plan.parallel && !pty {
+                    self.run_parallel(task, plan, &handle).await
+                } else {
+                    self.run_commands(task, plan, pty, &handle).await
+                }
+            }
+            TaskPlan::Fork(plan) => self.run_fork(task, plan, &handle).await,
+        };
+        self.st().spawned.remove(&task);
+        handle.started.send_replace(true);
+        handle.done.send_replace(true);
+        outcome
+    }
+
+    /// `SeriallyRunningTasks`, or a lone command on a pty as
+    /// `runSingleCommandWithPseudoTerminal` runs it
+    async fn run_commands(
+        &self,
+        task: TaskIdx,
+        plan: &CommandsPlan,
+        pty: bool,
+        handle: &SpawnedTask,
+    ) -> anyhow::Result<RunOutcome> {
+        let id = self.id(task);
+        let lone_pty = pty && plan.commands.len() == 1;
+        // As `launchTask` does for a `RunningNodeProcess`
+        let pane = self.config.tui.as_ref().filter(|_| !pty);
+        if let Some(tui) = pane {
+            tui.register_running_plain_task(id.clone());
+        }
+        let pane = pane.map(|_| id.as_str());
+        let prefixer = plan
+            .prefix
+            .as_deref()
+            .map(|project| Prefixer::for_run_commands(project, self.config.color_supported));
+        // `runCommands` streams nothing itself when the output is prefixed
+        let quiet = if prefixer.is_some() {
+            Stream::Off
+        } else {
+            Stream::of(plan.stream_output)
+        };
+        let stream = prefixer.as_ref().map_or(quiet, Stream::Prefixed);
+        let mut output = String::new();
+        // One terminal for all of the task's commands, so the TUI keeps them all
+        let mut terminal = None;
+        let mut code = 0;
+        for (command, header) in plan.commands.iter().zip(&plan.headers) {
+            if handle.killed.get() {
+                code = 143;
+                break;
+            }
+            code = if pty {
+                self.run_pty_command(
+                    &id,
+                    command,
+                    plan,
+                    prefixer.as_ref(),
+                    &mut terminal,
+                    handle,
+                    &mut output,
+                )
+                .await?
+            } else {
+                // `RunningNodeProcess` prints it before the TUI listens
+                self.emit(header, false, quiet, &mut output).await?;
+                self.run_command(&id, pane, command, plan, stream, handle, &mut output)
+                    .await?
+            };
+            if code != 0 {
+                if !lone_pty {
+                    let warning =
+                        format!("Warning: command \"{command}\" exited with non-zero status code");
+                    self.emit(&warning, true, quiet, &mut output).await?;
+                }
+                break;
+            }
+        }
+        Ok(RunOutcome {
+            code,
+            terminal_output: output,
+        })
+    }
+
+    /// `planPlainCommands` plans none on Windows
+    #[cfg(not(unix))]
+    #[allow(clippy::too_many_arguments)]
+    async fn run_command(
+        &self,
+        _: &str,
+        _: Option<&str>,
+        _: &str,
+        _: &CommandsPlan,
+        _: Stream<'_>,
+        _: &SpawnedTask,
+        _: &mut String,
+    ) -> anyhow::Result<i32> {
+        anyhow::bail!("plain commands run only on unix")
+    }
+
+    #[cfg(not(unix))]
+    async fn run_parallel(
+        self: &Rc<Self>,
+        _: TaskIdx,
+        _: &CommandsPlan,
+        _: &Rc<SpawnedTask>,
+    ) -> anyhow::Result<RunOutcome> {
+        anyhow::bail!("plain commands run only on unix")
+    }
+
+    #[cfg(unix)]
+    #[allow(clippy::too_many_arguments)]
+    async fn run_command(
+        &self,
+        id: &str,
+        pane: Option<&str>,
+        command: &str,
+        plan: &CommandsPlan,
+        stream: Stream<'_>,
+        handle: &SpawnedTask,
+        output: &mut String,
+    ) -> anyhow::Result<i32> {
+        let spawn_start = profiler::start();
+        let stdin = plain_child::inherited_stdin();
+        let spawned = plain_child::spawn(command, &plan.cwd, &plan.env, stdin);
+        profiler::record("orchestrator:spawn", spawn_start);
+        match spawned {
+            Ok(child) => {
+                self.watch_child(id, pane, child, None, stream, handle, output, None)
+                    .await
+            }
+            Err(e) => {
+                // The 'error' event reaches no output listener to prefix it
+                let stream = match stream {
+                    Stream::Prefixed(_) => Stream::Off,
+                    stream => stream,
+                };
+                let message = format!("Error: spawn /bin/sh {e}");
+                self.emit(&message, true, stream, output).await?;
+                Ok(1)
+            }
+        }
+    }
+
+    /// `forkProcessWithPrefixAndNotTTY`, or `forkProcessWithPseudoTerminal`
+    /// for a plan on a pty: the executor in its own Node, told what to run
+    /// over IPC
+    #[cfg(unix)]
+    async fn run_fork(
+        &self,
+        task: TaskIdx,
+        plan: &ForkPlan,
+        handle: &SpawnedTask,
+    ) -> anyhow::Result<RunOutcome> {
+        let id = self.id(task);
+        if plan.pty {
+            let mut output = String::new();
+            let code = if handle.killed.get() {
+                143
+            } else {
+                self.run_pty_fork(&id, plan, handle, &mut output).await?
+            };
+            return Ok(RunOutcome {
+                code,
+                terminal_output: output,
+            });
+        }
+        // As `launchTask` does for a forked task without a pty
+        let pane = self.config.tui.as_ref().map(|tui| {
+            tui.register_running_plain_task(id.clone());
+            id.as_str()
+        });
+        let prefixer = plan
+            .prefix
+            .as_deref()
+            .map(|project| Prefixer::for_fork(project, self.config.color_supported));
+        let stream = match &prefixer {
+            _ if !plan.stream_output => Stream::Off,
+            Some(prefixer) => Stream::Prefixed(prefixer),
+            None => Stream::Lines,
+        };
+        let mut output = String::new();
+        if handle.killed.get() {
+            return Ok(RunOutcome {
+                code: 143,
+                terminal_output: output,
+            });
+        }
+        let spawn_start = profiler::start();
+        let forked = node_fork::fork(&plan.argv, &plan.cwd, &plan.env);
+        profiler::record("orchestrator:spawn", spawn_start);
+        let code = match forked {
+            Ok(node) => {
+                let ipc = Ipc {
+                    messages: node.messages,
+                    sender: node.sender,
+                    message: &plan.message,
+                };
+                self.watch_child(
+                    &id,
+                    pane,
+                    node.child,
+                    Some(ipc),
+                    stream,
+                    handle,
+                    &mut output,
+                    None,
+                )
+                .await?
+            }
+            Err(e) => {
+                let program = plan.argv.first().map_or("", String::as_str);
+                self.emit(
+                    &format!("Error: spawn {program} {e}"),
+                    true,
+                    stream,
+                    &mut output,
+                )
+                .await?;
+                1
+            }
+        };
+        Ok(RunOutcome {
+            code,
+            terminal_output: output,
+        })
+    }
+
+    #[cfg(not(unix))]
+    async fn run_fork(
+        &self,
+        _: TaskIdx,
+        _: &ForkPlan,
+        _: &SpawnedTask,
+    ) -> anyhow::Result<RunOutcome> {
+        anyhow::bail!("JS forks executors on this platform")
+    }
+
+    /// Reads a spawned child until it exits and its pipes and IPC channel
+    /// close, or a descendant holds them past the drain. Returns its exit code.
+    #[cfg(unix)]
+    #[allow(clippy::too_many_arguments)]
+    async fn watch_child(
+        &self,
+        id: &str,
+        pane: Option<&str>,
+        child: plain_child::PlainChild,
+        ipc: Option<Ipc<'_>>,
+        stream: Stream<'_>,
+        handle: &SpawnedTask,
+        output: &mut String,
+        command: Option<&ParallelChild>,
+    ) -> anyhow::Result<i32> {
+        use tokio::net::unix::pipe::Receiver;
+
+        let pid = child.pid;
+        handle.pids.borrow_mut().entry(pid).or_insert(false);
+        self.live_pids().lock().unwrap().insert(pid);
+        if let Some(task_processes) = &self.config.task_processes {
+            task_processes.register_task_process(id.to_string(), pid as i32);
+        }
+        handle.started.send_replace(true);
+        // Waits off this thread: tokio's SIGCHLD reaper misses exits once
+        // libuv takes over the signal
+        let (exited_tx, mut exited) = oneshot::channel();
+        let live_pids = Arc::clone(self.live_pids());
+        tokio::task::spawn_blocking(move || {
+            let _ = plain_child::wait_exit(pid);
+            // Nothing waits for it any more
+            if exited_tx.send(()).is_err() {
+                // Before the reap, while the zombie still holds the pid
+                live_pids.lock().unwrap().remove(&pid);
+                let _ = plain_child::reap(pid);
+            }
+        });
+        // A kill during an await before the spawn found no pid to signal. Not
+        // awaited: until the loop below reaps it, a zombie looks alive.
+        if handle.killed.get() && !handle.first_signals([pid]).is_empty() {
+            tokio::task::spawn_local(kill_process_tree_graceful(
+                pid as i32,
+                Some(Either::A("SIGTERM".into())),
+                None,
+            ));
+        }
+        if self.config.notify_task_pids {
+            self.calls().task_process_started(id, pid).await?;
+        }
+
+        let (mut messages, mut sending) = match ipc {
+            Some(Ipc {
+                messages,
+                mut sender,
+                message,
+            }) => {
+                // Sent while the output is read: a child blocked writing a
+                // full pipe reads no messages. The sender is kept, as closing
+                // the channel would fail the child's `process.send`.
+                let sending = async move {
+                    let _ = sender.send(message).await;
+                    sender
+                }
+                .boxed_local();
+                (Some(messages), Some(sending))
+            }
+            None => (None, None),
+        };
+        let mut _sender = None;
+        let mut stdout = Pipe::new(Receiver::from_owned_fd(child.stdout).ok());
+        let mut stderr = Pipe::new(Receiver::from_owned_fd(child.stderr).ok());
+        let messages_open =
+            |m: &Option<node_fork::IpcReceiver>| m.as_ref().is_some_and(|m| m.open());
+        let mut code = None;
+        let drain = tokio::time::sleep(Duration::MAX);
+        tokio::pin!(drain);
+        while code.is_none() || stdout.open() || stderr.open() || messages_open(&messages) {
+            tokio::select! {
+                biased;
+                text = stdout.read(), if stdout.open() => self.emit_child_output(pane, &text, false, stream, output, command, handle).await?,
+                text = stderr.read(), if stderr.open() => self.emit_child_output(pane, &text, true, stream, output, command, handle).await?,
+                message = async { messages.as_mut().unwrap().recv().await }, if messages_open(&messages) => {
+                    // Re-emitted, as `NodeChildProcessWithNonDirectOutput` does
+                    match message {
+                        Some(Ok(message)) => self.calls().send_to_parent(&message.json).await?,
+                        // Node would throw
+                        Some(Err(e)) => {
+                            let error = format!("Error: the executor sent a message that is not JSON: {e}\n");
+                            self.emit(&error, true, stream, output).await?;
+                        }
+                        None => {}
+                    }
+                }
+                sender = async { sending.as_mut().unwrap().await }, if sending.is_some() => {
+                    sending = None;
+                    _sender = Some(sender);
+                }
+                _ = &mut exited, if code.is_none() => {
+                    // Before the reap frees the pid for reuse
+                    handle.pids.borrow_mut().remove(&pid);
+                    self.live_pids().lock().unwrap().remove(&pid);
+                    let status = plain_child::reap(pid);
+                    let exited = status.map_or(1, |status| signal_to_code(&status));
+                    if let Some(command) = command {
+                        command.exited(exited);
+                    }
+                    code = Some(exited);
+                    // A descendant can hold the pipes, or the channel, open
+                    drain.as_mut().reset(tokio::time::Instant::now() + DRAIN_AFTER_EXIT);
+                }
+                _ = &mut drain, if code.is_some() => break,
+            }
+        }
+        // A descendant still holds a pipe: keep what arrived
+        self.emit_child_output(
+            pane,
+            &stdout.carry.flush(),
+            false,
+            stream,
+            output,
+            command,
+            handle,
+        )
+        .await?;
+        self.emit_child_output(
+            pane,
+            &stderr.carry.flush(),
+            true,
+            stream,
+            output,
+            command,
+            handle,
+        )
+        .await?;
+        Ok(code.unwrap_or(1))
+    }
+
+    /// A parallel command's output takes its style, then counts toward
+    /// `readyWhen`
+    #[cfg(unix)]
+    #[allow(clippy::too_many_arguments)]
+    async fn emit_child_output(
+        &self,
+        pane: Option<&str>,
+        text: &str,
+        stderr: bool,
+        stream: Stream<'_>,
+        output: &mut String,
+        command: Option<&ParallelChild>,
+        handle: &SpawnedTask,
+    ) -> anyhow::Result<()> {
+        let Some(command) = command else {
+            handle.tap(text);
+            return self.emit_output(pane, text, stderr, stream, output).await;
+        };
+        // Node has no empty 'data' event, and picocolors would color nothing
+        if text.is_empty() {
+            return Ok(());
+        }
+        let styled = command.style(text);
+        handle.tap(&styled);
+        self.emit_output(pane, &styled, stderr, stream, output)
+            .await?;
+        command.chunk(text, stderr, output);
+        Ok(())
+    }
+
+    /// A child's output, which the TUI shows in the task's pane as it comes
+    #[cfg(unix)]
+    async fn emit_output(
+        &self,
+        pane: Option<&str>,
+        text: &str,
+        stderr: bool,
+        stream: Stream<'_>,
+        output: &mut String,
+    ) -> anyhow::Result<()> {
+        if let (Some(id), Some(tui)) = (pane, &self.config.tui)
+            && !text.is_empty()
+        {
+            tui.append_plain_task_output(id.to_string(), text.to_string());
+        }
+        self.emit(text, stderr, stream, output).await
+    }
+
+    async fn emit(
+        &self,
+        text: &str,
+        stderr: bool,
+        stream: Stream<'_>,
+        output: &mut String,
+    ) -> anyhow::Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        match stream {
+            Stream::Off => {}
+            Stream::Raw => self.calls().write_task_output(text, stderr).await?,
+            Stream::Lines => {
+                let lines = output_style::format_lines(text, None);
+                if !lines.is_empty() {
+                    self.calls().write_task_output(&lines, stderr).await?;
+                }
+            }
+            Stream::Prefixed(prefixer) => {
+                let (lines, stderr) = prefixer.format(text, stderr);
+                if !lines.is_empty() {
+                    self.calls().write_task_output(&lines, stderr).await?;
+                }
+            }
+        }
+        output.push_str(text);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_pty_command(
+        &self,
+        id: &str,
+        command: &str,
+        plan: &CommandsPlan,
+        prefixer: Option<&Prefixer>,
+        terminal: &mut Option<PseudoTerminal>,
+        handle: &SpawnedTask,
+        output: &mut String,
+    ) -> anyhow::Result<i32> {
+        if handle.killed.get() {
+            return Ok(143);
+        }
+        let (command, cwd, env, quiet, tty) = (
+            command.to_string(),
+            plan.cwd.clone(),
+            plan.env.clone(),
+            !plan.stream_output || prefixer.is_some(),
+            plan.tty,
+        );
+        let start = move |terminal: &mut PseudoTerminal| {
+            terminal.run_command(command, Some(cwd), Some(env), None, Some(quiet), tty, None)
+        };
+        let Some((pid, mut rx)) = self
+            .start_on_pty(id, terminal, handle, output, start)
+            .await?
+        else {
+            return Ok(1);
+        };
+        let mut last = String::new();
+        let code = loop {
+            match rx.recv().await {
+                Some(PtyEvent::Chunk { text, header }) => {
+                    if !header {
+                        handle.tap(&text);
+                    }
+                    // `writePrefixedLines`, as `launchTask` writes a quiet pty's output
+                    if let Some(prefixer) = prefixer {
+                        self.emit(&text, false, Stream::Prefixed(prefixer), &mut String::new())
+                            .await?;
+                    }
+                    output.push_str(&text);
+                    last = text;
+                }
+                Some(PtyEvent::Exited(message)) => {
+                    break message.as_deref().map_or(1, message_to_code);
+                }
+                None => break 1,
+            }
+        };
+        self.finish_on_pty(pid, handle, quiet, &last).await?;
+        Ok(code)
+    }
+
+    /// `forkProcessWithPseudoTerminal`, without its `fork.js` in between: the
+    /// executor's Node runs on the pty with its channel on fd 3
+    #[cfg(unix)]
+    async fn run_pty_fork(
+        &self,
+        id: &str,
+        plan: &ForkPlan,
+        handle: &SpawnedTask,
+        output: &mut String,
+    ) -> anyhow::Result<i32> {
+        use std::os::fd::AsFd;
+        let (parent, child_end) = std::os::unix::net::UnixStream::pair()?;
+        let (messages, sender) = node_fork::connect(parent)?;
+        let (argv, cwd, env, quiet) = (
+            plan.argv.clone(),
+            plan.cwd.clone(),
+            node_fork::channel_env(&plan.env),
+            !plan.stream_output,
+        );
+        let label = plan.command_label.clone().unwrap_or_default();
+        let start = move |terminal: &mut PseudoTerminal| {
+            terminal.run_with_fd3(&argv, cwd, env, quiet, label, child_end.as_fd())
+        };
+        let mut terminal = None;
+        let Some((pid, mut rx)) = self
+            .start_on_pty(id, &mut terminal, handle, output, start)
+            .await?
+        else {
+            return Ok(1);
+        };
+
+        let mut sender = sender;
+        let message = &plan.message;
+        // Sent while the output is read; kept, as closing the channel would
+        // fail the child's `process.send`
+        let sending = async move {
+            let _ = sender.send(message).await;
+            sender
+        };
+        tokio::pin!(sending);
+        let mut _sender = None;
+        let mut messages = messages;
+        let mut last = String::new();
+        let mut code = None;
+        let drain = tokio::time::sleep(Duration::MAX);
+        tokio::pin!(drain);
+        while code.is_none() || messages.open() {
+            tokio::select! {
+                biased;
+                event = rx.recv(), if code.is_none() => {
+                    let exited = match event {
+                        Some(PtyEvent::Chunk { text, header }) => {
+                            if !header {
+                                handle.tap(&text);
+                            }
+                            output.push_str(&text);
+                            last = text;
+                            continue;
+                        }
+                        Some(PtyEvent::Exited(message)) => message.as_deref().map_or(1, message_to_code),
+                        None => 1,
+                    };
+                    // The pty's wait thread reaped it: the pid is free for reuse
+                    handle.pids.borrow_mut().remove(&pid);
+                    self.live_pids().lock().unwrap().remove(&pid);
+                    code = Some(exited);
+                    // A descendant can hold the channel open
+                    drain.as_mut().reset(tokio::time::Instant::now() + DRAIN_AFTER_EXIT);
+                }
+                message = messages.recv(), if messages.open() => match message {
+                    Some(Ok(message)) => self.calls().send_to_parent(&message.json).await?,
+                    // Node would throw
+                    Some(Err(e)) => output.push_str(&format!(
+                        "Error: the executor sent a message that is not JSON: {e}\n"
+                    )),
+                    None => {}
+                },
+                sent = &mut sending, if _sender.is_none() => _sender = Some(sent),
+                _ = &mut drain, if code.is_some() => break,
+            }
+        }
+        let code = code.unwrap_or(1);
+        self.finish_on_pty(pid, handle, quiet, &last).await?;
+        // Ctrl-C went to the pty, not to nx: nx follows the executor out
+        if !self.config.tui_enabled && code > 128 {
+            self.calls().exit_process(code).await?;
+        }
+        Ok(code)
+    }
+
+    /// Opens `terminal` if it isn't, starts a child on it off this thread
+    /// and registers it. `None`, with the error in `output`, if it can't.
+    async fn start_on_pty(
+        &self,
+        id: &str,
+        terminal: &mut Option<PseudoTerminal>,
+        handle: &SpawnedTask,
+        output: &mut String,
+        start: impl FnOnce(&mut PseudoTerminal) -> napi::Result<ChildProcess> + Send + 'static,
+    ) -> anyhow::Result<Option<(u32, mpsc::UnboundedReceiver<PtyEvent>)>> {
+        let spawn_start = profiler::start();
+        let opened = terminal.take();
+        // Opening a pty costs ~1ms: off this thread, so tasks start in parallel
+        let spawned = tokio::task::spawn_blocking(move || {
+            let mut terminal = match opened {
+                Some(terminal) => terminal,
+                None => PseudoTerminal::new(PseudoTerminalOptions::default())?,
+            };
+            let child = start(&mut terminal)?;
+            napi::Result::Ok((terminal, child.parts()))
+        })
+        .await
+        .map_err(anyhow::Error::from)
+        .and_then(|r| r.map_err(anyhow::Error::from));
+        profiler::record("orchestrator:spawn", spawn_start);
+        let (pty_handles, pid, output_rx, exit_rx) = match spawned {
+            Ok((opened, parts)) => {
+                // Held until the task's last command exits
+                *terminal = Some(opened);
+                parts
+            }
+            Err(e) => {
+                output.push_str(&e.to_string());
+                return Ok(None);
+            }
+        };
+        let pid = pid as u32;
+        handle.pids.borrow_mut().insert(pid, false);
+        self.live_pids().lock().unwrap().insert(pid);
+        // A kill that came while the pty opened found no pid to signal
+        if handle.killed.get() && !handle.first_signals([pid]).is_empty() {
+            kill_process_tree_graceful(pid as i32, Some(Either::A("SIGTERM".into())), None).await;
+        }
+        if let Some(tui) = &self.config.tui {
+            tui.register_running_pty_task(id.to_string(), &pty_handles);
+        }
+        if let Some(task_processes) = &self.config.task_processes {
+            task_processes.register_task_process(id.to_string(), pid as i32);
+        }
+        handle.started.send_replace(true);
+        if self.config.notify_task_pids {
+            self.calls().task_process_started(id, pid).await?;
+        }
+
+        // Chunks as they come, as `onOutput` reads them. The exit message
+        // follows the reader's last chunk.
+        let (tx, rx) = mpsc::unbounded_channel();
+        std::thread::spawn(move || {
+            let send = |chunk| {
+                let (text, header) = match chunk {
+                    PtyOutput::Process(text) => (text, false),
+                    PtyOutput::CommandHeader(text) => (text, true),
+                };
+                let _ = tx.send(PtyEvent::Chunk { text, header });
+            };
+            let exit = loop {
+                crossbeam_channel::select! {
+                    recv(output_rx) -> chunk => match chunk {
+                        Ok(chunk) => send(chunk),
+                        Err(_) => break exit_rx.recv().ok(),
+                    },
+                    recv(exit_rx) -> exit => break exit.ok(),
+                }
+            };
+            output_rx.try_iter().for_each(send);
+            let _ = tx.send(PtyEvent::Exited(exit));
+        });
+        Ok(Some((pid, rx)))
+    }
+
+    async fn finish_on_pty(
+        &self,
+        pid: u32,
+        handle: &SpawnedTask,
+        quiet: bool,
+        last: &str,
+    ) -> anyhow::Result<()> {
+        handle.pids.borrow_mut().remove(&pid);
+        self.live_pids().lock().unwrap().remove(&pid);
+        // The pty wrote to stdout itself, as `PseudoTtyProcess` tells `output`
+        if !quiet && !last.is_empty() {
+            let end = last.char_indices().last().map_or(0, |(i, _)| i);
+            self.calls().note_external_write(&last[end..]).await?;
+        }
+        Ok(())
+    }
+
+    /// `RunningNodeProcess.kill`: SIGTERM the tree, then wait briefly for the end
+    pub(super) async fn kill_spawned(&self, task: TaskIdx) -> bool {
+        let Some(handle) = self.st.borrow().spawned.get(&task).cloned() else {
+            return false;
+        };
+        handle.killed.set(true);
+        let running: Vec<u32> = handle.pids.borrow().keys().copied().collect();
+        futures::future::join_all(handle.first_signals(running).into_iter().map(|pid| {
+            kill_process_tree_graceful(pid as i32, Some(Either::A("SIGTERM".into())), None)
+        }))
+        .await;
+        let mut done = handle.done.subscribe();
+        let _ = tokio::time::timeout(CLOSE_AFTER_KILL, done.wait_for(|done| *done)).await;
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CommandsPlan, message_to_code, uses_pty};
+
+    fn plan(commands: usize, parallel: bool) -> CommandsPlan {
+        CommandsPlan {
+            commands: vec!["true".into(); commands],
+            headers: vec![String::new(); commands],
+            cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+            env: Default::default(),
+            stream_output: false,
+            parallel,
+            tty: None,
+            styles: Vec::new(),
+            ready_when: Vec::new(),
+            prefix: None,
+        }
+    }
+
+    #[test]
+    fn a_pty_runs_commands_in_the_tui_or_the_last_task_when_one_is_supported() {
+        assert!(uses_pty(true, true, false, &plan(1, false), false));
+        assert!(uses_pty(true, false, true, &plan(1, false), false));
+        assert!(!uses_pty(true, false, false, &plan(1, false), false));
+        assert!(!uses_pty(false, true, true, &plan(1, false), false));
+    }
+
+    #[test]
+    fn a_pty_runs_serial_commands_and_a_lone_parallel_one_but_not_parallel_commands() {
+        assert!(uses_pty(true, true, false, &plan(2, false), false));
+        assert!(uses_pty(true, true, false, &plan(1, true), false));
+        assert!(!uses_pty(true, true, false, &plan(2, true), false));
+    }
+
+    #[test]
+    fn a_pty_skips_a_prefixed_command_and_ready_when_outside_a_continuous_task() {
+        let mut prefixed = plan(1, true);
+        prefixed.styles = vec![super::CommandStyle {
+            prefix: Some("api".into()),
+            ..Default::default()
+        }];
+        assert!(!uses_pty(true, true, false, &prefixed, false));
+        let mut colored = plan(1, true);
+        colored.styles = vec![super::CommandStyle {
+            color: Some("red".into()),
+            ..Default::default()
+        }];
+        assert!(uses_pty(true, true, false, &colored, false));
+        let mut ready = plan(1, true);
+        ready.ready_when = vec!["up".into()];
+        assert!(!uses_pty(true, true, false, &ready, false));
+        // The pty ignores `readyWhen`, which keeps a continuous task running
+        assert!(uses_pty(true, true, false, &ready, true));
+    }
+
+    #[test]
+    fn message_to_code_reads_portable_pty_exit_messages() {
+        assert_eq!(message_to_code("Success"), 0);
+        assert_eq!(message_to_code("Exited with code 3"), 3);
+        assert_eq!(message_to_code("Terminated by Terminated"), 143);
+        assert_eq!(message_to_code("Terminated by Interrupt"), 130);
+        assert_eq!(message_to_code("Terminated by Segmentation fault"), 128);
+        assert_eq!(message_to_code("garbage"), 1);
+    }
+}

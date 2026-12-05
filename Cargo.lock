@@ -2429,6 +2429,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases 0.2.1",
  "libc",
+ "memoffset",
 ]
 
 [[package]]
@@ -2607,6 +2608,7 @@ dependencies = [
  "rkyv",
  "rusqlite",
  "rustls",
+ "ryu",
  "serde",
  "serde_json",
  "sha2",

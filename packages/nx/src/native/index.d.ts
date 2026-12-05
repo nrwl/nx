@@ -25,6 +25,10 @@ interface HashInstruction {
   readonly __brand: unique symbol;
 }
 
+interface TaskProcessRegistrar {
+  readonly __brand: unique symbol;
+}
+
 export declare class ExternalObject<T> {
   readonly '': {
     readonly '': unique symbol
@@ -111,6 +115,7 @@ export declare class HashPlanInspector {
   inspectInputs(hashPlans: ExternalObject<Record<string, Array<HashInstruction>>>): Record<string, HashInputs>
 }
 
+/** Shares its state, memos included, with clones such as the native orchestrator's */
 export declare class HashPlanner {
   constructor(nxJson: NxJson, projectGraph: ExternalObject<ProjectGraph>)
   /**
@@ -121,7 +126,11 @@ export declare class HashPlanner {
    * target configuration are resolved.
    */
   getPlans(taskIds: Array<string>, taskGraph: TaskGraph, configurations?: UltracacheConfigurations | undefined | null, options?: UltracacheEligibilityOptions | undefined | null): Record<string, string[]>
-  getPlansReference(taskIds: Array<string>, taskGraph: TaskGraph, configurations?: UltracacheConfigurations | undefined | null, options?: UltracacheEligibilityOptions | undefined | null): ExternalObject<Record<string, Array<HashInstruction>>>
+  /**
+   * `task_graph` may be a `taskGraphReference`, so a graph planned against
+   * many times crosses N-API once
+   */
+  getPlansReference(taskIds: Array<string>, taskGraph: TaskGraph | ExternalObject<TaskGraph>, configurations?: UltracacheConfigurations | undefined | null, options?: UltracacheEligibilityOptions | undefined | null): ExternalObject<Record<string, Array<HashInstruction>>>
 }
 
 export declare class HttpRemoteCache {
@@ -148,6 +157,48 @@ export declare class ImportResult {
 export declare class LogMatcher {
   constructor(patterns: Array<string>)
   feed(chunk: string): boolean
+}
+
+export declare class NativeTaskOrchestrator {
+  constructor(graph: OrchestratorTaskGraph, statics: Array<NativeOrchestratorTaskStatic>, options: NativeOrchestratorOptions, db: ExternalObject<NxDbConnection> | null, historyDb: ExternalObject<NxDbConnection> | null, cache: NxCache, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, taskProcesses?: ExternalObject<TaskProcessRegistrar> | null, tui?: AppLifeCycle | undefined | null)
+  init(): Promise<undefined>
+  /** `run()`: init, the loops until done or stopped, then cleanup */
+  run(discrete: number, continuous: number): Promise<Array<NativeTaskStatusEntry>>
+  /** Stops the run; resolves once cleanup has run */
+  stop(): Promise<undefined>
+  processTasks(taskIds: Array<string>): Promise<undefined>
+  resolveCachedTasks(doNotSkipCache: boolean, taskIds: Array<string>, groupId: number): Promise<Array<NativeTaskResult>>
+  runTaskDirectly(doNotSkipCache: boolean, taskId: string, groupId: number): Promise<NativeTaskResult>
+  /** The next batch the schedule holds, if any */
+  nextBatch(): NativeScheduledBatch | null
+  applyFromCacheOrRunBatch(doNotSkipCache: boolean, batch: NativeScheduledBatch, groupId: number): Promise<Array<NativeTaskResult>>
+  /** Resolves once the task started, or with why it did not */
+  startContinuousTask(taskId: string, groupId: number): Promise<NativeStartOutcome>
+  /** A continuous task's process exited; resolves once that is handled */
+  continuousTaskExited(taskId: string, code: number): Promise<undefined>
+  readinessVerdict(taskId: string, verdict: NativeProbeVerdict): Promise<undefined>
+  /** Kills the children this orchestrator spawned, for a process exit hook */
+  killSpawnedProcesses(): void
+  /** Ends the orchestrator thread; calls still in flight are cancelled and reject */
+  dispose(): void
+}
+
+export declare class NativeTasksSchedule {
+  constructor(graph: OrchestratorTaskGraph, probedProducers: Record<string, Array<string>>)
+  init(estimatedTaskTimings: Record<string, number>, projectDependencies: Record<string, number>): void
+  scheduleNextTasks(batchMode: NativeBatchMode, oracle: { executorName(taskId: string): string | null; batchExecutorInfo(taskId: string): NativeBatchExecutorInfo; hasReadyWhenConfig(taskId: string): boolean; readinessElsewhere(producerId: string): TaskReadiness | null; onReadinessHold(producerId: string): void }): void
+  markContinuousTaskStarted(taskId: string): void
+  markReady(taskId: string): void
+  markReadinessFailed(taskId: string): void
+  markReadinessPending(taskId: string): void
+  hasTasks(): boolean
+  complete(taskIds: Array<string>): void
+  scheduledTaskIds(): Array<string>
+  scheduledBatches(): Array<NativeScheduledBatch>
+  nextTask(filter?: (taskId: string) => boolean): string | null
+  nextBatch(): NativeScheduledBatch | null
+  incompleteTaskIds(): Array<string>
+  estimatedTaskTimings(): Record<string, number>
 }
 
 export declare class NxCache {
@@ -194,6 +245,11 @@ export declare class NxCache {
    * glob or a negation can leave other matching files in place.
    */
   copyFilesFromCache(cachedResult: CachedResult, outputs: Array<string>): Array<OutputFile> | null
+  /**
+   * `copy_files_from_cache` for many tasks, in parallel unless their
+   * outputs overlap; then in order, so the last one wins as before.
+   */
+  copyFilesFromCacheBatch(entries: Array<CacheRestore>): Array<Array<OutputFile> | undefined | null>
   removeOldCacheRecords(): void
   checkCacheFsInSync(): boolean
 }
@@ -254,6 +310,8 @@ export declare class ProcessMetricsCollector {
    * Automatically creates the task if it doesn't exist
    */
   registerTaskProcess(taskId: string, pid: number): void
+  /** Registers task processes from another thread, as `registerTaskProcess` does */
+  taskProcessRegistrar(): ExternalObject<TaskProcessRegistrar>
   /** Register a batch with multiple tasks sharing a worker */
   registerBatch(batchId: string, taskIds: Array<string>, pid: number): void
   /** Subscribe to push-based metrics notifications from TypeScript */
@@ -313,6 +371,7 @@ export declare class TaskDetails {
   recordTaskDetails(tasks: Array<HashedTask>): void
 }
 
+/** Shares its state, caches included, with clones such as the native orchestrator's */
 export declare class TaskHasher {
   constructor(workspaceRoot: string, projectGraph: ExternalObject<ProjectGraph>, projectFileMap: ExternalObject<Record<string, Array<FileData>>>, allWorkspaceFiles: ExternalObject<Array<FileData>>, tsConfig: Buffer, tsConfigPaths: Record<string, Array<string>>, rootTsconfigPath: string | undefined | null, options: HasherOptions | undefined | null, ignoredIndex: ExternalObject<IgnoredIndexReader>)
   /**
@@ -650,6 +709,11 @@ export interface CachedResult {
   size?: number
 }
 
+export interface CacheRestore {
+  cachedResult: CachedResult
+  outputs: Array<string>
+}
+
 /**
  * Cache hits vs total; present only when there was a cache outcome. A bypassed
  * cache is signalled separately by `cache_skipped`.
@@ -961,6 +1025,11 @@ export interface HashInputs {
   external: Array<string>
 }
 
+export interface HostCall {
+  kind: string
+  payload: any
+}
+
 /**
  * Initialize telemetry using a DB connection.
  * Gets/creates the session ID from the DB, stores the connection
@@ -1124,6 +1193,131 @@ export interface MetricsUpdate {
   metadata: Metadata
 }
 
+export interface NativeBatchExecutorInfo {
+  hasBatchImplementation: boolean
+  preferBatch: boolean
+}
+
+export interface NativeBatchMode {
+  option?: boolean
+  envEnabled: boolean
+  envDisabled: boolean
+}
+
+export interface NativeOrchestratorOptions {
+  /** Something in JS listens for task pids; see `TaskIOService` */
+  notifyTaskPids: boolean
+  /** Something in JS listens for task hash inputs; see `TaskIOService` */
+  collectTaskInputs: boolean
+  workspaceRoot: string
+  /** `process.execPath` */
+  execPath: string
+  /** `[execPath, ...execArgv, cli]`, which forked executors run */
+  forkArgv: Array<string>
+  /** `process.cwd()`, where forked executors run */
+  forkCwd: string
+  parallel: number
+  bail: boolean
+  doNotSkipCache: boolean
+  tuiEnabled: boolean
+  /** `picocolors`' `isColorSupported` */
+  colorSupported: boolean
+  cacheFailures: boolean
+  batch?: boolean
+  initiatingTaskIds: Array<string>
+  /** `initiatingProject` */
+  initiatingProject?: string
+  /** Where ready signals go, when a task signals and Rust takes them */
+  readySignalSocket?: string
+  /** Why JS could not give a socket */
+  readySignalSocketError?: string
+  hashingDeferredTaskIds: Array<string>
+  probedProducers: Record<string, Array<string>>
+  /** `getReadyProducerIds` per task, from the full graph */
+  readyProducers: Record<string, Array<string>>
+  /** `getReadyWhenWait` per producer in `readyProducers` */
+  producerWaits: Record<string, NativeProducerWait>
+  /** Producers anything in the full graph waits on */
+  waitedProducers: Array<string>
+  /** Producers in `readyProducers` whose check may report a URL */
+  readyUrlProducers: Array<string>
+  /** The executor schemas the tasks' `readyWhenInputs` name by index */
+  readyWhenSchemas: Array<string>
+  /** Absent under WASM, where invocations are not tracked */
+  invocationRootPid?: number
+  invocationAncestorPids: Array<number>
+}
+
+export interface NativeOrchestratorTaskStatic {
+  executorName?: string
+  executorNameError?: string
+  hasBatchImplementation: boolean
+  preferBatch: boolean
+  batchInfoError?: string
+  hasReadyWhenConfig: boolean
+  hasOutputs: boolean
+  overridesHash: string
+  /** Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does */
+  hash?: string
+  /** `hashTaskCommand`, for a task without a custom hasher */
+  commandHash?: string
+  /** `getOwnerTargetForTask`, where it found an atomized target group */
+  envOwnerTarget?: Array<string>
+  /** `getTaskLaunchSettings`' `streamOutput` */
+  streamOutput: boolean
+  /** What `runCommandsOptionsForTask` merges, as JSON, when JSON carries it exactly */
+  runCommandsOptions?: string
+  /** `forkMessage`, for a task `launchTask` forks */
+  forkMessage?: string
+  /** What `getReadyWhenInputs` reads, as JSON, with its schema in `readyWhenSchemas` */
+  readyWhenInputs?: string
+}
+
+export interface NativeProbeVerdict {
+  ready: boolean
+  url?: string
+  message?: string
+  /** A `NotReadyError`: it exited or was stopped before a verdict */
+  notReady?: boolean
+}
+
+/** `getReadyWhenWait` for one producer */
+export interface NativeProducerWait {
+  kind: 'wait' | 'none' | 'invalid'
+  /** For `wait`, and for `invalid` the wait for a row owned elsewhere */
+  timeoutMs?: number
+  timeoutMessage?: string
+  /** For `invalid`: what it threw, and whether that was an `InvalidReadyWhenError` */
+  message?: string
+  invalidReadyWhen?: boolean
+}
+
+export interface NativeScheduledBatch {
+  id: string
+  executorName: string
+  taskIds: Array<string>
+  dependencies: Array<Array<TaskGraphEdge>>
+  continuousDependencies: Array<Array<TaskGraphEdge>>
+  roots: Array<string>
+}
+
+export interface NativeStartOutcome {
+  started: boolean
+  terminalOutput: string
+}
+
+export interface NativeTaskResult {
+  taskId: string
+  status: string
+  code: number
+  terminalOutput?: string
+}
+
+export interface NativeTaskStatusEntry {
+  taskId: string
+  status: string
+}
+
 /** Stripped version of the NxJson interface for use in rust */
 export interface NxJson {
   namedInputs?: Record<string, Array<InputsInput | string | FileSetInput | RuntimeInput | EnvironmentInput | ExternalDependenciesInput | DepsOutputsInput | WorkingDirectoryInput | JsonInput>>
@@ -1153,6 +1347,35 @@ export interface NxWorkspaceFilesExternals {
  * silently. Never throws.
  */
 export declare function openUrl(url: string): boolean
+
+/**
+ * What the run loop needs to know about a task. The JS `Task` object itself
+ * stays in JS, where lifecycles and Nx Cloud read and mutate it.
+ */
+export interface OrchestratorTask {
+  id: string
+  project: string
+  target: string
+  configuration?: string
+  projectRoot?: string
+  continuous: boolean
+  parallelism: boolean
+  cache: boolean
+  outputs: Array<string>
+}
+
+/**
+ * A task graph with its task order kept: JS iterates `Object.keys(tasks)`, and
+ * that order decides root order and every tie the scheduler breaks.
+ */
+export interface OrchestratorTaskGraph {
+  tasks: Array<OrchestratorTask>
+  roots: Array<string>
+  /** Aligned with `tasks` */
+  dependencies: Array<Array<TaskGraphEdge>>
+  /** Aligned with `tasks` */
+  continuousDependencies: Array<Array<TaskGraphEdge>>
+}
 
 /** A workspace-relative file with the stamp it was left with. */
 export interface OutputFile {
@@ -1446,6 +1669,12 @@ export interface TaskGraphEdge {
   /** `false` on a continuous dependency whose inputs the dependent does not hash */
   inputs?: false
 }
+
+/**
+ * A graph converted once, for `getPlansReference`. Its structure must not
+ * change afterwards, as `pruneTaskGraph` already assumes.
+ */
+export declare function taskGraphReference(taskGraph: TaskGraph): ExternalObject<TaskGraph>
 
 /** Details about the composition of a task's hash */
 export interface TaskHashDetails {

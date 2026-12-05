@@ -24,3 +24,7 @@ interface MasterArc {
 interface HashInstruction {
   readonly __brand: unique symbol;
 }
+
+interface TaskProcessRegistrar {
+  readonly __brand: unique symbol;
+}

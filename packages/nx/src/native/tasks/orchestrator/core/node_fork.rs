@@ -1,0 +1,263 @@
+//! Forks a Node script with the IPC channel `child_process.fork` gives it: a
+//! socket on fd 3 carrying one JSON message per line.
+
+use std::collections::HashMap;
+use std::ffi::CString;
+use std::io;
+use std::os::fd::AsFd;
+use std::os::unix::net::UnixStream;
+
+use serde::Deserialize;
+use serde::de::IgnoredAny;
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+
+use super::plain_child::{self, Launch, PlainChild};
+
+pub(super) struct NodeChild {
+    pub child: PlainChild,
+    pub messages: IpcReceiver,
+    pub sender: IpcSender,
+}
+
+pub(super) struct IpcReceiver(Option<Lines<BufReader<OwnedReadHalf>>>);
+
+pub(super) struct IpcSender(Option<OwnedWriteHalf>);
+
+/// A message from the child, kept as the JSON it sent: serde_json rejects a
+/// lone surrogate `JSON.parse` takes, and would sort its keys
+#[derive(Debug)]
+pub(super) struct Message {
+    pub json: String,
+    /// Its `type`, when that is a number
+    pub kind: Option<u64>,
+}
+
+/// The fields routing reads; the rest are skipped unchecked
+#[derive(Deserialize, Default)]
+struct Head {
+    #[serde(rename = "type")]
+    kind: Option<Value>,
+    cmd: Option<Value>,
+}
+
+/// `fork(argv[last], { execArgv, stdio: ['inherit', 'pipe', 'pipe', 'ipc'] })`.
+/// Not in a session of its own, as Node's fork isn't detached.
+pub(super) fn fork(
+    argv: &[String],
+    cwd: &str,
+    env: &HashMap<String, String>,
+) -> io::Result<NodeChild> {
+    let (parent, child_end) = UnixStream::pair()?;
+    let child = plain_child::spawn_with(Launch {
+        argv: argv
+            .iter()
+            .map(|a| CString::new(a.as_str()))
+            .collect::<Result<_, _>>()
+            .map_err(io::Error::other)?,
+        cwd,
+        env: &channel_env(env),
+        stdin: plain_child::inherited_stdin(),
+        new_session: false,
+        fd3: Some(child_end.as_fd()),
+    })?;
+    drop(child_end);
+    let (messages, sender) = connect(parent)?;
+    Ok(NodeChild {
+        child,
+        messages,
+        sender,
+    })
+}
+
+/// `env` with what tells Node its channel is on fd 3
+pub(super) fn channel_env(env: &HashMap<String, String>) -> HashMap<String, String> {
+    let mut env = env.clone();
+    env.insert("NODE_CHANNEL_FD".into(), "3".into());
+    env.insert("NODE_CHANNEL_SERIALIZATION_MODE".into(), "json".into());
+    env
+}
+
+/// The parent's side of a channel whose other end the child has on fd 3
+pub(super) fn connect(parent: UnixStream) -> io::Result<(IpcReceiver, IpcSender)> {
+    parent.set_nonblocking(true)?;
+    let (read, write) = tokio::net::UnixStream::from_std(parent)?.into_split();
+    Ok((
+        IpcReceiver(Some(BufReader::new(read).lines())),
+        IpcSender(Some(write)),
+    ))
+}
+
+impl IpcReceiver {
+    pub fn open(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// Reads no more, as after `child.disconnect()`
+    pub fn close(&mut self) {
+        self.0 = None;
+    }
+
+    /// The next message the child sends as `process.send` delivers it; `None`
+    /// once the channel closes. A line that is not JSON closes it too, where
+    /// Node would throw.
+    pub async fn recv(&mut self) -> Option<io::Result<Message>> {
+        loop {
+            let lines = self.0.as_mut()?;
+            let read = match lines.next_line().await {
+                Ok(Some(line)) => parse(line),
+                Ok(None) => {
+                    self.0 = None;
+                    return None;
+                }
+                Err(e) => Err(e),
+            };
+            match read {
+                Ok(Some(message)) => return Some(Ok(message)),
+                Ok(None) => continue,
+                Err(e) => {
+                    self.0 = None;
+                    return Some(Err(e));
+                }
+            }
+        }
+    }
+}
+
+impl IpcSender {
+    /// `child.send(message)`, given as its JSON
+    pub async fn send(&mut self, json: &str) -> io::Result<()> {
+        let Some(write) = self.0.as_mut() else {
+            return Ok(());
+        };
+        write.write_all(json.as_bytes()).await?;
+        write.write_all(b"\n").await
+    }
+
+    /// `child.disconnect()`: the child sees the channel close
+    pub fn disconnect(&mut self) {
+        self.0 = None;
+    }
+}
+
+/// `None` for a message Node keeps from `'message'` listeners
+fn parse(line: String) -> io::Result<Option<Message>> {
+    // serde would read an array as the struct's fields in order
+    let head = if line.starts_with('{') {
+        serde_json::from_str::<Head>(&line).ok()
+    } else {
+        None
+    };
+    let head = match head {
+        Some(head) => head,
+        // Not an object, or a lone surrogate in a routed field: forwarded as is
+        None => {
+            serde_json::from_str::<IgnoredAny>(&line)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            Head::default()
+        }
+    };
+    if head
+        .cmd
+        .as_ref()
+        .and_then(Value::as_str)
+        .is_some_and(is_internal)
+    {
+        return Ok(None);
+    }
+    Ok(Some(Message {
+        kind: head.kind.as_ref().and_then(Value::as_u64),
+        json: line,
+    }))
+}
+
+/// Node's internal prefix, past which a `cmd` must go on
+fn is_internal(cmd: &str) -> bool {
+    cmd.len() > "NODE_".len() && cmd.starts_with("NODE_")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    fn env() -> HashMap<String, String> {
+        HashMap::from([("PATH".into(), std::env::var("PATH").unwrap_or_default())])
+    }
+
+    fn sh(script: &str) -> Vec<String> {
+        vec!["/bin/sh".into(), "-c".into(), script.into()]
+    }
+
+    fn run<T>(f: impl std::future::Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(f)
+    }
+
+    #[test]
+    fn messages_go_both_ways_one_json_line_each() {
+        run(async {
+            let script = r#"
+                [ "$NODE_CHANNEL_FD" = 3 ] && [ "$NODE_CHANNEL_SERIALIZATION_MODE" = json ] || exit 9
+                read line <&3
+                echo '{"cmd":"NODE_HANDLE_ACK"}' >&3
+                echo "{\"got\":$line}" >&3
+                echo 'not json' >&3
+                echo '{"type":2}' >&3
+            "#;
+            let mut node = fork(&sh(script), "/", &env()).unwrap();
+            node.sender.send(r#"{"type":0}"#).await.unwrap();
+            let got = node.messages.recv().await.unwrap().unwrap();
+            assert_eq!(got.json, r#"{"got":{"type":0}}"#);
+            assert_eq!(got.kind, None);
+            let bad = node.messages.recv().await.unwrap();
+            assert_eq!(bad.unwrap_err().kind(), io::ErrorKind::InvalidData);
+            // Untrusted once a line is not JSON
+            assert!(!node.messages.open());
+            assert!(node.messages.recv().await.is_none());
+            plain_child::wait_exit(node.child.pid).unwrap();
+            assert!(plain_child::reap(node.child.pid).unwrap().success());
+        });
+    }
+
+    #[test]
+    fn a_message_keeps_the_json_node_sent() {
+        let routed = |line: &str| parse(line.into()).unwrap();
+        // `JSON.parse` takes a lone surrogate, and keeps key order
+        let m = routed(
+            r#"{"type":1,"task":"b:build","result":{"terminalOutput":"ok \ud83c","z":1,"a":2}}"#,
+        )
+        .unwrap();
+        assert_eq!(m.kind, Some(1));
+        assert!(m.json.contains(r#"ok \ud83c","z":1,"a":2"#), "{}", m.json);
+        let m = routed(r#"{"type":"\ud83c","cmd":5}"#).unwrap();
+        assert_eq!(m.kind, None);
+        // Read as `[type, task, cmd]`, it would be a task result
+        assert_eq!(routed(r#"[1,"a"]"#).unwrap().kind, None);
+        assert_eq!(routed(r#""text""#).unwrap().json, r#""text""#);
+        assert!(routed(r#"{"cmd":"NODE_HANDLE_ACK"}"#).is_none());
+        assert!(routed(r#"{"cmd":"NODE_"}"#).is_some());
+        assert!(parse(r#"{"type":1"#.into()).is_err());
+    }
+
+    #[test]
+    fn a_disconnect_closes_the_childs_channel() {
+        run(async {
+            let mut node = fork(&sh("cat <&3; echo closed"), "/", &env()).unwrap();
+            node.sender.send("1").await.unwrap();
+            node.sender.disconnect();
+            drop(node.messages);
+            plain_child::wait_exit(node.child.pid).unwrap();
+            assert!(plain_child::reap(node.child.pid).unwrap().success());
+            let mut out = String::new();
+            std::fs::File::from(node.child.stdout)
+                .read_to_string(&mut out)
+                .unwrap();
+            assert_eq!(out, "1\nclosed\n");
+        });
+    }
+}

@@ -432,7 +432,7 @@ mod tests {
         let planner =
             HashPlanner::new(NxJson { named_inputs: None }, &External::new(graph.clone()));
         let plans = planner
-            .get_plans_internal(vec!["app:build", "lib:build"], tasks(), None, &[])
+            .get_plans_internal(vec!["app:build", "lib:build"], &tasks(), None, &[])
             .unwrap();
         let affected = |changed: &[&str]| {
             compute_affected_task_selection(

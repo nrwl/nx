@@ -157,6 +157,10 @@ pub(crate) fn initialize_db(db_path: &Path) -> anyhow::Result<NxDbConnection> {
             Ok(mut c) => {
                 let c = if db_existed_before_open {
                     trace!("Database already exists, reusing");
+                    // The journal mode is stored in the file; the rest is per connection
+                    if let Err(e) = configure_connection(&c) {
+                        debug!("Could not configure the database connection: {:?}", e);
+                    }
                     // Best effort: without the column, readiness is still recorded
                     if let Err(e) = add_readiness_url_column(&c) {
                         debug!("Could not add the readiness url column: {:?}", e);
@@ -254,8 +258,10 @@ fn configure_database(
     // Try to set journal mode with automatic fallback
     let journal_mode = set_journal_mode(connection, db_path, allow_wal_fallback)?;
     trace!("Database configured with {} journal mode", journal_mode);
+    configure_connection(connection)
+}
 
-    // Set other pragmas
+fn configure_connection(connection: &NxDbConnection) -> anyhow::Result<()> {
     trace!("Configuring database pragmas");
     connection
         .pragma_update(None, "synchronous", "NORMAL")
@@ -514,6 +520,20 @@ mod tests {
         let conn = initialize_db(&db_path)?;
 
         assert!(has_table(&conn, "task_details"));
+        Ok(())
+    }
+
+    #[test]
+    fn initialize_db_configures_a_reused_db_connection() -> anyhow::Result<()> {
+        let temp_dir = tempfile::tempdir()?;
+        let db_path = temp_dir.path().join("test.db");
+        let _ = initialize_db(&db_path)?;
+
+        let conn = initialize_db(&db_path)?;
+
+        let synchronous: Option<i64> = conn.query_row("PRAGMA synchronous", [], |r| r.get(0))?;
+        // NORMAL; the default, FULL, syncs the WAL on every commit
+        assert_eq!(synchronous, Some(1));
         Ok(())
     }
 }

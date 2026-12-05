@@ -31,6 +31,7 @@ pub struct TaskOutputs {
 
 /// A workspace-relative file with the stamp it was left with.
 #[napi(object)]
+#[derive(Debug, serde::Serialize)]
 pub struct OutputFile {
     pub path: String,
     /// `<mtime nanos>:<size>`, a string because the nanoseconds do not fit a

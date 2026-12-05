@@ -1,0 +1,412 @@
+import { mkdtempSync, readFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import type { ProjectGraph } from '../config/project-graph';
+import type { TaskGraph } from '../config/task-graph';
+import { SchemaError } from '../utils/params';
+import { BatchMessageType } from './batch/batch-messages';
+import { NativeTaskOrchestrator } from './native-task-orchestrator';
+import { pruneTaskGraph } from './prune-task-graph';
+import { readySignalSocketPath } from './readiness/ready-signal-server';
+import { launchTask } from './task-launch';
+
+vi.mock('./task-launch', async (original) => ({
+  ...(await original<typeof import('./task-launch')>()),
+  launchTask: vi.fn(async () => ({ onExit: () => {} })),
+}));
+
+vi.mock('./readiness/ready-signal-server', async (original) => ({
+  ...(await original<typeof import('./readiness/ready-signal-server')>()),
+  readySignalSocketPath: vi.fn(() => '/sockets/ready'),
+}));
+
+// Built without its constructor, which starts the Rust orchestrator
+const orchestratorWith = (fields: Record<string, unknown>) =>
+  Object.assign(Object.create(NativeTaskOrchestrator.prototype), fields);
+
+describe('NativeTaskOrchestrator', () => {
+  it('hands Rust the message of a schema error a call throws', async () => {
+    const message = "Property 'port' does not match the schema.";
+    const orchestrator = orchestratorWith({
+      handlers: {
+        prepareContinuousTask: async () => {
+          throw new SchemaError(message);
+        },
+      },
+    });
+
+    const error = await orchestrator
+      .host({ kind: 'prepareContinuousTask', payload: {} })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(String(error)).toBe(message);
+  });
+
+  // Rust's `ReadyWhenInputs::parse` reads the same fixture
+  it('sends Rust the readyWhen inputs it parses', () => {
+    const fixture = JSON.parse(
+      readFileSync(
+        join(
+          __dirname,
+          '../native/tasks/orchestrator/fixtures/ready-when-inputs.json'
+        ),
+        'utf8'
+      )
+    );
+    const orchestrator = orchestratorWith({
+      readyWhenSchemas: [],
+      projectGraph: {
+        nodes: {
+          web: {
+            name: 'web',
+            data: {
+              root: 'apps/web',
+              targets: {
+                serve: {
+                  executor: 'nx:run-commands',
+                  options: fixture.options,
+                  configurations: fixture.configurations,
+                  readyWhen: fixture.readyWhen,
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    const task = {
+      id: 'web:serve:production',
+      target: { project: 'web', target: 'serve', configuration: 'production' },
+      overrides: fixture.overrides,
+      continuous: true,
+      projectRoot: process.cwd(),
+    };
+
+    const inputs = orchestrator.readyWhenInputs(task, { properties: {} });
+
+    expect(JSON.parse(inputs)).toEqual(fixture);
+  });
+
+  it('sends the target whose dotenv files an atomized task reads', () => {
+    const projectGraph = {
+      nodes: {
+        web: {
+          data: {
+            metadata: { targetGroups: { E2E: ['e2e-ci--a', 'e2e-ci'] } },
+            targets: {
+              'e2e-ci--a': { metadata: { nonAtomizedTarget: 'e2e-ci' } },
+              'e2e-ci': {},
+              build: {},
+            },
+          },
+        },
+      },
+    };
+    const orchestrator = orchestratorWith({ projectGraph, projects: {} });
+    const envOwnerTarget = (target: string) =>
+      orchestrator.readTaskStatic(
+        {
+          id: `web:${target}`,
+          target: { project: 'web', target },
+          outputs: [],
+          overrides: {},
+        },
+        false
+      ).envOwnerTarget;
+
+    expect(envOwnerTarget('e2e-ci--a')).toEqual(['e2e-ci--a', 'e2e-ci']);
+    expect(envOwnerTarget('build')).toBeUndefined();
+  });
+
+  it('should kill the children Rust holds before ending its thread on dispose', async () => {
+    const calls: string[] = [];
+    const orchestrator = orchestratorWith({
+      signalHandlers: [],
+      killSpawnedOnExit: () => {},
+      forkedProcessTaskRunner: {
+        cleanup: async () => calls.push('cleanup'),
+        removeProcessEventListeners: () => {},
+      },
+      native: {
+        killSpawnedProcesses: () => calls.push('kill'),
+        dispose: () => calls.push('dispose'),
+      },
+    });
+
+    await orchestrator.dispose();
+
+    expect(calls).toEqual(['cleanup', 'kill', 'dispose']);
+  });
+
+  it('should send a batch worker the RunTasks message forkProcessForBatch sends', () => {
+    const task = (id: string) => ({
+      id,
+      target: { project: id, target: 'build' },
+      overrides: {},
+      outputs: [],
+      parallelism: true,
+    });
+    const fullTaskGraph = {
+      roots: ['a'],
+      tasks: { a: task('a'), b: task('b') },
+      dependencies: { a: [], b: ['a'] },
+      continuousDependencies: { a: [], b: [] },
+    } as unknown as TaskGraph;
+    const batchTaskGraph = {
+      ...fullTaskGraph,
+      roots: ['b'],
+      tasks: { b: task('b') },
+      dependencies: { b: [] },
+      continuousDependencies: { b: [] },
+    } as unknown as TaskGraph;
+    const projectGraph = {
+      nodes: {},
+      dependencies: { a: [] },
+    } as unknown as ProjectGraph;
+    const orchestrator = orchestratorWith({
+      projectGraph,
+      fullTaskGraph,
+      forkJson: {},
+    });
+
+    expect(
+      JSON.parse(orchestrator.runTasksMessage('@x/y:build', batchTaskGraph))
+    ).toEqual(
+      JSON.parse(
+        JSON.stringify({
+          type: BatchMessageType.RunTasks,
+          executorName: '@x/y:build',
+          projectGraph,
+          batchTaskGraph: pruneTaskGraph(batchTaskGraph),
+          fullTaskGraph: pruneTaskGraph(fullTaskGraph),
+        })
+      )
+    );
+  });
+});
+
+describe('NativeTaskOrchestrator ready signal socket', () => {
+  const platform = process.platform;
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: platform });
+    vi.clearAllMocks();
+  });
+
+  const orchestratorFor = (readyWhen: unknown) =>
+    orchestratorWith({
+      taskGraph: {
+        tasks: {
+          'app:serve': {
+            id: 'app:serve',
+            target: { project: 'app', target: 'serve' },
+            continuous: true,
+          },
+        },
+      },
+      projectGraph: {
+        nodes: { app: { data: { targets: { serve: { readyWhen } } } } },
+      },
+    });
+
+  it('hands Rust a socket when a server may signal', () => {
+    expect(orchestratorFor({ signal: true }).readySignalSocket()).toEqual({
+      readySignalSocket: '/sockets/ready',
+    });
+  });
+
+  it('hands Rust no socket when no server may report a url', () => {
+    expect(orchestratorFor(null).readySignalSocket()).toEqual({});
+    expect(readySignalSocketPath).not.toHaveBeenCalled();
+  });
+
+  it('hands Rust no socket on Windows, where JS takes the signals', () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    expect(orchestratorFor({ signal: true }).readySignalSocket()).toEqual({});
+  });
+
+  it('hands Rust the reason it has no socket', () => {
+    vi.mocked(readySignalSocketPath).mockImplementationOnce(() => {
+      throw new Error('The socket path is too long');
+    });
+    expect(orchestratorFor({ signal: true }).readySignalSocket()).toEqual({
+      readySignalSocketError: 'The socket path is too long',
+    });
+  });
+});
+
+describe('NativeTaskOrchestrator continuous tasks', () => {
+  afterEach(() => vi.clearAllMocks());
+
+  const task = {
+    id: 'app:serve',
+    target: { project: 'app', target: 'serve' },
+    overrides: {},
+    hash: 'h1',
+  };
+  const plan = { kind: 'commands', streamOutput: false };
+  const orchestratorFor = (
+    readyWhen: { kind: string } | null,
+    fields: Record<string, unknown> = {}
+  ) => {
+    const probes: unknown[][] = [];
+    const orchestrator = orchestratorWith({
+      taskGraph: { tasks: { [task.id]: task } },
+      pendingLaunches: new Map([
+        [task.id, { env: { A: '1' }, streamOutput: false, readyWhen }],
+      ]),
+      runningTasks: new Map(),
+      tasksWithPersistedOutput: new Set(),
+      plan: vi.fn(() => plan),
+      launchContext: () => ({}),
+      trackContinuousExit: () => {},
+      startReadinessProbe(taskId: string) {
+        probes.push([taskId, this.runningTasks.get(taskId)]);
+      },
+      ...fields,
+    });
+    return { orchestrator, probes };
+  };
+  const start = (
+    orchestrator: any,
+    {
+      mayPlan = true,
+      jsProbes = false,
+      env = {},
+    }: {
+      mayPlan?: boolean;
+      jsProbes?: boolean;
+      env?: Record<string, string>;
+    } = {}
+  ) =>
+    orchestrator.startContinuous({
+      taskId: task.id,
+      isLastTask: false,
+      mayPlan,
+      env,
+      jsProbes,
+    });
+
+  it('should hand Rust the plan with the env its probe needs', async () => {
+    const { orchestrator, probes } = orchestratorFor({ kind: 'signal' });
+
+    expect(
+      await start(orchestrator, { env: { NX_READY_SIGNAL_TASK: task.id } })
+    ).toEqual({ plan });
+
+    expect(launchTask).not.toHaveBeenCalled();
+    expect(probes).toEqual([]);
+    expect(orchestrator.plan).toHaveBeenCalledWith(task, false, {
+      A: '1',
+      NX_READY_SIGNAL_TASK: task.id,
+    });
+  });
+
+  it('should take the signal of a server it probes', async () => {
+    const { orchestrator, probes } = orchestratorFor(
+      { kind: 'signal' },
+      {
+        readySignal: {
+          env: async (taskId: string) => ({ NX_READY_SIGNAL_TASK: taskId }),
+        },
+      }
+    );
+
+    expect(await start(orchestrator, { jsProbes: true })).toEqual({ plan });
+
+    expect(probes).toEqual([[task.id, undefined]]);
+    expect(orchestrator.pendingLaunches.get(task.id).env).toEqual({
+      A: '1',
+      NX_READY_SIGNAL_TASK: task.id,
+    });
+  });
+
+  it('should start a server whose check reads its log in JS', async () => {
+    const { orchestrator, probes } = orchestratorFor({ kind: 'logMatches' });
+
+    expect(await start(orchestrator, { jsProbes: true })).toEqual({
+      plan: null,
+    });
+
+    expect(launchTask).toHaveBeenCalledTimes(1);
+    const running = orchestrator.runningTasks.get(task.id);
+    expect(running).toBeDefined();
+    expect(probes).toEqual([[task.id, running]]);
+  });
+
+  it('should start the server in JS when Rust may not plan it', async () => {
+    const { orchestrator, probes } = orchestratorFor(null);
+
+    expect(
+      await start(orchestrator, { mayPlan: false, env: { B: '2' } })
+    ).toEqual({
+      plan: null,
+    });
+
+    expect(launchTask).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(launchTask).mock.calls[0][3]).toEqual({ A: '1', B: '2' });
+    expect(probes).toEqual([]);
+  });
+
+  describe('continuousTaskOutput', () => {
+    const outputFor = (
+      streamed: boolean,
+      hashed: boolean
+    ): {
+      orchestrator: any;
+      printed: unknown[][];
+      recorded: string[];
+      file: string;
+    } => {
+      const file = join(mkdtempSync(join(tmpdir(), 'nx-output-')), 'out');
+      const printed: unknown[][] = [];
+      const recorded: string[] = [];
+      const { orchestrator } = orchestratorFor(null, {
+        taskGraph: {
+          tasks: {
+            [task.id]: { ...task, hash: hashed ? task.hash : undefined },
+          },
+        },
+        streamsOutput: () => streamed,
+        cache: { temporaryOutputPath: () => file },
+        options: {
+          lifeCycle: {
+            printTaskTerminalOutput: (...args: unknown[]) => printed.push(args),
+          },
+        },
+        recordContinuousTerminalOutput: ({ id }: { id: string }) =>
+          recorded.push(id),
+      });
+      return { orchestrator, printed, recorded, file };
+    };
+    const keep = (orchestrator: any) =>
+      orchestrator.continuousTaskOutput({
+        taskId: task.id,
+        code: 143,
+        terminalOutput: 'serving\n',
+      });
+
+    it('should print output it did not stream, keep it and record it', () => {
+      const { orchestrator, printed, recorded, file } = outputFor(false, true);
+
+      keep(orchestrator);
+
+      expect(printed).toEqual([
+        [expect.objectContaining({ id: task.id }), 'failure', 'serving\n'],
+      ]);
+      expect(readFileSync(file, 'utf8')).toBe('serving\n');
+      expect(orchestrator.tasksWithPersistedOutput.has(task.id)).toBe(true);
+      expect(recorded).toEqual([task.id]);
+    });
+
+    it('should not print streamed output again, nor keep it for a task with no hash', () => {
+      const { orchestrator, printed, file } = outputFor(true, false);
+
+      keep(orchestrator);
+
+      expect(printed).toEqual([]);
+      expect(() => readFileSync(file)).toThrow();
+      expect(orchestrator.tasksWithPersistedOutput.size).toBe(0);
+    });
+  });
+});

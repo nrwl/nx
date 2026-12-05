@@ -14,6 +14,14 @@ mod utils;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod details;
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod dotenv;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod executor_options;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod js_value;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod orchestrator;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod readiness;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod running_tasks_service;

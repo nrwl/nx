@@ -1,3 +1,4 @@
+import * as pc from 'picocolors';
 import yargsParser from 'yargs-parser';
 import { ExecutorContext } from '../../config/misc-interfaces';
 import type { Task } from '../../config/task-graph';
@@ -220,6 +221,100 @@ export async function runCommands(
   }
 }
 
+/** Commands the native orchestrator runs itself, on a pty or plain processes */
+export interface PlainCommandsPlan {
+  commands: string[];
+  /** The `> command` line `RunningNodeProcess` prints first */
+  headers: string[];
+  cwd: string;
+  env: Record<string, string>;
+  /** `ParallelRunningTasks` runs them, or `SeriallyRunningTasks` */
+  parallel: boolean;
+  /** For a pty, as `runSingleCommandWithPseudoTerminal` passes it */
+  tty?: boolean;
+  /** Each command's `addColorAndPrefix` options */
+  styles: Pick<
+    RunCommandsCommandOptions,
+    'prefix' | 'prefixColor' | 'color' | 'bgColor'
+  >[];
+  readyWhen: string[];
+  /** `NX_PREFIX_OUTPUT`: the project whose name starts each streamed line */
+  prefix?: string;
+}
+
+/**
+ * What `runCommands` would run through `ParallelRunningTasks` or
+ * `SeriallyRunningTasks` when `usePty` is off. Undefined on Windows, or when
+ * it would throw or has nothing to run.
+ */
+export function planPlainCommands(
+  options: RunCommandsOptions,
+  taskId: string,
+  root: string,
+  baseEnv: NodeJS.ProcessEnv,
+  warn: (message: string) => void = (message) => logger.warn(message)
+): PlainCommandsPlan | undefined {
+  if (process.platform === 'win32' || options.usePty) {
+    return undefined;
+  }
+  const commands =
+    options.command !== undefined ? [options.command] : options.commands;
+  if (!commands?.length) {
+    return undefined;
+  }
+  const cwd = calculateCwd(options.cwd, { root } as ExecutorContext);
+  let env: NodeJS.ProcessEnv;
+  const childEnv = () =>
+    (env ??= processEnv(
+      options.color,
+      cwd,
+      options.env ?? {},
+      options.envFile,
+      baseEnv
+    ));
+  const warnings: string[] = [];
+  const normalized = normalizeOptions(options, childEnv, taskId, (message) =>
+    warnings.push(message)
+  );
+  // `normalizeOptions` sets it for a lone `command`
+  const parallel = !!normalized.parallel;
+  const readyWhen = normalized.readyWhenStatus.map((s) => s.stringToMatch);
+  const styles = normalized.commands.map(
+    ({ prefix, prefixColor, color, bgColor }) => ({
+      // Run-commands tests it for truth; the schema's enums reject empty colors
+      prefix: prefix || undefined,
+      prefixColor,
+      color,
+      bgColor,
+    })
+  );
+  // `runCommands` warns, then throws for these
+  if (
+    !parallel &&
+    (readyWhen.length > 0 ||
+      styles.some((s) => s.prefix || s.prefixColor || s.color || s.bgColor))
+  ) {
+    return undefined;
+  }
+  warnings.forEach((message) => warn(message));
+  const plainEnv: Record<string, string> = {};
+  for (const [key, value] of Object.entries(childEnv())) {
+    if (value !== undefined) plainEnv[key] = String(value);
+  }
+  return {
+    commands: normalized.commands.map((c) => c.command),
+    headers: normalized.commands.map(
+      (c) => pc.dim('> ') + c.command + '\r\n\r\n'
+    ),
+    cwd,
+    env: plainEnv,
+    parallel,
+    tty: options.tty,
+    styles,
+    readyWhen,
+  };
+}
+
 function normalizeOptions(
   options: RunCommandsOptions,
   env: () => NodeJS.ProcessEnv,
@@ -253,8 +348,9 @@ function normalizeOptions(
         'ERROR: Bad executor config for run-commands - either "command" or "commands" must be set.'
       );
     }
+    // Copies, since `command` is rewritten below and the graph shares these
     options.commands = options.commands.map((c) =>
-      typeof c === 'string' ? { command: c } : c
+      typeof c === 'string' ? { command: c } : { ...c }
     );
   }
 

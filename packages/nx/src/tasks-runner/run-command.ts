@@ -15,6 +15,7 @@ import { TargetDependencyConfig } from '../config/workspace-json-project-json';
 import { daemonClient } from '../daemon/client/client';
 import { globalSpinner } from '../utils/spinner';
 import { createTaskHasher } from '../hasher/create-task-hasher';
+import { forwardsTo } from '../hasher/task-hasher';
 import {
   getTaskDetails,
   hashTasksThatDoNotDependOnOutputsOfOtherTasks,
@@ -1119,73 +1120,80 @@ export async function invokeTasksRunner({
       nxJson,
       nxArgs,
       taskGraph,
-      hasher: {
-        hashTask(task: Task, taskGraph_?: TaskGraph, env?: NodeJS.ProcessEnv) {
-          if (!taskGraph_) {
-            output.warn({
-              title: `TaskGraph is now required as an argument to hashTask`,
-              bodyLines: [
-                `The TaskGraph object can be retrieved from the context`,
-                'This will result in an error in Nx 20',
-              ],
-            });
-            taskGraph_ = taskGraph;
-          }
-          if (!env) {
-            output.warn({
-              title: `The environment variables are now required as an argument to hashTask`,
-              bodyLines: [
-                `Please pass the environment variables used when running the task`,
-                'This will result in an error in Nx 20',
-              ],
-            });
-            env = process.env;
-          }
-          return hasher.hashTask(task, taskGraph_, env);
+      hasher: forwardsTo(
+        {
+          hashTask(
+            task: Task,
+            taskGraph_?: TaskGraph,
+            env?: NodeJS.ProcessEnv
+          ) {
+            if (!taskGraph_) {
+              output.warn({
+                title: `TaskGraph is now required as an argument to hashTask`,
+                bodyLines: [
+                  `The TaskGraph object can be retrieved from the context`,
+                  'This will result in an error in Nx 20',
+                ],
+              });
+              taskGraph_ = taskGraph;
+            }
+            if (!env) {
+              output.warn({
+                title: `The environment variables are now required as an argument to hashTask`,
+                bodyLines: [
+                  `Please pass the environment variables used when running the task`,
+                  'This will result in an error in Nx 20',
+                ],
+              });
+              env = process.env;
+            }
+            return hasher.hashTask(task, taskGraph_, env);
+          },
+          hashTasks(
+            tasks: Task[],
+            taskGraph_?: TaskGraph,
+            envOrPerTaskEnvs?:
+              | NodeJS.ProcessEnv
+              | Record<string, NodeJS.ProcessEnv>
+          ) {
+            if (!taskGraph_) {
+              output.warn({
+                title: `TaskGraph is now required as an argument to hashTasks`,
+                bodyLines: [
+                  `The TaskGraph object can be retrieved from the context`,
+                  'This will result in an error in Nx 20',
+                ],
+              });
+              taskGraph_ = taskGraph;
+            }
+            if (!envOrPerTaskEnvs) {
+              output.warn({
+                title: `The environment variables are now required as an argument to hashTasks`,
+                bodyLines: [
+                  `Please pass the environment variables used when running the tasks`,
+                  'This will result in an error in Nx 20',
+                ],
+              });
+              envOrPerTaskEnvs = process.env;
+            }
+            // hasher.hashTasks accepts either legacy single-env or the new
+            // per-task-env shape and normalizes internally.
+            return hasher.hashTasks(
+              tasks,
+              taskGraph_,
+              envOrPerTaskEnvs as NodeJS.ProcessEnv
+            );
+          },
+          hashTasksUpfront(
+            tasks: Task[],
+            taskGraph_: TaskGraph,
+            perTaskEnvs: Record<string, NodeJS.ProcessEnv>
+          ) {
+            return hasher.hashTasksUpfront(tasks, taskGraph_, perTaskEnvs);
+          },
         },
-        hashTasks(
-          tasks: Task[],
-          taskGraph_?: TaskGraph,
-          envOrPerTaskEnvs?:
-            | NodeJS.ProcessEnv
-            | Record<string, NodeJS.ProcessEnv>
-        ) {
-          if (!taskGraph_) {
-            output.warn({
-              title: `TaskGraph is now required as an argument to hashTasks`,
-              bodyLines: [
-                `The TaskGraph object can be retrieved from the context`,
-                'This will result in an error in Nx 20',
-              ],
-            });
-            taskGraph_ = taskGraph;
-          }
-          if (!envOrPerTaskEnvs) {
-            output.warn({
-              title: `The environment variables are now required as an argument to hashTasks`,
-              bodyLines: [
-                `Please pass the environment variables used when running the tasks`,
-                'This will result in an error in Nx 20',
-              ],
-            });
-            envOrPerTaskEnvs = process.env;
-          }
-          // hasher.hashTasks accepts either legacy single-env or the new
-          // per-task-env shape and normalizes internally.
-          return hasher.hashTasks(
-            tasks,
-            taskGraph_,
-            envOrPerTaskEnvs as NodeJS.ProcessEnv
-          );
-        },
-        hashTasksUpfront(
-          tasks: Task[],
-          taskGraph_: TaskGraph,
-          perTaskEnvs: Record<string, NodeJS.ProcessEnv>
-        ) {
-          return hasher.hashTasksUpfront(tasks, taskGraph_, perTaskEnvs);
-        },
-      },
+        hasher
+      ),
       daemon: daemonClient,
       hashingDeferredTaskIds,
       ultracacheSkippedTaskIds:

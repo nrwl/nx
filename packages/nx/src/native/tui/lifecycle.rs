@@ -12,7 +12,9 @@ use napi::{Status, bindgen_prelude::Unknown};
 
 #[cfg(not(test))]
 use crate::native::ide::nx_console::messaging::NxConsoleMessageConnection;
-use crate::native::pseudo_terminal::pseudo_terminal::{MasterArc, ParserArc, WriterArc};
+use crate::native::pseudo_terminal::pseudo_terminal::{
+    MasterArc, ParserArc, PtyHandles, WriterArc,
+};
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 use crate::native::tasks::types::{Task, TaskGraph, TaskResult};
 
@@ -336,6 +338,12 @@ fn prime_env_caches() {
 pub struct AppLifeCycle {
     app: SharedAppInstance,
     workspace_root: Arc<String>,
+}
+
+impl std::fmt::Debug for AppLifeCycle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppLifeCycle").finish_non_exhaustive()
+    }
 }
 
 impl AppLifeCycle {
@@ -699,16 +707,28 @@ impl AppLifeCycle {
         self.with_app(|app| app.register_running_interactive_task(task_id, &**pty_handles));
     }
 
+    pub(crate) fn register_running_pty_task(&self, task_id: String, pty_handles: &PtyHandles) {
+        self.with_app(|app| app.register_running_interactive_task(task_id, pty_handles));
+    }
+
     #[napi]
     pub fn register_running_task_with_empty_parser(&mut self, task_id: String) {
+        self.register_running_plain_task(task_id);
+    }
+
+    pub(crate) fn register_running_plain_task(&self, task_id: String) {
         self.with_app(|app| app.register_running_non_interactive_task(task_id));
+    }
+
+    pub(crate) fn append_plain_task_output(&self, task_id: String, output: String) {
+        self.with_app(|app| app.append_task_output(task_id, output));
     }
 
     #[napi]
     pub fn append_task_output(&mut self, task_id: String, output: String, is_pty_output: bool) {
         // If its from a pty, we already have it in the parser, so we don't need to append it again
         if !is_pty_output {
-            self.with_app(|app| app.append_task_output(task_id, output));
+            self.append_plain_task_output(task_id, output);
         }
     }
 
