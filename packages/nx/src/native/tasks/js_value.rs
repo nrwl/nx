@@ -8,10 +8,19 @@ use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 
 /// An object's own string keys: array indices first, ascending, then the rest
 /// in the order they were added
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct JsObject<V> {
     entries: Vec<(String, V)>,
     index: HashMap<String, usize>,
+}
+
+// Keys only, as dotenv values are often secrets
+impl<V> fmt::Debug for JsObject<V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("JsObject")
+            .field("keys", &self.keys())
+            .finish()
+    }
 }
 
 impl<V> Default for JsObject<V> {
