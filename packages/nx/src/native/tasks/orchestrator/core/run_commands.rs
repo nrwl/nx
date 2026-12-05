@@ -19,7 +19,7 @@ use napi::Either;
 use serde::Deserialize;
 #[cfg(unix)]
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::native::profiler;
 use crate::native::pseudo_terminal::child_process::ChildProcess;
@@ -31,6 +31,7 @@ use crate::native::pseudo_terminal::pseudo_terminal::{
 };
 #[cfg(unix)]
 use crate::native::pseudo_terminal::utf8_carry::Utf8Carry;
+use crate::native::tasks::readiness::LogMatcher;
 
 use super::super::graph::TaskIdx;
 use super::super::host::RunOutcome;
@@ -170,9 +171,32 @@ pub(super) struct SpawnedTask {
     /// Its first process started, with its TUI pane; or it ended without one
     started: watch::Sender<bool>,
     done: watch::Sender<bool>,
+    /// A server's `logMatches` check, until its output matches
+    log_check: RefCell<Option<(LogMatcher, oneshot::Sender<()>)>>,
 }
 
 impl SpawnedTask {
+    /// Settles once the output tapped here shows every pattern
+    pub(super) fn watch_log(&self, patterns: Vec<String>) -> oneshot::Receiver<()> {
+        let (matched, receiver) = oneshot::channel();
+        *self.log_check.borrow_mut() = Some((LogMatcher::new(patterns), matched));
+        receiver
+    }
+
+    /// A process's output as shown, never a command header, as `onOutput`
+    /// hands it to `waitForLogMatch`
+    #[cfg(unix)]
+    fn tap(&self, text: &str) {
+        let mut check = self.log_check.borrow_mut();
+        if check
+            .as_mut()
+            .is_some_and(|(matcher, _)| matcher.feed(text.to_string()))
+            && let Some((_, matched)) = check.take()
+        {
+            let _ = matched.send(());
+        }
+    }
+
     pub(super) async fn wait_started(&self) {
         let _ = self.started.subscribe().wait_for(|started| *started).await;
     }
@@ -192,7 +216,7 @@ impl SpawnedTask {
 }
 
 enum PtyEvent {
-    Chunk(String),
+    Chunk { text: String, header: bool },
     Exited(Option<String>),
 }
 
@@ -311,6 +335,7 @@ impl Orchestrator {
             killed: Cell::new(false),
             started: watch::Sender::new(false),
             done: watch::Sender::new(false),
+            log_check: RefCell::default(),
         });
         self.st().spawned.insert(task, Rc::clone(&handle));
         handle
@@ -585,7 +610,6 @@ impl Orchestrator {
         command: Option<&ParallelChild>,
     ) -> anyhow::Result<i32> {
         use tokio::net::unix::pipe::Receiver;
-        use tokio::sync::oneshot;
 
         let pid = child.pid;
         handle.pids.borrow_mut().entry(pid).or_insert(false);
@@ -649,8 +673,8 @@ impl Orchestrator {
         while code.is_none() || stdout.open() || stderr.open() || messages_open(&messages) {
             tokio::select! {
                 biased;
-                text = stdout.read(), if stdout.open() => self.emit_child_output(pane, &text, false, stream, output, command).await?,
-                text = stderr.read(), if stderr.open() => self.emit_child_output(pane, &text, true, stream, output, command).await?,
+                text = stdout.read(), if stdout.open() => self.emit_child_output(pane, &text, false, stream, output, command, handle).await?,
+                text = stderr.read(), if stderr.open() => self.emit_child_output(pane, &text, true, stream, output, command, handle).await?,
                 message = async { messages.as_mut().unwrap().recv().await }, if messages_open(&messages) => {
                     // Re-emitted, as `NodeChildProcessWithNonDirectOutput` does
                     match message {
@@ -684,16 +708,33 @@ impl Orchestrator {
             }
         }
         // A descendant still holds a pipe: keep what arrived
-        self.emit_child_output(pane, &stdout.carry.flush(), false, stream, output, command)
-            .await?;
-        self.emit_child_output(pane, &stderr.carry.flush(), true, stream, output, command)
-            .await?;
+        self.emit_child_output(
+            pane,
+            &stdout.carry.flush(),
+            false,
+            stream,
+            output,
+            command,
+            handle,
+        )
+        .await?;
+        self.emit_child_output(
+            pane,
+            &stderr.carry.flush(),
+            true,
+            stream,
+            output,
+            command,
+            handle,
+        )
+        .await?;
         Ok(code.unwrap_or(1))
     }
 
     /// A parallel command's output takes its style, then counts toward
     /// `readyWhen`
     #[cfg(unix)]
+    #[allow(clippy::too_many_arguments)]
     async fn emit_child_output(
         &self,
         pane: Option<&str>,
@@ -702,8 +743,10 @@ impl Orchestrator {
         stream: Stream<'_>,
         output: &mut String,
         command: Option<&ParallelChild>,
+        handle: &SpawnedTask,
     ) -> anyhow::Result<()> {
         let Some(command) = command else {
+            handle.tap(text);
             return self.emit_output(pane, text, stderr, stream, output).await;
         };
         // Node has no empty 'data' event, and picocolors would color nothing
@@ -711,6 +754,7 @@ impl Orchestrator {
             return Ok(());
         }
         let styled = command.style(text);
+        handle.tap(&styled);
         self.emit_output(pane, &styled, stderr, stream, output)
             .await?;
         command.chunk(text, stderr, output);
@@ -798,7 +842,10 @@ impl Orchestrator {
         let mut last = String::new();
         let code = loop {
             match rx.recv().await {
-                Some(PtyEvent::Chunk(text)) => {
+                Some(PtyEvent::Chunk { text, header }) => {
+                    if !header {
+                        handle.tap(&text);
+                    }
                     // `writePrefixedLines`, as `launchTask` writes a quiet pty's output
                     if let Some(prefixer) = prefixer {
                         self.emit(&text, false, Stream::Prefixed(prefixer), &mut String::new())
@@ -868,7 +915,10 @@ impl Orchestrator {
                 biased;
                 event = rx.recv(), if code.is_none() => {
                     let exited = match event {
-                        Some(PtyEvent::Chunk(text)) => {
+                        Some(PtyEvent::Chunk { text, header }) => {
+                            if !header {
+                                handle.tap(&text);
+                            }
                             output.push_str(&text);
                             last = text;
                             continue;
@@ -958,14 +1008,27 @@ impl Orchestrator {
             self.calls().task_process_started(id, pid).await?;
         }
 
-        // The exit message follows the reader's last chunk
+        // Chunks as they come, as `onOutput` reads them. The exit message
+        // follows the reader's last chunk.
         let (tx, rx) = mpsc::unbounded_channel();
         std::thread::spawn(move || {
-            let exit = exit_rx.recv().ok();
-            for chunk in output_rx.try_iter() {
-                let (PtyOutput::Process(text) | PtyOutput::CommandHeader(text)) = chunk;
-                let _ = tx.send(PtyEvent::Chunk(text));
-            }
+            let send = |chunk| {
+                let (text, header) = match chunk {
+                    PtyOutput::Process(text) => (text, false),
+                    PtyOutput::CommandHeader(text) => (text, true),
+                };
+                let _ = tx.send(PtyEvent::Chunk { text, header });
+            };
+            let exit = loop {
+                crossbeam_channel::select! {
+                    recv(output_rx) -> chunk => match chunk {
+                        Ok(chunk) => send(chunk),
+                        Err(_) => break exit_rx.recv().ok(),
+                    },
+                    recv(exit_rx) -> exit => break exit.ok(),
+                }
+            };
+            output_rx.try_iter().for_each(send);
             let _ = tx.send(PtyEvent::Exited(exit));
         });
         Ok(Some((pid, rx)))
