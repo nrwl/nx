@@ -1201,9 +1201,12 @@ export class NativeTaskOrchestrator {
       )
       .then(
         (result) => result ?? null,
-        // napi reads a thrown `SchemaError`, which is no `Error`, as "[object Object]"
+        // napi reads a rejection as `String(e)`, and JS prints a schema error's
+        // message alone; napi rejects anything but an object
         (e) => {
-          throw e instanceof SchemaError ? new Error(e.message) : e;
+          throw e instanceof SchemaError
+            ? Object.assign(new Error(e.message), { name: '' })
+            : e;
         }
       );
   }
