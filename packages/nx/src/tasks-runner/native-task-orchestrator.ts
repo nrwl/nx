@@ -278,9 +278,6 @@ export class NativeTaskOrchestrator {
   private disposed = false;
   // Continuous tasks this process started and claimed a row for
   private ownedContinuousTasks = new Set<string>();
-  // Rows this orchestrator claimed and has not released. A release arrives
-  // from the loop after a round trip; by then another claim may hold the row.
-  private claimedRows = new Set<string>();
   private continuousTaskExitHandled = new Map<string, Promise<void>>();
   private signalHandlers: Array<[NodeJS.Signals, () => void]> = [];
   // Last resort: children the native side spawned die with this process
@@ -925,10 +922,9 @@ export class NativeTaskOrchestrator {
     probe.finally(() => this.readinessProbes.delete(probe));
   }
 
+  // Rust claimed the row; a release only removes this process's claim
   private releaseRow(taskId: string) {
-    if (this.claimedRows.delete(taskId)) {
-      this.runningTasksService?.removeRunningTask(taskId);
-    }
+    this.runningTasksService?.removeRunningTask(taskId);
   }
 
   private task(taskId: string): Task {
@@ -1695,51 +1691,6 @@ export class NativeTaskOrchestrator {
             }
           }),
       ]);
-    },
-
-    serviceGetRunningTasks: async ({ taskIds }: { taskIds: string[] }) =>
-      this.runningTasksService?.getRunningTasks(taskIds) ?? [],
-
-    serviceAddRunningTask: async ({ taskId }: { taskId: string }) => {
-      this.runningTasksService?.addRunningTask(taskId);
-      this.claimedRows.add(taskId);
-    },
-
-    serviceRemoveRunningTask: async ({ taskId }: { taskId: string }) => {
-      this.releaseRow(taskId);
-    },
-
-    serviceGetTaskReadiness: async ({ taskId }: { taskId: string }) =>
-      this.runningTasksService?.getTaskReadiness(taskId) ?? null,
-
-    // Only other processes read the row, so a failed write must not fail this one
-    servicePublishReadiness: async ({
-      taskId,
-      status,
-      url,
-    }: {
-      taskId: string;
-      status: TaskReadiness;
-      url: string | null;
-    }) => {
-      try {
-        this.runningTasksService?.setTaskReadiness(taskId, status, url ?? null);
-      } catch (e) {
-        if (process.env.NX_VERBOSE_LOGGING === 'true') {
-          console.error(`Failed to record readiness of "${taskId}":`, e);
-        }
-      }
-    },
-
-    readReadyUrl: async ({ taskId }: { taskId: string }) => {
-      try {
-        return this.runningTasksService?.getTaskReadyUrl(taskId) ?? null;
-      } catch (e) {
-        if (process.env.NX_VERBOSE_LOGGING === 'true') {
-          console.error(`Failed to read the url of "${taskId}":`, e);
-        }
-        return null;
-      }
     },
 
     setTaskReadiness: async ({

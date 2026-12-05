@@ -18,7 +18,7 @@ use tokio::sync::Notify;
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult, NxCache};
 use crate::native::cache::http_remote_cache::HttpRemoteCache;
 use crate::native::hasher::hash_array;
-use crate::native::tasks::running_tasks_service::TaskReadiness;
+use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::types::TaskTarget;
 use crate::native::workspace::outputs_tracking::OutputFile;
@@ -189,10 +189,40 @@ struct State {
     output_files: HashMap<TaskIdx, Vec<OutputFile>>,
 }
 
-/// Reads a task's readiness row without a host round trip
-pub type ReadinessFn = dyn Fn(&str) -> Option<TaskReadiness>;
-pub type ReadinessSource = Box<ReadinessFn>;
-pub type ReadyUrlSource = Box<dyn Fn(&str) -> Option<String>>;
+/// The `running_tasks` rows through which nx processes share continuous tasks
+pub trait TaskRows {
+    /// Those of `ids` a live process has claimed
+    fn running(&self, ids: &[String]) -> anyhow::Result<Vec<String>>;
+    fn claim(&self, id: &str) -> anyhow::Result<()>;
+    /// A no-op unless this process holds the claim
+    fn release(&self, id: &str) -> anyhow::Result<()>;
+    fn readiness(&self, id: &str) -> anyhow::Result<Option<TaskReadiness>>;
+    fn publish(&self, id: &str, status: TaskReadiness, url: Option<&str>) -> anyhow::Result<()>;
+    fn ready_url(&self, id: &str) -> anyhow::Result<Option<String>>;
+}
+
+impl TaskRows for RefCell<RunningTasksService> {
+    fn running(&self, ids: &[String]) -> anyhow::Result<Vec<String>> {
+        self.borrow_mut().get_running_tasks(ids.to_vec())
+    }
+    fn claim(&self, id: &str) -> anyhow::Result<()> {
+        self.borrow_mut().add_running_task(id.to_string())
+    }
+    fn release(&self, id: &str) -> anyhow::Result<()> {
+        self.borrow().remove_running_task(id.to_string())
+    }
+    fn readiness(&self, id: &str) -> anyhow::Result<Option<TaskReadiness>> {
+        self.borrow().get_task_readiness(id.to_string())
+    }
+    fn publish(&self, id: &str, status: TaskReadiness, url: Option<&str>) -> anyhow::Result<()> {
+        self.borrow()
+            .set_task_readiness(id.to_string(), status, url.map(str::to_string))
+    }
+    fn ready_url(&self, id: &str) -> anyhow::Result<Option<String>> {
+        self.borrow().get_task_ready_url(id.to_string())
+    }
+}
+
 pub type EstimatesSource = Box<dyn Fn(Vec<TaskTarget>) -> anyhow::Result<HashMap<String, f64>>>;
 
 /// The local cache: `NxCache`, shared with JS. Its calls block, so they run
@@ -404,8 +434,8 @@ pub struct Orchestrator {
     config: OrchestratorConfig,
     statics: Vec<TaskStatic>,
     tracker: Option<TaskInvocationTracker>,
-    readiness_source: Option<ReadinessSource>,
-    ready_url_source: Option<ReadyUrlSource>,
+    /// None where JS has no `RunningTasksService`
+    rows: Option<Box<dyn TaskRows>>,
     estimates_source: Option<EstimatesSource>,
     cache: Arc<dyn LocalCache>,
     /// Without one, the HTTP cache is reached through the host
@@ -430,7 +460,7 @@ pub struct Orchestrator {
 struct StaticOracle<'a> {
     graph: &'a IndexedTaskGraph,
     statics: &'a [TaskStatic],
-    readiness_source: Option<&'a ReadinessFn>,
+    rows: Option<&'a dyn TaskRows>,
     holds: &'a mut Vec<String>,
 }
 
@@ -462,7 +492,9 @@ impl ScheduleOracle for StaticOracle<'_> {
     }
 
     fn readiness_elsewhere(&mut self, producer_id: &str) -> anyhow::Result<Option<TaskReadiness>> {
-        Ok(self.readiness_source.and_then(|f| f(producer_id)))
+        Ok(self
+            .rows
+            .and_then(|rows| rows.readiness(producer_id).ok().flatten()))
     }
 
     fn on_readiness_hold(&mut self, producer_id: &str) -> anyhow::Result<()> {
@@ -487,8 +519,7 @@ impl Orchestrator {
         config: OrchestratorConfig,
         statics: Vec<TaskStatic>,
         tracker: Option<TaskInvocationTracker>,
-        readiness_source: Option<ReadinessSource>,
-        ready_url_source: Option<ReadyUrlSource>,
+        rows: Option<Box<dyn TaskRows>>,
         estimates_source: Option<EstimatesSource>,
         cache: Arc<dyn LocalCache>,
         http_cache_source: Option<RemoteCacheSource>,
@@ -508,8 +539,7 @@ impl Orchestrator {
             config,
             statics,
             tracker,
-            readiness_source,
-            ready_url_source,
+            rows,
             estimates_source,
             cache,
             http_cache_source,
@@ -645,7 +675,7 @@ impl Orchestrator {
             let mut oracle = StaticOracle {
                 graph: &self.graph,
                 statics: &self.statics,
-                readiness_source: self.readiness_source.as_deref(),
+                rows: self.rows.as_deref(),
                 holds: &mut holds,
             };
             self.schedule
