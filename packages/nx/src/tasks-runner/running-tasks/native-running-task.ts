@@ -8,7 +8,8 @@ export class NativeRunningTask implements RunningTask {
   private exitCallbacks: Array<(code: number, terminalOutput: string) => void> =
     [];
   private outputCallbacks: OutputCallback[] = [];
-  // Output from before a caller could subscribe, for its first callback
+  // The output so far, until the turn after it is returned: each callback
+  // that subscribes by then hears all of it, as a JS handle's would
   private earlyOutput: Array<[string, boolean]> | null = [];
 
   constructor(
@@ -20,9 +21,10 @@ export class NativeRunningTask implements RunningTask {
     return new Promise((resolve) => this.onExit(() => resolve(this.exit!)));
   }
 
-  // Memoized, so a late caller does not hang
+  // Memoized, so a late caller does not hang. Until the turn after it is
+  // returned, an exit waits for its callbacks to hear the output.
   onExit(cb: (code: number, terminalOutput: string) => void): void {
-    if (this.exit) {
+    if (this.exit && !this.earlyOutput) {
       cb(this.exit.code, this.exit.terminalOutput);
     } else {
       this.exitCallbacks.push(cb);
@@ -46,28 +48,26 @@ export class NativeRunningTask implements RunningTask {
       for (const [output, isCommandHeader] of this.earlyOutput) {
         cb(output, isCommandHeader);
       }
-      this.earlyOutput = null;
     } else if (this.outputCallbacks.length === 1) {
       this.setWatching(true);
     }
   }
 
-  /** Once returned, output stops unless something subscribed in this turn */
+  /** Once returned: after this turn, output stops unless something
+   * subscribed, and an exit held until then is heard */
   returned(): void {
     setImmediate(() => {
-      if (this.outputCallbacks.length) {
-        return;
-      }
       this.earlyOutput = null;
-      this.setWatching(false);
+      if (this.exit) {
+        this.notifyExit();
+      } else if (!this.outputCallbacks.length) {
+        this.setWatching(false);
+      }
     });
   }
 
   output(output: string, isCommandHeader: boolean): void {
-    if (this.earlyOutput) {
-      this.earlyOutput.push([output, isCommandHeader]);
-      return;
-    }
+    this.earlyOutput?.push([output, isCommandHeader]);
     for (const cb of this.outputCallbacks) {
       cb(output, isCommandHeader);
     }
@@ -78,6 +78,11 @@ export class NativeRunningTask implements RunningTask {
       return;
     }
     this.exit = { code, terminalOutput };
+    this.notifyExit();
+  }
+
+  private notifyExit(): void {
+    const { code, terminalOutput } = this.exit!;
     for (const cb of this.exitCallbacks) {
       cb(code, terminalOutput);
     }

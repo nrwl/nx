@@ -14,6 +14,7 @@ import {
   runCommands,
 } from '../executors/run-commands/run-commands.impl';
 import { isErrorLike } from '../utils/is-error-like';
+import { logger } from '../utils/logger';
 import { isStaticOutputStyle, output, printsTaskOutput } from '../utils/output';
 import { combineOptionsForExecutor, Options } from '../utils/params';
 import { workspaceRoot } from '../utils/workspace-root';
@@ -198,7 +199,8 @@ export function planNativeRunCommands(
   context: TaskLaunchContext,
   task: Task,
   streamOutput: boolean,
-  env: NodeJS.ProcessEnv
+  env: NodeJS.ProcessEnv,
+  declineReadyWhen = false
 ):
   | (PlainCommandsPlan & { kind: 'commands'; streamOutput: boolean })
   | undefined {
@@ -227,15 +229,19 @@ export function planNativeRunCommands(
       task.id,
       workspaceRoot,
       env,
-      context.tuiEnabled ? (message) => warnings.push(message) : undefined
+      (message) => warnings.push(message)
     );
   } catch {
     // `launchTask` reports it
     return undefined;
   }
   if (!plan) return undefined;
-  // Left to `launchTask`, which shows them in the TUI
-  if (warnings.length > 0) return undefined;
+  if (declineReadyWhen && plan.readyWhen.length > 0) return undefined;
+  if (warnings.length > 0) {
+    // Left to `launchTask`, which shows them in the TUI
+    if (context.tuiEnabled) return undefined;
+    warnings.forEach((message) => logger.warn(message));
+  }
   if (streamOutput) {
     output.logCommand(getPrintableCommandArgsForTask(task).join(' '));
   }
