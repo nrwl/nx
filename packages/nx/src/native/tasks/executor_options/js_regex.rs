@@ -21,6 +21,7 @@ pub(super) fn test(pattern: &str, subject: &str) -> Option<bool> {
     let mut parser = Parser {
         chars: pattern.chars().collect(),
         at: 0,
+        depth: 0,
     };
     let translated = parser.disjunction()?;
     if parser.at != parser.chars.len() {
@@ -29,9 +30,14 @@ pub(super) fn test(pattern: &str, subject: &str) -> Option<bool> {
     Some(Regex::new(&translated).ok()?.is_match(subject))
 }
 
+/// The regex crate's own nesting limit. Deeper groups would overflow this
+/// thread's stack
+const MAX_GROUP_DEPTH: usize = 250;
+
 struct Parser {
     chars: Vec<char>,
     at: usize,
+    depth: usize,
 }
 
 enum ClassAtom {
@@ -149,10 +155,12 @@ impl Parser {
         self.at += 1;
         match c {
             '(' => {
-                if self.eat('?') && !self.eat(':') {
+                if self.eat('?') && !self.eat(':') || self.depth == MAX_GROUP_DEPTH {
                     return None;
                 }
+                self.depth += 1;
                 let inner = self.disjunction()?;
+                self.depth -= 1;
                 self.eat(')').then(|| format!("(?:{inner})"))
             }
             '[' => self.class(),
@@ -269,6 +277,15 @@ fn class_item(atom: ClassAtom) -> String {
 #[cfg(test)]
 mod tests {
     use super::test;
+
+    #[test]
+    fn declines_groups_nested_deeper_than_its_stack() {
+        let nested = "(".repeat(20_000) + "a" + &")".repeat(20_000);
+        assert_eq!(test(&nested, "a"), None);
+        assert_eq!(test(&"(".repeat(20_000), "a"), None);
+        let shallow = "(".repeat(10) + "a" + &")".repeat(10);
+        assert_eq!(test(&shallow, "a"), Some(true));
+    }
 
     #[test]
     fn tests_as_js_does_or_declines() {

@@ -2,7 +2,7 @@
 // corpus.json is generate(js) with the defaults; parity-corpora.spec.ts checks
 // JS still gives it. After `nx build nx`: node gen-corpus.js > corpus.json.
 // For a larger one: node gen-corpus.js COUNT SEED > big.json, then
-// RUN_COMMANDS_OPTIONS_CORPUS=big.json cargo test -p nx --lib executor_options
+// RUN_COMMANDS_OPTIONS_CORPUS=$PWD/big.json cargo test -p nx --lib executor_options
 const COUNT = 200;
 const SEED = 1;
 
