@@ -78,7 +78,7 @@ Nx selects a task when your change touches one of its inputs, not by the task hi
 
 The affected command takes a `base` and `head` commit. The default `base` is your `main` branch, and the default `head` is your current file system. This is generally what you want when developing locally, but in CI, you need to customize these values.
 
-On [Nx Cloud CI](/docs/features/ci-features#run-ci-on-nx-cloud), Nx Cloud sets `NX_BASE` and `NX_HEAD` before your first step, so `nx affected` needs no extra flags:
+[Nx Cloud CI](/docs/features/ci-features#run-ci-on-nx-cloud) sets `NX_BASE` and `NX_HEAD` before your first step (to the target branch merge base on pull requests and the last successful build on pushes), so you don't need `nrwl/nx-set-shas`, `fetch-depth: 0`, or extra flags:
 
 ```yaml
 # .nx/pipelines/ci.yaml
@@ -104,7 +104,7 @@ NX_HEAD=origin/main
 ```
 
 On your own CI provider, set the base to the latest successful commit on the `main` branch, so every change since the last successful CI run is accounted for.
-For GitHub Actions, CircleCI, GitLab, Azure Pipelines, Jenkins, and Bitbucket Pipelines, see [set the affected base commit in CI](/docs/kb/affected-base-commit).
+For the full Nx Cloud CI resolution rules and setup for GitHub Actions, CircleCI, GitLab, Azure Pipelines, Jenkins, and Bitbucket Pipelines, see [set the affected base commit in CI](/docs/kb/affected-base-commit).
 
 ## Understanding why something is affected
 
