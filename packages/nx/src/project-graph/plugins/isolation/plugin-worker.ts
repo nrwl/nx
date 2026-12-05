@@ -2,6 +2,8 @@
 import '../../../utils/enable-compile-cache';
 import { performance } from 'node:perf_hooks';
 
+// Time 0 is this process's start, so this is what Node took to reach user code.
+const bootstrappedAt = performance.now();
 performance.mark(`plugin worker ${process.pid} code loading -- start`);
 
 import {
@@ -10,8 +12,10 @@ import {
 } from '../../../utils/consume-messages-from-socket';
 import { logger } from '../../../utils/logger';
 import { createSerializableError } from '../../../utils/serializable-error';
+import { coerceToError } from '../../error-types';
 import { assertNotForeignWorkspaceMessage } from '../../../daemon/message-types/daemon-message';
 import type { LoadedNxPlugin } from '../loaded-nx-plugin';
+import type { NxPlugin } from '../public-api';
 import { consumeMessage, isPluginWorkerMessage } from './messaging';
 import { setPluginWorkerHostSocket } from './worker-streaming';
 
@@ -34,12 +38,28 @@ const environment: Environment = process.env as Environment;
 
 startAnalytics();
 
+// Measured here because nothing observes measures until perf-logging loads.
+performance.measure(`plugin worker ${process.pid} node bootstrap`, {
+  start: 0,
+  end: bootstrappedAt,
+});
 performance.mark(`plugin worker ${process.pid} code loading -- end`);
 performance.measure(
   `plugin worker ${process.pid} code loading`,
   `plugin worker ${process.pid} code loading -- start`,
   `plugin worker ${process.pid} code loading -- end`
 );
+
+// Measures one startup phase of this worker. Each ends now; `start` defaults
+// to the process start so the phases read as a timeline.
+function measurePhase(phase: string, start = 0): number {
+  const end = performance.now();
+  performance.measure(`plugin worker ${process.pid} ${phase}`, { start, end });
+  return end;
+}
+
+let listeningAt: number | undefined;
+let connectedAt: number | undefined;
 
 global.NX_GRAPH_CREATION = true;
 global.NX_PLUGIN_WORKER = true;
@@ -64,6 +84,23 @@ if (!socketPath || !expectedPluginName || !hostWorkspaceRoot) {
   process.exit(1);
 }
 
+// Eager-load args, always passed by the host (`isolated-plugin.ts`): the
+// resolved plugin entry point and whether it needs the TS transpiler. They let
+// us import the plugin module while the host is still connecting, instead of
+// waiting for the `load` message. Deliberately only a path and a flag — the
+// plugin's configuration is arbitrary user JSON from `nx.json` and stays on the
+// socket, off the command line, which `ps -ww` exposes to any local user.
+// The host also spawns this worker with cwd set to the workspace root, so eager
+// loading runs in the correct directory without a process.chdir.
+const eagerPluginPath: string | undefined = process.argv[5];
+const eagerShouldRegisterTSTranspiler = process.argv[6] === '1';
+
+// Resolves to the imported plugin module (not a LoadedNxPlugin — binding the
+// module to its configuration needs the `load` message). Populated after
+// server.listen() so the socket is ready before we block the event loop with
+// synchronous require() calls.
+let eagerLoadPromise: Promise<NxPlugin> | null = null;
+
 const CONNECT_TIMEOUT_MS = 30_000;
 // Runs in this worker's own loop from the moment it accepts, while the host is
 // loading every plugin at once and may sit in a synchronous workspace walk for
@@ -79,6 +116,7 @@ let connectErrorTimeout = setErrorTimeout(
 
 const server = createServer((socket) => {
   connectErrorTimeout?.clear();
+  connectedAt = measurePhase('waiting for host to connect', listeningAt);
 
   // Make the host-facing socket available to plugin code running in this
   // worker so it can emit log / progress notifications without having
@@ -131,24 +169,44 @@ const server = createServer((socket) => {
             shouldRegisterTSTranspiler,
           }) => {
             loadErrorTimeout?.clear();
-            process.chdir(root);
+            const loadReceivedAt = measurePhase(
+              'waiting for load message',
+              connectedAt
+            );
             return withErrorHandling(async () => {
-              const { loadResolvedNxPluginAsync } = await Promise.resolve(
-                require(require.resolve('../load-resolved-plugin'))
-              );
+              // If we eagerly started importing this exact plugin, await that
+              // already-in-progress promise and just bind the configuration the
+              // host has now sent, instead of importing from scratch.
+              if (eagerLoadPromise && pluginPath === eagerPluginPath) {
+                const { bindPluginModule } = await Promise.resolve(
+                  require(require.resolve('../load-resolved-plugin'))
+                );
+                plugin = bindPluginModule(
+                  await eagerLoadPromise,
+                  pluginConfiguration,
+                  name
+                );
+              } else {
+                process.chdir(root);
+                const { loadResolvedNxPluginAsync } = await Promise.resolve(
+                  require(require.resolve('../load-resolved-plugin'))
+                );
 
-              // Register the ts-transpiler if we are pointing to a
-              // plain ts file that's not part of a plugin project
-              if (shouldRegisterTSTranspiler) {
-                (
-                  require('../transpiler') as typeof import('../transpiler')
-                ).registerPluginTSTranspiler();
+                // Register the ts-transpiler if we are pointing to a
+                // plain ts file that's not part of a plugin project
+                if (shouldRegisterTSTranspiler) {
+                  (
+                    require('../transpiler') as typeof import('../transpiler')
+                  ).registerPluginTSTranspiler();
+                }
+                plugin = await loadResolvedNxPluginAsync(
+                  pluginConfiguration,
+                  pluginPath,
+                  name
+                );
               }
-              plugin = await loadResolvedNxPluginAsync(
-                pluginConfiguration,
-                pluginPath,
-                name
-              );
+              measurePhase('handling load message', loadReceivedAt);
+              measurePhase('ready');
               logger.verbose(
                 `[plugin-worker] "${name}" (pid: ${process.pid}) loaded successfully`
               );
@@ -174,22 +232,34 @@ const server = createServer((socket) => {
           },
           createNodes: async ({ configFiles, context }) =>
             withErrorHandling(async () => {
-              const result = await plugin.createNodes[1](configFiles, context);
+              const result = await requireHook(plugin, 'createNodes')[1](
+                configFiles,
+                context
+              );
               return { result, success: true as const };
             }),
           createDependencies: async ({ context }) =>
             withErrorHandling(async () => {
-              const result = await plugin.createDependencies(context);
+              const result = await requireHook(
+                plugin,
+                'createDependencies'
+              )(context);
               return { dependencies: result, success: true as const };
             }),
           createMetadata: async ({ graph, context }) =>
             withErrorHandling(async () => {
-              const result = await plugin.createMetadata(graph, context);
+              const result = await requireHook(plugin, 'createMetadata')(
+                graph,
+                context
+              );
               return { metadata: result, success: true as const };
             }),
           preTasksExecution: async ({ context }) =>
             withErrorHandling(async () => {
-              const mutations = await plugin.preTasksExecution?.(context);
+              const mutations = await requireHook(
+                plugin,
+                'preTasksExecution'
+              )(context);
               return { success: true as const, mutations };
             }),
           postTasksExecution: async ({ context }) =>
@@ -247,10 +317,46 @@ try {
   unlinkSync(socketPath);
 } catch {}
 server.listen(socketPath, () => {
+  listeningAt = measurePhase('until listening');
   logger.verbose(
     `[plugin-worker] "${expectedPluginName}" (pid: ${process.pid}) listening on ${socketPath}`
   );
 });
+
+// Kick off the eager import after server.listen() so the socket is available
+// before we start loading the plugin. Deferring it to setImmediate lets
+// server.listen() finish first, and the import itself overlaps the host's
+// connect + load-message round-trip. We resolve the module via
+// require(require.resolve(...)) — the same mechanism the load-message fallback
+// uses — so it works for both the built .js worker and the ts-node .ts worker.
+// (A bare import('../x.js') fails to resolve under the ts-node source path,
+// where only the .ts file exists.)
+if (eagerPluginPath) {
+  eagerLoadPromise = new Promise<NxPlugin>((resolve, reject) => {
+    setImmediate(async () => {
+      try {
+        const importStartedAt = performance.now();
+        const { importPluginModule } = require(
+          require.resolve('../load-resolved-plugin')
+        );
+        if (eagerShouldRegisterTSTranspiler) {
+          (
+            require('../transpiler') as typeof import('../transpiler')
+          ).registerPluginTSTranspiler();
+        }
+        const module = await importPluginModule(eagerPluginPath);
+        measurePhase('importing plugin', importStartedAt);
+        resolve(module);
+      } catch (e) {
+        reject(e);
+      }
+    });
+  });
+  // Suppress unhandledRejection if the eager load fails before the `load`
+  // message handler attaches its own handler. The rejection is still
+  // propagated when the load handler awaits this promise.
+  eagerLoadPromise.catch(() => {});
+}
 
 async function withErrorHandling(
   cb: () => void | Promise<void>
@@ -267,7 +373,7 @@ async function withErrorHandling<T>(
   } catch (e) {
     return {
       success: false as const,
-      error: createSerializableError(e) as Error,
+      error: createSerializableError(coerceToError(e)),
     };
   }
 }
@@ -319,3 +425,14 @@ const fatalHandler = (error: unknown) => {
 };
 process.once('uncaughtException', fatalHandler);
 process.once('unhandledRejection', fatalHandler);
+
+function requireHook<K extends keyof LoadedNxPlugin>(
+  plugin: LoadedNxPlugin,
+  hook: K
+): NonNullable<LoadedNxPlugin[K]> {
+  const implementation = plugin[hook];
+  if (!implementation) {
+    throw new Error(`The plugin "${plugin.name}" does not implement ${hook}`);
+  }
+  return implementation;
+}

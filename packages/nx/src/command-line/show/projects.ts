@@ -4,12 +4,6 @@ import {
   ProjectGraph,
   ProjectGraphProjectNode,
 } from '../../config/project-graph';
-import { filterAffected } from '../../project-graph/affected/affected-project-graph';
-import {
-  computeAffectedTasks,
-  selectsAffectedTasks,
-  taskGranularityRequirement,
-} from '../../project-graph/affected/affected-tasks';
 import { printAffectedExplanation } from '../../project-graph/affected/print-explanation';
 import {
   explainUnavailable,
@@ -36,9 +30,11 @@ export async function showProjectsHandler(
   performance.measure('code-loading', 'init-local', 'code-loading:end');
   let graph = await createProjectGraphAsync();
   const nxJson = readNxJson();
+  // The affected mode resolves --base to a merge-base, which spawns git; only
+  // pay for that when the projects are actually being filtered by it.
   const { nxArgs } = splitArgsIntoNxArgsAndOverrides(
     args,
-    'affected',
+    args.affected ? 'affected' : 'run-one',
     {
       printWarnings: false,
     },
@@ -47,17 +43,19 @@ export async function showProjectsHandler(
 
   const explainsTasks =
     args.affected &&
-    selectsAffectedTasks(nxJson) &&
+    (await affectedTasksModule()).selectsAffectedTasks(nxJson) &&
     !!args.withTarget?.length &&
     !args.projects;
   if (isExplaining(nxArgs.explain) && !explainsTasks) {
+    const affectedTasks = await affectedTasksModule();
     throw new Error(
       explainUnavailable(
         [
-          !selectsAffectedTasks(nxJson) && taskGranularityRequirement(),
+          !affectedTasks.selectsAffectedTasks(nxJson) &&
+            affectedTasks.taskGranularityRequirement(),
           !args.affected && '--affected',
           !args.withTarget?.length && 'targets passed with --withTarget (-t)',
-        ].filter(Boolean),
+        ].filter((requirement): requirement is string => !!requirement),
         args.projects ? ['--projects'] : []
       )
     );
@@ -65,6 +63,8 @@ export async function showProjectsHandler(
 
   // Affected touches dependencies so it needs to be processed first.
   if (args.affected) {
+    const { computeAffectedTasks, selectsAffectedTasks } =
+      await affectedTasksModule();
     const touchedFiles = await getTouchedFiles(nxArgs);
 
     // With a target, list projects owning an affected task for it, matching `affected -t`.
@@ -87,6 +87,9 @@ export async function showProjectsHandler(
         ...(await runCommandModule().runnerInputsForSelection(nxArgs, nxJson)),
       });
       if (isExplaining(nxArgs.explain)) {
+        if (!affectedTasks.explanation) {
+          throw new Error('Affected task selection returned no explanation.');
+        }
         printAffectedExplanation(
           affectedTasks.explanation,
           'Affected tasks',
@@ -130,10 +133,11 @@ export async function showProjectsHandler(
   }
 
   // Grab only the nodes with the specified target
-  if (args.withTarget) {
+  const { withTarget } = args;
+  if (withTarget) {
     graph.nodes = Object.entries(graph.nodes).reduce(
       (acc, [name, node]) => {
-        if (args.withTarget.some((target) => node.data.targets?.[target])) {
+        if (withTarget.some((target) => node.data.targets?.[target])) {
           acc[name] = node;
         }
         return acc;
@@ -178,16 +182,23 @@ function getGraphNodesMatchingPatterns(
   return nodes;
 }
 
-function getAffectedGraph(
+async function getAffectedGraph(
   touchedFiles: FileChange[],
   nxJson: NxJsonConfiguration<'*' | string[]>,
   graph: ProjectGraph
 ) {
+  const { filterAffected } =
+    await import('../../project-graph/affected/affected-project-graph.js');
   return filterAffected(graph, touchedFiles, nxJson);
 }
 
+/** Loaded only for --affected: a plain listing never uses its 30 modules. */
+function affectedTasksModule() {
+  return import('../../project-graph/affected/affected-tasks.js');
+}
+
 async function getTouchedFiles(nxArgs: NxArgs): Promise<FileChange[]> {
-  return calculateFileChanges(parseFiles(nxArgs).files, nxArgs);
+  return calculateFileChanges((await parseFiles(nxArgs)).files, nxArgs);
 }
 
 /** Loaded only when task selection needs it. */

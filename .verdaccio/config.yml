@@ -7,6 +7,13 @@ auth:
 
 max_body_size: 20mb
 
+# Loads the middleware below from ./plugins/verdaccio-<name>
+plugins: ./plugins
+
+middlewares:
+  e2e-public-redirect:
+    enabled: true
+
 # a list of other known repositories we can talk to
 uplinks:
   npmjs:
@@ -48,3 +55,11 @@ logs:
 
 publish:
   allow_offline: true # set offline to true to allow publish offline
+
+# jwt tokens make verdaccio 7+ treat the placeholder npm auth token set by nx
+# as anonymous instead of rejecting it
+security:
+  api:
+    jwt:
+      sign:
+        expiresIn: 7d

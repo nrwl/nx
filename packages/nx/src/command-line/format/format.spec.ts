@@ -26,7 +26,7 @@ vi.mock('../../utils/formatters/prettier', () => ({
 vi.mock('../../config/configuration', () => ({ readNxJson: () => ({}) }));
 vi.mock('../../utils/command-line-utils', () => ({
   splitArgsIntoNxArgsAndOverrides: vi.fn(),
-  parseFiles: vi.fn(() => ({ files: [] })),
+  parseFiles: vi.fn(async () => ({ files: [] })),
   getProjectRoots: vi.fn(() => []),
 }));
 vi.mock('../../plugins/js/utils/typescript', () => ({
@@ -75,7 +75,7 @@ describe('nx format', () => {
     ].forEach((mock) => mock.mockReset());
     getOxfmtBinPath.mockReturnValue('/bin/oxfmt');
     getPrettierPath.mockReturnValue('/bin/prettier');
-    parseFiles.mockReturnValue({ files: [] });
+    parseFiles.mockResolvedValue({ files: [] });
 
     const { output } = await import('../../utils/output');
     warn = vi.spyOn(output, 'warn').mockImplementation(() => {});
@@ -177,7 +177,7 @@ describe('nx format', () => {
     // never format them.
     detectFormatter.mockReturnValue('oxfmt');
     withArgs({ all: false });
-    parseFiles.mockReturnValue({ files: ['libs/a.ts'] });
+    parseFiles.mockResolvedValue({ files: ['libs/a.ts'] });
 
     await format('write', {} as any);
 

@@ -1676,7 +1676,6 @@ describe('app', () => {
             ],
             "options": {
               "ciTargetName": "test-ci",
-              "testMode": "watch",
               "testTargetName": "test",
             },
             "plugin": "@nx/vitest",
@@ -2065,6 +2064,7 @@ describe('app', () => {
         'default',
         '^default',
         TS_SOLUTION_SETUP_TSCONFIG_INPUT,
+        { dependentTasksOutputFiles: '**/*', transitive: true },
         ...PNPM_INSTALL_SETTINGS_INPUTS,
       ]);
     });
@@ -2196,6 +2196,7 @@ describe('app', () => {
           'default',
           '^default',
           TS_SOLUTION_SETUP_TSCONFIG_INPUT,
+          { dependentTasksOutputFiles: '**/*', transitive: true },
           ...BUN_INSTALL_SETTINGS_INPUTS,
         ]);
       }

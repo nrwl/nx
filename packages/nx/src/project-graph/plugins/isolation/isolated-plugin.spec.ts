@@ -5,6 +5,7 @@ import {
   connectToWorker,
   describeWorkerExit,
   getPluginWorkerSocketId,
+  getRefusedSocketOperation,
   isPluginWorkerSocketRefusal,
   IsolatedPlugin,
   LoadResultPayload,
@@ -335,6 +336,45 @@ describe('IsolatedPlugin', () => {
     });
   });
 
+  describe('a connect the operating system refuses', () => {
+    afterEach(() => {
+      vi.mocked(waitForSocketConnection).mockReset();
+    });
+
+    // A sandbox that allows the worker's bind and refuses the host's connect:
+    // ENOENT until the worker listens, then EPERM.
+    it('stops polling, stops the worker and reports a refusal', async () => {
+      const worker = new EventEmitter() as any;
+      worker.kill = vi.fn();
+      vi.mocked(waitForSocketConnection).mockImplementation(
+        async (socketPath: string, options) => {
+          for (const code of ['ENOENT', 'EPERM']) {
+            const error = Object.assign(
+              new Error(`connect ${code} ${socketPath}`),
+              { code }
+            );
+            if (options?.onConnectError?.(error, socketPath)) {
+              return null;
+            }
+          }
+          throw new Error('polled past a refused connect');
+        }
+      );
+
+      const error = await connectToWorker(
+        worker,
+        '/mock/socket/path',
+        'test-plugin'
+      ).catch((e) => e);
+
+      expect(getRefusedSocketOperation(error)).toBe('connect');
+      expect(error.message).toContain('connect EPERM /mock/socket/path');
+      expect(error.message).toContain('connect to its unix socket');
+      expect(error.message).not.toContain('NX_SOCKET_DIR');
+      expect(worker.kill).toHaveBeenCalled();
+    });
+  });
+
   describe('a load that fails', () => {
     afterEach(() => {
       vi.restoreAllMocks();
@@ -536,6 +576,34 @@ describe('IsolatedPlugin', () => {
 
       // Now should shutdown
       expect(shutdown).toHaveBeenCalledTimes(2);
+    });
+
+    it('answers empty for hooks a restarted worker no longer offers', async () => {
+      const { plugin, spawnAndConnect, sendRequest } = createTestPlugin(
+        createLoadResult({
+          createNodesPattern: '**/build.gradle',
+          hasCreateDependencies: true,
+          hasCreateMetadata: true,
+          hasPreTasksExecution: true,
+          hasPostTasksExecution: true,
+        })
+      );
+      await plugin.shutdown();
+
+      // e.g. NX_GRADLE_DISABLE=true reached the daemon before the respawn
+      spawnAndConnect.mockImplementation(async () => {
+        plugin._alive = true;
+        return createLoadResult({});
+      });
+
+      expect(await plugin.createNodes![1](['build.gradle'], {} as any)).toEqual(
+        []
+      );
+      expect(await plugin.createDependencies!({} as any)).toEqual([]);
+      expect(await plugin.createMetadata!({} as any, {} as any)).toEqual({});
+      expect(await plugin.preTasksExecution!({} as any)).toEqual({});
+      expect(await plugin.postTasksExecution!({} as any)).toBeUndefined();
+      expect(sendRequest).not.toHaveBeenCalled();
     });
   });
 

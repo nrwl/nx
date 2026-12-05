@@ -16,9 +16,7 @@ import type { LoadedNxPlugin } from './plugins/loaded-nx-plugin';
 vi.mock('../utils/workspace-context', () => {
   return {
     refreshWorkspaceContext: vi.fn(),
-    globWithWorkspaceContext: vi.fn().mockReturnValue(['file']),
-    // multiGlob returns one file list per glob group (string[][]).
-    multiGlobWithWorkspaceContext: vi.fn().mockReturnValue([['file']]),
+    globPluginFilesWithWorkspaceContext: vi.fn().mockReturnValue([['file']]),
     getNxWorkspaceFilesFromContext: vi.fn().mockReturnValue({
       projectFileMap: {},
       globalFiles: [],
@@ -31,15 +29,20 @@ vi.mock('../utils/workspace-context', () => {
 import * as workspaceContext from '../utils/workspace-context';
 import { workspaceRoot } from '../utils/workspace-root';
 
-declare global {
-  var NX_GRAPH_CREATION: boolean;
-}
-
 type TestPlugin = Pick<LoadedNxPlugin, 'name' | 'capabilities'> & {
   createNodes: NonNullable<LoadedNxPlugin['createNodes']>;
 };
 
 describe('buildProjectGraphAndSourceMapsWithoutDaemon', () => {
+  beforeEach(() => {
+    // Keeps the build from overwriting this repo's cached project graph.
+    vi.stubEnv('NX_CACHE_PROJECT_GRAPH', 'false');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it('should throw an error if called recursively', async () => {
     const testPlugin: TestPlugin = {
       name: 'test-plugin',

@@ -1,11 +1,12 @@
-import * as ts from 'typescript';
+import type * as ts from 'typescript';
+import { ensureTypescript, type TypescriptAst } from '@nx/devkit/internal';
 import { Schema } from './schema';
 import {
   applyChangesToString,
   formatFiles,
   generateFiles,
-  getProjects,
   joinPathFragments,
+  readProjectConfiguration,
   Tree,
 } from '@nx/devkit';
 import { NormalizedSchema, normalizeOptions } from './lib/normalize-options';
@@ -13,6 +14,8 @@ import { addImport } from './lib/add-import';
 import { dirname, join, parse, relative } from 'path';
 import { getProjectType } from '@nx/js/internal';
 import { assertSupportedExpoVersion } from '../../utils/versions';
+
+let tsModule: TypescriptAst;
 
 export async function expoComponentGenerator(host: Tree, schema: Schema) {
   assertSupportedExpoVersion(host);
@@ -49,8 +52,8 @@ function createComponentFiles(host: Tree, options: NormalizedSchema) {
 }
 
 function addExportsToBarrel(host: Tree, options: NormalizedSchema) {
-  const workspace = getProjects(host);
-  const proj = workspace.get(options.projectName);
+  tsModule ??= ensureTypescript();
+  const proj = readProjectConfiguration(host, options.projectName);
   const isApp =
     getProjectType(host, proj.root, proj.projectType) === 'application';
 
@@ -62,15 +65,14 @@ function addExportsToBarrel(host: Tree, options: NormalizedSchema) {
       options.fileExtensionType === 'js' ? 'index.js' : 'index.ts'
     );
 
-    if (!host.exists(indexFilePath)) {
+    const indexSource = host.read(indexFilePath, 'utf-8');
+    if (indexSource === null) {
       return;
     }
-
-    const indexSource = host.read(indexFilePath, 'utf-8');
-    const indexSourceFile = ts.createSourceFile(
+    const indexSourceFile = tsModule.createSourceFile(
       indexFilePath,
       indexSource,
-      ts.ScriptTarget.Latest,
+      tsModule.ScriptTarget.Latest,
       true
     );
     const relativePathFromIndex = getRelativeImportToFile(

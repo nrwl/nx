@@ -1,4 +1,3 @@
-import type { Mock } from 'vitest';
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
 import {
@@ -17,35 +16,25 @@ import { createRequire } from 'node:module';
 
 vi.mock('@nx/cypress/internal');
 // The generator also `require`s @nx/cypress/internal; share the automocks.
-mockCjsModule(import.meta.url, '@nx/cypress/internal', {
-  ...createRequire(import.meta.url)('@nx/cypress/internal'),
+mockCjsModule(__filename, '@nx/cypress/internal', {
+  ...createRequire(__filename)('@nx/cypress/internal'),
   assertMinimumCypressVersion,
   getInstalledCypressMajorVersion,
 });
 
 describe('Angular Cypress Component Test Generator', () => {
   let tree: Tree;
-  let mockedAssertMinimumCypressVersion: Mock<
-    ReturnType<typeof assertMinimumCypressVersion>
-  > = assertMinimumCypressVersion as never;
-  let mockedInstalledCypressMajorVersion: Mock<
-    ReturnType<typeof getInstalledCypressMajorVersion>
-  > = getInstalledCypressMajorVersion as never;
+  const mockedAssertMinimumCypressVersion = vi.mocked(
+    assertMinimumCypressVersion
+  );
+  const mockedInstalledCypressMajorVersion = vi.mocked(
+    getInstalledCypressMajorVersion
+  );
   beforeEach(() => {
     tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
     // silence warnings about missing .gitignore file
     tree.write('.gitignore', '');
-    // Cypress can't run component tests on Angular 22.2+ yet.
-    // See: https://github.com/cypress-io/cypress/issues/34259
-    updateJson(tree, 'package.json', (json) => {
-      json.dependencies = {
-        ...json.dependencies,
-        '@angular/core': '~22.1.0',
-        '@angular-devkit/build-angular': '~22.1.0',
-      };
-      return json;
-    });
-    mockedAssertMinimumCypressVersion.mockReturnValue();
+    mockedAssertMinimumCypressVersion.mockReturnValue(undefined);
   });
 
   it('should handle component w/o inputs', async () => {
@@ -253,7 +242,7 @@ describe(MyLib.name, () => {
     expect(
       tree
         .read('my-lib/src/lib/my-lib/my-lib.cy.ts', 'utf-8')
-        .replaceAll(EOL, '\n')
+        ?.replaceAll(EOL, '\n')
     ).toEqual(expected);
 
     await componentTestGenerator(tree, {
@@ -266,7 +255,7 @@ describe(MyLib.name, () => {
     expect(
       tree
         .read('my-lib/src/lib/my-lib/my-lib.cy.ts', 'utf-8')
-        .replaceAll(EOL, '\n')
+        ?.replaceAll(EOL, '\n')
     ).toEqual(expected);
   });
 
@@ -348,6 +337,6 @@ describe(MyLib.name, () => {
         componentDir: 'src/lib/my-lib',
         skipFormat: true,
       })
-    ).rejects.toThrow(/requires Cypress 15\.20\.1 or higher/);
+    ).rejects.toThrow(/requires Cypress 16\.4\.0 or higher/);
   });
 });

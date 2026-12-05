@@ -2,6 +2,7 @@ import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
 import {
   Tree,
+  getProjects,
   readJson,
   readProjectConfiguration,
   updateJson,
@@ -271,7 +272,7 @@ x/src/foo
 
       await migrateFromAngularCli(tree, { skipFormat: true });
 
-      const prettierIgnore = tree.read('.prettierignore').toString();
+      const prettierIgnore = tree.read('.prettierignore', 'utf-8');
       expect(prettierIgnore).toMatchInlineSnapshot(`
         "
         # should be modified
@@ -333,7 +334,7 @@ x/src/foo
 
       await migrateFromAngularCli(tree, { skipFormat: true });
 
-      const gitIgnore = tree.read('.gitignore').toString();
+      const gitIgnore = tree.read('.gitignore', 'utf-8');
       expect(gitIgnore).toMatchInlineSnapshot(`
         "
         # should be modified
@@ -474,6 +475,66 @@ x/src/foo
       await migrateFromAngularCli(tree, { skipFormat: true });
 
       expect(tree.exists('.eslintrc.json')).toBe(false);
+    });
+
+    it('should not keep the root as a project in a pnpm workspace', async () => {
+      updateJson(tree, 'package.json', (json) => ({ ...json, name: 'myApp' }));
+      tree.write(
+        'pnpm-workspace.yaml',
+        `packages:
+  - '.'
+
+allowBuilds:
+  esbuild: false
+`
+      );
+
+      await migrateFromAngularCli(tree, {});
+
+      expect([...getProjects(tree).keys()]).toEqual(['myApp', 'myApp-e2e']);
+      expect(tree.read('pnpm-workspace.yaml', 'utf-8')).toBe(
+        `packages: []
+
+allowBuilds:
+  esbuild: false
+`
+      );
+    });
+
+    it('should only remove the root from pnpm-workspace.yaml', async () => {
+      tree.write(
+        'pnpm-workspace.yaml',
+        `packages:
+  - &root .
+  - *root
+  - ./
+  - 'tools/*'
+
+lockfileDir: *root # shared by all projects
+patchesDir: &root .
+stateDir: *root # same as patchesDir
+
+# esbuild ships prebuilt binaries
+allowBuilds:
+  esbuild: false
+`
+      );
+
+      await migrateFromAngularCli(tree, {});
+
+      expect(tree.read('pnpm-workspace.yaml', 'utf-8')).toBe(
+        `packages:
+  - 'tools/*'
+
+lockfileDir: . # shared by all projects
+patchesDir: &root .
+stateDir: *root # same as patchesDir
+
+# esbuild ships prebuilt binaries
+allowBuilds:
+  esbuild: false
+`
+      );
     });
 
     it('should support multiple applications', async () => {

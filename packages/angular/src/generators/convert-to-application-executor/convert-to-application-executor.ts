@@ -4,12 +4,17 @@ import {
   installPackagesTask,
   logger,
   readJson,
+  readNxJson,
   readProjectConfiguration,
   updateProjectConfiguration,
   writeJson,
   type TargetConfiguration,
   type Tree,
 } from '@nx/devkit';
+import {
+  mergeTargetConfigurations,
+  readApplicableTargetDefaults,
+} from '@nx/devkit/internal';
 import { dirname, join } from 'node:path/posix';
 import { assertSupportedAngularVersion } from '../../utils/assert-supported-angular-version';
 import { allTargetOptions } from '../../utils/targets';
@@ -17,11 +22,11 @@ import { setupSsr } from '../setup-ssr/setup-ssr';
 import { validateProject } from '../utils/validations';
 import type { GeneratorOptions } from './schema';
 
-const executorsToConvert = new Set([
-  '@angular-devkit/build-angular:browser',
-  '@angular-devkit/build-angular:browser-esbuild',
-  '@nx/angular:webpack-browser',
-  '@nx/angular:browser-esbuild',
+const executorsToConvert = new Map<string, 'webpack' | 'esbuild'>([
+  ['@angular-devkit/build-angular:browser', 'webpack'],
+  ['@angular-devkit/build-angular:browser-esbuild', 'esbuild'],
+  ['@nx/angular:webpack-browser', 'webpack'],
+  ['@nx/angular:browser-esbuild', 'esbuild'],
 ]);
 const serverTargetExecutors = new Set([
   '@angular-devkit/build-angular:server',
@@ -88,6 +93,9 @@ async function convertProjectTargets(
     return false;
   }
 
+  if (!project.targets) {
+    throw new Error(`The project "${projectName}" has no targets.`);
+  }
   const { buildTargetName, serverTargetName } = getTargetsToConvert(
     project.targets
   );
@@ -100,8 +108,8 @@ async function convertProjectTargets(
     return false;
   }
 
-  const useNxExecutor =
-    project.targets[buildTargetName].executor.startsWith('@nx/angular:');
+  const buildTarget = project.targets[buildTargetName];
+  const useNxExecutor = buildTarget.executor?.startsWith('@nx/angular:');
   let newExecutor: string;
   if (useNxExecutor) {
     newExecutor = '@nx/angular:application';
@@ -109,7 +117,27 @@ async function convertProjectTargets(
     newExecutor = '@angular/build:application';
   }
 
-  const buildTarget = project.targets[buildTargetName];
+  const nxJsonTargetDefaults = readNxJson(tree)?.targetDefaults;
+  // Target defaults keyed by the old executor stop applying after the
+  // conversion, so read the service worker options the old target ran with.
+  const targetDefaults = readApplicableTargetDefaults(
+    buildTargetName,
+    buildTarget.executor,
+    nxJsonTargetDefaults,
+    projectName,
+    { name: projectName, type: 'app', data: project }
+  );
+  const newTargetDefaults = readApplicableTargetDefaults(
+    buildTargetName,
+    newExecutor,
+    nxJsonTargetDefaults,
+    projectName,
+    { name: projectName, type: 'app', data: project }
+  );
+  const effectiveBuildTarget = targetDefaults
+    ? mergeTargetConfigurations(buildTarget, targetDefaults)
+    : buildTarget;
+  const browserBuilder = executorsToConvert.get(buildTarget.executor ?? '');
   buildTarget.executor = newExecutor;
 
   if (buildTarget.outputs) {
@@ -118,7 +146,25 @@ async function convertProjectTargets(
     );
   }
 
-  for (const [, options] of allTargetOptions(buildTarget)) {
+  const baseServiceWorker = effectiveBuildTarget.options?.['serviceWorker'];
+  const baseNgswConfigPath = effectiveBuildTarget.options?.['ngswConfigPath'];
+  for (const [configurationName, options] of allTargetOptions(buildTarget)) {
+    const { serviceWorker, ngswConfigPath } =
+      (configurationName === undefined
+        ? effectiveBuildTarget.options
+        : effectiveBuildTarget.configurations?.[configurationName]) ?? options;
+    // Defaults alone never enable it. A configuration only they declare can
+    // disappear with the old executor, and its fallback would then build one.
+    const declaresServiceWorker =
+      options['serviceWorker'] !== undefined ||
+      options['ngswConfigPath'] !== undefined;
+    const keepsInheritedFalse =
+      options['serviceWorker'] === undefined &&
+      (configurationName === undefined
+        ? newTargetDefaults?.options
+        : newTargetDefaults?.configurations?.[configurationName])?.[
+        'serviceWorker'
+      ] === false;
     if (options['index'] === '') {
       options['index'] = false;
     }
@@ -128,8 +174,29 @@ async function convertProjectTargets(
     if (serverTargetName && typeof options['browser'] === 'string') {
       options['server'] = dirname(options['browser']) + '/main.server.ts';
     }
-    options['serviceWorker'] =
-      options['ngswConfigPath'] ?? options['serviceWorker'];
+    if (serviceWorker === true && declaresServiceWorker) {
+      // The application builder only accepts a path. The webpack browser
+      // builder defaults it in code, and browser-esbuild builds no service
+      // worker without one.
+      options['serviceWorker'] =
+        ngswConfigPath ??
+        baseNgswConfigPath ??
+        (browserBuilder === 'webpack'
+          ? join(project.root, 'ngsw-config.json')
+          : false);
+    } else if (
+      serviceWorker === undefined &&
+      baseServiceWorker === true &&
+      typeof options['ngswConfigPath'] === 'string'
+    ) {
+      // A configuration that only changes the config path of the service
+      // worker enabled in the base options.
+      options['serviceWorker'] = ngswConfigPath;
+    } else if (serviceWorker === false && !keepsInheritedFalse) {
+      // Without the inherited `false`, the converted base path would take
+      // effect, so copy it unless the defaults that apply after the swap give it.
+      options['serviceWorker'] = false;
+    }
 
     if (typeof options['polyfills'] === 'string') {
       options['polyfills'] = [options['polyfills']];
@@ -258,9 +325,13 @@ async function convertProjectTargets(
   }
 
   // Delete all redundant targets
-  for (const [targetName, target] of Object.entries(project.targets)) {
-    if (redundantExecutors.has(target.executor)) {
-      delete project.targets[targetName];
+  const { targets } = project;
+  if (!targets) {
+    throw new Error(`The project "${projectName}" has no targets.`);
+  }
+  for (const [targetName, target] of Object.entries(targets)) {
+    if (redundantExecutors.has(target.executor ?? '')) {
+      delete targets[targetName];
     }
   }
 
@@ -272,8 +343,8 @@ function getTargetsToConvert(targets: Record<string, TargetConfiguration>): {
   buildTargetName?: string;
   serverTargetName?: string;
 } {
-  let buildTargetName: string;
-  let serverTargetName: string;
+  let buildTargetName: string | undefined;
+  let serverTargetName: string | undefined;
   for (const target of Object.keys(targets)) {
     if (
       targets[target].executor === '@nx/angular:application' ||
@@ -287,7 +358,7 @@ function getTargetsToConvert(targets: Record<string, TargetConfiguration>): {
     }
 
     // build target
-    if (executorsToConvert.has(targets[target].executor)) {
+    if (executorsToConvert.has(targets[target].executor ?? '')) {
       for (const [, options] of allTargetOptions(targets[target])) {
         if (options.customWebpackConfig) {
           logger.warn(
@@ -307,7 +378,7 @@ function getTargetsToConvert(targets: Record<string, TargetConfiguration>): {
     }
 
     // server target
-    if (serverTargetExecutors.has(targets[target].executor)) {
+    if (serverTargetExecutors.has(targets[target].executor ?? '')) {
       if (targets[target].executor === '@nx/angular:webpack-server') {
         for (const [, options] of allTargetOptions(targets[target])) {
           if (options.customWebpackConfig) {

@@ -3,6 +3,7 @@
 // so keep them stable.
 
 export {
+  importUltracacheConfigurationFiles,
   importUltracacheConfigurations,
   openUltracacheConfigurations,
 } from './src/ultracache/store';
@@ -13,3 +14,8 @@ export {
 //      when the export is absent)
 //   2: edges are objects (`{ id, waitFor?, inputs? }`)
 export const TASK_GRAPH_FORMAT = 2;
+
+// What an unset `ultracache.includeUnstableFiles` means. An nx that exports
+// it matches recorded reads against tracked files only for a target that
+// sets the option to `false`.
+export const ULTRACACHE_INCLUDES_UNSTABLE_FILES_BY_DEFAULT = true;

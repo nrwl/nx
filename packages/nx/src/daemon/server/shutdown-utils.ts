@@ -42,7 +42,9 @@ async function startNewDaemonInBackground() {
   } catch (e) {
     // Fall back to using __dirname if resolution fails
     serverLogger.log(
-      `Failed to resolve nx package, falling back to __dirname: ${e.message}`
+      `Failed to resolve nx package, falling back to __dirname: ${
+        e instanceof Error ? e.message : String(e)
+      }`
     );
     startScriptPath = join(__dirname, '../server/start.js');
   }
@@ -89,7 +91,23 @@ export async function handleServerProcessTerminationWithRestart({
   await performShutdown(server, reason, sockets);
 }
 
-async function performShutdown(
+let shutdownPromise: Promise<void> | null = null;
+
+function performShutdown(
+  server: Server,
+  reason: string,
+  sockets: Iterable<Socket>
+): Promise<void> {
+  // Shutdown gets triggered more than once in practice: `nx daemon --stop`
+  // raises SIGTERM and also trips the "no longer the current daemon" check in
+  // server.ts, which runs every 20ms. Without this guard the second call walks
+  // an already-torn-down server straight to the `process.exit` in
+  // `runShutdown`, killing the first call while it is still awaiting cleanup.
+  shutdownPromise ??= runShutdown(server, reason, sockets);
+  return shutdownPromise;
+}
+
+async function runShutdown(
   server: Server,
   reason: string,
   sockets: Iterable<Socket>
@@ -108,8 +126,9 @@ async function performShutdown(
     deleteDaemonJsonProcessCache();
     cleanupPlugins();
 
-    // Clean up shared latest Nx installation
-    cleanupLatestNx();
+    // Clean up shared latest Nx installation. This must be awaited: the
+    // `process.exit` below drops pending work instead of draining it.
+    await cleanupLatestNx();
 
     // Flush analytics before exiting
     flushAnalytics();
@@ -132,7 +151,7 @@ export function resetInactivityTimeout(cb: () => void): void {
 export function respondToClient(
   socket: Socket,
   response: Buffer,
-  description: string
+  description: string | null
 ) {
   return new Promise(async (res) => {
     if (description) {
@@ -189,6 +208,9 @@ export async function respondWithErrorAndExit(
 
   // Project Graph errors are okay. Restarting the daemon won't help with this.
   if (!(error instanceof DaemonProjectGraphError)) {
+    // This exit skips `performShutdown`, so the temp install has to be removed
+    // here or it is leaked.
+    await cleanupLatestNx();
     process.exit(1);
   }
 }

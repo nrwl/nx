@@ -55,7 +55,7 @@ describe('handleMessage', () => {
   });
 
   async function send(message: object, socket = fakeSocket()) {
-    let response: { error: Error | null };
+    let response: any;
     const receive = consumeMessagesFromSocket((data) => {
       response = parseMessage(data);
     });
@@ -99,6 +99,35 @@ describe('handleMessage', () => {
       expect(process.exit).not.toHaveBeenCalled();
     }
   );
+
+  it('rejects a bad watcher glob by registrationId and keeps running', async () => {
+    const response = await send({
+      type: 'REGISTER_FILE_WATCHER',
+      registrationId: 'abc',
+      config: { watchProjects: 'all', includeFiles: ['./'] },
+    });
+
+    expect(response).toEqual({
+      type: 'FILE_WATCHER_REGISTRATION_FAILED',
+      registrationId: 'abc',
+      message: expect.stringContaining('Invalid --includeFiles pattern "./"'),
+    });
+    expect(process.exit).not.toHaveBeenCalled();
+  });
+
+  it('answers a bad watcher glob from a client without registrationId with an error', async () => {
+    const response = await send({
+      type: 'REGISTER_FILE_WATCHER',
+      config: { watchProjects: 'all', excludeFiles: ['!x'] },
+    });
+
+    expect(response.error).toEqual(
+      expect.objectContaining({
+        message: expect.stringContaining('negated patterns are not supported'),
+      })
+    );
+    expect(process.exit).not.toHaveBeenCalled();
+  });
 
   it('exits when another request type fails', async () => {
     vi.mocked(handleHashTasks).mockRejectedValue(new Error('hashing failed'));

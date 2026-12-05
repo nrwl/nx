@@ -36,6 +36,8 @@ export interface FileMapCache {
   fileMap: FileMap;
   externalNodesHash?: string;
   lockFileHash?: string;
+  typescriptResolvable?: boolean;
+  catalogsHash?: string;
 }
 
 export const nxProjectGraph = join(
@@ -186,7 +188,9 @@ export function createProjectFileMapCache(
   fileMap: FileMap,
   tsConfig: { compilerOptions?: { paths?: { [p: string]: any } } },
   externalNodesHash: string,
-  lockFileHash: string
+  lockFileHash: string,
+  typescriptResolvable: boolean,
+  catalogsHash: string
 ) {
   const nxJsonPlugins = getNxJsonPluginsData(nxJson, packageJsonDeps);
   const newValue: FileMapCache = {
@@ -199,6 +203,8 @@ export function createProjectFileMapCache(
     fileMap,
     externalNodesHash,
     lockFileHash,
+    typescriptResolvable,
+    catalogsHash,
   };
   return newValue;
 }
@@ -211,7 +217,7 @@ export function createProjectFileMapCache(
 let lastWrittenCacheMtimeMs: number | undefined;
 
 export function writeCache(
-  cache: FileMapCache,
+  cache: FileMapCache | null,
   projectGraph: ProjectGraph,
   sourceMaps: ConfigurationSourceMaps,
   errors: ProjectGraphErrorTypes[],
@@ -245,7 +251,7 @@ export function writeCache(
       // only write the file map if there are no errors
       // if there were errors, the errors make the filemap invalid
       // TODO: We should be able to keep the valid part of the filemap if the errors being thrown told us which parts of the filemap were invalid
-      if (errors.length === 0) {
+      if (errors.length === 0 && cache) {
         writeJsonFile(tmpFileMapPath, cache);
         renameSync(tmpFileMapPath, nxFileMap);
       }
@@ -325,7 +331,9 @@ export function shouldRecomputeWholeGraph(
   nxJson: NxJsonConfiguration,
   tsConfig: { compilerOptions: { paths: { [k: string]: any } } },
   externalNodesHash: string,
-  lockFileHash: string
+  lockFileHash: string,
+  typescriptResolvable: boolean,
+  catalogsHash: string
 ): boolean {
   if (cache.version !== '6.0') {
     return true;
@@ -380,6 +388,18 @@ export function shouldRecomputeWholeGraph(
   // Cached import edges follow node_modules, which an install can re-hoist
   // after a lock file change that leaves the external nodes unchanged.
   if (lockFileHash !== cache.lockFileHash) {
+    return true;
+  }
+
+  // Cached import edges that need TypeScript module resolution change when
+  // typescript starts or stops resolving, which no hashed file records.
+  if (typescriptResolvable !== cache.typescriptResolvable) {
+    return true;
+  }
+
+  // Cached package.json dependencies that use a catalog reference follow the
+  // catalog definitions, which an edit can change before any install.
+  if (catalogsHash !== cache.catalogsHash) {
     return true;
   }
 

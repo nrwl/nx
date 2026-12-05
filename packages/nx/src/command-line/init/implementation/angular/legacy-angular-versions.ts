@@ -1,7 +1,7 @@
 import { execSync } from 'child_process';
 import { join } from 'path';
 import { gte, major } from 'semver';
-import { readJsonFile, writeJsonFile } from '../../../../utils/fileutils';
+import { readJsonFile } from '../../../../utils/fileutils';
 import { getNxRequirePaths } from '../../../../utils/installation-directory';
 import { sortObjectByKeys } from '../../../../utils/object-sort';
 import { output } from '../../../../utils/output';
@@ -14,10 +14,9 @@ import {
 } from '../../../../utils/package-manager';
 import { ensurePackageHasProvenance } from '../../../../utils/provenance';
 import { connectExistingRepoToNxCloudPrompt } from '../../../nx-cloud/connect/connect-to-nx-cloud';
-import { initCloud } from '../utils';
+import { initCloud, writePackageJson } from '../utils';
 import { MessageOptionKey } from '../../../../utils/ab-testing';
 import type { Options } from './types';
-import { recordInitWrite } from '../format';
 
 // map of Angular major versions to Nx versions to use for legacy `nx init` migrations,
 // key is major Angular version and value is Nx version to use
@@ -40,7 +39,7 @@ const versionWithRescopeToNx = '16.0.0-beta.2';
 export async function getLegacyMigrationFunctionIfApplicable(
   repoRoot: string,
   options: Options
-): Promise<() => Promise<void> | null> {
+): Promise<(() => Promise<void>) | null> {
   let majorAngularVersion: number;
   try {
     const angularVersion = readModulePackageJson('@angular/core', [
@@ -111,7 +110,7 @@ export async function getLegacyMigrationFunctionIfApplicable(
     } catch (e) {
       // errors are caught in the initHandler and not logged to the user, so we
       // log it first and then throw to ensure it is logged to the user
-      output.error({ title: e.message });
+      output.error({ title: e instanceof Error ? e.message : String(e) });
       throw e;
     }
 
@@ -189,8 +188,7 @@ async function installDependencies(
     json.dependencies[pkgInfo.pkgName] = pkgInfo.pkgVersion;
     json.dependencies = sortObjectByKeys(json.dependencies);
   }
-  writeJsonFile(`package.json`, json);
-  recordInitWrite('package.json');
+  writePackageJson('package.json', json);
 
   execSync(pmc.install, { stdio: [0, 1, 2], windowsHide: true });
 }
