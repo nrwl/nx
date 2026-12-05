@@ -100,6 +100,7 @@ export { addPlugin } from './src/utils/add-plugin';
 export {
   getDeclaredPackageVersion,
   getInstalledPackageVersion,
+  getInstalledPackageVersionFromGraph,
   getInstalledPackageVersionFromTree,
 } from './src/utils/installed-version';
 export {

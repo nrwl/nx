@@ -900,7 +900,7 @@ export function findProjectsNpmDependencies(
   const seen = new Set<string>();
 
   options.helperDependencies?.forEach((dep) => {
-    const node = findHelperDependencyNode(graph, projectNode.name, dep);
+    const node = findHelperDependencyNode(graph, projectNode.name, dep, root);
     if (!node) {
       return;
     }
@@ -1018,7 +1018,8 @@ function findAllNpmDeps(
 function findHelperDependencyNode(
   graph: ProjectGraph,
   projectName: string,
-  dep: string
+  dep: string,
+  root: string
 ): ProjectGraphExternalNode | undefined {
   const externalNodes = getExternalNodes(graph);
   const bareNode = externalNodes[dep];
@@ -1028,14 +1029,22 @@ function findHelperDependencyNode(
   // A helper with several versions can have only versioned nodes, for
   // example when the pnpm root importer does not declare it, and an outside
   // `link:` can then hold the bare name. Prefer the version that the project
-  // depends on, else the highest registry version, else the link.
+  // depends on, else the copy it compiles against, else the highest registry
+  // version, else the link.
   const packageName = dep.replace(/^npm:/, '');
   const projectDependency = graph.dependencies[projectName]?.find(
     (d) => externalNodes[d.target]?.data.packageName === packageName
   );
-  return projectDependency
-    ? externalNodes[projectDependency.target]
-    : findNodeMatchingVersion(graph, packageName, '*');
+  if (projectDependency) {
+    return externalNodes[projectDependency.target];
+  }
+  return (
+    findInstalledNode(
+      graph,
+      packageName,
+      join(root, graph.nodes[projectName].data.root)
+    ) ?? findNodeMatchingVersion(graph, packageName, '*')
+  );
 }
 
 function recursivelyCollectPeerDependencies(
@@ -1057,10 +1066,24 @@ function recursivelyCollectPeerDependencies(
       return npmDeps;
     }
 
-    Object.keys(packageJson.peerDependencies)
-      .map((dependencyName) => `npm:${dependencyName}`)
-      .map((dependency) => getExternalNodes(graph)[dependency])
-      .filter(Boolean)
+    // The manifest is found by name, so it can be another version of the host,
+    // whose peer ranges don't apply to the selected one.
+    const isSelectedHost = packageJson.version === npmPackage.data.version;
+    Object.entries(packageJson.peerDependencies)
+      .map(
+        ([dependencyName, range]) =>
+          getExternalNodes(graph)[`npm:${dependencyName}`] ??
+          (isSelectedHost
+            ? findVersionedPeerNode(
+                graph,
+                projectName,
+                dependencyName,
+                range,
+                root
+              )
+            : undefined)
+      )
+      .filter((node): node is ProjectGraphExternalNode => !!node)
       .forEach((node) => {
         const isOptional =
           packageJson.peerDependenciesMeta?.[node.data.packageName]?.optional;
@@ -1109,4 +1132,46 @@ function readDependencyPackageJson(
     dependencyPackageJsonCache.set(cacheKey, packageJson);
   }
   return packageJson;
+}
+
+// A peer with several versions can have only versioned nodes. Then the copy the
+// host resolves stands in for the bare one, else the copy at the workspace root,
+// if it satisfies the host's range.
+function findVersionedPeerNode(
+  graph: ProjectGraph,
+  hostNodeName: string,
+  peerName: string,
+  range: string,
+  root: string
+): ProjectGraphExternalNode | undefined {
+  const externalNodes = getExternalNodes(graph);
+  const inRange = (node: ProjectGraphExternalNode | undefined) =>
+    node && npmAcceptsVersion(node.data.version, range) ? node : undefined;
+  // Peer variants of one host version share a node, so it can have an edge to
+  // more than one copy of the peer.
+  const hostPeerNodes = new Set(
+    (graph.dependencies[hostNodeName] ?? [])
+      .map((dependency) => externalNodes[dependency.target])
+      .filter((node) => node?.data.packageName === peerName)
+  );
+  return (
+    (hostPeerNodes.size === 1 ? inRange([...hostPeerNodes][0]) : undefined) ??
+    inRange(findInstalledNode(graph, peerName, root))
+  );
+}
+
+function findInstalledNode(
+  graph: ProjectGraph,
+  packageName: string,
+  directory: string
+): ProjectGraphExternalNode | undefined {
+  let version: string | undefined;
+  try {
+    ({ version } = readModulePackageJson(packageName, [directory]).packageJson);
+  } catch {
+    return undefined;
+  }
+  return version
+    ? getExternalNodes(graph)[`npm:${packageName}@${version}`]
+    : undefined;
 }

@@ -3,6 +3,7 @@ import {
   getDependencyVersionFromPackageJson,
   type Tree,
 } from '@nx/devkit';
+import { getInstalledPackageVersionFromGraph } from '@nx/devkit/internal';
 import { clean, coerce, major } from 'semver';
 import {
   h3Version,
@@ -108,11 +109,11 @@ export async function getInstalledNuxtVersionFromGraph(): Promise<
 > {
   try {
     const graph = await createProjectGraphAsync();
-    const nuxtDep = graph.externalNodes?.['npm:nuxt'];
-    if (!nuxtDep) {
+    const nuxtVersion = getInstalledPackageVersionFromGraph(graph, 'nuxt');
+    if (!nuxtVersion) {
       return undefined;
     }
-    return clean(nuxtDep.data.version) ?? coerce(nuxtDep.data.version)?.version;
+    return clean(nuxtVersion) ?? coerce(nuxtVersion)?.version;
   } catch {
     return undefined;
   }

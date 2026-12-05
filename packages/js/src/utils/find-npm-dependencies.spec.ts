@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { fs as memfs, vol } from 'memfs';
 import type { ProjectGraph } from '@nx/devkit';
 import { mockCjsModule } from '@nx/devkit/internal-testing-utils';
+import { getInstalledPackageVersion } from '@nx/devkit/internal';
 import { findNpmDependencies } from './find-npm-dependencies';
 
 // typescript reads tsconfigs through the CJS `fs` it captured on load, and the
@@ -20,6 +21,12 @@ vi.mock('nx/src/utils/workspace-root', () => ({
   workspaceRoot: '/root',
 }));
 
+// Node resolves an installed package on the real file system, not memfs.
+vi.mock('@nx/devkit/internal', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internal')),
+  getInstalledPackageVersion: vi.fn(() => null),
+}));
+
 describe('findNpmDependencies', () => {
   const nxJson = {
     targetDefaults: {
@@ -34,6 +41,7 @@ describe('findNpmDependencies', () => {
 
   afterEach(() => {
     vol.reset();
+    vi.mocked(getInstalledPackageVersion).mockReset();
   });
 
   it('should pick up external npm dependencies and their versions', () => {
@@ -499,6 +507,40 @@ describe('findNpmDependencies', () => {
           { runtimeHelpers: ['tslib'] }
         )
       ).toEqual({ tslib: '2.6.0' });
+    });
+
+    it('should pick up the versions the project resolves when it does not depend on them', () => {
+      vi.mocked(getInstalledPackageVersion).mockImplementation(
+        (packageName, requirePaths) =>
+          requirePaths?.[0] === '/root/libs/my-lib'
+            ? ({ tslib: '1.14.1', '@swc/helpers': '0.5.0' }[packageName] ??
+              null)
+            : null
+      );
+      const projectGraph = {
+        nodes: { 'my-lib': libWithHelpers },
+        externalNodes: helperNodes,
+        dependencies: {},
+      };
+
+      expect(
+        findNpmDependencies(
+          '/root',
+          libWithHelpers,
+          projectGraph,
+          projectFileMap,
+          'build1'
+        )
+      ).toEqual({ tslib: '1.14.1' });
+      expect(
+        findNpmDependencies(
+          '/root',
+          libWithHelpers,
+          projectGraph,
+          projectFileMap,
+          'build2'
+        )
+      ).toEqual({ '@swc/helpers': '0.5.0' });
     });
 
     it('should prefer the highest stable version over a prerelease', () => {
