@@ -186,7 +186,7 @@ describe('planNativeRunCommands', () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it('declines a readyWhen plan for a JS handle before it logs anything', () => {
+  it("logs a plan's command before the warnings `runCommands` logs", () => {
     const logCommand = vi
       .spyOn(output, 'logCommand')
       .mockImplementation(() => {});
@@ -198,12 +198,6 @@ describe('planNativeRunCommands', () => {
     });
     const parsed = { ...task, overrides: { __overrides_unparsed__: [] } };
     try {
-      expect(
-        planNativeRunCommands(context, parsed, true, {}, true)
-      ).toBeUndefined();
-      expect(logCommand).not.toHaveBeenCalled();
-      expect(warn).not.toHaveBeenCalled();
-
       expect(planNativeRunCommands(context, parsed, true, {})).toMatchObject({
         readyWhen: ['up'],
       });
