@@ -3,7 +3,7 @@ import { readMinReleaseAgePolicy } from './policy';
 
 vi.mock('../package-manager', () => ({
   detectPackageManager: vi.fn(),
-  getPackageManagerVersion: vi.fn(),
+  getPackageManagerVersionSafeAsync: vi.fn(),
 }));
 vi.mock('./behavior/npm', () => ({ readNpmPolicy: vi.fn() }));
 vi.mock('./behavior/pnpm', () => ({ readPnpmPolicy: vi.fn() }));
@@ -12,7 +12,7 @@ vi.mock('./behavior/bun', () => ({ readBunPolicy: vi.fn() }));
 
 import {
   detectPackageManager,
-  getPackageManagerVersion,
+  getPackageManagerVersionSafeAsync,
 } from '../package-manager';
 import { readBunPolicy } from './behavior/bun';
 import { readNpmPolicy } from './behavior/npm';
@@ -20,7 +20,7 @@ import { readPnpmPolicy } from './behavior/pnpm';
 import { readYarnPolicy } from './behavior/yarn';
 
 const detectMock = detectPackageManager as Mock;
-const versionMock = getPackageManagerVersion as Mock;
+const versionMock = getPackageManagerVersionSafeAsync as Mock;
 const readers = {
   npm: readNpmPolicy as Mock,
   pnpm: readPnpmPolicy as Mock,
@@ -46,7 +46,7 @@ describe('readMinReleaseAgePolicy (dispatch)', () => {
       'returns inactive without reading config when %s is below its introduction boundary',
       async (pm, version) => {
         detectMock.mockReturnValue(pm);
-        versionMock.mockReturnValue(version);
+        versionMock.mockResolvedValue(version);
 
         await expect(readMinReleaseAgePolicy('/root')).resolves.toEqual({
           outcome: 'inactive',
@@ -64,7 +64,7 @@ describe('readMinReleaseAgePolicy (dispatch)', () => {
       'dispatches to the %s reader at exactly the introduction boundary',
       async (pm, version) => {
         detectMock.mockReturnValue(pm);
-        versionMock.mockReturnValue(version);
+        versionMock.mockResolvedValue(version);
 
         await readMinReleaseAgePolicy('/root');
         expect(readers[pm]).toHaveBeenCalledWith('/root', version);
@@ -74,9 +74,7 @@ describe('readMinReleaseAgePolicy (dispatch)', () => {
 
   it('is ambiguous when the package manager version cannot be determined', async () => {
     detectMock.mockReturnValue('pnpm');
-    versionMock.mockImplementation(() => {
-      throw new Error('no pnpm on PATH');
-    });
+    versionMock.mockResolvedValue(null);
 
     const result = await readMinReleaseAgePolicy('/root');
     expect(result).toEqual({
@@ -88,7 +86,7 @@ describe('readMinReleaseAgePolicy (dispatch)', () => {
 
   it('is ambiguous when the detected version is not valid semver', async () => {
     detectMock.mockReturnValue('npm');
-    versionMock.mockReturnValue('not-a-version');
+    versionMock.mockResolvedValue('not-a-version');
 
     const result = await readMinReleaseAgePolicy('/root');
     expect(result).toEqual({
@@ -100,7 +98,7 @@ describe('readMinReleaseAgePolicy (dispatch)', () => {
 
   it('returns the per-PM reader result verbatim', async () => {
     detectMock.mockReturnValue('npm');
-    versionMock.mockReturnValue('11.16.0');
+    versionMock.mockResolvedValue('11.16.0');
     const policy = { outcome: 'active', policy: { packageManager: 'npm' } };
     readers.npm.mockResolvedValue(policy);
 
@@ -109,7 +107,7 @@ describe('readMinReleaseAgePolicy (dispatch)', () => {
 
   it('uses the latest known behavior for a newer minor within a known major', async () => {
     detectMock.mockReturnValue('pnpm');
-    versionMock.mockReturnValue('11.99.0');
+    versionMock.mockResolvedValue('11.99.0');
 
     await readMinReleaseAgePolicy('/root');
     expect(readers.pnpm).toHaveBeenCalledWith('/root', '11.99.0');

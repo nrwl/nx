@@ -1,7 +1,8 @@
+import { lowestNodeLTS } from './matrix-config.ts';
+
 type MatrixDataProject = {
   name: string;
   codeowners: string;
-  is_golden?: boolean; // true if this is a golden project, false otherwise
   timeout_minutes?: number;
 };
 
@@ -17,11 +18,11 @@ type MatrixDataOS = {
 type MatrixData = {
   coreProjects: MatrixDataProject[];
   projects: MatrixDataProject[];
-  lowestNodeLTS: number;
   setup: MatrixDataOS[];
 };
 
 export type MatrixItem = {
+  job_name: string;
   project: string;
   codeowners: string;
   node_version: number | string;
@@ -29,18 +30,13 @@ export type MatrixItem = {
   os: string;
   os_name: string;
   os_timeout: number;
-  is_golden?: boolean;
 };
 
 // TODO: Extract Slack groups into named groups for easier maintenance
 const matrixData: MatrixData = {
   coreProjects: [
-    {
-      name: 'e2e-lerna-smoke-tests',
-      codeowners: 'S04TNCVEETS',
-      is_golden: true,
-    },
-    { name: 'e2e-js', codeowners: 'S04SJ6HHP0X', is_golden: true },
+    { name: 'e2e-lerna-smoke-tests', codeowners: 'S04TNCVEETS' },
+    { name: 'e2e-js', codeowners: 'S04SJ6HHP0X' },
     // Core runs 18 suites serially, including repeated workspace installs.
     // Slower combinations are still making progress at the default 60m limit.
     { name: 'e2e-nx', codeowners: 'S04SYHYKGNP', timeout_minutes: 120 },
@@ -54,22 +50,22 @@ const matrixData: MatrixData = {
     },
   ],
   projects: [
-    { name: 'e2e-cypress', codeowners: 'S04T16BTJJY', is_golden: true },
-    { name: 'e2e-docker', codeowners: 'S04SJ6HHP0X', is_golden: true },
-    { name: 'e2e-detox', codeowners: 'S04TNCNJG5N', is_golden: true },
-    { name: 'e2e-esbuild', codeowners: 'S04SJ6HHP0X', is_golden: true },
-    { name: 'e2e-gradle', codeowners: 'S04TNCNJG5N', is_golden: true },
-    { name: 'e2e-eslint', codeowners: 'S04SYJGKSCT', is_golden: true },
-    { name: 'e2e-node', codeowners: 'S04SJ6HHP0X', is_golden: true },
-    { name: 'e2e-playwright', codeowners: 'S04SVQ8H0G5', is_golden: true },
-    { name: 'e2e-rspack', codeowners: 'S04SJ6HHP0X', is_golden: true },
-    { name: 'e2e-vite', codeowners: 'S04SJ6PL98X', is_golden: true },
-    { name: 'e2e-vue', codeowners: 'S04SJ6PL98X', is_golden: true },
-    { name: 'e2e-web', codeowners: 'S04SJ6PL98X', is_golden: true },
-    { name: 'e2e-webpack', codeowners: 'S04SJ6PL98X', is_golden: true },
-    { name: 'e2e-jest', codeowners: 'S04T16BTJJY', is_golden: true },
-    { name: 'e2e-expo', codeowners: 'S04TNCNJG5N', is_golden: true },
-    { name: 'e2e-react-native', codeowners: 'S04TNCNJG5N', is_golden: true },
+    { name: 'e2e-cypress', codeowners: 'S04T16BTJJY' },
+    { name: 'e2e-docker', codeowners: 'S04SJ6HHP0X' },
+    { name: 'e2e-detox', codeowners: 'S04TNCNJG5N' },
+    { name: 'e2e-esbuild', codeowners: 'S04SJ6HHP0X' },
+    { name: 'e2e-gradle', codeowners: 'S04TNCNJG5N' },
+    { name: 'e2e-eslint', codeowners: 'S04SYJGKSCT' },
+    { name: 'e2e-node', codeowners: 'S04SJ6HHP0X' },
+    { name: 'e2e-playwright', codeowners: 'S04SVQ8H0G5' },
+    { name: 'e2e-rspack', codeowners: 'S04SJ6HHP0X' },
+    { name: 'e2e-vite', codeowners: 'S04SJ6PL98X' },
+    { name: 'e2e-vue', codeowners: 'S04SJ6PL98X' },
+    { name: 'e2e-web', codeowners: 'S04SJ6PL98X' },
+    { name: 'e2e-webpack', codeowners: 'S04SJ6PL98X' },
+    { name: 'e2e-jest', codeowners: 'S04T16BTJJY' },
+    { name: 'e2e-expo', codeowners: 'S04TNCNJG5N' },
+    { name: 'e2e-react-native', codeowners: 'S04TNCNJG5N' },
     // Yarn reaches only 17 of 20 serial files within the default 60m budget.
     { name: 'e2e-angular', codeowners: 'S04SS457V38', timeout_minutes: 90 },
     { name: 'e2e-next', codeowners: 'S04TNCNJG5N' },
@@ -82,9 +78,6 @@ const matrixData: MatrixData = {
     { name: 'e2e-nuxt', codeowners: 'S04SJ6PL98X' },
     { name: 'e2e-oxlint', codeowners: 'S04SYJGKSCT' },
   ],
-  // Non-core plugins only run on the lowest LTS. Plugin-level changes are
-  // less Node-version-sensitive than core, so single-version coverage is enough.
-  lowestNodeLTS: 22,
   setup: [
     {
       os: 'ubuntu-latest',
@@ -123,15 +116,17 @@ function addMatrixCombo(
   pm: number,
   os: number
 ) {
+  const runner = matrixData.setup[os];
+  const packageManager = runner.package_managers[pm];
   matrix.push({
+    job_name: `${runner.os_name}/${packageManager}/${nodeVersion} ${project.name}`,
     project: project.name,
     codeowners: project.codeowners,
     node_version: nodeVersion,
-    package_manager: matrixData.setup[os].package_managers[pm],
-    os: matrixData.setup[os].os,
-    os_name: matrixData.setup[os].os_name,
-    os_timeout: project.timeout_minutes ?? matrixData.setup[os].os_timeout,
-    is_golden: !!project.is_golden, // Mark golden projects as true, others as false
+    package_manager: packageManager,
+    os: runner.os,
+    os_name: runner.os_name,
+    os_timeout: project.timeout_minutes ?? runner.os_timeout,
   });
 }
 
@@ -163,14 +158,15 @@ function processProject(project: MatrixDataProject, nodeVersion?: number) {
 for (let p = 0; p < matrixData.coreProjects.length; p++) {
   processProject(matrixData.coreProjects[p]);
 }
-// process other projects
+// Plugin-level changes are less Node-version-sensitive than core, so
+// non-core projects only run on the lowest LTS.
 for (let p = 0; p < matrixData.projects.length; p++) {
-  processProject(matrixData.projects[p], matrixData.lowestNodeLTS);
+  processProject(matrixData.projects[p], lowestNodeLTS);
 }
 
 if (matrix.length > 256) {
   throw new Error(
-    'You have exceeded the size of the matrix. GitHub allows only 256 jobs in a matrix. Found ${matrix.length} jobs.'
+    `GitHub allows only 256 jobs in a matrix. Found ${matrix.length} jobs.`
   );
 }
 

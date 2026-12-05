@@ -161,6 +161,20 @@ impl SharedStrMap {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn get(&self, key: &str) -> Option<&str> {
+        match &self.0 {
+            SharedStrMapEntries::Owned(entries) => entries
+                .iter()
+                .find(|(k, _)| &*k.0 == key)
+                .map(|(_, v)| &*v.0),
+            SharedStrMapEntries::Indexed { keys, entries } => entries
+                .iter()
+                .find(|(i, _)| &*keys[*i as usize].0 == key)
+                .map(|(_, v)| &*v.0),
+        }
+    }
+
     /// Keep the assembly buffer and share its key table across tasks. A u32 key
     /// index replaces each fat Arc<str>, avoiding per-entry key clones and a
     /// second, larger allocation just before converting the results to JS.

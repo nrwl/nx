@@ -12,6 +12,9 @@ import { execSync } from 'node:child_process';
 
 expect.addSnapshotSerializer({
   serialize(str: string) {
+    const e2eRegistryUrl = execSync('npm config get registry')
+      .toString()
+      .trim();
     return (
       normalizePerformanceReport(str)
         // Remove all output unique to specific projects to ensure deterministic snapshots
@@ -36,6 +39,7 @@ expect.addSnapshotSerializer({
         .replaceAll(/\b[a-fA-F0-9]{7}\b/g, '{COMMIT_SHA}')
         .replaceAll(/Test @[\w\d]+/g, 'Test @{COMMIT_AUTHOR}')
         .replaceAll(/(\w+) lock file/g, 'PM lock file')
+        .replaceAll(`${e2eRegistryUrl}/`, e2eRegistryUrl)
         // Normalize the version title date.
         .replaceAll(/\(\d{4}-\d{2}-\d{2}\)/g, '(YYYY-MM-DD)')
         // We trim each line to reduce the chances of snapshot flakiness
@@ -232,10 +236,10 @@ describe('release publishable libraries', () => {
       {project-name} 🏷️  Resolved the current version as 0.0.3 from git tag "v0.0.3", based on releaseTag.pattern "v{version}"
       {project-name} ❓ Applied explicit semver value "0.0.4", from the given specifier, to get new version 0.0.4
       {project-name} ✍️  New version 0.0.4 written to manifest: dist/packages/{project-name}/package.json
-      "name": "@proj/{project-name}",
-      -   "version": "0.0.1",
-      +   "version": "0.0.4",
-      "sideEffects": false,
+      },
+      -   "version": "0.0.1"
+      +   "version": "0.0.4"
+      }
       NX   Staging changed files with git
       No files to stage. Skipping git add.
       NX   Generating an entry in CHANGELOG.md for v0.0.4

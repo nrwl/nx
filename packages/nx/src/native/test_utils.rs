@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::native::project_graph::types::{Project, ProjectGraph};
 use crate::native::tasks::types::{
     HashInstruction, HashPlans, InstructionPool, Task, TaskGraph, TaskGraphEdge, TaskTarget,
+    TaskUltracacheSettings,
 };
 
 pub(crate) fn project(root: &str) -> Project {
@@ -61,16 +62,36 @@ pub(crate) fn hash_plans(entries: &[(&str, Vec<HashInstruction>)]) -> HashPlans 
         plans: entries
             .iter()
             .map(|(task, instructions)| {
-                let ids = instructions
-                    .iter()
-                    .map(|i| pool.intern(i.clone()))
-                    .collect();
-                (task.to_string(), ids)
+                let ids = instructions.iter().map(|i| pool.intern(i.clone()));
+                (
+                    task.to_string(),
+                    crate::native::tasks::plan::Plan::from_ids(ids, &pool),
+                )
             })
             .collect(),
         pool,
         deferred: Default::default(),
     }
+}
+
+/// The graph with every target setting `ultracache.includeUnstableFiles: true`.
+pub(crate) fn including_unstable_files(graph: TaskGraph) -> TaskGraph {
+    with_include_unstable_files(graph, true)
+}
+
+/// The graph with every target setting `ultracache.includeUnstableFiles: false`.
+pub(crate) fn excluding_unstable_files(graph: TaskGraph) -> TaskGraph {
+    with_include_unstable_files(graph, false)
+}
+
+fn with_include_unstable_files(mut graph: TaskGraph, include: bool) -> TaskGraph {
+    for task in graph.tasks.values_mut() {
+        task.ultracache = Some(TaskUltracacheSettings {
+            include_unstable_files: Some(include),
+            ..Default::default()
+        });
+    }
+    graph
 }
 
 /// Tasks `project:target` with their outputs, and their `dependsOn` edges.

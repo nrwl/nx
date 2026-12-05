@@ -4,7 +4,7 @@ import {
   type Tree,
   updateJson,
 } from '@nx/devkit';
-import { ensureTypescript } from '@nx/js/internal';
+import { tsEnums } from '@nx/devkit/internal';
 import { readCompilerOptionsFromTsConfig } from '../../generators/utils/tsconfig-utils';
 import { allProjectTargets, allTargetOptions } from '../../utils/targets';
 import { getProjectsFilteredByDependencies } from '../utils/projects';
@@ -41,7 +41,9 @@ export default async function (tree: Tree) {
       }
     }
 
-    for (const [, target] of allProjectTargets(graphNode.data)) {
+    for (const [, target] of allProjectTargets<{ tsConfig?: string }>(
+      graphNode.data
+    )) {
       for (const [, options] of allTargetOptions<{ tsConfig?: string }>(
         target
       )) {
@@ -68,15 +70,13 @@ function updateModuleAndModuleResolution(
   tree: Tree,
   tsConfigPath: string
 ): void {
-  const ts = ensureTypescript();
-
   // Read the resolved compiler options from the tsconfig
   const compilerOptions = readCompilerOptionsFromTsConfig(tree, tsConfigPath);
 
   // Check if both module and moduleResolution are already set correctly
   if (
-    compilerOptions.module === ts.ModuleKind.Preserve &&
-    compilerOptions.moduleResolution === ts.ModuleResolutionKind.Bundler
+    compilerOptions.module === tsEnums.ModuleKind.Preserve &&
+    compilerOptions.moduleResolution === tsEnums.ModuleResolutionKind.Bundler
   ) {
     return;
   }
