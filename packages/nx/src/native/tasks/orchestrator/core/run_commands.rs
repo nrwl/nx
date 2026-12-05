@@ -546,7 +546,11 @@ impl Orchestrator {
                 })
             }
         };
-        self.st().spawned.remove(&task);
+        // A `readyWhen` match ends the run with commands still running, which
+        // a kill still reaches, as in `ParallelRunningTasks`
+        if handle.pids.borrow().is_empty() {
+            self.st().spawned.remove(&task);
+        }
         outcome
     }
 

@@ -3553,18 +3553,37 @@ fn a_kill_between_commands_ends_with_the_code_of_its_signal() {
 }
 
 #[test]
-fn a_handle_gets_a_run_commands_ready_when_from_js() {
+fn a_handle_kills_what_a_run_commands_ready_when_leaves_running() {
     let workspace = tempfile::tempdir().unwrap();
+    let pid_file = workspace.path().join("pid");
+    let options = format!(
+        r#"{{ "command": "echo $$ > {}; echo serving; exec sleep 30", "readyWhen": "serving" }}"#,
+        pid_file.display()
+    );
     let host = planned_server(
         workspace.path(),
         json!({ "logMatches": ["serving"] }),
-        r#"{ "command": "echo serving; sleep 30", "readyWhen": "serving" }"#,
+        &options,
     );
-    let host = run_handled_server(host, async |_, o, serve| {
-        o.kill_continuous_task(serve, None).await;
+    let host = run_handled_server(host, async move |host, o, serve| {
+        logged(host, "continuousTaskOutput serve").await;
+        // Its run ended at the match
+        assert_eq!(calls_of(host, "continuousTaskOutput")[0]["code"], 0);
+        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        let pid = nix::unistd::Pid::from_raw(pid.trim().parse().unwrap());
+        o.kill_continuous_task(serve, Some(&Either::A("SIGINT".into())))
+            .await;
+        let mut gone = false;
+        for _ in 0..50 {
+            if nix::sys::signal::kill(pid, None).is_err() {
+                gone = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(gone, "{pid} still runs after its handle's kill");
     });
-    let [start] = calls_of(&host, "startContinuous").try_into().unwrap();
-    assert_eq!(start["jsHandle"], true);
+    assert_left_to_rust(&host);
 }
 
 #[test]
