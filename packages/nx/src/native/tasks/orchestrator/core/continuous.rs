@@ -208,18 +208,13 @@ impl Orchestrator {
         may_plan: bool,
     ) -> anyhow::Result<StartOutcome> {
         let id = self.id(task);
-        let running_elsewhere = !self
-            .calls()
-            .service_get_running_tasks(std::slice::from_ref(&id))
-            .await?
-            .is_empty();
-        if running_elsewhere {
+        if self.running_elsewhere(&id)? {
             return self.start_shared_task(task, group_id).await;
         }
 
         // Claimed before the work below, so a sibling process does not start
         // a duplicate while this one prepares
-        self.calls().service_add_running_task(&id).await?;
+        self.claim_row(&id)?;
 
         let prepared: Result<LaunchCheck, ReadinessError> = async {
             let other = |e: anyhow::Error| ReadinessError::Other(format!("{e:#}"));
@@ -239,7 +234,7 @@ impl Orchestrator {
         let check = match prepared {
             Ok(check) => check,
             Err(e) => {
-                self.calls().service_remove_running_task(&id).await?;
+                self.release_row(&id)?;
                 if let ReadinessError::ProducerFailed(_) = e {
                     self.skip_waiter(task, group_id).await?;
                     return Ok(StartOutcome::Noop(String::new()));
@@ -251,7 +246,7 @@ impl Orchestrator {
         };
         // Skipped by a failed dependency's propagation while waiting
         if self.is_completed(task) {
-            self.calls().service_remove_running_task(&id).await?;
+            self.release_row(&id)?;
             return Ok(StartOutcome::Noop(String::new()));
         }
 
@@ -296,9 +291,8 @@ impl Orchestrator {
                     self.calls().warn_unchecked_readiness(&id, reason).await?;
                 }
                 // No probe settles the row, and a waiter elsewhere polls it
-                self.calls()
-                    .service_publish_readiness(&id, TaskReadiness::Failed, None)
-                    .await?;
+                self.publish_readiness(&id, TaskReadiness::Failed, None)
+                    .await;
             }
             if check.ready_on_start {
                 self.record_readiness(task, TaskReadiness::Ready, None)
@@ -317,7 +311,7 @@ impl Orchestrator {
                 self.kill_spawned(task).await;
             } else {
                 // Nothing releases the claim until the entry below exists
-                self.calls().service_remove_running_task(&id).await?;
+                self.release_row(&id)?;
             }
             return Err(e);
         }
@@ -367,9 +361,8 @@ impl Orchestrator {
         {
             let aborted = self.arm_readiness(task);
             // JS settles an already-ready row before any other task runs
-            if let Some(TaskReadiness::Ready) = self.readiness_source.as_ref().and_then(|f| f(&id))
-            {
-                if let Some(url) = self.ready_url_source.as_ref().and_then(|f| f(&id)) {
+            if let Ok(Some(TaskReadiness::Ready)) = self.row_readiness(&id) {
+                if let Some(url) = self.row_ready_url(&id).await {
                     self.st().ready_urls.insert(id.clone(), url);
                 }
                 self.settle_readiness(task, Ok(()));
@@ -486,7 +479,7 @@ impl Orchestrator {
                     .await?;
             }
             // Released first, so a failed output call cannot strand its row
-            self.calls().service_remove_running_task(&id).await?;
+            self.release_row(&id)?;
             // The reason it failed is appended to the output
             self.readiness_failure_settled(task).await;
             // Its exit is handled even when its output is lost
@@ -542,7 +535,7 @@ impl Orchestrator {
         // Completed by cleanup, or failed its readiness check while running
         if self.is_completed(task) {
             if self.st().running_continuous.remove(&task).is_some() && owns {
-                self.calls().service_remove_running_task(&id).await?;
+                self.release_row(&id)?;
             }
             return Ok(());
         }
@@ -606,7 +599,7 @@ impl Orchestrator {
         let id = self.id(task);
         self.st().running_continuous.remove(&task);
         if owns {
-            self.calls().service_remove_running_task(&id).await?;
+            self.release_row(&id)?;
         }
         // A probe that does not need the child could still pass and release
         // dependents of an exited producer
@@ -779,11 +772,7 @@ impl Orchestrator {
             if self.stop_requested() || self.st.borrow().bailed {
                 return Err(ReadinessError::not_ready(producer, "was stopped"));
             }
-            let status = self
-                .calls()
-                .service_get_task_readiness(producer)
-                .await
-                .map_err(other)?;
+            let status = self.row_readiness(producer).map_err(other)?;
             let Some(status) = status else {
                 if last.is_some() || owner_observed {
                     return Err(ReadinessError::not_ready(producer, "exited"));
@@ -799,7 +788,7 @@ impl Orchestrator {
             }
             match status {
                 TaskReadiness::Ready => {
-                    if let Some(url) = self.calls().read_ready_url(producer).await.map_err(other)? {
+                    if let Some(url) = self.row_ready_url(producer).await {
                         self.st().ready_urls.insert(producer.to_string(), url);
                     }
                     return Ok(true);
@@ -953,9 +942,8 @@ impl Orchestrator {
     ) -> anyhow::Result<()> {
         let id = self.graph.id(task);
         self.calls().set_task_readiness(id, status).await?;
-        self.calls()
-            .service_publish_readiness(id, status, url)
-            .await
+        self.publish_readiness(id, status, url).await;
+        Ok(())
     }
 
     /// Resolves once the producer is ready
@@ -1088,6 +1076,55 @@ impl Orchestrator {
                 .await?;
         }
         Ok(StartOutcome::Noop(message.to_string()))
+    }
+
+    // endregion
+
+    // region running tasks rows, untouched without a service
+
+    fn running_elsewhere(&self, id: &str) -> anyhow::Result<bool> {
+        let Some(rows) = &self.rows else {
+            return Ok(false);
+        };
+        Ok(!rows.running(&[id.to_string()])?.is_empty())
+    }
+
+    fn claim_row(&self, id: &str) -> anyhow::Result<()> {
+        self.rows.as_ref().map_or(Ok(()), |rows| rows.claim(id))
+    }
+
+    fn release_row(&self, id: &str) -> anyhow::Result<()> {
+        self.rows.as_ref().map_or(Ok(()), |rows| rows.release(id))
+    }
+
+    fn row_readiness(&self, id: &str) -> anyhow::Result<Option<TaskReadiness>> {
+        self.rows
+            .as_ref()
+            .map_or(Ok(None), |rows| rows.readiness(id))
+    }
+
+    /// Only other processes read the row, so a failed write must not fail this one
+    async fn publish_readiness(&self, id: &str, status: TaskReadiness, url: Option<&str>) {
+        let Some(Err(e)) = self.rows.as_ref().map(|rows| rows.publish(id, status, url)) else {
+            return;
+        };
+        if verbose() {
+            let message = format!("Failed to record readiness of \"{id}\": {e:#}");
+            let _ = self.calls().log_error(&message).await;
+        }
+    }
+
+    async fn row_ready_url(&self, id: &str) -> Option<String> {
+        match self.rows.as_ref()?.ready_url(id) {
+            Ok(url) => url,
+            Err(e) => {
+                if verbose() {
+                    let message = format!("Failed to read the url of \"{id}\": {e:#}");
+                    let _ = self.calls().log_error(&message).await;
+                }
+                None
+            }
+        }
     }
 
     // endregion
