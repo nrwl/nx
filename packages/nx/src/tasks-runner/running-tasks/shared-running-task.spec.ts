@@ -44,4 +44,36 @@ describe('SharedRunningTask', () => {
     task.kill();
     expect(exits).toEqual([0]);
   });
+
+  it('should exit once the native orchestrator stops watching it', async () => {
+    const service = { getRunningTasks: vi.fn(() => ['t1']) };
+    let stop!: () => void;
+    const stopped = new Promise<void>((resolve) => (stop = resolve));
+    const task = new SharedRunningTask(service as any, 't1', {
+      stopped,
+      detach: vi.fn(),
+    });
+    const exits: number[] = [];
+    task.onExit((code) => exits.push(code));
+
+    await vi.advanceTimersByTimeAsync(300);
+    expect(exits).toEqual([]);
+
+    stop();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(exits).toEqual([0]);
+  });
+
+  it('should detach the native orchestrator once when killed', () => {
+    const service = { getRunningTasks: vi.fn(() => ['t1']) };
+    const detach = vi.fn();
+    const task = new SharedRunningTask(service as any, 't1', {
+      stopped: new Promise(() => {}),
+      detach,
+    });
+
+    task.kill();
+    task.kill();
+    expect(detach).toHaveBeenCalledTimes(1);
+  });
 });

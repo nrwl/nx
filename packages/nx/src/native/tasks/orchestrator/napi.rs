@@ -177,6 +177,8 @@ fn to_producer_wait(w: NativeProducerWait) -> ProducerWait {
 #[napi(object)]
 pub struct NativeStartOutcome {
     pub started: bool,
+    /// Another Nx process runs it
+    pub shared: bool,
     pub terminal_output: String,
 }
 
@@ -675,10 +677,17 @@ impl NativeTaskOrchestrator {
                     {
                         StartOutcome::Started => NativeStartOutcome {
                             started: true,
+                            shared: false,
+                            terminal_output: String::new(),
+                        },
+                        StartOutcome::Shared => NativeStartOutcome {
+                            started: true,
+                            shared: true,
                             terminal_output: String::new(),
                         },
                         StartOutcome::Noop(terminal_output) => NativeStartOutcome {
                             started: false,
+                            shared: false,
                             terminal_output,
                         },
                     },
@@ -688,7 +697,7 @@ impl NativeTaskOrchestrator {
         })
     }
 
-    /// A JS handle's `kill`, for a continuous task this thread runs
+    /// A JS handle's `kill`, for a continuous task this thread runs or watches
     #[napi]
     pub fn kill_continuous_task<'env>(
         &self,

@@ -3950,7 +3950,6 @@ fn a_server_another_process_runs_exits_once_its_row_is_gone() {
         ran.expect("the run never saw serve exit").unwrap();
     });
     position(&host.log.borrow(), "endTasks serve");
-    assert!(calls_of(&host, "startSharedTask").is_empty());
 }
 
 /// Rows in which another process runs `serve` while the next read says so;
@@ -4042,7 +4041,7 @@ fn cleanup_detaches_from_a_server_another_process_runs() {
 }
 
 #[test]
-fn a_caller_of_start_continuous_task_gets_js_handle_to_a_server_elsewhere() {
+fn a_handle_to_a_server_elsewhere_is_watched_here_until_it_detaches() {
     let workspace = tempfile::tempdir().unwrap();
     let running = Rc::new(Cell::new(true));
     let (host, o) = orchestrator(
@@ -4057,11 +4056,17 @@ fn a_caller_of_start_continuous_task_gets_js_handle_to_a_server_elsewhere() {
     block_on(async {
         o.init().await.unwrap();
         let serve = o.task_idx("serve").unwrap();
-        o.start_continuous_task(serve, 0, true).await.unwrap();
+        let start = o.start_continuous_task(serve, 0, true).await.unwrap();
+        assert!(matches!(start, super::StartOutcome::Shared));
+        logged_message(&host, WAITING_ELSEWHERE).await;
+        o.kill_continuous_task(serve, None).await;
+        let exit = o.continuous_task_exit_handled(serve);
+        tokio::time::timeout(Duration::from_secs(5), exit)
+            .await
+            .expect("its detach was never handled");
     });
-    assert_eq!(calls_of(&host, "startSharedTask").len(), 1);
     assert!(
-        calls_of(&host, "log").is_empty(),
+        calls_of(&host, "killTask").is_empty(),
         "{:#?}",
         host.log.borrow()
     );

@@ -236,7 +236,7 @@ export declare class NativeTaskOrchestrator {
   applyFromCacheOrRunBatch(doNotSkipCache: boolean, batch: NativeScheduledBatch, groupId: number): Promise<Array<NativeTaskResult>>
   /** Resolves once the task started, or with why it did not */
   startContinuousTask(taskId: string, groupId: number): Promise<NativeStartOutcome>
-  /** A JS handle's `kill`, for a continuous task this thread runs */
+  /** A JS handle's `kill`, for a continuous task this thread runs or watches */
   killContinuousTask(taskId: string, signal?: string | number | undefined | null): Promise<undefined>
   /**
    * Whether a JS handle's task sends its output to `continuousOutput`;
@@ -1644,6 +1644,8 @@ export interface NxConsoleStatusResponse {
   shouldPrompt: boolean
 export interface NativeStartOutcome {
   started: boolean
+  /** Another Nx process runs it */
+  shared: boolean
   terminalOutput: string
 }
 

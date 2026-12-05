@@ -113,9 +113,12 @@ pub(super) struct ContinuousEntry {
 
 /// What `startContinuousTask` hands back
 pub enum StartOutcome {
-    /// `runningTasks` has its handle if JS started or follows it; otherwise
-    /// a `NativeRunningTask` stands for it
+    /// `runningTasks` has its handle if JS started it; otherwise a
+    /// `NativeRunningTask` stands for it
     Started,
+    /// Another Nx process runs it, which this thread watches: a
+    /// `SharedRunningTask` stands for it
+    Shared,
     /// It did not start: a `NoopChildProcess` with this output
     Noop(String),
 }
@@ -343,7 +346,7 @@ impl Orchestrator {
     ) -> anyhow::Result<StartOutcome> {
         let id = self.id(task);
         if self.running_elsewhere(&id)? {
-            return self.start_shared_task(task, group_id, !js_handle).await;
+            return self.start_shared_task(task, group_id).await;
         }
 
         // Claimed before the work below, so a sibling process does not start
@@ -501,7 +504,6 @@ impl Orchestrator {
         self: &Rc<Self>,
         task: TaskIdx,
         group_id: usize,
-        watch_here: bool,
     ) -> anyhow::Result<StartOutcome> {
         let id = self.id(task);
         // This branch never reads the hash, so a failure to compute it is dropped
@@ -527,12 +529,7 @@ impl Orchestrator {
 
         let (gate_tx, gate) = gate();
         self.st().continuous_start_gates.insert(task, gate);
-        if watch_here {
-            self.watch_shared_task(task).await?;
-        } else {
-            // A caller of `startContinuousTask` gets JS's handle to it
-            self.calls().start_shared_task(&id).await?;
-        }
+        self.watch_shared_task(task).await?;
         if let Some(reason) = &check.unchecked_reason {
             self.warn_unchecked_readiness(&id, reason).await?;
         }
@@ -603,7 +600,7 @@ impl Orchestrator {
             .borrow_mut()
             .mark_continuous_task_started(task);
         self.schedule_next_tasks_and_release_threads().await?;
-        Ok(StartOutcome::Started)
+        Ok(StartOutcome::Shared)
     }
 
     fn insert_running_continuous(&self, task: TaskIdx, group_id: usize, owns: bool) {
@@ -1727,9 +1724,15 @@ impl Orchestrator {
         }
     }
 
-    /// A JS handle's `kill`, for a continuous task this thread runs
-    pub async fn kill_continuous_task(&self, task: TaskIdx, signal: Option<&Either<String, i32>>) {
-        self.kill_spawned(task, signal).await;
+    /// A JS handle's `kill`, for a continuous task this thread runs or watches
+    pub async fn kill_continuous_task(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        signal: Option<&Either<String, i32>>,
+    ) {
+        if !self.kill_spawned(task, signal).await {
+            self.detach_shared_task(task);
+        }
     }
 
     /// Resolves once the exit of a continuous task this thread started is handled
