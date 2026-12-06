@@ -16,22 +16,41 @@ use winapi::um::minwinbase::SECURITY_ATTRIBUTES;
 use winapi::um::processthreadsapi::{GetCurrentProcess, OpenProcessToken};
 use winapi::um::securitybaseapi::GetTokenInformation;
 use winapi::um::winbase::LocalFree;
-use winapi::um::winnt::{TOKEN_QUERY, TOKEN_USER, TokenUser};
+use winapi::um::winnt::{PSECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER, TokenUser};
+
+/// A security descriptor, read-only once built and never freed
+struct Descriptor(PSECURITY_DESCRIPTOR);
+
+// SAFETY: nothing writes to or frees the descriptor once it is built
+unsafe impl Send for Descriptor {}
+unsafe impl Sync for Descriptor {}
 
 /// `options.create(name)`, with a DACL for this user and SYSTEM alone
 pub(super) fn create(options: &ServerOptions, name: &str) -> io::Result<NamedPipeServer> {
-    static SDDL: OnceLock<Result<Vec<u16>, String>> = OnceLock::new();
-    let sddl = SDDL.get_or_init(|| {
-        user_sid().map_err(|e| e.to_string()).map(|sid| {
-            format!("D:P(A;;GA;;;SY)(A;;GA;;;{sid})")
-                .encode_utf16()
-                .chain(Some(0))
-                .collect()
-        })
-    });
-    let sddl = sddl.as_ref().map_err(|e| io::Error::other(e.clone()))?;
+    static DESCRIPTOR: OnceLock<Result<Descriptor, String>> = OnceLock::new();
+    let descriptor = DESCRIPTOR.get_or_init(|| descriptor().map_err(|e| e.to_string()));
+    let descriptor = descriptor
+        .as_ref()
+        .map_err(|e| io::Error::other(e.clone()))?;
+    let mut attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor.0,
+        bInheritHandle: FALSE,
+    };
+    // SAFETY: `attributes` and its descriptor outlive the call
+    unsafe {
+        options.create_with_security_attributes_raw(name, &mut attributes as *mut _ as *mut c_void)
+    }
+}
+
+/// The descriptor whose DACL lets in this user and SYSTEM alone
+fn descriptor() -> io::Result<Descriptor> {
+    let sddl: Vec<u16> = format!("D:P(A;;GA;;;SY)(A;;GA;;;{})", user_sid()?)
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
     let mut descriptor = null_mut();
-    // SAFETY: `sddl` is NUL-terminated; the descriptor is freed below
+    // SAFETY: `sddl` is NUL-terminated
     if unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl.as_ptr(),
@@ -43,17 +62,7 @@ pub(super) fn create(options: &ServerOptions, name: &str) -> io::Result<NamedPip
     {
         return Err(io::Error::last_os_error());
     }
-    let mut attributes = SECURITY_ATTRIBUTES {
-        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: descriptor,
-        bInheritHandle: FALSE,
-    };
-    // SAFETY: `attributes` and its descriptor outlive the call
-    let server = unsafe {
-        options.create_with_security_attributes_raw(name, &mut attributes as *mut _ as *mut c_void)
-    };
-    unsafe { LocalFree(descriptor) };
-    server
+    Ok(Descriptor(descriptor))
 }
 
 /// This process's user, as an SDDL SID string

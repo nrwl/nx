@@ -29,14 +29,14 @@ describe('NativeTaskOrchestrator', () => {
     const message = "Property 'port' does not match the schema.";
     const orchestrator = orchestratorWith({
       handlers: {
-        prepareContinuousTask: async () => {
+        someCall: async () => {
           throw new SchemaError(message);
         },
       },
     });
 
     const error = await orchestrator
-      .host({ kind: 'prepareContinuousTask', payload: {} })
+      .host({ kind: 'someCall', payload: {} })
       .catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(Error);
@@ -90,7 +90,7 @@ describe('NativeTaskOrchestrator', () => {
 
   describe('startContinuousTask', () => {
     const task = { id: 'app:serve' } as never;
-    const withNative = (runningTasks = new Map()) => {
+    const withNative = () => {
       const native = {
         startContinuousTask: vi.fn(async () => ({
           started: true,
@@ -103,9 +103,7 @@ describe('NativeTaskOrchestrator', () => {
       };
       const orchestrator = orchestratorWith({
         native,
-        runningTasks,
         nativeRunningTasks: new Map(),
-        continuousTaskExitHandled: new Map(),
         taskGraph: { tasks: { 'app:serve': { id: 'app:serve' } } },
         runningTasksService: { getRunningTasks: () => ['app:serve'] },
       });
@@ -355,7 +353,7 @@ describe('NativeTaskOrchestrator', () => {
         },
         false
       ).forkMessage;
-    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
 
     expect(forkMessage()).toBeUndefined();
     Object.defineProperty(process, 'platform', { value: 'win32' });
@@ -375,10 +373,6 @@ describe('NativeTaskOrchestrator', () => {
     const orchestrator = orchestratorWith({
       signalHandlers: [],
       killSpawnedOnExit: () => {},
-      forkedProcessTaskRunner: {
-        cleanup: async () => calls.push('cleanup'),
-        removeProcessEventListeners: () => {},
-      },
       native: {
         killSpawnedProcesses: () => calls.push('kill'),
         dispose: () => calls.push('dispose'),
@@ -387,7 +381,7 @@ describe('NativeTaskOrchestrator', () => {
 
     await orchestrator.dispose();
 
-    expect(calls).toEqual(['cleanup', 'kill', 'dispose']);
+    expect(calls).toEqual(['kill', 'dispose']);
   });
 
   it('should send a batch worker the RunTasks message forkProcessForBatch sends', () => {
@@ -523,48 +517,12 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
     overrides: {},
     hash: 'h1',
   };
-  const plan = { kind: 'commands', streamOutput: false };
-  const orchestratorFor = (
-    readyWhen: { kind: string } | null,
-    fields: Record<string, unknown> = {}
-  ) => {
-    const probes: unknown[][] = [];
-    const orchestrator = orchestratorWith({
+  const orchestratorFor = (fields: Record<string, unknown>) =>
+    orchestratorWith({
       taskGraph: { tasks: { [task.id]: task } },
-      pendingLaunches: new Map([
-        [task.id, { env: { A: '1' }, streamOutput: false, readyWhen }],
-      ]),
-      runningTasks: new Map(),
       nativeRunningTasks: new Map(),
       tasksWithPersistedOutput: new Set(),
-      plan: vi.fn(() => plan),
-      launchContext: () => ({}),
-      trackContinuousExit: () => {},
-      startReadinessProbe(
-        this: { runningTasks: Map<string, unknown> },
-        taskId: string
-      ) {
-        probes.push([taskId, this.runningTasks.get(taskId)]);
-      },
       ...fields,
-    });
-    return { orchestrator, probes };
-  };
-  const start = (
-    orchestrator: any,
-    {
-      jsProbes = false,
-      env = {},
-    }: {
-      jsProbes?: boolean;
-      env?: Record<string, string>;
-    } = {}
-  ) =>
-    orchestrator.startContinuous({
-      taskId: task.id,
-      isLastTask: false,
-      env,
-      jsProbes,
     });
 
   describe('continuousTaskOutput', () => {
@@ -580,7 +538,7 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
       const file = join(mkdtempSync(join(tmpdir(), 'nx-output-')), 'out');
       const printed: unknown[][] = [];
       const recorded: string[] = [];
-      const { orchestrator } = orchestratorFor(null, {
+      const orchestrator = orchestratorFor({
         taskGraph: {
           tasks: {
             [task.id]: { ...task, hash: hashed ? task.hash : undefined },
@@ -652,7 +610,7 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
       const keptWith = (fields: Record<string, unknown>) => {
         const file = join(mkdtempSync(join(tmpdir(), 'nx-output-')), 'out');
         const recordTerminalOutputs = vi.fn();
-        const { orchestrator } = orchestratorFor(null, {
+        const orchestrator = orchestratorFor({
           streamsOutput: () => true,
           cache: { temporaryOutputPath: () => file, recordTerminalOutputs },
           options: { lifeCycle: {} },
@@ -681,7 +639,7 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
     it('should settle its handle even when keeping its output fails', async () => {
       const handle = new NativeRunningTask(vi.fn(), vi.fn());
       handle.returned();
-      const { orchestrator } = orchestratorFor(null, {
+      const orchestrator = orchestratorFor({
         nativeRunningTasks: new Map([[task.id, handle]]),
         streamsOutput: () => true,
         cache: {

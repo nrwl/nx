@@ -27,12 +27,19 @@ pub(crate) fn fork(
     inherit_output: bool,
 ) -> io::Result<NodeChild> {
     let (messages, sender, env) = channel(env)?;
-    let child = plain_child::spawn_with(Launch {
+    let spawned = plain_child::spawn_with(Launch {
         argv,
         cwd,
         env: &env,
         inherit_output,
-    })?;
+    });
+    let child = match spawned {
+        Ok(child) => child,
+        Err(e) => {
+            abandon(messages, sender);
+            return Err(e);
+        }
+    };
     Ok(NodeChild {
         child,
         messages,
@@ -46,7 +53,9 @@ pub(crate) fn channel(
 ) -> io::Result<(IpcReceiver, IpcSender, HashMap<String, String>)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let name = |way: &str| format!(r"\\.\pipe\nx\{}-fork-{n}-{way}", std::process::id());
+    // Unguessable, so no other user can take the names first
+    let id = uuid::Uuid::new_v4().simple();
+    let name = |way: &str| format!(r"\\.\pipe\nx\{}-fork-{n}-{id}-{way}", std::process::id());
     let (to_parent, to_child) = (name("to-parent"), name("to-child"));
     let server = |name: &str| {
         super::super::pipe_security::create(
@@ -65,6 +74,20 @@ pub(crate) fn channel(
         IpcSender(Some(PipeEnd::new(outbound))),
         env,
     ))
+}
+
+/// Frees the pipes of a relay that never started, which nothing will connect to
+fn abandon(mut messages: IpcReceiver, mut sender: IpcSender) {
+    let ends = [
+        messages
+            .0
+            .take()
+            .map(|lines| lines.into_inner().into_inner()),
+        sender.0.take(),
+    ];
+    for mut end in ends.into_iter().flatten() {
+        end.connecting.take();
+    }
 }
 
 type Connecting = Pin<Box<dyn Future<Output = io::Result<NamedPipeServer>> + Send>>;

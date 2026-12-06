@@ -91,7 +91,6 @@ import {
   forkMessage,
   exactJson,
   runCommandsOptionsJson,
-  type TaskLaunchContext,
   taskStreamsOutput,
 } from './task-launch';
 import { getTaskIOService, notifyTaskProcessStart } from './task-io-service';
@@ -254,7 +253,6 @@ export class NativeTaskOrchestrator {
   );
   private readonly native: RustTaskOrchestrator;
 
-  private taskSpecificEnvs = new Map<string, NodeJS.ProcessEnv>();
   private tasksWithPersistedOutput = new Set<string>();
   // Servers Rust runs for callers of `startContinuousTask`, until they exit
   private nativeRunningTasks = new Map<string, NativeRunningTask>();
@@ -382,7 +380,14 @@ export class NativeTaskOrchestrator {
       hash: task.hash,
       streamOutput: this.streamsOutput(task),
       runCommandsOptions: runCommandsOptionsJson(this.projectGraph, task),
-      directOutput: !pipeOutputCapture(this.launchContext(), task),
+      directOutput: !pipeOutputCapture(
+        {
+          projectGraph: this.projectGraph,
+          projects: this.projects,
+          tuiEnabled: this.tuiEnabled,
+        },
+        task
+      ),
     };
     try {
       // Rust forks run-commands on Windows, as its planner reads posix paths
@@ -645,17 +650,11 @@ export class NativeTaskOrchestrator {
 
   async dispose() {
     this.disposed = true;
-    try {
-      await this.forkedProcessTaskRunner.cleanup();
-    } catch (e) {
-      console.error('Failed to clean up child processes on dispose:', e);
-    }
     for (const [signal, handler] of this.signalHandlers) {
       process.off(signal, handler);
     }
     this.signalHandlers = [];
     process.off('exit', this.killSpawnedOnExit);
-    this.forkedProcessTaskRunner.removeProcessEventListeners();
     // A batch worker can outlive its results; only `run` and `stop` kill it
     this.native.killSpawnedProcesses();
     this.native.dispose();
@@ -730,21 +729,6 @@ export class NativeTaskOrchestrator {
         readySignalSocketError: e instanceof Error ? e.message : String(e),
       };
     }
-  }
-
-  private launchContext(): TaskLaunchContext {
-    return {
-      options: this.options,
-      projectGraph: this.projectGraph,
-      projects: this.projects,
-      fullTaskGraph: this.fullTaskGraph,
-      tuiEnabled: this.tuiEnabled,
-      initiatingProject: this.initiatingProject,
-      initiatingTasks: this.initiatingTasks,
-      forkedProcessTaskRunner: this.forkedProcessTaskRunner,
-      tasksWithPersistedOutput: this.tasksWithPersistedOutput,
-      runningRunCommandsTasks: new Map(),
-    };
   }
 
   private batchFoldRenders = new Map<string, number>();
@@ -965,7 +949,6 @@ export class NativeTaskOrchestrator {
   private async processTask(taskId: string): Promise<string | null> {
     const task = this.task(taskId);
     const taskSpecificEnv = getTaskSpecificEnv(task, this.projectGraph);
-    this.taskSpecificEnvs.set(taskId, taskSpecificEnv);
     if (!task.hash) {
       await hashTask(
         this.hasher,
@@ -1013,10 +996,7 @@ export class NativeTaskOrchestrator {
         this.projectGraph,
         this.taskGraph
       );
-      await Promise.all([
-        this.forkedProcessTaskRunner.init(),
-        this.cache.init(),
-      ]);
+      await this.cache.init();
       return {
         projectDependencies,
         remoteCache: this.cache.remoteCacheKind(),
