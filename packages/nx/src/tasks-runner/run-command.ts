@@ -101,6 +101,7 @@ import {
 import { prefetchRemoteCacheOnboardingUrl } from './life-cycles/performance-report';
 import { TaskResultsLifeCycle } from './life-cycles/task-results-life-cycle';
 import { RustLifeCycles } from './life-cycles/rust-life-cycles';
+import { RustTerminalOutputLifeCycle } from './life-cycles/rust-terminal-output-life-cycle';
 import { TaskTelemetryLifeCycle } from './life-cycles/task-telemetry-life-cycle';
 import { TaskTimingsLifeCycle } from './life-cycles/task-timings-life-cycle';
 import { getTuiTerminalSummaryLifeCycle } from './life-cycles/tui-summary-life-cycle';
@@ -411,7 +412,9 @@ async function getTerminalOutputLifeCycle(
 
   if (nxArgs.resolvedOutputStyle === 'summary') {
     return {
-      lifeCycle: new SummaryTerminalOutputLifeCycle(tasks),
+      lifeCycle: nativeExperimentEnabled()
+        ? new RustTerminalOutputLifeCycle('summary', tasks)
+        : new SummaryTerminalOutputLifeCycle(tasks),
       renderIsDone: Promise.resolve(),
     };
   }
@@ -432,12 +435,22 @@ async function getTerminalOutputLifeCycle(
       });
     }
     return {
-      lifeCycle: new StaticRunOneTerminalOutputLifeCycle(
-        initiatingProject,
-        projectNames,
-        tasks,
-        nxArgs
-      ),
+      lifeCycle: nativeExperimentEnabled()
+        ? new RustTerminalOutputLifeCycle(
+            'runOne',
+            tasks,
+            projectNames,
+            nxArgs,
+            {
+              initiatingProject,
+            }
+          )
+        : new StaticRunOneTerminalOutputLifeCycle(
+            initiatingProject,
+            projectNames,
+            tasks,
+            nxArgs
+          ),
       renderIsDone: Promise.resolve(),
     };
   } else {
@@ -450,12 +463,20 @@ async function getTerminalOutputLifeCycle(
       });
     } else {
       return {
-        lifeCycle: new StaticRunManyTerminalOutputLifeCycle(
-          projectNames,
-          tasks,
-          nxArgs,
-          overridesWithoutHidden
-        ),
+        lifeCycle: nativeExperimentEnabled()
+          ? new RustTerminalOutputLifeCycle(
+              'runMany',
+              tasks,
+              projectNames,
+              nxArgs,
+              { overrides: overridesWithoutHidden }
+            )
+          : new StaticRunManyTerminalOutputLifeCycle(
+              projectNames,
+              tasks,
+              nxArgs,
+              overridesWithoutHidden
+            ),
         renderIsDone: Promise.resolve(),
       };
     }
