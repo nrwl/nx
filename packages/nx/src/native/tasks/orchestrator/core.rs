@@ -2460,7 +2460,7 @@ impl Orchestrator {
                     if self.config.bail {
                         // Only the tasks already running finish
                         self.st().bailed = true;
-                        self.abort_all_readiness().await?;
+                        self.abort_all_readiness();
                     } else {
                         for &dependent in &self.graph.reverse_deps[t] {
                             let st = self.st.borrow();
@@ -2563,7 +2563,7 @@ impl Orchestrator {
 
     async fn perform_cleanup(self: &Rc<Self>) -> anyhow::Result<()> {
         // Waiters must not sit out a probe once the run is stopping
-        self.abort_all_readiness().await?;
+        self.abort_all_readiness();
         let probes_stopped = self.stop_readiness_probes();
 
         let reason = if self.stop_requested() {

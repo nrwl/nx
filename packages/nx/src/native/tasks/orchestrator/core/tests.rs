@@ -941,10 +941,9 @@ fn position(log: &[String], line: &str) -> usize {
         .unwrap_or_else(|| panic!("no \"{line}\" in {log:#?}"))
 }
 
-/// Where the task's process was started from: `runTask`, or a plan and `startTasks`
 fn started(log: &[String], id: &str) -> usize {
     log.iter()
-        .position(|l| *l == format!("runTask {id}") || *l == format!("startTasks {id}"))
+        .position(|l| *l == format!("startTasks {id}"))
         .unwrap_or_else(|| panic!("{id} never started in {log:#?}"))
 }
 
@@ -1180,7 +1179,6 @@ fn local_cache_hits_are_replayed_without_a_host_lookup() {
         !log.iter().any(|l| l.starts_with("remoteCacheGetBatch")),
         "{log:#?}"
     );
-    assert!(!log.iter().any(|l| l == "runTask a"), "{log:#?}");
 
     let results = post_run_results(&host);
     let (a, replayed) = &results["a"];
@@ -1585,7 +1583,7 @@ fn rust_plans_the_run_commands_tasks_it_reads_exactly_and_fails_the_rest() {
 
 #[test]
 fn rust_plans_a_run_commands_task_it_dispatches_without_a_plan() {
-    // `planNativeRunCommands` plans it whatever the command runner
+    // Whatever the command runner
     for process_env in [vars(&[]), vars(&[("NX_NATIVE_COMMAND_RUNNER", "false")])] {
         let workspace = tempfile::tempdir().unwrap();
         let host = FakeHost {
@@ -2166,8 +2164,8 @@ fn plans_tasks_under_a_tui_js_holds_and_drops_what_its_panes_would_get() {
         ..Default::default()
     };
     let (host, mut o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
-    // `nativeTui` is false: no `AppLifeCycle` came with the TUI. JS's pane
-    // calls then reach no life cycle that takes them
+    // No `AppLifeCycle` came with the TUI. JS's pane calls then reach no life
+    // cycle that takes them
     Rc::get_mut(&mut o).unwrap().config.tui_enabled = true;
     block_on(async {
         o.init().await.unwrap();
@@ -3061,8 +3059,6 @@ fn a_planned_task_in_an_invocation_loop_is_reported_once_it_has_started() {
         false,
     );
     let log = host.log.borrow().clone();
-    // Planned here, and not left to `runTask`
-    assert!(!log.contains(&"runTask b".to_string()), "{log:#?}");
     assert!(
         position(&log, "startTasks b") < position(&log, "reportInvocationLoop b"),
         "{log:#?}"
@@ -3088,7 +3084,6 @@ fn a_continuous_dependency_runs_here_until_nothing_needs_it() {
         position(&log, "continuousTaskOutput serve") < position(&log, "postRunSteps slowest"),
         "{log:#?}"
     );
-    // Planned and killed here, not by the host
     let [output] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
     assert_eq!(output["taskId"], "serve");
     assert!(

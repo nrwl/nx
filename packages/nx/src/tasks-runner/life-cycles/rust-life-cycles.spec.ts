@@ -19,7 +19,8 @@ vi.mock('../../utils/db-connection', async () => {
   const { mkdtempSync } = await import('fs');
   const { tmpdir } = await import('os');
   const { join } = await import('path');
-  const { connectToNxDb } = await import('../../native');
+  const { connectToNxDb } =
+    await vi.importActual<typeof import('../../native')>('../../native');
   const db = connectToNxDb(
     mkdtempSync(join(tmpdir(), 'nx-rust-life-cycles-db-'))
   );

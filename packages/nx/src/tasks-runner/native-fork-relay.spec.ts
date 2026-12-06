@@ -116,11 +116,20 @@ describe('relayFork', () => {
     const { child: forked, exit } = relay([child], toParentPath, toChildPath);
     let holder = 0;
     (await toParent).on('data', (chunk) => (holder = Number(chunk)));
-    await new Promise((resolve) => forked.once('exit', resolve));
-    (await toChild).end();
+    try {
+      if (forked.exitCode === null) {
+        await new Promise((resolve) => forked.once('exit', resolve));
+      }
+      (await toChild).end();
 
-    expect(await exit).toBe(5);
-    process.kill(holder);
+      expect(await exit).toBe(5);
+    } finally {
+      // 0 would signal this whole process group
+      if (holder > 0) {
+        process.kill(holder);
+      }
+    }
+    expect(holder).toBeGreaterThan(0);
   });
 
   it('should disconnect its child once the parent closes its pipe', async () => {

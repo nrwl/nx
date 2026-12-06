@@ -249,7 +249,9 @@ export interface PlainCommandsPlan {
  * What `runCommands` would run through `ParallelRunningTasks` or
  * `SeriallyRunningTasks` when `usePty` is off. Throws where `runCommands`
  * throws before it runs anything, and for an env it cannot build. Undefined
- * on Windows, or with neither `command` nor `commands` set.
+ * on Windows, or with neither `command` nor `commands` set. Only the native
+ * planner's parity tests call it: `runCommands` does not, so keep the two in
+ * step.
  */
 export function planPlainCommands(
   options: RunCommandsOptions,
