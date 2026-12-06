@@ -87,9 +87,11 @@ if (require.main === module) {
   delete process.env[TO_CHILD_ENV];
   const toParent = connect(toParentPath);
   const toChild = connect(toChildPath);
-  // The child decides what Ctrl-C does, and this exits with it
-  process.on('SIGINT', () => {});
+  // The child decides how Ctrl-C ends it. Like `fork.js`, the fork then
+  // reports 130: Windows' Ctrl-C exit status would read as 1.
+  let interrupted = false;
+  process.on('SIGINT', () => (interrupted = true));
   relayFork(process.argv.slice(2), toParent, toChild, (code) =>
-    process.exit(code)
+    process.exit(interrupted ? signalToCode('SIGINT') : code)
   );
 }
