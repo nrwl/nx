@@ -49,10 +49,12 @@ pub(crate) fn channel(
     let name = |way: &str| format!(r"\\.\pipe\nx\{}-fork-{n}-{way}", std::process::id());
     let (to_parent, to_child) = (name("to-parent"), name("to-child"));
     let server = |name: &str| {
-        ServerOptions::new()
-            .first_pipe_instance(true)
-            .max_instances(1)
-            .create(name)
+        super::super::pipe_security::create(
+            ServerOptions::new()
+                .first_pipe_instance(true)
+                .max_instances(1),
+            name,
+        )
     };
     let (inbound, outbound) = (server(&to_parent)?, server(&to_child)?);
     let mut env = env.clone();
@@ -65,11 +67,27 @@ pub(crate) fn channel(
     ))
 }
 
+type Connecting = Pin<Box<dyn Future<Output = io::Result<NamedPipeServer>> + Send>>;
+
 /// A pipe's server end, which waits for the relay to connect before its first
 /// read or write
 pub(crate) struct PipeEnd {
-    connecting: Option<Pin<Box<dyn Future<Output = io::Result<NamedPipeServer>>>>>,
+    connecting: Option<Connecting>,
     pipe: Option<NamedPipeServer>,
+}
+
+impl Drop for PipeEnd {
+    /// Holds the name until the relay connects: freed earlier, another user
+    /// could take it and talk to the relay in Nx's place
+    fn drop(&mut self) {
+        if let Some(connecting) = self.connecting.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            runtime.spawn(async move {
+                let _ = connecting.await;
+            });
+        }
+    }
 }
 
 impl PipeEnd {

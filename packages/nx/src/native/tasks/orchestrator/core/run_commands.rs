@@ -117,7 +117,7 @@ impl TaskPlan {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ForkPlan {
-    /// `[execPath, ...execArgv, cli]`
+    /// `forkedNodeArgv(cli)`
     pub argv: Vec<String>,
     pub cwd: String,
     pub env: HashMap<String, String>,

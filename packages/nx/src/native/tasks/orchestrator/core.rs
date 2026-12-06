@@ -36,6 +36,8 @@ mod batch_worker;
 mod continuous;
 mod node_fork;
 mod output_style;
+#[cfg(windows)]
+mod pipe_security;
 #[cfg(unix)]
 mod plain_child;
 #[cfg(windows)]
@@ -137,7 +139,8 @@ pub struct OrchestratorConfig {
     pub tui: Option<crate::native::tui::lifecycle::AppLifeCycle>,
     /// `process.execPath`
     pub exec_path: String,
-    /// `[execPath, ...execArgv, cli]`, which forked executors run
+    /// `forkedNodeArgv(cli)`, which forked executors run: the relay follows
+    /// `execPath` on Windows
     pub fork_argv: Vec<String>,
     /// Where forked executors run
     pub fork_cwd: String,

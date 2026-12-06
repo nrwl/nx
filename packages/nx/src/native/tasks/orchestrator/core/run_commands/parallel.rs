@@ -291,7 +291,7 @@ impl Orchestrator {
                 Err(e) => {
                     // The 'error' event: the message, then an exit of 1
                     let message = child
-                        .style(&format!("Error: spawn /bin/sh {e}"))
+                        .style(&format!("Error: spawn {} {e}", plain_child::shell()))
                         .into_owned();
                     self.emit(&message, true, quiet, &mut output).await?;
                     report.send(1, output);

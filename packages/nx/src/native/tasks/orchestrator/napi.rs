@@ -110,7 +110,8 @@ pub struct NativeOrchestratorOptions {
     pub workspace_root: String,
     /// `process.execPath`
     pub exec_path: String,
-    /// `[execPath, ...execArgv, cli]`, which forked executors run
+    /// `forkedNodeArgv(cli)`, which forked executors run: the relay follows
+    /// `execPath` on Windows
     pub fork_argv: Vec<String>,
     /// `process.cwd()`, where forked executors run
     pub fork_cwd: String,

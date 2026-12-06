@@ -1,6 +1,6 @@
 //! Starts a plain child as libuv does on Windows: stdin inherited, output
-//! piped. `spawn` is `RunningNodeProcess`'s `shell: true`, which Node runs as
-//! `cmd.exe /d /s /c "command"`.
+//! piped or Nx's own. `spawn` is `RunningNodeProcess`'s `shell: true`, which
+//! Node runs as `cmd.exe /d /s /c "command"`.
 
 use std::collections::HashMap;
 use std::io;
