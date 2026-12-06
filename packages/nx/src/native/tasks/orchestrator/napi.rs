@@ -88,7 +88,7 @@ pub struct NativeOrchestratorTaskStatic {
     pub command_hash: Option<String>,
     /// `getOwnerTargetForTask`, where it found an atomized target group
     pub env_owner_target: Option<Vec<String>>,
-    /// `taskStreamsOutput`
+    /// Whether its output streams as it comes, for its output style
     pub stream_output: bool,
     /// What `runCommandsOptionsForTask` merges, as JSON, when JSON carries it exactly
     pub run_commands_options: Option<String>,
