@@ -81,7 +81,7 @@ pub struct TaskStatic {
     pub command_hash: Option<String>,
     /// `getOwnerTargetForTask`, where it found an atomized target group
     pub env_owner_target: Option<(String, Option<String>)>,
-    /// `taskStreamsOutput`
+    /// Whether its output streams as it comes, for its output style
     pub stream_output: bool,
     /// The options `runTask` combines for a run-commands task, as JSON
     pub run_commands_options: Option<String>,
@@ -170,7 +170,8 @@ struct State {
     cache_missed_hashes: HashSet<String>,
     completed: HashMap<TaskIdx, TaskStatus>,
     completed_order: Vec<TaskIdx>,
-    /// The `startTime` and `endTime` each JS `Task` has, which life cycles read
+    /// Each task's end, and the start its batch worker reported; the life
+    /// cycles keep their own start stamps
     times: HashMap<TaskIdx, (Option<f64>, Option<f64>)>,
     pending_workers: HashMap<u64, SharedUnit>,
     /// Group of each worker that may give its slot back early, until it does
