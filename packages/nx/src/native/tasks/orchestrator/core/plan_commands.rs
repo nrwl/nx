@@ -791,6 +791,6 @@ impl Scope for ArgsScope<'_, '_, '_> {
     }
 }
 
-// Windows plans are left to JS
+// Its cases spell unix paths
 #[cfg(all(test, unix))]
 mod tests;

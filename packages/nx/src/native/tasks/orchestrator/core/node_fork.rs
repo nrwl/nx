@@ -1,19 +1,41 @@
-//! Forks a Node script with the IPC channel `child_process.fork` gives it: a
-//! socket on fd 3 carrying one JSON message per line.
+//! Forks a Node script with the IPC channel `child_process.fork` gives it,
+//! carrying one JSON message per line: a socket on fd 3, or on Windows, where
+//! Rust cannot hand a child that fd, the named pipes of a relay that forks it.
 
+#[cfg(unix)]
 use std::collections::HashMap;
+#[cfg(unix)]
 use std::ffi::CString;
 use std::io;
+#[cfg(unix)]
 use std::os::fd::AsFd;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+#[cfg(unix)]
+use tokio::io::AsyncBufReadExt;
+use tokio::io::{AsyncWriteExt, BufReader, Lines};
 
-use super::plain_child::{self, Launch, PlainChild};
+use super::plain_child::PlainChild;
+#[cfg(unix)]
+use super::plain_child::{self, Launch};
+
+#[cfg(windows)]
+mod relay;
+#[cfg(windows)]
+pub(super) use relay::{channel, fork};
+
+#[cfg(unix)]
+type ReadEnd = tokio::net::unix::OwnedReadHalf;
+#[cfg(unix)]
+type WriteEnd = tokio::net::unix::OwnedWriteHalf;
+#[cfg(windows)]
+type ReadEnd = relay::PipeEnd;
+#[cfg(windows)]
+type WriteEnd = relay::PipeEnd;
 
 pub(super) struct NodeChild {
     pub child: PlainChild,
@@ -21,9 +43,9 @@ pub(super) struct NodeChild {
     pub sender: IpcSender,
 }
 
-pub(super) struct IpcReceiver(Option<Lines<BufReader<OwnedReadHalf>>>);
+pub(super) struct IpcReceiver(Option<Lines<BufReader<ReadEnd>>>);
 
-pub(super) struct IpcSender(Option<OwnedWriteHalf>);
+pub(super) struct IpcSender(Option<WriteEnd>);
 
 /// A message from the child, kept as the JSON it sent: serde_json rejects a
 /// lone surrogate `JSON.parse` takes, and would sort its keys
@@ -45,6 +67,7 @@ struct Head {
 /// `fork(argv[last], { execArgv, stdio: ['inherit', 'pipe', 'pipe', 'ipc'] })`,
 /// or with all of its output `inherit`ed. Not in a session of its own, as
 /// Node's fork isn't detached.
+#[cfg(unix)]
 pub(super) fn fork(
     argv: &[String],
     cwd: &str,
@@ -75,6 +98,7 @@ pub(super) fn fork(
 }
 
 /// `env` with what tells Node its channel is on fd 3
+#[cfg(unix)]
 pub(super) fn channel_env(env: &HashMap<String, String>) -> HashMap<String, String> {
     let mut env = env.clone();
     env.insert("NODE_CHANNEL_FD".into(), "3".into());
@@ -83,6 +107,7 @@ pub(super) fn channel_env(env: &HashMap<String, String>) -> HashMap<String, Stri
 }
 
 /// The parent's side of a channel whose other end the child has on fd 3
+#[cfg(unix)]
 pub(super) fn connect(parent: UnixStream) -> io::Result<(IpcReceiver, IpcSender)> {
     parent.set_nonblocking(true)?;
     let (read, write) = tokio::net::UnixStream::from_std(parent)?.into_split();
@@ -180,7 +205,7 @@ fn is_internal(cmd: &str) -> bool {
     cmd.len() > "NODE_".len() && cmd.starts_with("NODE_")
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::io::Read;
