@@ -42,12 +42,14 @@ struct Head {
     cmd: Option<Value>,
 }
 
-/// `fork(argv[last], { execArgv, stdio: ['inherit', 'pipe', 'pipe', 'ipc'] })`.
-/// Not in a session of its own, as Node's fork isn't detached.
+/// `fork(argv[last], { execArgv, stdio: ['inherit', 'pipe', 'pipe', 'ipc'] })`,
+/// or with all of its output `inherit`ed. Not in a session of its own, as
+/// Node's fork isn't detached.
 pub(super) fn fork(
     argv: &[String],
     cwd: &str,
     env: &HashMap<String, String>,
+    inherit_output: bool,
 ) -> io::Result<NodeChild> {
     let (parent, child_end) = UnixStream::pair()?;
     let child = plain_child::spawn_with(Launch {
@@ -61,6 +63,7 @@ pub(super) fn fork(
         stdin: plain_child::inherited_stdin(),
         new_session: false,
         fd3: Some(child_end.as_fd()),
+        inherit_output,
     })?;
     drop(child_end);
     let (messages, sender) = connect(parent)?;
@@ -209,7 +212,7 @@ mod tests {
                 echo 'not json' >&3
                 echo '{"type":2}' >&3
             "#;
-            let mut node = fork(&sh(script), "/", &env()).unwrap();
+            let mut node = fork(&sh(script), "/", &env(), false).unwrap();
             node.sender.send(r#"{"type":0}"#).await.unwrap();
             let got = node.messages.recv().await.unwrap().unwrap();
             assert_eq!(got.json, r#"{"got":{"type":0}}"#);
@@ -247,7 +250,7 @@ mod tests {
     #[test]
     fn a_disconnect_closes_the_childs_channel() {
         run(async {
-            let mut node = fork(&sh("cat <&3; echo closed"), "/", &env()).unwrap();
+            let mut node = fork(&sh("cat <&3; echo closed"), "/", &env(), false).unwrap();
             node.sender.send("1").await.unwrap();
             node.sender.disconnect();
             drop(node.messages);

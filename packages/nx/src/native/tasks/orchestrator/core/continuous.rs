@@ -638,7 +638,7 @@ impl Orchestrator {
     ) {
         let id = self.id(task);
         let plan = self.throw_env_error(task, plan, is_last_task);
-        let printed = !matches!(plan, TaskPlan::Noop | TaskPlan::Thrown { .. });
+        let printed = plan.printed_by_host();
         let warn = async {
             if let Some(reason) = &unchecked {
                 handle.wait_started().await;
@@ -1622,7 +1622,12 @@ impl Orchestrator {
         data: &ReadyWhenData,
         extra_env: &HashMap<String, String>,
     ) -> Result<Result<HashMap<String, String>, String>, String> {
-        let base_env = self.planned_env(task, extra_env)?;
+        // As `startContinuousTask` reads the env it launches with
+        let output_path = self.direct_output_path(task).flatten();
+        let output = output_path
+            .as_deref()
+            .map(|path| self.output_path(task, path));
+        let base_env = self.planned_env(task, extra_env, output.as_ref())?;
         if !inputs.run_commands {
             return Ok(Ok(base_env));
         }

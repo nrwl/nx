@@ -8,6 +8,8 @@ use std::collections::{HashMap, HashSet};
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 #[cfg(unix)]
+use std::path::Path;
+#[cfg(unix)]
 use std::process::ExitStatus;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -31,10 +33,14 @@ use crate::native::pseudo_terminal::pseudo_terminal::{
 };
 #[cfg(unix)]
 use crate::native::pseudo_terminal::utf8_carry::Utf8Carry;
+#[cfg(unix)]
+use crate::native::tasks::dotenv::node_fs_error;
 use crate::native::tasks::readiness::LogMatcher;
 
 use super::super::graph::TaskIdx;
 use super::super::host::RunOutcome;
+#[cfg(unix)]
+use super::super::host::TaskStatus;
 use super::JsError;
 use super::Orchestrator;
 use super::output_style::{self, CommandStyle, Prefixer};
@@ -105,6 +111,18 @@ pub enum TaskPlan {
     },
 }
 
+impl TaskPlan {
+    /// The host prints its output at its exit, unless nothing ran or the run
+    /// printed it, as a fork writing its own output does
+    pub fn printed_by_host(&self) -> bool {
+        match self {
+            TaskPlan::Noop | TaskPlan::Thrown { .. } => false,
+            TaskPlan::Fork(plan) => plan.output_path.is_none(),
+            TaskPlan::Commands(_) => true,
+        }
+    }
+}
+
 /// A JS executor run in `run-executor.js`, forked with an IPC channel
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -124,6 +142,10 @@ pub struct ForkPlan {
     /// `NX_PREFIX_OUTPUT`: streamed lines start with this project's name
     #[serde(default)]
     pub prefix: Option<String>,
+    /// `forkProcessDirectOutputCapture`: the child writes its output here, and
+    /// to Nx's own stdout and stderr
+    #[serde(default)]
+    pub output_path: Option<String>,
 }
 
 // Commands, argv, messages and envs may hold secrets
@@ -735,8 +757,8 @@ impl Orchestrator {
         profiler::record("orchestrator:spawn", spawn_start);
         match spawned {
             Ok(child) => {
-                self.watch_child(id, pane, child, None, stream, handle, output, None)
-                    .await
+                let watched = self.watch_child(id, pane, child, None, stream, handle, output, None);
+                Ok(watched.await?.0)
             }
             Err(e) => {
                 // The 'error' event reaches no output listener to prefix it
@@ -796,7 +818,8 @@ impl Orchestrator {
         }
         handle.resignals.set(true);
         let spawn_start = profiler::start();
-        let forked = node_fork::fork(&plan.argv, &plan.cwd, &plan.env);
+        let direct = plan.output_path.is_some();
+        let forked = node_fork::fork(&plan.argv, &plan.cwd, &plan.env, direct);
         profiler::record("orchestrator:spawn", spawn_start);
         let code = match forked {
             Ok(node) => {
@@ -805,17 +828,22 @@ impl Orchestrator {
                     sender: node.sender,
                     message: &plan.message,
                 };
-                self.watch_child(
-                    &id,
-                    pane,
-                    node.child,
-                    Some(ipc),
-                    stream,
-                    handle,
-                    &mut output,
-                    None,
-                )
-                .await?
+                let (code, signal) = self
+                    .watch_child(
+                        &id,
+                        pane,
+                        node.child,
+                        Some(ipc),
+                        stream,
+                        handle,
+                        &mut output,
+                        None,
+                    )
+                    .await?;
+                if let Some(path) = &plan.output_path {
+                    return self.direct_output(task, path, code, signal).await;
+                }
+                code
             }
             Err(e) => {
                 let program = plan.argv.first().map_or("", String::as_str);
@@ -826,6 +854,13 @@ impl Orchestrator {
                     &mut output,
                 )
                 .await?;
+                // Printed here, as the host prints no direct fork's output
+                if direct && !plan.stream_output {
+                    let failure = TaskStatus::Failure;
+                    self.calls()
+                        .print_task_terminal_output(&id, failure, &output)
+                        .await?;
+                }
                 1
             }
         };
@@ -833,6 +868,59 @@ impl Orchestrator {
             code,
             terminal_output: output,
         })
+    }
+
+    /// `forkProcessDirectOutputCapture`'s exit: what the child wrote, printed
+    /// unless it streamed. A file it cannot read fails a discrete task, as its
+    /// `getResults` rejects.
+    #[cfg(unix)]
+    async fn direct_output(
+        &self,
+        task: TaskIdx,
+        path: &str,
+        code: i32,
+        signal: Option<i32>,
+    ) -> anyhow::Result<RunOutcome> {
+        let id = self.id(task);
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                let terminal_output = String::from_utf8_lossy(&bytes).into_owned();
+                if !self.statics[task].stream_output {
+                    let status = match code {
+                        0 => TaskStatus::Success,
+                        _ => TaskStatus::Failure,
+                    };
+                    self.calls()
+                        .print_task_terminal_output(&id, status, &terminal_output)
+                        .await?;
+                }
+                Ok(RunOutcome {
+                    code,
+                    terminal_output,
+                })
+            }
+            Err(e) => {
+                let error = node_fs_error(e, "open", Path::new(path)).to_string();
+                let signal = signal
+                    .and_then(|s| nix::sys::signal::Signal::try_from(s).ok())
+                    .map_or("null", |s| s.as_str());
+                let unable = format!(
+                    "Unable to print terminal output for Task \"{id}\".\nTask failed with Exit Code {code} and Signal \"{signal}\".\n\nReceived error message:\n{error}"
+                );
+                self.calls().log(&unable).await?;
+                // A continuous task's exit handler reads no output
+                Ok(match self.graph.tasks[task].continuous {
+                    true => RunOutcome {
+                        code,
+                        terminal_output: String::new(),
+                    },
+                    false => RunOutcome {
+                        code: 1,
+                        terminal_output: error,
+                    },
+                })
+            }
+        }
     }
 
     #[cfg(not(unix))]
@@ -846,7 +934,8 @@ impl Orchestrator {
     }
 
     /// Reads a spawned child until it exits and its pipes and IPC channel
-    /// close, or a descendant holds them past the drain. Returns its exit code.
+    /// close, or a descendant holds them past the drain. Returns its exit code,
+    /// and the signal that ended it.
     #[cfg(unix)]
     #[allow(clippy::too_many_arguments)]
     async fn watch_child(
@@ -859,7 +948,7 @@ impl Orchestrator {
         handle: &SpawnedTask,
         output: &mut String,
         command: Option<&ParallelChild>,
-    ) -> anyhow::Result<i32> {
+    ) -> anyhow::Result<(i32, Option<i32>)> {
         use tokio::net::unix::pipe::Receiver;
 
         let pid = child.pid;
@@ -921,6 +1010,7 @@ impl Orchestrator {
         let messages_open =
             |m: &Option<node_fork::IpcReceiver>| m.as_ref().is_some_and(|m| m.open());
         let mut code = None;
+        let mut signal = None;
         let drain = tokio::time::sleep(Duration::MAX);
         tokio::pin!(drain);
         while code.is_none() || stdout.open() || stderr.open() || messages_open(&messages) {
@@ -949,6 +1039,7 @@ impl Orchestrator {
                     handle.pids.borrow_mut().remove(&pid);
                     self.live_pids().lock().unwrap().remove(&pid);
                     let status = plain_child::reap(pid);
+                    signal = status.as_ref().ok().and_then(ExitStatus::signal);
                     let exited = status.map_or(1, |status| signal_to_code(&status));
                     if let Some(command) = command {
                         command.exited(exited);
@@ -981,7 +1072,7 @@ impl Orchestrator {
             handle,
         )
         .await?;
-        Ok(code.unwrap_or(1))
+        Ok((code.unwrap_or(1), signal))
     }
 
     /// A parallel command's output takes its style, then counts toward
