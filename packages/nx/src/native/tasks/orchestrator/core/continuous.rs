@@ -738,7 +738,8 @@ impl Orchestrator {
             return Ok(());
         }
 
-        self.calls().set_end_time(&id).await?;
+        let ended_at = self.stamp_end_time(task);
+        self.calls().set_end_time(&id, ended_at).await?;
         let (status, display) = match reason {
             StopReason::Fulfilled => (TaskStatus::Success, Some(DisplayStatus::Stopped)),
             StopReason::Crashed => (TaskStatus::Failure, None),

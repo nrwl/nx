@@ -203,17 +203,10 @@ pub struct NativeTaskResult {
     pub terminal_output: Option<String>,
 }
 
-fn status_name(status: super::host::TaskStatus) -> String {
-    serde_json::to_value(status)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_string))
-        .unwrap_or_default()
-}
-
 fn to_native_result(r: TaskResult) -> NativeTaskResult {
     NativeTaskResult {
         task_id: r.task_id,
-        status: status_name(r.status),
+        status: r.status.as_str().into(),
         code: r.code,
         terminal_output: r.terminal_output,
     }
@@ -331,6 +324,7 @@ impl NativeTaskOrchestrator {
             &External<TaskProcessRegistrar>,
         >,
         tui: Option<&crate::native::tui::lifecycle::AppLifeCycle>,
+        life_cycles: Option<&crate::native::tasks::orchestrator::life_cycles::NativeLifeCycles>,
     ) -> Result<Self> {
         let graph =
             Arc::new(IndexedTaskGraph::new(graph).map_err(|e| Error::from_reason(e.to_string()))?);
@@ -423,6 +417,7 @@ impl NativeTaskOrchestrator {
             ready_url_producers: options.ready_url_producers.into_iter().collect(),
             live_pids: LivePids::default(),
             tui: tui.cloned(),
+            life_cycles: life_cycles.map(|l| l.set.clone()),
         };
         let live_pids = Arc::clone(&config.live_pids);
         let db = db.map(|db| Arc::clone(db));
@@ -546,7 +541,7 @@ impl NativeTaskOrchestrator {
                     .into_iter()
                     .map(|(task_id, status)| NativeTaskStatusEntry {
                         task_id,
-                        status: status_name(status),
+                        status: status.as_str().into(),
                     })
                     .collect())
             }
