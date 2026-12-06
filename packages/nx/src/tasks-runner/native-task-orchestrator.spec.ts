@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { join } from 'path';
@@ -633,6 +633,20 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
       expect(printed).toEqual([]);
       expect(readFileSync(file, 'utf8')).toBe('');
       expect(recorded).toEqual([task.id]);
+    });
+
+    it('should leave the file of a fork that writes its own output', () => {
+      const { orchestrator, file } = outputFor(false, true);
+
+      orchestrator.continuousTaskOutput({
+        taskId: task.id,
+        code: 3,
+        terminalOutput: '',
+        print: false,
+        writtenByChild: true,
+      });
+
+      expect(existsSync(file)).toBe(false);
     });
 
     describe('with why the server failed its check', () => {

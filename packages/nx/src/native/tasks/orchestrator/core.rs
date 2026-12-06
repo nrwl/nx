@@ -257,6 +257,8 @@ pub type EstimatesSource = Box<dyn Fn(Vec<TaskTarget>) -> anyhow::Result<HashMap
 /// off this thread.
 pub trait LocalCache: Send + Sync {
     fn cache_directory(&self) -> String;
+    /// `temporaryOutputPath`: where a task's terminal output is kept
+    fn task_outputs_path(&self, hash: &str) -> String;
     fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>>;
     /// Indexes an entry the remote cache extracted and restores its outputs; `None`
     /// if an output links outside
@@ -279,6 +281,10 @@ pub trait LocalCache: Send + Sync {
 impl LocalCache for NxCache {
     fn cache_directory(&self) -> String {
         self.cache_directory.clone()
+    }
+
+    fn task_outputs_path(&self, hash: &str) -> String {
+        self.get_task_outputs_path(hash.to_string())
     }
 
     fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>> {
@@ -1292,10 +1298,7 @@ impl Orchestrator {
             && self.process_env_is("NX_NATIVE_COMMAND_RUNNER", "false");
         direct.then(|| {
             let hash = self.st.borrow().hashes[task].clone()?;
-            Some(format!(
-                "{}/terminalOutputs/{hash}",
-                self.cache.cache_directory()
-            ))
+            Some(self.cache.task_outputs_path(&hash))
         })
     }
 

@@ -440,6 +440,25 @@ mod tests {
             ),
             with_output
         );
+        // A quiet one keeps an NX_STREAM_OUTPUT it inherited, as JS does
+        let streamed = [("NX_STREAM_OUTPUT", "1")];
+        let env = envs(dir.path(), &streamed)
+            .task_env(&target(None, None, None))
+            .unwrap();
+        let process_env = ProcessEnv(Arc::new(HashMap::from([(
+            "NX_STREAM_OUTPUT".to_string(),
+            "1".to_string(),
+        )])));
+        let quiet = OutputPath {
+            stream_output: false,
+            ..output
+        };
+        let kept = |output| child_env(&env, &task, Some("h"), "/ws", true, &process_env, output);
+        assert_eq!(
+            kept(Some(&quiet)).get("NX_STREAM_OUTPUT"),
+            Some(&"1".into())
+        );
+        assert_eq!(kept(None).get("NX_STREAM_OUTPUT"), None);
     }
 
     #[test]

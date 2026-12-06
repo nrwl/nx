@@ -1,7 +1,8 @@
 //! Runs the tasks the host planned: `nx:run-commands` on a pseudo terminal or
 //! as plain child processes, as `runCommands` does, and JS executors forked
-//! over pipes or on a pseudo terminal, as `forkProcessWithPrefixAndNotTTY`
-//! and `forkProcessWithPseudoTerminal` do.
+//! over pipes, on a pseudo terminal or writing their own output, as
+//! `forkProcessWithPrefixAndNotTTY`, `forkProcessWithPseudoTerminal` and
+//! `forkProcessDirectOutputCapture` do.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -143,7 +144,7 @@ pub struct ForkPlan {
     #[serde(default)]
     pub prefix: Option<String>,
     /// `forkProcessDirectOutputCapture`: the child writes its output here, and
-    /// to Nx's own stdout and stderr
+    /// to Nx's own stdout and stderr when it streams
     #[serde(default)]
     pub output_path: Option<String>,
 }
@@ -773,9 +774,9 @@ impl Orchestrator {
         }
     }
 
-    /// `forkProcessWithPrefixAndNotTTY`, or `forkProcessWithPseudoTerminal`
-    /// for a plan on a pty: the executor in its own Node, told what to run
-    /// over IPC
+    /// `forkProcessWithPrefixAndNotTTY`, `forkProcessWithPseudoTerminal` for a
+    /// plan on a pty, or `forkProcessDirectOutputCapture` for one with an
+    /// output path: the executor in its own Node, told what to run over IPC
     #[cfg(unix)]
     async fn run_fork(
         &self,
@@ -882,7 +883,11 @@ impl Orchestrator {
         signal: Option<i32>,
     ) -> anyhow::Result<RunOutcome> {
         let id = self.id(task);
-        match std::fs::read(path) {
+        let read = {
+            let path = path.to_string();
+            super::blocking(move || Ok(std::fs::read(path))).await?
+        };
+        match read {
             Ok(bytes) => {
                 let terminal_output = String::from_utf8_lossy(&bytes).into_owned();
                 if !self.statics[task].stream_output {
