@@ -93,12 +93,12 @@ import {
   forkMessage,
   runCommandsOptionsJson,
 } from './native-task-json';
-import { pipeOutputCapture } from './task-launch';
 import { getTaskIOService, notifyTaskProcessStart } from './task-io-service';
 import { getProcessMetricsService } from './process-metrics-service';
 import {
   getProcessRunningTasksService,
   getThreadPoolSize,
+  pipeOutputCapture,
 } from './task-orchestrator';
 import type { TaskStatus } from './tasks-runner';
 import type { Batch } from './tasks-schedule';
@@ -368,12 +368,10 @@ export class NativeTaskOrchestrator {
       streamOutput: this.streamsOutput(task),
       runCommandsOptions: runCommandsOptionsJson(this.projectGraph, task),
       directOutput: !pipeOutputCapture(
-        {
-          projectGraph: this.projectGraph,
-          projects: this.projects,
-          tuiEnabled: this.tuiEnabled,
-        },
-        task
+        task,
+        this.projectGraph,
+        this.projects,
+        this.tuiEnabled
       ),
     };
     try {
@@ -749,7 +747,7 @@ export class NativeTaskOrchestrator {
     this.options.captureStderr
   );
 
-  // What `launchTask` does when a continuous task Rust ran exits
+  // What `runTask` does when a continuous task Rust ran exits
   private continuousTaskOutput({
     taskId,
     code,
@@ -809,7 +807,7 @@ export class NativeTaskOrchestrator {
     return this.taskGraph.tasks[taskId];
   }
 
-  // What `launchTask` does when a run-commands task exits
+  // What `runTask` does when a run-commands task exits
   private setTaskStatuses(statuses: NativeStatusUpdate[]) {
     for (const { taskId, status, display } of statuses) {
       this.options.lifeCycle.setTaskStatus?.(

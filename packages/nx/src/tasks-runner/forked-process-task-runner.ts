@@ -178,7 +178,18 @@ export class ForkedProcessTaskRunner {
       disablePseudoTerminal: boolean;
     }
   ): Promise<RunningTask | PseudoTtyProcess> {
-    if (this.forksOnPseudoTerminal(streamOutput, disablePseudoTerminal)) {
+    const shouldPrefix =
+      streamOutput &&
+      process.env.NX_PREFIX_OUTPUT === 'true' &&
+      !this.tuiEnabled;
+
+    // streamOutput would be false if we are running multiple targets
+    // there's no point in running the commands in a pty if we are not streaming the output
+    if (
+      PseudoTerminal.isSupported() &&
+      !disablePseudoTerminal &&
+      (this.tuiEnabled || (streamOutput && !shouldPrefix))
+    ) {
       // Use pseudo-terminal for interactive tasks that can support user input
       return this.forkProcessWithPseudoTerminal(task, {
         temporaryOutputPath,
@@ -197,21 +208,6 @@ export class ForkedProcessTaskRunner {
         env,
       });
     }
-  }
-
-  forksOnPseudoTerminal(streamOutput: boolean, disablePseudoTerminal: boolean) {
-    const shouldPrefix =
-      streamOutput &&
-      process.env.NX_PREFIX_OUTPUT === 'true' &&
-      !this.tuiEnabled;
-
-    // streamOutput would be false if we are running multiple targets
-    // there's no point in running the commands in a pty if we are not streaming the output
-    return (
-      PseudoTerminal.isSupported() &&
-      !disablePseudoTerminal &&
-      (this.tuiEnabled || (streamOutput && !shouldPrefix))
-    );
   }
 
   private async createPseudoTerminal() {

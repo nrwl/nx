@@ -358,7 +358,7 @@ impl Orchestrator {
                     .await;
             });
             self.st().continuous_runs.insert(task, run);
-            // As `launchTask` is awaited: its command prints before a hold on it
+            // As `runTask` is awaited: its command prints before a hold on it
             started.wait_started().await;
             self.schedule
                 .borrow_mut()
@@ -1206,7 +1206,7 @@ impl Orchestrator {
         let this = Rc::clone(self);
         let run = self.shared(async move {
             let id = this.id(task);
-            // As JS probes once `launchTask` resolves, so its clock skips the start
+            // As JS probes once `runTask` resolves, so its clock skips the start
             tokio::select! {
                 biased;
                 () = token.cancelled() => return,

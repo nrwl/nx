@@ -41,17 +41,6 @@ export function warnBatchCaptureFailed(executorName: string, reason: string) {
   });
 }
 
-export function discardBatchCapture(path: string) {
-  try {
-    rmSync(path, { force: true });
-  } catch {
-    // `force` covers a missing file but not a locked one: on Windows an fd
-    // that failed to close still holds a share lock. This runs after a batch
-    // is rendered, where throwing would replace the batch's real result with
-    // a cleanup error, so a stale file is the lesser outcome.
-  }
-}
-
 export class BatchProcess {
   private exitCallbacks: Array<(code: number) => void> = [];
   private batchResultsCallbacks: Array<(results: BatchResults) => void> = [];
@@ -380,7 +369,14 @@ export class BatchProcess {
   private releaseCapturedOutput() {
     this.closeCapturedOutput();
     if (this.capturedOutputPath) {
-      discardBatchCapture(this.capturedOutputPath);
+      try {
+        rmSync(this.capturedOutputPath, { force: true });
+      } catch {
+        // `force` covers a missing file but not a locked one: on Windows an fd
+        // that failed to close still holds a share lock. This runs from
+        // `runBatch`'s finally, where throwing would replace the batch's real
+        // result with a cleanup error, so a stale file is the lesser outcome.
+      }
       this.capturedOutputPath = undefined;
     }
   }

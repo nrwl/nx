@@ -1782,7 +1782,7 @@ fn a_fork_gets_a_pty_where_forks_on_pseudo_terminal_gives_one() {
         c.tui_enabled = true;
     };
     let logged = Some("run streamed:t --a".to_string());
-    // `pseudoTerminalDisabled` without an initiating project
+    // `disablePseudoTerminal` without an initiating project
     let (plan, printed) = planned_fork("streamed", &[], pty);
     assert!(!plan.pty && plan.stream_output && plan.command_label.is_none());
     assert_eq!(printed, logged);
@@ -5504,7 +5504,7 @@ fn prefixed_output_streams_each_line_after_the_project_to_stdout() {
     assert_eq!(result["status"], "success");
     let mut written = calls_of(&host, "writeTaskOutput");
     written.sort_by_key(|w| w["chunk"].as_str().unwrap().to_string());
-    // The command `launchTask` logs, and no header: run-commands streams
+    // The command `runTask` logs, and no header: run-commands streams
     // nothing itself
     assert_eq!(
         written,
