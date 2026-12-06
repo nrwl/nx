@@ -217,7 +217,6 @@ pub struct BatchGraphPayload {
     pub roots: Vec<String>,
 }
 
-/// `startBatch`: a worker to fork, or the batch's results when JS ran it
 /// A batch task's result, with the times JS set on its `Task`
 #[derive(Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -228,6 +227,7 @@ pub struct TimedTaskResult {
     pub end_time: Option<f64>,
 }
 
+/// `startBatch`: a worker to fork, or each task stopped when a stop landed first
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchStart {
@@ -245,13 +245,24 @@ pub struct BatchFork {
     pub env: HashMap<String, String>,
     /// The `RunTasks` message, as JSON
     pub message: String,
-    /// Where the worker's output goes in place of the terminal
+    /// Where the worker's output goes when it is not printed as it comes
     pub capture_path: Option<String>,
 }
 
-/// How a batch's worker ended
-#[derive(Serialize, Debug, Default)]
+/// A batch task's result, as its worker reported it
+#[derive(Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
+pub struct BatchTaskReport {
+    pub task_id: String,
+    pub success: bool,
+    pub status: Option<String>,
+    pub terminal_output: Option<String>,
+    pub start_time: Option<f64>,
+    pub end_time: Option<f64>,
+}
+
+/// How a batch's worker ended
+#[derive(Debug, Default)]
 pub struct BatchEnd {
     /// The worker's `CompleteBatchExecution` message, as the JSON it sent
     pub message: Option<String>,
@@ -516,21 +527,58 @@ impl HostCalls<'_> {
         self.call("startBatch", json!({ "batch": batch })).await
     }
 
-    /// A `CompleteTask` message, as the JSON the worker sent: the life cycle
-    /// hears of the task
-    pub async fn batch_task_result(&self, message: &str) -> anyhow::Result<()> {
-        self.call_unit("batchTaskResult", json!({ "message": message }))
+    /// A `CompleteTask` message, as the JSON the worker sent, parsed
+    pub async fn batch_task_result(&self, message: &str) -> anyhow::Result<BatchTaskReport> {
+        self.call("batchTaskResult", json!({ "message": message }))
             .await
     }
 
-    /// Renders the batch's results and its captured output
-    pub async fn finish_batch(
-        &self,
-        batch: &BatchGraphPayload,
-        end: &BatchEnd,
-    ) -> anyhow::Result<Vec<TimedTaskResult>> {
-        self.call("finishBatch", json!({ "batch": batch, "end": end }))
+    /// A `CompleteBatchExecution` message, as the JSON the worker sent, parsed
+    /// in the worker's order
+    pub async fn batch_results(&self, message: &str) -> anyhow::Result<Vec<BatchTaskReport>> {
+        self.call("batchResults", json!({ "message": message }))
             .await
+    }
+
+    /// The life cycle hears of a reported task, with its output printed
+    /// when `print` is set
+    pub async fn report_batch_task(
+        &self,
+        report: &BatchTaskReport,
+        status: TaskStatus,
+        print: bool,
+    ) -> anyhow::Result<()> {
+        self.call_unit(
+            "reportBatchTask",
+            json!({
+                "taskId": report.task_id,
+                "status": status,
+                "terminalOutput": report.terminal_output.as_deref().unwrap_or_default(),
+                "print": print,
+                "startTime": report.start_time,
+                "endTime": report.end_time,
+            }),
+        )
+        .await
+    }
+
+    /// Sets each task's times on its `Task`, as reported
+    pub async fn set_task_times(&self, reports: &[BatchTaskReport]) -> anyhow::Result<()> {
+        let times: Vec<_> = reports
+            .iter()
+            .map(|r| json!({ "taskId": r.task_id, "startTime": r.start_time, "endTime": r.end_time }))
+            .collect();
+        self.call_unit("setTaskTimes", json!({ "times": times }))
+            .await
+    }
+
+    /// `lifeCycle.batchOutputAvailable`
+    pub async fn batch_output_available(&self, batch_id: &str, path: &str) -> anyhow::Result<()> {
+        self.call_unit(
+            "batchOutputAvailable",
+            json!({ "batchId": batch_id, "path": path }),
+        )
+        .await
     }
 
     pub async fn batch_capture_failed(
