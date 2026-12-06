@@ -304,6 +304,20 @@ export declare class NativeTerminalOutput {
   batchOutputAvailable(batchId: string, path: string): void
 }
 
+export declare class NativeTuiSummary {
+  constructor(options: NativeTuiSummaryOptions)
+  startTasks(taskIds: Array<string>): void
+  appendTaskOutput(taskId: string, output: string): void
+  printTaskTerminalOutput(taskId: string, status: string, output: string): void
+  setTaskStopped(taskId: string): void
+  setTaskSkipped(taskId: string): void
+  endTasks(results: Array<NativeTuiSummaryResult>): void
+  batchOutputAvailable(batchId: string, path: string): void
+  endCommand(): void
+  /** `targets` is `formatTargetsAndProjects`' text */
+  printSummary(targets: string, columns?: number | undefined | null): void
+}
+
 export declare class NxCache {
   cacheDirectory: string
   constructor(workspaceRoot: string, cachePath: string, dbConnection: ExternalObject<NxDbConnection>, linkTaskDetails?: boolean | undefined | null, maxCacheSize?: number | undefined | null)
@@ -1798,6 +1812,30 @@ export interface NativeTerminalTask {
   command: string
   /** `getUnparsedOverrideArgs(task).join(' ')` */
   overrides: string
+}
+
+export interface NativeTuiSummaryOptions {
+  taskCount: number
+  /** `initiatingProject && targets?.length === 1` */
+  runOne: boolean
+  initiatingProject?: string
+  /** run-one's one target */
+  target?: string
+  /** A leaf of the task graph is continuous, so the run ends cancelled */
+  continuousLeaf: boolean
+  /** `formatFlags(EXTENDED_LEFT_PAD, …)` of each override */
+  overrideLines: Array<string>
+  /** `!isNxCloudUsed(readNxJson())`: the `nx view-logs` hint may show */
+  viewLogs: boolean
+  /** `isLogGroupingEnabled()` */
+  grouping: boolean
+  colors: boolean
+}
+
+export interface NativeTuiSummaryResult {
+  taskId: string
+  status: string
+  terminalOutput?: string
 }
 
 /** Stripped version of the NxJson interface for use in rust */

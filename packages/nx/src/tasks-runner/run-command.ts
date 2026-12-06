@@ -103,6 +103,7 @@ import { TaskResultsLifeCycle } from './life-cycles/task-results-life-cycle';
 import { RustLifeCycles } from './life-cycles/rust-life-cycles';
 import { RustTerminalOutputLifeCycle } from './life-cycles/rust-terminal-output-life-cycle';
 import { createRustDynamicOutputRenderer } from './life-cycles/rust-dynamic-output-life-cycle';
+import { getRustTuiTerminalSummaryLifeCycle } from './life-cycles/rust-tui-summary-life-cycle';
 import { TaskTelemetryLifeCycle } from './life-cycles/task-telemetry-life-cycle';
 import { TaskTimingsLifeCycle } from './life-cycles/task-timings-life-cycle';
 import { getTuiTerminalSummaryLifeCycle } from './life-cycles/tui-summary-life-cycle';
@@ -262,17 +263,20 @@ async function getTerminalOutputLifeCycle(
       (resolve) => (resolveRenderIsDonePromise = resolve)
     );
 
-    const { lifeCycle: tsLifeCycle, printSummary } =
-      getTuiTerminalSummaryLifeCycle({
-        projectNames,
-        tasks,
-        taskGraph,
-        args: nxArgs,
-        overrides: overridesWithoutHidden,
-        initiatingProject,
-        initiatingTasks,
-        resolveRenderIsDonePromise,
-      });
+    const { lifeCycle: tsLifeCycle, printSummary } = (
+      nativeExperimentEnabled()
+        ? getRustTuiTerminalSummaryLifeCycle
+        : getTuiTerminalSummaryLifeCycle
+    )({
+      projectNames,
+      tasks,
+      taskGraph,
+      args: nxArgs,
+      overrides: overridesWithoutHidden,
+      initiatingProject,
+      initiatingTasks,
+      resolveRenderIsDonePromise,
+    });
 
     if (tasks.length === 0) {
       renderIsDone = renderIsDone.then(() => {
