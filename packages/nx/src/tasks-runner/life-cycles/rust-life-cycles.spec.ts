@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { performance } from 'perf_hooks';
 import { cacheDir } from '../../utils/cache-directory';
 import { RustLifeCycles } from './rust-life-cycles';
 
@@ -42,6 +43,22 @@ describe('RustLifeCycles', () => {
     expect(run.run.inner).toBe(false);
   });
 
+  it('should measure the run with its task counts, as telemetry does', () => {
+    const measure = vi.spyOn(performance, 'measure');
+    const lifeCycles = new RustLifeCycles();
+
+    lifeCycles.startCommand();
+    lifeCycles.endCommand();
+
+    expect(measure).toHaveBeenCalledWith('task-execution', {
+      start: 'task-execution-lifecycle:start',
+      end: 'task-execution-lifecycle:end',
+      detail: expect.objectContaining({ track: true }),
+    });
+    const { detail } = measure.mock.calls[0][1] as PerformanceMeasureOptions;
+    expect(Object.values(detail).filter((v) => v === 0)).toHaveLength(3);
+  });
+
   it('should throw what a life cycle threw, after what came before it', () => {
     const blocker = join(mkdtempSync(join(tmpdir(), 'nx-profile-')), 'file');
     writeFileSync(blocker, '');
@@ -49,7 +66,11 @@ describe('RustLifeCycles', () => {
     process.env.NX_PROFILE = join(blocker, 'profile.json');
     const lifeCycles = new RustLifeCycles();
 
+    const measure = vi.spyOn(performance, 'measure');
+
     expect(() => lifeCycles.endCommand()).toThrow(/profile\.json/);
+    // The telemetry life cycle comes after profiling, which threw
+    expect(measure).not.toHaveBeenCalled();
     expect(stdout).toEqual(['Task Execution Timings:\n{}\n']);
     expect(existsSync(join(blocker, 'profile.json'))).toBe(false);
   });

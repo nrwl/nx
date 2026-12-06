@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use super::{EndedTask, LifeCycle, NativeLifeCycleWrite, iso_string, truthy};
+use super::{EndedTask, LifeCycle, NativeCommandEnd, NativeLifeCycleWrite, iso_string, truthy};
 use crate::native::tasks::js_value::{JsObject, JsValue};
 use crate::native::tasks::orchestrator::graph::OrchestratorTask as Task;
 use crate::native::tasks::orchestrator::host::TaskStatus;
@@ -126,12 +126,12 @@ impl LifeCycle for RunInformation {
         }
     }
 
-    fn end_command(&mut self, now: f64, out: &mut Vec<NativeLifeCycleWrite>) -> Result<(), String> {
+    fn end_command(&mut self, now: f64, out: &mut NativeCommandEnd) -> Result<(), String> {
         let json = self.json(iso_string(now)).stringify_pretty();
         if let Err(e) = std::fs::write(&self.path, json)
             && self.verbose
         {
-            out.push(NativeLifeCycleWrite {
+            out.writes.push(NativeLifeCycleWrite {
                 text: format!("Error: {e}, open '{}'\n", self.path.display()),
                 stderr: true,
             });
@@ -191,10 +191,10 @@ pub(super) mod tests {
             0,
             5_000.0,
         );
-        let mut out = vec![];
+        let mut out = NativeCommandEnd::default();
         info.end_command(6_000.0, &mut out).unwrap();
 
-        assert!(out.is_empty());
+        assert!(out.writes.is_empty());
         // `JSON.stringify(runDetails, null, 2)`, from the JS life cycle
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
@@ -235,14 +235,14 @@ pub(super) mod tests {
     #[test]
     fn prints_a_failed_write_only_when_verbose() {
         let missing = PathBuf::from("/nx-no-such-dir/run.json");
-        let mut out = vec![];
+        let mut out = NativeCommandEnd::default();
         RunInformation::new("nx".into(), missing.clone(), false)
             .end_command(0.0, &mut out)
             .unwrap();
-        assert!(out.is_empty());
+        assert!(out.writes.is_empty());
         RunInformation::new("nx".into(), missing, true)
             .end_command(0.0, &mut out)
             .unwrap();
-        assert!(out[0].stderr && out[0].text.contains("/nx-no-such-dir/run.json"));
+        assert!(out.writes[0].stderr && out.writes[0].text.contains("/nx-no-such-dir/run.json"));
     }
 }

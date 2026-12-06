@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use super::{EndedTask, LifeCycle, NativeLifeCycleWrite, truthy};
+use super::{EndedTask, LifeCycle, NativeCommandEnd, NativeLifeCycleWrite, truthy};
 use crate::native::tasks::js_value::{JsObject, JsValue};
 use crate::native::tasks::orchestrator::graph::OrchestratorTask as Task;
 
@@ -107,11 +107,7 @@ impl LifeCycle for Profiling {
         }
     }
 
-    fn end_command(
-        &mut self,
-        _now: f64,
-        out: &mut Vec<NativeLifeCycleWrite>,
-    ) -> Result<(), String> {
+    fn end_command(&mut self, _now: f64, out: &mut NativeCommandEnd) -> Result<(), String> {
         let write = || -> std::io::Result<()> {
             if let Some(dir) = self.file.parent() {
                 std::fs::create_dir_all(dir)?;
@@ -122,7 +118,7 @@ impl LifeCycle for Profiling {
             )
         };
         write().map_err(|e| format!("{e}, open '{}'", self.file.display()))?;
-        out.push(NativeLifeCycleWrite {
+        out.writes.push(NativeLifeCycleWrite {
             text: format!("Performance Profile: {}\n", self.file.display()),
             stderr: false,
         });
@@ -169,11 +165,11 @@ mod tests {
             1,
             4_000.0,
         );
-        let mut out = vec![];
+        let mut out = NativeCommandEnd::default();
         profiling.end_command(0.0, &mut out).unwrap();
 
         assert_eq!(
-            out[0].text,
+            out.writes[0].text,
             format!("Performance Profile: {}\n", file.display())
         );
         let pid = std::process::id();
@@ -236,8 +232,8 @@ mod tests {
         let blocker = dir.path().join("file");
         std::fs::write(&blocker, "").unwrap();
         let mut profiling = Profiling::new(blocker.join("profile.json"));
-        let mut out = vec![];
+        let mut out = NativeCommandEnd::default();
         assert!(profiling.end_command(0.0, &mut out).is_err());
-        assert!(out.is_empty());
+        assert!(out.writes.is_empty());
     }
 }
