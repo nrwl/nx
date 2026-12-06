@@ -50,11 +50,11 @@ export function relayFork(
   let buffered = '';
   toChild.setEncoding('utf8');
   toChild.on('data', (chunk: string) => {
-    buffered += chunk;
-    let end: number;
-    while ((end = buffered.indexOf('\n')) !== -1) {
-      const line = buffered.slice(0, end);
-      buffered = buffered.slice(end + 1);
+    // Splits only the chunk: a large message comes in many
+    const lines = chunk.split('\n');
+    lines[0] = buffered + lines[0];
+    buffered = lines.pop()!;
+    for (const line of lines) {
       if (child.connected) child.send(JSON.parse(line));
     }
   });
@@ -63,6 +63,10 @@ export function relayFork(
     if (!child.connected) return;
     disconnected = true;
     child.disconnect();
+    // It exited before its channel closed, and no 'close' follows
+    if (child.exitCode !== null || child.signalCode !== null) {
+      end(child.exitCode ?? signalToCode(child.signalCode));
+    }
   });
   // After its channel closes, so every message it sent is passed on. Node
   // emits no 'close' after a disconnect asked for here.

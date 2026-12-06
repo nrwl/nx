@@ -87,7 +87,12 @@ winapi = { version = "0.3", features = [
   # and memory limits — Windows analog to the Linux cgroup detection.
   "jobapi",
   "jobapi2",
+  "handleapi",
+  "minwinbase",
   "processthreadsapi",
+  # Owner-only DACLs for the native orchestrator's named pipes
+  "sddl",
+  "securitybaseapi",
   "winbase",
   "winnt",
 ] }

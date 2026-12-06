@@ -1566,7 +1566,10 @@ export interface NativeOrchestratorOptions {
   workspaceRoot: string
   /** `process.execPath` */
   execPath: string
-  /** `[execPath, ...execArgv, cli]`, which forked executors run */
+  /**
+   * `forkedNodeArgv(cli)`, which forked executors run: the relay follows
+   * `execPath` on Windows
+   */
   forkArgv: Array<string>
   /** `process.cwd()`, where forked executors run */
   forkCwd: string
