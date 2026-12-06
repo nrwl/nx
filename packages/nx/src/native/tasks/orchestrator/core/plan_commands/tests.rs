@@ -60,6 +60,32 @@ fn plan(input: &str, env: &[(&str, &str)]) -> Result<CommandsPlan, PlanError> {
     )
 }
 
+#[test]
+fn reads_nx_load_dot_env_files_only_for_an_env_file() {
+    let mut dotenv = DotEnvFiles::default();
+    let options = run_commands_options(
+        r#"{"overrides": {}, "options": {"command": "echo"}}"#,
+        false,
+    )
+    .unwrap();
+    let planned = plan_plain_commands(
+        &options,
+        &mut PlanContext {
+            task_id: "proj:t",
+            root: "C:\\ws",
+            base_env: HashMap::from([
+                ("nx_load_dot_env_files".into(), "false".into()),
+                ("Nx_Load_Dot_Env_Files".into(), "true".into()),
+            ]),
+            exec_path: "C:\\node\\node.exe",
+            color_supported: false,
+            dotenv: &mut dotenv,
+            windows: true,
+        },
+    );
+    assert!(planned.is_ok(), "{planned:?}");
+}
+
 // Expectations below are what `planPlainCommands` returns for the same input
 #[test]
 fn forwards_unknown_options_args_and_unparsed_arguments() {
@@ -521,9 +547,9 @@ fn matches_plan_plain_commands_on_windows_on_a_corpus() {
         "C:\\ws\\root",
         true,
     );
-    assert!(planned >= 114, "Rust plans only {planned} of the corpus");
+    assert!(planned >= 118, "Rust plans only {planned} of the corpus");
     assert!(
-        thrown >= 22,
+        thrown >= 23,
         "Rust throws as JS does for only {thrown} of the corpus"
     );
 }
@@ -550,6 +576,8 @@ fn replay_corpus(path: &str, root: &str, windows: bool) -> (usize, usize) {
         /// As JS ordered it, which `Value` would not keep
         #[serde(borrow)]
         input: &'a serde_json::value::RawValue,
+        /// The workspace root, when not the corpus's
+        root: Option<String>,
         verbose: bool,
         base_env: HashMap<String, String>,
         plan: Value,
@@ -572,7 +600,7 @@ fn replay_corpus(path: &str, root: &str, windows: bool) -> (usize, usize) {
                 &o,
                 &mut PlanContext {
                     task_id: "proj:t",
-                    root,
+                    root: case.root.as_deref().unwrap_or(root),
                     base_env: case.base_env,
                     exec_path: &corpus.exec_path,
                     color_supported: corpus.color_supported,

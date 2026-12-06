@@ -60,7 +60,7 @@ pub use continuous::{
 };
 use output_style::paint;
 pub(crate) use plan_commands::{JsError, PlanError};
-use plan_commands::{PlanContext, plan_plain_commands};
+use plan_commands::{PlanContext, plan_plain_commands, read_env};
 pub use run_commands::{CommandsPlan, ForkPlan, LivePids, TaskPlan, kill_live_pids};
 pub use task_env::ProcessEnv;
 use task_env::{DotEnvTarget, OutputPath, TaskEnv, TaskEnvs, child_env};
@@ -1344,10 +1344,9 @@ impl Orchestrator {
     }
 
     fn process_env_is(&self, key: &str, value: &str) -> bool {
-        self.config
-            .process_env
-            .0
-            .get(key)
+        read_env(&self.config.process_env.0, key, cfg!(windows))
+            .ok()
+            .flatten()
             .is_some_and(|v| v == value)
     }
 
