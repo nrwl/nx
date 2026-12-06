@@ -5,14 +5,20 @@
 // node gen-corpus.js > corpus.json. For a larger one: node gen-corpus.js
 // COUNT SEED > big.json, then PLAN_COMMANDS_CORPUS=big.json cargo test -p nx
 // --lib plan_commands
+//
+// win32-corpus.json is node gen-corpus.js win32: the same with node's
+// path.win32 and a Windows process.platform, which only a script can swap in
+// under npm-run-path, so parity-corpora.spec.ts doesn't check it.
 const COUNT = 150;
 const SEED = 1;
 const EXEC_PATH = '/node/bin/node';
+const WIN32_EXEC_PATH = 'C:\\node\\node.exe';
 
 function generate(
   { combineOptionsForExecutor, schema, planPlainCommands },
   count = COUNT,
-  seed0 = SEED
+  seed0 = SEED,
+  win32 = false
 ) {
   const fx = '$FIXTURES';
   const here = JSON.stringify(__dirname).slice(1, -1);
@@ -97,6 +103,8 @@ function generate(
     'echo {args._}',
     'printf "%s" {args}',
     'echo {args.json ?? env.NEW}',
+    // `readEnv` reads another case on Windows
+    ...(win32 ? ['echo {args.x ?? env.foo}', 'echo {args.x ?? env.path}'] : []),
   ];
   const colors = ['red', 'green', 'bgRed'];
   function command() {
@@ -134,7 +142,8 @@ function generate(
         '--obj.x=1 --a-b=0x10',
         '--name="a b" --json',
       ]);
-    if (rand() < 0.25)
+    // Its fixtures are posix paths
+    if (rand() < 0.25 && !win32)
       o.envFile = pick([
         `${fx}/.env.a`,
         `${fx}/.env.b`,
@@ -145,17 +154,43 @@ function generate(
       ]);
     if (rand() < 0.2) o.color = pick([true, false]);
     if (rand() < 0.3)
-      o.cwd = pick([
-        'apps/a',
-        '../x',
-        '/abs/dir/',
-        './',
-        'a/../../..',
-        '/',
-        'a//b/./c/',
-      ]);
+      o.cwd = pick(
+        win32
+          ? [
+              'apps/a',
+              'apps\\b\\',
+              '..\\x',
+              'C:\\abs\\dir\\',
+              'd:/other/..',
+              '\\\\server\\share\\dir',
+              '\\\\server\\share',
+              '/rooted',
+              'C:rel',
+              './',
+              'a\\..\\..\\..\\..',
+              'a//b/./c/',
+            ]
+          : [
+              'apps/a',
+              '../x',
+              '/abs/dir/',
+              './',
+              'a/../../..',
+              '/',
+              'a//b/./c/',
+            ]
+      );
     if (rand() < 0.25)
-      o.env = pick([{ FOO: 'opt', PATH: '/opt' }, { ZED: 'z' }, { Path: 'w' }]);
+      o.env = pick(
+        win32
+          ? [
+              { FOO: 'opt', PATH: 'C:\\opt' },
+              { ZED: 'z' },
+              { Path: 'w' },
+              { path: 'p' },
+            ]
+          : [{ FOO: 'opt', PATH: '/opt' }, { ZED: 'z' }, { Path: 'w' }]
+      );
     if (rand() < 0.15) o.forwardAllArgs = pick([true, false]);
     if (rand() < 0.15) o.tty = pick([true, false]);
     for (const k of some(
@@ -215,7 +250,7 @@ function generate(
       const p = planPlainCommands(
         { ...combined, usePty: false, streamOutput: false },
         'proj:t',
-        '/ws/root',
+        win32 ? 'C:\\ws\\root' : '/ws/root',
         {
           ...baseEnv,
           ...Object.fromEntries(undefinedKeys.map((k) => [k, undefined])),
@@ -241,61 +276,89 @@ function generate(
       ...(thrown === undefined ? {} : { thrown }),
     };
   }
-  const base = { PATH: '/usr/bin:/bin', HOME: '/home/u', FOO: 'base' };
+  const base = win32
+    ? { Path: 'C:\\Windows;C:\\bin', HOME: 'C:\\Users\\u', FOO: 'base' }
+    : { PATH: '/usr/bin:/bin', HOME: '/home/u', FOO: 'base' };
   // `getEnvVariablesForTask` always holds these, undefined when unset, which
   // JSON drops
   const unset = ['NX_SKIP_NX_CACHE', 'NX_TASK_TARGET_CONFIGURATION'];
   const execPath = process.execPath;
-  process.execPath = EXEC_PATH;
+  process.execPath = win32 ? WIN32_EXEC_PATH : EXEC_PATH;
   let cases;
   try {
     // What random input reaches too rarely
-    cases = [
-      [{ command: 'echo', envFile: `${fx}/.env.d` }],
-      [
-        { command: 'echo', envFile: `${fx}/.env.d` },
-        { NX_SKIP_NX_CACHE: 'true', NX_TASK_TARGET_CONFIGURATION: 'prod' },
-      ],
-      [
-        { command: 'echo', envFile: `${fx}/.env.d` },
-        { NX_SKIP_NX_CACHE: 'true' },
-      ],
-      [
-        { command: 'echo', envFile: `${fx}/.env.d` },
-        { NX_TASK_TARGET_CONFIGURATION: 'prod' },
-      ],
-      [{ command: 'echo', ratio: 9.290599270658301, b: 'x', '+1': 'y' }],
-      // As a literal it trips oxlint, which reads it as ...881.3
-      [{ command: 'echo', big: Number('824975079681881.2') }],
-      // What JS throws
-      [{ command: '' }],
-      [{ command: 'a', commands: ['b'] }],
-      [{ command: 'echo', parallel: 'yes' }],
-      [{ commands: ['a', 'b'], readyWhen: 'up', parallel: false }],
-      [
-        {
-          commands: [{ command: 'a', color: 'red' }, 'b'],
-          readyWhen: 'up',
-          parallel: false,
-        },
-      ],
-      [{ commands: [{ command: 'a', color: 'red' }], parallel: false }],
-      [{ command: 'echo {args} {args.x}' }],
-      [{ command: 'echo {args.x ?? 1 ?? args.y}' }],
-      [{ command: 'echo', args: '--_ 1 x' }],
-      [{ command: 'echo {args.x ?? env.A}', envFile: `${fx}/missing.env` }],
-      [{ command: 'echo {args.x ?? env.A}', envFile: `${fx}/.env.d/x` }],
-      [{ command: 'echo', envFile: `${fx}/missing.env` }],
-      // A directory loads nothing
-      [{ command: 'echo {args.x ?? env.A}', envFile: fx }],
-    ].map(([options, set = {}]) =>
-      evaluate(
-        { overrides: { __overrides_unparsed__: [] }, options },
-        false,
-        { ...base, ...set },
-        unset.filter((key) => !(key in set))
-      )
-    );
+    cases = win32
+      ? [
+          [{ command: 'echo {env.foo}' }],
+          [{ command: 'echo {env.Path}', cwd: '\\\\server\\share' }],
+          [{ command: 'echo', cwd: 'C:\\' }],
+          [{ command: 'echo', cwd: 'c:\\Mixed/Seps\\.\\' }],
+          [{ command: 'echo', cwd: '\\\\?\\C:\\long' }],
+          [{ command: 'echo', cwd: '..\\..\\..' }],
+          [{ command: 'echo' }, { Path: undefined, PATH: 'C:\\up' }],
+          [{ command: 'echo' }, { Path: undefined, path: 'C:\\low' }],
+          [{ command: 'echo' }, { Path: undefined }],
+          // path-key takes the last spelling, which Rust can't tell
+          [{ command: 'echo' }, { PATH: 'C:\\second' }],
+          [{ command: 'echo {args.x ?? env.Foo}' }, { foo: 'lower' }],
+          [
+            { command: 'echo', envFile: 'C:\\missing.env' },
+            { nx_load_dot_env_files: 'false' },
+          ],
+        ].map(([options, set = {}]) =>
+          evaluate(
+            { overrides: { __overrides_unparsed__: [] }, options },
+            false,
+            JSON.parse(JSON.stringify({ ...base, ...set })),
+            unset
+          )
+        )
+      : [
+          [{ command: 'echo', envFile: `${fx}/.env.d` }],
+          [
+            { command: 'echo', envFile: `${fx}/.env.d` },
+            { NX_SKIP_NX_CACHE: 'true', NX_TASK_TARGET_CONFIGURATION: 'prod' },
+          ],
+          [
+            { command: 'echo', envFile: `${fx}/.env.d` },
+            { NX_SKIP_NX_CACHE: 'true' },
+          ],
+          [
+            { command: 'echo', envFile: `${fx}/.env.d` },
+            { NX_TASK_TARGET_CONFIGURATION: 'prod' },
+          ],
+          [{ command: 'echo', ratio: 9.290599270658301, b: 'x', '+1': 'y' }],
+          // As a literal it trips oxlint, which reads it as ...881.3
+          [{ command: 'echo', big: Number('824975079681881.2') }],
+          // What JS throws
+          [{ command: '' }],
+          [{ command: 'a', commands: ['b'] }],
+          [{ command: 'echo', parallel: 'yes' }],
+          [{ commands: ['a', 'b'], readyWhen: 'up', parallel: false }],
+          [
+            {
+              commands: [{ command: 'a', color: 'red' }, 'b'],
+              readyWhen: 'up',
+              parallel: false,
+            },
+          ],
+          [{ commands: [{ command: 'a', color: 'red' }], parallel: false }],
+          [{ command: 'echo {args} {args.x}' }],
+          [{ command: 'echo {args.x ?? 1 ?? args.y}' }],
+          [{ command: 'echo', args: '--_ 1 x' }],
+          [{ command: 'echo {args.x ?? env.A}', envFile: `${fx}/missing.env` }],
+          [{ command: 'echo {args.x ?? env.A}', envFile: `${fx}/.env.d/x` }],
+          [{ command: 'echo', envFile: `${fx}/missing.env` }],
+          // A directory loads nothing
+          [{ command: 'echo {args.x ?? env.A}', envFile: fx }],
+        ].map(([options, set = {}]) =>
+          evaluate(
+            { overrides: { __overrides_unparsed__: [] }, options },
+            false,
+            { ...base, ...set },
+            unset.filter((key) => !(key in set))
+          )
+        );
     cases.push(
       evaluate(
         {
@@ -319,8 +382,15 @@ function generate(
       const verbose = rand() < 0.1;
       const baseEnv = { ...base, NX_PREFIX_OUTPUT: '1' };
       if (rand() < 0.3) baseEnv.NX_LOAD_DOT_ENV_FILES = pick(['false', 'true']);
-      if (rand() < 0.1) delete baseEnv.PATH;
-      if (rand() < 0.1) baseEnv.Path = '/win';
+      if (win32) {
+        const spelling = rand();
+        if (spelling < 0.1) delete baseEnv.Path;
+        else if (spelling < 0.2) baseEnv.PATH = 'C:\\other';
+        if (rand() < 0.1) baseEnv.nx_load_dot_env_files = 'false';
+      } else {
+        if (rand() < 0.1) delete baseEnv.PATH;
+        if (rand() < 0.1) baseEnv.Path = '/win';
+      }
       const set = {
         NX_SKIP_NX_CACHE: 'true',
         NX_TASK_TARGET_CONFIGURATION: 'prod',
@@ -335,7 +405,11 @@ function generate(
   } finally {
     process.execPath = execPath;
   }
-  return { execPath: EXEC_PATH, colorSupported: false, cases };
+  return {
+    execPath: win32 ? WIN32_EXEC_PATH : EXEC_PATH,
+    colorSupported: false,
+    cases,
+  };
 }
 
 module.exports = { generate };
@@ -348,17 +422,41 @@ if (require.main === module) {
   const { normalizeExecutorSchema } = require(
     `${dist}/command-line/run/executor-utils.js`
   );
-  const { planPlainCommands } = require(
-    `${dist}/executors/run-commands/run-commands.impl.js`
-  );
+  const impl = `${dist}/executors/run-commands/run-commands.impl.js`;
+  let { planPlainCommands } = require(impl);
+  const args = process.argv.slice(2);
+  const win32 = args[0] === 'win32';
+  if (win32) {
+    args.shift();
+    // Loaded again, with path.win32 under them; the platform is read per call
+    const { win32: path } = require('path');
+    const Module = require('module');
+    const load = Module._load;
+    Module._load = function (request, ...rest) {
+      return request === 'path' || request === 'node:path'
+        ? path
+        : load.call(this, request, ...rest);
+    };
+    for (const key of Object.keys(require.cache)) {
+      if (
+        /run-commands[\\/](run-commands\.impl|running-tasks)\.js$|npm-run-path/.test(
+          key
+        )
+      )
+        delete require.cache[key];
+    }
+    ({ planPlainCommands } = require(impl));
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+  }
   const schema = normalizeExecutorSchema(
     require(`${nx}/src/executors/run-commands/schema.json`)
   );
-  const [count, seed] = process.argv.slice(2).map(Number);
+  const [count, seed] = args.map(Number);
   const { cases, ...rest } = generate(
     { combineOptionsForExecutor, schema, planPlainCommands },
-    count,
-    seed
+    count || undefined,
+    seed || undefined,
+    win32
   );
   // A case a line, so a regenerated corpus diffs case by case
   const lines = cases.map((c) => JSON.stringify(c)).join(',\n');
