@@ -293,8 +293,15 @@ impl Orchestrator {
                 if let Err(e) = capture.write(text) {
                     capture.failed = true;
                     let calls = self.calls();
+                    // `BatchProcess`'s warning
                     calls
-                        .batch_capture_failed(&batch.executor_name, &e.to_string())
+                        .warn(
+                            &format!("Could not capture batch output for {}", batch.executor_name),
+                            &[
+                                e.to_string(),
+                                "Streaming the rest of it live instead.".into(),
+                            ],
+                        )
                         .await?;
                     calls.write_task_output(text, stderr).await?;
                 }
