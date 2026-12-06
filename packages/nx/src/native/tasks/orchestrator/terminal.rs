@@ -11,6 +11,7 @@ use napi::Either;
 use napi::bindgen_prelude::Buffer;
 
 use super::core::output_style::paint;
+use super::host::TaskStatus;
 
 /// Text for the terminal, by what it is
 pub enum Entry<'a> {
@@ -58,7 +59,7 @@ pub enum Piece {
     Silence,
 }
 
-const EOL: &str = if cfg!(windows) { "\r\n" } else { "\n" };
+pub const EOL: &str = if cfg!(windows) { "\r\n" } else { "\n" };
 
 /// The pieces `entry` writes, as JS writes them
 pub fn render(entry: &Entry, colors: bool) -> Vec<Piece> {
@@ -72,7 +73,9 @@ pub fn render(entry: &Entry, colors: bool) -> Vec<Piece> {
             ends_line: chunk.ends_with('\n'),
         }],
         Entry::Warn { title, body_lines } => {
-            vec![text(block("yellow", title, body_lines, colors), true)]
+            let mut out = Out::new(colors);
+            out.warn(title, Some(body_lines));
+            out.pieces
         }
         Entry::Log { message, level } => vec![match level {
             LogLevel::Info => text(format!("{message}\n"), false),
@@ -104,27 +107,184 @@ pub fn render(entry: &Entry, colors: bool) -> Vec<Piece> {
                 "To fix this, review the command configuration for the tasks in the chain above."
                     .to_string(),
             ];
-            let title = "Recursive task invocation detected";
-            vec![text(block("red", title, &body, colors), true)]
+            let mut out = Out::new(colors);
+            out.error("Recursive task invocation detected", Some(&body));
+            out.pieces
         }
     }
 }
 
-/// `output.warn` or `output.error`, which have no slug here
-fn block(color: &str, title: &str, body_lines: &[String], colors: bool) -> String {
-    let title = paint(color, title, colors);
-    let name = paint(color, " NX ", colors);
-    let prefix = paint("inverse", &paint("bold", &name, colors), colors);
-    let mut out = format!("{EOL}{prefix}  {title}{EOL}");
-    if !body_lines.is_empty() {
-        out.push_str(EOL);
-        for line in body_lines {
-            out.push_str(line);
-            out.push_str(EOL);
+/// `output`'s writers, collecting what they write
+pub struct Out {
+    pub pieces: Vec<Piece>,
+    pub colors: bool,
+}
+
+impl Out {
+    pub fn new(colors: bool) -> Self {
+        Out {
+            pieces: vec![],
+            colors,
         }
     }
-    out.push_str(EOL);
-    out
+
+    pub fn paint(&self, name: &str, text: &str) -> String {
+        paint(name, text, self.colors)
+    }
+
+    pub fn write(&mut self, text: &str, stderr: bool) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(Piece::Text {
+            text: last,
+            stderr: same,
+        }) = self.pieces.last_mut()
+            && *same == stderr
+        {
+            last.extend_from_slice(text.as_bytes());
+            return;
+        }
+        self.pieces.push(Piece::Text {
+            text: text.as_bytes().to_vec(),
+            stderr,
+        });
+    }
+
+    /// `addNewline`
+    pub fn newline(&mut self, stderr: bool) {
+        self.write(EOL, stderr);
+    }
+
+    /// `ensureLineStart`
+    pub fn fresh_line(&mut self) {
+        self.pieces.push(Piece::FreshLine);
+    }
+
+    /// `writeOutputTitle`, then `writeOptionalOutputBody`, between newlines:
+    /// a body, even an empty one, opens with a blank line
+    fn titled(&mut self, color: &str, title: &str, body: Option<&[String]>, stderr: bool) {
+        let name = self.paint(color, " NX ");
+        let prefix = self.paint("inverse", &self.paint("bold", &name));
+        self.newline(stderr);
+        self.write(&format!("{prefix}  {title}{EOL}"), stderr);
+        if let Some(body) = body {
+            self.newline(stderr);
+            for line in body {
+                self.write(&format!("{line}{EOL}"), stderr);
+            }
+        }
+        self.newline(stderr);
+    }
+
+    /// `output.log` with the title in cyan
+    pub fn log(&mut self, title: &str, body: Option<&[String]>) {
+        let title = self.paint("cyan", title);
+        self.titled("cyan", &title, body, false);
+    }
+
+    pub fn success(&mut self, title: &str, body: Option<&[String]>) {
+        let title = self.paint("green", title);
+        self.titled("green", &title, body, false);
+    }
+
+    pub fn warn(&mut self, title: &str, body: Option<&[String]>) {
+        let title = self.paint("yellow", title);
+        self.titled("yellow", &title, body, true);
+    }
+
+    pub fn error(&mut self, title: &str, body: Option<&[String]>) {
+        let title = self.paint("red", title);
+        self.titled("red", &title, body, true);
+    }
+
+    /// `logSingleLine`
+    pub fn single_line(&mut self, message: &str) {
+        self.titled("gray", message, None, false);
+    }
+
+    /// `addVerticalSeparatorWithoutNewLines`, as wide as `columns` less one
+    pub fn separator(&mut self, color: &str, columns: Option<u32>) {
+        let width = columns.unwrap_or(0).saturating_sub(1) as usize;
+        let line = self.paint(color, &"\u{2014}".repeat(width));
+        let line = self.paint("dim", &line);
+        self.write(&format!("{line}{EOL}"), false);
+    }
+
+    /// `formatCommand`
+    pub fn command_of(&self, id: &str) -> String {
+        format!("{} {id}", self.paint("dim", "nx run"))
+    }
+
+    /// `formatCommand` of `normalizeMessage`
+    fn command(&self, message: &str) -> String {
+        let id = message
+            .strip_prefix("nx run ")
+            .or_else(|| message.strip_prefix("run "))
+            .unwrap_or(message);
+        self.command_of(id)
+    }
+
+    /// `addTaskStatus`
+    fn with_status(&self, status: TaskStatus, command: String) -> String {
+        let note = match status {
+            TaskStatus::LocalCache => "[local cache]",
+            TaskStatus::RemoteCache => "[remote cache]",
+            TaskStatus::LocalCacheKeptExisting => "[existing outputs match the cache, left as is]",
+            _ => return command,
+        };
+        format!("{command}  {}", self.paint("dim", note))
+    }
+
+    /// `logCommandOutput`
+    pub fn command_output(
+        &mut self,
+        message: &str,
+        status: TaskStatus,
+        output: &str,
+        grouping: bool,
+    ) {
+        let command = format!("{}{}", self.paint("dim", "> "), self.command(message));
+        let mut command = self.with_status(status, command);
+        if grouping {
+            command = format!("::group::{} {command}", status_icon(status));
+        }
+        self.newline(false);
+        self.write(&command, false);
+        self.newline(false);
+        self.newline(false);
+        self.write(output, false);
+        if grouping {
+            self.fresh_line();
+            self.write(&format!("::endgroup::{EOL}"), false);
+        }
+    }
+
+    /// `logCommandSummary`
+    pub fn command_summary(&mut self, message: &str, status: TaskStatus) {
+        self.fresh_line();
+        let icon = self.paint("green", TICK);
+        let command = self.with_status(status, self.command(message));
+        self.write(&format!("{icon}  {command}{EOL}"), false);
+    }
+}
+
+/// figures' tick, which it draws plainer on Windows
+const TICK: &str = if cfg!(windows) {
+    "\u{221a}"
+} else {
+    "\u{2714}"
+};
+
+/// `getStatusIcon`
+fn status_icon(status: TaskStatus) -> &'static str {
+    match status {
+        TaskStatus::Success => "\u{2705}",
+        TaskStatus::Failure => "\u{274c}",
+        TaskStatus::Stopped => "\u{23f9}\u{fe0f}",
+        TaskStatus::Skipped | TaskStatus::LocalCacheKeptExisting => "\u{23e9}",
+        TaskStatus::LocalCache | TaskStatus::RemoteCache => "\u{1f501}",
+    }
 }
 
 enum Queued {
@@ -308,7 +468,7 @@ mod tests {
             title: "t",
             body_lines: &[],
         };
-        assert_eq!(text(bare, false).0, format!("{EOL} NX   t{EOL}{EOL}"));
+        assert_eq!(text(bare, false).0, format!("{EOL} NX   t{EOL}{EOL}{EOL}"));
         let warning = Entry::Log {
             message: "w",
             level: LogLevel::Warning,

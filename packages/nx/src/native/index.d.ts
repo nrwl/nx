@@ -279,6 +279,17 @@ export declare class NativeTasksSchedule {
   estimatedTaskTimings(): Record<string, number>
 }
 
+export declare class NativeTerminalOutput {
+  constructor(options: NativeTerminalOutputOptions)
+  /** `targets` is `formatTargetsAndProjects`' text, when there are tasks */
+  startCommand(targets?: string | undefined | null, columns?: number | undefined | null): void
+  endCommand(targets?: string | undefined | null, columns?: number | undefined | null): void
+  endTasks(results: Array<NativeTerminalResult>): void
+  printTaskTerminalOutput(taskId: string, status: string, output: string): void
+  setCloudLink(label: string, url: string): void
+  batchOutputAvailable(batchId: string, path: string): void
+}
+
 export declare class NxCache {
   cacheDirectory: string
   constructor(workspaceRoot: string, cachePath: string, dbConnection: ExternalObject<NxDbConnection>, linkTaskDetails?: boolean | undefined | null, maxCacheSize?: number | undefined | null)
@@ -1707,6 +1718,38 @@ export interface NativeTaskResult {
 export interface NativeTaskStatusEntry {
   taskId: string
   status: string
+}
+
+export interface NativeTerminalOutputOptions {
+  /** `runOne`, `runMany`, `summary` or `invokeRunner` */
+  style: string
+  tasks: Array<NativeTerminalTask>
+  projectNames: Array<string>
+  initiatingProject?: string
+  /** run-many's `With additional flags:` lines, formatted */
+  overrideLines: Array<string>
+  /** `printsFullTaskOutput(args)` */
+  printsFullOutput: boolean
+  /** `isLogGroupingEnabled()` */
+  grouping: boolean
+  colors: boolean
+}
+
+export interface NativeTerminalResult {
+  taskId: string
+  status: string
+  hasOutput: boolean
+  /** `terminalOutputPathForHash(task.hash)`, for a task with a hash */
+  logPath?: string
+}
+
+export interface NativeTerminalTask {
+  id: string
+  continuous: boolean
+  /** `getPrintableCommandArgsForTask(task).join(' ')` */
+  command: string
+  /** `getUnparsedOverrideArgs(task).join(' ')` */
+  overrides: string
 }
 
 /** Stripped version of the NxJson interface for use in rust */
