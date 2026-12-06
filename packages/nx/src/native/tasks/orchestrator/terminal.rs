@@ -243,7 +243,10 @@ impl Out {
     }
 
     /// `addTaskStatus`
-    fn with_status(&self, status: TaskStatus, command: String) -> String {
+    fn with_status(&self, status: Option<TaskStatus>, command: String) -> String {
+        let Some(status) = status else {
+            return command;
+        };
         let note = match status {
             TaskStatus::LocalCache => "[local cache]",
             TaskStatus::RemoteCache => "[remote cache]",
@@ -261,10 +264,22 @@ impl Out {
         output: &str,
         grouping: bool,
     ) {
+        self.command_output_of(message, Some(status), output, grouping);
+    }
+
+    /// `logCommandOutput`, for a task that may have no status yet
+    pub fn command_output_of(
+        &mut self,
+        message: &str,
+        status: Option<TaskStatus>,
+        output: &str,
+        grouping: bool,
+    ) {
         let command = format!("{}{}", self.paint("dim", "> "), self.command(message));
         let mut command = self.with_status(status, command);
         if grouping {
-            command = format!("::group::{} {command}", status_icon(status));
+            let icon = status.map_or("", status_icon);
+            command = format!("::group::{icon} {command}");
         }
         self.newline(false);
         self.write(&command, false);
@@ -281,7 +296,7 @@ impl Out {
     pub fn command_summary(&mut self, message: &str, status: TaskStatus) {
         self.fresh_line();
         let icon = self.paint("green", TICK);
-        let command = self.with_status(status, self.command(message));
+        let command = self.with_status(Some(status), self.command(message));
         self.write(&format!("{icon}  {command}{EOL}"), false);
     }
 }

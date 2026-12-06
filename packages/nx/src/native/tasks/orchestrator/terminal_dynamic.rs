@@ -114,7 +114,7 @@ fn parse_status(status: &str) -> Option<TaskStatus> {
 }
 
 /// `prettyTime` of an elapsed time, with no smallest unit
-fn pretty_time(elapsed: Duration) -> String {
+pub(super) fn pretty_time(elapsed: Duration) -> String {
     const SCALE: [(&str, f64); 8] = [
         ("w", 6048e11),
         ("d", 864e11),

@@ -10,4 +10,5 @@ mod schedule_napi;
 pub mod terminal;
 pub mod terminal_dynamic;
 pub mod terminal_output;
+pub mod terminal_tui_summary;
 mod tokens;
