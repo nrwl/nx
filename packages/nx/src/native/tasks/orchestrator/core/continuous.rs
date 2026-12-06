@@ -1492,6 +1492,7 @@ impl Orchestrator {
                 exec_path: &self.config.exec_path,
                 color_supported: self.config.color_supported,
                 dotenv: &mut dotenv,
+                windows: cfg!(windows),
             },
         );
         Ok(built.map_err(|e| match e {

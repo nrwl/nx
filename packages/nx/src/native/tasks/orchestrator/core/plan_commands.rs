@@ -14,6 +14,7 @@ use crate::native::tasks::js_value::{JsObject, JsValue, is_js_whitespace};
 use crate::native::tasks::orchestrator::tokens::{Scope, TokenError, parse_tokens, render_tokens};
 use yargs::{parse_args_string, parse_unparsed};
 
+mod win32;
 mod yargs;
 
 type Object = JsObject<JsValue>;
@@ -110,6 +111,8 @@ pub struct PlanContext<'a> {
     pub exec_path: &'a str,
     pub color_supported: bool,
     pub dotenv: &'a mut DotEnvFiles,
+    /// Whether to read paths, `PATH` and env names as Node does on Windows
+    pub windows: bool,
 }
 
 struct Command {
@@ -124,7 +127,7 @@ pub fn plan_plain_commands(
     options: &Object,
     cx: &mut PlanContext,
 ) -> Result<CommandsPlan, PlanError> {
-    let cwd = calculate_cwd(options.get("cwd"), cx.root)?;
+    let cwd = calculate_cwd(options.get("cwd"), cx.root, cx.windows)?;
 
     // `normalizeOptions`
     let ready_when: Vec<String> = match options.get("readyWhen") {
@@ -390,25 +393,85 @@ pub fn ready_when_env(
     options_json: &str,
     cx: &mut PlanContext,
 ) -> Result<HashMap<String, String>, PlanError> {
-    if cfg!(windows) {
-        return Err("Rust reads run-commands paths and PATH as posix does".into());
-    }
     let JsValue::Object(options) = serde_json::from_str(options_json).map_err(|e| e.to_string())?
     else {
         return Err("The options are not an object".into());
     };
-    let cwd = calculate_cwd(options.get("cwd"), cx.root)?;
+    let cwd = calculate_cwd(options.get("cwd"), cx.root, cx.windows)?;
     process_env(&options, &cwd, cx)
 }
 
 /// `calculateCwd`
-fn calculate_cwd(cwd: Option<&JsValue>, root: &str) -> Result<String, String> {
+fn calculate_cwd(cwd: Option<&JsValue>, root: &str, windows: bool) -> Result<String, String> {
     match cwd.filter(|c| c.truthy()) {
         None => Ok(root.to_string()),
+        Some(JsValue::String(cwd)) if windows && win32::is_absolute(cwd) => Ok(cwd.clone()),
+        Some(JsValue::String(cwd)) if windows => Ok(win32::join(&[root, cwd])),
         Some(JsValue::String(cwd)) if cwd.starts_with('/') => Ok(cwd.clone()),
         Some(JsValue::String(cwd)) => Ok(normalize(&format!("{root}/{cwd}"))),
         Some(_) => Err("cwd is not a string".into()),
     }
+}
+
+/// `readEnv`: on Windows, also a name spelled in another case
+fn read_env<'e>(
+    env: &'e HashMap<String, String>,
+    name: &str,
+    windows: bool,
+) -> Result<Option<&'e String>, PlanError> {
+    if let Some(value) = env.get(name) {
+        return Ok(Some(value));
+    }
+    if !windows {
+        return Ok(None);
+    }
+    let upper = name.to_uppercase();
+    let mut found = env.iter().filter(|(key, _)| key.to_uppercase() == upper);
+    match (found.next(), found.next()) {
+        (None, _) => Ok(None),
+        (Some((_, value)), None) => Ok(Some(value)),
+        // JS reads the first set, which a map doesn't keep
+        _ => Err(PlanError::Unread(format!(
+            "The env spells {name} in more than one case"
+        ))),
+    }
+}
+
+/// npm-run-path's `env` on Windows, where path-key picks `PATH`'s spelling
+fn npm_run_path_env_windows(
+    cwd: &str,
+    env: &HashMap<String, String>,
+    exec_path: &str,
+) -> Result<HashMap<String, String>, PlanError> {
+    let keys: Vec<&String> = env.keys().filter(|k| k.to_uppercase() == "PATH").collect();
+    // path-key takes the last set, which a map doesn't keep
+    if keys.len() > 1 {
+        return Err("The env spells PATH in more than one case".into());
+    }
+    let key = keys
+        .first()
+        .map_or_else(|| "Path".to_string(), |k| k.to_string());
+    if win32::is_device_path(cwd) || win32::is_device_path(exec_path) {
+        return Err("Node versions resolve a \\\\?\\ or \\\\.\\ path differently".into());
+    }
+    let unresolved = || {
+        PlanError::from("npm-run-path resolves a path without a drive against the process's cwd")
+    };
+    let mut entries = vec![];
+    let mut dir = win32::resolve(&[cwd]).ok_or_else(unresolved)?;
+    loop {
+        entries.push(win32::join(&[&dir, "node_modules/.bin"]));
+        let parent = win32::resolve(&[&dir, ".."]).ok_or_else(unresolved)?;
+        if parent == dir {
+            break;
+        }
+        dir = parent;
+    }
+    entries.push(win32::resolve(&[cwd, exec_path, ".."]).ok_or_else(unresolved)?);
+    entries.push(env.get(&key).cloned().unwrap_or_default());
+    let mut env = env.clone();
+    env.insert(key, entries.join(";"));
+    Ok(env)
 }
 
 /// npm-run-path's `env`: the `node_modules/.bin` folders from `cwd` up, then
@@ -475,12 +538,16 @@ fn process_env(
     cwd: &str,
     cx: &mut PlanContext,
 ) -> Result<HashMap<String, String>, PlanError> {
-    if !cwd.starts_with('/') {
+    let mut local = if cx.windows {
+        npm_run_path_env_windows(cwd, &cx.base_env, cx.exec_path)?
+    } else if cwd.starts_with('/') {
+        npm_run_path_env(cwd, &cx.base_env, cx.exec_path)
+    } else {
         return Err("npm-run-path resolves a relative cwd against the process's own".into());
-    }
-    let mut local = npm_run_path_env(cwd, &cx.base_env, cx.exec_path);
+    };
     let env_file = options.get("envFile").filter(|f| f.truthy());
-    if cx.base_env.get("NX_LOAD_DOT_ENV_FILES").map(String::as_str) != Some("false")
+    if read_env(&cx.base_env, "NX_LOAD_DOT_ENV_FILES", cx.windows)?.map(String::as_str)
+        != Some("false")
         && let Some(env_file) = env_file
     {
         let JsValue::String(file) = env_file else {
@@ -753,7 +820,12 @@ fn resolve_tokens(
     parsed_args: &Object,
     env: &LazyEnv,
 ) -> Result<String, PlanError> {
-    let scope = ArgsScope { parsed_args, env };
+    let windows = env.cx.borrow().windows;
+    let scope = ArgsScope {
+        parsed_args,
+        env,
+        windows,
+    };
     let nodes = parse_tokens(template, &scope).map_err(|e| match e {
         TokenError::UnusedFallback(message) => PlanError::thrown(JsError::error(message)),
         TokenError::TooDeep => PlanError::Unread(e.to_string()),
@@ -764,6 +836,7 @@ fn resolve_tokens(
 struct ArgsScope<'a, 'e, 'c> {
     parsed_args: &'a Object,
     env: &'a LazyEnv<'e, 'c>,
+    windows: bool,
 }
 
 impl Scope for ArgsScope<'_, '_, '_> {
@@ -776,11 +849,9 @@ impl Scope for ArgsScope<'_, '_, '_> {
 
     fn text(&self, name: &str, path: Option<&str>, _: &str) -> Result<Option<String>, PlanError> {
         let value = match path {
-            Some(path) if name == "env" => self
-                .env
-                .get()?
-                .get(path)
-                .map(|v| JsValue::String(v.clone())),
+            Some(path) if name == "env" => {
+                read_env(self.env.get()?, path, self.windows)?.map(|v| JsValue::String(v.clone()))
+            }
             Some(path) => self.parsed_args.get(path).cloned(),
             None => None,
         };
