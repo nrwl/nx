@@ -7,4 +7,5 @@ mod napi;
 pub mod ready_when;
 pub mod schedule;
 mod schedule_napi;
+pub mod terminal;
 mod tokens;
