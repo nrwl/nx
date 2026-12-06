@@ -119,9 +119,10 @@ impl LocalCache for FakeCache {
     }
 }
 
+type ChunkHook = Rc<RefCell<Option<Box<dyn Fn()>>>>;
+
 /// Answers as `NativeTaskOrchestrator` does for tasks Rust runs itself, and
 /// logs each call as `<kind> <task ids>`
-type ChunkHook = Rc<RefCell<Option<Box<dyn Fn()>>>>;
 
 #[derive(Default)]
 struct FakeHost {
@@ -4751,7 +4752,19 @@ fn a_server_whose_run_panics_before_it_starts_stops_the_run() {
 }
 
 #[test]
-fn a_stop_once_a_server_s_probe_waits_never_marks_it_pending() {
+fn a_stop_before_a_server_s_probe_spawns_never_marks_it_pending() {
+    stop_a_server_around_its_probe(false);
+}
+
+#[test]
+fn a_stop_while_a_server_s_probe_runs_never_marks_it_pending() {
+    stop_a_server_around_its_probe(true);
+}
+
+/// Stops on the server's logged command, which lands just before its probe
+/// spawns. `in_flight` stops at the next yield instead, once the probe is
+/// registered but before it first polls.
+fn stop_a_server_around_its_probe(in_flight: bool) {
     let workspace = tempfile::tempdir().unwrap();
     let mut host = planned_server(workspace.path(), json!({ "port": 4999 }), SERVING);
     let id = "serve-streamed-here".to_string();
@@ -4761,7 +4774,6 @@ fn a_stop_once_a_server_s_probe_waits_never_marks_it_pending() {
     )]);
     let inputs = host.ready_when_inputs.remove("serve").unwrap();
     host.ready_when_inputs.insert(id.clone(), inputs);
-    // Its header lands once its probe waits on the start
     let stop = ChunkHook::default();
     host.chunk_hook = Some(("nx run serve-streamed-here", Rc::clone(&stop)));
     let (host, o) = orchestrator(
@@ -4775,15 +4787,29 @@ fn a_stop_once_a_server_s_probe_waits_never_marks_it_pending() {
     );
     block_on(async {
         o.init().await.unwrap();
+        let cleanup = Rc::new(RefCell::new(None));
         let stopping = Rc::clone(&o);
+        let spawned = Rc::clone(&cleanup);
         *stop.borrow_mut() = Some(Box::new(move || {
-            stopping.request_stop();
+            if in_flight {
+                let this = Rc::clone(&stopping);
+                *spawned.borrow_mut() = Some(stopping.spawn(async move {
+                    this.request_stop();
+                    this.cleanup().await.unwrap();
+                }));
+            } else {
+                stopping.request_stop();
+            }
         }));
         let this = Rc::clone(&o);
         // As napi's `run` cleans up on a stop while the loops still run
         let loops = o.spawn(async move { this.run_loops(1, 1).await });
         logged(&host, "writeTaskOutput ").await;
-        o.cleanup().await.unwrap();
+        let spawned = cleanup.borrow_mut().take();
+        match spawned {
+            Some(cleanup) => cleanup.await.unwrap().unwrap(),
+            None => o.cleanup().await.unwrap(),
+        }
         let _ = loops.await;
     });
     let log = host.log.borrow();

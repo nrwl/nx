@@ -40,6 +40,7 @@ export class RustTerminalOutputLifeCycle implements LifeCycle {
       style,
       tasks: tasks.map((task) => ({
         id: task.id,
+        project: task.target.project,
         continuous: !!task.continuous,
         command: getPrintableCommandArgsForTask(task).join(' '),
         overrides: getUnparsedOverrideArgs(task).join(' '),
