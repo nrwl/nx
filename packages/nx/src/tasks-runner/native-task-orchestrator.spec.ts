@@ -11,7 +11,10 @@ import { BatchMessageType } from './batch/batch-messages';
 import {
   forkedNodeArgv,
   NativeTaskOrchestrator,
+  rustLifeCyclesOf,
 } from './native-task-orchestrator';
+import { CompositeLifeCycle } from './life-cycle';
+import { RustLifeCycles } from './life-cycles/rust-life-cycles';
 import { NativeRunningTask } from './running-tasks/native-running-task';
 import { SharedRunningTask } from './running-tasks/shared-running-task';
 import { pruneTaskGraph } from './prune-task-graph';
@@ -360,6 +363,26 @@ describe('NativeTaskOrchestrator', () => {
       overrides: {},
       isVerbose: false,
     });
+  });
+
+  it('warns once when a runner hides the Rust life cycles', () => {
+    const warn = vi.spyOn(output, 'warn').mockImplementation(() => {});
+    const rust = Object.assign(Object.create(RustLifeCycles.prototype), {
+      native: 'native',
+    });
+
+    expect(rustLifeCyclesOf(new CompositeLifeCycle([{}, rust]))).toBe('native');
+    expect(warn).not.toHaveBeenCalled();
+
+    // As Nx Cloud's NoTerminalOutputLifeCycle holds Nx's composite
+    const wrapped = {
+      lifeCycles: [new CompositeLifeCycle([rust])],
+      startTasks: () => {},
+    };
+    expect(rustLifeCyclesOf(wrapped)).toBeNull();
+    expect(rustLifeCyclesOf(wrapped)).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
   });
 
   describe('renderBatch', () => {

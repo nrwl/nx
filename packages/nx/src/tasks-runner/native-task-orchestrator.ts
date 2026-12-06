@@ -145,6 +145,25 @@ function findLifeCycle<T>(
   return (found as unknown as T | undefined) ?? null;
 }
 
+let warnedRustLifeCyclesMissing = false;
+
+// A runner that wraps Nx's `CompositeLifeCycle`, as Nx Cloud's does on CI
+// without terminal output, hides the Rust set from `findLifeCycle`
+export function rustLifeCyclesOf(lifeCycle: LifeCycle) {
+  const found = findLifeCycle(lifeCycle, RustLifeCycles);
+  if (!found && !warnedRustLifeCyclesMissing) {
+    warnedRustLifeCyclesMissing = true;
+    output.warn({
+      title: 'Nx could not record this run',
+      bodyLines: [
+        'The tasks runner wrapped the life cycle Nx gave it, so NX_NATIVE_EXPERIMENT could not find its own.',
+        'run.json, task history, NX_PERF_LOGGING timings, NX_PROFILE and telemetry are skipped.',
+      ],
+    });
+  }
+  return found?.native ?? null;
+}
+
 // This orchestrator never runs on WASM, the only place the cache isn't DbCache
 function dbCache(options: DefaultTasksRunnerOptions): DbCache {
   const cache = getCache(options);
@@ -370,7 +389,7 @@ export class NativeTaskOrchestrator {
         ? null
         : getProcessMetricsService().taskProcessRegistrar(),
       this.tui,
-      findLifeCycle(this.options.lifeCycle, RustLifeCycles)?.native ?? null
+      rustLifeCyclesOf(this.options.lifeCycle)
     );
   }
 
