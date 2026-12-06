@@ -3,6 +3,7 @@
 //! calls only `startCommand` and `endCommand`; the orchestrator thread feeds
 //! them every task.
 
+mod history;
 mod profiling;
 mod run_information;
 mod telemetry;
@@ -10,10 +11,13 @@ mod timings;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use napi::bindgen_prelude::External;
 use napi_derive::napi;
 
 use super::host::TaskStatus;
+use crate::native::db::connection::NxDbConnection;
 use crate::native::tasks::orchestrator::graph::OrchestratorTask as Task;
+use crate::native::tasks::task_history::NxTaskHistory;
 
 /// A task's result, with the times its JS `Task` carries when `endTasks` runs
 pub struct EndedTask<'a> {
@@ -49,6 +53,8 @@ pub struct NativeCommandEnd {
     pub writes: Vec<NativeLifeCycleWrite>,
     /// Set once the telemetry life cycle's turn comes
     pub telemetry: Option<NativeTaskCounts>,
+    /// The flaky tasks' targets, once the history's turn comes
+    pub flaky_tasks: Option<Vec<String>>,
     pub error: Option<String>,
 }
 
@@ -110,7 +116,12 @@ pub struct NativeLifeCycles {
 #[napi]
 impl NativeLifeCycles {
     #[napi(constructor)]
-    pub fn new(options: NativeLifeCyclesOptions) -> Self {
+    pub fn new(
+        options: NativeLifeCyclesOptions,
+        #[napi(ts_arg_type = "ExternalObject<NxDbConnection> | null")] history_db: Option<
+            &External<Arc<Mutex<NxDbConnection>>>,
+        >,
+    ) -> Self {
         let mut set: Vec<Box<dyn LifeCycle>> =
             vec![Box::new(run_information::RunInformation::new(
                 options.command,
@@ -124,6 +135,9 @@ impl NativeLifeCycles {
             set.push(Box::new(profiling::Profiling::new(file.into())));
         }
         set.push(Box::new(telemetry::Telemetry::default()));
+        if let Some(history) = history_db.and_then(|db| NxTaskHistory::new(db).ok()) {
+            set.push(Box::new(history::History::new(history)));
+        }
         Self {
             set: LifeCycles(Arc::new(Mutex::new(set))),
         }

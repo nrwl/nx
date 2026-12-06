@@ -222,7 +222,7 @@ export declare class NativeDaemonClient {
 export declare class NativeDaemonSubscription {
   unsubscribe(): void
 export declare class NativeLifeCycles {
-  constructor(options: NativeLifeCyclesOptions)
+  constructor(options: NativeLifeCyclesOptions, historyDb?: ExternalObject<NxDbConnection> | null)
   startCommand(): void
   /** Stops at the first life cycle that throws, as JS's composite does */
   endCommand(): NativeCommandEnd
@@ -1539,6 +1539,8 @@ export interface NativeCommandEnd {
   writes: Array<NativeLifeCycleWrite>
   /** Set once the telemetry life cycle's turn comes */
   telemetry?: NativeTaskCounts
+  /** The flaky tasks' targets, once the history's turn comes */
+  flakyTasks?: Array<string>
   error?: string
 }
 

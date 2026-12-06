@@ -964,13 +964,16 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
     use super::super::life_cycles::{NativeLifeCycles, NativeLifeCyclesOptions};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("run.json");
-    let life_cycles = NativeLifeCycles::new(NativeLifeCyclesOptions {
-        run_information_path: path.to_string_lossy().into(),
-        command: "nx run-many -t t".into(),
-        verbose: false,
-        timings: true,
-        profile_file: None,
-    });
+    let life_cycles = NativeLifeCycles::new(
+        NativeLifeCyclesOptions {
+            run_information_path: path.to_string_lossy().into(),
+            command: "nx run-many -t t".into(),
+            verbose: false,
+            timings: true,
+            profile_file: None,
+        },
+        None,
+    );
     life_cycles.start_command();
     let host = FakeHost {
         life_cycles: Some(life_cycles.set.clone()),

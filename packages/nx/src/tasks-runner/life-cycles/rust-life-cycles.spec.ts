@@ -9,7 +9,21 @@ vi.mock('../../utils/cache-directory', async () => {
   const { mkdtempSync } = await import('fs');
   const { tmpdir } = await import('os');
   const { join } = await import('path');
-  return { cacheDir: mkdtempSync(join(tmpdir(), 'nx-rust-life-cycles-')) };
+  return {
+    ...(await vi.importActual<object>('../../utils/cache-directory')),
+    cacheDir: mkdtempSync(join(tmpdir(), 'nx-rust-life-cycles-')),
+  };
+});
+
+vi.mock('../../utils/db-connection', async () => {
+  const { mkdtempSync } = await import('fs');
+  const { tmpdir } = await import('os');
+  const { join } = await import('path');
+  const { connectToNxDb } = await import('../../native');
+  const db = connectToNxDb(
+    mkdtempSync(join(tmpdir(), 'nx-rust-life-cycles-db-'))
+  );
+  return { getDbConnection: () => db };
 });
 
 describe('RustLifeCycles', () => {
