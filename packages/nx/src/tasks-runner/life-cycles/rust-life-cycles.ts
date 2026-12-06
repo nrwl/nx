@@ -3,25 +3,38 @@ import { performance } from 'perf_hooks';
 import { customDimensions } from '../../analytics';
 import { NativeLifeCycles } from '../../native';
 import { cacheDir } from '../../utils/cache-directory';
+import { getDbConnection } from '../../utils/db-connection';
 import { readPerfLoggingMode } from '../../utils/perf-logging-mode';
+import { isTuiEnabled } from '../is-tui-enabled';
 import type { LifeCycle } from '../life-cycle';
+import { printFlakyTasksMessage } from './task-history-life-cycle';
+
+/** What the TUI summary prints once the TUI is gone */
+let flakyTasksForTui: string[] = [];
+
+export function printNativeFlakyTasksMessage() {
+  printFlakyTasksMessage(flakyTasksForTui, (target) => target);
+}
 
 /**
  * What the native orchestrator runs in place of `StoreRunInformationLifeCycle`,
- * `TaskTimingsLifeCycle`, `TaskProfilingLifeCycle` and `TaskTelemetryLifeCycle`.
- * It hears of each task from the orchestrator itself; JS calls only the
- * command's start and end.
+ * `TaskTimingsLifeCycle`, `TaskProfilingLifeCycle`, `TaskTelemetryLifeCycle`
+ * and `TaskHistoryLifeCycle`. It hears of each task from the orchestrator
+ * itself; JS calls only the command's start and end.
  */
 export class RustLifeCycles implements LifeCycle {
-  readonly native = new NativeLifeCycles({
-    runInformationPath: join(cacheDir, 'run.json'),
-    command: `${parse(process.argv[1]).name} ${process.argv.slice(2).join(' ')}`,
-    verbose: process.env.NX_VERBOSE_LOGGING === 'true',
-    timings: readPerfLoggingMode().enabled,
-    profileFile: process.env.NX_PROFILE
-      ? resolve(process.cwd(), process.env.NX_PROFILE)
-      : undefined,
-  });
+  readonly native = new NativeLifeCycles(
+    {
+      runInformationPath: join(cacheDir, 'run.json'),
+      command: `${parse(process.argv[1]).name} ${process.argv.slice(2).join(' ')}`,
+      verbose: process.env.NX_VERBOSE_LOGGING === 'true',
+      timings: readPerfLoggingMode().enabled,
+      profileFile: process.env.NX_PROFILE
+        ? resolve(process.cwd(), process.env.NX_PROFILE)
+        : undefined,
+    },
+    getDbConnection()
+  );
 
   startCommand(): void {
     this.native.startCommand();
@@ -29,7 +42,7 @@ export class RustLifeCycles implements LifeCycle {
   }
 
   endCommand(): void {
-    const { writes, telemetry, error } = this.native.endCommand();
+    const { writes, telemetry, flakyTasks, error } = this.native.endCommand();
     for (const { text, stderr } of writes) {
       (stderr ? process.stderr : process.stdout).write(text);
     }
@@ -47,6 +60,13 @@ export class RustLifeCycles implements LifeCycle {
           }),
         },
       });
+    }
+    if (flakyTasks) {
+      if (isTuiEnabled()) {
+        flakyTasksForTui = flakyTasks;
+      } else {
+        printFlakyTasksMessage(flakyTasks, (target) => target);
+      }
     }
     if (error) {
       throw new Error(error);
