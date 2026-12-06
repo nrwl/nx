@@ -405,13 +405,13 @@ pub fn ready_when_env(
 fn calculate_cwd(cwd: Option<&JsValue>, root: &str, windows: bool) -> Result<String, String> {
     match cwd.filter(|c| c.truthy()) {
         None => Ok(root.to_string()),
+        Some(JsValue::String(cwd)) if windows && win32::is_absolute(cwd) => Ok(cwd.clone()),
         // Such as `CON:`, which Node 26 joins without normalizing
         Some(JsValue::String(cwd))
             if windows && cwd.char_indices().any(|(i, c)| c == ':' && i != 1) =>
         {
             Err("Node versions join a cwd with a colon past its drive differently".into())
         }
-        Some(JsValue::String(cwd)) if windows && win32::is_absolute(cwd) => Ok(cwd.clone()),
         Some(JsValue::String(cwd)) if windows => Ok(win32::join(&[root, cwd])),
         Some(JsValue::String(cwd)) if cwd.starts_with('/') => Ok(cwd.clone()),
         Some(JsValue::String(cwd)) => Ok(normalize(&format!("{root}/{cwd}"))),
