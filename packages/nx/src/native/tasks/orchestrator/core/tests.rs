@@ -975,31 +975,46 @@ fn a_finished_task_frees_its_slot_before_its_post_run_steps_settle() {
 
 #[test]
 fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
-    use super::super::life_cycles::{NativeLifeCycles, NativeLifeCyclesOptions};
+    use super::super::life_cycles::{NativeLifeCycles, NativeLifeCyclesOptions, tests::iso};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("run.json");
+    let profile = dir.path().join("profile.json");
     let life_cycles = NativeLifeCycles::new(
         NativeLifeCyclesOptions {
             run_information_path: path.to_string_lossy().into(),
             command: "nx run-many -t t".into(),
             verbose: false,
             timings: true,
-            profile_file: None,
+            profile_file: Some(profile.to_string_lossy().into()),
         },
         None,
     );
     life_cycles.start_command();
     let host = FakeHost {
         life_cycles: Some(life_cycles.set.clone()),
+        // A fork JSON cannot carry fails before it starts
+        executor_names: HashMap::from([("bad".into(), Ok(Some("@nx/fake:exec".into())))]),
         ..Default::default()
     };
+    let cache = Arc::new(FakeCache {
+        hits: HashMap::from([("h-hit".to_string(), (0, "cached".to_string()))]),
+        ..Default::default()
+    });
     let host = run_on(
         host,
-        Arc::default(),
+        cache,
         true,
         false,
-        &[("a", NONE), ("fail-b", &["a"]), ("c", &["fail-b"])],
-        1,
+        &[
+            ("a", NONE),
+            ("hit", NONE),
+            ("bad", NONE),
+            ("serve-crash", NONE),
+            ("slow", &["~serve-crash"]),
+            ("fail-b", &["a"]),
+            ("c", &["fail-b"]),
+        ],
+        3,
         false,
     );
     let end = life_cycles.end_command();
@@ -1008,38 +1023,73 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
     assert!(
         end.writes[0]
             .text
-            .starts_with("Task Execution Timings:\n{\n  \"a\": ")
+            .starts_with("Task Execution Timings:\n{\n"),
+        "{}",
+        end.writes[0].text
     );
     let run: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    let tasks = run["tasks"].as_array().unwrap();
-    let summary: Vec<(&str, &str, i64)> = tasks
+    let tasks: HashMap<&str, &Value> = run["tasks"]
+        .as_array()
+        .unwrap()
         .iter()
-        .map(|t| {
-            let field = |key: &str| t[key].as_str().unwrap();
-            (
-                field("taskId"),
-                field("hash"),
-                t["status"].as_i64().unwrap(),
-            )
-        })
+        .map(|t| (t["taskId"].as_str().unwrap(), t))
         .collect();
     // A skipped task never starts, and is not reported
-    assert_eq!(summary, [("a", "h-a", 0), ("fail-b", "h-fail-b", 1)]);
-    // The stamps JS was handed
-    let start_time = |id: &str| {
+    let mut ids: Vec<&str> = tasks.keys().copied().collect();
+    ids.sort();
+    assert_eq!(ids, ["a", "bad", "fail-b", "hit", "serve-crash", "slow"]);
+    let payloads = |kind: &str| -> Vec<Value> {
         host.calls
             .borrow()
             .iter()
-            .find(|(kind, payload)| kind == "startTasks" && payload["taskIds"][0] == id)
-            .map(|(_, payload)| payload["startTime"].as_f64().unwrap())
-            .unwrap()
+            .filter(|(k, _)| k == kind)
+            .map(|(_, payload)| payload.clone())
+            .collect()
     };
-    let iso = |t: &Value, key: &str| t[key].as_str().unwrap().to_string();
+    let field = |id: &str, key: &str| tasks[id][key].as_str().unwrap().to_string();
+    // Each end is the stamp JS was handed: `setEndTime`'s, else its post-run's
+    for id in ids {
+        let set_end = payloads("setEndTime")
+            .into_iter()
+            .find(|p| p["taskId"] == id)
+            .map(|p| p["endTime"].as_f64().unwrap());
+        let post_run = payloads("postRunSteps")
+            .into_iter()
+            .find(|p| {
+                p["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["taskId"] == id)
+            })
+            .map(|p| p["endedAt"].as_f64().unwrap());
+        let ended = set_end
+            .or(post_run)
+            .unwrap_or_else(|| panic!("no end for {id}"));
+        assert_eq!(field(id, "endTime"), iso(ended), "{id}");
+    }
+    let started = payloads("startTasks")
+        .into_iter()
+        .find(|p| p["taskIds"][0] == "a")
+        .unwrap();
     assert_eq!(
-        iso(&tasks[0], "startTime"),
-        super::super::life_cycles::tests::iso(start_time("a"))
+        field("a", "startTime"),
+        iso(started["startTime"].as_f64().unwrap())
     );
-    assert!(iso(&tasks[1], "startTime") <= iso(&tasks[1], "endTime"));
+    let hit_start = payloads("startCacheHits")
+        .into_iter()
+        .find_map(|p| p["start"]["startTime"].as_f64())
+        .unwrap();
+    assert_eq!(field("hit", "startTime"), iso(hit_start));
+    assert_eq!(tasks["hit"]["status"], json!(0));
+    let profile: Value = serde_json::from_str(&std::fs::read_to_string(&profile).unwrap()).unwrap();
+    let thread_names = profile
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["name"] == "thread_name")
+        .count();
+    assert!(thread_names > 0, "{profile:#}");
 }
 
 #[test]
@@ -5506,27 +5556,17 @@ fn worker_json(script: &str) -> Value {
 }
 
 #[test]
-fn a_batch_js_stopped_before_its_fork_resolves_without_a_worker() {
+fn a_batch_js_stopped_before_its_fork_stops_each_task_at_rust_s_stamp() {
     let host = FakeHost {
-        batch_start: json!({ "results": [{ "taskId": "a", "status": "success", "code": 0, "terminalOutput": "js" }] }),
+        batch_start: json!({ "stopped": true }),
         ..Default::default()
     };
     let (host, o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
     let results = block_on(o.run_batch_worker(&batch_of(&[0]))).unwrap();
-    assert_eq!(results[0].terminal_output.as_deref(), Some("js"));
-    assert!(calls_of(&host, "batchResults").is_empty());
-}
-
-#[test]
-fn a_batch_keeps_the_times_js_set_on_its_tasks() {
-    let host = FakeHost {
-        batch_start: json!({ "results": [{ "taskId": "a", "status": "success", "code": 0, "startTime": 5, "endTime": 6 }] }),
-        ..Default::default()
-    };
-    let (_, o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
-    o.st().times.insert(0, (Some(1.0), Some(2.0)));
-    block_on(o.run_batch_worker(&batch_of(&[0]))).unwrap();
-    assert_eq!(o.st.borrow().times[&0], (Some(5.0), Some(6.0)));
+    assert_eq!(results[0].status, TaskStatus::Stopped);
+    assert!(o.live_pids().lock().unwrap().is_empty());
+    let [ended] = calls_of(&host, "setEndTime").try_into().unwrap();
+    assert_eq!(o.st.borrow().times[&0].1, ended["endTime"].as_f64());
 }
 
 #[test]

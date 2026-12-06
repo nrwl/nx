@@ -85,7 +85,7 @@ pub struct TaskStatic {
     pub stream_output: bool,
     /// What `runCommandsOptionsForTask` merges, as JSON, for a run-commands task
     pub run_commands_options: Option<String>,
-    /// `forkMessage`, for a task `launchTask` forks
+    /// `forkMessage`, for any task that runs something
     pub fork_message: Option<String>,
     /// `!pipeOutputCapture`: under `NX_NATIVE_COMMAND_RUNNER=false`, its fork
     /// writes its own output
@@ -1377,7 +1377,7 @@ impl Orchestrator {
     /// command it logs first. None for any other task, or one forked through
     /// run-executor: under `NX_RUN_COMMANDS_DIRECTLY=false`, as `launchTask`
     /// forks it, and on Windows, as this port reads paths and `PATH` as posix
-    /// does. JS sends those a fork message.
+    /// does.
     fn plan_run_commands(
         &self,
         task: TaskIdx,
@@ -1990,15 +1990,10 @@ impl Orchestrator {
             .await
     }
 
-    /// Stamps each task's start and tells the Rust life cycles; returns the stamp
+    /// Tells the Rust life cycles each task started, which keep the stamp;
+    /// returns it
     fn start_life_cycle_tasks(&self, tasks: &[TaskIdx], group_id: usize) -> f64 {
         let now = now_ms();
-        {
-            let mut st = self.st();
-            for &t in tasks {
-                st.times.entry(t).or_default().0 = Some(now);
-            }
-        }
         if let Some(life_cycles) = &self.config.life_cycles {
             let started: Vec<&OrchestratorTask> =
                 tasks.iter().map(|&t| &self.graph.tasks[t]).collect();

@@ -92,7 +92,7 @@ pub struct NativeOrchestratorTaskStatic {
     pub stream_output: bool,
     /// What `runCommandsOptionsForTask` merges, as JSON, when JSON carries it exactly
     pub run_commands_options: Option<String>,
-    /// `forkMessage`, for a task `launchTask` forks
+    /// `forkMessage`, for any task that runs something
     pub fork_message: Option<String>,
     /// `!pipeOutputCapture`: under `NX_NATIVE_COMMAND_RUNNER=false`, its fork
     /// writes its own output
