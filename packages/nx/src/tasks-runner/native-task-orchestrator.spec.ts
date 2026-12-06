@@ -297,6 +297,47 @@ describe('NativeTaskOrchestrator', () => {
     expect(envOwnerTarget('build')).toBeUndefined();
   });
 
+  it('sends which forks write their own output under the legacy runner', () => {
+    const projects = {
+      web: {
+        root: 'web',
+        targets: {
+          build: { executor: '@nx/missing:build' },
+          lint: { executor: 'nx:run-commands', options: { command: 'x' } },
+        },
+      },
+    };
+    const projectGraph = {
+      nodes: { web: { name: 'web', type: 'lib', data: projects.web } },
+      dependencies: {},
+    };
+    const orchestrator = orchestratorWith({
+      projectGraph,
+      projects,
+      tuiEnabled: false,
+    });
+    const directOutput = (target: string) =>
+      orchestrator.readTaskStatic(
+        {
+          id: `web:${target}`,
+          target: { project: 'web', target },
+          outputs: [],
+          overrides: {},
+        },
+        false
+      ).directOutput;
+
+    expect(directOutput('build')).toBe(false);
+    vi.stubEnv('NX_NATIVE_COMMAND_RUNNER', 'false');
+    try {
+      // `pipeOutputCapture` pipes nothing whose executor it cannot read
+      expect(directOutput('build')).toBe(true);
+      expect(directOutput('lint')).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('should kill the children Rust holds before ending its thread on dispose', async () => {
     const calls: string[] = [];
     const orchestrator = orchestratorWith({

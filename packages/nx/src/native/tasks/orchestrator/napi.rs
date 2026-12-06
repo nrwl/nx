@@ -94,6 +94,9 @@ pub struct NativeOrchestratorTaskStatic {
     pub run_commands_options: Option<String>,
     /// `forkMessage`, for a task `launchTask` forks
     pub fork_message: Option<String>,
+    /// `!pipeOutputCapture`: under `NX_NATIVE_COMMAND_RUNNER=false`, its fork
+    /// writes its own output
+    pub direct_output: bool,
     /// What `getReadyWhenInputs` reads, as JSON, with its schema in `readyWhenSchemas`
     pub ready_when_inputs: Option<String>,
 }
@@ -114,6 +117,7 @@ pub struct NativeOrchestratorOptions {
     pub parallel: u32,
     pub bail: bool,
     pub do_not_skip_cache: bool,
+    pub capture_stderr: bool,
     pub tui_enabled: bool,
     /// `printsTaskOutput(resolvedOutputStyle)`
     pub prints_task_output: bool,
@@ -375,6 +379,7 @@ impl NativeTaskOrchestrator {
                 stream_output: s.stream_output,
                 run_commands_options: s.run_commands_options,
                 fork_message: s.fork_message,
+                direct_output: s.direct_output,
             })
             .collect();
         let config = OrchestratorConfig {
@@ -383,6 +388,7 @@ impl NativeTaskOrchestrator {
             parallel: options.parallel as usize,
             bail: options.bail,
             do_not_skip_cache: options.do_not_skip_cache,
+            capture_stderr: options.capture_stderr,
             tui_enabled: options.tui_enabled,
             prints_task_output: options.prints_task_output,
             pty_supported: pty_supported(),

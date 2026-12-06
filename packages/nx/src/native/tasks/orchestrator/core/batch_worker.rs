@@ -75,7 +75,7 @@ impl Orchestrator {
         fork: BatchFork,
     ) -> BatchEnd {
         let spawn_start = profiler::start();
-        let forked = node_fork::fork(&fork.argv, &fork.cwd, &fork.env);
+        let forked = node_fork::fork(&fork.argv, &fork.cwd, &fork.env, false);
         profiler::record("orchestrator:spawn", spawn_start);
         let node = match forked {
             Ok(node) => node,

@@ -100,6 +100,7 @@ import {
   getTaskLaunchSettings,
   launchTask,
   type NativeForkPlan,
+  pipeOutputCapture,
   planNativeFork,
   forkMessage,
   planNativeRunCommands,
@@ -359,6 +360,7 @@ export class NativeTaskOrchestrator {
         bail: !!bail,
         doNotSkipCache:
           options.skipNxCache === false || options.skipNxCache === undefined,
+        captureStderr: !!options.captureStderr,
         tuiEnabled: this.tuiEnabled,
         printsTaskOutput: printsTaskOutput(this.resolvedOutputStyle),
         colorSupported: pc.isColorSupported,
@@ -406,6 +408,7 @@ export class NativeTaskOrchestrator {
       hash: task.hash,
       streamOutput: this.streamsOutput(task),
       runCommandsOptions: runCommandsOptionsJson(this.projectGraph, task),
+      directOutput: !pipeOutputCapture(this.launchContext(), task),
     };
     try {
       result.forkMessage = forkMessage(
@@ -1697,10 +1700,7 @@ export class NativeTaskOrchestrator {
       }
       const taskGraph = this.batchTaskGraph(batch);
       // Node's IPC channel on Windows is a named pipe only libuv opens
-      if (
-        process.platform === 'win32' ||
-        process.env.NX_NATIVE_COMMAND_RUNNER === 'false'
-      ) {
+      if (process.platform === 'win32') {
         const results = await runBatch(
           this.batchRunContext(),
           { id: batch.id, executorName: batch.executorName, taskGraph },

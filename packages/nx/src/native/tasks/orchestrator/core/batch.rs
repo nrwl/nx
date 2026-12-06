@@ -1,6 +1,6 @@
 //! Port of `applyFromCacheOrRunBatch` and its waves. `batch_worker` runs the
-//! worker, except on Windows or with `NX_NATIVE_COMMAND_RUNNER=false`, where
-//! JS runs the batch. Rendering its output stays in JS.
+//! worker, except on Windows, where JS runs the batch. Rendering its output
+//! stays in JS.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;

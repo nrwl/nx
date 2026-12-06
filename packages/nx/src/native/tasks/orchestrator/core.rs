@@ -58,7 +58,7 @@ pub(crate) use plan_commands::{JsError, PlanError};
 use plan_commands::{PlanContext, plan_plain_commands};
 pub use run_commands::{CommandsPlan, ForkPlan, LivePids, TaskPlan, kill_live_pids};
 pub use task_env::ProcessEnv;
-use task_env::{DotEnvTarget, TaskEnv, TaskEnvs, child_env};
+use task_env::{DotEnvTarget, OutputPath, TaskEnv, TaskEnvs, child_env};
 
 /// What the host knows about a task up front, so the schedule never waits on JS
 #[derive(Clone)]
@@ -82,6 +82,9 @@ pub struct TaskStatic {
     pub run_commands_options: Option<String>,
     /// `forkMessage`, for a task `launchTask` forks
     pub fork_message: Option<String>,
+    /// `!pipeOutputCapture`: under `NX_NATIVE_COMMAND_RUNNER=false`, its fork
+    /// writes its own output
+    pub direct_output: bool,
     /// What `getReadyWhenInputs` reads, when JSON carries it exactly
     pub ready_when: Option<Arc<ReadyWhenInputs>>,
 }
@@ -95,6 +98,8 @@ pub struct OrchestratorConfig {
     pub bail: bool,
     /// `skipNxCache` is unset or false
     pub do_not_skip_cache: bool,
+    /// `captureStderr`
+    pub capture_stderr: bool,
     pub tui_enabled: bool,
     /// `printsTaskOutput(resolvedOutputStyle)`: the style is not `summary`
     pub prints_task_output: bool,
@@ -1197,8 +1202,7 @@ impl Orchestrator {
     }
 
     /// `plan`, with `extra_env` as `launch` adds it, and the command it logs
-    /// first. None leaves the task to JS: on Windows, and a fork under
-    /// `NX_NATIVE_COMMAND_RUNNER=false`.
+    /// first. None leaves the task to JS, as on Windows.
     async fn plan_in_rust(
         self: &Rc<Self>,
         task: TaskIdx,
@@ -1214,14 +1218,14 @@ impl Orchestrator {
         }
     }
 
-    /// `planNativeFork`, and the command it logs first
+    /// `planNativeFork`, or `forkProcessLegacy` under
+    /// `NX_NATIVE_COMMAND_RUNNER=false`, and the command it logs first
     async fn plan_fork(
         self: &Rc<Self>,
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
     ) -> Option<(TaskPlan, Option<String>)> {
-        // With `NX_NATIVE_COMMAND_RUNNER=false` JS forks with a log file
-        if cfg!(windows) || self.process_env_is("NX_NATIVE_COMMAND_RUNNER", "false") {
+        if cfg!(windows) {
             return None;
         }
         let id = self.id(task);
@@ -1234,7 +1238,14 @@ impl Orchestrator {
         let Some(message) = json.strip_suffix('}') else {
             return Some(cannot_run(&id, "its fork message is not a JSON object"));
         };
-        let mut env = match self.planned_env(task, extra_env) {
+        let output_path = match self.direct_output_path(task) {
+            Some(None) => return Some(cannot_run(&id, "it has no hash to name its output file")),
+            path => path.flatten(),
+        };
+        let output = output_path
+            .as_deref()
+            .map(|path| self.output_path(task, path));
+        let mut env = match self.planned_env(task, extra_env, output.as_ref()) {
             Ok(env) => env,
             Err(e) => return Some(thrown(e)),
         };
@@ -1269,8 +1280,31 @@ impl Orchestrator {
             pty,
             command_label,
             prefix: self.prefixed_project(task),
+            output_path,
         });
         Some((plan, logged))
+    }
+
+    /// `temporaryOutputPath`, where a fork `forkProcessLegacy` gives no pipes
+    /// writes its output; `Some(None)` when it has no hash to name it by
+    fn direct_output_path(&self, task: TaskIdx) -> Option<Option<String>> {
+        let direct = self.statics[task].direct_output
+            && self.process_env_is("NX_NATIVE_COMMAND_RUNNER", "false");
+        direct.then(|| {
+            let hash = self.st.borrow().hashes[task].clone()?;
+            Some(format!(
+                "{}/terminalOutputs/{hash}",
+                self.cache.cache_directory()
+            ))
+        })
+    }
+
+    fn output_path<'a>(&self, task: TaskIdx, path: &'a str) -> OutputPath<'a> {
+        OutputPath {
+            path,
+            stream_output: self.statics[task].stream_output,
+            capture_stderr: self.config.capture_stderr,
+        }
     }
 
     /// `prefixedProject`: the project `NX_PREFIX_OUTPUT` starts streamed lines with
@@ -1312,6 +1346,7 @@ impl Orchestrator {
         &self,
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
+        output: Option<&OutputPath>,
     ) -> Result<HashMap<String, String>, String> {
         let hash = self.st.borrow().hashes[task].clone();
         let task_env = self.task_env(task)?;
@@ -1323,6 +1358,7 @@ impl Orchestrator {
             &root,
             !self.config.do_not_skip_cache,
             &self.config.process_env,
+            output,
         );
         env.extend(extra_env.clone());
         Ok(env)
@@ -1348,7 +1384,7 @@ impl Orchestrator {
                 .is_ok_and(|e| e.as_deref() == Some("nx:run-commands")))
             .then(|| cannot_run(&id, "JSON cannot carry its options exactly"));
         };
-        let base_env = match self.planned_env(task, extra_env) {
+        let base_env = match self.planned_env(task, extra_env, None) {
             Ok(env) => env,
             Err(e) => return Some(thrown(e)),
         };
@@ -1862,8 +1898,7 @@ impl Orchestrator {
         let plan = self.plan_in_rust(task, &url_env).await;
         let (outcome, planned) = if let Some((plan, logged)) = plan {
             let plan = self.throw_env_error(task, plan, is_last_task);
-            // Its exit prints nothing
-            let printed = !matches!(plan, TaskPlan::Noop | TaskPlan::Thrown { .. });
+            let printed = plan.printed_by_host();
             let warnings = self.logged_warnings(&plan);
             self.st().running_discrete.insert(task, false);
             let starting = [task];

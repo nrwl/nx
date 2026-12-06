@@ -73,7 +73,7 @@ export async function getTaskLaunchSettings(
   taskSpecificEnv: NodeJS.ProcessEnv,
   continuous: boolean
 ): Promise<TaskLaunchSettings> {
-  const pipeOutput = await pipeOutputCapture(context, task);
+  const pipeOutput = pipeOutputCapture(context, task);
   const temporaryOutputPath = context.temporaryOutputPath(task);
   const streamOutput = taskStreamsOutput(context, task, continuous);
   const env = pipeOutput
@@ -592,7 +592,7 @@ function pseudoTerminalDisabled(context: TaskLaunchContext, task: Task) {
   );
 }
 
-export async function pipeOutputCapture(
+export function pipeOutputCapture(
   context: Pick<TaskLaunchContext, 'projectGraph' | 'projects' | 'tuiEnabled'>,
   task: Task
 ) {

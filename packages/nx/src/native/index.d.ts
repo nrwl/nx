@@ -1548,6 +1548,7 @@ export interface NativeOrchestratorOptions {
   parallel: number
   bail: boolean
   doNotSkipCache: boolean
+  captureStderr: boolean
   tuiEnabled: boolean
   /** `printsTaskOutput(resolvedOutputStyle)` */
   printsTaskOutput: boolean
@@ -1600,6 +1601,11 @@ export interface NativeOrchestratorTaskStatic {
   runCommandsOptions?: string
   /** `forkMessage`, for a task `launchTask` forks */
   forkMessage?: string
+  /**
+   * `!pipeOutputCapture`: under `NX_NATIVE_COMMAND_RUNNER=false`, its fork
+   * writes its own output
+   */
+  directOutput: boolean
   /** What `getReadyWhenInputs` reads, as JSON, with its schema in `readyWhenSchemas` */
   readyWhenInputs?: string
 }

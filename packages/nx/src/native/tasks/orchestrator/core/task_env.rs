@@ -48,7 +48,14 @@ impl TaskEnv {
 /// What `getEnvVariablesForTask` holds undefined when unset
 pub const UNDEFINED_WHEN_UNSET: [&str; 2] = ["NX_SKIP_NX_CACHE", "NX_TASK_TARGET_CONFIGURATION"];
 
-/// `getEnvVariablesForTask` with no output path: the env a task's process gets
+/// Where a fork under `NX_NATIVE_COMMAND_RUNNER=false` writes its own output
+pub struct OutputPath<'a> {
+    pub path: &'a str,
+    pub stream_output: bool,
+    pub capture_stderr: bool,
+}
+
+/// `getEnvVariablesForTask`: the env a task's process gets
 pub fn child_env(
     env: &TaskEnv,
     task: &OrchestratorTask,
@@ -56,6 +63,7 @@ pub fn child_env(
     workspace_root: &str,
     skip_nx_cache: bool,
     process_env: &ProcessEnv,
+    output: Option<&OutputPath>,
 ) -> HashMap<String, String> {
     let host = &process_env.0;
     let mut res = env.to_map();
@@ -63,18 +71,20 @@ pub fn child_env(
         Some(value) => res.insert(key.to_string(), value),
         None => res.remove(key),
     };
-    // `getForceColorForChild`
-    let force_color = host.get("FORCE_COLOR").cloned().unwrap_or_else(|| {
-        if host
-            .get("NX_ORIGINAL_FORCE_COLOR")
-            .is_some_and(|v| v == "0")
-        {
-            "0".into()
-        } else {
-            "true".into()
-        }
+    // `getForceColorForChild`, which a task with an output path does not get
+    let force_color = output.is_none().then(|| {
+        host.get("FORCE_COLOR").cloned().unwrap_or_else(|| {
+            if host
+                .get("NX_ORIGINAL_FORCE_COLOR")
+                .is_some_and(|v| v == "0")
+            {
+                "0".into()
+            } else {
+                "true".into()
+            }
+        })
     });
-    set("FORCE_COLOR", Some(force_color));
+    set("FORCE_COLOR", force_color);
     set("NX_WORKSPACE_ROOT", Some(workspace_root.to_string()));
     set("NX_SKIP_NX_CACHE", skip_nx_cache.then(|| "true".into()));
     let pid = std::process::id();
@@ -99,10 +109,27 @@ pub fn child_env(
         set("NX_TERMINAL_CAPTURE_STDERR", Some("true".into()));
     }
     set("NX_TUI", Some("false".into()));
+    match output {
+        Some(output) => {
+            set("NX_TERMINAL_OUTPUT_PATH", Some(output.path.into()));
+            if output.capture_stderr {
+                set("NX_TERMINAL_CAPTURE_STDERR", Some("true".into()));
+            }
+            if output.stream_output {
+                set("NX_STREAM_OUTPUT", Some("true".into()));
+            }
+        }
+        None => {
+            for key in [
+                "NX_TERMINAL_OUTPUT_PATH",
+                "NX_STREAM_OUTPUT",
+                "NX_PREFIX_OUTPUT",
+            ] {
+                res.remove(key);
+            }
+        }
+    }
     for key in [
-        "NX_TERMINAL_OUTPUT_PATH",
-        "NX_STREAM_OUTPUT",
-        "NX_PREFIX_OUTPUT",
         "NX_SET_CLI",
         "NX_ORIGINAL_FORCE_COLOR",
         "NX_READY_SIGNAL_SOCKET",
@@ -382,13 +409,36 @@ mod tests {
             format!("1,2,{}", std::process::id()),
         );
         assert_eq!(
-            child_env(&env, &task, Some("h"), "/ws", false, &process_env),
+            child_env(&env, &task, Some("h"), "/ws", false, &process_env, None),
             want
         );
         want.insert("NX_SKIP_NX_CACHE".into(), "true".into());
         assert_eq!(
-            child_env(&env, &task, Some("h"), "/ws", true, &process_env),
+            child_env(&env, &task, Some("h"), "/ws", true, &process_env, None),
             want
+        );
+        // With an output path, JS keeps the output flags it was given
+        want.remove("FORCE_COLOR");
+        want.insert("NX_PREFIX_OUTPUT".into(), "true".into());
+        want.insert("NX_TERMINAL_OUTPUT_PATH".into(), "/out".into());
+        let output = OutputPath {
+            path: "/out",
+            stream_output: true,
+            capture_stderr: false,
+        };
+        let mut with_output = want.clone();
+        with_output.insert("NX_STREAM_OUTPUT".into(), "true".into());
+        assert_eq!(
+            child_env(
+                &env,
+                &task,
+                Some("h"),
+                "/ws",
+                true,
+                &process_env,
+                Some(&output)
+            ),
+            with_output
         );
     }
 
