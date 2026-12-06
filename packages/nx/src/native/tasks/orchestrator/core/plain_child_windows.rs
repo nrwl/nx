@@ -9,7 +9,8 @@ use std::process::ExitStatus;
 use tokio::io::AsyncRead;
 use tokio::sync::oneshot;
 
-use super::create_process::{self, Process, Spawn, Spawned, append_arg};
+use super::create_process::{self, Process, Spawn, Spawned};
+use super::windows_args::append_arg;
 
 pub(super) struct PlainChild {
     pub pid: u32,
