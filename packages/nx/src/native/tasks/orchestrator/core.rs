@@ -36,6 +36,8 @@ mod batch;
 mod batch_output;
 mod batch_worker;
 mod continuous;
+#[cfg(windows)]
+mod create_process;
 mod node_fork;
 mod output_style;
 #[cfg(windows)]

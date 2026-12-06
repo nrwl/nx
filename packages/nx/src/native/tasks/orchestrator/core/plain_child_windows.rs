@@ -4,16 +4,18 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::os::windows::process::CommandExt;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::ExitStatus;
 
 use tokio::io::AsyncRead;
-use tokio::process::Child;
 use tokio::sync::oneshot;
+
+use super::create_process::{self, Process, Spawn, Spawned, append_arg};
 
 pub(super) struct PlainChild {
     pub pid: u32,
-    process: Child,
+    process: Process,
+    stdout: Option<Output>,
+    stderr: Option<Output>,
 }
 
 /// What a child runs and how it starts
@@ -33,13 +35,16 @@ pub(super) type Output = Box<dyn AsyncRead + Unpin + Send>;
 pub(super) struct Exit(Waited);
 
 enum Waited {
-    Running(oneshot::Receiver<(io::Result<ExitStatus>, Child)>),
-    Exited(io::Result<ExitStatus>, Option<Box<Child>>),
+    Running(oneshot::Receiver<(io::Result<ExitStatus>, Option<Process>)>),
+    Exited(io::Result<ExitStatus>, Option<Process>),
     Reaped,
 }
 
-pub(super) fn inherited_stdin() -> Stdio {
-    Stdio::inherit()
+/// Nx's stdin, which every child inherits
+pub(super) struct InheritedStdin;
+
+pub(super) fn inherited_stdin() -> InheritedStdin {
+    InheritedStdin
 }
 
 /// The shell Node's `shell: true` runs
@@ -50,57 +55,84 @@ pub(super) fn shell() -> String {
         .unwrap_or_else(|| "cmd.exe".into())
 }
 
+/// With `windowsHide`, as run-commands spawns
 pub(super) fn spawn(
     command: &str,
     cwd: &str,
     env: &HashMap<String, String>,
-    stdin: Stdio,
+    _stdin: InheritedStdin,
 ) -> io::Result<PlainChild> {
     let shell = shell();
-    let mut cmd = Command::new(&shell);
+    let mut command_line = String::new();
+    append_arg(&mut command_line, &shell, true);
     // As Node: cmd.exe takes the command verbatim, any other shell `-c`
     if is_cmd(&shell) {
-        cmd.raw_arg(format!("/d /s /c \"{command}\""));
+        command_line.push_str(&format!(" /d /s /c \"{command}\""));
     } else {
-        cmd.args(["-c", command]);
+        command_line.push_str(" -c ");
+        append_arg(&mut command_line, command, false);
     }
-    start(cmd, cwd, env, stdin, false)
+    start(Spawn {
+        application: application(&shell),
+        command_line,
+        cwd,
+        env,
+        inherit_output: false,
+        hide: true,
+    })
 }
 
 pub(super) fn spawn_with(launch: Launch) -> io::Result<PlainChild> {
-    let Some((program, args)) = launch.argv.split_first() else {
+    let Some(program) = launch.argv.first() else {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "no program"));
     };
-    let mut cmd = Command::new(program);
-    cmd.args(args);
-    let stdin = inherited_stdin();
-    start(cmd, launch.cwd, launch.env, stdin, launch.inherit_output)
+    if program.contains('"') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a program path cannot hold a quote",
+        ));
+    }
+    let mut command_line = String::new();
+    for (i, arg) in launch.argv.iter().enumerate() {
+        if i > 0 {
+            command_line.push(' ');
+        }
+        append_arg(&mut command_line, arg, i == 0);
+    }
+    start(Spawn {
+        application: application(program),
+        command_line,
+        cwd: launch.cwd,
+        env: launch.env,
+        inherit_output: launch.inherit_output,
+        hide: false,
+    })
 }
 
-fn start(
-    mut cmd: Command,
-    cwd: &str,
-    env: &HashMap<String, String>,
-    stdin: Stdio,
-    inherit_output: bool,
-) -> io::Result<PlainChild> {
-    let output = || {
-        if inherit_output {
-            Stdio::inherit()
-        } else {
-            Stdio::piped()
-        }
+/// A full path is started as it is; anything else `CreateProcessW` looks up
+fn application(program: &str) -> Option<&str> {
+    let bytes = program.as_bytes();
+    let drive = bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    (drive && matches!(bytes[2], b'\\' | b'/') || program.starts_with("\\\\")).then_some(program)
+}
+
+fn start(spawn: Spawn) -> io::Result<PlainChild> {
+    let env = super::task_env::windows_env(spawn.env);
+    let Spawned {
+        pid,
+        process,
+        stdout,
+        stderr,
+    } = create_process::spawn(Spawn { env: &env, ..spawn })?;
+    let output = |file: Option<std::fs::File>| {
+        file.map(|f| Box::new(tokio::fs::File::from_std(f)) as Output)
     };
-    cmd.current_dir(cwd)
-        .env_clear()
-        .envs(super::task_env::windows_env(env))
-        .stdin(stdin)
-        .stdout(output())
-        .stderr(output());
-    let process = tokio::process::Command::from(cmd).spawn()?;
-    // tokio forgets the pid only once it sees the exit
-    let pid = process.id().unwrap_or_default();
-    Ok(PlainChild { pid, process })
+    Ok(PlainChild {
+        pid,
+        process,
+        stdout: output(stdout),
+        stderr: output(stderr),
+    })
 }
 
 /// Node's `/^(?:.*\\)?cmd(?:\.exe)?$/i`
@@ -113,30 +145,20 @@ impl PlainChild {
     /// Its output, and its exit. `forget` runs if the exit is dropped before
     /// the child exits, before its handle frees the pid.
     pub fn watch(
-        mut self,
+        self,
         forget: impl FnOnce() + Send + 'static,
     ) -> (Option<Output>, Option<Output>, Exit) {
-        let stdout = self
-            .process
-            .stdout
-            .take()
-            .map(|out| Box::new(out) as Output);
-        let stderr = self
-            .process
-            .stderr
-            .take()
-            .map(|err| Box::new(err) as Output);
         let (exited_tx, exited) = oneshot::channel();
-        let mut process = self.process;
+        let process = self.process;
         tokio::spawn(async move {
-            let status = process.wait().await;
+            let (status, process) = process.wait().await;
             // Nothing waits for it any more
             if let Err((_, process)) = exited_tx.send((status, process)) {
                 forget();
                 drop(process);
             }
         });
-        (stdout, stderr, Exit(Waited::Running(exited)))
+        (self.stdout, self.stderr, Exit(Waited::Running(exited)))
     }
 }
 
@@ -145,7 +167,7 @@ impl Exit {
     pub async fn exited(&mut self) {
         if let Waited::Running(exited) = &mut self.0 {
             self.0 = match exited.await {
-                Ok((status, process)) => Waited::Exited(status, Some(Box::new(process))),
+                Ok((status, process)) => Waited::Exited(status, process),
                 Err(_) => Waited::Exited(Err(io::Error::other("its wait ended")), None),
             };
         }
