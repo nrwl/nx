@@ -90,7 +90,8 @@ pub struct NativeOrchestratorTaskStatic {
     pub env_owner_target: Option<Vec<String>>,
     /// Whether its output streams as it comes, for its output style
     pub stream_output: bool,
-    /// What `runCommandsOptionsForTask` merges, as JSON, when JSON carries it exactly
+    /// The options `runTask` combines for a run-commands task, as JSON, when
+    /// JSON carries them exactly
     pub run_commands_options: Option<String>,
     /// `forkMessage`, for any task that runs something
     pub fork_message: Option<String>,

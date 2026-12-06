@@ -3,8 +3,8 @@ import type { Task } from '../config/task-graph';
 import { getTargetConfigurationForTask } from './utils';
 
 /**
- * What `runCommandsOptionsForTask` merges, as JSON for the native
- * orchestrator. Undefined unless JSON carries it exactly.
+ * The options `runTask` combines for a run-commands task, as JSON for the
+ * native orchestrator. Undefined unless JSON carries them exactly.
  */
 export function runCommandsOptionsJson(
   projectGraph: ProjectGraph,

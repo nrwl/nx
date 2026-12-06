@@ -91,8 +91,8 @@ pub fn combine_options_for_executor(
     }
 }
 
-/// `runCommandsOptionsForTask`, from the JSON of `{ overrides, configuration,
-/// options, configurations }`
+/// The options `runTask` combines for a run-commands task, from the JSON of
+/// `{ overrides, configuration, options, configurations }`
 pub fn run_commands_options(input: &str, verbose: bool) -> Result<Object, PlanError> {
     let task: JsValue = serde_json::from_str(input).map_err(|e| e.to_string())?;
     match combine_options_for_executor(&task, &RUN_COMMANDS_SCHEMA, None, None, verbose) {

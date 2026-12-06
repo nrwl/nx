@@ -83,7 +83,7 @@ pub struct TaskStatic {
     pub env_owner_target: Option<(String, Option<String>)>,
     /// `taskStreamsOutput`
     pub stream_output: bool,
-    /// What `runCommandsOptionsForTask` merges, as JSON, for a run-commands task
+    /// The options `runTask` combines for a run-commands task, as JSON
     pub run_commands_options: Option<String>,
     /// `forkMessage`, for any task that runs something
     pub fork_message: Option<String>,
@@ -440,8 +440,8 @@ async fn retrying<T, E: std::fmt::Debug, F: std::future::Future<Output = Result<
     }
 }
 
-/// Restores all in one call, or, if that fails, each on its own with retries,
-/// as `DbCache.copyFilesFromCacheBatch` does
+/// Restores all in one call, or, if that fails, each on its own with
+/// `copyFilesFromCache`'s retries
 async fn restore_outputs(
     cache: &Arc<dyn LocalCache>,
     entries: Vec<CacheRestore>,
@@ -1233,7 +1233,7 @@ impl Orchestrator {
         }
     }
 
-    /// The fork `launchTask` makes, or `forkProcessLegacy`'s under
+    /// The fork `runTask` makes, or `forkProcessLegacy`'s under
     /// `NX_NATIVE_COMMAND_RUNNER=false`, and the command it logs first
     async fn plan_fork(
         self: &Rc<Self>,
@@ -1263,7 +1263,8 @@ impl Orchestrator {
         };
         let stream_output = self.statics[task].stream_output;
         let tui = self.config.tui_enabled;
-        // `forksOnPseudoTerminal`, with `pseudoTerminalDisabled`
+        // `forkProcess`'s pty choice, with `runTaskInForkedProcess`'
+        // `disablePseudoTerminal`
         let pty = self.config.pty_supported
             && (tui || (self.config.initiating_project.is_some() && !t.continuous))
             && (tui || (stream_output && self.prefixed_project(task).is_none()));
@@ -1349,7 +1350,7 @@ impl Orchestrator {
             .is_some_and(|v| v == value)
     }
 
-    /// The env `launchTask` starts a task with, which pipes its output while
+    /// The env `runTask` starts a task with, which pipes its output while
     /// the native command runner is on
     fn planned_env(
         &self,
@@ -1373,9 +1374,9 @@ impl Orchestrator {
         Ok(env)
     }
 
-    /// What `launchTask` runs or throws for a run-commands task, and the
+    /// What `runTask` runs or throws for a run-commands task, and the
     /// command it logs first. None for any other task, or one forked through
-    /// run-executor: under `NX_RUN_COMMANDS_DIRECTLY=false`, as `launchTask`
+    /// run-executor: under `NX_RUN_COMMANDS_DIRECTLY=false`, as `runTask`
     /// forks it, and on Windows, as this port reads paths and `PATH` as posix
     /// does.
     fn plan_run_commands(
@@ -1448,7 +1449,7 @@ impl Orchestrator {
         Some((TaskPlan::Commands(plan), logged))
     }
 
-    /// Run-commands' warnings, which `launchTask` logs without the TUI
+    /// Run-commands' warnings, which `runTask` logs without the TUI
     fn logged_warnings(&self, plan: &TaskPlan) -> Vec<String> {
         match plan {
             TaskPlan::Commands(CommandsPlan { warnings, .. })
@@ -1894,7 +1895,7 @@ impl Orchestrator {
         result
     }
 
-    /// `launchTask`'s `isLastTask`: it gets the pty when the TUI is off
+    /// Whether `runTask` gives run-commands the pty when the TUI is off
     pub(super) fn is_last_task(&self) -> bool {
         !self.schedule.borrow().has_tasks() && self.st.borrow().running_continuous.is_empty()
     }
@@ -2673,7 +2674,7 @@ fn cannot_run(task_id: &str, reason: &str) -> (TaskPlan, Option<String>) {
     thrown(cannot_run_message(task_id, reason))
 }
 
-/// A plan that fails the task with `message`, as a throw in `launchTask` does
+/// A plan that fails the task with `message`, as a throw in `runTask` does
 fn thrown(message: String) -> (TaskPlan, Option<String>) {
     let plan = TaskPlan::Thrown {
         error: JsError::error(message),
