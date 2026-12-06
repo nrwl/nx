@@ -667,6 +667,7 @@ impl HostCalls<'_> {
         terminal_output: &str,
         readiness_failure: Option<&str>,
         print: bool,
+        written_by_child: bool,
     ) -> anyhow::Result<()> {
         self.call_unit(
             "continuousTaskOutput",
@@ -676,6 +677,7 @@ impl HostCalls<'_> {
                 "terminalOutput": terminal_output,
                 "readinessFailure": readiness_failure,
                 "print": print,
+                "writtenByChild": written_by_child,
             }),
         )
         .await

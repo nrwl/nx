@@ -638,6 +638,7 @@ impl Orchestrator {
         let id = self.id(task);
         let plan = self.throw_env_error(task, plan, is_last_task);
         let printed = plan.printed_by_host();
+        let written = matches!(&plan, TaskPlan::Fork(fork) if fork.output_path.is_some());
         let warn = async {
             if let Some(reason) = &unchecked {
                 handle.wait_started().await;
@@ -691,7 +692,7 @@ impl Orchestrator {
             let failure = self.readiness_failure_reason(task);
             if let Err(e) = self
                 .calls()
-                .continuous_task_output(&id, code, &output, failure.as_deref(), printed)
+                .continuous_task_output(&id, code, &output, failure.as_deref(), printed, written)
                 .await
             {
                 let _ = self
@@ -1731,7 +1732,7 @@ impl Orchestrator {
         }
     }
 
-    /// `sharedReadinessCheck`, here where this thread reads the `readyWhen`
+    /// `getReadinessCheck` for a task another process runs, read here
     async fn shared_readiness_check(&self, task: TaskIdx) -> anyhow::Result<SharedCheck> {
         let id = self.id(task);
         let Some(inputs) = &self.statics[task].ready_when else {

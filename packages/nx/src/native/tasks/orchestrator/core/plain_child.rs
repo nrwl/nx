@@ -1,5 +1,5 @@
-//! Starts a plain child as libuv does: stdin inherited, output piped,
-//! optionally in a session of its own and with an fd on 3. `spawn` is
+//! Starts a plain child as libuv does: stdin inherited, output piped or Nx's
+//! own, optionally in a session of its own and with an fd on 3. `spawn` is
 //! `RunningNodeProcess`'s `/bin/sh -c`. It uses posix_spawn where libc
 //! allows, since a fork copies the page tables of the whole Node process.
 
@@ -511,6 +511,44 @@ mod tests {
         assert!(out.is_empty() && started.elapsed() < std::time::Duration::from_millis(400));
         wait_exit(child.pid).unwrap();
         assert!(reap(child.pid).unwrap().success());
+    }
+
+    #[test]
+    fn a_child_given_nx_output_writes_nx_own_fds() {
+        if std::env::var_os("NX_PLAIN_CHILD_INHERIT").is_some() {
+            unsafe {
+                let flags = libc::fcntl(1, libc::F_GETFL);
+                assert_ne!(libc::fcntl(1, libc::F_SETFL, flags | libc::O_NONBLOCK), -1);
+            }
+            let env = env();
+            let child = spawn_with(Launch {
+                argv: sh("echo to-nx-stdout; echo to-nx-stderr >&2"),
+                inherit_output: true,
+                ..shell("", &env)
+            })
+            .unwrap();
+            wait_exit(child.pid).unwrap();
+            assert!(reap(child.pid).unwrap().success());
+            let flags = unsafe { libc::fcntl(1, libc::F_GETFL) };
+            assert_eq!(flags & libc::O_NONBLOCK, 0, "fd 1 is still non-blocking");
+            return;
+        }
+        // Run again in a child of its own, whose fd 1 and 2 are pipes read here
+        let name = format!(
+            "{}::a_child_given_nx_output_writes_nx_own_fds",
+            module_path!().split_once("::").unwrap().1
+        );
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--nocapture"])
+            .env("NX_PLAIN_CHILD_INHERIT", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{stdout}\n{stderr}");
+        assert!(stdout.contains("to-nx-stdout\n"), "{stdout}");
+        assert!(stderr.contains("to-nx-stderr\n"), "{stderr}");
+        assert!(stdout.contains("1 passed"), "{stdout}");
     }
 
     /// Node's IPC stdio: the child reads and writes fd 3

@@ -956,19 +956,22 @@ export class NativeTaskOrchestrator {
     terminalOutput,
     readinessFailure,
     print,
+    writtenByChild,
   }: {
     taskId: string;
     code: number;
     terminalOutput: string;
     readinessFailure?: string | null;
     print: boolean;
+    writtenByChild: boolean;
   }) {
     try {
       const task = this.task(taskId);
       if (print) {
         this.printPlannedTaskOutput({ taskId, code, terminalOutput });
       }
-      if (task.hash) {
+      // As the runner of a fork that writes its own output leaves its file
+      if (task.hash && !writtenByChild) {
         writeFileSync(this.cache.temporaryOutputPath(task), terminalOutput);
         this.tasksWithPersistedOutput.add(taskId);
       }
@@ -1918,6 +1921,7 @@ export class NativeTaskOrchestrator {
       terminalOutput: string;
       readinessFailure: string | null;
       print: boolean;
+      writtenByChild: boolean;
     }) => this.continuousTaskOutput(args),
 
     // Called once the task's process has started: the TUI replaces the task's
