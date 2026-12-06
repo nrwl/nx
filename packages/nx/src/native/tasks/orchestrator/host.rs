@@ -251,6 +251,26 @@ pub struct BatchTaskReport {
     pub end_time: Option<f64>,
 }
 
+/// `printBatchFold`'s fold, which JS writes with `output.logBatchGroup`
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchFold<'a> {
+    pub label: String,
+    /// For the group's icon
+    pub worst: TaskStatus,
+    pub captured_output_path: Option<&'a str>,
+    pub trailer: Option<&'a str>,
+    /// The tasks given a line pointing at the fold
+    pub redirects: Vec<BatchRedirect<'a>>,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchRedirect<'a> {
+    pub task_id: &'a str,
+    pub status: TaskStatus,
+}
+
 /// How a batch's worker ended
 #[derive(Debug, Default)]
 pub struct BatchEnd {
@@ -524,7 +544,7 @@ impl HostCalls<'_> {
     }
 
     /// A `CompleteBatchExecution` message, as the JSON the worker sent, parsed
-    /// in the worker's order
+    /// in the worker's order. JS sets each task's times on its `Task`.
     pub async fn batch_results(&self, message: &str) -> anyhow::Result<Vec<BatchTaskReport>> {
         self.call("batchResults", json!({ "message": message }))
             .await
@@ -552,16 +572,6 @@ impl HostCalls<'_> {
         .await
     }
 
-    /// Sets each task's times on its `Task`, as reported
-    pub async fn set_task_times(&self, reports: &[BatchTaskReport]) -> anyhow::Result<()> {
-        let times: Vec<_> = reports
-            .iter()
-            .map(|r| json!({ "taskId": r.task_id, "startTime": r.start_time, "endTime": r.end_time }))
-            .collect();
-        self.call_unit("setTaskTimes", json!({ "times": times }))
-            .await
-    }
-
     /// `lifeCycle.batchOutputAvailable`
     pub async fn batch_output_available(&self, batch_id: &str, path: &str) -> anyhow::Result<()> {
         self.call_unit(
@@ -571,14 +581,28 @@ impl HostCalls<'_> {
         .await
     }
 
-    pub async fn batch_capture_failed(
+    /// Writes a batch's fold, if any, then prints each task through the life
+    /// cycle, as `renderBatchOutputSafely` does. One call, so no other output
+    /// lands inside the fold.
+    pub async fn render_batch(
         &self,
-        executor_name: &str,
-        reason: &str,
+        batch_id: &str,
+        fold: Option<&BatchFold<'_>>,
+        prints: &[&TaskResult],
     ) -> anyhow::Result<()> {
+        let prints: Vec<_> = prints
+            .iter()
+            .map(|r| {
+                json!({
+                    "taskId": r.task_id,
+                    "status": r.status,
+                    "terminalOutput": r.terminal_output.as_deref().unwrap_or_default(),
+                })
+            })
+            .collect();
         self.call_unit(
-            "batchCaptureFailed",
-            json!({ "executorName": executor_name, "reason": reason }),
+            "renderBatch",
+            json!({ "batchId": batch_id, "fold": fold, "prints": prints }),
         )
         .await
     }

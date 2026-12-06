@@ -34,13 +34,6 @@ export function mintBatchCapturePath(batchId: string): string {
   );
 }
 
-export function warnBatchCaptureFailed(executorName: string, reason: string) {
-  output.warn({
-    title: `Could not capture batch output for ${executorName}`,
-    bodyLines: [reason, 'Streaming the rest of it live instead.'],
-  });
-}
-
 export class BatchProcess {
   private exitCallbacks: Array<(code: number) => void> = [];
   private batchResultsCallbacks: Array<(results: BatchResults) => void> = [];
@@ -261,7 +254,10 @@ export class BatchProcess {
       return;
     }
     this.capturedOutputWarned = true;
-    warnBatchCaptureFailed(this.executorName, reason);
+    output.warn({
+      title: `Could not capture batch output for ${this.executorName}`,
+      bodyLines: [reason, 'Streaming the rest of it live instead.'],
+    });
   }
 
   /**
