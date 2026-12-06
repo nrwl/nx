@@ -4,7 +4,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { relayFork } from './native-fork-relay';
 
-// Unix sockets stand in for the named pipes: `net` treats both alike
+// `net` treats unix sockets and named pipes alike
 describe('relayFork', () => {
   let dir: string;
   const servers: Server[] = [];
@@ -18,7 +18,10 @@ describe('relayFork', () => {
   });
 
   const listen = (name: string): [string, Promise<Socket>] => {
-    const path = join(dir, name);
+    const path =
+      process.platform === 'win32'
+        ? `\\\\.\\pipe\\nx-relay-${process.pid}-${Math.random()}-${name}`
+        : join(dir, name);
     const server = createServer();
     servers.push(server);
     const accepted = new Promise<Socket>((resolve) =>
@@ -70,8 +73,54 @@ describe('relayFork', () => {
         .map((l) => JSON.parse(l))
     ).toEqual([
       { got: { run: 'a b' }, execArgv: ['--no-warnings'] },
-      { last: ' ' },
+      { last: '\u2028' },
     ]);
+  });
+
+  it('should pass on messages that span chunks or share one', async () => {
+    const [toParentPath, toParent] = listen('to-parent');
+    const [toChildPath, toChild] = listen('to-child');
+    const child = script(`
+      const got = [];
+      process.on('message', (message) => {
+        got.push(message);
+        if (got.length === 2) process.send(got, () => process.exit(0));
+      });
+    `);
+
+    const { exit } = relay([child], toParentPath, toChildPath);
+    const parent = await toChild;
+    parent.write('{"a":');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    parent.write('1}\n{"b":2}\n');
+    let received = '';
+    (await toParent).on('data', (chunk) => (received += chunk));
+
+    expect(await exit).toBe(0);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(JSON.parse(received)).toEqual([{ a: 1 }, { b: 2 }]);
+  });
+
+  it('should exit once the parent closes its pipe after its child exited', async () => {
+    const [toParentPath, toParent] = listen('to-parent');
+    const [toChildPath, toChild] = listen('to-child');
+    // The grandchild holds the channel open past the child's exit
+    const child = script(`
+      const { spawn } = require('child_process');
+      const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+        stdio: ['ignore', 'ignore', 'ignore', 3],
+      });
+      process.send(holder.pid, () => process.exit(5));
+    `);
+
+    const { child: forked, exit } = relay([child], toParentPath, toChildPath);
+    let holder = 0;
+    (await toParent).on('data', (chunk) => (holder = Number(chunk)));
+    await new Promise((resolve) => forked.once('exit', resolve));
+    (await toChild).end();
+
+    expect(await exit).toBe(5);
+    process.kill(holder);
   });
 
   it('should disconnect its child once the parent closes its pipe', async () => {
@@ -81,6 +130,7 @@ describe('relayFork', () => {
 
     const { exit } = relay([child], toParentPath, toChildPath);
     await toParent;
+    // As Rust dropping its pipe: a named pipe has no half-close
     (await toChild).end();
 
     expect(await exit).toBe(4);

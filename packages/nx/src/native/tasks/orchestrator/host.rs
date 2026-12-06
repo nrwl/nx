@@ -215,7 +215,7 @@ pub struct BatchStart {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchFork {
-    /// `[execPath, ...execArgv, worker]`
+    /// `forkedNodeArgv(worker)`
     pub argv: Vec<String>,
     pub cwd: String,
     pub env: HashMap<String, String>,
