@@ -1537,6 +1537,8 @@ export interface NativeBatchMode {
 /** What `endCommand` wrote before a life cycle threw, and what it threw */
 export interface NativeCommandEnd {
   writes: Array<NativeLifeCycleWrite>
+  /** Set once the telemetry life cycle's turn comes */
+  telemetry?: NativeTaskCounts
   error?: string
 }
 
@@ -1676,6 +1678,13 @@ export interface NativeStartOutcome {
   /** Another Nx process runs it */
   shared: boolean
   terminalOutput: string
+}
+
+/** What `TaskTelemetryLifeCycle` counts, for JS's `task-execution` measure */
+export interface NativeTaskCounts {
+  taskCount: number
+  cachedTaskCount: number
+  projectCount: number
 }
 
 export interface NativeTaskResult {

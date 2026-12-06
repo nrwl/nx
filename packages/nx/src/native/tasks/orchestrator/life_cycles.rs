@@ -5,6 +5,7 @@
 
 mod profiling;
 mod run_information;
+mod telemetry;
 mod timings;
 
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -32,20 +33,28 @@ pub struct NativeLifeCycleWrite {
     pub stderr: bool,
 }
 
+/// What `TaskTelemetryLifeCycle` counts, for JS's `task-execution` measure
+#[napi(object)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativeTaskCounts {
+    pub task_count: u32,
+    pub cached_task_count: u32,
+    pub project_count: u32,
+}
+
 /// What `endCommand` wrote before a life cycle threw, and what it threw
 #[napi(object)]
+#[derive(Default)]
 pub struct NativeCommandEnd {
     pub writes: Vec<NativeLifeCycleWrite>,
+    /// Set once the telemetry life cycle's turn comes
+    pub telemetry: Option<NativeTaskCounts>,
     pub error: Option<String>,
 }
 
 trait LifeCycle: Send {
     fn start_command(&mut self, _now: f64) {}
-    fn end_command(
-        &mut self,
-        _now: f64,
-        _out: &mut Vec<NativeLifeCycleWrite>,
-    ) -> Result<(), String> {
+    fn end_command(&mut self, _now: f64, _out: &mut NativeCommandEnd) -> Result<(), String> {
         Ok(())
     }
     fn start_tasks(&mut self, _tasks: &[&Task], _group_id: usize, _now: f64) {}
@@ -114,6 +123,7 @@ impl NativeLifeCycles {
         if let Some(file) = options.profile_file {
             set.push(Box::new(profiling::Profiling::new(file.into())));
         }
+        set.push(Box::new(telemetry::Telemetry::default()));
         Self {
             set: LifeCycles(Arc::new(Mutex::new(set))),
         }
@@ -131,15 +141,14 @@ impl NativeLifeCycles {
     #[napi]
     pub fn end_command(&self) -> NativeCommandEnd {
         let now = now_ms();
-        let mut writes = vec![];
-        let mut error = None;
+        let mut end = NativeCommandEnd::default();
         for l in self.set.lock().iter_mut() {
-            if let Err(e) = l.end_command(now, &mut writes) {
-                error = Some(e);
+            if let Err(e) = l.end_command(now, &mut end) {
+                end.error = Some(e);
                 break;
             }
         }
-        NativeCommandEnd { writes, error }
+        end
     }
 }
 
