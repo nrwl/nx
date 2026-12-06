@@ -1,7 +1,7 @@
 //! The life cycles the native orchestrator calls itself. JS's composite holds
-//! them as one `NativeLifeCycles`, where the JS ones they replace sat, and
-//! calls only `startCommand` and `endCommand`; the orchestrator thread feeds
-//! them every task.
+//! them as one `NativeLifeCycles`, right after the runner's own life cycle,
+//! and calls only `startCommand` and `endCommand`; the orchestrator thread
+//! feeds them every task.
 
 mod history;
 mod profiling;
@@ -44,6 +44,9 @@ pub struct NativeTaskCounts {
     pub task_count: u32,
     pub cached_task_count: u32,
     pub project_count: u32,
+    /// When telemetry's turn came, in milliseconds since the epoch, where
+    /// `task-execution` ends
+    pub ended_at: f64,
 }
 
 /// What `endCommand` wrote before a life cycle threw, and what it threw
@@ -205,6 +208,32 @@ pub(super) mod tests {
 
     pub(crate) fn iso(ms: f64) -> String {
         iso_string(ms)
+    }
+
+    struct Throws(&'static str);
+
+    impl LifeCycle for Throws {
+        fn end_command(&mut self, _now: f64, out: &mut NativeCommandEnd) -> Result<(), String> {
+            out.writes.push(NativeLifeCycleWrite {
+                text: self.0.into(),
+                stderr: false,
+            });
+            Err(format!("{} threw", self.0))
+        }
+    }
+
+    #[test]
+    fn end_command_stops_at_the_first_life_cycle_that_throws() {
+        let life_cycles = NativeLifeCycles {
+            set: LifeCycles(Arc::new(Mutex::new(vec![
+                Box::new(Throws("first")),
+                Box::new(Throws("second")),
+            ]))),
+        };
+        let end = life_cycles.end_command();
+        assert_eq!(end.error.as_deref(), Some("first threw"));
+        let written: Vec<&str> = end.writes.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(written, ["first"]);
     }
 
     #[test]

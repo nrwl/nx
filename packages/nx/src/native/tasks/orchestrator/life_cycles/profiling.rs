@@ -108,16 +108,14 @@ impl LifeCycle for Profiling {
     }
 
     fn end_command(&mut self, _now: f64, out: &mut NativeCommandEnd) -> Result<(), String> {
-        let write = || -> std::io::Result<()> {
-            if let Some(dir) = self.file.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            std::fs::write(
-                &self.file,
-                JsValue::Array(self.profile.clone()).stringify_pretty(),
-            )
-        };
-        write().map_err(|e| format!("{e}, open '{}'", self.file.display()))?;
+        if let Some(dir) = self.file.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{e}, mkdir '{}'", dir.display()))?;
+        }
+        std::fs::write(
+            &self.file,
+            JsValue::Array(self.profile.clone()).stringify_pretty(),
+        )
+        .map_err(|e| format!("{e}, open '{}'", self.file.display()))?;
         out.writes.push(NativeLifeCycleWrite {
             text: format!("Performance Profile: {}\n", self.file.display()),
             stderr: false,
