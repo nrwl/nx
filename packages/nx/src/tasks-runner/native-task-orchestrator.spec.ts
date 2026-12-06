@@ -327,6 +327,49 @@ describe('NativeTaskOrchestrator', () => {
     }
   });
 
+  it('sends a fork message for run-commands on Windows only', () => {
+    const projects = {
+      web: {
+        root: 'web',
+        targets: {
+          lint: { executor: 'nx:run-commands', options: { command: 'x' } },
+        },
+      },
+    };
+    const projectGraph = {
+      nodes: { web: { name: 'web', type: 'lib', data: projects.web } },
+      dependencies: {},
+    };
+    const orchestrator = orchestratorWith({
+      projectGraph,
+      projects,
+      forkedProcessTaskRunner: { verbose: false },
+    });
+    const forkMessage = () =>
+      orchestrator.readTaskStatic(
+        {
+          id: 'web:lint',
+          target: { project: 'web', target: 'lint' },
+          outputs: [],
+          overrides: {},
+        },
+        false
+      ).forkMessage;
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+
+    expect(forkMessage()).toBeUndefined();
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      expect(JSON.parse(forkMessage())).toEqual({
+        targetDescription: { project: 'web', target: 'lint' },
+        overrides: {},
+        isVerbose: false,
+      });
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+  });
+
   it('should kill the children Rust holds before ending its thread on dispose', async () => {
     const calls: string[] = [];
     const orchestrator = orchestratorWith({

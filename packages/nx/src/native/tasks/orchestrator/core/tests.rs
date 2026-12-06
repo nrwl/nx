@@ -4925,11 +4925,34 @@ fn a_watch_that_cannot_read_the_rows_warns_once_and_keeps_polling() {
 #[test]
 fn cleanup_detaches_from_a_server_another_process_runs() {
     let workspace = tempfile::tempdir().unwrap();
-    let running = Rc::new(Cell::new(true));
-    run_server(
-        served_elsewhere(workspace.path(), &running),
-        async |host, _| logged_message(host, WAITING_ELSEWHERE).await,
+    let polls = Rc::new(Cell::new(0));
+    let host = FakeHost {
+        rows: RefCell::new(Some(Box::new(ServeElsewhereWhile(
+            Rc::new(Cell::new(true)),
+            Rc::clone(&polls),
+        )))),
+        ..planned_server(workspace.path(), json!({ "port": 4999 }), SERVING)
+    };
+    let (host, o) = orchestrator(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("serve", NONE), ("slowest", &["~serve"])],
+        1,
+        false,
     );
+    block_on(async {
+        o.init().await.unwrap();
+        o.run_loops(1, 1).await.unwrap();
+        logged_message(&host, WAITING_ELSEWHERE).await;
+        o.request_stop();
+        o.cleanup().await.unwrap();
+        // Its rows are no longer read
+        let read = polls.get();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(polls.get(), read);
+    });
 }
 
 #[test]

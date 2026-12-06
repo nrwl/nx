@@ -112,8 +112,7 @@ pub(super) struct ContinuousEntry {
 
 /// What `startContinuousTask` hands back
 pub enum StartOutcome {
-    /// `runningTasks` has its handle if JS started it; otherwise a
-    /// `NativeRunningTask` stands for it
+    /// A `NativeRunningTask` stands for it
     Started,
     /// Another Nx process runs it, which this thread watches: a
     /// `SharedRunningTask` stands for it
@@ -638,8 +637,8 @@ impl Orchestrator {
 
     // region exit
 
-    /// `handleContinuousTaskExit`, for an exit the host reports or a planned
-    /// run's
+    /// `handleContinuousTaskExit`, for a planned run's exit or a shared task's
+    /// detach
     pub async fn handle_continuous_task_exit(
         self: &Rc<Self>,
         task: TaskIdx,
