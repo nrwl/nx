@@ -52,7 +52,7 @@ pub const UNDEFINED_WHEN_UNSET: [&str; 2] = ["NX_SKIP_NX_CACHE", "NX_TASK_TARGET
 pub fn child_env(
     env: &TaskEnv,
     task: &OrchestratorTask,
-    hash: &str,
+    hash: Option<&str>,
     workspace_root: &str,
     skip_nx_cache: bool,
     process_env: &ProcessEnv,
@@ -93,7 +93,7 @@ pub fn child_env(
     set("NX_TASK_TARGET_PROJECT", Some(task.project.clone()));
     set("NX_TASK_TARGET_TARGET", Some(task.target.clone()));
     set("NX_TASK_TARGET_CONFIGURATION", task.configuration.clone());
-    set("NX_TASK_HASH", Some(hash.to_string()));
+    set("NX_TASK_HASH", hash.map(str::to_string));
     set("LERNA_PACKAGE_NAME", Some(task.project.clone()));
     if task.target == "test" {
         set("NX_TERMINAL_CAPTURE_STDERR", Some("true".into()));
@@ -382,11 +382,14 @@ mod tests {
             format!("1,2,{}", std::process::id()),
         );
         assert_eq!(
-            child_env(&env, &task, "h", "/ws", false, &process_env),
+            child_env(&env, &task, Some("h"), "/ws", false, &process_env),
             want
         );
         want.insert("NX_SKIP_NX_CACHE".into(), "true".into());
-        assert_eq!(child_env(&env, &task, "h", "/ws", true, &process_env), want);
+        assert_eq!(
+            child_env(&env, &task, Some("h"), "/ws", true, &process_env),
+            want
+        );
     }
 
     #[test]

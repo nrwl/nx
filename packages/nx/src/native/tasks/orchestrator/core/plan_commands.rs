@@ -124,9 +124,6 @@ pub fn plan_plain_commands(
     options: &Object,
     cx: &mut PlanContext,
 ) -> Result<CommandsPlan, PlanError> {
-    if cfg!(windows) {
-        return Err("Windows runs commands through JS".into());
-    }
     let cwd = calculate_cwd(options.get("cwd"), cx.root)?;
 
     // `normalizeOptions`
@@ -476,7 +473,7 @@ fn process_env(
     cx: &mut PlanContext,
 ) -> Result<HashMap<String, String>, PlanError> {
     if !cwd.starts_with('/') {
-        return Err("npm-run-path resolves a relative cwd against the process's".into());
+        return Err("npm-run-path resolves a relative cwd against the process's own".into());
     }
     let mut local = npm_run_path_env(cwd, &cx.base_env, cx.exec_path);
     let env_file = options.get("envFile").filter(|f| f.truthy());
