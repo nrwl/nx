@@ -1759,7 +1759,13 @@ impl Orchestrator {
             None => return Err("Nx gave this run no socket for ready signals".into()),
         };
         let server = Rc::clone(self.st().ready_signal.get_or_insert_with(|| {
-            let max_message_size = self.config.process_env.0.get("NX_MAX_MESSAGE_SIZE");
+            let max_message_size = plan_commands::read_env(
+                &self.config.process_env.0,
+                "NX_MAX_MESSAGE_SIZE",
+                cfg!(windows),
+            )
+            .ok()
+            .flatten();
             Rc::new(ReadySignalServer::new(
                 path.clone(),
                 max_message_size.map(String::as_str),

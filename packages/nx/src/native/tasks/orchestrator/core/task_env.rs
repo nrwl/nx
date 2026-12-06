@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use super::plan_commands::read_env;
 use crate::native::tasks::dotenv::{DotEnvFiles, EnvVars, ROOT_DOT_ENV_FILES, Signature};
 use crate::native::tasks::orchestrator::graph::OrchestratorTask;
 
@@ -72,12 +73,11 @@ pub fn child_env(
         None => res.remove(key),
     };
     // `getForceColorForChild`, which a task with an output path does not get
+    // Windows reads env names in any case
+    let host_env = |key| read_env(host, key, cfg!(windows)).ok().flatten();
     let force_color = output.is_none().then(|| {
-        host.get("FORCE_COLOR").cloned().unwrap_or_else(|| {
-            if host
-                .get("NX_ORIGINAL_FORCE_COLOR")
-                .is_some_and(|v| v == "0")
-            {
+        host_env("FORCE_COLOR").cloned().unwrap_or_else(|| {
+            if host_env("NX_ORIGINAL_FORCE_COLOR").is_some_and(|v| v == "0") {
                 "0".into()
             } else {
                 "true".into()
@@ -91,10 +91,7 @@ pub fn child_env(
     set(
         "NX_INVOCATION_ANCESTOR_PIDS",
         Some(
-            match host
-                .get("NX_INVOCATION_ANCESTOR_PIDS")
-                .filter(|p| !p.is_empty())
-            {
+            match host_env("NX_INVOCATION_ANCESTOR_PIDS").filter(|p| !p.is_empty()) {
                 Some(inherited) => format!("{inherited},{pid}"),
                 None => pid.to_string(),
             },
@@ -257,10 +254,9 @@ impl TaskEnvs {
             base: self.root_unloaded(&mut files)?,
             set: HashMap::new(),
         };
-        if self
-            .env
-            .0
-            .get("NX_LOAD_DOT_ENV_FILES")
+        if read_env(&self.env.0, "NX_LOAD_DOT_ENV_FILES", cfg!(windows))
+            .ok()
+            .flatten()
             .is_some_and(|v| v == "true")
         {
             let paths: Vec<PathBuf> = env_paths(task).iter().map(|f| self.root.join(f)).collect();
