@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { join } from 'path';
@@ -14,12 +14,6 @@ import { NativeRunningTask } from './running-tasks/native-running-task';
 import { SharedRunningTask } from './running-tasks/shared-running-task';
 import { pruneTaskGraph } from './prune-task-graph';
 import { readySignalSocketPath } from './readiness/ready-signal-server';
-import { launchTask } from './task-launch';
-
-vi.mock('./task-launch', async (original) => ({
-  ...(await original<typeof import('./task-launch')>()),
-  launchTask: vi.fn(async () => ({ onExit: () => {} })),
-}));
 
 vi.mock('./readiness/ready-signal-server', async (original) => ({
   ...(await original<typeof import('./readiness/ready-signal-server')>()),
@@ -200,14 +194,6 @@ describe('NativeTaskOrchestrator', () => {
       await expect(
         orchestrator.waitForContinuousTaskExit('app:serve')
       ).resolves.toBeUndefined();
-    });
-
-    it('returns the handle JS keeps to a server it started', async () => {
-      const started = { onExit: () => {} };
-      const { orchestrator } = withNative(new Map([['app:serve', started]]));
-
-      expect(await orchestrator.startContinuousTask(task, 0)).toBe(started);
-      expect(orchestrator.nativeRunningTasks.size).toBe(0);
     });
 
     it('returns a shared handle to a server another process runs', async () => {
@@ -538,67 +524,6 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
       jsProbes,
     });
 
-  it('should hand Rust the plan with the env its probe needs', async () => {
-    const { orchestrator, probes } = orchestratorFor({ kind: 'signal' });
-
-    expect(
-      await start(orchestrator, { env: { NX_READY_SIGNAL_TASK: task.id } })
-    ).toEqual({ plan });
-
-    expect(launchTask).not.toHaveBeenCalled();
-    expect(probes).toEqual([]);
-    expect(orchestrator.plan).toHaveBeenCalledWith(task, false, {
-      A: '1',
-      NX_READY_SIGNAL_TASK: task.id,
-    });
-  });
-
-  it('should take the signal of a server it probes', async () => {
-    const { orchestrator, probes } = orchestratorFor(
-      { kind: 'signal' },
-      {
-        readySignal: {
-          env: async (taskId: string) => ({ NX_READY_SIGNAL_TASK: taskId }),
-        },
-      }
-    );
-
-    expect(await start(orchestrator, { jsProbes: true })).toEqual({ plan });
-
-    expect(probes).toEqual([[task.id, undefined]]);
-    expect(orchestrator.pendingLaunches.get(task.id).env).toEqual({
-      A: '1',
-      NX_READY_SIGNAL_TASK: task.id,
-    });
-  });
-
-  it('should start a server whose check reads its log in JS', async () => {
-    const { orchestrator, probes } = orchestratorFor({ kind: 'logMatches' });
-
-    expect(await start(orchestrator, { jsProbes: true })).toEqual({
-      plan: null,
-    });
-
-    expect(launchTask).toHaveBeenCalledTimes(1);
-    const running = orchestrator.runningTasks.get(task.id);
-    expect(running).toBeDefined();
-    expect(probes).toEqual([[task.id, running]]);
-  });
-
-  it('should start a server it has no plan for in JS', async () => {
-    const { orchestrator, probes } = orchestratorFor(null, {
-      plan: vi.fn(() => undefined),
-    });
-
-    expect(await start(orchestrator, { env: { B: '2' } })).toEqual({
-      plan: null,
-    });
-
-    expect(launchTask).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(launchTask).mock.calls[0][3]).toEqual({ A: '1', B: '2' });
-    expect(probes).toEqual([]);
-  });
-
   describe('continuousTaskOutput', () => {
     const outputFor = (
       streamed: boolean,
@@ -707,33 +632,6 @@ describe('NativeTaskOrchestrator continuous tasks', () => {
         expect(recordTerminalOutputs).toHaveBeenCalledWith([
           { hash: task.hash, size: 20 },
         ]);
-      });
-
-      it('should keep it after the output of a server JS ran', async () => {
-        const { orchestrator, file } = keptWith({
-          native: { continuousTaskExited: vi.fn(async () => 'Not ready.') },
-          continuousTaskExitHandled: new Map(),
-          releaseRow: () => {},
-          // The fixture stubs it
-          trackContinuousExit: (NativeTaskOrchestrator.prototype as any)
-            .trackContinuousExit,
-        });
-        // The runner's own exit handler wrote the transcript
-        writeFileSync(file, 'serving\n');
-        let exit: (code: number) => Promise<void> = async () => {};
-        orchestrator.trackContinuousExit(
-          task,
-          { onExit: (cb: typeof exit) => (exit = cb) },
-          true
-        );
-
-        await exit(1);
-
-        expect(orchestrator.native.continuousTaskExited).toHaveBeenCalledWith(
-          task.id,
-          1
-        );
-        expect(readFileSync(file, 'utf8')).toBe('serving\n\nNot ready.\n');
       });
     });
 

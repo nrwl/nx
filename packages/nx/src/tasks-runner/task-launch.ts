@@ -8,13 +8,8 @@ import type {
   ProjectConfiguration,
   TargetConfiguration,
 } from '../config/workspace-json-project-json';
-import {
-  type PlainCommandsPlan,
-  planPlainCommands,
-  runCommands,
-} from '../executors/run-commands/run-commands.impl';
+import { runCommands } from '../executors/run-commands/run-commands.impl';
 import { isErrorLike } from '../utils/is-error-like';
-import { logger } from '../utils/logger';
 import { isStaticOutputStyle, output, printsTaskOutput } from '../utils/output';
 import { combineOptionsForExecutor, Options } from '../utils/params';
 import { workspaceRoot } from '../utils/workspace-root';
@@ -25,7 +20,6 @@ import { getReadyWhenConfig } from './readiness/ready-when';
 import { NoopChildProcess } from './running-tasks/noop-child-process';
 import { getColor, writePrefixedLines } from './running-tasks/output-prefix';
 import type { RunningTask } from './running-tasks/running-task';
-import { getEnvVariablesForTask, getForceColorForChild } from './task-env';
 import {
   getExecutorForTask,
   getPrintableCommandArgsForTask,
@@ -46,56 +40,6 @@ export interface TaskLaunchContext {
   /** Tasks whose runner already owns the write to their terminal output path */
   tasksWithPersistedOutput: Set<string>;
   runningRunCommandsTasks: Map<string, RunningTask>;
-  /** The native orchestrator holds the TUI, so it can show the tasks it runs */
-  nativeTui?: boolean;
-}
-
-export interface TaskLaunchSettings {
-  pipeOutput: boolean;
-  temporaryOutputPath: string;
-  streamOutput: boolean;
-  env: NodeJS.ProcessEnv;
-}
-
-/**
- * The output handling and env a task starts with. A continuous task streams
- * whatever the output style prints: `SummaryTerminalOutputLifeCycle` reports
- * only at `endCommand`, which never runs for a task that does not end, so
- * streaming is the only channel it has.
- */
-export async function getTaskLaunchSettings(
-  context: TaskLaunchContext & {
-    specifiedOutputStyle: OutputStyle | undefined;
-    resolvedOutputStyle: OutputStyle;
-    temporaryOutputPath: (task: Task) => string;
-  },
-  task: Task,
-  taskSpecificEnv: NodeJS.ProcessEnv,
-  continuous: boolean
-): Promise<TaskLaunchSettings> {
-  const pipeOutput = pipeOutputCapture(context, task);
-  const temporaryOutputPath = context.temporaryOutputPath(task);
-  const streamOutput = taskStreamsOutput(context, task, continuous);
-  const env = pipeOutput
-    ? getEnvVariablesForTask(
-        task,
-        taskSpecificEnv,
-        getForceColorForChild(),
-        context.options.skipNxCache,
-        context.options.captureStderr,
-        null,
-        null
-      )
-    : getEnvVariablesForTask(
-        task,
-        taskSpecificEnv,
-        undefined,
-        context.options.skipNxCache,
-        context.options.captureStderr,
-        temporaryOutputPath,
-        streamOutput
-      );
-  return { pipeOutput, temporaryOutputPath, streamOutput, env };
 }
 
 export function taskStreamsOutput(
@@ -192,99 +136,6 @@ function runCommandsOptionsForTask(
 }
 
 /**
- * `launchTask`'s run-commands path as commands for the native orchestrator,
- * which picks a pty or plain child processes to run them. Undefined otherwise.
- */
-export function planNativeRunCommands(
-  context: TaskLaunchContext,
-  task: Task,
-  streamOutput: boolean,
-  env: NodeJS.ProcessEnv
-):
-  | (PlainCommandsPlan & {
-      kind: 'commands';
-      streamOutput: boolean;
-      warnings: string[];
-    })
-  | undefined {
-  if (
-    (context.tuiEnabled && !context.nativeTui) ||
-    process.env.NX_RUN_COMMANDS_DIRECTLY === 'false'
-  ) {
-    return undefined;
-  }
-  const targetConfiguration = getTargetConfigurationForTask(
-    task,
-    context.projectGraph
-  );
-  if (targetConfiguration?.executor !== 'nx:run-commands') {
-    return undefined;
-  }
-  let plan: PlainCommandsPlan | undefined;
-  const warnings: string[] = [];
-  try {
-    plan = planPlainCommands(
-      {
-        ...runCommandsOptionsForTask(context, task, targetConfiguration),
-        usePty: false,
-        streamOutput,
-      },
-      task.id,
-      workspaceRoot,
-      env,
-      (message) => warnings.push(message)
-    );
-  } catch {
-    // `launchTask` reports it
-    return undefined;
-  }
-  if (!plan) return undefined;
-  if (streamOutput) {
-    output.logCommand(getPrintableCommandArgsForTask(task).join(' '));
-  }
-  // After the command, as `runCommands` logs them in `launchTask`. The TUI's
-  // pane gets them from the plan
-  if (!context.tuiEnabled) {
-    warnings.forEach((message) => logger.warn(message));
-  }
-  return {
-    ...plan,
-    warnings: context.tuiEnabled ? warnings : [],
-    kind: 'commands',
-    streamOutput,
-    prefix: prefixedProject(context, task, streamOutput),
-  };
-}
-
-/** `NX_PREFIX_OUTPUT`'s project, as `launchTask` prefixes its output */
-function prefixedProject(
-  context: TaskLaunchContext,
-  task: Task,
-  streamOutput: boolean
-): string | undefined {
-  return streamOutput &&
-    process.env.NX_PREFIX_OUTPUT === 'true' &&
-    !context.tuiEnabled
-    ? task.target.project
-    : undefined;
-}
-
-export interface NativeForkPlan {
-  kind: 'fork';
-  argv: string[];
-  cwd: string;
-  env: NodeJS.ProcessEnv;
-  /** The executor message `run-executor.js` waits for, as JSON */
-  message: string;
-  streamOutput: boolean;
-  /** Run on a pseudo terminal, which prints `commandLabel` as its header */
-  pty: boolean;
-  commandLabel?: string;
-  /** `NX_PREFIX_OUTPUT`: the project whose name starts each streamed line */
-  prefix?: string;
-}
-
-/**
  * The executor message `run-executor.js` waits for, as JSON without the task
  * graph; undefined for a task `launchTask` runs without forking
  */
@@ -307,51 +158,6 @@ export function forkMessage(
     overrides: task.overrides,
     isVerbose,
   });
-}
-
-/**
- * The fork `launchTask` would make, for the native orchestrator to make
- * itself; `undefined` whenever `launchTask` must start the task.
- * `taskGraphJson` is the pruned full task graph's JSON.
- */
-export function planNativeFork(
-  context: TaskLaunchContext,
-  task: Task,
-  streamOutput: boolean,
-  env: NodeJS.ProcessEnv,
-  taskGraphJson: () => string
-): NativeForkPlan | undefined {
-  if (
-    process.platform === 'win32' ||
-    (context.tuiEnabled && !context.nativeTui) ||
-    process.env.NX_NATIVE_COMMAND_RUNNER === 'false'
-  ) {
-    return undefined;
-  }
-  const runner = context.forkedProcessTaskRunner;
-  const message = forkMessage(context.projectGraph, task, runner.verbose);
-  if (message === undefined) {
-    return undefined;
-  }
-  const pty = runner.forksOnPseudoTerminal(
-    streamOutput,
-    pseudoTerminalDisabled(context, task)
-  );
-  const args = () => getPrintableCommandArgsForTask(task).join(' ');
-  if (streamOutput && !pty) {
-    output.logCommand(args());
-  }
-  return {
-    kind: 'fork',
-    argv: [process.execPath, ...process.execArgv, runner.cliPath],
-    cwd: process.cwd(),
-    env: { ...env, NX_FORKED_TASK_EXECUTOR: 'true' },
-    message: `${message.slice(0, -1)},"taskGraph":${taskGraphJson()}}`,
-    streamOutput,
-    pty,
-    commandLabel: pty ? `nx ${args()}` : undefined,
-    prefix: prefixedProject(context, task, streamOutput),
-  };
 }
 
 /**

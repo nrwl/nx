@@ -77,7 +77,7 @@ pub struct TaskStatic {
     pub command_hash: Option<String>,
     /// `getOwnerTargetForTask`, where it found an atomized target group
     pub env_owner_target: Option<(String, Option<String>)>,
-    /// `getTaskLaunchSettings`' `streamOutput`
+    /// `taskStreamsOutput`
     pub stream_output: bool,
     /// What `runCommandsOptionsForTask` merges, as JSON, for a run-commands task
     pub run_commands_options: Option<String>,
@@ -1214,36 +1214,36 @@ impl Orchestrator {
         self: &Rc<Self>,
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
-    ) -> Option<(TaskPlan, Option<String>)> {
+    ) -> (TaskPlan, Option<String>) {
         let executor = self.statics[task].executor_name.as_ref();
         if executor.is_ok_and(|e| e.as_deref() == Some("nx:noop")) {
-            return Some((TaskPlan::Noop, None));
+            return (TaskPlan::Noop, None);
         }
         match self.plan_run_commands(task, extra_env) {
-            Some(planned) => Some(planned),
+            Some(planned) => planned,
             None => self.plan_fork(task, extra_env).await,
         }
     }
 
-    /// `planNativeFork`, or `forkProcessLegacy` under
+    /// The fork `launchTask` makes, or `forkProcessLegacy`'s under
     /// `NX_NATIVE_COMMAND_RUNNER=false`, and the command it logs first
     async fn plan_fork(
         self: &Rc<Self>,
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
-    ) -> Option<(TaskPlan, Option<String>)> {
+    ) -> (TaskPlan, Option<String>) {
         let id = self.id(task);
         let t = &self.graph.tasks[task];
         // `createTask` already threw for a task without an executor
         let Some(json) = self.statics[task].fork_message.as_deref() else {
             let reason = "JSON cannot carry its overrides to a forked process";
-            return Some(cannot_run(&id, reason));
+            return cannot_run(&id, reason);
         };
         let Some(message) = json.strip_suffix('}') else {
-            return Some(cannot_run(&id, "its fork message is not a JSON object"));
+            return cannot_run(&id, "its fork message is not a JSON object");
         };
         let output_path = match self.direct_output_path(task) {
-            Some(None) => return Some(cannot_run(&id, "it has no hash to name its output file")),
+            Some(None) => return cannot_run(&id, "it has no hash to name its output file"),
             path => path.flatten(),
         };
         let output = output_path
@@ -1251,7 +1251,7 @@ impl Orchestrator {
             .map(|path| self.output_path(task, path));
         let mut env = match self.planned_env(task, extra_env, output.as_ref()) {
             Ok(env) => env,
-            Err(e) => return Some(thrown(e)),
+            Err(e) => return thrown(e),
         };
         let stream_output = self.statics[task].stream_output;
         let tui = self.config.tui_enabled;
@@ -1262,13 +1262,13 @@ impl Orchestrator {
         let printed = match pty || stream_output {
             true => match printable_command(t, json) {
                 Some(command) => Some(command),
-                None => return Some(cannot_run(&id, UNPARSED_NOT_SPREAD)),
+                None => return cannot_run(&id, UNPARSED_NOT_SPREAD),
             },
             false => None,
         };
         let graph = match self.fork_task_graph().await {
             Ok(graph) => graph,
-            Err(e) => return Some(thrown(e)),
+            Err(e) => return thrown(e),
         };
         env.insert("NX_FORKED_TASK_EXECUTOR".into(), "true".into());
         let (command_label, logged) = match pty {
@@ -1286,7 +1286,7 @@ impl Orchestrator {
             prefix: self.prefixed_project(task),
             output_path,
         });
-        Some((plan, logged))
+        (plan, logged)
     }
 
     /// `temporaryOutputPath`, where a fork `forkProcessLegacy` gives no pipes
@@ -1341,8 +1341,8 @@ impl Orchestrator {
             .is_some_and(|v| v == value)
     }
 
-    /// The env `getTaskLaunchSettings` gives a task, which pipes its output
-    /// while the native command runner is on
+    /// The env `launchTask` starts a task with, which pipes its output while
+    /// the native command runner is on
     fn planned_env(
         &self,
         task: TaskIdx,
@@ -1374,7 +1374,7 @@ impl Orchestrator {
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
     ) -> Option<(TaskPlan, Option<String>)> {
-        // Forked through run-executor instead, as `planNativeFork` plans it
+        // Forked through run-executor instead, as `launchTask` forks it
         if cfg!(windows) || self.process_env_is("NX_RUN_COMMANDS_DIRECTLY", "false") {
             return None;
         }
@@ -1897,15 +1897,15 @@ impl Orchestrator {
         let id = self.id(task);
         let invocation_loop = self.detect_task_invocation_loop(task);
         let url_env = self.ready_url_env(task);
-        let plan = self.plan_in_rust(task, &url_env).await;
-        let (outcome, planned) = if let Some((plan, logged)) = plan {
+        let (plan, logged) = self.plan_in_rust(task, &url_env).await;
+        let (outcome, planned) = {
             let plan = self.throw_env_error(task, plan, is_last_task);
             let printed = plan.printed_by_host();
             let warnings = self.logged_warnings(&plan);
             self.st().running_discrete.insert(task, false);
             let starting = [task];
             if invocation_loop.is_some() || logged.is_some() || !warnings.is_empty() {
-                // After `startTasks`, as `runTask` does these; a loop exits the host
+                // After `startTasks`, as `TaskOrchestrator` does these; a loop exits the host
                 self.pre_run_steps(&starting, group_id).await?;
                 if let Some(chain) = &invocation_loop {
                     self.calls().report_invocation_loop(chain, &id).await?;
@@ -1925,33 +1925,6 @@ impl Orchestrator {
                     self.run_planned(task, plan, is_last_task)
                 );
                 (started.and(outcome)?, printed)
-            }
-        } else {
-            let started = self
-                .calls()
-                .run_task(
-                    &id,
-                    group_id,
-                    &url_env,
-                    is_last_task,
-                    invocation_loop.as_deref(),
-                )
-                .await?;
-            if let Some(message) = started.error {
-                // Recorded before the exit settles: cleanup awaits the exit
-                self.handle_discrete_worker_failure(do_not_skip_cache, task, group_id, &message)
-                    .await?;
-                return Ok(TaskResult {
-                    task_id: id,
-                    status: TaskStatus::Failure,
-                    code: 1,
-                    terminal_output: Some(message),
-                });
-            }
-            self.st().running_discrete.insert(task, false);
-            match started.plan {
-                Some(plan) => (self.run_planned(task, plan, is_last_task).await?, true),
-                None => (self.calls().task_outcome(&id).await?, false),
             }
         };
         let stopping = self.st().running_discrete.remove(&task).unwrap_or(false);
@@ -2513,7 +2486,6 @@ impl Orchestrator {
     async fn perform_cleanup(self: &Rc<Self>) -> anyhow::Result<()> {
         // Waiters must not sit out a probe once the run is stopping
         self.abort_all_readiness().await?;
-        let calls = self.calls();
         let probes_stopped = self.stop_readiness_probes();
 
         let reason = if self.stop_requested() {
@@ -2554,9 +2526,7 @@ impl Orchestrator {
             .await?;
         }
 
-        let continuous_ids: Vec<String> = continuous.iter().map(|(t, _)| self.id(*t)).collect();
-        let (processes, probes, killed, ()) = futures::join!(
-            calls.cleanup_processes(&continuous_ids),
+        futures::join!(
             probes_stopped,
             join_all(
                 continuous
@@ -2567,11 +2537,6 @@ impl Orchestrator {
             ),
             self.kill_batch_workers()
         );
-        processes?;
-        probes?;
-        for killed in killed {
-            killed?;
-        }
         // Killed above; their exits leave their output, unless a grandchild
         // holds the pty open
         let runs: Vec<SharedUnit> = self.st.borrow().continuous_runs.values().cloned().collect();
@@ -2599,11 +2564,10 @@ impl Orchestrator {
         .await;
     }
 
-    async fn kill(self: &Rc<Self>, idx: TaskIdx) -> anyhow::Result<()> {
-        if self.kill_spawned(idx, None).await || self.detach_shared_task(idx) {
-            return Ok(());
+    async fn kill(self: &Rc<Self>, idx: TaskIdx) {
+        if !self.kill_spawned(idx, None).await {
+            self.detach_shared_task(idx);
         }
-        self.calls().kill_task(self.graph.id(idx)).await
     }
 
     // endregion

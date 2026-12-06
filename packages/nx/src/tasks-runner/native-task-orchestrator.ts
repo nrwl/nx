@@ -64,26 +64,16 @@ import {
   toBatch,
   toOrchestratorTaskGraph,
 } from './native-tasks-schedule';
-import { waitForReadiness } from './readiness/probes';
-import { READY_URL_ENV } from './readiness/ready-signal';
-import {
-  ReadySignalServer,
-  readySignalSocketPath,
-} from './readiness/ready-signal-server';
+import { readySignalSocketPath } from './readiness/ready-signal-server';
 import {
   DEFAULT_READY_TIMEOUT,
   getReadyDependencies,
   getReadyProducerIds,
-  getReadyWhen,
   getReadyWhenConfig,
-  getReadyWhenInputs,
   getReadyWhenWait,
   InvalidReadyWhenError,
   mayReportReadyUrl,
-  type NormalizedReadyWhen,
-  NotReadyError,
   readinessTimeoutError,
-  type ReadyWhenInputs,
 } from './readiness/ready-when';
 import { NativeRunningTask } from './running-tasks/native-running-task';
 import { NoopChildProcess } from './running-tasks/noop-child-process';
@@ -97,13 +87,8 @@ import {
   getTaskSpecificEnv,
 } from './task-env';
 import {
-  getTaskLaunchSettings,
-  launchTask,
-  type NativeForkPlan,
   pipeOutputCapture,
-  planNativeFork,
   forkMessage,
-  planNativeRunCommands,
   exactJson,
   runCommandsOptionsJson,
   type TaskLaunchContext,
@@ -141,10 +126,6 @@ import {
   // TODO(v25): remove custom hasher support (NXC-5052).
   getCustomHasher,
 } from './utils';
-
-type NativePlan =
-  | NonNullable<ReturnType<typeof planNativeRunCommands>>
-  | NativeForkPlan;
 
 const DISPLAY_STATUSES = {
   Stopped: NativeTaskStatus.Stopped,
@@ -268,35 +249,13 @@ export class NativeTaskOrchestrator {
 
   private taskSpecificEnvs = new Map<string, NodeJS.ProcessEnv>();
   private tasksWithPersistedOutput = new Set<string>();
-  private runningTasks = new Map<string, RunningTask>();
   // Servers Rust runs for callers of `startContinuousTask`, until they exit
   private nativeRunningTasks = new Map<string, NativeRunningTask>();
-  // Taken at launch: a RunningTask drops onExit listeners added after it exits
-  private taskResults = new Map<
-    string,
-    Promise<{ code: number; terminalOutput: string }>
-  >();
-  private runningRunCommandsTasks = new Map<string, RunningTask>();
   private readonly runningTasksService = getProcessRunningTasksService();
   private readonly waitedProducers: Set<string>;
   // Deduplicated, for the readyWhen inputs Rust reads
   private readonly readyWhenSchemas: string[] = [];
-  private pendingLaunches = new Map<
-    string,
-    {
-      env: NodeJS.ProcessEnv;
-      pipeOutput: boolean;
-      temporaryOutputPath: string;
-      streamOutput: boolean;
-      readyWhenInputs: ReadyWhenInputs;
-      readyWhen?: NormalizedReadyWhen | null;
-    }
-  >();
-  private readySignal: ReadySignalServer | undefined;
-  private readinessProbes = new Set<Promise<void>>();
-  private probeAborts = new Map<string, AbortController>();
   private disposed = false;
-  private continuousTaskExitHandled = new Map<string, Promise<void>>();
   private signalHandlers: Array<[NodeJS.Signals, () => void]> = [];
   // Last resort: children the native side spawned die with this process
   private readonly killSpawnedOnExit = () => this.native.killSpawnedProcesses();
@@ -631,9 +590,7 @@ export class NativeTaskOrchestrator {
         this.nativeRunningTasks.delete(task.id);
         throw e;
       });
-    // One JS started
-    const runningTask = this.runningTasks.get(task.id);
-    if (!start.started || start.shared || runningTask) {
+    if (!start.started || start.shared) {
       this.nativeRunningTasks.delete(task.id);
     }
     if (!start.started) {
@@ -652,9 +609,6 @@ export class NativeTaskOrchestrator {
           void this.native.killContinuousTask(task.id).catch(() => {}),
       });
     }
-    if (runningTask) {
-      return runningTask;
-    }
     // Commands a readyWhen match leaves running print past the exit
     void this.native
       .continuousTaskExitHandled(task.id)
@@ -669,12 +623,7 @@ export class NativeTaskOrchestrator {
     return nativeTask;
   }
 
-  // Registered at child creation, so it cannot miss an exit that already happened
   waitForContinuousTaskExit(taskId: string): Promise<void> {
-    const handled = this.continuousTaskExitHandled.get(taskId);
-    if (handled) {
-      return handled;
-    }
     // Disposed: nothing is left running to wait for
     if (this.disposed) {
       return Promise.resolve();
@@ -782,8 +731,7 @@ export class NativeTaskOrchestrator {
       initiatingTasks: this.initiatingTasks,
       forkedProcessTaskRunner: this.forkedProcessTaskRunner,
       tasksWithPersistedOutput: this.tasksWithPersistedOutput,
-      runningRunCommandsTasks: this.runningRunCommandsTasks,
-      nativeTui: !!this.tui,
+      runningRunCommandsTasks: new Map(),
     };
   }
 
@@ -837,122 +785,7 @@ export class NativeTaskOrchestrator {
     this.options.captureStderr
   );
 
-  // An invalid readyWhen fails the task before it starts only when something
-  // in this run waits for it; otherwise the task runs without a check
-  private getReadinessCheck<T>(
-    task: Task,
-    resolve: () => T | null
-  ): { readyWhen: T | null; uncheckedReason?: string; readyOnStart?: boolean } {
-    try {
-      const readyWhen = resolve();
-      return {
-        readyWhen,
-        // A readyWhen resolves to no check when the server picks its port
-        readyOnStart:
-          readyWhen === null &&
-          getReadyWhenConfig(task, this.projectGraph) != null,
-      };
-    } catch (e) {
-      if (
-        !(e instanceof InvalidReadyWhenError) ||
-        this.waitedProducers.has(task.id)
-      ) {
-        throw e;
-      }
-      return { readyWhen: null, uncheckedReason: e.message };
-    }
-  }
-
-  // NX_READY_URL is known only after the wait, so fail now only when the
-  // check fails without it and, if a producer may report one, with a URL too
-  private checkReadyWhenBeforeWait(
-    task: Task,
-    env: NodeJS.ProcessEnv,
-    inputs: ReadyWhenInputs
-  ) {
-    const producerIds = getReadyProducerIds(task, this.fullTaskGraph);
-    if (!inputs || !producerIds.length) {
-      return;
-    }
-    const envs = [env];
-    if (
-      producerIds.some((id) =>
-        mayReportReadyUrl(this.fullTaskGraph.tasks[id], this.projectGraph)
-      )
-    ) {
-      envs.push({ ...env, [READY_URL_ENV]: 'http://localhost/' });
-    }
-    const errors = envs.map((checkEnv) => {
-      try {
-        getReadyWhen(
-          task,
-          this.projectGraph,
-          this.projects,
-          workspaceRoot,
-          checkEnv,
-          inputs
-        );
-        return null;
-      } catch (e) {
-        return e;
-      }
-    });
-    if (errors.every(Boolean)) {
-      this.getReadinessCheck(task, () => {
-        throw errors[errors.length - 1];
-      });
-    }
-  }
-
-  private async startContinuous({
-    taskId,
-    isLastTask,
-    env,
-    jsProbes,
-  }: {
-    taskId: string;
-    isLastTask: boolean;
-    env: Record<string, string>;
-    jsProbes: boolean;
-  }): Promise<{ plan: NativePlan | null }> {
-    const task = this.task(taskId);
-    const launch = this.pendingLaunches.get(taskId)!;
-    Object.assign(launch.env, env);
-    if (jsProbes && launch.readyWhen?.kind === 'signal') {
-      this.readySignal ??= new ReadySignalServer();
-      Object.assign(launch.env, await this.readySignal.env(taskId));
-    }
-    // A log check reads the output of a process JS started
-    const plan =
-      launch.readyWhen?.kind !== 'logMatches'
-        ? this.plan(task, launch.streamOutput, launch.env)
-        : undefined;
-    if (plan) {
-      if (jsProbes) {
-        this.startReadinessProbe(taskId);
-      }
-      return { plan };
-    }
-    const runningTask = await launchTask(
-      this.launchContext(),
-      task,
-      launch.streamOutput,
-      launch.env,
-      launch.temporaryOutputPath,
-      launch.pipeOutput,
-      () => isLastTask
-    );
-    this.runningTasks.set(taskId, runningTask);
-    this.trackContinuousExit(task, runningTask, true);
-    // With the launch, so output printed right away reaches the probe
-    if (jsProbes) {
-      this.startReadinessProbe(taskId);
-    }
-    return { plan: null };
-  }
-
-  // What `launchTask` and `trackContinuousExit` do when a continuous task
-  // Rust ran exits
+  // What `launchTask` does when a continuous task Rust ran exits
   private continuousTaskOutput({
     taskId,
     code,
@@ -1001,75 +834,6 @@ export class NativeTaskOrchestrator {
     } catch {
       // Exit handler: a throw here would be an unhandled rejection
     }
-  }
-
-  // Hands the exit to the loop, then lets waitForContinuousTaskExit resolve
-  private trackContinuousExit(
-    task: Task,
-    runningTask: RunningTask,
-    owned: boolean
-  ) {
-    this.continuousTaskExitHandled.set(
-      task.id,
-      new Promise<void>((resolve) => {
-        runningTask.onExit(async (code) => {
-          if (owned) {
-            // Synchronously, as TaskOrchestrator's exit handler effectively does
-            this.releaseRow(task.id);
-          }
-          let readinessFailure: string | null | undefined;
-          try {
-            // After dispose there is no run left to report to, as in JS
-            if (!this.disposed) {
-              readinessFailure = await this.native.continuousTaskExited(
-                task.id,
-                code
-              );
-            }
-          } catch (e) {
-            console.error(`Failed to handle the exit of ${task.id}:`, e);
-          }
-          if (owned) {
-            // After the runner's own exit handler, which wrote the file
-            this.recordContinuousTerminalOutput(task, readinessFailure);
-          }
-          resolve();
-        });
-      })
-    );
-  }
-
-  private startReadinessProbe(taskId: string) {
-    const readyWhen = this.pendingLaunches.get(taskId)!.readyWhen!;
-    const abort = new AbortController();
-    this.probeAborts.set(taskId, abort);
-    this.options.lifeCycle.setTaskReadiness?.(taskId, TaskReadiness.Pending);
-    const probe = waitForReadiness(readyWhen, {
-      taskId,
-      runningTask: this.runningTasks.get(taskId)!,
-      cwd: workspaceRoot,
-      signal: abort.signal,
-      readySignal: this.readySignal,
-    })
-      .then(
-        ({ url }) =>
-          abort.signal.aborted
-            ? undefined
-            : this.native.readinessVerdict(taskId, { ready: true, url }),
-        (e) =>
-          abort.signal.aborted
-            ? undefined
-            : this.native.readinessVerdict(taskId, {
-                ready: false,
-                message: e?.message ?? String(e),
-                notReady: e instanceof NotReadyError,
-              })
-      )
-      .catch((e) => {
-        console.error(`Failed to report the readiness of ${taskId}:`, e);
-      });
-    this.readinessProbes.add(probe);
-    probe.finally(() => this.readinessProbes.delete(probe));
   }
 
   // Rust claimed the row; a release only removes this process's claim
@@ -1202,66 +966,6 @@ export class NativeTaskOrchestrator {
     }
     await this.options.lifeCycle.scheduleTask?.(task);
     return task.hash ?? null;
-  }
-
-  private launchSettings(task: Task) {
-    return getTaskLaunchSettings(
-      {
-        ...this.launchContext(),
-        specifiedOutputStyle: this.specifiedOutputStyle,
-        resolvedOutputStyle: this.resolvedOutputStyle,
-        temporaryOutputPath: (t) => this.cache.temporaryOutputPath(t),
-      },
-      task,
-      this.taskSpecificEnvs.get(task.id) ?? {},
-      !!task.continuous
-    );
-  }
-
-  /** What Rust can run itself: run-commands, or a fork over pipes or on a pty */
-  private plan(
-    task: Task,
-    streamOutput: boolean,
-    env: NodeJS.ProcessEnv
-  ): NativePlan | undefined {
-    const context = this.launchContext();
-    return (
-      planNativeRunCommands(context, task, streamOutput, env) ??
-      planNativeFork(context, task, streamOutput, env, () =>
-        this.fullTaskGraphJson()
-      )
-    );
-  }
-
-  /** Starts a task's process, or returns the plan for Rust to run */
-  private async launch(
-    taskId: string,
-    extraEnv: Record<string, string>,
-    isLastTask: boolean
-  ): Promise<NativePlan | null> {
-    const task = this.task(taskId);
-    const { pipeOutput, temporaryOutputPath, streamOutput, env } =
-      await this.launchSettings(task);
-    Object.assign(env, extraEnv);
-    const plan = this.plan(task, streamOutput, env);
-    if (plan) {
-      return plan;
-    }
-    const runningTask = await launchTask(
-      this.launchContext(),
-      task,
-      streamOutput,
-      env,
-      temporaryOutputPath,
-      pipeOutput,
-      () => isLastTask
-    );
-    this.runningTasks.set(taskId, runningTask);
-    const results = runningTask.getResults();
-    // Awaited by taskOutcome
-    results.catch(() => {});
-    this.taskResults.set(taskId, results);
-    return null;
   }
 
   private host({ kind, payload }: HostCall): Promise<unknown> {
@@ -1593,33 +1297,6 @@ export class NativeTaskOrchestrator {
       sweepBatchOutputs();
     },
 
-    runTask: async ({
-      taskId,
-      groupId,
-      extraEnv,
-      isLastTask,
-      invocationLoop,
-    }: {
-      taskId: string;
-      groupId: number;
-      extraEnv: Record<string, string>;
-      isLastTask: boolean;
-      invocationLoop: string[] | null;
-    }) => {
-      await this.handlers.startTasks({ taskIds: [taskId], groupId });
-      if (invocationLoop) {
-        await this.handlers.reportInvocationLoop({
-          chain: invocationLoop,
-          taskId,
-        });
-      }
-      try {
-        return { plan: await this.launch(taskId, extraEnv, isLastTask) };
-      } catch (e) {
-        return { error: (e as Error)?.message ?? String(e) };
-      }
-    },
-
     forkTaskGraph: async () => this.fullTaskGraphJson(),
 
     writeTaskOutput: async ({
@@ -1647,31 +1324,6 @@ export class NativeTaskOrchestrator {
       pid: number;
     }) => {
       notifyTaskProcessStart(this.task(taskId), pid);
-    },
-
-    taskOutcome: async ({ taskId }: { taskId: string }) => {
-      try {
-        // Rejects if run-commands cannot start or a forked child died before
-        // writing its log, so postRunSteps writes the log instead
-        return await this.taskResults.get(taskId)!;
-      } catch (e) {
-        this.tasksWithPersistedOutput.delete(taskId);
-        return {
-          code: 1,
-          terminalOutput: (e as Error)?.message ?? String(e),
-        };
-      } finally {
-        this.runningTasks.delete(taskId);
-        this.taskResults.delete(taskId);
-      }
-    },
-
-    killTask: async ({ taskId }: { taskId: string }) => {
-      try {
-        await this.runningTasks.get(taskId)?.kill();
-      } catch (e) {
-        console.error(`Unable to terminate ${taskId}\nError:`, e);
-      }
     },
 
     forgetPersistedOutput: async ({ taskId }: { taskId: string }) => {
@@ -1805,26 +1457,6 @@ export class NativeTaskOrchestrator {
       );
     },
 
-    cleanupProcesses: async ({
-      exceptTaskIds,
-    }: {
-      exceptTaskIds: string[];
-    }) => {
-      const except = new Set(exceptTaskIds);
-      await Promise.all([
-        this.forkedProcessTaskRunner.cleanup(),
-        ...Array.from(this.runningRunCommandsTasks)
-          .filter(([taskId]) => !except.has(taskId))
-          .map(async ([taskId, t]) => {
-            try {
-              await t.kill();
-            } catch (e) {
-              console.error(`Unable to terminate ${taskId}\nError:`, e);
-            }
-          }),
-      ]);
-    },
-
     setTaskReadiness: async ({
       taskId,
       status,
@@ -1834,66 +1466,6 @@ export class NativeTaskOrchestrator {
     }) => {
       this.options.lifeCycle.setTaskReadiness?.(taskId, status);
     },
-
-    prepareContinuousTask: async ({ taskId }: { taskId: string }) => {
-      const task = this.task(taskId);
-      const settings = await getTaskLaunchSettings(
-        {
-          ...this.launchContext(),
-          specifiedOutputStyle: this.specifiedOutputStyle,
-          resolvedOutputStyle: this.resolvedOutputStyle,
-          temporaryOutputPath: (t) => this.cache.temporaryOutputPath(t),
-        },
-        task,
-        this.taskSpecificEnvs.get(taskId) ?? {},
-        true
-      );
-      const readyWhenInputs = getReadyWhenInputs(
-        task,
-        this.projectGraph,
-        this.projects,
-        workspaceRoot
-      );
-      this.checkReadyWhenBeforeWait(task, settings.env, readyWhenInputs);
-      this.pendingLaunches.set(taskId, { ...settings, readyWhenInputs });
-    },
-
-    resolveContinuousLaunch: async ({
-      taskId,
-      readyUrlEnv,
-    }: {
-      taskId: string;
-      readyUrlEnv: Record<string, string>;
-    }) => {
-      const task = this.task(taskId);
-      const launch = this.pendingLaunches.get(taskId)!;
-      Object.assign(launch.env, readyUrlEnv);
-      const { readyWhen, uncheckedReason, readyOnStart } =
-        this.getReadinessCheck(task, () =>
-          getReadyWhen(
-            task,
-            this.projectGraph,
-            this.projects,
-            workspaceRoot,
-            launch.env,
-            launch.readyWhenInputs
-          )
-        );
-      launch.readyWhen = readyWhen;
-      return {
-        probe: !!readyWhen,
-        uncheckedReason: uncheckedReason ?? null,
-        readyOnStart: !!readyOnStart,
-        readyWhen: readyWhen ?? null,
-      };
-    },
-
-    startContinuous: (args: {
-      taskId: string;
-      isLastTask: boolean;
-      env: Record<string, string>;
-      jsProbes: boolean;
-    }) => this.startContinuous(args),
 
     continuousOutput: async ({
       taskId,
@@ -1915,21 +1487,6 @@ export class NativeTaskOrchestrator {
       print: boolean;
       writtenByChild: boolean;
     }) => this.continuousTaskOutput(args),
-
-    // Called once the task's process has started: the TUI replaces the task's
-    // terminal when it starts, dropping output appended before
-    abortReadinessProbe: async ({ taskId }: { taskId: string }) => {
-      this.probeAborts.get(taskId)?.abort();
-    },
-
-    stopReadinessProbes: async () => {
-      for (const abort of this.probeAborts.values()) {
-        abort.abort();
-      }
-      const stopped = Promise.allSettled(this.readinessProbes);
-      this.readySignal?.close();
-      await stopped;
-    },
 
     setEndTime: async ({ taskId }: { taskId: string }) => {
       this.task(taskId).endTime = Date.now();
