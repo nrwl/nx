@@ -6,6 +6,7 @@ import {
   setEnvVarsBasedOnArgs,
 } from './run-command';
 import { InvokeRunnerTerminalOutputLifeCycle } from './life-cycles/invoke-runner-terminal-output-life-cycle';
+import { RustTerminalOutputLifeCycle } from './life-cycles/rust-terminal-output-life-cycle';
 import { loadRootEnvFiles } from '../utils/dotenv';
 import { CompositeLifeCycle, LifeCycle, TaskResult } from './life-cycle';
 import { TaskOrchestrator } from './task-orchestrator';
@@ -35,9 +36,9 @@ async function createOrchestrator(
   loadRootEnvFiles();
   fullTaskGraph = withEdgeObjects(fullTaskGraph);
 
-  const invokeRunnerTerminalLifecycle = new InvokeRunnerTerminalOutputLifeCycle(
-    tasks
-  );
+  const invokeRunnerTerminalLifecycle = nativeExperimentEnabled()
+    ? new RustTerminalOutputLifeCycle('invokeRunner', tasks)
+    : new InvokeRunnerTerminalOutputLifeCycle(tasks);
   const taskResultsLifecycle = new TaskResultsLifeCycle();
   const compositedLifeCycle: LifeCycle = new CompositeLifeCycle([
     ...constructLifeCycles(
