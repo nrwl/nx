@@ -1377,15 +1377,14 @@ impl Orchestrator {
 
     /// What `runTask` runs or throws for a run-commands task, and the
     /// command it logs first. None for any other task, or one forked through
-    /// run-executor: under `NX_RUN_COMMANDS_DIRECTLY=false`, as `runTask`
-    /// forks it, and on Windows, as this port reads paths and `PATH` as posix
-    /// does.
+    /// run-executor under `NX_RUN_COMMANDS_DIRECTLY=false`, as `runTask`
+    /// forks it.
     fn plan_run_commands(
         &self,
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
     ) -> Option<(TaskPlan, Option<String>)> {
-        if cfg!(windows) || self.process_env_is("NX_RUN_COMMANDS_DIRECTLY", "false") {
+        if self.process_env_is("NX_RUN_COMMANDS_DIRECTLY", "false") {
             return None;
         }
         let id = self.id(task);
@@ -1431,6 +1430,7 @@ impl Orchestrator {
                 exec_path: &self.config.exec_path,
                 color_supported: self.config.color_supported,
                 dotenv: &mut dotenv,
+                windows: cfg!(windows),
             },
         );
         let mut plan = match planned {

@@ -249,7 +249,7 @@ export interface PlainCommandsPlan {
  * What `runCommands` would run through `ParallelRunningTasks` or
  * `SeriallyRunningTasks` when `usePty` is off. Throws where `runCommands`
  * throws before it runs anything, and for an env it cannot build. Undefined
- * on Windows, or with neither `command` nor `commands` set. Only the native
+ * with `usePty`, or with neither `command` nor `commands` set. Only the native
  * planner's parity tests call it: `runCommands` does not, so keep the two in
  * step.
  */
@@ -260,7 +260,7 @@ export function planPlainCommands(
   baseEnv: NodeJS.ProcessEnv,
   warn: (message: string) => void = (message) => logger.warn(message)
 ): PlainCommandsPlan | undefined {
-  if (process.platform === 'win32' || options.usePty) {
+  if (options.usePty) {
     return undefined;
   }
   const commands =

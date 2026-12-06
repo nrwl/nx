@@ -55,6 +55,7 @@ fn plan(input: &str, env: &[(&str, &str)]) -> Result<CommandsPlan, PlanError> {
             exec_path: "/node/bin/node",
             color_supported: false,
             dotenv: &mut dotenv,
+            windows: false,
         },
     )
 }
@@ -500,6 +501,41 @@ fn parses_args_as_yargs_does_on_a_corpus() {
 /// `parity-corpora.spec.ts` keeps in step with JS, or `PLAN_COMMANDS_CORPUS`
 #[test]
 fn matches_plan_plain_commands_on_a_corpus() {
+    let path =
+        std::env::var("PLAN_COMMANDS_CORPUS").unwrap_or_else(|_| format!("{FIXTURES}/corpus.json"));
+    let (planned, thrown) = replay_corpus(&path, "/ws/root", false);
+    // Declining is always safe, so only this catches a slide into it
+    assert!(planned >= 126, "Rust plans only {planned} of the corpus");
+    assert!(
+        thrown >= 37,
+        "Rust throws as JS does for only {thrown} of the corpus"
+    );
+}
+
+/// The same, from `fixtures/gen-corpus.js win32`: JS's run-commands with
+/// `path.win32` on a Windows `process.platform`
+#[test]
+fn matches_plan_plain_commands_on_windows_on_a_corpus() {
+    let (planned, thrown) = replay_corpus(
+        &format!("{FIXTURES}/win32-corpus.json"),
+        "C:\\ws\\root",
+        true,
+    );
+    assert!(planned >= 114, "Rust plans only {planned} of the corpus");
+    assert!(
+        thrown >= 22,
+        "Rust throws as JS does for only {thrown} of the corpus"
+    );
+}
+
+const FIXTURES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/native/tasks/orchestrator/core/plan_commands/fixtures"
+);
+
+/// Plans each case as `plan_plain_commands` would, and counts how many
+/// match; any that differs fails
+fn replay_corpus(path: &str, root: &str, windows: bool) -> (usize, usize) {
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Corpus<'a> {
@@ -520,15 +556,9 @@ fn matches_plan_plain_commands_on_a_corpus() {
         /// What JS throws, as `JsError::stack` words it
         thrown: Option<String>,
     }
-    let dir = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/src/native/tasks/orchestrator/core/plan_commands/fixtures"
-    );
-    let path =
-        std::env::var("PLAN_COMMANDS_CORPUS").unwrap_or_else(|_| format!("{dir}/corpus.json"));
     let text = std::fs::read_to_string(path).unwrap();
     let corpus: Corpus = serde_json::from_str(&text).unwrap();
-    let fixtures = serde_json::to_string(dir).unwrap();
+    let fixtures = serde_json::to_string(FIXTURES).unwrap();
     let fixtures = &fixtures[1..fixtures.len() - 1];
     let mut dotenv = DotEnvFiles::default();
     let mut failures = 0;
@@ -542,11 +572,12 @@ fn matches_plan_plain_commands_on_a_corpus() {
                 &o,
                 &mut PlanContext {
                     task_id: "proj:t",
-                    root: "/ws/root",
+                    root,
                     base_env: case.base_env,
                     exec_path: &corpus.exec_path,
                     color_supported: corpus.color_supported,
                     dotenv: &mut dotenv,
+                    windows,
                 },
             )
         });
@@ -577,10 +608,5 @@ fn matches_plan_plain_commands_on_a_corpus() {
     }
     eprintln!("Planned {planned}, thrown {thrown}, left to JS: {left_to_js:#?}");
     assert_eq!(failures, 0);
-    // Declining is always safe, so only this catches a slide into it
-    assert!(planned >= 126, "Rust plans only {planned} of the corpus");
-    assert!(
-        thrown >= 37,
-        "Rust throws as JS does for only {thrown} of the corpus"
-    );
+    (planned, thrown)
 }
