@@ -29,6 +29,7 @@ use crate::native::pseudo_terminal::pseudo_terminal::{
 };
 use crate::native::pseudo_terminal::utf8_carry::Utf8Carry;
 use crate::native::tasks::dotenv::node_fs_error;
+use crate::native::tasks::orchestrator::terminal;
 use crate::native::tasks::readiness::LogMatcher;
 
 use super::super::graph::TaskIdx;
@@ -789,8 +790,12 @@ impl Orchestrator {
             });
         }
         handle.resignals.set(true);
-        let spawn_start = profiler::start();
         let direct = plan.output_path.is_some();
+        // The child writes fd 1 and 2 itself, after what Rust has queued
+        if direct {
+            let _ = tokio::task::spawn_blocking(terminal::flush).await;
+        }
+        let spawn_start = profiler::start();
         let forked = node_fork::fork(&plan.argv, &plan.cwd, &plan.env, direct);
         profiler::record("orchestrator:spawn", spawn_start);
         let code = match forked {
@@ -1291,6 +1296,8 @@ impl Orchestrator {
         let opened = terminal.take();
         // Opening a pty costs ~1ms: off this thread, so tasks start in parallel
         let spawned = tokio::task::spawn_blocking(move || {
+            // The pty writes fd 1 itself, after what Rust has queued
+            terminal::flush();
             let mut terminal = match opened {
                 Some(terminal) => terminal,
                 None => PseudoTerminal::new(PseudoTerminalOptions::default())?,

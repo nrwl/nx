@@ -117,6 +117,7 @@ mio = "1.0"
 nix = { version = "0.30.0", features = [
   "fs",
   "net",
+  "poll",
   "process",
   "signal",
   "user",
