@@ -390,6 +390,9 @@ pub fn ready_when_env(
     options_json: &str,
     cx: &mut PlanContext,
 ) -> Result<HashMap<String, String>, PlanError> {
+    if cfg!(windows) {
+        return Err("Rust reads run-commands paths and PATH as posix does".into());
+    }
     let JsValue::Object(options) = serde_json::from_str(options_json).map_err(|e| e.to_string())?
     else {
         return Err("The options are not an object".into());
