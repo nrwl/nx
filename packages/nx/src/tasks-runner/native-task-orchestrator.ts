@@ -417,7 +417,7 @@ export class NativeTaskOrchestrator {
         this.forkedProcessTaskRunner.verbose
       );
     } catch {
-      // Left to `runTask`, which throws the same way
+      // Rust fails the task, as it cannot fork it
     }
     try {
       result.executorName =
@@ -458,8 +458,8 @@ export class NativeTaskOrchestrator {
     return result;
   }
 
-  // What `getReadyWhenInputs` reads, as JSON for Rust; undefined leaves the
-  // task's readyWhen to JS
+  // What `getReadyWhenInputs` reads, as JSON for Rust; undefined fails a task
+  // with a readyWhen
   private readyWhenInputs(task: Task, schema: object): string | undefined {
     const readyWhen = getReadyWhenConfig(task, this.projectGraph);
     const node = this.projectGraph.nodes[task.target.project];
@@ -1919,20 +1919,6 @@ export class NativeTaskOrchestrator {
       readinessFailure: string | null;
       print: boolean;
     }) => this.continuousTaskOutput(args),
-
-    sharedReadinessCheck: async ({ taskId }: { taskId: string }) => {
-      const task = this.task(taskId);
-      const { readyWhen, uncheckedReason } = this.getReadinessCheck(task, () =>
-        getReadyWhenWait(task, this.projectGraph, this.projects, workspaceRoot)
-      );
-      return {
-        waitTimeoutMs: readyWhen?.timeout ?? null,
-        waitTimeoutMessage: readyWhen
-          ? readinessTimeoutError(taskId, readyWhen).message
-          : null,
-        uncheckedReason: uncheckedReason ?? null,
-      };
-    },
 
     // Called once the task's process has started: the TUI replaces the task's
     // terminal when it starts, dropping output appended before
