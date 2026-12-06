@@ -164,10 +164,9 @@ impl Out {
     /// `writeOutputTitle`, then `writeOptionalOutputBody`, between newlines:
     /// a body, even an empty one, opens with a blank line
     fn titled(&mut self, color: &str, title: &str, body: Option<&[String]>, stderr: bool) {
-        let name = self.paint(color, " NX ");
-        let prefix = self.paint("inverse", &self.paint("bold", &name));
+        let line = self.nx_prefix(color, title);
         self.newline(stderr);
-        self.write(&format!("{prefix}  {title}{EOL}"), stderr);
+        self.write(&format!("{line}{EOL}"), stderr);
         if let Some(body) = body {
             self.newline(stderr);
             for line in body {
@@ -175,6 +174,26 @@ impl Out {
             }
         }
         self.newline(stderr);
+    }
+
+    /// `applyNxPrefix`
+    pub fn nx_prefix(&self, color: &str, text: &str) -> String {
+        let name = self.paint(color, " NX ");
+        format!(
+            "{}  {text}",
+            self.paint("inverse", &self.paint("bold", &name))
+        )
+    }
+
+    /// `overwriteLine`, with readline's escapes
+    pub fn overwrite(&mut self, line: &str) {
+        self.write(&format!("\x1b[1G{line}\x1b[0K\n\x1b[1G"), false);
+    }
+
+    /// `separator`'s line alone, as `getVerticalSeparator` draws it
+    pub fn separator_line(&self, color: &str, columns: Option<u32>) -> String {
+        let width = columns.unwrap_or(0).saturating_sub(1) as usize;
+        self.paint("dim", &self.paint(color, &"\u{2014}".repeat(width)))
     }
 
     /// `output.log` with the title in cyan
@@ -205,9 +224,7 @@ impl Out {
 
     /// `addVerticalSeparatorWithoutNewLines`, as wide as `columns` less one
     pub fn separator(&mut self, color: &str, columns: Option<u32>) {
-        let width = columns.unwrap_or(0).saturating_sub(1) as usize;
-        let line = self.paint(color, &"\u{2014}".repeat(width));
-        let line = self.paint("dim", &line);
+        let line = self.separator_line(color, columns);
         self.write(&format!("{line}{EOL}"), false);
     }
 
@@ -306,6 +323,9 @@ fn queue() -> &'static Sender<Queued> {
 
 /// Queues `pieces`, in order with every other write
 pub fn send(pieces: Vec<Piece>) {
+    // One call's pieces stay together when threads send at once
+    static SENDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _sending = SENDING.lock().unwrap_or_else(|e| e.into_inner());
     for piece in pieces {
         let _ = queue().send(Queued::Piece(piece));
     }
