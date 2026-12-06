@@ -72,9 +72,9 @@ pub fn child_env(
         Some(value) => res.insert(key.to_string(), value),
         None => res.remove(key),
     };
-    // `getForceColorForChild`, which a task with an output path does not get
     // Windows reads env names in any case
     let host_env = |key| read_env(host, key, cfg!(windows)).ok().flatten();
+    // `getForceColorForChild`, which a task with an output path does not get
     let force_color = output.is_none().then(|| {
         host_env("FORCE_COLOR").cloned().unwrap_or_else(|| {
             if host_env("NX_ORIGINAL_FORCE_COLOR").is_some_and(|v| v == "0") {

@@ -436,7 +436,11 @@ impl DotEnvFiles {
     pub fn new(process_env: &HashMap<String, String>) -> Self {
         Self {
             parsed: HashMap::new(),
-            vault_key: process_env.get("DOTENV_KEY").is_some_and(|k| !k.is_empty()),
+            // Windows reads env names in any case; any spelling refuses
+            vault_key: process_env.iter().any(|(name, key)| {
+                (name == "DOTENV_KEY" || cfg!(windows) && name.eq_ignore_ascii_case("DOTENV_KEY"))
+                    && !key.is_empty()
+            }),
         }
     }
 
