@@ -4,7 +4,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-#[cfg(unix)]
 use std::time::Duration;
 
 use serde_json::{Map, Value};
@@ -21,7 +20,6 @@ const HEADER_PREFIX: &[u8] = b"NX_MSG_";
 // `NX_MSG_`, 16 digits and `:`
 const MAX_HEADER_LENGTH: usize = HEADER_PREFIX.len() + 16 + 1;
 const DEFAULT_MAX_MESSAGE_SIZE: f64 = 2.0 * 1024.0 * 1024.0 * 1024.0;
-#[cfg(unix)]
 const ACCEPT_RETRY: Duration = Duration::from_millis(50);
 
 /// What a signal carries: the address the producer listens on, if it said
@@ -92,19 +90,52 @@ impl ReadySignalServer {
         rx
     }
 
-    /// Stops listening and removes the socket file, as closing a Node server does
+    /// Stops listening and removes the socket file, as closing a Node server
+    /// does. A named pipe goes with its last handle.
     pub fn close(&self) {
         for task in self.tasks.borrow_mut().drain(..) {
             task.abort();
         }
-        if self.started.replace(false) {
+        if self.started.replace(false) && cfg!(unix) {
             let _ = std::fs::remove_file(&self.path);
         }
     }
 
-    #[cfg(not(unix))]
+    /// A named pipe, as Node's server listens on Windows. The next instance
+    /// is made as soon as one connects; libuv waits out a busy pipe.
+    #[cfg(windows)]
     fn listen(&self) -> std::io::Result<()> {
-        Err(std::io::ErrorKind::Unsupported.into())
+        use tokio::net::windows::named_pipe::ServerOptions;
+        let path = self.path.clone();
+        let mut server = ServerOptions::new()
+            .first_pipe_instance(true)
+            .create(&path)?;
+        self.started.set(true);
+        let subscriptions = Rc::clone(&self.subscriptions);
+        let tasks = Rc::clone(&self.tasks);
+        let limit = self.max_message_size;
+        let accept = tokio::task::spawn_local(async move {
+            loop {
+                let connected = server.connect().await;
+                let next = loop {
+                    match ServerOptions::new().create(&path) {
+                        Ok(next) => break next,
+                        Err(_) => tokio::time::sleep(ACCEPT_RETRY).await,
+                    }
+                };
+                let stream = std::mem::replace(&mut server, next);
+                if connected.is_err() {
+                    continue;
+                }
+                let subscriptions = Rc::clone(&subscriptions);
+                let reader = tokio::task::spawn_local(read_messages(stream, limit, subscriptions));
+                let mut tasks = tasks.borrow_mut();
+                tasks.retain(|task| !task.is_finished());
+                tasks.push(reader.abort_handle());
+            }
+        });
+        self.tasks.borrow_mut().push(accept.abort_handle());
+        Ok(())
     }
 
     #[cfg(unix)]

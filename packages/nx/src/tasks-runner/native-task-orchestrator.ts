@@ -1,5 +1,5 @@
 import { appendFileSync, statSync, writeFileSync } from 'fs';
-import { relative } from 'path';
+import { join, relative } from 'path';
 import * as pc from 'picocolors';
 import { defaultMaxListeners } from 'events';
 import { performance } from 'perf_hooks';
@@ -124,7 +124,6 @@ import {
   printsBatchOutput,
   renderBatchResults,
   renderCrashedBatch,
-  runBatch,
 } from './batch-run';
 import { BatchMessageType, type BatchResults } from './batch/batch-messages';
 import { pruneTaskGraph } from './prune-task-graph';
@@ -203,6 +202,16 @@ interface NativeBatch {
   dependencies: TaskGraph['dependencies'];
   continuousDependencies: TaskGraph['continuousDependencies'];
   roots: string[];
+}
+
+// Rust cannot hand a forked Node its IPC channel on Windows, so a relay forks
+// it there
+export function forkedNodeArgv(script: string): string[] {
+  const relay =
+    process.platform === 'win32'
+      ? [join(__dirname, 'native-fork-relay.js')]
+      : [];
+  return [process.execPath, ...relay, ...process.execArgv, script];
 }
 
 function toNativeResults(results: TaskResult[]) {
@@ -350,11 +359,7 @@ export class NativeTaskOrchestrator {
         collectTaskInputs: getTaskIOService().hasTaskInputSubscribers(),
         workspaceRoot,
         execPath: process.execPath,
-        forkArgv: [
-          process.execPath,
-          ...process.execArgv,
-          this.forkedProcessTaskRunner.cliPath,
-        ],
+        forkArgv: forkedNodeArgv(this.forkedProcessTaskRunner.cliPath),
         forkCwd: process.cwd(),
         parallel: typeof options.parallel === 'number' ? options.parallel : 0,
         bail: !!bail,
@@ -745,14 +750,12 @@ export class NativeTaskOrchestrator {
     }
   }
 
-  // Rust takes the ready signals of the servers this run starts, except on
-  // Windows, where they need a named pipe
+  // Rust takes the ready signals of the servers this run starts
   private readySignalSocket(): {
     readySignalSocket?: string;
     readySignalSocketError?: string;
   } {
     if (
-      process.platform === 'win32' ||
       !Object.values(this.taskGraph.tasks).some((task) =>
         mayReportReadyUrl(task, this.projectGraph)
       )
@@ -1702,23 +1705,12 @@ export class NativeTaskOrchestrator {
         };
       }
       const taskGraph = this.batchTaskGraph(batch);
-      // Node's IPC channel on Windows is a named pipe only libuv opens
-      if (process.platform === 'win32') {
-        const results = await runBatch(
-          this.batchRunContext(),
-          { id: batch.id, executorName: batch.executorName, taskGraph },
-          this.batchEnv,
-          0
-        );
-        this.forkedProcessTaskRunner.cleanUpBatchProcesses();
-        return { results: toNativeResults(results) };
-      }
       logBatchStart(batch.executorName, taskGraph);
       const capture =
         shouldGroupBatchOutput() || !printsBatchOutput(this.batchRunContext());
       return {
         fork: {
-          argv: [process.execPath, ...process.execArgv, workerPath],
+          argv: forkedNodeArgv(workerPath),
           cwd: process.cwd(),
           env: { ...this.batchEnv, NX_FORKED_TASK_EXECUTOR: 'true' },
           message: this.runTasksMessage(batch.executorName, taskGraph),

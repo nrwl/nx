@@ -8,19 +8,15 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
-#[cfg(unix)]
 use std::path::Path;
-#[cfg(unix)]
 use std::process::ExitStatus;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-#[cfg(unix)]
 use futures::FutureExt;
 use napi::Either;
 use serde::Deserialize;
-#[cfg(unix)]
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -32,30 +28,23 @@ use crate::native::pseudo_terminal::process_killer::{
 use crate::native::pseudo_terminal::pseudo_terminal::{
     PseudoTerminal, PseudoTerminalOptions, PtyOutput,
 };
-#[cfg(unix)]
 use crate::native::pseudo_terminal::utf8_carry::Utf8Carry;
-#[cfg(unix)]
 use crate::native::tasks::dotenv::node_fs_error;
 use crate::native::tasks::readiness::LogMatcher;
 
 use super::super::graph::TaskIdx;
 use super::super::host::RunOutcome;
-#[cfg(unix)]
 use super::super::host::TaskStatus;
 use super::JsError;
 use super::Orchestrator;
 use super::output_style::{self, CommandStyle, Prefixer};
 
-#[cfg(unix)]
 mod parallel;
-#[cfg(unix)]
 use super::{node_fork, plain_child};
-#[cfg(unix)]
 use parallel::ParallelChild;
 
 /// As `whenStdioClosed`: a descendant can hold the pipes open. JS waits on a
 /// fork's 'close' with no limit
-#[cfg(unix)]
 pub(super) const DRAIN_AFTER_EXIT: Duration = Duration::from_secs(1);
 /// Matches `RunningNodeProcess.kill`'s wait for the streams to close
 pub(super) const CLOSE_AFTER_KILL: Duration = Duration::from_secs(1);
@@ -200,7 +189,6 @@ pub fn kill_live_pids(live: &LivePids) {
 }
 
 /// A forked child's channel and the message that starts it
-#[cfg(unix)]
 struct Ipc<'a> {
     messages: node_fork::IpcReceiver,
     sender: node_fork::IpcSender,
@@ -432,6 +420,35 @@ fn message_to_code(message: &str) -> i32 {
     }
 }
 
+/// The signal that ended a child
+#[cfg(unix)]
+fn exit_signal(status: &ExitStatus) -> Option<i32> {
+    status.signal()
+}
+
+#[cfg(windows)]
+fn exit_signal(_: &ExitStatus) -> Option<i32> {
+    None
+}
+
+/// A signal's name, as Node gives it
+#[cfg(unix)]
+fn signal_name(signal: i32) -> &'static str {
+    nix::sys::signal::Signal::try_from(signal).map_or("null", |s| s.as_str())
+}
+
+#[cfg(windows)]
+fn signal_name(_: i32) -> &'static str {
+    "null"
+}
+
+/// What JS reads as a child's code. Windows has no signals, and a code Node
+/// reads as unsigned stays signed here.
+#[cfg(windows)]
+pub(super) fn signal_to_code(status: &ExitStatus) -> i32 {
+    status.code().unwrap_or(1)
+}
+
 #[cfg(unix)]
 pub(super) fn signal_to_code(status: &ExitStatus) -> i32 {
     if let Some(code) = status.code() {
@@ -447,14 +464,12 @@ pub(super) fn signal_to_code(status: &ExitStatus) -> i32 {
 }
 
 /// One of a child's output pipes, until it closes
-#[cfg(unix)]
 pub(super) struct Pipe<R> {
     reader: Option<R>,
     pub carry: Utf8Carry,
     buf: Vec<u8>,
 }
 
-#[cfg(unix)]
 impl<R: AsyncRead + Unpin> Pipe<R> {
     pub fn new(reader: Option<R>) -> Self {
         Self {
@@ -714,33 +729,6 @@ impl Orchestrator {
         })
     }
 
-    /// `planPlainCommands` plans none on Windows
-    #[cfg(not(unix))]
-    #[allow(clippy::too_many_arguments)]
-    async fn run_command(
-        &self,
-        _: &str,
-        _: Option<&str>,
-        _: &str,
-        _: &CommandsPlan,
-        _: Stream<'_>,
-        _: &SpawnedTask,
-        _: &mut String,
-    ) -> anyhow::Result<i32> {
-        anyhow::bail!("plain commands run only on unix")
-    }
-
-    #[cfg(not(unix))]
-    async fn run_parallel(
-        self: &Rc<Self>,
-        _: TaskIdx,
-        _: &CommandsPlan,
-        _: &Rc<SpawnedTask>,
-    ) -> anyhow::Result<RunOutcome> {
-        anyhow::bail!("plain commands run only on unix")
-    }
-
-    #[cfg(unix)]
     #[allow(clippy::too_many_arguments)]
     async fn run_command(
         &self,
@@ -767,7 +755,7 @@ impl Orchestrator {
                     Stream::Prefixed(_) => Stream::Off,
                     stream => stream,
                 };
-                let message = format!("Error: spawn /bin/sh {e}");
+                let message = format!("Error: spawn {} {e}", plain_child::shell());
                 self.emit(&message, true, stream, output).await?;
                 Ok(1)
             }
@@ -777,7 +765,6 @@ impl Orchestrator {
     /// `forkProcessWithPrefixAndNotTTY`, `forkProcessWithPseudoTerminal` for a
     /// plan on a pty, or `forkProcessDirectOutputCapture` for one with an
     /// output path: the executor in its own Node, told what to run over IPC
-    #[cfg(unix)]
     async fn run_fork(
         &self,
         task: TaskIdx,
@@ -874,7 +861,6 @@ impl Orchestrator {
     /// `forkProcessDirectOutputCapture`'s exit: what the child wrote, printed
     /// unless it streamed. A file it cannot read fails a discrete task, as its
     /// `getResults` rejects.
-    #[cfg(unix)]
     async fn direct_output(
         &self,
         task: TaskIdx,
@@ -906,9 +892,7 @@ impl Orchestrator {
             }
             Err(e) => {
                 let error = node_fs_error(e, "open", Path::new(path)).to_string();
-                let signal = signal
-                    .and_then(|s| nix::sys::signal::Signal::try_from(s).ok())
-                    .map_or("null", |s| s.as_str());
+                let signal = signal.map_or("null", signal_name);
                 let unable = format!(
                     "Unable to print terminal output for Task \"{id}\".\nTask failed with Exit Code {code} and Signal \"{signal}\".\n\nReceived error message:\n{error}"
                 );
@@ -928,20 +912,9 @@ impl Orchestrator {
         }
     }
 
-    #[cfg(not(unix))]
-    async fn run_fork(
-        &self,
-        _: TaskIdx,
-        _: &ForkPlan,
-        _: &SpawnedTask,
-    ) -> anyhow::Result<RunOutcome> {
-        anyhow::bail!("JS forks executors on this platform")
-    }
-
     /// Reads a spawned child until it exits and its pipes and IPC channel
     /// close, or a descendant holds them past the drain. Returns its exit code,
     /// and the signal that ended it.
-    #[cfg(unix)]
     #[allow(clippy::too_many_arguments)]
     async fn watch_child(
         &self,
@@ -954,8 +927,6 @@ impl Orchestrator {
         output: &mut String,
         command: Option<&ParallelChild>,
     ) -> anyhow::Result<(i32, Option<i32>)> {
-        use tokio::net::unix::pipe::Receiver;
-
         let pid = child.pid;
         let _watched = handle.watch_pid(pid);
         self.live_pids().lock().unwrap().insert(pid);
@@ -963,18 +934,9 @@ impl Orchestrator {
             task_processes.register_task_process(id.to_string(), pid as i32);
         }
         handle.started.send_replace(true);
-        // Waits off this thread: tokio's SIGCHLD reaper misses exits once
-        // libuv takes over the signal
-        let (exited_tx, mut exited) = oneshot::channel();
         let live_pids = Arc::clone(self.live_pids());
-        tokio::task::spawn_blocking(move || {
-            let _ = plain_child::wait_exit(pid);
-            // Nothing waits for it any more
-            if exited_tx.send(()).is_err() {
-                // Before the reap, while the zombie still holds the pid
-                live_pids.lock().unwrap().remove(&pid);
-                let _ = plain_child::reap(pid);
-            }
+        let (stdout, stderr, mut exit) = child.watch(move || {
+            live_pids.lock().unwrap().remove(&pid);
         });
         // A kill during an await before the spawn found no pid to signal. Not
         // awaited: until the loop below reaps it, a zombie looks alive.
@@ -1010,8 +972,8 @@ impl Orchestrator {
             None => (None, None),
         };
         let mut _sender = None;
-        let mut stdout = Pipe::new(Receiver::from_owned_fd(child.stdout).ok());
-        let mut stderr = Pipe::new(Receiver::from_owned_fd(child.stderr).ok());
+        let mut stdout = Pipe::new(stdout);
+        let mut stderr = Pipe::new(stderr);
         let messages_open =
             |m: &Option<node_fork::IpcReceiver>| m.as_ref().is_some_and(|m| m.open());
         let mut code = None;
@@ -1039,12 +1001,12 @@ impl Orchestrator {
                     sending = None;
                     _sender = Some(sender);
                 }
-                _ = &mut exited, if code.is_none() => {
+                _ = exit.exited(), if code.is_none() => {
                     // Before the reap frees the pid for reuse
                     handle.pids.borrow_mut().remove(&pid);
                     self.live_pids().lock().unwrap().remove(&pid);
-                    let status = plain_child::reap(pid);
-                    signal = status.as_ref().ok().and_then(ExitStatus::signal);
+                    let status = exit.reap();
+                    signal = status.as_ref().ok().and_then(exit_signal);
                     let exited = status.map_or(1, |status| signal_to_code(&status));
                     if let Some(command) = command {
                         command.exited(exited);
@@ -1082,7 +1044,6 @@ impl Orchestrator {
 
     /// A parallel command's output takes its style, then counts toward
     /// `readyWhen`
-    #[cfg(unix)]
     #[allow(clippy::too_many_arguments)]
     async fn emit_child_output(
         &self,
@@ -1111,7 +1072,6 @@ impl Orchestrator {
     }
 
     /// A child's output, which the TUI shows in the task's pane as it comes
-    #[cfg(unix)]
     async fn emit_output(
         &self,
         pane: Option<&str>,
@@ -1231,9 +1191,9 @@ impl Orchestrator {
         Ok(code)
     }
 
-    /// `forkProcessWithPseudoTerminal`, without its `fork.js` in between: the
-    /// executor's Node runs on the pty with its channel on fd 3
-    #[cfg(unix)]
+    /// `forkProcessWithPseudoTerminal`: the executor's Node runs on the pty
+    /// with its channel on fd 3, or on Windows behind the relay, as JS's runs
+    /// behind `fork.js`
     async fn run_pty_fork(
         &self,
         id: &str,
@@ -1241,18 +1201,27 @@ impl Orchestrator {
         handle: &SpawnedTask,
         output: &mut String,
     ) -> anyhow::Result<i32> {
-        use std::os::fd::AsFd;
-        let (parent, child_end) = std::os::unix::net::UnixStream::pair()?;
-        let (messages, sender) = node_fork::connect(parent)?;
-        let (argv, cwd, env, quiet) = (
-            plan.argv.clone(),
-            plan.cwd.clone(),
-            node_fork::channel_env(&plan.env),
-            !plan.stream_output,
-        );
+        let (argv, cwd, quiet) = (plan.argv.clone(), plan.cwd.clone(), !plan.stream_output);
         let label = plan.command_label.clone().unwrap_or_default();
-        let start = move |terminal: &mut PseudoTerminal| {
-            terminal.run_with_fd3(&argv, cwd, env, quiet, label, child_end.as_fd())
+        #[cfg(unix)]
+        let (messages, sender, start) = {
+            use std::os::fd::AsFd;
+            let (parent, child_end) = std::os::unix::net::UnixStream::pair()?;
+            let (messages, sender) = node_fork::connect(parent)?;
+            let env = node_fork::channel_env(&plan.env);
+            let start = move |terminal: &mut PseudoTerminal| {
+                terminal.run_with_fd3(&argv, cwd, env, quiet, label, child_end.as_fd())
+            };
+            (messages, sender, start)
+        };
+        #[cfg(windows)]
+        let (messages, sender, start) = {
+            let (messages, sender, env) = node_fork::channel(&plan.env)?;
+            let env = super::task_env::windows_env(&env);
+            let start = move |terminal: &mut PseudoTerminal| {
+                terminal.run_argv(&argv, cwd, env, quiet, label)
+            };
+            (messages, sender, start)
         };
         let mut terminal = None;
         let Some((watched, mut rx)) = self

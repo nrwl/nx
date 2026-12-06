@@ -1,6 +1,5 @@
 //! Port of `applyFromCacheOrRunBatch` and its waves. `batch_worker` runs the
-//! worker, except on Windows, where JS runs the batch. Rendering its output
-//! stays in JS.
+//! worker. Rendering its output stays in JS.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -416,16 +415,8 @@ impl Orchestrator {
         if self.stop_requested() {
             return self.stopped_batch_results(batch).await;
         }
-        #[cfg(unix)]
-        {
-            let end = self.fork_batch_worker(batch, fork).await;
-            self.calls().finish_batch(&payload, &end).await
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = fork;
-            anyhow::bail!("JS forks batch workers on this platform")
-        }
+        let end = self.fork_batch_worker(batch, fork).await;
+        self.calls().finish_batch(&payload, &end).await
     }
 
     /// What a killed worker reports

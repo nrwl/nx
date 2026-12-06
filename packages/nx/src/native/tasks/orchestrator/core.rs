@@ -32,13 +32,14 @@ use super::host::{
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
 
 mod batch;
-#[cfg(unix)]
 mod batch_worker;
 mod continuous;
-#[cfg(unix)]
 mod node_fork;
 mod output_style;
 #[cfg(unix)]
+mod plain_child;
+#[cfg(windows)]
+#[path = "core/plain_child_windows.rs"]
 mod plain_child;
 mod plan_commands;
 mod ready_signal;
@@ -1208,7 +1209,7 @@ impl Orchestrator {
     }
 
     /// `plan`, with `extra_env` as `launch` adds it, and the command it logs
-    /// first. None leaves the task to JS, as on Windows.
+    /// first
     async fn plan_in_rust(
         self: &Rc<Self>,
         task: TaskIdx,
@@ -1231,9 +1232,6 @@ impl Orchestrator {
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
     ) -> Option<(TaskPlan, Option<String>)> {
-        if cfg!(windows) {
-            return None;
-        }
         let id = self.id(task);
         let t = &self.graph.tasks[task];
         // `createTask` already threw for a task without an executor
@@ -1369,7 +1367,8 @@ impl Orchestrator {
 
     /// What `launchTask` runs or throws for a run-commands task, and the
     /// command it logs first. None for any other task, or one run-commands
-    /// does not run itself: forked through run-executor, or on Windows.
+    /// does not run itself, forked through run-executor. Windows forks them
+    /// all, as this port reads paths and `PATH` as posix does.
     fn plan_run_commands(
         &self,
         task: TaskIdx,

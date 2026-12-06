@@ -141,6 +141,20 @@ pub fn child_env(
     res
 }
 
+/// `env` as Node spawns it on Windows: of keys that differ only in case, the
+/// first in sorted order
+#[cfg(any(windows, test))]
+pub(super) fn windows_env(env: &HashMap<String, String>) -> HashMap<String, String> {
+    let mut entries: Vec<_> = env.iter().collect();
+    entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    let mut seen = std::collections::HashSet::new();
+    entries
+        .into_iter()
+        .filter(|(key, _)| seen.insert(key.to_uppercase()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
 /// What picks a task's dotenv files
 pub struct DotEnvTarget {
     pub project_root: Option<String>,
@@ -354,6 +368,23 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         TaskEnvs::new(root.to_path_buf(), ProcessEnv(Arc::new(env)))
+    }
+
+    #[test]
+    fn windows_env_keeps_the_first_of_keys_that_differ_in_case() {
+        let env = HashMap::from([
+            ("Path".to_string(), "b".to_string()),
+            ("PATH".to_string(), "a".to_string()),
+            ("path".to_string(), "c".to_string()),
+            ("Other".to_string(), "o".to_string()),
+        ]);
+        assert_eq!(
+            windows_env(&env),
+            HashMap::from([
+                ("PATH".to_string(), "a".to_string()),
+                ("Other".to_string(), "o".to_string()),
+            ])
+        );
     }
 
     // What `getEnvVariablesForTask` gives a task with no output path

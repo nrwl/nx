@@ -1,5 +1,5 @@
 //! Port of the continuous-task and readiness regions of `TaskOrchestrator`.
-//! JS probes a signal it gave no socket for, as on Windows, and the log check
+//! JS probes a signal it gave no socket for, and the log check
 //! of a server it starts; its verdicts come back as `readiness_verdict`, and
 //! this thread probes the rest. A server planned here runs here; the host
 //! reports the exit of one it starts to `handle_continuous_task_exit`.
@@ -1530,8 +1530,7 @@ impl Orchestrator {
     // region servers planned here
 
     /// `prepareContinuousTask` for a server this thread plans; `None` leaves
-    /// it to JS: a task not planned here, or a signal on Windows, which has
-    /// no socket here
+    /// it to JS: a task not planned here, or a signal JS gave no socket for
     async fn prepare_launch(
         self: &Rc<Self>,
         task: TaskIdx,

@@ -6,7 +6,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use futures::FutureExt;
-use tokio::net::unix::pipe::Receiver;
 use tokio::sync::oneshot;
 
 use crate::native::profiler;
@@ -135,22 +134,14 @@ impl Orchestrator {
             sender,
         } = node;
         let pid = child.pid;
-        // Waits off this thread: tokio's SIGCHLD reaper misses exits once
-        // libuv takes over the signal
-        let (exited_tx, mut exited) = oneshot::channel();
         let (live_pids, batch_pids) = (Arc::clone(self.live_pids()), Arc::clone(&self.batch_pids));
-        tokio::task::spawn_blocking(move || {
-            let _ = plain_child::wait_exit(pid);
-            if exited_tx.send(()).is_err() {
-                // Before the reap, while the zombie still holds the pid
-                live_pids.lock().unwrap().remove(&pid);
-                batch_pids.lock().unwrap().remove(&pid);
-                let _ = plain_child::reap(pid);
-            }
+        let (stdout, stderr, mut exit) = child.watch(move || {
+            live_pids.lock().unwrap().remove(&pid);
+            batch_pids.lock().unwrap().remove(&pid);
         });
 
-        let mut stdout = Pipe::new(Receiver::from_owned_fd(child.stdout).ok());
-        let mut stderr = Pipe::new(Receiver::from_owned_fd(child.stderr).ok());
+        let mut stdout = Pipe::new(stdout);
+        let mut stderr = Pipe::new(stderr);
         // Sent while the output is read: a worker blocked writing a full pipe
         // reads no messages
         let message = fork.message;
@@ -220,11 +211,11 @@ impl Orchestrator {
                         sender.as_mut().unwrap().disconnect();
                     }
                 }
-                _ = &mut exited, if code.is_none() => {
+                _ = exit.exited(), if code.is_none() => {
                     // Before the reap frees the pid for reuse
                     self.live_pids().lock().unwrap().remove(&pid);
                     self.batch_pids.lock().unwrap().remove(&pid);
-                    let status = plain_child::reap(pid);
+                    let status = exit.reap();
                     code = Some(status.map_or(1, |status| signal_to_code(&status)));
                     // A descendant can hold the pipes, or the channel, open
                     drain.as_mut().reset(tokio::time::Instant::now() + DRAIN_AFTER_EXIT);
@@ -256,7 +247,7 @@ impl Orchestrator {
     async fn end_batch(
         &self,
         batch: &WorkerBatch,
-        pipes: [&mut Pipe<Receiver>; 2],
+        pipes: [&mut Pipe<plain_child::Output>; 2],
         capture: &mut Option<Capture>,
         end_tx: &mut Option<oneshot::Sender<BatchEnd>>,
         end: BatchEnd,
