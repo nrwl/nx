@@ -1,5 +1,5 @@
 //! run-commands' `planPlainCommands`, for input its port reads exactly. Other
-//! input, such as an option named after a JS prototype member, is left to JS.
+//! input, such as an option named after a JS prototype member, fails the task.
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
@@ -27,7 +27,7 @@ pub enum PlanError {
         error: JsError,
         warnings: Vec<String>,
     },
-    /// Input its port does not read exactly, left to JS
+    /// Input its port does not read exactly, and why
     Unread(String),
 }
 

@@ -323,7 +323,8 @@ fn plan(id: &str) -> Value {
     })
 }
 
-/// What JS sends for a run-commands server whose target sets `readyWhen`
+/// Inputs like those JS sends for a run-commands server whose target sets
+/// `readyWhen`: its options, no overrides and an empty schema
 fn server_ready_when(id: &str, ready_when: Value) -> Arc<ReadyWhenInputs> {
     let input: Value = serde_json::from_str(&run_commands_input(id).unwrap()).unwrap();
     let inputs = json!({
@@ -2430,8 +2431,19 @@ fn a_task_whose_dotenv_vault_rust_cannot_decrypt_fails_before_it_starts() {
             process_env: vars(&[("PATH", "/usr/bin:/bin"), ("DOTENV_KEY", "k")]),
             ..Default::default()
         };
-        let host = run_on(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
-        assert!(!host.log.borrow().iter().any(|l| l.starts_with("runTask")));
+        let (host, mut o) =
+            orchestrator(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
+        Rc::get_mut(&mut o).unwrap().config.notify_task_pids = true;
+        block_on(async {
+            o.init().await.unwrap();
+            o.run_loops(1, 0).await.unwrap();
+        });
+        let log = host.log.borrow().clone();
+        assert!(
+            !log.iter()
+                .any(|l| l.starts_with("runTask") || l.starts_with("taskProcessStarted")),
+            "{log:#?}"
+        );
         let (result, _) = &post_run_results(&host)[id];
         assert_eq!(result["status"], "failure");
         let output = result["terminalOutput"].as_str().unwrap();
@@ -2443,7 +2455,7 @@ fn a_task_whose_dotenv_vault_rust_cannot_decrypt_fails_before_it_starts() {
 }
 
 #[test]
-fn a_task_whose_input_json_cannot_carry_fails_with_why() {
+fn a_task_whose_input_rust_cannot_read_fails_with_why() {
     let unparsed = r#"{"run":1,"overrides":{"__overrides_unparsed__":5}}"#;
     type Set = fn(&mut TaskStatic, &str);
     let cases: [(&str, Set, &str); 3] = [
@@ -2488,9 +2500,18 @@ fn a_task_whose_input_json_cannot_carry_fails_with_why() {
 }
 
 #[test]
-fn a_server_whose_ready_when_json_cannot_carry_fails_with_why() {
-    let reason = "JSON cannot carry what its readyWhen reads exactly";
-    for rows in [None, Some(Box::new(ServeElsewhere) as Box<dyn TaskRows>)] {
+fn a_server_whose_ready_when_rust_cannot_read_fails_with_why() {
+    let reason = "Rust cannot read what its readyWhen reads exactly";
+    let cannot_run = cannot_run_message("serve", reason);
+    let executor_error = "Unable to resolve @nx/gone:serve.".to_string();
+    for (rows, batch_info, printed) in [
+        (false, Ok((false, false)), &cannot_run),
+        (true, Ok((false, false)), &cannot_run),
+        // `getReadyWhenInputs` throws as it reads the executor's schema
+        (false, Err(executor_error.clone()), &executor_error),
+        (true, Err(executor_error.clone()), &executor_error),
+    ] {
+        let rows = rows.then(|| Box::new(ServeElsewhere) as Box<dyn TaskRows>);
         let workspace = tempfile::tempdir().unwrap();
         let host = FakeHost {
             rows: RefCell::new(rows),
@@ -2505,15 +2526,54 @@ fn a_server_whose_ready_when_json_cannot_carry_fails_with_why() {
             1,
             false,
         );
-        Rc::get_mut(&mut o).unwrap().statics[0].ready_when = None;
+        let serve = &mut Rc::get_mut(&mut o).unwrap().statics[0];
+        serve.ready_when = None;
+        serve.batch_info = batch_info;
         block_on(async {
             o.init().await.unwrap();
             o.run_loops(1, 1).await.unwrap();
             o.request_stop();
             o.cleanup().await.unwrap();
         });
-        assert_cannot_run(&host, reason);
+        assert_left_to_rust(&host);
+        let [output] = calls_of(&host, "printTaskTerminalOutput")
+            .try_into()
+            .unwrap();
+        assert_eq!(&output["terminalOutput"], printed);
+        // Its waiter is skipped, which no lifecycle call reports
+        let log = host.log.borrow().clone();
+        assert!(!log.iter().any(|l| l.ends_with(" slowest")), "{log:#?}");
+        let slowest = o.task_idx("slowest").unwrap();
+        assert!(
+            matches!(o.st().completed.get(&slowest), Some(TaskStatus::Skipped)),
+            "{:?}",
+            o.st().completed
+        );
     }
+}
+
+#[test]
+fn a_run_commands_task_forks_when_it_may_not_run_directly() {
+    let host = FakeHost {
+        process_env: vars(&[
+            ("PATH", "/usr/bin:/bin"),
+            ("NX_RUN_COMMANDS_DIRECTLY", "false"),
+        ]),
+        executor_names: HashMap::from([("a".into(), Ok(Some("nx:run-commands".into())))]),
+        fork_messages: HashMap::from([("a".into(), fork_message("a"))]),
+        fork_argv: fork_argv(&["a"]),
+        ..Default::default()
+    };
+    let host = run_on(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+    let result = &post_run_results(&host)["a"].0;
+    assert_eq!(result["code"], 3);
+    assert!(
+        result["terminalOutput"]
+            .as_str()
+            .unwrap()
+            .contains("out\r\n\n"),
+        "{result}"
+    );
 }
 
 #[test]
@@ -3675,7 +3735,6 @@ fn a_shared_server_whose_option_defaults_nest_deeper_than_serde_reads_fails_with
 /// `serve` failed as Rust cannot run it as JS would, without asking JS
 fn assert_cannot_run(host: &FakeHost, reason: &str) {
     assert_left_to_rust(host);
-    assert!(calls_of(host, "sharedReadinessCheck").is_empty());
     let [printed] = calls_of(host, "printTaskTerminalOutput")
         .try_into()
         .unwrap();
@@ -3737,7 +3796,7 @@ fn parses_the_ready_when_inputs_js_sends() {
 }
 
 #[test]
-fn js_reads_a_ready_when_whose_fallbacks_nest_deeper_than_rust_parses() {
+fn rust_parses_no_ready_when_whose_fallbacks_nest_deeper_than_it_reads() {
     let input = |port: String| {
         let config = json!({ "port": port }).to_string();
         let json = format!(
@@ -4631,7 +4690,7 @@ fn rust_reads_the_ready_when_of_a_server_another_process_runs() {
     let host = run_server(host, async |host, _| {
         logged_message(host, WAITING_ELSEWHERE).await
     });
-    assert!(calls_of(&host, "sharedReadinessCheck").is_empty());
+    assert_left_to_rust(&host);
 }
 
 const WAITING_ELSEWHERE: &str = "Waiting for serve in another nx process";

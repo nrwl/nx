@@ -1230,7 +1230,7 @@ impl Orchestrator {
         }
         let id = self.id(task);
         let t = &self.graph.tasks[task];
-        // The schedule already threw for a task without an executor
+        // `createTask` already threw for a task without an executor
         let Some(json) = self.statics[task].fork_message.as_deref() else {
             let reason = "JSON cannot carry its overrides to a forked process";
             return Some(cannot_run(&id, reason));

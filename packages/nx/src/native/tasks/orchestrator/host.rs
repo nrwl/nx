@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::core::{LaunchCheck, SharedCheck, TaskPlan};
+use super::core::{LaunchCheck, TaskPlan};
 use crate::native::workspace::outputs_tracking::OutputFile;
 
 /// A task's hash after `processTask`, or why processing it failed
@@ -679,11 +679,6 @@ impl HostCalls<'_> {
             }),
         )
         .await
-    }
-
-    pub async fn shared_readiness_check(&self, task_id: &str) -> anyhow::Result<SharedCheck> {
-        self.call("sharedReadinessCheck", json!({ "taskId": task_id }))
-            .await
     }
 
     pub async fn abort_readiness_probe(&self, task_id: &str) -> anyhow::Result<()> {

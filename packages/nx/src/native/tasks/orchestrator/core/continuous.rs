@@ -235,8 +235,7 @@ struct RustLaunch {
 }
 
 /// `getReadinessCheck` for a task another process runs
-#[derive(Debug, Clone, Default, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default)]
 pub struct SharedCheck {
     pub wait_timeout_ms: Option<u64>,
     pub wait_timeout_message: Option<String>,
@@ -1536,16 +1535,7 @@ impl Orchestrator {
         self: &Rc<Self>,
         task: TaskIdx,
     ) -> Result<Option<RustLaunch>, ReadinessError> {
-        let statics = &self.statics[task];
-        let id = self.id(task);
-        let inputs = match &statics.ready_when {
-            Some(inputs) => Some(Arc::clone(inputs)),
-            None if !statics.has_ready_when_config => None,
-            None => {
-                let reason = "JSON cannot carry what its readyWhen reads exactly";
-                return Err(ReadinessError::Other(cannot_run_message(&id, reason)));
-            }
-        };
+        let inputs = self.statics[task].ready_when.clone();
         // Without a socket here, JS takes the signal itself
         if let Some(inputs) = &inputs
             && ready_when::may_report_ready_url(Some(&inputs.config))
@@ -1557,7 +1547,10 @@ impl Orchestrator {
             return Ok(None);
         }
         let Some(inputs) = inputs else {
-            return Ok(Some(RustLaunch { ready_when: None }));
+            return match self.unread_ready_when(task) {
+                Some(error) => Err(ReadinessError::Other(error)),
+                None => Ok(Some(RustLaunch { ready_when: None })),
+            };
         };
         let data = match self.ready_when_data(task, &inputs).await {
             Ok(data) => data.map_err(ReadinessError::Other)?,
@@ -1613,8 +1606,9 @@ impl Orchestrator {
     }
 
     /// The env `getReadyWhen` reads: the task's, or for run-commands what
-    /// `processEnv` builds from the options its check reads. The inner `Err`
-    /// is what building that throws, which JS throws only once it is read.
+    /// `processEnv` builds from the options its check reads. The outer `Err`
+    /// is the task's env failing. The inner one fails the task once a check
+    /// reads the env: what building it throws, or why Rust cannot build it.
     fn ready_when_env(
         &self,
         task: TaskIdx,
@@ -1740,13 +1734,11 @@ impl Orchestrator {
     /// `sharedReadinessCheck`, here where this thread reads the `readyWhen`
     async fn shared_readiness_check(&self, task: TaskIdx) -> anyhow::Result<SharedCheck> {
         let id = self.id(task);
-        let statics = &self.statics[task];
-        if !statics.has_ready_when_config {
-            return Ok(SharedCheck::default());
-        }
-        let Some(inputs) = &statics.ready_when else {
-            let reason = "JSON cannot carry what its readyWhen reads exactly";
-            anyhow::bail!(cannot_run_message(&id, reason));
+        let Some(inputs) = &self.statics[task].ready_when else {
+            return match self.unread_ready_when(task) {
+                Some(error) => Err(anyhow::Error::msg(error)),
+                None => Ok(SharedCheck::default()),
+            };
         };
         let data = self
             .ready_when_data(task, inputs)
@@ -1768,6 +1760,22 @@ impl Orchestrator {
                 ..SharedCheck::default()
             }),
         }
+    }
+
+    /// Why a task with a readyWhen but no inputs Rust reads fails: the error
+    /// `getReadyWhenInputs` throws first, as it reads the executor's schema
+    fn unread_ready_when(&self, task: TaskIdx) -> Option<String> {
+        let statics = &self.statics[task];
+        if !statics.has_ready_when_config {
+            return None;
+        }
+        Some(match &statics.batch_info {
+            Err(error) => error.clone(),
+            Ok(_) => {
+                let reason = "Rust cannot read what its readyWhen reads exactly";
+                cannot_run_message(&self.id(task), reason)
+            }
+        })
     }
 
     /// The output of a task a JS handle stands for, in order, while JS wants it
