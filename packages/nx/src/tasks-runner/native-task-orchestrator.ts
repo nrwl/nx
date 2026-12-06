@@ -385,10 +385,12 @@ export class NativeTaskOrchestrator {
       directOutput: !pipeOutputCapture(this.launchContext(), task),
     };
     try {
+      // Rust forks run-commands on Windows, as its planner reads posix paths
       result.forkMessage = forkMessage(
         this.projectGraph,
         task,
-        this.forkedProcessTaskRunner.verbose
+        this.forkedProcessTaskRunner.verbose,
+        process.platform === 'win32'
       );
     } catch {
       // Rust fails the task, as it cannot fork it

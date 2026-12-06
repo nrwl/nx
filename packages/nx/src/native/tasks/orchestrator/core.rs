@@ -121,7 +121,7 @@ pub struct OrchestratorConfig {
     /// `initiatingProject`, without which a streamed fork gets no pty
     pub initiating_project: Option<String>,
     /// The socket for ready signals, or why JS could not make one; `None`
-    /// leaves signals to JS
+    /// fails a signal check
     pub ready_signal_socket: Option<Result<String, String>>,
     pub hashing_deferred_task_ids: HashSet<String>,
     /// Probed producers by task id, read from the full graph
@@ -1210,8 +1210,7 @@ impl Orchestrator {
             .unwrap_or_else(|| Err(format!("No env was read for {}", self.graph.id(task))))
     }
 
-    /// `plan`, with `extra_env` as `launch` adds it, and the command it logs
-    /// first
+    /// The task's plan, with `extra_env` added, and the command it logs first
     async fn plan_in_rust(
         self: &Rc<Self>,
         task: TaskIdx,
@@ -1368,15 +1367,15 @@ impl Orchestrator {
     }
 
     /// What `launchTask` runs or throws for a run-commands task, and the
-    /// command it logs first. None for any other task, or one run-commands
-    /// does not run itself, forked through run-executor. Windows forks them
-    /// all, as this port reads paths and `PATH` as posix does.
+    /// command it logs first. None for any other task, or one forked through
+    /// run-executor: under `NX_RUN_COMMANDS_DIRECTLY=false`, as `launchTask`
+    /// forks it, and on Windows, as this port reads paths and `PATH` as posix
+    /// does. JS sends those a fork message.
     fn plan_run_commands(
         &self,
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
     ) -> Option<(TaskPlan, Option<String>)> {
-        // Forked through run-executor instead, as `launchTask` forks it
         if cfg!(windows) || self.process_env_is("NX_RUN_COMMANDS_DIRECTLY", "false") {
             return None;
         }
