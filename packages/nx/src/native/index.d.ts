@@ -1685,10 +1685,10 @@ export interface NativeTaskCounts {
   cachedTaskCount: number
   projectCount: number
   /**
-   * When telemetry's turn came, in milliseconds since the epoch, where
-   * `task-execution` ends
+   * Milliseconds from telemetry's turn to `endCommand`'s return, on a
+   * monotonic clock: `task-execution` ends at the turn
    */
-  endedAt: number
+  sinceTurn: number
 }
 
 export interface NativeTaskResult {
