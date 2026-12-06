@@ -1,8 +1,10 @@
+import { spawn } from 'child_process';
+import { once } from 'events';
 import { mkdtempSync, writeFileSync } from 'fs';
 import { connect, createServer, Server, Socket } from 'net';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { relayFork } from './native-fork-relay';
+import { relayFork, TO_CHILD_ENV, TO_PARENT_ENV } from './native-fork-relay';
 
 // `net` treats unix sockets and named pipes alike
 describe('relayFork', () => {
@@ -76,6 +78,41 @@ describe('relayFork', () => {
       { last: '\u2028' },
     ]);
   });
+
+  // `kill` sends no console Ctrl-C on Windows
+  it.skipIf(process.platform === 'win32')(
+    'should exit 130 after Ctrl-C once its child ends, as fork.js does',
+    async () => {
+      const [toParentPath, toParent] = listen('to-parent');
+      const [toChildPath] = listen('to-child');
+      const child = script(
+        `process.send('up'); setTimeout(() => process.exit(0), 500);`
+      );
+      const relay = spawn(
+        process.execPath,
+        [
+          '-r',
+          require.resolve('@swc-node/register'),
+          join(__dirname, 'native-fork-relay.ts'),
+          child,
+        ],
+        {
+          env: {
+            ...process.env,
+            [TO_PARENT_ENV]: toParentPath,
+            [TO_CHILD_ENV]: toChildPath,
+          },
+          stdio: 'inherit',
+        }
+      );
+      // Its child is up, so its own handler is too
+      await once(await toParent, 'data');
+      relay.kill('SIGINT');
+
+      const [code] = await once(relay, 'exit');
+      expect(code).toBe(130);
+    }
+  );
 
   it('should pass on messages that span chunks or share one', async () => {
     const [toParentPath, toParent] = listen('to-parent');
