@@ -49,6 +49,13 @@ impl LocalCache for FakeCache {
         self.directory.clone().unwrap_or_else(|| "cache".into())
     }
 
+    /// As `getTaskOutputsPath` joins it
+    fn task_outputs_path(&self, hash: &str) -> String {
+        let directory = self.cache_directory();
+        let path = std::path::Path::new(&directory).join("terminalOutputs");
+        path.join(hash).to_string_lossy().into_owned()
+    }
+
     /// Ignores entries for tasks named `linked*`, as if an output linked outside
     fn apply_remote(
         &self,
@@ -278,9 +285,11 @@ const DIRECT: &str = r#"
     read -r line <&3
     [ "$line" = '{"run":1,"overrides":{"__overrides_unparsed__":[]},"taskGraph":{"g":1}}' ] || exit 9
     [ -z "${FORCE_COLOR+x}" ] || exit 9
-    case "$NX_TERMINAL_OUTPUT_PATH" in */terminalOutputs/h-"$NX_TASK_TARGET_PROJECT") ;; *) exit 9 ;; esac
+    case "$NX_TERMINAL_OUTPUT_PATH" in *//*) exit 9 ;; */terminalOutputs/h-"$NX_TASK_TARGET_PROJECT") ;; *) exit 9 ;; esac
     printf 'own stream=%s capture=%s\n' "$NX_STREAM_OUTPUT" "$NX_TERMINAL_CAPTURE_STDERR" > "$NX_TERMINAL_OUTPUT_PATH"
+    [ "$NX_STREAM_OUTPUT" = true ] && echo direct-marker
     echo '{"custom":1}' >&3
+    case "$NX_TASK_TARGET_PROJECT" in *-ok) exit 0 ;; esac
     exit 3
 "#;
 
@@ -807,11 +816,9 @@ fn orchestrator(
                 stream_output: id.starts_with("streamed")
                     || matches!(
                         *id,
-                        "serve-streamed-here"
-                            | "fork-streamed"
-                            | "fork-prefixed"
-                            | "fork-direct-streamed"
+                        "serve-streamed-here" | "fork-streamed" | "fork-prefixed"
                     )
+                    || id.starts_with("fork-direct-streamed")
                     || id.starts_with("fork-pty")
                     || plan(id)["streamOutput"] == true,
                 run_commands_options: host
@@ -1617,7 +1624,7 @@ fn a_noop_task_starts_and_prints_nothing() {
         calls_of(&host, "continuousTaskOutput"),
         [json!({
             "taskId": "serve-noop", "code": 0, "terminalOutput": "",
-            "readinessFailure": null, "print": false
+            "readinessFailure": null, "print": false, "writtenByChild": false
         })]
     );
 }
@@ -1847,7 +1854,7 @@ fn a_run_commands_task_fails_with_what_js_throws() {
                     calls_of(&host, "continuousTaskOutput"),
                     [json!({
                         "taskId": id, "code": 1, "terminalOutput": output,
-                        "readinessFailure": null, "print": false
+                        "readinessFailure": null, "print": false, "writtenByChild": false
                     })]
                 );
             } else {
@@ -1919,7 +1926,7 @@ fn a_run_commands_task_reports_a_missing_env_file_as_its_run_does() {
                     calls_of(&host, "continuousTaskOutput"),
                     [json!({
                         "taskId": id, "code": 1, "terminalOutput": output,
-                        "readinessFailure": null, "print": printed
+                        "readinessFailure": null, "print": printed, "writtenByChild": false
                     })]
                 );
             } else {
@@ -2212,8 +2219,12 @@ fn a_legacy_fork_without_pipes_writes_its_own_output_which_nx_reads() {
         process_env: legacy_runner(),
         ..Default::default()
     };
-    let tasks = [("fork-direct", NONE), ("fork-direct-streamed", NONE)];
-    let host = run_on(host, cache_in(&dir), false, false, &tasks, 2, false);
+    let tasks = [
+        ("fork-direct", NONE),
+        ("fork-direct-streamed", NONE),
+        ("fork-direct-ok", NONE),
+    ];
+    let host = run_on(host, cache_in(&dir), false, false, &tasks, 3, false);
     let results = post_run_results(&host);
     let quiet = "own stream= capture=true\n";
     let streamed = "own stream=true capture=true\n";
@@ -2228,10 +2239,15 @@ fn a_legacy_fork_without_pipes_writes_its_own_output_which_nx_reads() {
         results["fork-direct-streamed"].0["terminalOutput"],
         streamed
     );
-    // Printed as it exits, as the host prints neither
+    // Printed as it exits, as the host prints none of them
+    let mut printed = calls_of(&host, "printTaskTerminalOutput");
+    printed.sort_by_key(|p| p["taskId"].to_string());
     assert_eq!(
-        calls_of(&host, "printTaskTerminalOutput"),
-        [json!({ "taskId": "fork-direct", "status": "failure", "terminalOutput": quiet })]
+        printed,
+        [
+            json!({ "taskId": "fork-direct", "status": "failure", "terminalOutput": quiet }),
+            json!({ "taskId": "fork-direct-ok", "status": "success", "terminalOutput": quiet }),
+        ]
     );
     assert!(
         host.post_runs
@@ -2239,7 +2255,7 @@ fn a_legacy_fork_without_pipes_writes_its_own_output_which_nx_reads() {
             .iter()
             .all(|p| p["exited"].is_null())
     );
-    assert_eq!(calls_of(&host, "sendToParent").len(), 2);
+    assert_eq!(calls_of(&host, "sendToParent").len(), 3);
     let written = calls_of(&host, "writeTaskOutput");
     assert!(
         written
@@ -2247,6 +2263,39 @@ fn a_legacy_fork_without_pipes_writes_its_own_output_which_nx_reads() {
             .any(|w| w.to_string().contains("run fork-direct-streamed:t")),
         "{written:?}"
     );
+    // It streamed to Nx's own stdout, not through Nx
+    assert!(
+        !written
+            .iter()
+            .any(|w| w.to_string().contains("direct-marker")),
+        "{written:?}"
+    );
+}
+
+#[test]
+fn a_legacy_fork_names_its_output_file_as_the_cache_does() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("terminalOutputs")).unwrap();
+    // A trailing slash, which `getTaskOutputsPath`'s join drops
+    let cache = Arc::new(FakeCache {
+        directory: Some(format!("{}/", dir.path().display())),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        process_env: legacy_runner(),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        cache,
+        false,
+        false,
+        &[("fork-direct", NONE)],
+        1,
+        false,
+    );
+    let result = &post_run_results(&host)["fork-direct"].0;
+    assert_eq!(result["terminalOutput"], "own stream= capture=true\n");
 }
 
 #[test]
@@ -2267,6 +2316,23 @@ fn a_legacy_fork_that_cannot_start_prints_why() {
         "{output:?}"
     );
     assert_eq!(post_run_results(&host)["fork-direct-missing"].0["code"], 1);
+
+    // Streamed, the error goes out as the task's output, and is not printed
+    let host = FakeHost {
+        process_env: legacy_runner(),
+        ..Default::default()
+    };
+    let tasks = [("fork-direct-streamed-missing", NONE)];
+    let dir = tempfile::tempdir().unwrap();
+    let host = run_on(host, cache_in(&dir), false, false, &tasks, 1, false);
+    assert!(calls_of(&host, "printTaskTerminalOutput").is_empty());
+    let written = calls_of(&host, "writeTaskOutput");
+    assert!(
+        written
+            .iter()
+            .any(|w| w.to_string().contains("Error: spawn /nonexistent/node")),
+        "{written:?}"
+    );
 }
 
 #[test]
@@ -2401,7 +2467,7 @@ fn a_legacy_forked_server_starts_here_and_hands_on_the_output_it_wrote() {
     let output = |id: &str, terminal_output: &str| {
         json!({
             "taskId": id, "code": 3, "terminalOutput": terminal_output,
-            "readinessFailure": null, "print": false
+            "readinessFailure": null, "print": false, "writtenByChild": true
         })
     };
     let quiet = "own stream= capture=true\n";
@@ -5173,6 +5239,8 @@ fn a_fork_that_cannot_start_fails_its_task() {
     let results = post_run_results(&host);
     let result = &results["fork-missing"].0;
     assert_eq!(result["code"], 1);
+    // The host prints it with the task's other output
+    assert!(calls_of(&host, "printTaskTerminalOutput").is_empty());
     let output = result["terminalOutput"].as_str().unwrap();
     assert!(
         output.starts_with("Error: spawn /nonexistent/node"),
