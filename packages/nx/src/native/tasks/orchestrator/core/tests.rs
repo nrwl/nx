@@ -14,6 +14,7 @@ use super::super::graph::{IndexedTaskGraph, OrchestratorTask, OrchestratorTaskGr
 use super::super::hashing::{PartialHash, TaskHashing};
 use super::super::host::{BatchEnd, BatchFork, Host, TaskResult, TaskStatus};
 use super::super::ready_when;
+use super::super::terminal::{Entry, LogLevel};
 use super::{
     EstimatesSource, ForkPlan, LocalCache, Orchestrator, OrchestratorConfig, ProcessEnv,
     ProducerWait, ReadyWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskPlan, TaskRows,
@@ -154,8 +155,6 @@ struct FakeHost {
     /// The workspace root and `process.env`, for task envs
     workspace: Option<std::path::PathBuf>,
     process_env: HashMap<String, String>,
-    /// Each `writeTaskOutput` takes this long
-    write_delay: Duration,
     /// Changes the config after the rest is set
     configure: Option<fn(&mut OrchestratorConfig)>,
     /// A `writeTaskOutput` of a chunk with this text panics
@@ -519,6 +518,53 @@ fn task_ids(payload: &Value) -> Vec<String> {
 }
 
 impl Host for FakeHost {
+    // Recorded as the host calls these were before Rust wrote the terminal
+    fn terminal(&self, entry: Entry<'_>) {
+        let (kind, payload) = match entry {
+            Entry::TaskOutput { chunk, stderr } => {
+                if let Some(text) = self.panicking_chunk
+                    && chunk.contains(text)
+                {
+                    panic!("wrote {text}");
+                }
+                (
+                    "writeTaskOutput",
+                    json!({ "chunk": chunk, "stderr": stderr }),
+                )
+            }
+            Entry::External { chunk } => ("noteExternalWrite", json!({ "chunk": chunk })),
+            Entry::Warn { title, body_lines } => {
+                self.warnings.borrow_mut().push(title.to_string());
+                ("warn", json!({ "title": title, "bodyLines": body_lines }))
+            }
+            Entry::Log { message, level } => (
+                "log",
+                match level {
+                    LogLevel::Info => json!({ "message": message, "error": false }),
+                    LogLevel::Warning => {
+                        json!({ "message": message, "error": false, "warning": true })
+                    }
+                    LogLevel::Error => json!({ "message": message, "error": true }),
+                },
+            ),
+            Entry::InvocationLoop { chain, task_id, .. } => (
+                "reportInvocationLoop",
+                json!({ "chain": chain, "taskId": task_id }),
+            ),
+        };
+        let ids = task_ids(&payload);
+        self.calls.borrow_mut().push((kind.to_string(), payload));
+        self.log
+            .borrow_mut()
+            .push(format!("{kind} {}", ids.join(",")));
+        if let Some(events) = &self.events {
+            events
+                .lock()
+                .unwrap()
+                .push(format!("{kind} {}", ids.join(",")));
+        }
+    }
+
     fn call(
         &self,
         kind: &'static str,
@@ -557,11 +603,6 @@ impl Host for FakeHost {
                     },
                     "daemon": self.daemon,
                 }),
-                "warn" => {
-                    let title = payload["title"].as_str().unwrap().to_string();
-                    self.warnings.borrow_mut().push(title);
-                    Value::Null
-                }
                 "startCacheHits" => payload["check"]
                     .as_array()
                     .unwrap()
@@ -613,15 +654,6 @@ impl Host for FakeHost {
                     results.iter().map(|(id, r)| batch_report(id, r)).collect()
                 }
                 "forkTaskGraph" => json!(r#"{"g":1}"#),
-                "writeTaskOutput" => {
-                    if let Some(text) = self.panicking_chunk
-                        && payload["chunk"].as_str().is_some_and(|c| c.contains(text))
-                    {
-                        panic!("wrote {text}");
-                    }
-                    tokio::time::sleep(self.write_delay).await;
-                    Value::Null
-                }
                 "continuousOutput" => {
                     tokio::time::sleep(self.chunk_delay).await;
                     Value::Null
@@ -3189,7 +3221,7 @@ fn the_end_of_a_run_waits_for_a_killed_server_to_leave_its_output() {
 fn a_planned_server_warns_it_is_unchecked_once_it_has_started() {
     // As a pty opens off this thread, the start yields before the process
     let host = FakeHost {
-        write_delay: Duration::from_millis(50),
+        slow_calls: vec![("startTasks", Duration::from_millis(50))],
         ..Default::default()
     };
     let host = run_on(
@@ -3211,9 +3243,9 @@ fn a_planned_server_warns_it_is_unchecked_once_it_has_started() {
 }
 
 #[test]
-fn a_server_killed_while_its_header_is_written_does_not_keep_running() {
+fn a_server_killed_while_it_starts_does_not_keep_running() {
     let host = FakeHost {
-        write_delay: Duration::from_millis(200),
+        slow_calls: vec![("startTasks", Duration::from_millis(200))],
         ..Default::default()
     };
     let started = std::time::Instant::now();
@@ -3501,10 +3533,9 @@ fn a_stop_during_a_start_leaves_no_probe_to_run() {
     let workspace = tempfile::tempdir().unwrap();
     let attempts = workspace.path().join("attempts");
     let check = format!("echo x >> '{}'; false", attempts.display());
-    // Planned, it writes the command it logs before it starts
     let host = FakeHost {
         workspace: Some(workspace.path().into()),
-        slow_calls: vec![("writeTaskOutput", Duration::from_millis(500))],
+        slow_calls: vec![("startTasks", Duration::from_millis(500))],
         ready_whens: HashMap::from([(
             "serve-streamed".to_string(),
             json!({ "command": check, "timeout": 3000, "interval": 20 }),
@@ -3523,7 +3554,7 @@ fn a_stop_during_a_start_leaves_no_probe_to_run() {
     block_on(async {
         o.init().await.unwrap();
         let stop = async {
-            logged(&host, "writeTaskOutput ").await;
+            logged(&host, "startTasks serve-streamed").await;
             o.request_stop();
             o.cleanup().await.unwrap();
             // Past the start's return, where a probe would begin
@@ -4631,7 +4662,6 @@ fn a_check_here_starts_its_clock_once_its_process_starts() {
         json!({ "logMatches": ["never printed"], "timeout": 1 }),
         SERVING,
     );
-    // Streamed, so a slow write holds its start
     let id = "serve-streamed-here".to_string();
     host.run_commands_options = HashMap::from([(
         id.clone(),
@@ -4640,7 +4670,6 @@ fn a_check_here_starts_its_clock_once_its_process_starts() {
     let inputs = host.ready_when_inputs.remove("serve").unwrap();
     host.ready_when_inputs.insert(id.clone(), inputs);
     host.waited_producers = HashSet::from([id.clone()]);
-    host.slow_calls = vec![("writeTaskOutput", Duration::from_millis(300))];
     let (host, o) = orchestrator(
         host,
         Arc::default(),
@@ -4713,7 +4742,7 @@ fn a_server_whose_run_panics_before_it_starts_stops_the_run() {
 fn a_stop_while_a_server_starts_cancels_its_probe_before_pending() {
     let workspace = tempfile::tempdir().unwrap();
     let mut host = planned_server(workspace.path(), json!({ "port": 4999 }), SERVING);
-    // Streamed, so a slow write holds its start
+    // A slow `startTasks` holds its start
     let id = "serve-streamed-here".to_string();
     host.run_commands_options = HashMap::from([(
         id.clone(),
@@ -4721,7 +4750,7 @@ fn a_stop_while_a_server_starts_cancels_its_probe_before_pending() {
     )]);
     let inputs = host.ready_when_inputs.remove("serve").unwrap();
     host.ready_when_inputs.insert(id.clone(), inputs);
-    host.slow_calls = vec![("writeTaskOutput", Duration::from_millis(300))];
+    host.slow_calls = vec![("startTasks", Duration::from_millis(300))];
     let (host, o) = orchestrator(
         host,
         Arc::default(),
@@ -4736,19 +4765,7 @@ fn a_stop_while_a_server_starts_cancels_its_probe_before_pending() {
         let this = Rc::clone(&o);
         // As napi's `run` cleans up on a stop while the loops still run
         let loops = o.spawn(async move { this.run_loops(1, 1).await });
-        let header = tokio::time::timeout(Duration::from_secs(5), async {
-            while host
-                .log
-                .borrow()
-                .iter()
-                .filter(|l| l.starts_with("writeTaskOutput"))
-                .count()
-                < 2
-            {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        });
-        header.await.unwrap();
+        logged(&host, &format!("startTasks {id}")).await;
         o.request_stop();
         o.cleanup().await.unwrap();
         let _ = loops.await;
@@ -5150,9 +5167,8 @@ fn a_stop_kills_a_planned_server_still_starting() {
 
 #[test]
 fn a_server_planned_while_the_run_stops_never_starts() {
-    // Planned, it writes the command it logs before it starts
     let host = FakeHost {
-        slow_calls: vec![("writeTaskOutput", Duration::from_millis(300))],
+        slow_calls: vec![("startTasks", Duration::from_millis(300))],
         ..Default::default()
     };
     let (host, o) = orchestrator(
@@ -5168,7 +5184,7 @@ fn a_server_planned_while_the_run_stops_never_starts() {
     block_on(async {
         o.init().await.unwrap();
         let stop = async {
-            logged(&host, "writeTaskOutput ").await;
+            logged(&host, "startTasks serve-streamed").await;
             o.request_stop();
             o.cleanup().await.unwrap();
         };

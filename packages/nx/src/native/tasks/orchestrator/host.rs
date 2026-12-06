@@ -8,6 +8,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::graph::OrchestratorTask;
+use super::terminal::{Entry, LogLevel};
 use crate::native::workspace::outputs_tracking::OutputFile;
 
 /// A task's hash after `processTask`, or why processing it failed
@@ -23,6 +25,9 @@ pub trait Host {
     /// One host operation, named by `kind`, with a JSON payload and result
     fn call(&self, kind: &'static str, payload: Value)
     -> LocalBoxFuture<'_, anyhow::Result<Value>>;
+
+    /// Queues text for the terminal, in order with everything else written
+    fn terminal(&self, entry: Entry<'_>);
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -471,17 +476,14 @@ impl HostCalls<'_> {
 
     /// Writes a planned task's or a batch worker's output to the terminal
     pub async fn write_task_output(&self, chunk: &str, stderr: bool) -> anyhow::Result<()> {
-        self.call_unit(
-            "writeTaskOutput",
-            json!({ "chunk": chunk, "stderr": stderr }),
-        )
-        .await
+        self.0.terminal(Entry::TaskOutput { chunk, stderr });
+        Ok(())
     }
 
-    /// Keeps `output`'s cursor tracking right after a write it didn't make
+    /// Keeps the cursor tracking right after a write the queue didn't make
     pub async fn note_external_write(&self, chunk: &str) -> anyhow::Result<()> {
-        self.call_unit("noteExternalWrite", json!({ "chunk": chunk }))
-            .await
+        self.0.terminal(Entry::External { chunk });
+        Ok(())
     }
 
     /// `process.exit(code)`: nx follows out a pty fork that ended with a code over 128
@@ -502,13 +504,15 @@ impl HostCalls<'_> {
     pub async fn report_invocation_loop(
         &self,
         chain: &[String],
-        task_id: &str,
+        task: &OrchestratorTask,
     ) -> anyhow::Result<()> {
-        self.call_unit(
-            "reportInvocationLoop",
-            json!({ "chain": chain, "taskId": task_id }),
-        )
-        .await
+        self.0.terminal(Entry::InvocationLoop {
+            chain,
+            task_id: &task.id,
+            project: &task.project,
+            target: &task.target,
+        });
+        self.exit_process(1).await
     }
 
     /// A worker's failure written as the task's output, as
@@ -689,26 +693,32 @@ impl HostCalls<'_> {
 
     /// `output.warn`
     pub async fn warn(&self, title: &str, body_lines: &[String]) -> anyhow::Result<()> {
-        self.call_unit("warn", json!({ "title": title, "bodyLines": body_lines }))
-            .await
+        self.0.terminal(Entry::Warn { title, body_lines });
+        Ok(())
     }
 
     pub async fn log(&self, message: &str) -> anyhow::Result<()> {
-        self.call_unit("log", json!({ "message": message, "error": false }))
-            .await
+        self.0.terminal(Entry::Log {
+            message,
+            level: LogLevel::Info,
+        });
+        Ok(())
     }
 
     /// `logger.warn`
     pub async fn log_warning(&self, message: &str) -> anyhow::Result<()> {
-        self.call_unit(
-            "log",
-            json!({ "message": message, "error": false, "warning": true }),
-        )
-        .await
+        self.0.terminal(Entry::Log {
+            message,
+            level: LogLevel::Warning,
+        });
+        Ok(())
     }
 
     pub async fn log_error(&self, message: &str) -> anyhow::Result<()> {
-        self.call_unit("log", json!({ "message": message, "error": true }))
-            .await
+        self.0.terminal(Entry::Log {
+            message,
+            level: LogLevel::Error,
+        });
+        Ok(())
     }
 }

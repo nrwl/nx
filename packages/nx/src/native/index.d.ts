@@ -1043,6 +1043,9 @@ export declare function diffJson(lhs: string, rhs: string): Array<JsonChange> | 
  */
 export declare function directlyTouchedProjects(projectGraph: ExternalObject<ProjectGraph>, touchedFiles: Array<string>): Array<string>
 
+/** `output`'s `ensureLineStart`, decided where the queue is written */
+export declare function ensureTerminalLineStart(): void
+
 export interface EnvironmentInput {
   env: string
 }
@@ -1165,6 +1168,9 @@ export declare function findImports(projectFileMap: Record<string, Array<string>
  * This should be called before process exit
  */
 export declare function flushTelemetry(): void
+
+/** Returns once everything queued for the terminal is written */
+export declare function flushTerminal(): void
 
 /**
  * The single duration formatter — used by the task list, terminal report, and TUI
@@ -1940,6 +1946,9 @@ export interface ShebangFile {
   header: string
 }
 
+/** Drops what is queued for the terminal from now on */
+export declare function silenceTerminal(): void
+
 /**
  * One resolved socket location, and everything `daemon/tmp-dir.ts` needs to
  * explain it. Every user-facing sentence is rendered on the TypeScript side,
@@ -2373,3 +2382,6 @@ export declare const enum WorkspaceErrors {
   ParseError = 'ParseError',
   Generic = 'Generic',
 }
+
+/** Queues JS's write to stdout or stderr, while the native orchestrator owns them */
+export declare function writeTerminal(chunk: string | Buffer, stderr: boolean): void

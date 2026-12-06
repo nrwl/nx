@@ -39,7 +39,7 @@ mod continuous;
 #[cfg(windows)]
 mod create_process;
 mod node_fork;
-mod output_style;
+pub(super) mod output_style;
 #[cfg(windows)]
 mod pipe_security;
 #[cfg(unix)]
@@ -1498,7 +1498,7 @@ impl Orchestrator {
     async fn check_task_invocation_loop(&self, idx: TaskIdx) -> anyhow::Result<()> {
         if let Some(chain) = self.detect_task_invocation_loop(idx) {
             self.calls()
-                .report_invocation_loop(&chain, self.graph.id(idx))
+                .report_invocation_loop(&chain, &self.graph.tasks[idx])
                 .await?;
         }
         Ok(())
@@ -1923,7 +1923,9 @@ impl Orchestrator {
                 // After `startTasks`, as `TaskOrchestrator` does these; a loop exits the host
                 self.pre_run_steps(&starting, group_id).await?;
                 if let Some(chain) = &invocation_loop {
-                    self.calls().report_invocation_loop(chain, &id).await?;
+                    self.calls()
+                        .report_invocation_loop(chain, &self.graph.tasks[task])
+                        .await?;
                 }
                 if let Some(command) = logged {
                     let line = logged_command(&command, self.config.color_supported);
