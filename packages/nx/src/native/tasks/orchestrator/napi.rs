@@ -28,6 +28,7 @@ use super::graph::{IndexedTaskGraph, OrchestratorTaskGraph};
 use super::hashing::{NativeHasher, TaskHashing};
 use super::host::{Host, TaskResult};
 use super::schedule_napi::NativeScheduledBatch;
+use super::terminal::{self, Entry};
 use crate::native::tasks::js_value::JsValue;
 use crate::native::tasks::running_tasks_service::RunningTasksService;
 use crate::native::tasks::task_history::NxTaskHistory;
@@ -44,7 +45,12 @@ pub struct HostCall {
 /// pending call into the orchestrator keeps the event loop alive, not the host.
 type HostFn = ThreadsafeFunction<HostCall, Promise<Value>, HostCall, Status, false, true>;
 
-struct TsfnHost(HostFn);
+struct TsfnHost {
+    call: HostFn,
+    colors: bool,
+    /// The TUI owns the screen, and swallows what JS would have written
+    tui: bool,
+}
 
 impl Host for TsfnHost {
     fn call(
@@ -55,7 +61,7 @@ impl Host for TsfnHost {
         async move {
             let start = crate::native::profiler::start();
             let promise = self
-                .0
+                .call
                 .call_async(HostCall {
                     kind: kind.to_string(),
                     payload,
@@ -69,6 +75,12 @@ impl Host for TsfnHost {
             result
         }
         .boxed_local()
+    }
+
+    fn terminal(&self, entry: Entry<'_>) {
+        if !self.tui {
+            terminal::send(terminal::render(&entry, self.colors));
+        }
     }
 }
 
@@ -475,7 +487,11 @@ impl NativeTaskOrchestrator {
                         .and_then(|db| RunningTasksService::new(&External::new(db)).ok())
                         .map(|rows| Box::new(RefCell::new(rows)) as Box<dyn TaskRows>);
                     let orchestrator = Orchestrator::new(
-                        Rc::new(TsfnHost(host)),
+                        Rc::new(TsfnHost {
+                            call: host,
+                            colors: config.color_supported,
+                            tui: config.tui_enabled,
+                        }),
                         graph,
                         config,
                         statics,

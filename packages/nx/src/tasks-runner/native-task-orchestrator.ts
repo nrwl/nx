@@ -32,13 +32,16 @@ import {
   TaskReadiness,
   type TaskOutputs,
   type HashInputs,
+  writeTerminal,
+  ensureTerminalLineStart,
+  flushTerminal,
+  silenceTerminal,
 } from '../native';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import type { NxArgs } from '../utils/command-line-utils';
 import { getDbConnection, getLocalDbConnection } from '../utils/db-connection';
 import { signalToCode } from '../utils/exit-codes';
 import { isErrorLike } from '../utils/is-error-like';
-import { logger } from '../utils/logger';
 import { SchemaError } from '../utils/params';
 import {
   isStaticOutputStyle,
@@ -285,6 +288,12 @@ export class NativeTaskOrchestrator {
   private readonly readyWhenSchemas: string[] = [];
   private disposed = false;
   private signalHandlers: Array<[NodeJS.Signals, () => void]> = [];
+  private terminal?: {
+    stdout: typeof process.stdout.write;
+    stderr: typeof process.stderr.write;
+    routed: [typeof process.stdout.write, typeof process.stderr.write];
+  };
+  private readonly flushTerminalOnExit = () => flushTerminal();
   // Last resort: children the native side spawned die with this process
   private readonly killSpawnedOnExit = () => this.native.killSpawnedProcesses();
   private stopRequested = false;
@@ -529,11 +538,58 @@ export class NativeTaskOrchestrator {
 
   async init() {
     this.setupSignalHandlers();
+    await this.ownTerminal();
     await this.native.init();
+  }
+
+  // Rust writes the terminal itself, so JS's writes join its queue until
+  // `dispose`. The TUI swallows them instead.
+  private async ownTerminal() {
+    if (this.tuiEnabled || this.terminal || this.disposed) return;
+    await output.drain();
+    const route = (stderr: boolean) =>
+      ((
+        chunk: string | Uint8Array,
+        encoding?: BufferEncoding | ((error?: Error | null) => void),
+        callback?: (error?: Error | null) => void
+      ) => {
+        const done = typeof encoding === 'function' ? encoding : callback;
+        writeTerminal(
+          typeof chunk !== 'string'
+            ? Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+            : typeof encoding === 'string' && Buffer.isEncoding(encoding)
+              ? Buffer.from(chunk, encoding)
+              : chunk,
+          stderr
+        );
+        if (done) process.nextTick(done);
+        return true;
+      }) as typeof process.stdout.write;
+    this.terminal = {
+      stdout: process.stdout.write,
+      stderr: process.stderr.write,
+      routed: [route(false), route(true)],
+    };
+    [process.stdout.write, process.stderr.write] = this.terminal.routed;
+    output.lineStartDelegate = ensureTerminalLineStart;
+    process.on('exit', this.flushTerminalOnExit);
+  }
+
+  private releaseTerminal() {
+    if (!this.terminal) return;
+    flushTerminal();
+    const { stdout, stderr, routed } = this.terminal;
+    // A write someone swapped in since, such as the Ctrl-C no-op, stays
+    if (process.stdout.write === routed[0]) process.stdout.write = stdout;
+    if (process.stderr.write === routed[1]) process.stderr.write = stderr;
+    output.lineStartDelegate = undefined;
+    process.off('exit', this.flushTerminalOnExit);
+    this.terminal = undefined;
   }
 
   async run(): Promise<Record<string, TaskStatus>> {
     this.setupSignalHandlers();
+    await this.ownTerminal();
     const { discrete, continuous, total } = getThreadPoolSize(
       this.options,
       this.taskGraph
@@ -682,6 +738,7 @@ export class NativeTaskOrchestrator {
     // A batch worker can outlive its results; only `run` and `stop` kill it
     this.native.killSpawnedProcesses();
     this.native.dispose();
+    this.releaseTerminal();
   }
 
   private toTaskResult(r: NativeTaskResult): TaskResult {
@@ -718,6 +775,7 @@ export class NativeTaskOrchestrator {
         };
         process.stdout.write = noop as any;
         process.stderr.write = noop as any;
+        silenceTerminal();
       }
       this.native.stop().finally(() => {
         // Only a run without the TUI returns after a signal
@@ -1372,23 +1430,6 @@ export class NativeTaskOrchestrator {
 
     forkTaskGraph: async () => this.fullTaskGraphJson(),
 
-    writeTaskOutput: async ({
-      chunk,
-      stderr,
-    }: {
-      chunk: string;
-      stderr: boolean;
-    }) => {
-      output.writeTaskOutputChunk(
-        chunk,
-        stderr ? process.stderr : process.stdout
-      );
-    },
-
-    noteExternalWrite: async ({ chunk }: { chunk: string }) => {
-      output.noteExternalWrite(chunk);
-    },
-
     taskProcessStarted: async ({
       taskId,
       pid,
@@ -1526,59 +1567,6 @@ export class NativeTaskOrchestrator {
       endTime: number;
     }) => {
       this.task(taskId).endTime = endTime;
-    },
-
-    warn: async ({
-      title,
-      bodyLines,
-    }: {
-      title: string;
-      bodyLines: string[];
-    }) => {
-      output.warn({ title, bodyLines });
-    },
-
-    log: async ({
-      message,
-      error,
-      warning,
-    }: {
-      message: string;
-      error: boolean;
-      warning?: boolean;
-    }) => {
-      if (warning) {
-        logger.warn(message);
-      } else if (error) {
-        console.error(message);
-      } else {
-        console.log(message);
-      }
-    },
-
-    reportInvocationLoop: async ({
-      chain,
-      taskId,
-    }: {
-      chain: string[];
-      taskId: string;
-    }) => {
-      const task = this.task(taskId);
-      output.error({
-        title: 'Recursive task invocation detected',
-        bodyLines: [
-          `Nx detected a recursive loop of task invocations:`,
-          ``,
-          `  ${chain.join(' -> ')} -> ${task.id}`,
-          ``,
-          `Task "${task.id}" was already invoked by a parent Nx process in this chain.`,
-          `This typically happens when a task's command (e.g., "nx ${task.target.target} ${task.target.project}")`,
-          `triggers a chain of tasks that eventually re-invokes itself.`,
-          ``,
-          `To fix this, review the command configuration for the tasks in the chain above.`,
-        ],
-      });
-      process.exit(1);
     },
   };
 }
