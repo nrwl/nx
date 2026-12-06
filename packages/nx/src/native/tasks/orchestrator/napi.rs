@@ -122,6 +122,10 @@ pub struct NativeOrchestratorOptions {
     pub tui_enabled: bool,
     /// `printsTaskOutput(resolvedOutputStyle)`
     pub prints_task_output: bool,
+    /// `printsFullTaskOutput` with the resolved output style
+    pub prints_full_task_output: bool,
+    /// `shouldGroupBatchOutput()`
+    pub group_batch_output: bool,
     /// `picocolors`' `isColorSupported`
     pub color_supported: bool,
     pub cache_failures: bool,
@@ -377,6 +381,8 @@ impl NativeTaskOrchestrator {
             capture_stderr: options.capture_stderr,
             tui_enabled: options.tui_enabled,
             prints_task_output: options.prints_task_output,
+            prints_full_task_output: options.prints_full_task_output,
+            group_batch_output: options.group_batch_output,
             pty_supported: pty_supported(),
             color_supported: options.color_supported,
             workspace_root: options.workspace_root.into(),

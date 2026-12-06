@@ -42,6 +42,7 @@ import { SchemaError } from '../utils/params';
 import {
   isStaticOutputStyle,
   output,
+  printsFullTaskOutput,
   printsTaskOutput,
   shouldGroupBatchOutput,
 } from '../utils/output';
@@ -101,19 +102,10 @@ import {
 } from './task-orchestrator';
 import type { TaskStatus } from './tasks-runner';
 import type { Batch } from './tasks-schedule';
-import {
-  applyBatchTaskResult,
-  batchTaskResults,
-  type BatchRunContext,
-  printsBatchOutput,
-  renderBatchResults,
-  renderCrashedBatch,
-} from './batch-run';
 import { BatchMessageType, type BatchResults } from './batch/batch-messages';
 import { pruneTaskGraph } from './prune-task-graph';
 import { RustLifeCycles } from './life-cycles/rust-life-cycles';
 import {
-  discardBatchCapture,
   mintBatchCapturePath,
   warnBatchCaptureFailed,
 } from './running-tasks/batch-process';
@@ -167,16 +159,6 @@ function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-const KNOWN_STATUSES = new Set<string>([
-  'success',
-  'failure',
-  'skipped',
-  'stopped',
-  'local-cache-kept-existing',
-  'local-cache',
-  'remote-cache',
-] satisfies TaskStatus[]);
-
 const PERF_LOGGING = readPerfLoggingMode().enabled;
 
 /** A `Batch`, as Rust sends it */
@@ -199,17 +181,16 @@ export function forkedNodeArgv(script: string): string[] {
   return [process.execPath, ...relay, ...process.execArgv, script];
 }
 
-// With the times set on each task, which Rust's life cycles read
-function toNativeResults(results: TaskResult[]) {
-  return results.map(({ task, status, code, terminalOutput }) => ({
-    taskId: task.id,
-    // Batch executors report statuses untyped; Rust accepts only known ones
-    status: KNOWN_STATUSES.has(status) ? status : 'failure',
-    code,
-    terminalOutput,
-    startTime: task.startTime,
-    endTime: task.endTime,
-  }));
+/** A batch task's result for Rust, which resolves its status */
+function batchTaskReport(taskId: string, result: BatchTaskResult) {
+  return {
+    taskId,
+    success: !!result.success,
+    status: result.status ?? null,
+    terminalOutput: result.terminalOutput ?? null,
+    startTime: result.startTime ?? null,
+    endTime: result.endTime ?? null,
+  };
 }
 
 // `orchestrator:js-sync:*` is the time the handler holds the JS thread before
@@ -335,6 +316,11 @@ export class NativeTaskOrchestrator {
         captureStderr: !!options.captureStderr,
         tuiEnabled: this.tuiEnabled,
         printsTaskOutput: printsTaskOutput(this.resolvedOutputStyle),
+        printsFullTaskOutput: printsFullTaskOutput({
+          verbose: options.verbose,
+          outputStyle: this.resolvedOutputStyle,
+        }),
+        groupBatchOutput: shouldGroupBatchOutput(),
         colorSupported: pc.isColorSupported,
         cacheFailures: process.env.NX_CACHE_FAILURES == 'true',
         batch: options.batch,
@@ -732,8 +718,6 @@ export class NativeTaskOrchestrator {
     }
   }
 
-  private batchFoldRenders = new Map<string, number>();
-  private batchRunCtx: BatchRunContext | undefined;
   /** Fixed for the run, and the bulk of every worker's first message */
   private forkJson: { projectGraph?: string; fullTaskGraph?: string } = {};
 
@@ -742,21 +726,6 @@ export class NativeTaskOrchestrator {
     return (this.forkJson.fullTaskGraph ??= JSON.stringify(
       pruneTaskGraph(this.fullTaskGraph)
     ));
-  }
-
-  private batchRunContext(): BatchRunContext {
-    this.batchRunCtx ??= {
-      options: this.options,
-      projectGraph: this.projectGraph,
-      taskGraph: this.taskGraph,
-      fullTaskGraph: this.fullTaskGraph,
-      forkedProcessTaskRunner: this.forkedProcessTaskRunner,
-      tuiEnabled: this.tuiEnabled,
-      resolvedOutputStyle: this.resolvedOutputStyle,
-      batchFoldRenders: this.batchFoldRenders,
-      isStopping: () => this.stopRequested,
-    };
-    return this.batchRunCtx;
   }
 
   private batchTaskGraph(batch: NativeBatch): TaskGraph {
@@ -1360,15 +1329,14 @@ export class NativeTaskOrchestrator {
       }
       const taskGraph = this.batchTaskGraph(batch);
       logBatchStart(batch.executorName, taskGraph);
-      const capture =
-        shouldGroupBatchOutput() || !printsBatchOutput(this.batchRunContext());
       return {
         fork: {
           argv: forkedNodeArgv(workerPath),
           cwd: process.cwd(),
           env: { ...this.batchEnv, NX_FORKED_TASK_EXECUTOR: 'true' },
           message: this.runTasksMessage(batch.executorName, taskGraph),
-          capturePath: capture ? mintBatchCapturePath(batch.id) : null,
+          // Rust uses it where the output is not printed as it comes
+          capturePath: mintBatchCapturePath(batch.id),
         },
       };
     },
@@ -1380,52 +1348,79 @@ export class NativeTaskOrchestrator {
         task: string;
         result: BatchTaskResult;
       };
-      applyBatchTaskResult(this.batchRunContext(), task, result);
+      return batchTaskReport(task, result);
     },
 
-    finishBatch: async ({
-      batch,
-      end,
+    batchResults: async ({ message }: { message: string }) => {
+      const { results } = JSON.parse(message) as { results: BatchResults };
+      return Object.entries(results).map(([task, result]) =>
+        batchTaskReport(task, result)
+      );
+    },
+
+    reportBatchTask: async ({
+      taskId,
+      status,
+      terminalOutput,
+      print,
+      startTime,
+      endTime,
     }: {
-      batch: NativeBatch;
-      end: {
-        message: string | null;
-        error: string | null;
-        capturedOutputPath: string | null;
-      };
+      taskId: string;
+      status: TaskStatus;
+      terminalOutput: string;
+      print: boolean;
+      startTime: number | null;
+      endTime: number | null;
     }) => {
-      const ctx = this.batchRunContext();
-      const forBatch = {
-        id: batch.id,
-        executorName: batch.executorName,
-        taskGraph: this.batchTaskGraph(batch),
-      };
-      const capturedOutputPath = end.capturedOutputPath ?? undefined;
-      let taskResults: TaskResult[];
-      let workerLogAnnounced: boolean;
-      if (end.message) {
-        const { results } = JSON.parse(end.message) as {
-          results: BatchResults;
-        };
-        taskResults = batchTaskResults(ctx, results);
-        workerLogAnnounced = renderBatchResults(
-          ctx,
-          forBatch,
-          taskResults,
-          capturedOutputPath
+      const task = this.task(taskId);
+      // Appended first, so the life cycle's print finds the pane filled
+      if (terminalOutput) {
+        this.options.lifeCycle.appendTaskOutput?.(
+          taskId,
+          terminalOutput,
+          false
         );
-      } else {
-        ({ taskResults, workerLogAnnounced } = renderCrashedBatch(
-          ctx,
-          forBatch,
-          { message: end.error ?? '' },
-          capturedOutputPath
-        ));
       }
-      if (capturedOutputPath && !workerLogAnnounced) {
-        discardBatchCapture(capturedOutputPath);
+      if (print) {
+        this.options.lifeCycle.printTaskTerminalOutput?.(
+          task,
+          status,
+          terminalOutput
+        );
       }
-      return toNativeResults(taskResults);
+      task.startTime = startTime ?? undefined;
+      task.endTime = endTime ?? undefined;
+      if (startTime && endTime) {
+        this.options.lifeCycle.setTaskTiming?.(taskId, startTime, endTime);
+      }
+      this.options.lifeCycle.setTaskStatus?.(taskId, parseTaskStatus(status));
+    },
+
+    setTaskTimes: async ({
+      times,
+    }: {
+      times: {
+        taskId: string;
+        startTime: number | null;
+        endTime: number | null;
+      }[];
+    }) => {
+      for (const { taskId, startTime, endTime } of times) {
+        const task = this.task(taskId);
+        task.startTime = startTime ?? undefined;
+        task.endTime = endTime ?? undefined;
+      }
+    },
+
+    batchOutputAvailable: async ({
+      batchId,
+      path,
+    }: {
+      batchId: string;
+      path: string;
+    }) => {
+      this.options.lifeCycle.batchOutputAvailable?.(batchId, path);
     },
 
     batchCaptureFailed: async ({

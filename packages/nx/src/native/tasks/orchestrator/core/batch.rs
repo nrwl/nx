@@ -395,13 +395,13 @@ impl Orchestrator {
         })
     }
 
-    /// `runBatch`, with the worker forked here unless JS runs it itself
+    /// `runBatch`: forks the batch's worker and renders what it reports
     pub(super) async fn run_batch_worker(
         self: &Rc<Self>,
         batch: &BatchGraph,
     ) -> anyhow::Result<Vec<TaskResult>> {
         let payload = batch.payload(&self.graph);
-        let fork = match self.calls().start_batch(&payload).await? {
+        let mut fork = match self.calls().start_batch(&payload).await? {
             BatchStart {
                 results: Some(results),
                 ..
@@ -411,13 +411,15 @@ impl Orchestrator {
             } => fork,
             _ => anyhow::bail!("startBatch returned no worker for {}", batch.id),
         };
+        if !self.captures_batch_output() {
+            fork.capture_path = None;
+        }
         // Cleanup may have run meanwhile, and would never kill a worker forked now
         if self.stop_requested() {
             return self.stopped_batch_results(batch).await;
         }
         let end = self.fork_batch_worker(batch, fork).await;
-        let results = self.calls().finish_batch(&payload, &end).await?;
-        Ok(self.timed(results))
+        self.finish_batch(batch, end).await
     }
 
     /// Keeps the times JS set on each task's `Task`

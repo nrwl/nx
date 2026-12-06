@@ -1,5 +1,5 @@
 //! A batch's worker, forked and read here as `forkProcessForBatch` and
-//! `BatchProcess` do. JS still renders what it reports, as `runBatch` does.
+//! `BatchProcess` do. `batch_output` renders what it reports.
 
 use std::io::Write;
 use std::rc::Rc;
@@ -28,7 +28,7 @@ struct Capture {
     file: Option<std::fs::File>,
     /// What reached it stays; the rest goes to the terminal
     failed: bool,
-    /// Once the results are in, JS reads the file
+    /// Once the results are in, the fold reads the file
     closed: bool,
 }
 
@@ -66,26 +66,6 @@ struct WorkerBatch {
 }
 
 impl Orchestrator {
-    /// The times `applyBatchTaskResult` sets from a `CompleteTask` message
-    pub(super) fn set_batch_task_times(&self, json: &str) {
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Times {
-            start_time: Option<f64>,
-            end_time: Option<f64>,
-        }
-        #[derive(serde::Deserialize)]
-        struct Complete {
-            task: String,
-            result: Times,
-        }
-        if let Ok(Complete { task, result }) = serde_json::from_str(json)
-            && let Some(t) = self.graph.idx(&task)
-        {
-            self.set_times(t, result.start_time, result.end_time);
-        }
-    }
-
     /// Resolves once the worker reports its results or ends without them. A
     /// worker that lingers is read until it exits, and killed at cleanup.
     pub(super) async fn fork_batch_worker(
@@ -203,8 +183,7 @@ impl Orchestrator {
                     };
                     match message.kind {
                         Some(COMPLETE_TASK) => {
-                            self.set_batch_task_times(&message.json);
-                            self.calls().batch_task_result(&message.json).await?
+                            self.apply_batch_task_result(&message.json).await?
                         }
                         Some(COMPLETE_BATCH_EXECUTION) => {
                             self.end_batch(batch, [&mut stdout, &mut stderr], capture, end_tx, BatchEnd {
@@ -265,8 +244,8 @@ impl Orchestrator {
         Ok(())
     }
 
-    /// Hands JS the batch's end once what the worker wrote before it is
-    /// captured; JS owns the capture from then on
+    /// Hands over the batch's end once what the worker wrote before it is
+    /// captured; the capture is closed from then on
     async fn end_batch(
         &self,
         batch: &WorkerBatch,
@@ -308,7 +287,7 @@ impl Orchestrator {
             return Ok(());
         }
         match capture {
-            // The file is JS's now: what comes after the results is dropped
+            // Closed with the results: what comes after them is dropped
             Some(capture) if capture.closed => {}
             Some(capture) if !capture.failed => {
                 if let Err(e) = capture.write(text) {

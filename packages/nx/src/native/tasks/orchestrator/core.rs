@@ -33,6 +33,7 @@ use super::life_cycles::{EndedTask, now_ms};
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
 
 mod batch;
+mod batch_output;
 mod batch_worker;
 mod continuous;
 mod node_fork;
@@ -107,6 +108,10 @@ pub struct OrchestratorConfig {
     pub tui_enabled: bool,
     /// `printsTaskOutput(resolvedOutputStyle)`: the style is not `summary`
     pub prints_task_output: bool,
+    /// `printsFullTaskOutput`, as the batch fold reads it
+    pub prints_full_task_output: bool,
+    /// `shouldGroupBatchOutput()`
+    pub group_batch_output: bool,
     /// `PseudoTerminal.isSupported()` and `NX_NATIVE_COMMAND_RUNNER` allow a pty
     pub pty_supported: bool,
     /// `picocolors`' `isColorSupported` in the host
@@ -224,6 +229,8 @@ struct State {
     daemon: bool,
     /// Files the cache wrote for each task, until the daemon records them
     output_files: HashMap<TaskIdx, Vec<OutputFile>>,
+    /// Folds rendered for each batch id, which labels a re-run's fold
+    batch_fold_renders: HashMap<String, usize>,
 }
 
 /// The `running_tasks` rows through which nx processes share continuous tasks

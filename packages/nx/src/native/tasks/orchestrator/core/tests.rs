@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::super::graph::TaskIdx;
 use super::super::graph::{IndexedTaskGraph, OrchestratorTask, OrchestratorTaskGraph};
 use super::super::hashing::{PartialHash, TaskHashing};
-use super::super::host::{BatchFork, Host, TaskResult, TaskStatus};
+use super::super::host::{BatchEnd, BatchFork, Host, TaskResult, TaskStatus};
 use super::super::ready_when;
 use super::{
     EstimatesSource, ForkPlan, LocalCache, Orchestrator, OrchestratorConfig, ProcessEnv,
@@ -156,6 +156,8 @@ struct FakeHost {
     process_env: HashMap<String, String>,
     /// Each `writeTaskOutput` takes this long
     write_delay: Duration,
+    /// Changes the config after the rest is set
+    configure: Option<fn(&mut OrchestratorConfig)>,
     /// A `writeTaskOutput` of a chunk with this text panics
     panicking_chunk: Option<&'static str>,
     /// Calls of these kinds fail
@@ -599,7 +601,17 @@ impl Host for FakeHost {
                     Value::Null
                 }
                 "startBatch" => self.batch_start.clone(),
-                "finishBatch" => json!([{ "taskId": "a", "status": "success", "code": 0 }]),
+                "batchTaskResult" => {
+                    let message: Value =
+                        serde_json::from_str(payload["message"].as_str().unwrap()).unwrap();
+                    batch_report(message["task"].as_str().unwrap(), &message["result"])
+                }
+                "batchResults" => {
+                    let message: Value =
+                        serde_json::from_str(payload["message"].as_str().unwrap()).unwrap();
+                    let results = message["results"].as_object().unwrap();
+                    results.iter().map(|(id, r)| batch_report(id, r)).collect()
+                }
                 "forkTaskGraph" => json!(r#"{"g":1}"#),
                 "writeTaskOutput" => {
                     if let Some(text) = self.panicking_chunk
@@ -833,7 +845,7 @@ fn orchestrator(
         .clone()
         .map(|hashing| hashing as Arc<dyn TaskHashing>);
     let host = Rc::new(host);
-    let config = OrchestratorConfig {
+    let mut config = OrchestratorConfig {
         parallel,
         bail,
         do_not_skip_cache: true,
@@ -876,6 +888,9 @@ fn orchestrator(
         life_cycles: host.life_cycles.clone(),
         ..Default::default()
     };
+    if let Some(configure) = host.configure {
+        configure(&mut config);
+    }
     let tracker = host.tracker.take();
     let rows = host
         .rows
@@ -5468,6 +5483,18 @@ fn the_ready_when_warning_is_prefixed_too() {
     );
 }
 
+/// What `batchTaskResult` and `batchResults` make of a worker's result
+fn batch_report(task: &str, result: &Value) -> Value {
+    json!({
+        "taskId": task,
+        "success": result["success"].as_bool().unwrap_or(false),
+        "status": result["status"],
+        "terminalOutput": result["terminalOutput"],
+        "startTime": result["startTime"],
+        "endTime": result["endTime"],
+    })
+}
+
 fn worker_json(script: &str) -> Value {
     json!({
         "argv": ["/bin/sh", "-c", script],
@@ -5479,7 +5506,7 @@ fn worker_json(script: &str) -> Value {
 }
 
 #[test]
-fn a_batch_js_ran_hands_back_its_results_without_a_worker() {
+fn a_batch_js_stopped_before_its_fork_resolves_without_a_worker() {
     let host = FakeHost {
         batch_start: json!({ "results": [{ "taskId": "a", "status": "success", "code": 0, "terminalOutput": "js" }] }),
         ..Default::default()
@@ -5487,7 +5514,7 @@ fn a_batch_js_ran_hands_back_its_results_without_a_worker() {
     let (host, o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
     let results = block_on(o.run_batch_worker(&batch_of(&[0]))).unwrap();
     assert_eq!(results[0].terminal_output.as_deref(), Some("js"));
-    assert!(calls_of(&host, "finishBatch").is_empty());
+    assert!(calls_of(&host, "batchResults").is_empty());
 }
 
 #[test]
@@ -5504,7 +5531,7 @@ fn a_batch_keeps_the_times_js_set_on_its_tasks() {
 
 #[test]
 fn a_batch_task_s_report_sets_its_times_as_js_does() {
-    let (_, o) = orchestrator(
+    let (host, o) = orchestrator(
         FakeHost::default(),
         Arc::default(),
         false,
@@ -5514,8 +5541,237 @@ fn a_batch_task_s_report_sets_its_times_as_js_does() {
         false,
     );
     o.st().times.insert(0, (Some(1.0), Some(2.0)));
-    o.set_batch_task_times(r#"{"type":1,"task":"a","result":{"success":true,"startTime":5}}"#);
+    block_on(o.apply_batch_task_result(
+        r#"{"type":1,"task":"a","result":{"success":true,"startTime":5}}"#,
+    ))
+    .unwrap();
     assert_eq!(o.st.borrow().times[&0], (Some(5.0), None));
+    assert_eq!(
+        calls_of(&host, "reportBatchTask"),
+        [json!({
+            "taskId": "a",
+            "status": "success",
+            "terminalOutput": "",
+            "print": true,
+            "startTime": 5.0,
+            "endTime": null,
+        })]
+    );
+}
+
+#[test]
+fn a_batch_task_s_report_prints_nothing_when_skipped_or_grouped() {
+    let report = |configure: Option<fn(&mut OrchestratorConfig)>, result: &str| {
+        let host = FakeHost {
+            configure,
+            ..Default::default()
+        };
+        let (host, o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+        let message = format!(r#"{{"type":1,"task":"a","result":{result}}}"#);
+        block_on(o.apply_batch_task_result(&message)).unwrap();
+        calls_of(&host, "reportBatchTask")[0].clone()
+    };
+    let skipped = report(None, r#"{"success":false,"status":"skipped"}"#);
+    assert_eq!(
+        (&skipped["status"], &skipped["print"]),
+        (&json!("skipped"), &json!(false))
+    );
+    let grouped = report(
+        Some(|c| c.group_batch_output = true),
+        r#"{"success":false,"terminalOutput":"no"}"#,
+    );
+    assert_eq!(
+        (&grouped["status"], &grouped["print"]),
+        (&json!("failure"), &json!(false))
+    );
+}
+
+#[test]
+fn a_batch_task_reported_with_an_unknown_status_fails() {
+    let (host, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    block_on(o.apply_batch_task_result(
+        r#"{"type":1,"task":"a","result":{"success":true,"status":"odd"}}"#,
+    ))
+    .unwrap();
+    assert_eq!(calls_of(&host, "reportBatchTask")[0]["status"], "failure");
+}
+
+#[test]
+fn a_batch_captures_its_workers_output_only_where_it_is_not_printed_as_it_comes() {
+    let captures = |configure: Option<fn(&mut OrchestratorConfig)>| {
+        let host = FakeHost {
+            configure,
+            ..Default::default()
+        };
+        let (_, o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+        o.captures_batch_output()
+    };
+    assert!(!captures(None));
+    assert!(captures(Some(|c| c.group_batch_output = true)));
+    assert!(captures(Some(|c| c.tui_enabled = true)));
+    assert!(captures(Some(|c| c.prints_task_output = false)));
+}
+
+/// What `finish_batch` wrote, joined
+fn written(host: &FakeHost) -> String {
+    calls_of(host, "writeTaskOutput")
+        .iter()
+        .map(|c| c["chunk"].as_str().unwrap())
+        .collect()
+}
+
+fn grouped_batch(tasks: &[(&str, &[&str])]) -> (Rc<FakeHost>, Rc<Orchestrator>) {
+    let host = FakeHost {
+        configure: Some(|c| c.group_batch_output = true),
+        ..Default::default()
+    };
+    orchestrator(host, Arc::default(), false, false, tasks, 1, false)
+}
+
+fn ended(message: Option<&str>, error: Option<&str>, capture: &std::path::Path) -> BatchEnd {
+    BatchEnd {
+        message: message.map(String::from),
+        error: error.map(String::from),
+        captured_output_path: Some(capture.to_string_lossy().into_owned()),
+    }
+}
+
+#[test]
+fn a_grouped_batch_folds_its_workers_log_above_its_tasks_when_one_failed() {
+    let dir = assert_fs::TempDir::new().unwrap();
+    let capture = dir.path().join("exec-1.log");
+    let (host, o) = grouped_batch(&[("a", NONE), ("b", NONE)]);
+    let message = r#"{"type":2,"results":{"a":{"success":true,"terminalOutput":"A"},"b":{"success":false,"terminalOutput":"B","startTime":3,"endTime":4}}}"#;
+    for _ in 0..2 {
+        std::fs::write(&capture, "worker\nno newline").unwrap();
+        let results =
+            block_on(o.finish_batch(&batch_of(&[0, 1]), ended(Some(message), None, &capture)))
+                .unwrap();
+        let statuses: Vec<_> = results.iter().map(|r| (r.status, r.code)).collect();
+        assert_eq!(
+            statuses,
+            [(TaskStatus::Success, 0), (TaskStatus::Failure, 1)]
+        );
+        // Printed in the fold, so not announced
+        assert!(!capture.exists());
+    }
+    assert_eq!(
+        written(&host),
+        concat!(
+            "\n::group::❌ > batch exec 1\n\nworker\nno newline\n::endgroup::\n",
+            "\n::group::❌ > batch exec 1:2\n\nworker\nno newline\n::endgroup::\n",
+        )
+    );
+    let printed: Vec<_> = calls_of(&host, "printTaskTerminalOutput")
+        .iter()
+        .map(|c| (c["taskId"].clone(), c["terminalOutput"].clone()))
+        .collect();
+    assert_eq!(
+        printed[..2],
+        [(json!("a"), json!("A")), (json!("b"), json!("B"))]
+    );
+    assert_eq!(o.st.borrow().times[&1], (Some(3.0), Some(4.0)));
+    assert_eq!(
+        calls_of(&host, "setTaskTimes")[0]["times"][1],
+        json!({ "taskId": "b", "startTime": 3.0, "endTime": 4.0 })
+    );
+}
+
+#[test]
+fn a_grouped_batch_that_succeeded_prints_its_tasks_without_its_log() {
+    let dir = assert_fs::TempDir::new().unwrap();
+    let capture = dir.path().join("exec-1.log");
+    std::fs::write(&capture, "worker\n").unwrap();
+    let (host, o) = grouped_batch(&[("a", NONE)]);
+    let message = r#"{"type":2,"results":{"a":{"success":true}}}"#;
+    block_on(o.finish_batch(&batch_of(&[0]), ended(Some(message), None, &capture))).unwrap();
+    assert_eq!(written(&host), "");
+    assert_eq!(calls_of(&host, "printTaskTerminalOutput").len(), 1);
+    assert!(!capture.exists());
+}
+
+#[test]
+fn a_crashed_batch_fails_each_task_with_the_error_folded_under_its_log() {
+    let dir = assert_fs::TempDir::new().unwrap();
+    let capture = dir.path().join("exec-1.log");
+    std::fs::write(&capture, "log\n").unwrap();
+    let (host, o) = grouped_batch(&[("a", NONE), ("fork-b", NONE)]);
+    let results =
+        block_on(o.finish_batch(&batch_of(&[0, 1]), ended(None, Some("boom"), &capture))).unwrap();
+    let outcomes: Vec<_> = results
+        .iter()
+        .map(|r| (r.status, r.terminal_output.as_deref()))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            (TaskStatus::Failure, Some("boom")),
+            (TaskStatus::Failure, Some("boom"))
+        ]
+    );
+    assert_eq!(
+        written(&host),
+        concat!(
+            "\n::group::❌ > batch exec 1\n\nlog\nboom\n::endgroup::\n",
+            "✖  nx run a  (output in \"batch exec 1\" above)\n",
+            "✖  nx run fork-b:t  (output in \"batch exec 1\" above)\n",
+        )
+    );
+    assert!(calls_of(&host, "printTaskTerminalOutput").is_empty());
+}
+
+#[test]
+fn a_batch_stopped_mid_run_stops_each_task_without_the_exit_error() {
+    let dir = assert_fs::TempDir::new().unwrap();
+    let capture = dir.path().join("exec-1.log");
+    std::fs::write(&capture, "part").unwrap();
+    let (host, o) = grouped_batch(&[("a", NONE)]);
+    o.request_stop();
+    let results =
+        block_on(o.finish_batch(&batch_of(&[0]), ended(None, Some("killed"), &capture))).unwrap();
+    assert_eq!(results[0].status, TaskStatus::Stopped);
+    assert_eq!(results[0].terminal_output.as_deref(), Some(""));
+    assert_eq!(calls_of(&host, "setEndTime").len(), 1);
+    assert_eq!(
+        written(&host),
+        concat!(
+            "\n::group::⏹️ > batch exec 1\n\npart\n::endgroup::\n",
+            "◼  nx run a  (output in \"batch exec 1\" above)\n",
+        )
+    );
+}
+
+#[test]
+fn a_batch_hands_the_life_cycle_its_log_when_a_task_failed_and_it_was_not_printed() {
+    let finish = |content: &str, success: bool| {
+        let dir = assert_fs::TempDir::new().unwrap();
+        let capture = dir.path().join("exec-1.log");
+        std::fs::write(&capture, content).unwrap();
+        let host = FakeHost {
+            configure: Some(|c| c.prints_task_output = false),
+            ..Default::default()
+        };
+        let (host, o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+        let message = format!(r#"{{"type":2,"results":{{"a":{{"success":{success}}}}}}}"#);
+        block_on(o.finish_batch(&batch_of(&[0]), ended(Some(&message), None, &capture))).unwrap();
+        let announced = calls_of(&host, "batchOutputAvailable");
+        assert_eq!(capture.exists(), !announced.is_empty());
+        announced
+    };
+    let announced = finish("log", false);
+    assert_eq!(announced.len(), 1);
+    assert_eq!(announced[0]["batchId"], "exec 1");
+    assert!(finish("log", true).is_empty());
+    // A capture that failed on its first write holds nothing to read
+    assert!(finish("", false).is_empty());
 }
 
 #[test]
@@ -5529,11 +5785,11 @@ fn a_batch_stopped_while_it_starts_forks_no_worker() {
     let results = block_on(o.run_batch_worker(&batch_of(&[0]))).unwrap();
     assert_eq!(results[0].status, TaskStatus::Stopped);
     assert!(o.live_pids().lock().unwrap().is_empty());
-    assert!(calls_of(&host, "finishBatch").is_empty());
+    assert!(calls_of(&host, "batchResults").is_empty());
 }
 
 #[test]
-fn a_forked_batch_hands_its_end_to_finish_batch() {
+fn a_forked_batch_resolves_to_what_its_worker_reported() {
     let host = FakeHost {
         batch_start: json!({ "fork": worker_json(REPORTS) }),
         ..Default::default()
@@ -5546,14 +5802,9 @@ fn a_forked_batch_hands_its_end_to_finish_batch() {
     })
     .unwrap();
     assert_eq!(results[0].status, TaskStatus::Success);
-    let finished = calls_of(&host, "finishBatch");
     assert_eq!(
-        finished[0]["end"],
-        json!({
-            "message": r#"{"type":2,"results":{"a":{"success":true}}}"#,
-            "error": null,
-            "capturedOutputPath": null,
-        })
+        calls_of(&host, "batchResults"),
+        [json!({ "message": r#"{"type":2,"results":{"a":{"success":true}}}"# })]
     );
 }
 
@@ -5630,7 +5881,7 @@ fn a_batch_worker_reports_over_its_channel_and_its_output_is_captured() {
         captured.contains("out\n") && captured.contains("err\n"),
         "{captured}"
     );
-    // Written once JS has the file
+    // Dropped once the results are in
     assert!(!captured.contains("after"), "{captured}");
     assert_eq!(
         calls_of(&host, "batchTaskResult"),
