@@ -89,7 +89,11 @@ winapi = { version = "0.3", features = [
   "jobapi2",
   "handleapi",
   "minwinbase",
+  # The native orchestrator's CreateProcessW
+  "namedpipeapi",
+  "processenv",
   "processthreadsapi",
+  "synchapi",
   # Owner-only DACLs for the native orchestrator's named pipes
   "sddl",
   "securitybaseapi",
