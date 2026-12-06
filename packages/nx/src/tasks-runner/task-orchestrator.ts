@@ -1278,7 +1278,7 @@ export class TaskOrchestrator {
 
     await this.preRunSteps([task], { groupId });
 
-    const pipeOutput = await this.pipeOutputCapture(task);
+    const pipeOutput = this.pipeOutputCapture(task);
     const temporaryOutputPath = this.cache.temporaryOutputPath(task);
     // `summary` prints log paths rather than logs, and `shouldStreamOutput`
     // would otherwise stream the initiating project's output in full - the one
@@ -1498,7 +1498,7 @@ export class TaskOrchestrator {
     let readyOnStart: boolean | undefined;
     try {
       const taskSpecificEnv = await this.processedTasks.get(task.id);
-      pipeOutput = await this.pipeOutputCapture(task);
+      pipeOutput = this.pipeOutputCapture(task);
       // obtain metadata
       temporaryOutputPath = this.cache.temporaryOutputPath(task);
       // Deliberately not gated on `printsTaskOutput`, unlike `runTaskDirectly`.

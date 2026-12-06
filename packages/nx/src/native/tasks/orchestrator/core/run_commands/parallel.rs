@@ -322,7 +322,7 @@ impl Orchestrator {
                         Some(&child),
                     )
                     .await
-                    .unwrap_or(1);
+                    .map_or(1, |(code, _)| code);
                 report.send(code, output);
             });
         }

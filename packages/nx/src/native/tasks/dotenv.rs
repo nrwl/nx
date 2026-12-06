@@ -407,7 +407,7 @@ impl From<anyhow::Error> for DotEnvError {
 }
 
 /// Node's message for an fs error, such as `ENOENT: no such file or directory, open 'x'`
-fn node_fs_error(e: std::io::Error, syscall: &str, path: &Path) -> DotEnvError {
+pub(crate) fn node_fs_error(e: std::io::Error, syscall: &str, path: &Path) -> DotEnvError {
     let known = match e.kind() {
         ErrorKind::NotFound => Some(("ENOENT", "no such file or directory")),
         ErrorKind::NotADirectory => Some(("ENOTDIR", "not a directory")),

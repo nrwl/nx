@@ -31,6 +31,8 @@ pub(super) struct Launch<'a> {
     pub new_session: bool,
     /// Placed on fd 3, as Node's `ipc` stdio is
     pub fd3: Option<BorrowedFd<'a>>,
+    /// Nx's own stdout and stderr in place of pipes, as Node's `inherit` gives
+    pub inherit_output: bool,
 }
 
 /// fd 0, if it is open
@@ -57,12 +59,18 @@ pub(super) fn spawn(
         stdin,
         new_session: true,
         fd3: None,
+        inherit_output: false,
     })
 }
 
 pub(super) fn spawn_with(launch: Launch) -> io::Result<PlainChild> {
-    let (stdout, stdout_w) = io::pipe()?;
-    let (stderr, stderr_w) = io::pipe()?;
+    let (stdout, mut stdout_w) = io::pipe()?;
+    let (stderr, mut stderr_w) = io::pipe()?;
+    if launch.inherit_output {
+        // Nothing writes the pipes, so they read as closed at once
+        stdout_w = inherited(1)?;
+        stderr_w = inherited(2)?;
+    }
     // libuv's child makes it blocking, which the parent shares: the open file
     // is the same. A dup put onto fd 0 drops `uv_tty_init`'s close-on-exec.
     let stdin = launch.stdin.and_then(|fd| {
@@ -88,6 +96,14 @@ pub(super) fn above_fd3(fd: BorrowedFd) -> io::Result<OwnedFd> {
     let raw = fcntl(fd, FcntlArg::F_DUPFD_CLOEXEC(10)).map_err(io::Error::from)?;
     // SAFETY: fcntl just returned it, and nothing else owns it
     Ok(unsafe { <OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(raw) })
+}
+
+/// A dup of Nx's own `fd`, made blocking as libuv's child makes its stdio
+fn inherited(fd: c_int) -> io::Result<io::PipeWriter> {
+    // SAFETY: only borrowed for the dup; fcntl fails on a closed fd
+    let fd = unsafe { BorrowedFd::borrow_raw(fd) };
+    clear_non_blocking(fd);
+    above_fd3(fd).map(io::PipeWriter::from)
 }
 
 fn clear_non_blocking(fd: BorrowedFd) {
@@ -318,6 +334,7 @@ mod tests {
             stdin: None,
             new_session: true,
             fd3: None,
+            inherit_output: false,
         }
     }
 
@@ -475,6 +492,25 @@ mod tests {
         nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL).unwrap();
         finish(child);
         assert_eq!(session, nix::unistd::getsid(None));
+    }
+
+    #[test]
+    fn a_child_given_nx_output_writes_no_pipe() {
+        let env = env();
+        let child = spawn_with(Launch {
+            argv: sh("exec 4>&1 5>&2 && sleep 0.5"),
+            inherit_output: true,
+            ..shell("", &env)
+        })
+        .unwrap();
+        let started = std::time::Instant::now();
+        let mut out = String::new();
+        std::fs::File::from(child.stdout)
+            .read_to_string(&mut out)
+            .unwrap();
+        assert!(out.is_empty() && started.elapsed() < std::time::Duration::from_millis(400));
+        wait_exit(child.pid).unwrap();
+        assert!(reap(child.pid).unwrap().success());
     }
 
     /// Node's IPC stdio: the child reads and writes fd 3
