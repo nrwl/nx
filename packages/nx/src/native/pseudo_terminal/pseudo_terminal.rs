@@ -229,6 +229,24 @@ impl PseudoTerminal {
         })
     }
 
+    /// Runs `argv` on the pty, as Windows' forks do behind their relay
+    #[cfg(windows)]
+    pub fn run_argv(
+        &mut self,
+        argv: &[String],
+        cwd: String,
+        env: HashMap<String, String>,
+        quiet: bool,
+        label: String,
+    ) -> napi::Result<ChildProcess> {
+        let mut cmd = CommandBuilder::from_argv(argv.iter().map(Into::into).collect());
+        cmd.cwd(get_directory(Some(cwd))?);
+        for (key, value) in env {
+            cmd.env(key, value);
+        }
+        self.run(cmd, label, quiet, Some(true), spawn_child)
+    }
+
     fn run(
         &mut self,
         cmd: CommandBuilder,

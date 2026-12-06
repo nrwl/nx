@@ -6,7 +6,10 @@ import type { ProjectGraph } from '../config/project-graph';
 import type { TaskGraph } from '../config/task-graph';
 import { SchemaError } from '../utils/params';
 import { BatchMessageType } from './batch/batch-messages';
-import { NativeTaskOrchestrator } from './native-task-orchestrator';
+import {
+  forkedNodeArgv,
+  NativeTaskOrchestrator,
+} from './native-task-orchestrator';
 import { NativeRunningTask } from './running-tasks/native-running-task';
 import { SharedRunningTask } from './running-tasks/shared-running-task';
 import { pruneTaskGraph } from './prune-task-graph';
@@ -405,6 +408,32 @@ describe('NativeTaskOrchestrator', () => {
   });
 });
 
+describe('forkedNodeArgv', () => {
+  const platform = process.platform;
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: platform });
+  });
+
+  it('forks the script with Node and its exec args', () => {
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    expect(forkedNodeArgv('/s.js')).toEqual([
+      process.execPath,
+      ...process.execArgv,
+      '/s.js',
+    ]);
+  });
+
+  it('forks it through the relay on Windows', () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    expect(forkedNodeArgv('/s.js')).toEqual([
+      process.execPath,
+      join(__dirname, 'native-fork-relay.js'),
+      ...process.execArgv,
+      '/s.js',
+    ]);
+  });
+});
+
 describe('NativeTaskOrchestrator ready signal socket', () => {
   const platform = process.platform;
   afterEach(() => {
@@ -439,9 +468,11 @@ describe('NativeTaskOrchestrator ready signal socket', () => {
     expect(readySignalSocketPath).not.toHaveBeenCalled();
   });
 
-  it('hands Rust no socket on Windows, where JS takes the signals', () => {
+  it('hands Rust a socket on Windows too', () => {
     Object.defineProperty(process, 'platform', { value: 'win32' });
-    expect(orchestratorFor({ signal: true }).readySignalSocket()).toEqual({});
+    expect(orchestratorFor({ signal: true }).readySignalSocket()).toEqual({
+      readySignalSocket: '/sockets/ready',
+    });
   });
 
   it('hands Rust the reason it has no socket', () => {

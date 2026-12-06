@@ -13,11 +13,63 @@ use std::process::{ExitStatus, Stdio};
 use std::sync::OnceLock;
 
 use nix::libc;
+use tokio::net::unix::pipe::Receiver;
+use tokio::sync::oneshot;
 
 pub(super) struct PlainChild {
     pub pid: u32,
     pub stdout: OwnedFd,
     pub stderr: OwnedFd,
+}
+
+/// A child's output pipe
+pub(super) type Output = Receiver;
+
+/// A child's exit, waited for off this thread: tokio's SIGCHLD reaper misses
+/// exits once libuv takes over the signal
+pub(super) struct Exit {
+    pid: u32,
+    exited: oneshot::Receiver<()>,
+}
+
+impl PlainChild {
+    /// Its output, and its exit. `forget` runs if the exit is dropped before
+    /// the child exits, before the reap frees its pid.
+    pub fn watch(
+        self,
+        forget: impl FnOnce() + Send + 'static,
+    ) -> (Option<Output>, Option<Output>, Exit) {
+        let pid = self.pid;
+        let (exited_tx, exited) = oneshot::channel();
+        tokio::task::spawn_blocking(move || {
+            let _ = wait_exit(pid);
+            // Nothing waits for it any more
+            if exited_tx.send(()).is_err() {
+                // Before the reap, while the zombie still holds the pid
+                forget();
+                let _ = reap(pid);
+            }
+        });
+        let stdout = Receiver::from_owned_fd(self.stdout).ok();
+        let stderr = Receiver::from_owned_fd(self.stderr).ok();
+        (stdout, stderr, Exit { pid, exited })
+    }
+}
+
+impl Exit {
+    /// Resolves once the child exits. Its pid stays taken until [`Exit::reap`].
+    pub async fn exited(&mut self) {
+        let _ = (&mut self.exited).await;
+    }
+
+    pub fn reap(&mut self) -> io::Result<ExitStatus> {
+        reap(self.pid)
+    }
+}
+
+/// The shell `spawn` runs
+pub(super) fn shell() -> &'static str {
+    "/bin/sh"
 }
 
 /// What a child runs and how it starts
