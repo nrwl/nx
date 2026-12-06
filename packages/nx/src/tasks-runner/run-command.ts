@@ -1232,9 +1232,8 @@ export function constructLifeCycles(
   lifeCycles.push(new PerformanceLifeCycle(taskGraph, { skipNxCache, nxJson }));
   if (!nativeExperimentEnabled()) {
     lifeCycles.push(new TaskTelemetryLifeCycle());
+    lifeCycles.push(getTasksHistoryLifeCycle());
   }
-  const historyLifeCycle = getTasksHistoryLifeCycle();
-  lifeCycles.push(historyLifeCycle);
   return lifeCycles;
 }
 
