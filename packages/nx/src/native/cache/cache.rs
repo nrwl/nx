@@ -194,7 +194,6 @@ pub struct CachedResult {
     pub size: Option<i64>,
 }
 
-#[napi(object)]
 pub struct CacheRestore {
     pub cached_result: CachedResult,
     pub outputs: Vec<String>,
@@ -770,7 +769,6 @@ impl NxCache {
 
     /// `copy_files_from_cache` for many tasks, in parallel unless their
     /// outputs overlap; then in order, so the last one wins as before.
-    #[napi]
     pub fn copy_files_from_cache_batch(
         &self,
         entries: Vec<CacheRestore>,

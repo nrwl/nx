@@ -96,7 +96,7 @@ impl Orchestrator {
         self.calls().write_task_output(&text, false).await
     }
 
-    /// `applyBatchTaskResult`, for a `CompleteTask` message
+    /// `runBatch`'s `onTaskResults`, for a `CompleteTask` message
     pub(super) async fn apply_batch_task_result(&self, message: &str) -> anyhow::Result<()> {
         let calls = self.calls();
         let report = calls.batch_task_result(message).await?;
@@ -144,7 +144,7 @@ impl Orchestrator {
         Ok(results)
     }
 
-    /// `batchTaskResults`, from a `CompleteBatchExecution` message
+    /// `runBatch`'s results, from a `CompleteBatchExecution` message
     async fn reported_results(&self, message: &str) -> anyhow::Result<Vec<TaskResult>> {
         let calls = self.calls();
         let reports = calls.batch_results(message).await?;
@@ -165,7 +165,7 @@ impl Orchestrator {
         Ok(results)
     }
 
-    /// `renderCrashedBatch`: the worker ended without reporting its results
+    /// `runBatch`'s catch: the worker ended without reporting its results
     async fn crashed_results(
         &self,
         batch: &BatchGraph,

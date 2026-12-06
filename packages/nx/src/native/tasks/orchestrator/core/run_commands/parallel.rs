@@ -234,7 +234,7 @@ impl Orchestrator {
                 terminal_output: String::new(),
             });
         }
-        // As `launchTask` does for a `RunningNodeProcess`
+        // As `runTask` does for a `RunningNodeProcess`
         let pane = self.config.tui.as_ref().map(|tui| {
             tui.register_running_plain_task(id.clone());
             self.append_warnings(&id, plan);

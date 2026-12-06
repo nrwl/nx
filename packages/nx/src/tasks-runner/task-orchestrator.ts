@@ -1,12 +1,16 @@
 import { defaultMaxListeners } from 'events';
 import type { OutputStyle } from '../command-line/yargs-utils/shared-options';
 import { appendFileSync, statSync, writeFileSync } from 'fs';
+import { relative } from 'path';
 import { performance } from 'perf_hooks';
+import * as pc from 'picocolors';
 import { NxJsonConfiguration } from '../config/nx-json';
 import { ProjectGraph } from '../config/project-graph';
+import type { ProjectConfiguration } from '../config/workspace-json-project-json';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import { Task, TaskGraph } from '../config/task-graph';
 import type { DaemonClient } from '../daemon/client/daemon-client';
+import { runCommands } from '../executors/run-commands/run-commands.impl';
 import { getTaskDetails, hashTask, hashTasks } from '../hasher/hash-task';
 import { walkTaskGraph } from './task-graph-utils';
 import { TaskHasher } from '../hasher/task-hasher';
@@ -29,7 +33,14 @@ import {
   EXPECTED_TERMINATION_SIGNALS,
   signalToCode,
 } from '../utils/exit-codes';
-import { isStaticOutputStyle, output, printsTaskOutput } from '../utils/output';
+import {
+  isStaticOutputStyle,
+  output,
+  printsFullTaskOutput,
+  printsTaskOutput,
+  shouldGroupBatchOutput,
+} from '../utils/output';
+import { combineOptionsForExecutor, Options } from '../utils/params';
 import { workspaceRoot } from '../utils/workspace-root';
 import { isErrorLike } from '../utils/is-error-like';
 import {
@@ -44,6 +55,7 @@ import { DefaultTasksRunnerOptions } from './default-tasks-runner';
 import { ForkedProcessTaskRunner } from './forked-process-task-runner';
 import { isTuiEnabled } from './is-tui-enabled';
 import { TaskMetadata, TaskResult } from './life-cycle';
+import { PseudoTtyProcess } from './pseudo-terminal';
 import { waitForReadiness } from './readiness/probes';
 import { READY_URL_ENV } from './readiness/ready-signal';
 import { ReadySignalServer } from './readiness/ready-signal-server';
@@ -64,13 +76,10 @@ import {
   type ReadyWhenInputs,
   type ReadyWhenWait,
 } from './readiness/ready-when';
+import { BatchProcess } from './running-tasks/batch-process';
 import { NoopChildProcess } from './running-tasks/noop-child-process';
+import { getColor, writePrefixedLines } from './running-tasks/output-prefix';
 import { RunningTask } from './running-tasks/running-task';
-import {
-  launchTask,
-  pipeOutputCapture,
-  type TaskLaunchContext,
-} from './task-launch';
 import { SharedRunningTask } from './running-tasks/shared-running-task';
 import {
   getEnvVariablesForBatchProcess,
@@ -82,10 +91,12 @@ import {
 } from './task-env';
 import { TaskStatus } from './tasks-runner';
 import { Batch, TasksSchedule } from './tasks-schedule';
-import { type BatchRunContext, runBatch } from './batch-run';
 import {
   calculateReverseDeps,
   expandInitiatingTasksThroughNoop,
+  getExecutorForTask,
+  getPrintableCommandArgsForTask,
+  getTargetConfigurationForTask,
   getTaskHash,
   hashTaskOverrides,
   removeTasksFromTaskGraph,
@@ -98,6 +109,50 @@ type CacheHit = {
   task: HashedTask;
   cachedResult: CachedResult & { remote: boolean };
 };
+
+/**
+ * Resolve a batch executor's per-task result to a TaskStatus. Prefers an
+ * explicit `status` from the executor; falls back to the `success` boolean
+ * for executors that pre-date the `status` field.
+ */
+function resolveBatchTaskStatus(result: {
+  success: boolean;
+  status?: TaskStatus;
+}): TaskStatus {
+  return result.status ?? (result.success ? 'success' : 'failure');
+}
+
+function batchWorkerLogExplains(status: TaskStatus): boolean {
+  switch (status) {
+    case 'failure':
+    case 'stopped':
+    // The worker never reached it, e.g. `@nx/gradle` after a build failure
+    // outside the batch's own tasks
+    case 'skipped':
+      return true;
+    case 'success':
+    case 'local-cache':
+    case 'local-cache-kept-existing':
+    case 'remote-cache':
+      return false;
+    default: {
+      const unhandled: never = status;
+      void unhandled;
+      // Batch executors report their statuses untyped, so an unknown one can
+      // still arrive here. Nx can't tell it succeeded, so its log is shown
+      return true;
+    }
+  }
+}
+
+/** Whether a path names a file with bytes in it. */
+function hasContent(path: string): boolean {
+  try {
+    return statSync(path).size > 0;
+  } catch {
+    return false;
+  }
+}
 
 interface ReadinessState {
   promise: Promise<void>;
@@ -1100,27 +1155,363 @@ export class TaskOrchestrator {
     return [...cachedResults, ...batchResults];
   }
 
-  private runBatch(
+  private async runBatch(
     batch: Batch,
     env: NodeJS.ProcessEnv,
     groupId: number
   ): Promise<TaskResult[]> {
-    return runBatch(this.batchRunContext(), batch, env, groupId);
+    const runBatchStart = performance.mark('TaskOrchestrator-run-batch:start');
+    let batchProcess: BatchProcess | undefined;
+    let workerLogAnnounced = false;
+    try {
+      batchProcess = await this.forkedProcessTaskRunner.forkProcessForBatch(
+        batch,
+        this.projectGraph,
+        this.fullTaskGraph,
+        env,
+        this.printsBatchOutput()
+      );
+
+      // Stream output from batch process to the batch
+      batchProcess.onOutput((output) => {
+        this.options.lifeCycle.appendBatchOutput?.(batch.id, output);
+      });
+
+      // Stream task results as they complete
+      // Heavy operations (caching, scheduling, complete) happen at batch-end in postRunSteps
+      batchProcess.onTaskResults((taskId, result) => {
+        const task = this.taskGraph.tasks[taskId];
+        const status = resolveBatchTaskStatus(result);
+
+        // Append before print so printTaskTerminalOutput finds the PTY already
+        // populated and no-ops; reversing the order writes terminalOutput twice.
+        if (result.terminalOutput) {
+          this.options.lifeCycle.appendTaskOutput?.(
+            taskId,
+            result.terminalOutput,
+            false
+          );
+        }
+
+        // Skipped tasks didn't run, so they have no terminal output and don't
+        // need a per-task PTY — calling printTaskTerminalOutput would otherwise
+        // allocate one just to write a cursor-hide escape.
+        //
+        // When the batch is being folded, printing is deferred to batch end
+        // (printGroupedBatchOutput), which always renders each task through the
+        // life cycle and adds the worker's whole log as a fold when the run
+        // asked for full output or any task failed, was stopped or was never
+        // reached.
+        if (status !== 'skipped' && !shouldGroupBatchOutput()) {
+          this.options.lifeCycle.printTaskTerminalOutput?.(
+            task,
+            status,
+            result.terminalOutput ?? ''
+          );
+        }
+
+        task.startTime = result.startTime;
+        task.endTime = result.endTime;
+
+        if (result.startTime && result.endTime) {
+          this.options.lifeCycle.setTaskTiming?.(
+            taskId,
+            result.startTime,
+            result.endTime
+          );
+        }
+        this.options.lifeCycle.setTaskStatus?.(taskId, parseTaskStatus(status));
+      });
+
+      const results = await batchProcess.getResults();
+      const batchResultEntries = Object.entries(results);
+
+      const taskResults = batchResultEntries.map(([taskId, result]) => {
+        const task = this.taskGraph.tasks[taskId];
+        task.startTime = result.startTime;
+        task.endTime = result.endTime;
+        const status = resolveBatchTaskStatus(result);
+        return {
+          code: status === 'success' ? 0 : 1,
+          task,
+          status,
+          terminalOutput: result.terminalOutput,
+        };
+      });
+
+      // The capture stream buffers, so both readers below would otherwise be
+      // racing bytes that have not reached the file yet.
+      await batchProcess.flushCapturedOutput();
+
+      const capturedOutputPath = batchProcess.getCapturedOutputPath();
+      if (shouldGroupBatchOutput()) {
+        this.renderBatchOutputSafely(batch.id, () =>
+          this.printGroupedBatchOutput(batch, taskResults, capturedOutputPath)
+        );
+      }
+
+      workerLogAnnounced = this.announceBatchWorkerLog(
+        batch.id,
+        taskResults,
+        capturedOutputPath
+      );
+      return taskResults;
+    } catch (e) {
+      const isBatchStopping = this.stopRequested;
+
+      const taskResults = Object.keys(batch.taskGraph.tasks).map((taskId) => {
+        const task = this.taskGraph.tasks[taskId];
+        if (isBatchStopping) {
+          task.endTime = Date.now();
+        }
+        return {
+          task,
+          code: 1,
+          status: (isBatchStopping ? 'stopped' : 'failure') as TaskStatus,
+          terminalOutput:
+            isBatchStopping || !isErrorLike(e) ? '' : (e.stack ?? e.message),
+        };
+      });
+
+      await batchProcess?.flushCapturedOutput();
+
+      workerLogAnnounced = this.announceBatchWorkerLog(
+        batch.id,
+        taskResults,
+        batchProcess?.getCapturedOutputPath()
+      );
+
+      // The worker died without reporting results, so nothing was attributed to
+      // a task and no per-task output ran. Everything it wrote went to
+      // stdout/stderr, held back under grouping - surface it as one fold. Under
+      // a style that prints nothing there is no fold; the log is announced by
+      // path above instead. Outside both, it already streamed live. This
+      // matters just as much when the batch was stopped: every task
+      // is marked stopped whether or not it finished, so the log is the only
+      // record of what got through. Only the exit-code error is dropped there,
+      // since it restates the cancellation.
+      if (
+        shouldGroupBatchOutput() &&
+        printsTaskOutput(this.resolvedOutputStyle)
+      ) {
+        const capturedOutputPath = batchProcess?.getCapturedOutputPath();
+        const trailer =
+          isBatchStopping || !isErrorLike(e) ? undefined : e.message;
+        if (capturedOutputPath || trailer) {
+          this.renderBatchOutputSafely(batch.id, () =>
+            this.printBatchFold(batch, taskResults, {
+              capturedOutputPath,
+              trailer,
+            })
+          );
+        }
+      }
+
+      return taskResults;
+    } finally {
+      // Kept only when something failed and the log was announced; an all-green
+      // batch's chatter explains nothing and would sit in `batchOutputs/` until
+      // the sweep.
+      if (!workerLogAnnounced) {
+        batchProcess?.discardCapturedOutput();
+      }
+      const runBatchEnd = performance.mark('TaskOrchestrator-run-batch:end');
+      performance.measure(
+        'TaskOrchestrator-run-batch',
+        runBatchStart.name,
+        runBatchEnd.name
+      );
+    }
   }
 
-  // Built per call: specs construct the orchestrator without field initializers
-  private batchRunContext(): BatchRunContext {
-    return {
-      options: this.options,
-      projectGraph: this.projectGraph,
-      taskGraph: this.taskGraph,
-      fullTaskGraph: this.fullTaskGraph,
-      forkedProcessTaskRunner: this.forkedProcessTaskRunner,
-      tuiEnabled: this.tuiEnabled,
-      resolvedOutputStyle: this.resolvedOutputStyle,
-      batchFoldRenders: this.batchFoldRenders,
-      isStopping: () => this.stopRequested,
-    };
+  /**
+   * Under the TUI, batch worker output reaches only the batch's pane, which
+   * closes with the batch (or the TUI, if pinned), so it is captured instead.
+   */
+  private printsBatchOutput(): boolean {
+    return printsTaskOutput(this.resolvedOutputStyle) && !this.tuiEnabled;
+  }
+
+  /**
+   * Tells the life cycle where the batch worker's own log is, when something
+   * failed and its output was not printed as it streamed.
+   *
+   * The path is announced rather than the bytes copied into a task: one worker
+   * produces one log, it explains the batch rather than any single task, and a
+   * task's own output file is read back verbatim on a cache hit.
+   */
+  private announceBatchWorkerLog(
+    batchId: string,
+    results: { status: TaskStatus }[],
+    capturedOutputPath: string | undefined
+  ): boolean {
+    if (!capturedOutputPath || this.printsBatchOutput()) {
+      return false;
+    }
+    const failed = results.some((r) => batchWorkerLogExplains(r.status));
+    if (!failed) {
+      return false;
+    }
+    // The path is minted when the file is opened, before any byte reaches it,
+    // so a capture that failed on its first write leaves one that exists and is
+    // empty. Announcing that offers the reader an address holding nothing.
+    // Checked after the flush, so the size is what a reader will actually see.
+    if (!hasContent(capturedOutputPath)) {
+      return false;
+    }
+    this.options.lifeCycle.batchOutputAvailable?.(batchId, capturedOutputPath);
+    return true;
+  }
+
+  /**
+   * Rendering a batch's output must never change the batch's results. A throw
+   * from the printer would otherwise land in `runBatch`'s own error handling:
+   * on the resolved path it rewrites every task to `failure` with the printer's
+   * stack as its output — reporting a green build red to the life cycles and Nx
+   * Cloud — and on the crash path it escapes `runBatch`, replacing the built
+   * failure results with the printer's error. Both call sites degrade to a
+   * warning here instead.
+   */
+  private renderBatchOutputSafely(batchId: string, render: () => void) {
+    try {
+      render();
+    } catch (e) {
+      output.warn({
+        title: `Could not render output for batch ${batchId}`,
+        bodyLines: [isErrorLike(e) ? e.message : String(e)],
+      });
+    }
+  }
+
+  /**
+   * Prints a completed batch's output once, under log grouping. Live forwarding
+   * was suppressed while grouping, so this is the only copy — which is why the
+   * requested output style has to reach this path rather than stopping at the
+   * life cycle.
+   *
+   * Two things are rendered, and they answer different questions.
+   *
+   * Every task always renders through the life cycle, exactly as in a non-batch
+   * run - failures in full, successes collapsed to a line for run-many, plus the
+   * initiating project in full for run-one. That is what attributes output to a
+   * task, and it is the only place some of it exists: `@nx/jest` synthesizes
+   * each task's `terminalOutput` from an aggregated result and never writes
+   * those per-project summaries to the worker's stdio at all.
+   *
+   * The worker's whole captured log is rendered as a fold above them when the
+   * run asked for full output, or when any task failed, was stopped or was
+   * never reached.
+   * A diagnostic that explains a failure is routinely one no task claimed:
+   * `@nx/maven`'s batch impl writes its exit-code dump and failed-task outputs
+   * to the worker's stderr via `console.error`, and the Maven JVM it spawns
+   * points slf4j at `System.out` because its own stderr carries the result
+   * protocol - two layers, two streams, both captured and neither attributed to
+   * a task - and `@nx/gradle` emits configuration-phase errors before the first
+   * `> Task :x:y` header tells it which task to attribute to. Both catch their
+   * own crash and backfill task results, so the batch resolves and lands here
+   * rather than in the caller's failure path.
+   *
+   * Rendering both duplicates some bytes, deliberately. `@nx/maven` and
+   * `@nx/gradle` tee each task's output into the worker's stdio on the way to
+   * `terminalOutput`, so a failing task's body appears in the fold and again in
+   * its own block. That is bounded on the default style, where successes
+   * collapse to a line each and a crashed batch backfills a short
+   * `e.toString()` rather than a body, so the case with the largest fold
+   * duplicates the least. Under a full-output style it is not bounded: every
+   * task prints in full beside a log that already contains it, which is the
+   * price of that style asking for everything. What it buys either way is
+   * attribution the fold cannot express. The
+   * alternative, letting the fold replace per-task rendering, silently dropped
+   * `@nx/jest`'s summaries and is what this shape exists to avoid.
+   *
+   * A batch that never reported results is handled by the caller instead.
+   */
+  private printGroupedBatchOutput(
+    batch: Batch,
+    taskResults: TaskResult[],
+    capturedOutputPath: string | undefined
+  ) {
+    // Reads `resolvedOutputStyle` - what the run actually renders with. The
+    // streaming decision deliberately reads `specifiedOutputStyle` instead,
+    // since it has to tell a named style from an inferred default. `this.options`
+    // has its own `outputStyle`, merged from `nx.json`'s tasksRunnerOptions, so
+    // the two disagree whenever a style is configured there but not named on the
+    // command line.
+    const printsFullOutput = printsFullTaskOutput({
+      verbose: this.options.verbose,
+      outputStyle: this.resolvedOutputStyle,
+    });
+    const batchOwnsTheDiagnostic = taskResults.some((r) =>
+      batchWorkerLogExplains(r.status)
+    );
+    if (
+      printsTaskOutput(this.resolvedOutputStyle) &&
+      (printsFullOutput || batchOwnsTheDiagnostic) &&
+      capturedOutputPath
+    ) {
+      // No redirect lines: every task renders itself below, so there is nothing
+      // to redirect anyone to.
+      this.printBatchFold(
+        batch,
+        taskResults,
+        { capturedOutputPath },
+        { redirectLines: false }
+      );
+    }
+
+    for (const { task, status, terminalOutput } of taskResults) {
+      if (status !== 'skipped') {
+        this.options.lifeCycle.printTaskTerminalOutput?.(
+          task,
+          status,
+          terminalOutput ?? ''
+        );
+      }
+    }
+  }
+
+  /**
+   * Renders a batch's whole output as one fold, plus — unless `redirectLines`
+   * is off — a line per task pointing at it. The fold is labelled with the
+   * executor and a run-unique id (the same
+   * executor can run more than one batch), rather than an arbitrary task. Safe
+   * to write to `output` directly: grouping implies GitHub Actions implies a
+   * non-TTY, static lifecycle.
+   */
+  private printBatchFold(
+    batch: Batch,
+    taskResults: TaskResult[],
+    body: { capturedOutputPath?: string; trailer?: string },
+    { redirectLines = true }: { redirectLines?: boolean } = {}
+  ) {
+    // batch.id is already `<executor> <n>`, numbered per executor when the batch
+    // was scheduled. Deriving a second number here would drift from it, since
+    // only batches that render a fold would be counted. The suffix disambiguates
+    // re-runs of the same batch rather than replacing the id, so it cannot.
+    const renders = (this.batchFoldRenders.get(batch.id) ?? 0) + 1;
+    this.batchFoldRenders.set(batch.id, renders);
+    const label =
+      renders === 1 ? `batch ${batch.id}` : `batch ${batch.id}:${renders}`;
+    const worst = taskResults.some((r) => r.status === 'failure')
+      ? 'failure'
+      : taskResults.some((r) => r.status === 'stopped')
+        ? 'stopped'
+        : taskResults.some((r) => r.status === 'skipped')
+          ? 'skipped'
+          : 'success';
+    output.logBatchGroup(label, body, worst);
+    if (!redirectLines) {
+      return;
+    }
+    for (const { task, status } of taskResults) {
+      if (status !== 'skipped') {
+        output.logCommandRedirect(
+          getPrintableCommandArgsForTask(task).join(' '),
+          status,
+          `(output in "${label}" above)`
+        );
+      }
+    }
   }
 
   // endregion Batch
@@ -1278,7 +1669,7 @@ export class TaskOrchestrator {
 
     await this.preRunSteps([task], { groupId });
 
-    const pipeOutput = this.pipeOutputCapture(task);
+    const pipeOutput = await this.pipeOutputCapture(task);
     const temporaryOutputPath = this.cache.temporaryOutputPath(task);
     // `summary` prints log paths rather than logs, and `shouldStreamOutput`
     // would otherwise stream the initiating project's output in full - the one
@@ -1378,39 +1769,241 @@ export class TaskOrchestrator {
     }
   }
 
-  private runTask(
+  private async runTask(
     task: Task,
     streamOutput: boolean,
     env: { [p: string]: string | undefined; TZ?: string },
     temporaryOutputPath: string,
     pipeOutput: boolean
   ): Promise<RunningTask> {
-    return launchTask(
-      this.launchContext(),
+    const shouldPrefix =
+      streamOutput &&
+      process.env.NX_PREFIX_OUTPUT === 'true' &&
+      !this.tuiEnabled;
+    const targetConfiguration = getTargetConfigurationForTask(
       task,
-      streamOutput,
-      env,
-      temporaryOutputPath,
-      pipeOutput,
-      () =>
-        !this.tasksSchedule.hasTasks() && this.runningContinuousTasks.size === 0
+      this.projectGraph
     );
+    if (!targetConfiguration) {
+      throw new Error(
+        `Cannot find target "${task.target.target}" for task "${task.id}".`
+      );
+    }
+    if (
+      process.env.NX_RUN_COMMANDS_DIRECTLY !== 'false' &&
+      targetConfiguration.executor === 'nx:run-commands'
+    ) {
+      try {
+        const { schema } = getExecutorForTask(task, this.projects);
+        const combinedOptions = combineOptionsForExecutor(
+          task.overrides as Options,
+          task.target.configuration ??
+            targetConfiguration.defaultConfiguration ??
+            '',
+          targetConfiguration,
+          schema,
+          task.target.project,
+          relative(task.projectRoot ?? workspaceRoot, process.cwd()),
+          process.env.NX_VERBOSE_LOGGING === 'true'
+        );
+        if (streamOutput) {
+          const args = getPrintableCommandArgsForTask(task);
+          output.logCommand(args.join(' '));
+        }
+        const runCommandsOptions = {
+          ...combinedOptions,
+          usePty:
+            this.tuiEnabled ||
+            (!this.tasksSchedule.hasTasks() &&
+              this.runningContinuousTasks.size === 0),
+          streamOutput: streamOutput && !shouldPrefix,
+        };
+
+        // The TUI discards stderr, so run-commands warnings go to the task output
+        const warnings: string[] = [];
+        // As in a forked run, run-commands builds its env on the task env
+        const runningTask = await runCommands(
+          runCommandsOptions,
+          {
+            root: workspaceRoot, // only root is needed in runCommands
+          } as any,
+          task,
+          env,
+          this.tuiEnabled ? (message) => warnings.push(message) : undefined
+        );
+
+        this.runningRunCommandsTasks.set(task.id, runningTask);
+        runningTask.onExit(() => {
+          this.runningRunCommandsTasks.delete(task.id);
+        });
+
+        if (shouldPrefix) {
+          const color = getColor(task.target.project);
+          const formattedPrefix = pc.bold(color(`${task.target.project}:`));
+          runningTask.onOutput((chunk) => {
+            writePrefixedLines(chunk, formattedPrefix);
+          });
+        } else if (this.tuiEnabled) {
+          if (runningTask instanceof PseudoTtyProcess) {
+            // This is an external of a the pseudo terminal where a task is running and can be passed to the TUI
+            this.options.lifeCycle.registerRunningTask?.(
+              task.id,
+              runningTask.getPtyHandles()
+            );
+            runningTask.onOutput((output) => {
+              this.options.lifeCycle.appendTaskOutput?.(task.id, output, true);
+            });
+          } else {
+            this.options.lifeCycle.registerRunningTaskWithEmptyParser?.(
+              task.id
+            );
+            runningTask.onOutput((output) => {
+              this.options.lifeCycle.appendTaskOutput?.(task.id, output, false);
+            });
+          }
+          for (const warning of warnings) {
+            this.options.lifeCycle.appendTaskOutput?.(
+              task.id,
+              `${pc.yellow(warning)}\r\n`,
+              false
+            );
+          }
+        }
+
+        runningTask.onExit((code, terminalOutput) => {
+          if (!streamOutput && !shouldPrefix) {
+            this.options.lifeCycle.printTaskTerminalOutput?.(
+              task,
+              code === 0 ? 'success' : 'failure',
+              terminalOutput
+            );
+          }
+          // A continuous task never reaches postRunSteps, so exiting is its
+          // only chance to leave its output on disk. A discrete one is written
+          // there instead, whatever its output style — writing here too would
+          // just duplicate it.
+          if (task.continuous) {
+            writeFileSync(temporaryOutputPath, terminalOutput);
+          }
+        });
+
+        return runningTask;
+      } catch (e) {
+        if (process.env.NX_VERBOSE_LOGGING === 'true') {
+          console.error(e);
+        } else {
+          console.error(isErrorLike(e) ? e.message : e);
+        }
+        const terminalOutput = isErrorLike(e) ? (e.stack ?? e.message) : '';
+        writeFileSync(temporaryOutputPath, terminalOutput);
+        this.tasksWithPersistedOutput.add(task.id);
+        return new NoopChildProcess({
+          code: 1,
+          terminalOutput,
+        });
+      }
+    } else if (targetConfiguration.executor === 'nx:noop') {
+      writeFileSync(temporaryOutputPath, '');
+      this.tasksWithPersistedOutput.add(task.id);
+      return new NoopChildProcess({
+        code: 0,
+        terminalOutput: '',
+      });
+    } else {
+      // cache prep
+      const runningTask = await this.runTaskInForkedProcess(
+        task,
+        env,
+        pipeOutput,
+        temporaryOutputPath,
+        streamOutput
+      );
+      // Every forked path leaves the file behind whatever the output style:
+      // the pseudo-terminal and prefixed processes write it when they exit,
+      // the direct-output capture has the child write it itself, and the
+      // fork-failure fallback writes the error. Continuous tasks depend on
+      // that — they never reach postRunSteps.
+      this.tasksWithPersistedOutput.add(task.id);
+      if (this.tuiEnabled) {
+        if (runningTask instanceof PseudoTtyProcess) {
+          // This is an external of a the pseudo terminal where a task is running and can be passed to the TUI
+          this.options.lifeCycle.registerRunningTask?.(
+            task.id,
+            runningTask.getPtyHandles()
+          );
+          runningTask.onOutput((output) => {
+            this.options.lifeCycle.appendTaskOutput?.(task.id, output, true);
+          });
+        } else if (
+          'onOutput' in runningTask &&
+          typeof runningTask.onOutput === 'function'
+        ) {
+          // Register task that can provide progressive output but isn't interactive (e.g., NodeChildProcessWithNonDirectOutput)
+          this.options.lifeCycle.registerRunningTaskWithEmptyParser?.(task.id);
+          runningTask.onOutput((output) => {
+            this.options.lifeCycle.appendTaskOutput?.(task.id, output, false);
+          });
+        } else {
+          // Fallback for tasks that don't support progressive output
+          this.options.lifeCycle.registerRunningTaskWithEmptyParser?.(task.id);
+        }
+      }
+
+      return runningTask;
+    }
   }
 
-  // Read per call: specs build the orchestrator without its field initializers
-  private launchContext(): TaskLaunchContext {
-    return {
-      options: this.options,
-      projectGraph: this.projectGraph,
-      projects: this.projects,
-      fullTaskGraph: this.fullTaskGraph,
-      tuiEnabled: this.tuiEnabled,
-      initiatingProject: this.initiatingProject,
-      initiatingTasks: this.initiatingTasks,
-      forkedProcessTaskRunner: this.forkedProcessTaskRunner,
-      tasksWithPersistedOutput: this.tasksWithPersistedOutput,
-      runningRunCommandsTasks: this.runningRunCommandsTasks,
-    };
+  private async runTaskInForkedProcess(
+    task: Task,
+    env: NodeJS.ProcessEnv,
+    pipeOutput: boolean,
+    temporaryOutputPath: string,
+    streamOutput: boolean
+  ) {
+    try {
+      const usePtyFork = process.env.NX_NATIVE_COMMAND_RUNNER !== 'false';
+
+      // Disable the pseudo terminal if this is a run-many or for a continuous
+      // dependency of a run-one, which would contend with the initiating task
+      // for the terminal
+      const disablePseudoTerminal =
+        !this.tuiEnabled &&
+        (!this.initiatingProject ||
+          (!!task.continuous &&
+            !this.initiatingTasks.some((t) => t.id === task.id)));
+      // The full graph lets an executor see dependencies other agents ran
+      const childProcess = usePtyFork
+        ? await this.forkedProcessTaskRunner.forkProcess(task, {
+            temporaryOutputPath,
+            streamOutput,
+            pipeOutput,
+            taskGraph: this.fullTaskGraph,
+            env,
+            disablePseudoTerminal,
+          })
+        : await this.forkedProcessTaskRunner.forkProcessLegacy(task, {
+            temporaryOutputPath,
+            streamOutput,
+            pipeOutput,
+            taskGraph: this.fullTaskGraph,
+            env,
+          });
+
+      return childProcess;
+    } catch (e) {
+      if (process.env.NX_VERBOSE_LOGGING === 'true') {
+        console.error(e);
+      }
+      const terminalOutput = isErrorLike(e) ? (e.stack ?? e.message) : '';
+      // No process ever started, so nothing else will write the file. Record
+      // why, so the task's terminal output path resolves to the fork error
+      // rather than to nothing.
+      writeFileSync(temporaryOutputPath, terminalOutput);
+      return new NoopChildProcess({
+        code: 1,
+        terminalOutput,
+      });
+    }
   }
 
   async startContinuousTask(task: Task, groupId: number) {
@@ -1498,7 +2091,7 @@ export class TaskOrchestrator {
     let readyOnStart: boolean | undefined;
     try {
       const taskSpecificEnv = await this.processedTasks.get(task.id);
-      pipeOutput = this.pipeOutputCapture(task);
+      pipeOutput = await this.pipeOutputCapture(task);
       // obtain metadata
       temporaryOutputPath = this.cache.temporaryOutputPath(task);
       // Deliberately not gated on `printsTaskOutput`, unlike `runTaskDirectly`.
@@ -2340,8 +2933,13 @@ export class TaskOrchestrator {
 
   // region utils
 
-  private pipeOutputCapture(task: Task) {
-    return pipeOutputCapture(this.launchContext(), task);
+  private async pipeOutputCapture(task: Task) {
+    return pipeOutputCapture(
+      task,
+      this.projectGraph,
+      this.projects,
+      this.tuiEnabled
+    );
   }
 
   private shouldCacheTaskResult(task: Task, code: number) {
@@ -2705,6 +3303,44 @@ export class TaskOrchestrator {
         entry.runningTask.kill();
       }
     }
+  }
+}
+
+export function pipeOutputCapture(
+  task: Task,
+  projectGraph: ProjectGraph,
+  projects: Record<string, ProjectConfiguration>,
+  tuiEnabled: boolean
+): boolean {
+  try {
+    if (process.env.NX_NATIVE_COMMAND_RUNNER !== 'false') {
+      return true;
+    }
+
+    // The log probe reads the captured output. Read from the config, because
+    // the probe resolves against the env that depends on this
+    const readyWhen = getReadyWhenConfig(task, projectGraph);
+    if (
+      typeof readyWhen === 'object' &&
+      readyWhen &&
+      'logMatches' in readyWhen
+    ) {
+      return true;
+    }
+
+    // When TUI is enabled, we need to use pipe output capture to support
+    // progressive output streaming via the onOutput callback
+    if (tuiEnabled) {
+      return true;
+    }
+
+    const { schema } = getExecutorForTask(task, projects);
+
+    return (
+      schema.outputCapture === 'pipe' || process.env.NX_STREAM_OUTPUT === 'true'
+    );
+  } catch (e) {
+    return false;
   }
 }
 

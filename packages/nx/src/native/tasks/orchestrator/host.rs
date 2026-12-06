@@ -627,7 +627,7 @@ impl HostCalls<'_> {
         .await
     }
 
-    /// What `launchTask` does when a continuous task it started exits: prints
+    /// What `runTask` does when a continuous task it started exits: prints
     /// output that was not streamed and leaves it at the terminal output path,
     /// with why it failed its check
     pub async fn continuous_task_output(

@@ -65,7 +65,7 @@ pub struct CommandsPlan {
     pub ready_when: Vec<String>,
     /// `NX_PREFIX_OUTPUT`: streamed lines start with this project's name
     pub prefix: Option<String>,
-    /// `normalizeOptions`' warnings, which `launchTask` prints after the
+    /// `normalizeOptions`' warnings, which `runTask` prints after the
     /// command line, or writes into the task's pane under the TUI
     pub warnings: Vec<String>,
     /// The fs error JS throws as it builds the env, for the run to report
@@ -77,9 +77,9 @@ pub struct CommandsPlan {
 pub enum TaskPlan {
     Commands(CommandsPlan),
     Fork(ForkPlan),
-    /// `nx:noop`: `launchTask` starts and prints nothing for it
+    /// `nx:noop`: `runTask` starts and prints nothing for it
     Noop,
-    /// What `launchTask` catches: it logs the error and fails the task
+    /// What `runTask` catches: it logs the error and fails the task
     /// without starting it
     Thrown {
         error: JsError,
@@ -111,7 +111,7 @@ pub struct ForkPlan {
     /// `{ targetDescription, overrides, taskGraph, isVerbose }`, as JSON
     pub message: String,
     pub stream_output: bool,
-    /// Run on a pty, as `forksOnPseudoTerminal` decides
+    /// Run on a pty, as `forkProcess` decides
     pub pty: bool,
     /// The pty's header, `nx run …`
     pub command_label: Option<String>,
@@ -482,7 +482,7 @@ impl<R: AsyncRead + Unpin> Pipe<R> {
     }
 }
 
-/// `runCommands`' choice: `usePty` is `tuiEnabled || isLastTask`. Several
+/// `runCommands`' choice: `usePty` is `tuiEnabled || is_last_task`. Several
 /// commands in parallel never get one, nor does a lone command with a prefix,
 /// nor one with `readyWhen` in a discrete task: the pty would ignore it.
 fn uses_pty(
@@ -574,7 +574,7 @@ impl Orchestrator {
     ) -> anyhow::Result<RunOutcome> {
         let _ended = Ended(&handle);
         let outcome = match &plan {
-            // `runCommands`' `NoopChildProcess`, which `launchTask` gives a pane
+            // `runCommands`' `NoopChildProcess`, which `runTask` gives a pane
             TaskPlan::Commands(plan) if plan.commands.is_empty() => {
                 if let Some(tui) = &self.config.tui {
                     tui.register_running_plain_task(self.id(task));
@@ -640,7 +640,7 @@ impl Orchestrator {
     ) -> anyhow::Result<RunOutcome> {
         let id = self.id(task);
         let lone_pty = pty && plan.commands.len() == 1;
-        // As `launchTask` does for a `RunningNodeProcess`
+        // As `runTask` does for a `RunningNodeProcess`
         let pane = self.config.tui.as_ref().filter(|_| !pty);
         if let Some(tui) = pane {
             tui.register_running_plain_task(id.clone());
@@ -667,7 +667,7 @@ impl Orchestrator {
                 code = killed;
                 break;
             }
-            // `SeriallyRunningTasks` fails at its first command. `launchTask`
+            // `SeriallyRunningTasks` fails at its first command. `runTask`
             // gave it a plain pane, pty or not
             if let Some(message) = &plan.env_error {
                 if let Some(tui) = self.config.tui.as_ref().filter(|_| pty) {
@@ -767,7 +767,7 @@ impl Orchestrator {
                 terminal_output: output,
             });
         }
-        // As `launchTask` does for a forked task without a pty
+        // As `runTask` does for a forked task without a pty
         let pane = self.config.tui.as_ref().map(|tui| {
             tui.register_running_plain_task(id.clone());
             id.as_str()
@@ -1102,7 +1102,7 @@ impl Orchestrator {
         Ok(())
     }
 
-    /// As `launchTask` writes run-commands' warnings into the pane it registered
+    /// As `runTask` writes run-commands' warnings into the pane it registered
     fn append_warnings(&self, id: &str, plan: &CommandsPlan) {
         let Some(tui) = &self.config.tui else {
             return;
@@ -1157,7 +1157,7 @@ impl Orchestrator {
                     } else {
                         handle.tap(&text);
                     }
-                    // `writePrefixedLines`, as `launchTask` writes a quiet pty's output
+                    // `writePrefixedLines`, as `runTask` writes a quiet pty's output
                     if let Some(prefixer) = prefixer {
                         self.emit(&text, false, Stream::Prefixed(prefixer), &mut String::new())
                             .await?;
