@@ -1,8 +1,10 @@
-//! The terminal under the native orchestrator. Rust writes every byte to fd 1
-//! and fd 2 from one ordered queue: its own text, formatted as JS's `output`
-//! formats it, and JS's writes, which `process.stdout.write` routes here for
-//! the run. One cursor spans both streams, as `output`'s `atLineStart` does.
+//! The terminal under the native orchestrator. Rust writes fd 1 and fd 2 from
+//! one ordered queue: its own text, formatted as JS's `output` formats it, and
+//! JS's writes, which `process.stdout.write` routes here for the run. A pty and
+//! a direct fork write past it, so the queue is flushed before either starts.
+//! One cursor spans both streams, as `output`'s `atLineStart` does.
 
+#[cfg(not(unix))]
 use std::io::{self, Write};
 use std::sync::OnceLock;
 use std::sync::mpsc::{self, Sender};
@@ -386,60 +388,58 @@ fn write_all(rx: mpsc::Receiver<Queued>) {
 /// console needs whole characters
 #[derive(Default)]
 struct Stream {
-    carry: Vec<u8>,
+    #[cfg(not(unix))]
+    carry: crate::native::pseudo_terminal::utf8_carry::Utf8Carry,
+}
+
+/// All of `bytes` to `fd`, waiting while it is full: libuv leaves a stdio pipe
+/// non-blocking, where std's `write_all` gives up
+#[cfg(unix)]
+fn write_fd(fd: std::os::fd::RawFd, mut bytes: &[u8]) {
+    use nix::errno::Errno;
+    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+    use std::os::fd::BorrowedFd;
+    // SAFETY: fd 1 and 2 stay open for the process's life
+    let fd = unsafe { BorrowedFd::borrow_raw(fd) };
+    while !bytes.is_empty() {
+        match nix::unistd::write(fd, bytes) {
+            Ok(written) => bytes = &bytes[written..],
+            Err(Errno::EINTR) => {}
+            Err(Errno::EAGAIN) => {
+                let mut fds = [PollFd::new(fd, PollFlags::POLLOUT)];
+                if poll(&mut fds, PollTimeout::NONE).is_err_and(|e| e != Errno::EINTR) {
+                    return;
+                }
+            }
+            Err(_) => return,
+        }
+    }
 }
 
 impl Stream {
+    // A closed pipe or full disk loses the text, as Node's ignored write errors do
+    #[cfg(unix)]
     fn write(&mut self, bytes: &[u8], stderr: bool) {
+        write_fd(if stderr { 2 } else { 1 }, bytes);
+    }
+
+    // Windows' stdio pipes block, and a console takes whole characters
+    #[cfg(not(unix))]
+    fn write(&mut self, bytes: &[u8], stderr: bool) {
+        use std::io::IsTerminal;
         let mut out: Box<dyn Write> = match stderr {
             true => Box::new(io::stderr().lock()),
             false => Box::new(io::stdout().lock()),
         };
-        let whole = cfg!(windows) && {
-            use std::io::IsTerminal;
-            match stderr {
-                true => io::stderr().is_terminal(),
-                false => io::stdout().is_terminal(),
-            }
+        let console = match stderr {
+            true => io::stderr().is_terminal(),
+            false => io::stdout().is_terminal(),
         };
-        // A closed pipe or full disk loses the text, as Node's ignored write errors do
-        let _ = match whole {
-            true => out.write_all(self.decode(bytes).as_bytes()),
+        let _ = match console {
+            true => out.write_all(self.carry.feed(bytes).as_bytes()),
             false => out.write_all(bytes),
         };
         let _ = out.flush();
-    }
-
-    /// `bytes` after the carry, as UTF-8, minus a character it splits
-    fn decode(&mut self, bytes: &[u8]) -> String {
-        self.carry.extend_from_slice(bytes);
-        let mut text = String::new();
-        let mut rest = &self.carry[..];
-        loop {
-            match std::str::from_utf8(rest) {
-                Ok(valid) => {
-                    text.push_str(valid);
-                    rest = &[];
-                    break;
-                }
-                Err(e) => {
-                    let (valid, after) = rest.split_at(e.valid_up_to());
-                    text.push_str(std::str::from_utf8(valid).unwrap_or_default());
-                    match e.error_len() {
-                        Some(bad) => {
-                            text.push(char::REPLACEMENT_CHARACTER);
-                            rest = &after[bad..];
-                        }
-                        None => {
-                            rest = after;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        self.carry = rest.to_vec();
-        text
     }
 }
 
@@ -474,6 +474,26 @@ pub fn flush_terminal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn waits_out_a_full_non_blocking_pipe() {
+        use nix::fcntl::{FcntlArg, OFlag, fcntl};
+        use std::io::Read;
+        use std::os::fd::AsRawFd;
+        let (read, write) = nix::unistd::pipe().unwrap();
+        fcntl(&write, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).unwrap();
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let mut read = std::fs::File::from(read);
+            let mut got = vec![];
+            read.read_to_end(&mut got).unwrap();
+            got.len()
+        });
+        write_fd(write.as_raw_fd(), &vec![b'x'; 1 << 20]);
+        drop(write);
+        assert_eq!(reader.join().unwrap(), 1 << 20);
+    }
 
     fn text(entry: Entry, colors: bool) -> (String, bool) {
         match render(&entry, colors).pop() {
@@ -517,14 +537,5 @@ mod tests {
             level: LogLevel::Info,
         };
         assert_eq!(text(info, true), ("a%%b\n".into(), false));
-    }
-
-    #[test]
-    fn keeps_a_split_character_for_the_next_write() {
-        let mut stream = Stream::default();
-        let e_acute = "é".as_bytes();
-        assert_eq!(stream.decode(&[b'a', e_acute[0]]), "a");
-        assert_eq!(stream.decode(&[e_acute[1], b'b']), "éb");
-        assert_eq!(stream.decode(&[0xff, b'c']), "\u{fffd}c");
     }
 }
