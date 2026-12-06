@@ -7,7 +7,7 @@ use std::rc::Rc;
 use crate::native::tasks::types::TaskGraphEdge;
 
 use super::super::graph::{IndexedTaskGraph, TaskIdx};
-use super::super::host::{BatchGraphPayload, BatchStart, TaskResult, TaskStatus};
+use super::super::host::{BatchGraphPayload, BatchStart, TaskResult, TaskStatus, TimedTaskResult};
 use super::super::schedule::ScheduledBatch;
 use super::Orchestrator;
 
@@ -405,7 +405,7 @@ impl Orchestrator {
             BatchStart {
                 results: Some(results),
                 ..
-            } => return Ok(results),
+            } => return Ok(self.timed(results)),
             BatchStart {
                 fork: Some(fork), ..
             } => fork,
@@ -416,14 +416,31 @@ impl Orchestrator {
             return self.stopped_batch_results(batch).await;
         }
         let end = self.fork_batch_worker(batch, fork).await;
-        self.calls().finish_batch(&payload, &end).await
+        let results = self.calls().finish_batch(&payload, &end).await?;
+        Ok(self.timed(results))
+    }
+
+    /// Keeps the times JS set on each task's `Task`
+    fn timed(&self, results: Vec<TimedTaskResult>) -> Vec<TaskResult> {
+        results
+            .into_iter()
+            .map(|r| {
+                if let Some(t) = self.graph.idx(&r.result.task_id) {
+                    self.set_times(t, r.start_time, r.end_time);
+                }
+                r.result
+            })
+            .collect()
     }
 
     /// What a killed worker reports
     async fn stopped_batch_results(&self, batch: &BatchGraph) -> anyhow::Result<Vec<TaskResult>> {
         let mut stopped = vec![];
         for &t in &batch.tasks {
-            self.calls().set_end_time(self.graph.id(t)).await?;
+            let ended_at = self.stamp_end_time(t);
+            self.calls()
+                .set_end_time(self.graph.id(t), ended_at)
+                .await?;
             stopped.push(TaskResult {
                 task_id: self.id(t),
                 status: TaskStatus::Stopped,

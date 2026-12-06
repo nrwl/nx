@@ -66,6 +66,26 @@ struct WorkerBatch {
 }
 
 impl Orchestrator {
+    /// The times `applyBatchTaskResult` sets from a `CompleteTask` message
+    pub(super) fn set_batch_task_times(&self, json: &str) {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Times {
+            start_time: Option<f64>,
+            end_time: Option<f64>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Complete {
+            task: String,
+            result: Times,
+        }
+        if let Ok(Complete { task, result }) = serde_json::from_str(json)
+            && let Some(t) = self.graph.idx(&task)
+        {
+            self.set_times(t, result.start_time, result.end_time);
+        }
+    }
+
     /// Resolves once the worker reports its results or ends without them. A
     /// worker that lingers is read until it exits, and killed at cleanup.
     pub(super) async fn fork_batch_worker(
@@ -182,7 +202,10 @@ impl Orchestrator {
                         None => continue,
                     };
                     match message.kind {
-                        Some(COMPLETE_TASK) => self.calls().batch_task_result(&message.json).await?,
+                        Some(COMPLETE_TASK) => {
+                            self.set_batch_task_times(&message.json);
+                            self.calls().batch_task_result(&message.json).await?
+                        }
                         Some(COMPLETE_BATCH_EXECUTION) => {
                             self.end_batch(batch, [&mut stdout, &mut stderr], capture, end_tx, BatchEnd {
                                 message: Some(message.json),

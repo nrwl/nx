@@ -1,5 +1,6 @@
 import { isErrnoException } from '../utils/is-errno-exception';
 import { readPerfLoggingMode } from '../utils/perf-logging-mode';
+import { nativeExperimentEnabled } from '../utils/native-experiment';
 import { selectPrompt } from '../utils/prompt-helpers';
 import { stripVTControlCharacters } from 'node:util';
 
@@ -99,6 +100,7 @@ import {
 } from './life-cycles/performance-life-cycle';
 import { prefetchRemoteCacheOnboardingUrl } from './life-cycles/performance-report';
 import { TaskResultsLifeCycle } from './life-cycles/task-results-life-cycle';
+import { RustLifeCycles } from './life-cycles/rust-life-cycles';
 import { TaskTelemetryLifeCycle } from './life-cycles/task-telemetry-life-cycle';
 import { TaskTimingsLifeCycle } from './life-cycles/task-timings-life-cycle';
 import { getTuiTerminalSummaryLifeCycle } from './life-cycles/tui-summary-life-cycle';
@@ -1214,13 +1216,17 @@ export function constructLifeCycles(
   skipNxCache?: boolean
 ): LifeCycle[] {
   const lifeCycles = [] as LifeCycle[];
-  lifeCycles.push(new StoreRunInformationLifeCycle());
-  lifeCycles.push(lifeCycle);
-  if (readPerfLoggingMode().enabled) {
-    lifeCycles.push(new TaskTimingsLifeCycle());
-  }
-  if (process.env.NX_PROFILE) {
-    lifeCycles.push(new TaskProfilingLifeCycle(process.env.NX_PROFILE));
+  if (nativeExperimentEnabled()) {
+    lifeCycles.push(lifeCycle, new RustLifeCycles());
+  } else {
+    lifeCycles.push(new StoreRunInformationLifeCycle());
+    lifeCycles.push(lifeCycle);
+    if (readPerfLoggingMode().enabled) {
+      lifeCycles.push(new TaskTimingsLifeCycle());
+    }
+    if (process.env.NX_PROFILE) {
+      lifeCycles.push(new TaskProfilingLifeCycle(process.env.NX_PROFILE));
+    }
   }
   lifeCycles.push(new PerformanceLifeCycle(taskGraph, { skipNxCache, nxJson }));
   lifeCycles.push(new TaskTelemetryLifeCycle());

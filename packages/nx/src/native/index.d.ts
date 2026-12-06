@@ -221,8 +221,15 @@ export declare class NativeDaemonClient {
 /** One registration; `unsubscribe` ends it. */
 export declare class NativeDaemonSubscription {
   unsubscribe(): void
+export declare class NativeLifeCycles {
+  constructor(options: NativeLifeCyclesOptions)
+  startCommand(): void
+  /** Stops at the first life cycle that throws, as JS's composite does */
+  endCommand(): NativeCommandEnd
+}
+
 export declare class NativeTaskOrchestrator {
-  constructor(graph: OrchestratorTaskGraph, statics: Array<NativeOrchestratorTaskStatic>, options: NativeOrchestratorOptions, db: ExternalObject<NxDbConnection> | null, historyDb: ExternalObject<NxDbConnection> | null, cache: NxCache, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, taskProcesses?: ExternalObject<TaskProcessRegistrar> | null, tui?: AppLifeCycle | undefined | null)
+  constructor(graph: OrchestratorTaskGraph, statics: Array<NativeOrchestratorTaskStatic>, options: NativeOrchestratorOptions, db: ExternalObject<NxDbConnection> | null, historyDb: ExternalObject<NxDbConnection> | null, cache: NxCache, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, taskProcesses?: ExternalObject<TaskProcessRegistrar> | null, tui?: AppLifeCycle | undefined | null, lifeCycles?: NativeLifeCycles | undefined | null)
   init(): Promise<undefined>
   /** `run()`: init, the loops until done or stopped, then cleanup */
   run(discrete: number, continuous: number): Promise<Array<NativeTaskStatusEntry>>
@@ -1525,6 +1532,30 @@ export interface NativeBatchMode {
   option?: boolean
   envEnabled: boolean
   envDisabled: boolean
+}
+
+/** What `endCommand` wrote before a life cycle threw, and what it threw */
+export interface NativeCommandEnd {
+  writes: Array<NativeLifeCycleWrite>
+  error?: string
+}
+
+export interface NativeLifeCyclesOptions {
+  /** Where `run.json` goes, and the command it records */
+  runInformationPath: string
+  command: string
+  /** `NX_VERBOSE_LOGGING`: a failed `run.json` write is printed */
+  verbose: boolean
+  /** `NX_PERF_LOGGING`: task timings are printed at the end */
+  timings: boolean
+  /** `NX_PROFILE`, resolved: where the trace is written */
+  profileFile?: string
+}
+
+/** Text for JS to write, in order */
+export interface NativeLifeCycleWrite {
+  text: string
+  stderr: boolean
 }
 
 export interface NativeOrchestratorOptions {

@@ -38,6 +38,19 @@ pub enum TaskStatus {
 }
 
 impl TaskStatus {
+    /// As JS names it
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Success => "success",
+            Self::Failure => "failure",
+            Self::Skipped => "skipped",
+            Self::Stopped => "stopped",
+            Self::LocalCache => "local-cache",
+            Self::LocalCacheKeptExisting => "local-cache-kept-existing",
+            Self::RemoteCache => "remote-cache",
+        }
+    }
+
     pub fn is_cache_hit(self) -> bool {
         matches!(
             self,
@@ -205,10 +218,20 @@ pub struct BatchGraphPayload {
 }
 
 /// `startBatch`: a worker to fork, or the batch's results when JS ran it
+/// A batch task's result, with the times JS set on its `Task`
+#[derive(Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct TimedTaskResult {
+    #[serde(flatten)]
+    pub result: TaskResult,
+    pub start_time: Option<f64>,
+    pub end_time: Option<f64>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchStart {
-    pub results: Option<Vec<TaskResult>>,
+    pub results: Option<Vec<TimedTaskResult>>,
     pub fork: Option<BatchFork>,
 }
 
@@ -305,10 +328,15 @@ impl HostCalls<'_> {
     }
 
     /// `preRunSteps`: stamps `task.startTime` and fires `startTasks`
-    pub async fn start_tasks(&self, task_ids: &[String], group_id: usize) -> anyhow::Result<()> {
+    pub async fn start_tasks(
+        &self,
+        task_ids: &[String],
+        group_id: usize,
+        start_time: f64,
+    ) -> anyhow::Result<()> {
         self.call_unit(
             "startTasks",
-            json!({ "taskIds": task_ids, "groupId": group_id }),
+            json!({ "taskIds": task_ids, "groupId": group_id, "startTime": start_time }),
         )
         .await
     }
@@ -371,11 +399,12 @@ impl HostCalls<'_> {
     pub async fn start_cache_hits(
         &self,
         task_ids: &[String],
-        start: Option<(usize, &[String])>,
+        start: Option<(usize, &[String], f64)>,
         check: &[String],
     ) -> anyhow::Result<Option<Vec<bool>>> {
-        let start =
-            start.map(|(group_id, schedule)| json!({ "groupId": group_id, "schedule": schedule }));
+        let start = start.map(|(group_id, schedule, start_time)| {
+            json!({ "groupId": group_id, "schedule": schedule, "startTime": start_time })
+        });
         self.call(
             "startCacheHits",
             json!({ "taskIds": task_ids, "start": start, "check": check }),
@@ -497,7 +526,7 @@ impl HostCalls<'_> {
         &self,
         batch: &BatchGraphPayload,
         end: &BatchEnd,
-    ) -> anyhow::Result<Vec<TaskResult>> {
+    ) -> anyhow::Result<Vec<TimedTaskResult>> {
         self.call("finishBatch", json!({ "batch": batch, "end": end }))
             .await
     }
@@ -584,9 +613,12 @@ impl HostCalls<'_> {
         .await
     }
 
-    pub async fn set_end_time(&self, task_id: &str) -> anyhow::Result<()> {
-        self.call_unit("setEndTime", json!({ "taskId": task_id }))
-            .await
+    pub async fn set_end_time(&self, task_id: &str, end_time: f64) -> anyhow::Result<()> {
+        self.call_unit(
+            "setEndTime",
+            json!({ "taskId": task_id, "endTime": end_time }),
+        )
+        .await
     }
 
     // endregion
