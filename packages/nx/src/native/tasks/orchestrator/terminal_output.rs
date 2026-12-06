@@ -12,6 +12,7 @@ use super::terminal::{self, Out};
 #[napi(object)]
 pub struct NativeTerminalTask {
     pub id: String,
+    pub project: String,
     pub continuous: bool,
     /// `getPrintableCommandArgsForTask(task).join(' ')`
     pub command: String,
@@ -206,13 +207,15 @@ impl NativeTerminalOutput {
     }
 
     fn write_task(&mut self, out: &mut Out, task: usize, status: TaskStatus, output: &str) {
-        let command = &self.tasks[task].command;
+        let NativeTerminalTask {
+            command, project, ..
+        } = &self.tasks[task];
         match self.style {
             Style::Summary => {}
             Style::InvokeRunner => out.command_output(command, status, output, self.grouping),
             Style::RunOne | Style::RunMany => {
                 let initiating = self.style == Style::RunOne
-                    && self.initiating_project.as_deref() == Some(project_of(command));
+                    && self.initiating_project.as_deref() == Some(project.as_str());
                 if self.prints_full_output || status == TaskStatus::Failure || initiating {
                     out.command_output(command, status, output, self.grouping);
                 } else if !matches!(status, TaskStatus::Skipped | TaskStatus::Stopped) {
@@ -427,7 +430,7 @@ impl NativeTerminalOutput {
             body.push(String::new());
             body.push(format!(
                 "{} {}",
-                out.paint("red", CROSS),
+                out.paint("red", "\u{2716}"),
                 out.command_of(&self.tasks[e.task].id)
             ));
             if let (true, Some(path)) = (e.has_output, &e.log_path) {
@@ -512,9 +515,6 @@ impl NativeTerminalOutput {
     }
 }
 
-/// figures' cross, which it draws plainer on Windows
-const CROSS: &str = if cfg!(windows) { "\u{d7}" } else { "\u{2716}" };
-
 /// The programmatic runner's `- Task <id> Overrides: …` line
 fn task_line(task: &NativeTerminalTask) -> String {
     let overrides = if task.overrides.is_empty() {
@@ -523,12 +523,6 @@ fn task_line(task: &NativeTerminalTask) -> String {
         format!("Overrides: {}", task.overrides)
     };
     format!("- Task {} {overrides}", task.id)
-}
-
-/// The project in `run <project>:<target>…`
-fn project_of(command: &str) -> &str {
-    let rest = command.strip_prefix("run ").unwrap_or(command);
-    rest.split(':').next().unwrap_or(rest)
 }
 
 #[cfg(test)]
@@ -543,6 +537,7 @@ mod tests {
                 .iter()
                 .map(|id| NativeTerminalTask {
                     id: id.to_string(),
+                    project: id.split(':').next().unwrap().to_string(),
                     continuous: false,
                     command: format!("run {id}"),
                     overrides: if *id == "a:t" {
@@ -603,6 +598,38 @@ mod tests {
         assert_eq!(
             text(out),
             "\n\n\n NX   Ran 2 tasks:\n\n- Task a:t Overrides: --x=1 CACHED \n- Task b:t   FAILED\n\n"
+        );
+    }
+
+    #[test]
+    fn prints_run_one_s_initiating_task_whose_project_has_a_colon() {
+        let task = |id: &str, project: &str| NativeTerminalTask {
+            id: id.into(),
+            project: project.into(),
+            continuous: false,
+            command: format!("run {id}"),
+            overrides: String::new(),
+        };
+        let mut one = NativeTerminalOutput::new(NativeTerminalOutputOptions {
+            style: "runOne".into(),
+            tasks: vec![
+                task("@s:app:build", "@s:app"),
+                task("@s:lib:build", "@s:lib"),
+            ],
+            project_names: vec![],
+            initiating_project: Some("@s:app".into()),
+            override_lines: vec![],
+            prints_full_output: false,
+            grouping: false,
+            colors: false,
+        })
+        .unwrap();
+        let mut out = Out::new(false);
+        one.write_task(&mut out, 1, TaskStatus::Success, "hidden");
+        one.write_task(&mut out, 0, TaskStatus::Success, "shown");
+        assert_eq!(
+            text(out),
+            "<fresh>\u{2714}  nx run @s:lib:build\n\n> nx run @s:app:build\n\nshown"
         );
     }
 

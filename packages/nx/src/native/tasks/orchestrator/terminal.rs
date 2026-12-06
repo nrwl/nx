@@ -403,6 +403,7 @@ fn write_fd(fd: std::os::fd::RawFd, mut bytes: &[u8]) {
     let fd = unsafe { BorrowedFd::borrow_raw(fd) };
     while !bytes.is_empty() {
         match nix::unistd::write(fd, bytes) {
+            Ok(0) => return,
             Ok(written) => bytes = &bytes[written..],
             Err(Errno::EINTR) => {}
             Err(Errno::EAGAIN) => {

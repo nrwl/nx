@@ -339,7 +339,10 @@ impl State {
             }
             extra = 3;
         }
-        lines.push(String::new());
+        // run-one's dependency lines have no gap under them
+        if divider || !self.options.run_one {
+            lines.push(String::new());
+        }
         for line in &lines {
             out.overwrite(line);
         }
@@ -855,5 +858,32 @@ mod tests {
         assert_eq!(pretty_time(Duration::from_secs(90)), "2m");
         assert_eq!(pretty_time(Duration::from_nanos(1500)), "2\u{3bc}s");
         assert_eq!(pretty_time(Duration::ZERO), "");
+    }
+
+    #[test]
+    fn leaves_no_gap_under_run_one_s_dependency_lines() {
+        let output = NativeDynamicOutput::new(NativeDynamicOutputOptions {
+            run_one: true,
+            tasks: vec![NativeDynamicTask {
+                id: "b:t".into(),
+                project: "b".into(),
+            }],
+            initiating_project: Some("a".into()),
+            target_name: "t".into(),
+            targets: String::new(),
+            project_count: 0,
+            override_lines: vec![],
+            verbose: false,
+            parallel: None,
+            view_logs: false,
+            grouping: false,
+            colors: false,
+            columns: None,
+        });
+        let mut state = output.lock();
+        let mut out = Out::new(false);
+        state.render_dependent_targets(&mut out, false);
+        // renderLines(['', waiting], 'cyan', false)
+        assert_eq!(state.footer_lines, 2);
     }
 }
