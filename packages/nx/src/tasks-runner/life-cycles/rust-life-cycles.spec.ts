@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { performance } from 'perf_hooks';
+import { customDimensions } from '../../analytics';
 import { cacheDir } from '../../utils/cache-directory';
 import { RustLifeCycles } from './rust-life-cycles';
 
@@ -74,6 +75,36 @@ describe('RustLifeCycles', () => {
     expect(Object.values(detail).filter((v) => v === 0)).toHaveLength(3);
   });
 
+  it('should hand telemetry each count, and end the measure at its turn', () => {
+    const mark = vi.spyOn(performance, 'mark');
+    const measure = vi.spyOn(performance, 'measure');
+    const lifeCycles = new RustLifeCycles();
+    const endedAt = performance.timeOrigin + performance.now();
+    vi.spyOn((lifeCycles as any).native, 'endCommand').mockReturnValue({
+      writes: [],
+      telemetry: {
+        taskCount: 1,
+        cachedTaskCount: 2,
+        projectCount: 3,
+        endedAt,
+      },
+    });
+
+    lifeCycles.startCommand();
+    lifeCycles.endCommand();
+
+    expect(mark).toHaveBeenCalledWith('task-execution-lifecycle:end', {
+      startTime: endedAt - performance.timeOrigin,
+    });
+    const { detail } = measure.mock.calls[0][1] as PerformanceMeasureOptions;
+    expect(detail).toEqual({
+      track: true,
+      [customDimensions!.taskCount]: 1,
+      [customDimensions!.cachedTaskCount]: 2,
+      [customDimensions!.projectCount]: 3,
+    });
+  });
+
   it('should throw what a life cycle threw, after what came before it', () => {
     const blocker = join(mkdtempSync(join(tmpdir(), 'nx-profile-')), 'file');
     writeFileSync(blocker, '');
@@ -83,7 +114,7 @@ describe('RustLifeCycles', () => {
 
     const measure = vi.spyOn(performance, 'measure');
 
-    expect(() => lifeCycles.endCommand()).toThrow(/profile\.json/);
+    expect(() => lifeCycles.endCommand()).toThrow(`, mkdir '${blocker}'`);
     // The telemetry life cycle comes after profiling, which threw
     expect(measure).not.toHaveBeenCalled();
     expect(stdout).toEqual(['Task Execution Timings:\n{}\n']);

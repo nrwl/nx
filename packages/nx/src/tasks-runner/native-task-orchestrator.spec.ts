@@ -325,7 +325,7 @@ describe('NativeTaskOrchestrator', () => {
     }
   });
 
-  it('sends a fork message for run-commands on Windows only', () => {
+  it('sends a fork message for run-commands, as Rust picks what forks', () => {
     const projects = {
       web: {
         root: 'web',
@@ -353,19 +353,11 @@ describe('NativeTaskOrchestrator', () => {
         },
         false
       ).forkMessage;
-    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
-
-    expect(forkMessage()).toBeUndefined();
-    Object.defineProperty(process, 'platform', { value: 'win32' });
-    try {
-      expect(JSON.parse(forkMessage())).toEqual({
-        targetDescription: { project: 'web', target: 'lint' },
-        overrides: {},
-        isVerbose: false,
-      });
-    } finally {
-      Object.defineProperty(process, 'platform', platform);
-    }
+    expect(JSON.parse(forkMessage())).toEqual({
+      targetDescription: { project: 'web', target: 'lint' },
+      overrides: {},
+      isVerbose: false,
+    });
   });
 
   it('should kill the children Rust holds before ending its thread on dispose', async () => {

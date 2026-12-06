@@ -165,8 +165,9 @@ pub(super) mod tests {
         let path = dir.path().join("run.json");
         let mut info = RunInformation::new("nx run-many -t build".into(), path.clone(), false);
         let (a, b) = (task("a:build"), task("b:build"));
+        let (c, d) = (task("c:build"), task("d:build"));
         info.start_command(1_000.0);
-        info.start_tasks(&[&a, &b], 0, 2_000.0);
+        info.start_tasks(&[&a, &b, &c, &d], 0, 2_000.0);
         info.end_tasks(
             &[EndedTask {
                 task: &b,
@@ -190,6 +191,22 @@ pub(super) mod tests {
             }],
             0,
             5_000.0,
+        );
+        let hit = |task, status| EndedTask {
+            task,
+            status,
+            code: 0,
+            hash: None,
+            start_time: None,
+            end_time: None,
+        };
+        info.end_tasks(
+            &[
+                hit(&c, TaskStatus::LocalCacheKeptExisting),
+                hit(&d, TaskStatus::RemoteCache),
+            ],
+            0,
+            5_500.0,
         );
         let mut out = NativeCommandEnd::default();
         info.end_command(6_000.0, &mut out).unwrap();
@@ -226,6 +243,26 @@ pub(super) mod tests {
       "params": "",
       "cacheStatus": "cache-miss",
       "status": 1
+    },
+    {
+      "taskId": "c:build",
+      "target": "build",
+      "projectName": "c",
+      "startTime": "1970-01-01T00:00:02.000Z",
+      "endTime": "1970-01-01T00:00:05.500Z",
+      "params": "",
+      "cacheStatus": "local-cache-hit",
+      "status": 0
+    },
+    {
+      "taskId": "d:build",
+      "target": "build",
+      "projectName": "d",
+      "startTime": "1970-01-01T00:00:02.000Z",
+      "endTime": "1970-01-01T00:00:05.500Z",
+      "params": "",
+      "cacheStatus": "remote-cache-hit",
+      "status": 0
     }
   ]
 }"#

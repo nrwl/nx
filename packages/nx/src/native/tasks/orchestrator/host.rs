@@ -217,22 +217,12 @@ pub struct BatchGraphPayload {
     pub roots: Vec<String>,
 }
 
-/// A batch task's result, with the times JS set on its `Task`
-#[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct TimedTaskResult {
-    #[serde(flatten)]
-    pub result: TaskResult,
-    pub start_time: Option<f64>,
-    pub end_time: Option<f64>,
-}
-
-/// `startBatch`: a worker to fork, or each task stopped when a stop landed first
+/// `startBatch`: a worker to fork, unless a stop landed first
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchStart {
-    /// Each task stopped, when the run stopped before the worker started
-    pub results: Option<Vec<TimedTaskResult>>,
+    #[serde(default)]
+    pub stopped: bool,
     pub fork: Option<BatchFork>,
 }
 
@@ -521,8 +511,8 @@ impl HostCalls<'_> {
         .await
     }
 
-    /// Logs the batch's start and readies its worker, or stops its tasks when
-    /// a stop landed first
+    /// Logs the batch's start and readies its worker, unless a stop landed
+    /// first
     pub async fn start_batch(&self, batch: &BatchGraphPayload) -> anyhow::Result<BatchStart> {
         self.call("startBatch", json!({ "batch": batch })).await
     }

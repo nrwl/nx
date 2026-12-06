@@ -7,7 +7,7 @@ use std::rc::Rc;
 use crate::native::tasks::types::TaskGraphEdge;
 
 use super::super::graph::{IndexedTaskGraph, TaskIdx};
-use super::super::host::{BatchGraphPayload, BatchStart, TaskResult, TaskStatus, TimedTaskResult};
+use super::super::host::{BatchGraphPayload, BatchStart, TaskResult, TaskStatus};
 use super::super::schedule::ScheduledBatch;
 use super::Orchestrator;
 
@@ -402,10 +402,7 @@ impl Orchestrator {
     ) -> anyhow::Result<Vec<TaskResult>> {
         let payload = batch.payload(&self.graph);
         let mut fork = match self.calls().start_batch(&payload).await? {
-            BatchStart {
-                results: Some(results),
-                ..
-            } => return Ok(self.timed(results)),
+            BatchStart { stopped: true, .. } => return self.stopped_batch_results(batch).await,
             BatchStart {
                 fork: Some(fork), ..
             } => fork,
@@ -420,19 +417,6 @@ impl Orchestrator {
         }
         let end = self.fork_batch_worker(batch, fork).await;
         self.finish_batch(batch, end).await
-    }
-
-    /// Keeps the times JS set on each task's `Task`
-    fn timed(&self, results: Vec<TimedTaskResult>) -> Vec<TaskResult> {
-        results
-            .into_iter()
-            .map(|r| {
-                if let Some(t) = self.graph.idx(&r.result.task_id) {
-                    self.set_times(t, r.start_time, r.end_time);
-                }
-                r.result
-            })
-            .collect()
     }
 
     /// What a killed worker reports

@@ -63,23 +63,15 @@ function isJsonValue(value: unknown): boolean {
 
 /**
  * The executor message `run-executor.js` waits for, as JSON without the task
- * graph; undefined for a task `launchTask` runs without forking, unless
- * `forkRunCommands` forks run-commands too
+ * graph; undefined for a task that runs nothing. Rust picks which tasks fork.
  */
 export function forkMessage(
   projectGraph: ProjectGraph,
   task: Task,
-  isVerbose: boolean,
-  forkRunCommands = false
+  isVerbose: boolean
 ): string | undefined {
   const executor = getTargetConfigurationForTask(task, projectGraph)?.executor;
-  if (
-    !executor ||
-    executor === 'nx:noop' ||
-    (executor === 'nx:run-commands' &&
-      !forkRunCommands &&
-      process.env.NX_RUN_COMMANDS_DIRECTLY !== 'false')
-  ) {
+  if (!executor || executor === 'nx:noop') {
     return undefined;
   }
   return JSON.stringify({

@@ -377,12 +377,10 @@ export class NativeTaskOrchestrator {
       ),
     };
     try {
-      // Rust forks run-commands on Windows, as its planner reads posix paths
       result.forkMessage = forkMessage(
         this.projectGraph,
         task,
-        this.forkedProcessTaskRunner.verbose,
-        process.platform === 'win32'
+        this.forkedProcessTaskRunner.verbose
       );
     } catch {
       // Rust fails the task, as it cannot fork it
@@ -1312,20 +1310,7 @@ export class NativeTaskOrchestrator {
       // A stop can land after Rust's own check; a worker forked after cleanup
       // would never be killed
       if (this.stopRequested) {
-        return {
-          results: batch.taskIds.map((taskId) => {
-            const task = this.task(taskId);
-            task.endTime = Date.now();
-            return {
-              taskId,
-              status: 'stopped',
-              code: 1,
-              terminalOutput: '',
-              startTime: task.startTime,
-              endTime: task.endTime,
-            };
-          }),
-        };
+        return { stopped: true };
       }
       const taskGraph = this.batchTaskGraph(batch);
       logBatchStart(batch.executorName, taskGraph);

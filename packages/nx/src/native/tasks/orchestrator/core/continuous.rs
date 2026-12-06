@@ -637,8 +637,8 @@ impl Orchestrator {
 
     // region exit
 
-    /// `handleContinuousTaskExit`, for a planned run's exit or a shared task's
-    /// detach
+    /// `handleContinuousTaskExit`, for a planned run's exit, or a shared
+    /// task's detach or vanished row
     pub async fn handle_continuous_task_exit(
         self: &Rc<Self>,
         task: TaskIdx,

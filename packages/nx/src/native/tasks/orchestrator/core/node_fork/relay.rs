@@ -53,9 +53,11 @@ pub(crate) fn channel(
 ) -> io::Result<(IpcReceiver, IpcSender, HashMap<String, String>)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    // Unguessable, so no other user can take the names first
-    let id = uuid::Uuid::new_v4().simple();
-    let name = |way: &str| format!(r"\\.\pipe\nx\{}-fork-{n}-{id}-{way}", std::process::id());
+    // Unguessable, each on its own, so no other user can take a name first
+    let name = |way: &str| {
+        let id = uuid::Uuid::new_v4().simple();
+        format!(r"\\.\pipe\nx\{}-fork-{n}-{id}-{way}", std::process::id())
+    };
     let (to_parent, to_child) = (name("to-parent"), name("to-child"));
     let server = |name: &str| {
         super::super::pipe_security::create(

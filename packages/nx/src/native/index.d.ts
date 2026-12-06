@@ -1635,7 +1635,7 @@ export interface NativeOrchestratorTaskStatic {
   streamOutput: boolean
   /** What `runCommandsOptionsForTask` merges, as JSON, when JSON carries it exactly */
   runCommandsOptions?: string
-  /** `forkMessage`, for a task `launchTask` forks */
+  /** `forkMessage`, for any task that runs something */
   forkMessage?: string
   /**
    * `!pipeOutputCapture`: under `NX_NATIVE_COMMAND_RUNNER=false`, its fork
@@ -1691,6 +1691,11 @@ export interface NativeTaskCounts {
   taskCount: number
   cachedTaskCount: number
   projectCount: number
+  /**
+   * When telemetry's turn came, in milliseconds since the epoch, where
+   * `task-execution` ends
+   */
+  endedAt: number
 }
 
 export interface NativeTaskResult {
