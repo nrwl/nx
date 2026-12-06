@@ -248,12 +248,6 @@ export declare class NativeTaskOrchestrator {
    * watches is handled, and no command it left runs
    */
   continuousTaskExitHandled(taskId: string): Promise<undefined>
-  /**
-   * A continuous task's process exited; resolves once that is handled,
-   * with why it failed its check
-   */
-  continuousTaskExited(taskId: string, code: number): Promise<string | undefined | null>
-  readinessVerdict(taskId: string, verdict: NativeProbeVerdict): Promise<undefined>
   /** Kills the children this orchestrator spawned, for a process exit hook */
   killSpawnedProcesses(): void
   /** Ends the orchestrator thread; calls still in flight are cancelled and reject */
@@ -1595,7 +1589,7 @@ export interface NativeOrchestratorTaskStatic {
   commandHash?: string
   /** `getOwnerTargetForTask`, where it found an atomized target group */
   envOwnerTarget?: Array<string>
-  /** `getTaskLaunchSettings`' `streamOutput` */
+  /** `taskStreamsOutput` */
   streamOutput: boolean
   /** What `runCommandsOptionsForTask` merges, as JSON, when JSON carries it exactly */
   runCommandsOptions?: string
@@ -1608,14 +1602,6 @@ export interface NativeOrchestratorTaskStatic {
   directOutput: boolean
   /** What `getReadyWhenInputs` reads, as JSON, with its schema in `readyWhenSchemas` */
   readyWhenInputs?: string
-}
-
-export interface NativeProbeVerdict {
-  ready: boolean
-  url?: string
-  message?: string
-  /** A `NotReadyError`: it exited or was stopped before a verdict */
-  notReady?: boolean
 }
 
 /** `getReadyWhenWait` for one producer */

@@ -20,9 +20,9 @@ use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::types::TaskGraph;
 
 use super::core::{
-    BatchGraph, EstimatesSource, LivePids, Orchestrator, OrchestratorConfig, ProbeVerdict,
-    ProcessEnv, ProducerWait, ReadyWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource,
-    StartOutcome, TaskRows, TaskStatic, kill_live_pids,
+    BatchGraph, EstimatesSource, LivePids, Orchestrator, OrchestratorConfig, ProcessEnv,
+    ProducerWait, ReadyWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, StartOutcome,
+    TaskRows, TaskStatic, kill_live_pids,
 };
 use super::graph::{IndexedTaskGraph, OrchestratorTaskGraph};
 use super::hashing::{NativeHasher, TaskHashing};
@@ -88,7 +88,7 @@ pub struct NativeOrchestratorTaskStatic {
     pub command_hash: Option<String>,
     /// `getOwnerTargetForTask`, where it found an atomized target group
     pub env_owner_target: Option<Vec<String>>,
-    /// `getTaskLaunchSettings`' `streamOutput`
+    /// `taskStreamsOutput`
     pub stream_output: bool,
     /// What `runCommandsOptionsForTask` merges, as JSON, when JSON carries it exactly
     pub run_commands_options: Option<String>,
@@ -184,15 +184,6 @@ pub struct NativeStartOutcome {
     /// Another Nx process runs it
     pub shared: bool,
     pub terminal_output: String,
-}
-
-#[napi(object)]
-pub struct NativeProbeVerdict {
-    pub ready: bool,
-    pub url: Option<String>,
-    pub message: Option<String>,
-    /// A `NotReadyError`: it exited or was stopped before a verdict
-    pub not_ready: Option<bool>,
 }
 
 #[napi(object)]
@@ -745,49 +736,6 @@ impl NativeTaskOrchestrator {
                 let idx = o.task_idx(&task_id)?;
                 o.continuous_task_exit_handled(idx).await;
                 Ok(())
-            }
-            .boxed_local()
-        })
-    }
-
-    /// A continuous task's process exited; resolves once that is handled,
-    /// with why it failed its check
-    #[napi]
-    pub fn continuous_task_exited<'env>(
-        &self,
-        env: &'env Env,
-        task_id: String,
-        code: i32,
-    ) -> Result<PromiseRaw<'env, Option<String>>> {
-        self.run_job(env, move |o| {
-            async move {
-                let idx = o.task_idx(&task_id)?;
-                o.handle_continuous_task_exit(idx, code).await?;
-                Ok(o.readiness_failure_reason(idx))
-            }
-            .boxed_local()
-        })
-    }
-
-    #[napi]
-    pub fn readiness_verdict<'env>(
-        &self,
-        env: &'env Env,
-        task_id: String,
-        verdict: NativeProbeVerdict,
-    ) -> Result<PromiseRaw<'env, ()>> {
-        self.run_job(env, move |o| {
-            async move {
-                let idx = o.task_idx(&task_id)?;
-                let verdict = if verdict.ready {
-                    ProbeVerdict::Ready { url: verdict.url }
-                } else {
-                    ProbeVerdict::Failed {
-                        message: verdict.message.unwrap_or_default(),
-                        not_ready: verdict.not_ready.unwrap_or(false),
-                    }
-                };
-                o.readiness_verdict(idx, verdict).await
             }
             .boxed_local()
         })

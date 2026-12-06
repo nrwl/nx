@@ -8,7 +8,6 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::core::{LaunchCheck, TaskPlan};
 use crate::native::workspace::outputs_tracking::OutputFile;
 
 /// A task's hash after `processTask`, or why processing it failed
@@ -18,20 +17,7 @@ pub struct ProcessedTask {
     pub error: Option<String>,
 }
 
-/// What `runTask` did once the task started: `error` if it could not launch
-#[derive(Deserialize, Debug)]
-pub struct RunTaskStart {
-    pub plan: Option<TaskPlan>,
-    pub error: Option<String>,
-}
 use crate::native::tasks::running_tasks_service::TaskReadiness;
-
-/// What `startContinuous` did: a plan for this thread to run, or none when
-/// the host started the process itself
-#[derive(Deserialize, Debug, Default)]
-pub struct ContinuousStart {
-    pub plan: Option<TaskPlan>,
-}
 
 pub trait Host {
     /// One host operation, named by `kind`, with a JSON payload and result
@@ -427,31 +413,6 @@ impl HostCalls<'_> {
             .await
     }
 
-    /// `preRunSteps` for one task, then starts its process or returns the
-    /// commands for this thread to spawn. Rejects only if `preRunSteps` does.
-    /// `is_last_task`: nothing else will run alongside it. `invocation_loop`:
-    /// reported, which exits.
-    pub async fn run_task(
-        &self,
-        task_id: &str,
-        group_id: usize,
-        extra_env: &HashMap<String, String>,
-        is_last_task: bool,
-        invocation_loop: Option<&[String]>,
-    ) -> anyhow::Result<RunTaskStart> {
-        self.call(
-            "runTask",
-            json!({
-                "taskId": task_id,
-                "groupId": group_id,
-                "extraEnv": extra_env,
-                "isLastTask": is_last_task,
-                "invocationLoop": invocation_loop,
-            }),
-        )
-        .await
-    }
-
     /// The pruned full task graph's JSON, which a fork's message carries
     pub async fn fork_task_graph(&self) -> anyhow::Result<String> {
         self.call("forkTaskGraph", json!({})).await
@@ -484,16 +445,6 @@ impl HostCalls<'_> {
             json!({ "taskId": task_id, "pid": pid }),
         )
         .await
-    }
-
-    /// The result of a task started with [`Self::run_task`]
-    pub async fn task_outcome(&self, task_id: &str) -> anyhow::Result<RunOutcome> {
-        self.call("taskOutcome", json!({ "taskId": task_id })).await
-    }
-
-    pub async fn kill_task(&self, task_id: &str) -> anyhow::Result<()> {
-        self.call_unit("killTask", json!({ "taskId": task_id }))
-            .await
     }
 
     /// Prints the invocation loop and exits the process
@@ -578,13 +529,6 @@ impl HostCalls<'_> {
         .await
     }
 
-    /// Kills the processes JS tracks itself: forked workers, batch workers
-    /// and run-commands children other than `except` (killed as tasks)
-    pub async fn cleanup_processes(&self, except: &[String]) -> anyhow::Result<()> {
-        self.call_unit("cleanupProcesses", json!({ "exceptTaskIds": except }))
-            .await
-    }
-
     // region continuous tasks and readiness
 
     /// The life cycle's `setTaskReadiness`
@@ -596,49 +540,6 @@ impl HostCalls<'_> {
         self.call_unit(
             "setTaskReadiness",
             json!({ "taskId": task_id, "status": status as u8 }),
-        )
-        .await
-    }
-
-    /// Works out the launch env and checks `readyWhen` as far as it can
-    /// before the wait for producers
-    pub async fn prepare_continuous_task(&self, task_id: &str) -> anyhow::Result<()> {
-        self.call_unit("prepareContinuousTask", json!({ "taskId": task_id }))
-            .await
-    }
-
-    /// Adds the producers' url and resolves the task's own readiness check
-    pub async fn resolve_continuous_launch(
-        &self,
-        task_id: &str,
-        ready_url_env: &HashMap<String, String>,
-    ) -> anyhow::Result<LaunchCheck> {
-        self.call(
-            "resolveContinuousLaunch",
-            json!({ "taskId": task_id, "readyUrlEnv": ready_url_env }),
-        )
-        .await
-    }
-
-    /// Starts a prepared continuous task's process with `env` added, and with
-    /// `js_probes` its readiness probe; it returns the plan for this thread to
-    /// run instead, unless JS checks its log or has no plan for it. JS's
-    /// verdict, and the exit of a process JS started, are reported back
-    pub async fn start_continuous(
-        &self,
-        task_id: &str,
-        is_last_task: bool,
-        env: &HashMap<String, String>,
-        js_probes: bool,
-    ) -> anyhow::Result<ContinuousStart> {
-        self.call(
-            "startContinuous",
-            json!({
-                "taskId": task_id,
-                "isLastTask": is_last_task,
-                "env": env,
-                "jsProbes": js_probes,
-            }),
         )
         .await
     }
@@ -681,17 +582,6 @@ impl HostCalls<'_> {
             }),
         )
         .await
-    }
-
-    pub async fn abort_readiness_probe(&self, task_id: &str) -> anyhow::Result<()> {
-        self.call_unit("abortReadinessProbe", json!({ "taskId": task_id }))
-            .await
-    }
-
-    /// Aborts every probe and the ready-signal server; resolves once the
-    /// probes have settled
-    pub async fn stop_readiness_probes(&self) -> anyhow::Result<()> {
-        self.call_unit("stopReadinessProbes", Value::Null).await
     }
 
     pub async fn set_end_time(&self, task_id: &str) -> anyhow::Result<()> {
