@@ -40,6 +40,7 @@ import { signalToCode } from '../utils/exit-codes';
 import { logger } from '../utils/logger';
 import { SchemaError } from '../utils/params';
 import {
+  isStaticOutputStyle,
   output,
   printsTaskOutput,
   shouldGroupBatchOutput,
@@ -87,12 +88,11 @@ import {
   getTaskSpecificEnv,
 } from './task-env';
 import {
-  pipeOutputCapture,
-  forkMessage,
   exactJson,
+  forkMessage,
   runCommandsOptionsJson,
-  taskStreamsOutput,
-} from './task-launch';
+} from './native-task-json';
+import { pipeOutputCapture } from './task-launch';
 import { getTaskIOService, notifyTaskProcessStart } from './task-io-service';
 import { getProcessMetricsService } from './process-metrics-service';
 import {
@@ -123,6 +123,7 @@ import {
   getExecutorNameForTask,
   getTaskHash,
   hashTaskOverrides,
+  shouldStreamOutput,
   // TODO(v25): remove custom hasher support (NXC-5052).
   getCustomHasher,
 } from './utils';
@@ -851,16 +852,12 @@ export class NativeTaskOrchestrator {
     }
   }
 
+  // `summary` prints log paths, so only a server streams under it
   private streamsOutput(task: Task) {
-    return taskStreamsOutput(
-      {
-        initiatingProject: this.initiatingProject,
-        specifiedOutputStyle: this.specifiedOutputStyle,
-        resolvedOutputStyle: this.resolvedOutputStyle,
-      },
-      task,
-      !!task.continuous
-    );
+    return isStaticOutputStyle(this.specifiedOutputStyle) ||
+      (!task.continuous && !printsTaskOutput(this.resolvedOutputStyle))
+      ? false
+      : shouldStreamOutput(task, this.initiatingProject);
   }
 
   private printPlannedTaskOutput({

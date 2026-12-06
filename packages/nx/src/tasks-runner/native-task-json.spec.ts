@@ -1,6 +1,6 @@
 import type { ProjectGraph } from '../config/project-graph';
 import type { Task } from '../config/task-graph';
-import { runCommandsOptionsJson } from './task-launch';
+import { runCommandsOptionsJson } from './native-task-json';
 
 describe('runCommandsOptionsJson', () => {
   const task = {
