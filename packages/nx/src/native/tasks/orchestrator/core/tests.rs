@@ -145,6 +145,7 @@ struct FakeHost {
     chunk_delay: Duration,
     /// Given to the orchestrator
     tracker: RefCell<Option<TaskInvocationTracker>>,
+    life_cycles: Option<super::super::life_cycles::LifeCycles>,
     /// Given to the orchestrator in place of `FakeRows`
     rows: RefCell<Option<Box<dyn TaskRows>>>,
     /// Each server target's `readyWhen`
@@ -304,7 +305,7 @@ const FORKED_ON_PTY: &str = r#"
 /// `fork_argv`). `serve*` are continuous: `serve-crash` exits 3, `serve-late`
 /// runs 5s, `serve-streamed` streams its header, `serve-unchecked` does too,
 /// has no readiness check and reports its pid, and the rest run until killed.
-/// The others exit at once.
+/// `fail*` exit 1, and the others exit at once.
 fn plan(id: &str) -> Value {
     if let Some(plan) = styled_plan(id) {
         return plan;
@@ -317,6 +318,7 @@ fn plan(id: &str) -> Value {
         "serve-crash" => "echo up; exit 3",
         _ if id.starts_with("slowest") => "sleep 2",
         _ if id.starts_with("slow") => "sleep 0.5",
+        _ if id.starts_with("fail") => "exit 1",
         _ => "true",
     };
     let streamed = matches!(id, "serve-unchecked" | "serve-streamed");
@@ -871,6 +873,7 @@ fn orchestrator(
         ready_url_producers: host.ready_url_producers.clone(),
         waited_producers: host.waited_producers.clone(),
         producer_waits: host.producer_waits.clone(),
+        life_cycles: host.life_cycles.clone(),
         ..Default::default()
     };
     let tracker = host.tracker.take();
@@ -954,6 +957,72 @@ fn a_finished_task_frees_its_slot_before_its_post_run_steps_settle() {
     let first_done =
         position(&log, "postRunSteps-done a").min(position(&log, "postRunSteps-done b"));
     assert!(started(&log, "c") < first_done, "{log:#?}");
+}
+
+#[test]
+fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
+    use super::super::life_cycles::{NativeLifeCycles, NativeLifeCyclesOptions};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("run.json");
+    let life_cycles = NativeLifeCycles::new(NativeLifeCyclesOptions {
+        run_information_path: path.to_string_lossy().into(),
+        command: "nx run-many -t t".into(),
+        verbose: false,
+        timings: true,
+        profile_file: None,
+    });
+    life_cycles.start_command();
+    let host = FakeHost {
+        life_cycles: Some(life_cycles.set.clone()),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        true,
+        false,
+        &[("a", NONE), ("fail-b", &["a"]), ("c", &["fail-b"])],
+        1,
+        false,
+    );
+    let end = life_cycles.end_command();
+
+    assert_eq!(end.error, None);
+    assert!(
+        end.writes[0]
+            .text
+            .starts_with("Task Execution Timings:\n{\n  \"a\": ")
+    );
+    let run: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let tasks = run["tasks"].as_array().unwrap();
+    let summary: Vec<(&str, &str, i64)> = tasks
+        .iter()
+        .map(|t| {
+            let field = |key: &str| t[key].as_str().unwrap();
+            (
+                field("taskId"),
+                field("hash"),
+                t["status"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    // A skipped task never starts, and is not reported
+    assert_eq!(summary, [("a", "h-a", 0), ("fail-b", "h-fail-b", 1)]);
+    // The stamps JS was handed
+    let start_time = |id: &str| {
+        host.calls
+            .borrow()
+            .iter()
+            .find(|(kind, payload)| kind == "startTasks" && payload["taskIds"][0] == id)
+            .map(|(_, payload)| payload["startTime"].as_f64().unwrap())
+            .unwrap()
+    };
+    let iso = |t: &Value, key: &str| t[key].as_str().unwrap().to_string();
+    assert_eq!(
+        iso(&tasks[0], "startTime"),
+        super::super::life_cycles::tests::iso(start_time("a"))
+    );
+    assert!(iso(&tasks[1], "startTime") <= iso(&tasks[1], "endTime"));
 }
 
 #[test]
@@ -5398,6 +5467,34 @@ fn a_batch_js_ran_hands_back_its_results_without_a_worker() {
     let results = block_on(o.run_batch_worker(&batch_of(&[0]))).unwrap();
     assert_eq!(results[0].terminal_output.as_deref(), Some("js"));
     assert!(calls_of(&host, "finishBatch").is_empty());
+}
+
+#[test]
+fn a_batch_keeps_the_times_js_set_on_its_tasks() {
+    let host = FakeHost {
+        batch_start: json!({ "results": [{ "taskId": "a", "status": "success", "code": 0, "startTime": 5, "endTime": 6 }] }),
+        ..Default::default()
+    };
+    let (_, o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+    o.st().times.insert(0, (Some(1.0), Some(2.0)));
+    block_on(o.run_batch_worker(&batch_of(&[0]))).unwrap();
+    assert_eq!(o.st.borrow().times[&0], (Some(5.0), Some(6.0)));
+}
+
+#[test]
+fn a_batch_task_s_report_sets_its_times_as_js_does() {
+    let (_, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    o.st().times.insert(0, (Some(1.0), Some(2.0)));
+    o.set_batch_task_times(r#"{"type":1,"task":"a","result":{"success":true,"startTime":5}}"#);
+    assert_eq!(o.st.borrow().times[&0], (Some(5.0), None));
 }
 
 #[test]

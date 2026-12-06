@@ -112,6 +112,7 @@ import {
 } from './batch-run';
 import { BatchMessageType, type BatchResults } from './batch/batch-messages';
 import { pruneTaskGraph } from './prune-task-graph';
+import { RustLifeCycles } from './life-cycles/rust-life-cycles';
 import {
   discardBatchCapture,
   mintBatchCapturePath,
@@ -139,15 +140,18 @@ interface NativeStatusUpdate {
   display: 'Stopped' | 'Skipped' | 'Shared' | null;
 }
 
-function findTui(lifeCycle: LifeCycle): AppLifeCycle | null {
-  const isTui = (l: LifeCycle) => l instanceof AppLifeCycle;
-  const tui =
+function findLifeCycle<T>(
+  lifeCycle: LifeCycle,
+  type: abstract new (...args: any[]) => T
+): T | null {
+  const isType = (l: LifeCycle) => l instanceof type;
+  const found =
     lifeCycle instanceof CompositeLifeCycle
-      ? lifeCycle.find(isTui)
-      : isTui(lifeCycle)
+      ? lifeCycle.find(isType)
+      : isType(lifeCycle)
         ? lifeCycle
         : undefined;
-  return (tui as unknown as AppLifeCycle | undefined) ?? null;
+  return (found as unknown as T | undefined) ?? null;
 }
 
 // This orchestrator never runs on WASM, the only place the cache isn't DbCache
@@ -195,6 +199,7 @@ export function forkedNodeArgv(script: string): string[] {
   return [process.execPath, ...relay, ...process.execArgv, script];
 }
 
+// With the times set on each task, which Rust's life cycles read
 function toNativeResults(results: TaskResult[]) {
   return results.map(({ task, status, code, terminalOutput }) => ({
     taskId: task.id,
@@ -202,6 +207,8 @@ function toNativeResults(results: TaskResult[]) {
     status: KNOWN_STATUSES.has(status) ? status : 'failure',
     code,
     terminalOutput,
+    startTime: task.startTime,
+    endTime: task.endTime,
   }));
 }
 
@@ -308,7 +315,9 @@ export class NativeTaskOrchestrator {
     );
     const forkedTaskExecutor = !!process.env.NX_FORKED_TASK_EXECUTOR;
     this.tui =
-      this.tuiEnabled && !IS_WASM ? findTui(this.options.lifeCycle) : null;
+      this.tuiEnabled && !IS_WASM
+        ? findLifeCycle(this.options.lifeCycle, AppLifeCycle)
+        : null;
     this.native = new RustTaskOrchestrator(
       graph,
       statics,
@@ -353,7 +362,8 @@ export class NativeTaskOrchestrator {
       forkedTaskExecutor
         ? null
         : getProcessMetricsService().taskProcessRegistrar(),
-      this.tui
+      this.tui,
+      findLifeCycle(this.options.lifeCycle, RustLifeCycles)?.native ?? null
     );
   }
 
@@ -1118,12 +1128,16 @@ export class NativeTaskOrchestrator {
       check,
     }: {
       taskIds: string[];
-      start: { groupId: number; schedule: string[] } | null;
+      start: { groupId: number; schedule: string[]; startTime: number } | null;
       check: string[];
     }) => {
       if (start) {
         await this.handlers.scheduleTasks({ taskIds: start.schedule });
-        await this.handlers.startTasks({ taskIds, groupId: start.groupId });
+        await this.handlers.startTasks({
+          taskIds,
+          groupId: start.groupId,
+          startTime: start.startTime,
+        });
       }
       return check.length > 0 ? this.outputsMatch(check) : null;
     },
@@ -1139,14 +1153,15 @@ export class NativeTaskOrchestrator {
     startTasks: async ({
       taskIds,
       groupId,
+      startTime,
     }: {
       taskIds: string[];
       groupId: number;
+      startTime: number;
     }) => {
       const tasks = taskIds.map((id) => this.task(id));
-      const now = Date.now();
       for (const task of tasks) {
-        task.startTime = now;
+        task.startTime = startTime;
       }
       await this.options.lifeCycle.startTasks?.(tasks, { groupId });
     },
@@ -1351,8 +1366,16 @@ export class NativeTaskOrchestrator {
       if (this.stopRequested) {
         return {
           results: batch.taskIds.map((taskId) => {
-            this.task(taskId).endTime = Date.now();
-            return { taskId, status: 'stopped', code: 1, terminalOutput: '' };
+            const task = this.task(taskId);
+            task.endTime = Date.now();
+            return {
+              taskId,
+              status: 'stopped',
+              code: 1,
+              terminalOutput: '',
+              startTime: task.startTime,
+              endTime: task.endTime,
+            };
           }),
         };
       }
@@ -1488,8 +1511,14 @@ export class NativeTaskOrchestrator {
       writtenByChild: boolean;
     }) => this.continuousTaskOutput(args),
 
-    setEndTime: async ({ taskId }: { taskId: string }) => {
-      this.task(taskId).endTime = Date.now();
+    setEndTime: async ({
+      taskId,
+      endTime,
+    }: {
+      taskId: string;
+      endTime: number;
+    }) => {
+      this.task(taskId).endTime = endTime;
     },
 
     warn: async ({

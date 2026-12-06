@@ -29,6 +29,7 @@ use super::host::{
     CachedTask, DisplayStatus, HashedTask, Host, HostCalls, PostRun, RecordedOutputs,
     RemoteCacheKind, StatusUpdate, TaskResult, TaskStatus,
 };
+use super::life_cycles::{EndedTask, now_ms};
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
 
 mod batch;
@@ -137,6 +138,8 @@ pub struct OrchestratorConfig {
     pub live_pids: LivePids,
     /// The TUI, for pty tasks spawned here
     pub tui: Option<crate::native::tui::lifecycle::AppLifeCycle>,
+    /// The Rust life cycles, which JS's composite holds as `RustLifeCycles`
+    pub life_cycles: Option<super::life_cycles::LifeCycles>,
     /// `process.execPath`
     pub exec_path: String,
     /// `forkedNodeArgv(cli)`, which forked executors run: the relay follows
@@ -162,6 +165,8 @@ struct State {
     cache_missed_hashes: HashSet<String>,
     completed: HashMap<TaskIdx, TaskStatus>,
     completed_order: Vec<TaskIdx>,
+    /// The `startTime` and `endTime` each JS `Task` has, which life cycles read
+    times: HashMap<TaskIdx, (Option<f64>, Option<f64>)>,
     pending_workers: HashMap<u64, SharedUnit>,
     /// Group of each worker that may give its slot back early, until it does
     worker_slots: HashMap<TaskIdx, usize>,
@@ -458,12 +463,6 @@ struct CacheHit {
     terminal_output: String,
     /// The entry to restore outputs from; remote hits come restored
     local: Option<CachedResult>,
-}
-
-fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_millis() as f64)
 }
 
 pub struct Orchestrator {
@@ -1609,11 +1608,15 @@ impl Orchestrator {
                 vec![]
             };
             let hit_ids: Vec<String> = hits.iter().map(|(t, _)| self.id(*t)).collect();
-            let start = start.map(|(group_id, schedule)| (group_id, self.ids(schedule)));
+            let start = start.map(|(group_id, schedule)| {
+                let hit_idxs: Vec<TaskIdx> = hits.iter().map(|(t, _)| *t).collect();
+                let now = self.start_life_cycle_tasks(&hit_idxs, group_id);
+                (group_id, self.ids(schedule), now)
+            });
             self.calls()
                 .start_cache_hits(
                     &hit_ids,
-                    start.as_ref().map(|(g, s)| (*g, s.as_slice())),
+                    start.as_ref().map(|(g, s, now)| (*g, s.as_slice(), *now)),
                     &check,
                 )
                 .await?
@@ -1975,7 +1978,69 @@ impl Orchestrator {
     // region life cycle
 
     async fn pre_run_steps(&self, tasks: &[TaskIdx], group_id: usize) -> anyhow::Result<()> {
-        self.calls().start_tasks(&self.ids(tasks), group_id).await
+        let now = self.start_life_cycle_tasks(tasks, group_id);
+        self.calls()
+            .start_tasks(&self.ids(tasks), group_id, now)
+            .await
+    }
+
+    /// Stamps each task's start and tells the Rust life cycles; returns the stamp
+    fn start_life_cycle_tasks(&self, tasks: &[TaskIdx], group_id: usize) -> f64 {
+        let now = now_ms();
+        {
+            let mut st = self.st();
+            for &t in tasks {
+                st.times.entry(t).or_default().0 = Some(now);
+            }
+        }
+        if let Some(life_cycles) = &self.config.life_cycles {
+            let started: Vec<&OrchestratorTask> =
+                tasks.iter().map(|&t| &self.graph.tasks[t]).collect();
+            life_cycles.start_tasks(&started, group_id, now);
+        }
+        now
+    }
+
+    /// Stamps a task's end, as `task.endTime = Date.now()` does; returns the stamp
+    pub(super) fn stamp_end_time(&self, task: TaskIdx) -> f64 {
+        let now = now_ms();
+        self.st().times.entry(task).or_default().1 = Some(now);
+        now
+    }
+
+    /// The times JS set on a task from what it was told
+    pub(super) fn set_times(&self, task: TaskIdx, start: Option<f64>, end: Option<f64>) {
+        self.st().times.insert(task, (start, end));
+    }
+
+    fn end_life_cycle_tasks(&self, results: &[TaskResult], group_id: usize) {
+        let Some(life_cycles) = &self.config.life_cycles else {
+            return;
+        };
+        let hashes: Vec<(TaskIdx, Option<String>)> = results
+            .iter()
+            .map(|r| {
+                let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                (t, self.hash(t))
+            })
+            .collect();
+        let st = self.st.borrow();
+        let ended: Vec<EndedTask> = results
+            .iter()
+            .zip(&hashes)
+            .map(|(r, (t, hash))| {
+                let (start_time, end_time) = st.times.get(t).copied().unwrap_or_default();
+                EndedTask {
+                    task: &self.graph.tasks[*t],
+                    status: r.status,
+                    code: r.code,
+                    hash: hash.as_deref(),
+                    start_time,
+                    end_time,
+                }
+            })
+            .collect();
+        life_cycles.end_tasks(&ended, group_id, now_ms());
     }
 
     async fn post_run_steps(
@@ -1999,6 +2064,13 @@ impl Orchestrator {
         group_id: usize,
     ) -> anyhow::Result<()> {
         let ended_at = now_ms();
+        {
+            let mut st = self.st();
+            for r in results {
+                let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                st.times.entry(t).or_default().1.get_or_insert(ended_at);
+            }
+        }
         let stop = self.stop_requested();
         let to_cache = if should_cache && !stop {
             self.results_to_cache(results)
@@ -2066,6 +2138,9 @@ impl Orchestrator {
                 group_id,
             })
             .await;
+        if posted.is_ok() {
+            self.end_life_cycle_tasks(&end, group_id);
+        }
         let completed = match posted {
             Ok(()) => self.complete_tasks(with_display, group_id, true).await,
             Err(e) => Err(e),
@@ -2363,6 +2438,7 @@ impl Orchestrator {
                     self.calls()
                         .end_tasks(&to_report, &statuses, group_id)
                         .await?;
+                    self.end_life_cycle_tasks(&to_report, group_id);
                 } else if !statuses.is_empty() {
                     self.calls().set_task_statuses(&statuses).await?;
                 }

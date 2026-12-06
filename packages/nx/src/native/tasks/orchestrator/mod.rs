@@ -2,6 +2,7 @@ pub mod core;
 pub mod graph;
 pub mod hashing;
 pub mod host;
+pub mod life_cycles;
 mod napi;
 pub mod ready_when;
 pub mod schedule;
