@@ -33,7 +33,7 @@ use super::run_commands::{Forwarded, SpawnedTask};
 use napi::Either;
 
 use super::plan_commands::{self, PlanContext, PlanError};
-use super::{Orchestrator, SharedUnit, TaskPlan, logged_command};
+use super::{Orchestrator, SharedUnit, TaskPlan, cannot_run_message, logged_command};
 
 /// Exit codes of a task ended by SIGHUP, SIGINT, SIGQUIT or SIGTERM
 const EXPECTED_TERMINATION_SIGNALS: [i32; 4] = [129, 130, 131, 143];
@@ -1530,17 +1530,21 @@ impl Orchestrator {
     // region servers planned here
 
     /// `prepareContinuousTask` for a server this thread plans; `None` leaves
-    /// it to JS: a task not planned here, input only JS reads exactly, or a
-    /// signal with no socket here
+    /// it to JS: a task not planned here, or a signal on Windows, which has
+    /// no socket here
     async fn prepare_launch(
         self: &Rc<Self>,
         task: TaskIdx,
     ) -> Result<Option<RustLaunch>, ReadinessError> {
         let statics = &self.statics[task];
+        let id = self.id(task);
         let inputs = match &statics.ready_when {
             Some(inputs) => Some(Arc::clone(inputs)),
             None if !statics.has_ready_when_config => None,
-            None => return Ok(None),
+            None => {
+                let reason = "JSON cannot carry what its readyWhen reads exactly";
+                return Err(ReadinessError::Other(cannot_run_message(&id, reason)));
+            }
         };
         // Without a socket here, JS takes the signal itself
         if let Some(inputs) = &inputs
@@ -1555,14 +1559,13 @@ impl Orchestrator {
         let Some(inputs) = inputs else {
             return Ok(Some(RustLaunch { ready_when: None }));
         };
-        let data = match self.ready_when_data(&inputs).await {
-            Ok(Some(data)) => data.map_err(ReadinessError::Other)?,
-            Ok(None) => return Ok(None),
+        let data = match self.ready_when_data(task, &inputs).await {
+            Ok(data) => data.map_err(ReadinessError::Other)?,
             Err(e) => return Err(ReadinessError::Other(format!("{e:#}"))),
         };
-        let Some(env) = self.ready_when_env(task, &inputs, &data, &HashMap::new()) else {
-            return Ok(None);
-        };
+        let env = self
+            .ready_when_env(task, &inputs, &data, &HashMap::new())
+            .map_err(ReadinessError::Other)?;
         self.check_ready_when_before_wait(task, &inputs, &data, env)?;
         Ok(Some(RustLaunch {
             ready_when: Some((inputs, data)),
@@ -1583,7 +1586,7 @@ impl Orchestrator {
         if let Some((inputs, data)) = &launch.ready_when {
             let env = self
                 .ready_when_env(task, inputs, data, &url_env)
-                .ok_or_else(unplanned)?;
+                .map_err(ReadinessError::Other)?;
             let env = env.as_ref().map_err(String::as_str);
             match ready_when::normalize(&inputs.config, &id, data, env) {
                 Ok(Some(ready_when)) => {
@@ -1610,24 +1613,25 @@ impl Orchestrator {
     }
 
     /// The env `getReadyWhen` reads: the task's, or for run-commands what
-    /// `processEnv` builds from the options its check reads. `Err` is what
-    /// building that throws, which JS throws only once something reads it.
+    /// `processEnv` builds from the options its check reads. The inner `Err`
+    /// is what building that throws, which JS throws only once it is read.
     fn ready_when_env(
         &self,
         task: TaskIdx,
         inputs: &ReadyWhenInputs,
         data: &ReadyWhenData,
         extra_env: &HashMap<String, String>,
-    ) -> Option<Result<HashMap<String, String>, String>> {
+    ) -> Result<Result<HashMap<String, String>, String>, String> {
         let base_env = self.planned_env(task, extra_env)?;
         if !inputs.run_commands {
-            return Some(Ok(base_env));
+            return Ok(Ok(base_env));
         }
+        let id = self.id(task);
         let mut dotenv = self.env_files.borrow_mut();
         let built = plan_commands::ready_when_env(
             &data.options_json,
             &mut PlanContext {
-                task_id: &self.id(task),
+                task_id: &id,
                 root: &self.config.workspace_root.to_string_lossy(),
                 base_env,
                 exec_path: &self.config.exec_path,
@@ -1635,19 +1639,20 @@ impl Orchestrator {
                 dotenv: &mut dotenv,
             },
         );
-        match built {
-            Ok(env) => Some(Ok(env)),
-            Err(PlanError::Thrown { error, .. }) => Some(Err(error.message)),
-            Err(PlanError::Unread(_)) => None,
-        }
+        Ok(built.map_err(|e| match e {
+            PlanError::Thrown { error, .. } => error.message,
+            PlanError::Unread(reason) => cannot_run_message(&id, &reason),
+        }))
     }
 
     /// `getReadyWhenInputs`' data, having logged the warnings JS logs, or the
-    /// error JS throws; `None` for input only JS reads exactly
+    /// error JS throws, or why Rust cannot read it as JS would
     pub(super) async fn ready_when_data(
         &self,
+        task: TaskIdx,
         inputs: &ReadyWhenInputs,
-    ) -> anyhow::Result<Option<Result<ReadyWhenData, String>>> {
+    ) -> anyhow::Result<Result<ReadyWhenData, String>> {
+        let cannot_run = |reason: &str| Ok(Err(cannot_run_message(&self.id(task), reason)));
         let combined = combine_options_for_executor(
             &inputs.task,
             &inputs.schema,
@@ -1659,12 +1664,11 @@ impl Orchestrator {
             Ok(ExecutorOptions { options, warnings }) => {
                 let options = JsValue::Object(options);
                 if !is_finite(&options) {
-                    return Ok(None);
+                    return cannot_run("JSON cannot carry a number its options hold");
                 }
                 let options_json = options.stringify();
-                // Defaults can nest the options deeper than serde reads
                 let Ok(parsed) = serde_json::from_str(&options_json) else {
-                    return Ok(None);
+                    return cannot_run("its options nest deeper than Rust reads");
                 };
                 let data = ReadyWhenData {
                     workspace_root: self.config.workspace_root.to_string_lossy().into(),
@@ -1676,12 +1680,12 @@ impl Orchestrator {
                 (Ok(data), warnings)
             }
             Err(CombineError::Thrown { message, warnings }) => (Err(message), warnings),
-            Err(CombineError::Unmirrored(_)) => return Ok(None),
+            Err(CombineError::Unmirrored(reason)) => return cannot_run(&reason),
         };
         for warning in &warnings {
             self.calls().log_warning(warning).await?;
         }
-        Ok(Some(data))
+        Ok(data)
     }
 
     /// `checkReadyWhenBeforeWait`: `NX_READY_URL` is known only after the
@@ -1705,7 +1709,10 @@ impl Orchestrator {
         {
             let url =
                 HashMap::from([("NX_READY_URL".to_string(), "http://localhost/".to_string())]);
-            envs.extend(self.ready_when_env(task, inputs, data, &url));
+            envs.push(
+                self.ready_when_env(task, inputs, data, &url)
+                    .map_err(ReadinessError::Other)?,
+            );
         }
         let mut failure = None;
         for env in &envs {
@@ -1732,17 +1739,14 @@ impl Orchestrator {
         if !statics.has_ready_when_config {
             return Ok(SharedCheck::default());
         }
-        let data = match &statics.ready_when {
-            Some(inputs) => self
-                .ready_when_data(inputs)
-                .await?
-                .map(|data| data.map(|data| (inputs, data))),
-            None => None,
+        let Some(inputs) = &statics.ready_when else {
+            let reason = "JSON cannot carry what its readyWhen reads exactly";
+            anyhow::bail!(cannot_run_message(&id, reason));
         };
-        let (inputs, data) = match data {
-            Some(data) => data.map_err(anyhow::Error::msg)?,
-            None => return self.calls().shared_readiness_check(&id).await,
-        };
+        let data = self
+            .ready_when_data(task, inputs)
+            .await?
+            .map_err(anyhow::Error::msg)?;
         match ready_when::check(&inputs.config, &id, &data) {
             Ok(wait) => Ok(SharedCheck {
                 wait_timeout_ms: Some(wait.timeout_ms.into()),

@@ -1197,7 +1197,8 @@ impl Orchestrator {
     }
 
     /// `plan`, with `extra_env` as `launch` adds it, and the command it logs
-    /// first. None leaves the task to JS, which plans what this declines.
+    /// first. None leaves the task to JS: on Windows, and a fork under
+    /// `NX_NATIVE_COMMAND_RUNNER=false`.
     async fn plan_in_rust(
         self: &Rc<Self>,
         task: TaskIdx,
@@ -1219,14 +1220,24 @@ impl Orchestrator {
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
     ) -> Option<(TaskPlan, Option<String>)> {
-        let json = self.statics[task].fork_message.as_deref()?;
-        let message = json.strip_suffix('}')?;
         // With `NX_NATIVE_COMMAND_RUNNER=false` JS forks with a log file
         if cfg!(windows) || self.process_env_is("NX_NATIVE_COMMAND_RUNNER", "false") {
             return None;
         }
-        let mut env = self.planned_env(task, extra_env)?;
+        let id = self.id(task);
         let t = &self.graph.tasks[task];
+        // The schedule already threw for a task without an executor
+        let Some(json) = self.statics[task].fork_message.as_deref() else {
+            let reason = "JSON cannot carry its overrides to a forked process";
+            return Some(cannot_run(&id, reason));
+        };
+        let Some(message) = json.strip_suffix('}') else {
+            return Some(cannot_run(&id, "its fork message is not a JSON object"));
+        };
+        let mut env = match self.planned_env(task, extra_env) {
+            Ok(env) => env,
+            Err(e) => return Some(thrown(e)),
+        };
         let stream_output = self.statics[task].stream_output;
         let tui = self.config.tui_enabled;
         // `forksOnPseudoTerminal`, with `pseudoTerminalDisabled`
@@ -1234,10 +1245,16 @@ impl Orchestrator {
             && (tui || (self.config.initiating_project.is_some() && !t.continuous))
             && (tui || (stream_output && self.prefixed_project(task).is_none()));
         let printed = match pty || stream_output {
-            true => Some(printable_command(t, json)?),
+            true => match printable_command(t, json) {
+                Some(command) => Some(command),
+                None => return Some(cannot_run(&id, UNPARSED_NOT_SPREAD)),
+            },
             false => None,
         };
-        let graph = self.fork_task_graph().await.ok()?;
+        let graph = match self.fork_task_graph().await {
+            Ok(graph) => graph,
+            Err(e) => return Some(thrown(e)),
+        };
         env.insert("NX_FORKED_TASK_EXECUTOR".into(), "true".into());
         let (command_label, logged) = match pty {
             true => (printed.map(|c| format!("nx {c}")), None),
@@ -1295,35 +1312,46 @@ impl Orchestrator {
         &self,
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
-    ) -> Option<HashMap<String, String>> {
-        let hash = self.st.borrow().hashes[task].clone()?;
-        let task_env = self.task_env(task).ok()?;
+    ) -> Result<HashMap<String, String>, String> {
+        let hash = self.st.borrow().hashes[task].clone();
+        let task_env = self.task_env(task)?;
         let root = self.config.workspace_root.to_string_lossy();
         let mut env = child_env(
             &task_env,
             &self.graph.tasks[task],
-            &hash,
+            hash.as_deref(),
             &root,
             !self.config.do_not_skip_cache,
             &self.config.process_env,
         );
         env.extend(extra_env.clone());
-        Some(env)
+        Ok(env)
     }
 
     /// What `launchTask` runs or throws for a run-commands task, and the
-    /// command it logs first. None leaves the task to JS
+    /// command it logs first. None for any other task, or one run-commands
+    /// does not run itself: forked through run-executor, or on Windows.
     fn plan_run_commands(
         &self,
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
     ) -> Option<(TaskPlan, Option<String>)> {
-        let input = self.statics[task].run_commands_options.as_deref()?;
         // Forked through run-executor instead, as `planNativeFork` plans it
-        if self.process_env_is("NX_RUN_COMMANDS_DIRECTLY", "false") {
+        if cfg!(windows) || self.process_env_is("NX_RUN_COMMANDS_DIRECTLY", "false") {
             return None;
         }
-        let base_env = self.planned_env(task, extra_env)?;
+        let id = self.id(task);
+        let Some(input) = self.statics[task].run_commands_options.as_deref() else {
+            let run_commands = &self.statics[task].executor_name;
+            return (run_commands
+                .as_ref()
+                .is_ok_and(|e| e.as_deref() == Some("nx:run-commands")))
+            .then(|| cannot_run(&id, "JSON cannot carry its options exactly"));
+        };
+        let base_env = match self.planned_env(task, extra_env) {
+            Ok(env) => env,
+            Err(e) => return Some(thrown(e)),
+        };
         let verbose = self.process_env_is("NX_VERBOSE_LOGGING", "true");
         let options = match run_commands_options(input, verbose) {
             Ok(options) => options,
@@ -1336,17 +1364,20 @@ impl Orchestrator {
                 };
                 return Some((plan, None));
             }
-            Err(PlanError::Unread(_)) => return None,
+            Err(PlanError::Unread(reason)) => return Some(cannot_run(&id, &reason)),
         };
         let logged = match self.statics[task].stream_output {
-            true => Some(printable_command(&self.graph.tasks[task], input)?),
+            true => match printable_command(&self.graph.tasks[task], input) {
+                Some(command) => Some(command),
+                None => return Some(cannot_run(&id, UNPARSED_NOT_SPREAD)),
+            },
             false => None,
         };
         let mut dotenv = self.env_files.borrow_mut();
         let planned = plan_plain_commands(
             &options,
             &mut PlanContext {
-                task_id: &self.id(task),
+                task_id: &id,
                 root: &self.config.workspace_root.to_string_lossy(),
                 base_env,
                 exec_path: &self.config.exec_path,
@@ -1364,7 +1395,7 @@ impl Orchestrator {
                 };
                 return Some((plan, logged));
             }
-            Err(PlanError::Unread(_)) => return None,
+            Err(PlanError::Unread(reason)) => return Some(cannot_run(&id, &reason)),
         };
         plan.stream_output = self.statics[task].stream_output;
         plan.prefix = self.prefixed_project(task);
@@ -2547,6 +2578,33 @@ fn set_group(groups: &mut Vec<bool>, i: usize, value: bool) {
     }
     groups[i] = value;
 }
+
+/// Why a task fails where Rust cannot run it as JS would: under the
+/// experiment there is no JS fallback
+pub(super) fn cannot_run_message(task_id: &str, reason: &str) -> String {
+    format!(
+        "Nx's native task orchestrator cannot run \"{task_id}\" as the JS one would: {reason}. \
+         Unset NX_NATIVE_EXPERIMENT to run it."
+    )
+}
+
+fn cannot_run(task_id: &str, reason: &str) -> (TaskPlan, Option<String>) {
+    thrown(cannot_run_message(task_id, reason))
+}
+
+/// A plan that fails the task with `message`, as a throw in `launchTask` does
+fn thrown(message: String) -> (TaskPlan, Option<String>) {
+    let plan = TaskPlan::Thrown {
+        error: JsError::error(message),
+        warnings: vec![],
+        cause: None,
+    };
+    (plan, None)
+}
+
+/// Why [`printable_command`] gives nothing
+const UNPARSED_NOT_SPREAD: &str =
+    "JS spreads an __overrides_unparsed__ that is neither a string nor an array";
 
 /// `getPrintableCommandArgsForTask(task).join(' ')`, from the `overrides` in
 /// `json`; None where JS would throw
