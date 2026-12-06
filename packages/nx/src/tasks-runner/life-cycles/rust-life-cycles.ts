@@ -47,9 +47,9 @@ export class RustLifeCycles implements LifeCycle {
       (stderr ? process.stderr : process.stdout).write(text);
     }
     if (telemetry) {
-      // Telemetry's turn, as base marked it, before history's work
+      // Telemetry's turn, as TaskTelemetryLifeCycle marked it, before history's work
       performance.mark('task-execution-lifecycle:end', {
-        startTime: telemetry.endedAt - performance.timeOrigin,
+        startTime: performance.now() - telemetry.sinceTurn,
       });
       performance.measure('task-execution', {
         start: 'task-execution-lifecycle:start',

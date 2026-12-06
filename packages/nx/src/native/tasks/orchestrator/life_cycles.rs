@@ -44,9 +44,9 @@ pub struct NativeTaskCounts {
     pub task_count: u32,
     pub cached_task_count: u32,
     pub project_count: u32,
-    /// When telemetry's turn came, in milliseconds since the epoch, where
-    /// `task-execution` ends
-    pub ended_at: f64,
+    /// Milliseconds from telemetry's turn to `endCommand`'s return, on a
+    /// monotonic clock: `task-execution` ends at the turn
+    pub since_turn: f64,
 }
 
 /// What `endCommand` wrote before a life cycle threw, and what it threw
@@ -159,11 +159,21 @@ impl NativeLifeCycles {
     pub fn end_command(&self) -> NativeCommandEnd {
         let now = now_ms();
         let mut end = NativeCommandEnd::default();
+        let mut telemetry_turn = None;
         for l in self.set.lock().iter_mut() {
-            if let Err(e) = l.end_command(now, &mut end) {
+            let turn = std::time::Instant::now();
+            let counted = end.telemetry.is_some();
+            let result = l.end_command(now, &mut end);
+            if !counted && end.telemetry.is_some() {
+                telemetry_turn = Some(turn);
+            }
+            if let Err(e) = result {
                 end.error = Some(e);
                 break;
             }
+        }
+        if let (Some(counts), Some(turn)) = (end.telemetry.as_mut(), telemetry_turn) {
+            counts.since_turn = turn.elapsed().as_secs_f64() * 1000.0;
         }
         end
     }
@@ -234,6 +244,35 @@ pub(super) mod tests {
         assert_eq!(end.error.as_deref(), Some("first threw"));
         let written: Vec<&str> = end.writes.iter().map(|w| w.text.as_str()).collect();
         assert_eq!(written, ["first"]);
+    }
+
+    struct Sleeps;
+
+    impl LifeCycle for Sleeps {
+        fn end_command(&mut self, _now: f64, _out: &mut NativeCommandEnd) -> Result<(), String> {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn telemetry_s_measure_ends_at_its_turn_not_at_the_command_s_end() {
+        let since_turn = |set: Vec<Box<dyn LifeCycle>>| {
+            let life_cycles = NativeLifeCycles {
+                set: LifeCycles(Arc::new(Mutex::new(set))),
+            };
+            life_cycles.end_command().telemetry.unwrap().since_turn
+        };
+        let before = since_turn(vec![
+            Box::new(Sleeps),
+            Box::new(telemetry::Telemetry::default()),
+        ]);
+        let after = since_turn(vec![
+            Box::new(telemetry::Telemetry::default()),
+            Box::new(Sleeps),
+        ]);
+        assert!(before < 50.0, "{before}");
+        assert!(after >= 50.0, "{after}");
     }
 
     #[test]

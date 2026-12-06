@@ -79,14 +79,14 @@ describe('RustLifeCycles', () => {
     const mark = vi.spyOn(performance, 'mark');
     const measure = vi.spyOn(performance, 'measure');
     const lifeCycles = new RustLifeCycles();
-    const endedAt = performance.timeOrigin + performance.now();
+    vi.spyOn(performance, 'now').mockReturnValue(1000);
     vi.spyOn((lifeCycles as any).native, 'endCommand').mockReturnValue({
       writes: [],
       telemetry: {
         taskCount: 1,
         cachedTaskCount: 2,
         projectCount: 3,
-        endedAt,
+        sinceTurn: 40,
       },
     });
 
@@ -94,7 +94,7 @@ describe('RustLifeCycles', () => {
     lifeCycles.endCommand();
 
     expect(mark).toHaveBeenCalledWith('task-execution-lifecycle:end', {
-      startTime: endedAt - performance.timeOrigin,
+      startTime: 960,
     });
     const { detail } = measure.mock.calls[0][1] as PerformanceMeasureOptions;
     expect(detail).toEqual({
