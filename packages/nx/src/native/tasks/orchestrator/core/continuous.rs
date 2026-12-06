@@ -344,7 +344,7 @@ impl Orchestrator {
                 self.watch_continuous_output(task);
             }
             if let Some(probe) = probe {
-                self.spawn_probe(task, probe.ready_when, Some(&handle));
+                self.spawn_probe(task, probe.ready_when, &handle);
             }
             // A stop during the calls above found nothing to kill: it never starts
             if self.stop_requested() || self.st.borrow().cleanup.is_some() {
@@ -732,7 +732,7 @@ impl Orchestrator {
         }
         // A probe that does not need the child could still pass and release
         // dependents of an exited producer
-        self.abort_readiness_probe(task).await?;
+        self.abort_readiness_probe(task);
         if self.is_completed(task) {
             return Ok(());
         }
@@ -758,7 +758,7 @@ impl Orchestrator {
         )
         .await?;
         // After the skip propagation, so a waiter reads as skipped, not failed
-        self.abort_readiness(task, "exited").await?;
+        self.abort_readiness(task, "exited");
         // Skipped dependents leave nothing in flight to wake the loops
         self.release_threads();
         Ok(())
@@ -1187,7 +1187,7 @@ impl Orchestrator {
         self: &Rc<Self>,
         task: TaskIdx,
         ready_when: NormalizedReadyWhen,
-        handle: Option<&Rc<SpawnedTask>>,
+        handle: &Rc<SpawnedTask>,
     ) {
         if self.stop_requested() || self.st.borrow().cleanup.is_some() {
             return;
@@ -1198,23 +1198,19 @@ impl Orchestrator {
             _ => return,
         }
         // Before the run's first output
-        let matched = match (&ready_when.check, handle) {
-            (ReadyCheck::LogMatches(patterns), Some(handle)) => {
-                Some(handle.watch_log(patterns.clone()))
-            }
+        let matched = match &ready_when.check {
+            ReadyCheck::LogMatches(patterns) => Some(handle.watch_log(patterns.clone())),
             _ => None,
         };
-        let starting = handle.map(Rc::clone);
+        let handle = Rc::clone(handle);
         let this = Rc::clone(self);
         let run = self.shared(async move {
             let id = this.id(task);
             // As JS probes once `launchTask` resolves, so its clock skips the start
-            if let Some(handle) = starting {
-                tokio::select! {
-                    biased;
-                    () = token.cancelled() => return,
-                    () = handle.wait_started() => {}
-                }
+            tokio::select! {
+                biased;
+                () = token.cancelled() => return,
+                () = handle.wait_started() => {}
             }
             // As `startReadinessProbe`: a restart drops the last verdict's label
             let pending = this
@@ -1337,7 +1333,7 @@ impl Orchestrator {
         self.release_threads();
     }
 
-    async fn abort_readiness_probe(&self, task: TaskIdx) -> anyhow::Result<()> {
+    fn abort_readiness_probe(&self, task: TaskIdx) {
         let flag = self
             .st
             .borrow()
@@ -1348,7 +1344,6 @@ impl Orchestrator {
             flag.set(true);
             self.cancel_probe(task);
         }
-        Ok(())
     }
 
     fn cancel_probe(&self, task: TaskIdx) {
@@ -1358,7 +1353,7 @@ impl Orchestrator {
         }
     }
 
-    pub(super) async fn abort_readiness(&self, task: TaskIdx, reason: &str) -> anyhow::Result<()> {
+    pub(super) fn abort_readiness(&self, task: TaskIdx, reason: &str) {
         let Some(flag) = self
             .st
             .borrow()
@@ -1366,24 +1361,21 @@ impl Orchestrator {
             .get(&task)
             .map(|r| Rc::clone(&r.aborted))
         else {
-            return Ok(());
+            return;
         };
-        // Settled before the await, as JS rejects synchronously
         flag.set(true);
         self.settle_readiness(
             task,
             Err(ReadinessError::not_ready(self.graph.id(task), reason)),
         );
         self.cancel_probe(task);
-        Ok(())
     }
 
-    pub(super) async fn abort_all_readiness(&self) -> anyhow::Result<()> {
+    pub(super) fn abort_all_readiness(&self) {
         let tasks: Vec<TaskIdx> = self.st.borrow().readiness.keys().copied().collect();
         for task in tasks {
-            self.abort_readiness(task, "was stopped").await?;
+            self.abort_readiness(task, "was stopped");
         }
-        Ok(())
     }
 
     /// `failTaskBeforeStart`
@@ -1394,7 +1386,7 @@ impl Orchestrator {
         message: &str,
         do_not_skip_cache: bool,
     ) -> anyhow::Result<StartOutcome> {
-        self.abort_readiness(task, "failed").await?;
+        self.abort_readiness(task, "failed");
         // Already skipped by a failed dependency's propagation
         if !self.is_completed(task) {
             // Life cycles pair endTasks with startTasks

@@ -231,6 +231,7 @@ pub struct TimedTaskResult {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchStart {
+    /// Each task stopped, when the run stopped before the worker started
     pub results: Option<Vec<TimedTaskResult>>,
     pub fork: Option<BatchFork>,
 }
@@ -509,7 +510,8 @@ impl HostCalls<'_> {
         .await
     }
 
-    /// Logs the batch's start and readies its worker, or runs it in JS
+    /// Logs the batch's start and readies its worker, or stops its tasks when
+    /// a stop landed first
     pub async fn start_batch(&self, batch: &BatchGraphPayload) -> anyhow::Result<BatchStart> {
         self.call("startBatch", json!({ "batch": batch })).await
     }

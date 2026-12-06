@@ -386,21 +386,6 @@ pub fn producer_failed_message(task_id: &str) -> String {
     format!("Task \"{task_id}\" failed its readiness check in the process that started it.")
 }
 
-/// Only a signal check reports a URL, which its waiters get as `NX_READY_URL`.
-/// Takes the raw config, and never fails on an invalid one
-pub fn may_report_ready_url(config: Option<&Value>) -> bool {
-    config.and_then(probe_key) == Some("signal")
-}
-
-fn probe_key(config: &Value) -> Option<&'static str> {
-    let Value::Object(config) = config else {
-        return None;
-    };
-    PROBE_KEYS
-        .into_iter()
-        .find(|key| config.get(*key).is_some_and(|value| !value.is_null()))
-}
-
 impl Resolved {
     /// `describeReadyWhen`
     pub fn description(&self) -> String {
@@ -1396,21 +1381,5 @@ mod tests {
             producer_failed_message(TASK),
             "Task \"app:serve\" failed its readiness check in the process that started it."
         );
-    }
-
-    #[test]
-    fn reports_a_ready_url_only_for_a_signal_check() {
-        assert!(may_report_ready_url(Some(&json!({ "signal": true }))));
-        assert!(may_report_ready_url(Some(&json!({ "signal": false }))));
-        assert!(!may_report_ready_url(Some(
-            &json!({ "url": "http://x", "signal": true })
-        )));
-        assert!(!may_report_ready_url(Some(
-            &json!({ "url": null, "port": 1 })
-        )));
-        assert!(!may_report_ready_url(Some(&json!({}))));
-        assert!(!may_report_ready_url(Some(&json!("signal"))));
-        assert!(!may_report_ready_url(Some(&Value::Null)));
-        assert!(!may_report_ready_url(None));
     }
 }

@@ -16,7 +16,6 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use napi::Either;
-use serde::Deserialize;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -49,8 +48,6 @@ pub(super) const DRAIN_AFTER_EXIT: Duration = Duration::from_secs(1);
 /// Matches `RunningNodeProcess.kill`'s wait for the streams to close
 pub(super) const CLOSE_AFTER_KILL: Duration = Duration::from_secs(1);
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct CommandsPlan {
     pub commands: Vec<String>,
     /// The `> command` line printed before each command
@@ -61,29 +58,22 @@ pub struct CommandsPlan {
     /// `ParallelRunningTasks` runs them, unless a lone one gets a pty
     pub parallel: bool,
     /// run-commands' `tty` option, for a pseudo terminal
-    #[serde(default)]
     pub tty: Option<bool>,
     /// run-commands' `prefix`, `prefixColor`, `color` and `bgColor`, by command
-    #[serde(default)]
     pub styles: Vec<CommandStyle>,
     /// run-commands' `readyWhen`: the task ends once every one is printed
-    #[serde(default)]
     pub ready_when: Vec<String>,
     /// `NX_PREFIX_OUTPUT`: streamed lines start with this project's name
-    #[serde(default)]
     pub prefix: Option<String>,
     /// `normalizeOptions`' warnings, which `launchTask` prints after the
     /// command line, or writes into the task's pane under the TUI
-    #[serde(default)]
     pub warnings: Vec<String>,
     /// The fs error JS throws as it builds the env, for the run to report
-    #[serde(skip)]
     pub env_error: Option<String>,
 }
 
-/// What the host planned for a task Rust runs itself
-#[derive(Deserialize, Debug)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+/// A task's plan, which Rust runs
+#[derive(Debug)]
 pub enum TaskPlan {
     Commands(CommandsPlan),
     Fork(ForkPlan),
@@ -91,7 +81,6 @@ pub enum TaskPlan {
     Noop,
     /// What `launchTask` catches: it logs the error and fails the task
     /// without starting it
-    #[serde(skip)]
     Thrown {
         error: JsError,
         /// What `normalizeOptions` warned of before the throw
@@ -114,8 +103,6 @@ impl TaskPlan {
 }
 
 /// A JS executor run in `run-executor.js`, forked with an IPC channel
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ForkPlan {
     /// `forkedNodeArgv(cli)`
     pub argv: Vec<String>,
@@ -125,16 +112,13 @@ pub struct ForkPlan {
     pub message: String,
     pub stream_output: bool,
     /// Run on a pty, as `forksOnPseudoTerminal` decides
-    #[serde(default)]
     pub pty: bool,
     /// The pty's header, `nx run …`
     pub command_label: Option<String>,
     /// `NX_PREFIX_OUTPUT`: streamed lines start with this project's name
-    #[serde(default)]
     pub prefix: Option<String>,
     /// `forkProcessDirectOutputCapture`: the child writes its output here, and
     /// to Nx's own stdout and stderr when it streams
-    #[serde(default)]
     pub output_path: Option<String>,
 }
 
