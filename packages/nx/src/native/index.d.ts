@@ -1615,6 +1615,10 @@ export interface NativeOrchestratorOptions {
   tuiEnabled: boolean
   /** `printsTaskOutput(resolvedOutputStyle)` */
   printsTaskOutput: boolean
+  /** `printsFullTaskOutput` with the resolved output style */
+  printsFullTaskOutput: boolean
+  /** `shouldGroupBatchOutput()` */
+  groupBatchOutput: boolean
   /** `picocolors`' `isColorSupported` */
   colorSupported: boolean
   cacheFailures: boolean
@@ -1658,7 +1662,7 @@ export interface NativeOrchestratorTaskStatic {
   commandHash?: string
   /** `getOwnerTargetForTask`, where it found an atomized target group */
   envOwnerTarget?: Array<string>
-  /** `taskStreamsOutput` */
+  /** Whether its output streams as it comes, for its output style */
   streamOutput: boolean
   /** What `runCommandsOptionsForTask` merges, as JSON, when JSON carries it exactly */
   runCommandsOptions?: string
