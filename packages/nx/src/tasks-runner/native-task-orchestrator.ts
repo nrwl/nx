@@ -157,7 +157,7 @@ export function rustLifeCyclesOf(lifeCycle: LifeCycle) {
       title: 'Nx could not record this run',
       bodyLines: [
         'The tasks runner wrapped the life cycle Nx gave it, so NX_NATIVE_EXPERIMENT could not find its own.',
-        'run.json, task history, NX_PERF_LOGGING timings, NX_PROFILE and telemetry are skipped.',
+        'run.json, task history, NX_PERF_LOGGING timings, NX_PROFILE and telemetry are skipped or left empty.',
       ],
     });
   }
