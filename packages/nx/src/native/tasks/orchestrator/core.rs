@@ -53,6 +53,8 @@ mod run_commands;
 mod task_env;
 #[cfg(all(test, unix))]
 mod tests;
+#[cfg(any(windows, test))]
+mod windows_args;
 use crate::native::tasks::dotenv::DotEnvFiles;
 use crate::native::tasks::executor_options::run_commands_options;
 pub use batch::BatchGraph;

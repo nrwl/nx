@@ -1,8 +1,12 @@
 //! `CreateProcessW` as libuv calls it, which std's `Command` cannot: the
 //! window shown as `windowsHide` asks, inheriting only the child's own stdio,
-//! and a kill-on-close job taken while the child is still suspended.
+//! and a kill-on-close job taken while the child is still suspended. This is
+//! libuv v1.x as of 9f5306fa36 (#5100) and 50aba601f5 (#5458); Node's bundled
+//! libuv 1.52.1 has neither.
 
 use std::collections::HashMap;
+
+use super::windows_args::env_block;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
@@ -43,8 +47,9 @@ const PROC_THREAD_ATTRIBUTE_HANDLE_LIST: usize = 0x0002_0002;
 const SW_HIDE: u16 = 0;
 const SW_SHOWDEFAULT: u16 = 10;
 
-/// Handles turn inheritable only while this is held, so a child we start
-/// does not inherit another's pipe and keep it open
+/// Serializes our own spawns' inheritable window. The handle list keeps other
+/// handles out of our child; nothing keeps ours out of a std or libuv spawn
+/// on another thread.
 static INHERITING: Mutex<()> = Mutex::new(());
 
 /// What [`spawn`] starts
@@ -116,6 +121,18 @@ impl Drop for Process {
 }
 
 pub(super) fn spawn(spawn: Spawn) -> io::Result<Spawned> {
+    // CreateProcessW would end each at its first NUL
+    let parts = [
+        Some(spawn.command_line.as_str()),
+        spawn.application,
+        Some(spawn.cwd),
+    ];
+    if parts.into_iter().flatten().any(|part| part.contains('\0')) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a command, program or cwd holds a NUL",
+        ));
+    }
     let mut command_line = wide(&spawn.command_line);
     let application = spawn.application.map(wide);
     let cwd = wide(spawn.cwd);
@@ -208,61 +225,12 @@ pub(super) fn spawn(spawn: Spawn) -> io::Result<Spawned> {
     })
 }
 
-/// libuv's quoting of one argument, as std's `Command` also quotes it
-pub(super) fn append_arg(line: &mut String, arg: &str, force_quotes: bool) {
-    let quote = force_quotes || arg.is_empty() || arg.contains([' ', '\t']);
-    if quote {
-        line.push('"');
-    }
-    let mut backslashes = 0;
-    for c in arg.chars() {
-        if c == '\\' {
-            backslashes += 1;
-        } else {
-            if c == '"' {
-                line.extend(std::iter::repeat_n('\\', backslashes + 1));
-            }
-            backslashes = 0;
-        }
-        line.push(c);
-    }
-    if quote {
-        line.extend(std::iter::repeat_n('\\', backslashes));
-        line.push('"');
-    }
-}
-
 fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(Some(0)).collect()
 }
 
 unsafe fn owned(handle: HANDLE) -> OwnedHandle {
     unsafe { OwnedHandle::from_raw_handle(handle as RawHandle) }
-}
-
-/// Sorted without regard to case, as `CreateProcessW` wants it
-fn env_block(env: &HashMap<String, String>) -> io::Result<Vec<u16>> {
-    let mut entries: Vec<_> = env.iter().collect();
-    entries.sort_by_cached_key(|(key, _)| key.to_uppercase().encode_utf16().collect::<Vec<_>>());
-    let mut block = vec![];
-    for (key, value) in entries {
-        // `=C:` and its like start with `=`
-        if key.is_empty() || key[1..].contains('=') || key.contains('\0') || value.contains('\0') {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("the env variable {key:?} cannot be passed on"),
-            ));
-        }
-        block.extend(key.encode_utf16());
-        block.push(u16::from(b'='));
-        block.extend(value.encode_utf16());
-        block.push(0);
-    }
-    if block.is_empty() {
-        block.push(0);
-    }
-    block.push(0);
-    Ok(block)
 }
 
 /// Nx's own std handle, as a copy the child can inherit, or None without one
@@ -351,40 +319,5 @@ impl Drop for AttributeList {
         if !self.0.is_empty() {
             unsafe { DeleteProcThreadAttributeList(self.list()) };
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn quotes_as_libuv_does() {
-        let quoted = |arg, force| {
-            let mut line = String::new();
-            append_arg(&mut line, arg, force);
-            line
-        };
-        assert_eq!(quoted("plain", false), "plain");
-        assert_eq!(quoted("plain", true), "\"plain\"");
-        assert_eq!(quoted("", false), "\"\"");
-        assert_eq!(quoted("a b", false), "\"a b\"");
-        assert_eq!(quoted("a\"b", false), "a\\\"b");
-        assert_eq!(quoted("C:\\a b\\", false), "\"C:\\a b\\\\\"");
-        assert_eq!(quoted("a\\\\\"b", false), "a\\\\\\\\\\\"b");
-    }
-
-    #[test]
-    fn sorts_the_env_block_without_regard_to_case() {
-        let env = HashMap::from([
-            ("b".to_string(), "2".to_string()),
-            ("A".to_string(), "1".to_string()),
-            ("=C:".to_string(), "C:\\".to_string()),
-        ]);
-        let block = String::from_utf16(&env_block(&env).unwrap()).unwrap();
-        assert_eq!(block, "=C:=C:\\\0A=1\0b=2\0\0");
-        assert_eq!(env_block(&HashMap::new()).unwrap(), [0, 0]);
-        let bad = HashMap::from([("A=B".to_string(), String::new())]);
-        assert!(env_block(&bad).is_err());
     }
 }
