@@ -8,5 +8,6 @@ pub mod ready_when;
 pub mod schedule;
 mod schedule_napi;
 pub mod terminal;
+pub mod terminal_dynamic;
 pub mod terminal_output;
 mod tokens;

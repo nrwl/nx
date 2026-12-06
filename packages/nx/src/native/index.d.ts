@@ -221,6 +221,20 @@ export declare class NativeDaemonClient {
 /** One registration; `unsubscribe` ends it. */
 export declare class NativeDaemonSubscription {
   unsubscribe(): void
+export declare class NativeDynamicOutput {
+  constructor(options: NativeDynamicOutputOptions)
+  /** Whether rendering is done, as run-many's is with no projects */
+  startCommand(): boolean
+  endCommand(): void
+  startTasks(taskIds: Array<string>): void
+  printTaskTerminalOutput(taskId: string, status: string, output: string): void
+  endTasks(results: Array<NativeDynamicResult>): void
+  setColumns(columns?: number | undefined | null): void
+  /** `clearInterval`, for an exit or the end of rendering */
+  stop(): void
+  stopBySignal(): void
+}
+
 export declare class NativeLifeCycles {
   constructor(options: NativeLifeCyclesOptions, historyDb?: ExternalObject<NxDbConnection> | null)
   startCommand(): void
@@ -1549,6 +1563,40 @@ export interface NativeCommandEnd {
   /** The flaky tasks' targets, once the history's turn comes */
   flakyTasks?: Array<string>
   error?: string
+}
+
+export interface NativeDynamicOutputOptions {
+  runOne: boolean
+  tasks: Array<NativeDynamicTask>
+  initiatingProject?: string
+  /** run-one's first task's target */
+  targetName: string
+  /** `formatTargetsAndProjects`' text */
+  targets: string
+  /** run-many's `projectNames.length` */
+  projectCount: number
+  /** `formatFlags(EXTENDED_LEFT_PAD, …)` of each override */
+  overrideLines: Array<string>
+  /** run-many's `overrides.verbose === true` */
+  verbose: boolean
+  /** `args.parallel`, when an integer */
+  parallel?: number
+  /** `!isNxCloudUsed(readNxJson())`: the `nx view-logs` hint may show */
+  viewLogs: boolean
+  /** `isLogGroupingEnabled()` */
+  grouping: boolean
+  colors: boolean
+  columns?: number
+}
+
+export interface NativeDynamicResult {
+  taskId: string
+  status: string
+}
+
+export interface NativeDynamicTask {
+  id: string
+  project: string
 }
 
 export interface NativeLifeCyclesOptions {

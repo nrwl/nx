@@ -846,6 +846,7 @@ module.exports.ImportResult = nativeBinding.ImportResult
 module.exports.LogMatcher = nativeBinding.LogMatcher
 module.exports.NativeDaemonClient = nativeBinding.NativeDaemonClient
 module.exports.NativeDaemonSubscription = nativeBinding.NativeDaemonSubscription
+module.exports.NativeDynamicOutput = nativeBinding.NativeDynamicOutput
 module.exports.NativeLifeCycles = nativeBinding.NativeLifeCycles
 module.exports.NativeTaskOrchestrator = nativeBinding.NativeTaskOrchestrator
 module.exports.NativeTasksSchedule = nativeBinding.NativeTasksSchedule

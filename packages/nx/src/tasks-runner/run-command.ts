@@ -102,6 +102,7 @@ import { prefetchRemoteCacheOnboardingUrl } from './life-cycles/performance-repo
 import { TaskResultsLifeCycle } from './life-cycles/task-results-life-cycle';
 import { RustLifeCycles } from './life-cycles/rust-life-cycles';
 import { RustTerminalOutputLifeCycle } from './life-cycles/rust-terminal-output-life-cycle';
+import { createRustDynamicOutputRenderer } from './life-cycles/rust-dynamic-output-life-cycle';
 import { TaskTelemetryLifeCycle } from './life-cycles/task-telemetry-life-cycle';
 import { TaskTimingsLifeCycle } from './life-cycles/task-timings-life-cycle';
 import { getTuiTerminalSummaryLifeCycle } from './life-cycles/tui-summary-life-cycle';
@@ -426,6 +427,14 @@ async function getTerminalOutputLifeCycle(
 
   if (isRunOne) {
     if (useDynamicOutput) {
+      if (nativeExperimentEnabled()) {
+        return await createRustDynamicOutputRenderer({
+          initiatingProject,
+          tasks,
+          args: nxArgs,
+          overrides: overridesWithoutHidden,
+        });
+      }
       return await createRunOneDynamicOutputRenderer({
         initiatingProject,
         tasks,
@@ -454,6 +463,14 @@ async function getTerminalOutputLifeCycle(
     };
   } else {
     if (useDynamicOutput) {
+      if (nativeExperimentEnabled()) {
+        return await createRustDynamicOutputRenderer({
+          projectNames,
+          tasks,
+          args: nxArgs,
+          overrides: overridesWithoutHidden,
+        });
+      }
       return await createRunManyDynamicOutputRenderer({
         projectNames,
         tasks,
