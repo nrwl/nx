@@ -121,6 +121,8 @@ impl LocalCache for FakeCache {
 
 /// Answers as `NativeTaskOrchestrator` does for tasks Rust runs itself, and
 /// logs each call as `<kind> <task ids>`
+type ChunkHook = Rc<RefCell<Option<Box<dyn Fn()>>>>;
+
 #[derive(Default)]
 struct FakeHost {
     log: RefCell<Vec<String>>,
@@ -159,6 +161,8 @@ struct FakeHost {
     configure: Option<fn(&mut OrchestratorConfig)>,
     /// A `writeTaskOutput` of a chunk with this text panics
     panicking_chunk: Option<&'static str>,
+    /// A `writeTaskOutput` of a chunk with this text runs the hook, once set
+    chunk_hook: Option<(&'static str, ChunkHook)>,
     /// Calls of these kinds fail
     failing_calls: Vec<&'static str>,
     /// Calls of these kinds take this long
@@ -526,6 +530,12 @@ impl Host for FakeHost {
                     && chunk.contains(text)
                 {
                     panic!("wrote {text}");
+                }
+                if let Some((text, hook)) = &self.chunk_hook
+                    && chunk.contains(text)
+                    && let Some(hook) = hook.borrow().as_ref()
+                {
+                    hook();
                 }
                 (
                     "writeTaskOutput",
@@ -3162,6 +3172,8 @@ fn a_planned_task_in_an_invocation_loop_is_reported_once_it_has_started() {
     );
     let [report] = calls_of(&host, "reportInvocationLoop").try_into().unwrap();
     assert_eq!(report["chain"], json!(["b"]));
+    assert!(position(&log, "reportInvocationLoop b") < position(&log, "exitProcess "));
+    assert_eq!(calls_of(&host, "exitProcess"), [json!({ "code": 1 })]);
 }
 
 #[test]
@@ -4739,10 +4751,9 @@ fn a_server_whose_run_panics_before_it_starts_stops_the_run() {
 }
 
 #[test]
-fn a_stop_while_a_server_starts_cancels_its_probe_before_pending() {
+fn a_stop_once_a_server_s_probe_waits_never_marks_it_pending() {
     let workspace = tempfile::tempdir().unwrap();
     let mut host = planned_server(workspace.path(), json!({ "port": 4999 }), SERVING);
-    // A slow `startTasks` holds its start
     let id = "serve-streamed-here".to_string();
     host.run_commands_options = HashMap::from([(
         id.clone(),
@@ -4750,7 +4761,9 @@ fn a_stop_while_a_server_starts_cancels_its_probe_before_pending() {
     )]);
     let inputs = host.ready_when_inputs.remove("serve").unwrap();
     host.ready_when_inputs.insert(id.clone(), inputs);
-    host.slow_calls = vec![("startTasks", Duration::from_millis(300))];
+    // Its header lands once its probe waits on the start
+    let stop = ChunkHook::default();
+    host.chunk_hook = Some(("nx run serve-streamed-here", Rc::clone(&stop)));
     let (host, o) = orchestrator(
         host,
         Arc::default(),
@@ -4762,11 +4775,14 @@ fn a_stop_while_a_server_starts_cancels_its_probe_before_pending() {
     );
     block_on(async {
         o.init().await.unwrap();
+        let stopping = Rc::clone(&o);
+        *stop.borrow_mut() = Some(Box::new(move || {
+            stopping.request_stop();
+        }));
         let this = Rc::clone(&o);
         // As napi's `run` cleans up on a stop while the loops still run
         let loops = o.spawn(async move { this.run_loops(1, 1).await });
-        logged(&host, &format!("startTasks {id}")).await;
-        o.request_stop();
+        logged(&host, "writeTaskOutput ").await;
         o.cleanup().await.unwrap();
         let _ = loops.await;
     });
