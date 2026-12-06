@@ -28,9 +28,7 @@ impl LifeCycle for Telemetry {
             task_count: self.task_count,
             cached_task_count: self.cached_task_count,
             project_count: self.projects.len() as u32,
-            ended_at: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0.0, |d| d.as_secs_f64() * 1000.0),
+            since_turn: 0.0,
         });
         Ok(())
     }
@@ -63,7 +61,6 @@ mod tests {
             0.0,
         );
         telemetry.end_tasks(&[ended(&b, TaskStatus::RemoteCache)], 0, 0.0);
-        let before = super::super::now_ms();
         let mut out = NativeCommandEnd::default();
         telemetry.end_command(0.0, &mut out).unwrap();
         let counts = out.telemetry.unwrap();
@@ -75,7 +72,5 @@ mod tests {
             ),
             (3, 2, 2)
         );
-        // Stamped at its turn, not with the command's end
-        assert!(counts.ended_at >= before, "{}", counts.ended_at);
     }
 }
