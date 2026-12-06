@@ -140,7 +140,6 @@ struct FakeHost {
     calls: RefCell<Vec<(String, Value)>>,
     /// What `startBatch` answers
     batch_start: Value,
-    start_continuous_delay: Duration,
     continuous_output_delay: Duration,
     /// How long each `continuousOutput` takes
     chunk_delay: Duration,
@@ -600,18 +599,6 @@ impl Host for FakeHost {
                 "startBatch" => self.batch_start.clone(),
                 "finishBatch" => json!([{ "taskId": "a", "status": "success", "code": 0 }]),
                 "forkTaskGraph" => json!(r#"{"g":1}"#),
-                "runTask" => json!({ "plan": plan(&ids[0]) }),
-                "resolveContinuousLaunch" => match ids[0].as_str() {
-                    id if id.contains("unchecked") => {
-                        json!({ "uncheckedReason": "Its readyWhen is invalid." })
-                    }
-                    id if id.contains("ready-on-start") => json!({ "readyOnStart": true }),
-                    _ => json!({}),
-                },
-                "startContinuous" => {
-                    tokio::time::sleep(self.start_continuous_delay).await;
-                    json!({ "plan": plan(&ids[0]) })
-                }
                 "writeTaskOutput" => {
                     if let Some(text) = self.panicking_chunk
                         && payload["chunk"].as_str().is_some_and(|c| c.contains(text))
@@ -1498,7 +1485,6 @@ fn rust_plans_the_run_commands_tasks_it_reads_exactly_and_fails_the_rest() {
         false,
     );
     let log = host.log.take();
-    assert!(!log.iter().any(|l| l.starts_with("runTask")), "{log:#?}");
     assert!(
         started(&log, "b") < position(&log, "postRunSteps b"),
         "{log:#?}"
@@ -1541,7 +1527,6 @@ fn rust_plans_a_run_commands_task_it_dispatches_without_a_plan() {
         };
         let host = run_on(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
         let log = host.log.take();
-        assert!(!log.iter().any(|l| l.starts_with("runTask")), "{log:#?}");
         position(&log, "startTasks a");
         let (result, _) = &post_run_results(&host)["a"];
         assert_eq!(result["status"], "success");
@@ -1576,8 +1561,7 @@ fn rust_runs_a_run_commands_task_with_no_commands() {
         2,
         false,
     );
-    let log = host.log.take();
-    assert!(!log.iter().any(|l| l.starts_with("runTask")), "{log:#?}");
+    host.log.take();
     let results = post_run_results(&host);
     for id in ["a", "b"] {
         let result = &results[id].0;
@@ -1601,12 +1585,7 @@ fn a_noop_task_starts_and_prints_nothing() {
             1,
             false,
         );
-        let log = host.log.take();
-        assert!(
-            !log.iter()
-                .any(|l| l.starts_with("runTask") || l.starts_with("startContinuous")),
-            "{log:#?}"
-        );
+        host.log.take();
         host
     };
     let host = run("noop");
@@ -1650,7 +1629,7 @@ fn planned_fork(
         o.load_task_envs(&[0]).await;
         // `plan_fork`: its TUI rows have no TUI handle
         match o.plan_fork(0, &HashMap::new()).await {
-            Some((TaskPlan::Fork(plan), logged)) => (plan, logged),
+            (TaskPlan::Fork(plan), logged) => (plan, logged),
             _ => panic!("Rust planned no fork for {id}"),
         }
     })
@@ -1768,12 +1747,6 @@ fn rust_logs_run_commands_warnings_after_the_command() {
         };
         let host = run_on(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
         let calls: Vec<(String, Value)> = host.calls.borrow().clone();
-        assert!(
-            !calls
-                .iter()
-                .any(|(k, _)| k == "runTask" || k == "startContinuous"),
-            "{calls:#?}"
-        );
         let printed: Vec<Value> = calls
             .iter()
             .filter(|(k, p)| k == "log" || (k == "writeTaskOutput" && p["chunk"] != "hi\n"))
@@ -1824,12 +1797,6 @@ fn a_run_commands_task_fails_with_what_js_throws() {
             };
             let host = run_on(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
             let calls: Vec<(String, Value)> = host.calls.borrow().clone();
-            assert!(
-                !calls
-                    .iter()
-                    .any(|(k, _)| k == "runTask" || k == "startContinuous"),
-                "{calls:#?}"
-            );
             let printed: Vec<Value> = calls
                 .iter()
                 .filter(|(k, _)| k == "log" || k == "writeTaskOutput")
@@ -1890,12 +1857,6 @@ fn a_run_commands_task_reports_a_missing_env_file_as_its_run_does() {
             };
             let host = run_on(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
             let calls: Vec<(String, Value)> = host.calls.borrow().clone();
-            assert!(
-                !calls
-                    .iter()
-                    .any(|(k, _)| k == "runTask" || k == "startContinuous"),
-                "{calls:#?}"
-            );
             let message = format!(
                 "ENOENT: no such file or directory, open '{}'",
                 missing.display()
@@ -2096,7 +2057,6 @@ fn a_streamed_run_commands_task_logs_its_command_after_start_tasks() {
         false,
     );
     let calls: Vec<(String, Value)> = host.calls.borrow().clone();
-    assert!(!calls.iter().any(|(k, _)| k == "runTask"), "{calls:#?}");
     let started = calls.iter().position(|(k, _)| k == "startTasks").unwrap();
     let written: Vec<(usize, &Value)> = calls
         .iter()
@@ -2144,8 +2104,6 @@ fn plans_tasks_under_a_tui_js_holds_and_drops_what_its_panes_would_get() {
             .expect("the run finishes")
             .unwrap();
     });
-    let log = host.log.borrow();
-    assert!(!log.iter().any(|l| l.starts_with("runTask")), "{log:#?}");
     // Its warning went to the TUI's pane in JS
     assert_eq!(calls_of(&host, "log"), Vec::<Value>::new());
     let [post_run] = host.post_runs.take().try_into().unwrap();
@@ -2188,7 +2146,6 @@ fn a_legacy_fork_with_pipes_runs_as_any_other_fork_does() {
         1,
         false,
     );
-    assert!(!host.log.borrow().iter().any(|l| l.starts_with("runTask")));
     let result = &post_run_results(&host)["fork"].0;
     assert_eq!(result["code"], 3);
     let output = result["terminalOutput"].as_str().unwrap();
@@ -2404,8 +2361,7 @@ fn a_fork_rust_cannot_plan_fails_with_why() {
             ..Default::default()
         };
         let host = run_on(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
-        let log = host.log.take();
-        assert!(!log.iter().any(|l| l.starts_with("runTask")), "{log:#?}");
+        host.log.take();
         let (result, _) = &post_run_results(&host)["a"];
         assert_eq!(result["status"], "failure", "{why}");
         let output = result["terminalOutput"].as_str().unwrap();
@@ -2457,11 +2413,6 @@ fn a_legacy_forked_server_starts_here_and_hands_on_the_output_it_wrote() {
         ("slow", &["~serve-direct", "~serve-direct-unwritten"][..]),
     ];
     let host = run_on(host, cache_in(&dir), false, false, &tasks, 2, false);
-    let log = host.log.borrow().clone();
-    assert!(
-        !log.iter().any(|l| l.starts_with("startContinuous")),
-        "{log:#?}"
-    );
     let mut outputs = calls_of(&host, "continuousTaskOutput");
     outputs.sort_by_key(|o| o["taskId"].to_string());
     let output = |id: &str, terminal_output: &str| {
@@ -2506,8 +2457,7 @@ fn a_task_whose_dotenv_vault_rust_cannot_decrypt_fails_before_it_starts() {
         });
         let log = host.log.borrow().clone();
         assert!(
-            !log.iter()
-                .any(|l| l.starts_with("runTask") || l.starts_with("taskProcessStarted")),
+            !log.iter().any(|l| l.starts_with("taskProcessStarted")),
             "{log:#?}"
         );
         let (result, _) = &post_run_results(&host)[id];
@@ -2601,7 +2551,6 @@ fn a_server_whose_ready_when_rust_cannot_read_fails_with_why() {
             o.request_stop();
             o.cleanup().await.unwrap();
         });
-        assert_left_to_rust(&host);
         let [output] = calls_of(&host, "printTaskTerminalOutput")
             .try_into()
             .unwrap();
@@ -2668,7 +2617,6 @@ fn rust_plans_forks_with_the_task_graph_it_asks_for_once() {
         false,
     );
     let log = host.log.take();
-    assert!(!log.iter().any(|l| l.starts_with("runTask")), "{log:#?}");
     assert_eq!(
         log.iter()
             .filter(|l| l.starts_with("forkTaskGraph"))
@@ -3069,8 +3017,6 @@ fn a_continuous_dependency_runs_here_until_nothing_needs_it() {
         "{log:#?}"
     );
     // Planned and killed here, not by the host
-    assert!(calls_of(&host, "startContinuous").is_empty());
-    assert!(calls_of(&host, "killTask").is_empty());
     let [output] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
     assert_eq!(output["taskId"], "serve");
     assert!(
@@ -3259,7 +3205,6 @@ fn rust_probes_a_server_and_records_its_readiness() {
         json!({ "port": port, "host": "127.0.0.1", "timeout": 5000, "interval": 20 }),
         async |host, _| logged(host, "publishReadiness serve").await,
     );
-    assert_left_to_rust(&host);
     assert_eq!(
         calls_of(&host, "setTaskReadiness"),
         [
@@ -3267,7 +3212,6 @@ fn rust_probes_a_server_and_records_its_readiness() {
             json!({ "taskId": "serve", "status": 1 })
         ]
     );
-    assert!(calls_of(&host, "abortReadinessProbe").is_empty());
 }
 
 #[test]
@@ -3325,7 +3269,6 @@ fn a_signal_reaches_the_server_here() {
             );
         },
     );
-    assert_left_to_rust(&host);
     let [output] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
     let output = output["terminalOutput"].as_str().unwrap();
     assert!(output.contains(&format!("\n{path} serve\n")), "{output:?}");
@@ -3341,7 +3284,6 @@ fn a_signal_reaches_the_server_here() {
 
 /// `serve` printed nothing: its command never ran
 fn assert_never_started(host: &FakeHost) {
-    assert_left_to_rust(host);
     let calls = format!("{:?}", host.calls.borrow());
     assert!(!calls.contains("serving"), "{calls}");
 }
@@ -3420,7 +3362,6 @@ fn a_stop_cancels_a_probe_here() {
         calls_of(&host, "setTaskReadiness"),
         [json!({ "taskId": "serve", "status": 0 })]
     );
-    assert!(calls_of(&host, "abortReadinessProbe").is_empty());
 }
 
 #[test]
@@ -3505,17 +3446,6 @@ fn planned_server_with_schema(
 
 const SERVING: &str = r#"{ "command": "echo serving; sleep 30" }"#;
 
-fn assert_left_to_rust(host: &FakeHost) {
-    let log = host.log.borrow();
-    for kind in [
-        "prepareContinuousTask",
-        "resolveContinuousLaunch",
-        "startContinuous",
-    ] {
-        assert!(!log.contains(&format!("{kind} serve")), "{log:#?}");
-    }
-}
-
 #[test]
 fn rust_resolves_and_probes_the_ready_when_of_a_server_it_plans() {
     let workspace = tempfile::tempdir().unwrap();
@@ -3529,7 +3459,6 @@ fn rust_resolves_and_probes_the_ready_when_of_a_server_it_plans() {
     let host = run_server(host, async |host, _| {
         logged(host, "publishReadiness serve").await
     });
-    assert_left_to_rust(&host);
     assert_eq!(
         calls_of(&host, "setTaskReadiness"),
         [
@@ -3583,7 +3512,6 @@ fn a_run_commands_check_here_reads_the_env_its_command_runs_with() {
     let host = run_server(host, async |host, _| {
         logged(host, "publishReadiness serve").await
     });
-    assert_left_to_rust(&host);
     assert_eq!(
         calls_of(&host, "setTaskReadiness").last(),
         Some(&json!({ "taskId": "serve", "status": 1 }))
@@ -3599,7 +3527,6 @@ fn a_server_whose_options_js_rejects_fails_before_it_starts() {
         r#"{ "command": "echo serving; sleep 30", "color": true, "port": "near" }"#,
     );
     let host = run_server(host, async |_, _| {});
-    assert_left_to_rust(&host);
     let log = host.log.borrow().clone();
     assert!(position(&log, "log ") < position(&log, "printTaskTerminalOutput serve"));
     let printed = calls_of(&host, "printTaskTerminalOutput");
@@ -3623,7 +3550,6 @@ fn an_invalid_ready_when_leaves_a_server_planned_here_unchecked() {
         "Task \"serve\" has an invalid \"readyWhen\": \"{env.NX_NO_URL}\" has no value.",
     );
     let host = run_server(host, async |host, _| logged_message(host, &warning).await);
-    assert_left_to_rust(&host);
     assert_eq!(errors_logged(&host), [warning]);
     assert!(calls_of(&host, "setTaskReadiness").is_empty());
 }
@@ -3766,7 +3692,6 @@ fn a_server_planned_here_that_picks_its_port_is_ready_once_started() {
     let host = run_server(host, async |host, _| {
         logged(host, "publishReadiness serve").await
     });
-    assert_left_to_rust(&host);
     assert_eq!(
         calls_of(&host, "setTaskReadiness"),
         [json!({ "taskId": "serve", "status": 1 })]
@@ -3800,7 +3725,6 @@ fn a_shared_server_whose_option_defaults_nest_deeper_than_serde_reads_fails_with
 
 /// `serve` failed as Rust cannot run it as JS would, without asking JS
 fn assert_cannot_run(host: &FakeHost, reason: &str) {
-    assert_left_to_rust(host);
     let [printed] = calls_of(host, "printTaskTerminalOutput")
         .try_into()
         .unwrap();
@@ -3824,11 +3748,20 @@ fn a_server_whose_options_rust_does_not_mirror_fails_with_why() {
 }
 
 #[test]
-fn js_takes_a_signal_it_gave_no_socket_for() {
-    let workspace = tempfile::tempdir().unwrap();
-    let host = planned_server(workspace.path(), json!({ "signal": true }), SERVING);
-    let host = run_server(host, async |_, _| {});
-    position(&host.log.borrow(), "prepareContinuousTask serve");
+fn a_server_given_no_signal_socket_never_starts() {
+    let host = run_probed_server(
+        FakeHost::default(),
+        json!({ "signal": true, "timeout": 5000 }),
+        async |_, _| {},
+    );
+    assert_never_started(&host);
+    let printed = calls_of(&host, "printTaskTerminalOutput");
+    assert!(
+        printed[0]
+            .to_string()
+            .contains("Nx gave this run no socket for ready signals"),
+        "{printed:#?}"
+    );
 }
 
 #[test]
@@ -3887,7 +3820,6 @@ fn a_server_planned_here_is_ready_once_its_log_matches() {
     let host = run_server(host, async |host, _| {
         logged(host, "publishReadiness serve").await
     });
-    assert_left_to_rust(&host);
     assert_eq!(
         calls_of(&host, "setTaskReadiness"),
         [
@@ -4018,7 +3950,6 @@ fn run_server_on_pty(host: FakeHost) -> Rc<FakeHost> {
         o.request_stop();
         o.cleanup().await.unwrap();
     });
-    assert_left_to_rust(&host);
     host
 }
 
@@ -4191,7 +4122,6 @@ fn a_caller_of_start_continuous_task_gets_a_server_run_here() {
         o.kill_continuous_task(serve, None).await;
         o.continuous_task_exit_handled(serve).await;
     });
-    assert_left_to_rust(&host);
     let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
     assert_eq!(exit["code"], 143);
 }
@@ -4250,7 +4180,7 @@ fn a_handle_keeps_what_a_run_commands_ready_when_leaves_running() {
         json!({ "logMatches": ["serving"] }),
         &options,
     );
-    let host = run_handled_server(host, async move |host, o, serve| {
+    run_handled_server(host, async move |host, o, serve| {
         logged(host, "continuousTaskOutput serve").await;
         // Its run ended at the match
         assert_eq!(calls_of(host, "continuousTaskOutput")[0]["code"], 0);
@@ -4280,7 +4210,6 @@ fn a_handle_keeps_what_a_run_commands_ready_when_leaves_running() {
             "it runs after its handle's kill"
         );
     });
-    assert_left_to_rust(&host);
 }
 
 #[test]
@@ -4351,14 +4280,12 @@ fn servers_with_no_commands_or_a_plan_that_throws_stay_here() {
     let options = r#"{ "commands": [] }"#;
     let host = planned_server(workspace.path(), json!({ "logMatches": ["a"] }), options);
     let host = run_handled_server(host, async |_, _, _| {});
-    assert_left_to_rust(&host);
     let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
     assert_eq!(exit["code"], 0);
 
     let options = r#"{ "commands": ["echo a"], "parallel": false, "readyWhen": "a" }"#;
     let host = planned_server(workspace.path(), json!({ "logMatches": ["a"] }), options);
     let host = run_handled_server(host, async |_, _, _| {});
-    assert_left_to_rust(&host);
     let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
     assert_eq!(exit["code"], 1);
     assert!(output_chunks(&host).is_empty());
@@ -4451,7 +4378,6 @@ fn a_server_s_check_reads_its_env_file_only_as_js_builds_it() {
         &options,
     );
     let host = run_handled_server(host, async |_, _, _| {});
-    assert_left_to_rust(&host);
     let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
     assert_eq!(exit["code"], 1);
     assert!(exit["terminalOutput"].as_str().unwrap().contains(&enoent));
@@ -4475,7 +4401,6 @@ fn a_server_s_check_reads_its_env_file_only_as_js_builds_it() {
         o.process_tasks(&[serve]);
         o.start_continuous_task(serve, 0, true).await.unwrap()
     });
-    assert_left_to_rust(&host);
     assert!(
         matches!(&start, super::StartOutcome::Noop(output) if output.contains(&enoent)),
         "{:#?}",
@@ -4522,7 +4447,6 @@ fn a_log_check_here_reads_the_output_as_prefixed() {
     let host = run_server(host, async |host, _| {
         logged(host, "publishReadiness serve").await
     });
-    assert_left_to_rust(&host);
     assert_eq!(
         calls_of(&host, "setTaskReadiness").last(),
         Some(&json!({ "taskId": "serve", "status": 1 }))
@@ -4558,7 +4482,6 @@ fn a_log_check_here_reads_the_warning_that_commands_exited_before_ready() {
     let host = run_server(host, async |host, _| {
         logged(host, "publishReadiness serve").await
     });
-    assert_left_to_rust(&host);
     assert!(
         calls_of(&host, "setTaskReadiness").contains(&json!({ "taskId": "serve", "status": 1 })),
         "{:#?}",
@@ -4714,7 +4637,6 @@ fn a_log_check_here_times_out_on_a_match_only_in_the_command_header() {
     let host = run_server(host, async |host, _| {
         logged(host, "publishReadiness serve").await
     });
-    assert_left_to_rust(&host);
     let failure = ready_when::timeout_message("serve", 300, "logMatches \"serving\"");
     assert_eq!(errors_logged(&host), [failure.as_str()]);
     // Kept with its output
@@ -4753,10 +4675,9 @@ fn rust_reads_the_ready_when_of_a_server_another_process_runs() {
         rows: RefCell::new(Some(Box::new(ServeElsewhere))),
         ..planned_server(workspace.path(), json!({ "port": 4999 }), SERVING)
     };
-    let host = run_server(host, async |host, _| {
+    run_server(host, async |host, _| {
         logged_message(host, WAITING_ELSEWHERE).await
     });
-    assert_left_to_rust(&host);
 }
 
 const WAITING_ELSEWHERE: &str = "Waiting for serve in another nx process";
@@ -4931,14 +4852,9 @@ fn a_watch_that_cannot_read_the_rows_warns_once_and_keeps_polling() {
 fn cleanup_detaches_from_a_server_another_process_runs() {
     let workspace = tempfile::tempdir().unwrap();
     let running = Rc::new(Cell::new(true));
-    let host = run_server(
+    run_server(
         served_elsewhere(workspace.path(), &running),
         async |host, _| logged_message(host, WAITING_ELSEWHERE).await,
-    );
-    assert!(
-        calls_of(&host, "killTask").is_empty(),
-        "{:#?}",
-        host.log.borrow()
     );
 }
 
@@ -4978,11 +4894,6 @@ fn a_handle_to_a_server_elsewhere_is_watched_here_until_it_detaches() {
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(polls.get(), read);
     });
-    assert!(
-        calls_of(&host, "killTask").is_empty(),
-        "{:#?}",
-        host.log.borrow()
-    );
 }
 
 #[test]

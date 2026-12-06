@@ -1,8 +1,5 @@
 //! Port of the continuous-task and readiness regions of `TaskOrchestrator`.
-//! JS probes a signal it gave no socket for, and the log check
-//! of a server it starts; its verdicts come back as `readiness_verdict`, and
-//! this thread probes the rest. A server planned here runs here; the host
-//! reports the exit of one it starts to `handle_continuous_task_exit`.
+//! This thread plans, runs and probes every server.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -23,7 +20,6 @@ use crate::native::tasks::readiness::ReadinessProbe;
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 
 use super::super::graph::TaskIdx;
-use super::super::host::ContinuousStart;
 use super::super::host::{DisplayStatus, TaskResult, TaskStatus};
 use super::super::ready_when::{
     self, NormalizeError, NormalizedReadyWhen, ReadyCheck, ReadyWhenData,
@@ -126,67 +122,13 @@ pub enum StartOutcome {
     Noop(String),
 }
 
-/// What the host resolved about a continuous task's own readiness check
-#[derive(Debug, Clone, Default, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// What `getReadinessCheck` resolved about a server's own check
+#[derive(Debug, Clone, Default)]
 pub struct LaunchCheck {
     /// A probe was resolved
-    #[serde(default)]
     pub probe: bool,
     pub unchecked_reason: Option<String>,
-    #[serde(default)]
     pub ready_on_start: bool,
-    /// The probe `getReadyWhen` resolved
-    #[serde(default)]
-    pub ready_when: Option<JsReadyWhen>,
-}
-
-/// `NormalizedReadyWhen` as JSON carries it
-#[derive(Debug, Clone, serde::Deserialize)]
-pub struct JsReadyWhen {
-    timeout: u32,
-    interval: Option<u32>,
-    #[serde(flatten)]
-    check: JsReadyCheck,
-}
-
-#[derive(Debug, Clone, serde::Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-enum JsReadyCheck {
-    Url {
-        url: String,
-    },
-    Port {
-        port: u16,
-        host: Option<String>,
-    },
-    Command {
-        command: String,
-        #[serde(default)]
-        env: HashMap<String, String>,
-    },
-    #[serde(rename_all = "camelCase")]
-    LogMatches {
-        log_matches: Vec<String>,
-    },
-    Signal,
-}
-
-impl From<JsReadyWhen> for NormalizedReadyWhen {
-    fn from(js: JsReadyWhen) -> Self {
-        let check = match js.check {
-            JsReadyCheck::Url { url } => ReadyCheck::Url(url),
-            JsReadyCheck::Port { port, host } => ReadyCheck::Port { port, host },
-            JsReadyCheck::Command { command, env } => ReadyCheck::Command { command, env },
-            JsReadyCheck::LogMatches { log_matches } => ReadyCheck::LogMatches(log_matches),
-            JsReadyCheck::Signal => ReadyCheck::Signal,
-        };
-        Self {
-            timeout_ms: js.timeout,
-            interval_ms: js.interval,
-            check,
-        }
-    }
 }
 
 /// What `getReadyWhenInputs` reads, as JS sends it
@@ -243,11 +185,7 @@ pub struct SharedCheck {
 }
 
 /// A server's check, its probe here, and its plan here with the command it logs
-type Prepared = (
-    LaunchCheck,
-    Option<RustProbe>,
-    Option<(TaskPlan, Option<String>)>,
-);
+type Prepared = (LaunchCheck, Option<RustProbe>, (TaskPlan, Option<String>));
 
 /// JS reads a number past `f64`'s range in a token, where JSON writes null
 fn is_finite(value: &JsValue) -> bool {
@@ -358,32 +296,13 @@ impl Orchestrator {
         let prepared: Result<Prepared, ReadinessError> = async {
             let other = |e: anyhow::Error| ReadinessError::Other(format!("{e:#}"));
             self.processed(task).await.map_err(other)?;
-            if let Some(launch) = self.prepare_launch(task).await? {
-                self.wait_for_ready_dependencies(task).await?;
-                let url_env = self.ready_url_env(task);
-                return self.resolve_launch(task, launch, url_env).await;
-            }
-            self.calls()
-                .prepare_continuous_task(&id)
-                .await
-                .map_err(other)?;
+            let launch = self.prepare_launch(task).await?;
             self.wait_for_ready_dependencies(task).await?;
             let url_env = self.ready_url_env(task);
-            let mut check = self
-                .calls()
-                .resolve_continuous_launch(&id, &url_env)
-                .await
-                .map_err(other)?;
-            let probe = match check.ready_when.take() {
-                Some(ready_when) => self
-                    .rust_probe(&id, ready_when.into(), false)
-                    .map_err(ReadinessError::Other)?,
-                None => None,
-            };
-            Ok((check, probe, None))
+            self.resolve_launch(task, launch, url_env).await
         }
         .await;
-        let (check, probe, planned_here) = match prepared {
+        let (check, probe, (plan, logged)) = match prepared {
             Ok(prepared) => prepared,
             Err(e) => {
                 self.release_row(&id)?;
@@ -410,66 +329,44 @@ impl Orchestrator {
             self.check_task_invocation_loop(task).await?;
             let is_last_task = !self.schedule.borrow().has_tasks()
                 && self.st.borrow().running_continuous.is_empty();
-            // Armed first: a probe JS runs starts in this call, before or with
-            // the process, and a verdict can come back before it returns
             if check.probe {
                 self.arm_readiness(task);
             }
-            let start = match planned_here {
-                Some((plan, logged)) => {
-                    if let Some(command) = logged {
-                        let line = logged_command(&command, self.config.color_supported);
-                        self.calls().write_task_output(&line, false).await?;
-                    }
-                    for warning in self.logged_warnings(&plan) {
-                        self.calls().log_warning(&warning).await?;
-                    }
-                    ContinuousStart { plan: Some(plan) }
-                }
-                None => {
-                    let (env, js_probes) = match &probe {
-                        Some(probe) => (probe.env.clone(), false),
-                        None => (HashMap::new(), check.probe),
-                    };
-                    self.calls()
-                        .start_continuous(&id, is_last_task, &env, js_probes)
-                        .await?
-                }
-            };
-            let handle = start.plan.as_ref().map(|_| self.spawned_handle(task));
+            if let Some(command) = logged {
+                let line = logged_command(&command, self.config.color_supported);
+                self.calls().write_task_output(&line, false).await?;
+            }
+            for warning in self.logged_warnings(&plan) {
+                self.calls().log_warning(&warning).await?;
+            }
+            let handle = self.spawned_handle(task);
             // From its first header: JS keeps what comes before a caller subscribes
-            if js_handle && handle.is_some() {
+            if js_handle {
                 self.watch_continuous_output(task);
             }
             if let Some(probe) = probe {
-                self.spawn_probe(task, probe.ready_when, handle.as_ref());
+                self.spawn_probe(task, probe.ready_when, Some(&handle));
             }
-            let planned = start.plan.is_some();
-            if let (Some(plan), Some(handle)) = (start.plan, handle) {
-                // A stop during the call found nothing to kill: it never starts
-                if self.stop_requested() || self.st.borrow().cleanup.is_some() {
-                    handle.mark_killed(None);
-                }
-                let this = Rc::clone(self);
-                let warning = check.unchecked_reason.clone();
-                let started = Rc::clone(&handle);
-                let run = self.shared(async move {
-                    this.run_continuous(task, plan, is_last_task, handle, warning)
-                        .await;
-                });
-                self.st().continuous_runs.insert(task, run);
-                // As `launchTask` is awaited: its command prints before a hold on it
-                started.wait_started().await;
+            // A stop during the calls above found nothing to kill: it never starts
+            if self.stop_requested() || self.st.borrow().cleanup.is_some() {
+                handle.mark_killed(None);
             }
+            let this = Rc::clone(self);
+            let warning = check.unchecked_reason.clone();
+            let started = Rc::clone(&handle);
+            let run = self.shared(async move {
+                this.run_continuous(task, plan, is_last_task, handle, warning)
+                    .await;
+            });
+            self.st().continuous_runs.insert(task, run);
+            // As `launchTask` is awaited: its command prints before a hold on it
+            started.wait_started().await;
             self.schedule
                 .borrow_mut()
                 .mark_continuous_task_started(task);
-            if let Some(reason) = &check.unchecked_reason {
-                // A planned run warns once its pane exists
-                if !planned {
-                    self.warn_unchecked_readiness(&id, reason).await?;
-                }
-                // No probe settles the row, and a waiter elsewhere polls it
+            if check.unchecked_reason.is_some() {
+                // Its run warns once its pane exists. No probe settles the
+                // row, and a waiter elsewhere polls it
                 self.publish_readiness(&id, TaskReadiness::Failed, None)
                     .await;
             }
@@ -1272,27 +1169,16 @@ impl Orchestrator {
         aborted
     }
 
-    /// The probe of a server, and the env its server needs; `None` for one JS
-    /// probes: a log check reads output only the process's runner sees, and
-    /// only a unix socket takes signals here
-    fn rust_probe(
-        &self,
-        id: &str,
-        ready_when: NormalizedReadyWhen,
-        runs_here: bool,
-    ) -> Result<Option<RustProbe>, String> {
+    /// The probe of a server, and the env its server needs
+    fn rust_probe(&self, id: &str, ready_when: NormalizedReadyWhen) -> Result<RustProbe, String> {
         let env = match &ready_when.check {
-            ReadyCheck::LogMatches(_) if runs_here => HashMap::new(),
-            ReadyCheck::LogMatches(_) => return Ok(None),
-            ReadyCheck::Signal => match self.ready_signal_env(id) {
-                Some(env) => env?,
-                None => return Ok(None),
-            },
-            ReadyCheck::Url(_) | ReadyCheck::Port { .. } | ReadyCheck::Command { .. } => {
-                HashMap::new()
-            }
+            ReadyCheck::Signal => self.ready_signal_env(id)?,
+            ReadyCheck::LogMatches(_)
+            | ReadyCheck::Url(_)
+            | ReadyCheck::Port { .. }
+            | ReadyCheck::Command { .. } => HashMap::new(),
         };
-        Ok(Some(RustProbe { ready_when, env }))
+        Ok(RustProbe { ready_when, env })
     }
 
     /// Runs the probe until it settles or is cancelled. None starts once the
@@ -1460,23 +1346,16 @@ impl Orchestrator {
             .map(|r| Rc::clone(&r.aborted));
         if let Some(flag) = flag {
             flag.set(true);
-            self.cancel_probe(task).await?;
+            self.cancel_probe(task);
         }
         Ok(())
     }
 
-    /// Cancels the task's probe, here or in JS
-    async fn cancel_probe(&self, task: TaskIdx) -> anyhow::Result<()> {
+    fn cancel_probe(&self, task: TaskIdx) {
         let probe = self.st().readiness.get(&task).and_then(|r| r.probe.clone());
-        match probe {
-            Some(probe) => probe.cancel(),
-            None => {
-                self.calls()
-                    .abort_readiness_probe(self.graph.id(task))
-                    .await?
-            }
+        if let Some(probe) = probe {
+            probe.cancel();
         }
-        Ok(())
     }
 
     pub(super) async fn abort_readiness(&self, task: TaskIdx, reason: &str) -> anyhow::Result<()> {
@@ -1495,7 +1374,8 @@ impl Orchestrator {
             task,
             Err(ReadinessError::not_ready(self.graph.id(task), reason)),
         );
-        self.cancel_probe(task).await
+        self.cancel_probe(task);
+        Ok(())
     }
 
     pub(super) async fn abort_all_readiness(&self) -> anyhow::Result<()> {
@@ -1529,27 +1409,12 @@ impl Orchestrator {
 
     // region servers planned here
 
-    /// `prepareContinuousTask` for a server this thread plans; `None` leaves
-    /// it to JS: a task not planned here, or a signal JS gave no socket for
-    async fn prepare_launch(
-        self: &Rc<Self>,
-        task: TaskIdx,
-    ) -> Result<Option<RustLaunch>, ReadinessError> {
-        let inputs = self.statics[task].ready_when.clone();
-        // Without a socket here, JS takes the signal itself
-        if let Some(inputs) = &inputs
-            && ready_when::may_report_ready_url(Some(&inputs.config))
-            && self.config.ready_signal_socket.is_none()
-        {
-            return Ok(None);
-        }
-        if self.plan_in_rust(task, &HashMap::new()).await.is_none() {
-            return Ok(None);
-        }
-        let Some(inputs) = inputs else {
+    /// What `startContinuousTask` checks before the wait for producers
+    async fn prepare_launch(self: &Rc<Self>, task: TaskIdx) -> Result<RustLaunch, ReadinessError> {
+        let Some(inputs) = self.statics[task].ready_when.clone() else {
             return match self.unread_ready_when(task) {
                 Some(error) => Err(ReadinessError::Other(error)),
-                None => Ok(Some(RustLaunch { ready_when: None })),
+                None => Ok(RustLaunch { ready_when: None }),
             };
         };
         let data = match self.ready_when_data(task, &inputs).await {
@@ -1560,12 +1425,12 @@ impl Orchestrator {
             .ready_when_env(task, &inputs, &data, &HashMap::new())
             .map_err(ReadinessError::Other)?;
         self.check_ready_when_before_wait(task, &inputs, &data, env)?;
-        Ok(Some(RustLaunch {
+        Ok(RustLaunch {
             ready_when: Some((inputs, data)),
-        }))
+        })
     }
 
-    /// `resolveContinuousLaunch`, and the plan `startContinuous` returns
+    /// The check `startContinuousTask` resolves after the wait, and the plan
     async fn resolve_launch(
         self: &Rc<Self>,
         task: TaskIdx,
@@ -1573,7 +1438,6 @@ impl Orchestrator {
         url_env: HashMap<String, String>,
     ) -> Result<Prepared, ReadinessError> {
         let id = self.id(task);
-        let unplanned = || ReadinessError::Other(format!("Nx could not plan \"{id}\" here"));
         let mut check = LaunchCheck::default();
         let mut probe = None;
         if let Some((inputs, data)) = &launch.ready_when {
@@ -1585,9 +1449,9 @@ impl Orchestrator {
                 Ok(Some(ready_when)) => {
                     check.probe = true;
                     let rust_probe = self
-                        .rust_probe(&id, ready_when, true)
+                        .rust_probe(&id, ready_when)
                         .map_err(ReadinessError::Other)?;
-                    probe = Some(rust_probe.ok_or_else(unplanned)?);
+                    probe = Some(rust_probe);
                 }
                 Ok(None) => check.ready_on_start = true,
                 Err(NormalizeError::Invalid(e)) if self.config.waited_producers.contains(&id) => {
@@ -1601,8 +1465,8 @@ impl Orchestrator {
         if let Some(probe) = &probe {
             env.extend(probe.env.clone());
         }
-        let planned = self.plan_in_rust(task, &env).await.ok_or_else(unplanned)?;
-        Ok((check, probe, Some(planned)))
+        let planned = self.plan_in_rust(task, &env).await;
+        Ok((check, probe, planned))
     }
 
     /// The env `getReadyWhen` reads: the task's, or for run-commands what
@@ -1895,11 +1759,11 @@ impl Orchestrator {
 
     // region ready signals
 
-    /// `None` where JS gave no socket: JS takes the signal itself
-    fn ready_signal_env(&self, id: &str) -> Option<Result<HashMap<String, String>, String>> {
-        let path = match self.config.ready_signal_socket.as_ref()? {
-            Ok(path) => path.clone(),
-            Err(e) => return Some(Err(e.clone())),
+    fn ready_signal_env(&self, id: &str) -> Result<HashMap<String, String>, String> {
+        let path = match &self.config.ready_signal_socket {
+            Some(Ok(path)) => path.clone(),
+            Some(Err(e)) => return Err(e.clone()),
+            None => return Err("Nx gave this run no socket for ready signals".into()),
         };
         let server = Rc::clone(self.st().ready_signal.get_or_insert_with(|| {
             let max_message_size = self.config.process_env.0.get("NX_MAX_MESSAGE_SIZE");
@@ -1908,12 +1772,10 @@ impl Orchestrator {
                 max_message_size.map(String::as_str),
             ))
         }));
-        Some(
-            server
-                .env(id)
-                .map(HashMap::from_iter)
-                .map_err(|e| format!("listen {path}: {e}")),
-        )
+        server
+            .env(id)
+            .map(HashMap::from_iter)
+            .map_err(|e| format!("listen {path}: {e}"))
     }
 
     fn subscribe_ready_signal(
@@ -1923,20 +1785,15 @@ impl Orchestrator {
         Some(self.st().ready_signal.as_ref()?.subscribe(id))
     }
 
-    /// Stops JS's probes, waits for this thread's, which `abort_all_readiness`
-    /// cancelled, then closes the ready-signal server
-    pub(super) async fn stop_readiness_probes(&self) -> anyhow::Result<()> {
+    /// Waits for the probes, which `abort_all_readiness` cancelled, then
+    /// closes the ready-signal server
+    pub(super) async fn stop_readiness_probes(&self) {
         let runs = std::mem::take(&mut self.st().probe_runs);
-        let calls = self.calls();
-        let (stopped, _) = futures::join!(
-            calls.stop_readiness_probes(),
-            futures::future::join_all(runs)
-        );
+        futures::future::join_all(runs).await;
         let server = self.st().ready_signal.take();
         if let Some(server) = server {
             server.close();
         }
-        stopped
     }
 
     // endregion
