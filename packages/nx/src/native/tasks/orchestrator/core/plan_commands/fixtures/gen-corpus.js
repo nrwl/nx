@@ -228,7 +228,8 @@ function generate(
     }
     return o;
   }
-  function evaluate(input, verbose, baseEnv, undefinedKeys = []) {
+  const defaultRoot = win32 ? 'C:\\ws\\root' : '/ws/root';
+  function evaluate(input, verbose, baseEnv, undefinedKeys = [], root) {
     let plan = null;
     let reason = null;
     let thrown;
@@ -250,7 +251,7 @@ function generate(
       const p = planPlainCommands(
         { ...combined, usePty: false, streamOutput: false },
         'proj:t',
-        win32 ? 'C:\\ws\\root' : '/ws/root',
+        root ?? defaultRoot,
         {
           ...baseEnv,
           ...Object.fromEntries(undefinedKeys.map((k) => [k, undefined])),
@@ -268,6 +269,7 @@ function generate(
     }
     return {
       input,
+      ...(root === undefined ? {} : { root }),
       verbose,
       baseEnv,
       ...(undefinedKeys.length ? { undefinedKeys } : {}),
@@ -305,12 +307,20 @@ function generate(
             { command: 'echo', envFile: 'C:\\missing.env' },
             { nx_load_dot_env_files: 'false' },
           ],
-        ].map(([options, set = {}]) =>
+          [{ command: 'echo', envFile: 'C:\\missing.env' }],
+          // Node 26 joins it without normalizing
+          [{ command: 'echo', cwd: 'apps\\CON:x\\..' }],
+          [{ command: 'echo' }, {}, '\\\\srv\\share\\ws'],
+          [{ command: 'echo', cwd: '..\\..' }, {}, '\\\\srv\\share\\ws'],
+          [{ command: 'echo' }, {}, 'C:\\'],
+          [{ command: 'echo', cwd: 'apps' }, {}, 'C:\\'],
+        ].map(([options, set = {}, root]) =>
           evaluate(
             { overrides: { __overrides_unparsed__: [] }, options },
             false,
             JSON.parse(JSON.stringify({ ...base, ...set })),
-            unset
+            unset,
+            root
           )
         )
       : [
@@ -406,6 +416,8 @@ function generate(
     process.execPath = execPath;
   }
   return {
+    // parity-corpora.spec.ts checks only the posix corpus, on any Node
+    ...(win32 ? { node: process.version } : {}),
     execPath: win32 ? WIN32_EXEC_PATH : EXEC_PATH,
     colorSupported: false,
     cases,

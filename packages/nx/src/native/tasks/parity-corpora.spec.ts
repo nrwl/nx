@@ -45,7 +45,7 @@ describe('the corpora Rust replays', () => {
     );
   });
 
-  // planPlainCommands plans nothing on Windows
+  // The corpus holds posix paths and PATH, which Node reads differently on Windows
   it.skipIf(process.platform === 'win32')(
     'hold what planPlainCommands returns',
     () => {

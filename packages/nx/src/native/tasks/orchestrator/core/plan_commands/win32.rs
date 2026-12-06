@@ -1,4 +1,4 @@
-//! Node's `path.win32`, for the paths run-commands reads on Windows
+//! Node 26's `path.win32`, for the paths run-commands reads on Windows
 
 fn is_sep(c: char) -> bool {
     c == '\\' || c == '/'
@@ -302,6 +302,8 @@ mod tests {
             normalize: String,
             join: String,
             resolve: Option<String>,
+            resolve_up: Option<String>,
+            resolve_under: Option<String>,
         }
         #[derive(serde::Deserialize)]
         struct Corpus {
@@ -322,13 +324,17 @@ mod tests {
                 is_absolute(&case.path),
                 normalized,
                 join(&[&corpus.root, &case.path]),
-                case.resolve.as_ref().and(resolve(&[&case.path, ".."])),
+                resolve(&[&case.path]),
+                resolve(&[&case.path, ".."]),
+                resolve(&[&corpus.root, &case.path, ".."]),
             );
             let want = (
                 case.is_absolute,
                 case.normalize.clone(),
                 case.join.clone(),
                 case.resolve.clone(),
+                case.resolve_up.clone(),
+                case.resolve_under.clone(),
             );
             if got != want {
                 failures += 1;
@@ -348,5 +354,15 @@ mod tests {
         assert_eq!(resolve(&["a"]), None);
         assert!(is_device_path("\\\\?\\C:\\x") && is_device_path("//./pipe"));
         assert!(!is_device_path("\\\\srv\\share"));
+    }
+
+    #[test]
+    fn resolve_spells_the_drive_as_its_last_part_does() {
+        assert_eq!(resolve(&["C:\\a", "c:b"]).as_deref(), Some("c:\\a\\b"));
+        assert_eq!(
+            resolve(&["C:\\a", "D:b", "c:c"]).as_deref(),
+            Some("c:\\a\\c")
+        );
+        assert!(!is_absolute("1:\\x"));
     }
 }

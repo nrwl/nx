@@ -1,6 +1,7 @@
 // node's path.win32 on random paths, for win32.rs: node gen-win32-paths.js >
 // win32-paths-corpus.json. Device paths (\\?\, \\.\) are left out: the planner
-// declines them, as node versions resolve them differently.
+// declines them, as node versions resolve them differently. A resolve that
+// reads the process's cwd is null, as win32.rs declines it.
 const { win32 } = require('path');
 
 const ROOT = 'C:\\ws\\root';
@@ -30,6 +31,18 @@ function generate(count = 2000, seed0 = 7) {
     'é',
     ' x',
   ];
+  const cwd = process.cwd;
+  process.cwd = () => {
+    throw new Error('process.cwd');
+  };
+  const resolve = (...parts) => {
+    try {
+      return win32.resolve(...parts);
+    } catch (e) {
+      if (e.message === 'process.cwd') return null;
+      throw e;
+    }
+  };
   const cases = [];
   while (cases.length < count) {
     const start = rand() < 0.4 ? pick(['C:\\', 'd:/', '\\\\srv\\sh\\']) : '';
@@ -39,18 +52,19 @@ function generate(count = 2000, seed0 = 7) {
         pick(parts)
       ).join('');
     if (/^[\\/]{2}[?.]([\\/]|$)/.test(path)) continue;
-    const qualified = /^([a-zA-Z]:[\\/]|[\\/]{2}[^\\/]+[\\/]+[^\\/])/.test(
-      path
-    );
     cases.push({
       path,
       isAbsolute: win32.isAbsolute(path),
       normalize: win32.normalize(path),
       join: win32.join(ROOT, path),
-      resolve: qualified ? win32.resolve(path, '..') : null,
+      resolve: resolve(path),
+      resolveUp: resolve(path, '..'),
+      // npm-run-path's `resolve(cwd, execPath, '..')`
+      resolveUnder: resolve(ROOT, path, '..'),
     });
   }
-  return { root: ROOT, cases };
+  process.cwd = cwd;
+  return { node: process.version, root: ROOT, cases };
 }
 
 module.exports = { generate };

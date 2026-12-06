@@ -405,6 +405,12 @@ pub fn ready_when_env(
 fn calculate_cwd(cwd: Option<&JsValue>, root: &str, windows: bool) -> Result<String, String> {
     match cwd.filter(|c| c.truthy()) {
         None => Ok(root.to_string()),
+        // Such as `CON:`, which Node 26 joins without normalizing
+        Some(JsValue::String(cwd))
+            if windows && cwd.char_indices().any(|(i, c)| c == ':' && i != 1) =>
+        {
+            Err("Node versions join a cwd with a colon past its drive differently".into())
+        }
         Some(JsValue::String(cwd)) if windows && win32::is_absolute(cwd) => Ok(cwd.clone()),
         Some(JsValue::String(cwd)) if windows => Ok(win32::join(&[root, cwd])),
         Some(JsValue::String(cwd)) if cwd.starts_with('/') => Ok(cwd.clone()),
@@ -414,7 +420,7 @@ fn calculate_cwd(cwd: Option<&JsValue>, root: &str, windows: bool) -> Result<Str
 }
 
 /// `readEnv`: on Windows, also a name spelled in another case
-fn read_env<'e>(
+pub(super) fn read_env<'e>(
     env: &'e HashMap<String, String>,
     name: &str,
     windows: bool,
@@ -546,9 +552,9 @@ fn process_env(
         return Err("npm-run-path resolves a relative cwd against the process's own".into());
     };
     let env_file = options.get("envFile").filter(|f| f.truthy());
-    if read_env(&cx.base_env, "NX_LOAD_DOT_ENV_FILES", cx.windows)?.map(String::as_str)
-        != Some("false")
-        && let Some(env_file) = env_file
+    if let Some(env_file) = env_file
+        && read_env(&cx.base_env, "NX_LOAD_DOT_ENV_FILES", cx.windows)?.map(String::as_str)
+            != Some("false")
     {
         let JsValue::String(file) = env_file else {
             return Err("envFile is not a string".into());

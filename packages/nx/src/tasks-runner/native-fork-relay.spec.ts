@@ -81,7 +81,7 @@ describe('relayFork', () => {
 
   // `kill` sends no console Ctrl-C on Windows
   it.skipIf(process.platform === 'win32')(
-    'should exit 130 after Ctrl-C once its child ends, as fork.js does',
+    'should exit 130 after Ctrl-C once its child ends, as fork.js reports it',
     async () => {
       const [toParentPath, toParent] = listen('to-parent');
       const [toChildPath] = listen('to-child');
