@@ -144,7 +144,10 @@ async function promptForCollection(
         continue;
       }
       const value = `${resolvedCollectionName}:${normalizedGeneratorName}`;
-      if (!choicesMap.has(value)) {
+      if (
+        !choicesMap.has(value) &&
+        !choicesFromLocalPlugins.some((c) => c.value === value)
+      ) {
         if (deprecated) {
           deprecatedChoices.add(value);
         } else {
@@ -173,7 +176,9 @@ async function promptForCollection(
   if (choices.length === 1) {
     return typeof choices[0] === 'string' ? choices[0] : choices[0].value;
   } else if (!interactive && choices.length > 1) {
-    throwInvalidInvocation(Array.from(choicesMap));
+    throwInvalidInvocation(
+      choices.map((c) => (typeof c === 'string' ? c : c.value))
+    );
   } else if (interactive && choices.length > 1) {
     const noneOfTheAbove = `None of the above`;
     // Blank line before the last entry. The newline has to trail the choice
@@ -222,7 +227,7 @@ async function promptForCollection(
     throw new Error(
       [
         `All installed generators named "${generatorName}" are deprecated. To run one, provide its full \`collection:generator\` id.`,
-        [...deprecatedChoices].map((x) => `  - ${x}`),
+        ...[...deprecatedChoices].map((x) => `  - ${x}`),
       ].join('\n')
     );
   } else {
