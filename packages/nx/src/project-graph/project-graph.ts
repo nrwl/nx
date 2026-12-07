@@ -510,10 +510,12 @@ export async function createProjectGraphAndSourceMapsAsync(
           title: `Unable to start Nx Daemon due to the limited amount of inotify watches, continuing without the daemon.`,
           bodyLines: [
             'For more information read: https://askubuntu.com/questions/1088272/inotify-add-watch-failed-no-space-left-on-device',
-            'Nx Daemon is going to be disabled until you run "nx reset".',
+            daemonDisabledNotice(false),
           ],
         });
+        disableDaemonForThisProcess(message);
         markDaemonAsDisabled(message);
+        daemonClient.reset();
         return buildProjectGraphAndSourceMapsWithoutDaemon();
       }
 
@@ -572,9 +574,7 @@ export async function createProjectGraphAndSourceMapsAsync(
             // either way.
             ...(sandboxed ? sandboxSocketHint() : []),
             `Please file an issue at https://github.com/nrwl/nx`,
-            forThisProcessOnly
-              ? 'Nx Daemon is disabled for this command.'
-              : 'Nx Daemon is going to be disabled until you run "nx reset".',
+            daemonDisabledNotice(forThisProcessOnly),
           ],
         });
         // The marker alone does not stop this process: NX_DAEMON=true overrides it.
@@ -597,4 +597,11 @@ export async function createProjectGraphAndSourceMapsAsync(
       }
     }
   }
+}
+
+// NX_DAEMON=true overrides the marker, so the next command uses the daemon again.
+function daemonDisabledNotice(forThisProcessOnly: boolean) {
+  return forThisProcessOnly || process.env.NX_DAEMON === 'true'
+    ? 'Nx Daemon is disabled for this command.'
+    : 'Nx Daemon is going to be disabled until you run "nx reset".';
 }

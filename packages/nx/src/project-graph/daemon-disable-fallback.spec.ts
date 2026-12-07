@@ -106,6 +106,59 @@ describe('daemon disable on an internal daemon error', () => {
       'Nx Daemon is disabled for this command.'
     );
   });
+
+  describe('the line that says how long the daemon stays off', () => {
+    const untilReset =
+      'Nx Daemon is going to be disabled until you run "nx reset".';
+    const thisCommand = 'Nx Daemon is disabled for this command.';
+    const bodyOf = (spy: MockInstance) => spy.mock.calls[0][0].bodyLines;
+
+    beforeEach(() => mockIsSandbox.mockReturnValue(false));
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('says until nx reset when the marker will be read', async () => {
+      vi.stubEnv('NX_DAEMON', undefined);
+
+      await buildAndIgnoreFallback();
+
+      expect(bodyOf(output.warn as unknown as MockInstance)).toContain(
+        untilReset
+      );
+    });
+
+    // NX_DAEMON=true overrides the marker, so the next command uses the daemon.
+    it('says this command under NX_DAEMON=true', async () => {
+      vi.stubEnv('NX_DAEMON', 'true');
+
+      await buildAndIgnoreFallback();
+
+      const body = bodyOf(output.warn as unknown as MockInstance);
+      expect(body).toContain(thisCommand);
+      expect(body).not.toContain(untilReset);
+      expect(markDaemonAsDisabled).toHaveBeenCalledWith('daemon blew up');
+    });
+
+    it.each([
+      ['true', thisCommand],
+      [undefined, untilReset],
+    ])(
+      'matches for the inotify limit (NX_DAEMON: %s)',
+      async (env, expected) => {
+        vi.stubEnv('NX_DAEMON', env);
+        const note = vi.spyOn(output, 'note').mockImplementation(() => {});
+        mockGetGraph.mockRejectedValue(
+          new Error('inotify_add_watch failed: ENOSPC')
+        );
+
+        await buildAndIgnoreFallback();
+
+        expect(bodyOf(note)).toContain(expected);
+        expect(markDaemonAsDisabled).toHaveBeenCalled();
+        expect(disableDaemonForThisProcess).toHaveBeenCalled();
+        expect(mockReset).toHaveBeenCalled();
+      }
+    );
+  });
 });
 
 describe('a daemon that is already disabled', () => {
