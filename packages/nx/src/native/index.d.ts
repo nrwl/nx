@@ -1124,6 +1124,13 @@ export interface MetricsUpdate {
   metadata: Metadata
 }
 
+/**
+ * `NX_NATIVE_EXPERIMENT=true` opts into native rewrites that are not the
+ * default yet. The only reader of the variable: JS calls it through the
+ * binding, so both sides always agree on the mode. WASM has no native half.
+ */
+export declare function nativeExperimentEnabled(): boolean
+
 /** Stripped version of the NxJson interface for use in rust */
 export interface NxJson {
   namedInputs?: Record<string, Array<InputsInput | string | FileSetInput | RuntimeInput | EnvironmentInput | ExternalDependenciesInput | DepsOutputsInput | WorkingDirectoryInput | JsonInput>>
