@@ -12,6 +12,8 @@ import {
 
 /** @ts-ignore resolves only when `typescript` is >= 7.1 */
 type TypescriptAstVisitorModule = typeof import('typescript/ast/visitor');
+/** @ts-ignore resolves only when `typescript` is >= 7.1 */
+type ApiEmitContext = import('typescript/sync').EmitContext;
 
 /** What the printer needs from the adapter in `typescript-ast.ts`. */
 export interface TypescriptPrinterHost {
@@ -33,9 +35,8 @@ export interface TypescriptPrinter {
   /** Prints a node that holds no parsed code, with its leading comments. */
   printBuiltNode(node: ts.Node): string;
   /**
-   * Stands in for `ts.addSyntheticLeadingComment`, which TypeScript 7.1 lacks.
-   * Only a `//` comment on an element of a built multi-line object or array
-   * literal can be printed.
+   * `ts.addSyntheticLeadingComment` on both backends. Throws for a parsed
+   * node, whose text is copied rather than printed.
    */
   addSyntheticLeadingComment<T extends ts.Node>(
     node: T,
@@ -109,11 +110,9 @@ type Placement = {
   slot: Slot;
   parent: ts.Node;
 };
-type CommentUnit = { kind: 'comment'; names: string[]; comment: string[] };
-// A stretch of printed text to fill in: comment lines, a list that holds
-// parsed elements, or an update of a parsed node.
+// A stretch of printed text to fill in: a list that holds parsed elements, or
+// an update of a parsed node.
 type Unit =
-  | CommentUnit
   | { kind: 'update'; names: string[]; source: ts.Node; updated: ts.Node }
   | {
       kind: 'list';
@@ -132,37 +131,23 @@ type BackendOps = {
   identifier(name: string): ts.Node;
   shorthandProperty(name: string): ts.Node;
   importSpecifier(name: string): ts.Node;
-  parenthesized(expression: ts.Node): ts.Node;
-  newExpression(
-    expression: ts.Node,
-    typeArguments: NodeList | undefined,
-    args: NodeList | undefined
-  ): ts.Node;
-  objectLiteral(properties: ts.Node[]): ts.Node;
-  arrayLiteral(elements: ts.Node[]): ts.Node;
+  // The root of the chain of nodes `factory.update*` built from each other.
+  originalNode(node: ts.Node): ts.Node;
+  addLeadingComment(
+    node: ts.Node,
+    kind: ts.SyntaxKind,
+    text: string,
+    hasTrailingNewLine: boolean | undefined
+  ): void;
+  hasLeadingComments(node: ts.Node): boolean;
+  carryLeadingComments(from: ts.Node, to: ts.Node): void;
 };
 
 const BREAK = /[\r\n\u2028\u2029]/;
-const COMMENT_PLACE =
-  'a leading comment on a built node that is not an element of a built object or array literal printed one element per line';
 const IDENTIFIER =
   '(?:[\\p{ID_Start}$_]|\\\\u[0-9a-fA-F]{4}|\\\\u\\{[0-9a-fA-F]+\\})(?:[\\p{ID_Continue}$\\u200c\\u200d]|\\\\u[0-9a-fA-F]{4}|\\\\u\\{[0-9a-fA-F]+\\})*';
 const PLAIN_IDENTIFIER = new RegExp(`^${IDENTIFIER}$`, 'u');
 const DOTTED_IDENTIFIER = new RegExp(`^${IDENTIFIER}(\\.${IDENTIFIER})*$`, 'u');
-
-// One table for both backends, so both write the same comment bytes.
-const leadingComments = new WeakMap<ts.Node, string[]>();
-
-const updateOrigins = new WeakMap<ts.Node, ts.Node>();
-
-/**
- * Records that `updated` came from a `factory.update*` call on `original`.
- * TypeScript 6 keeps that link on the node. TypeScript 7.1 keeps none, so its
- * factory adapter has to call this.
- */
-export function recordUpdateOrigin(updated: ts.Node, original: ts.Node): void {
-  if (updated !== original) updateOrigins.set(updated, original);
-}
 
 function fail(message: string): never {
   throw new Error(`Unsupported node update: ${message}`);
@@ -391,11 +376,6 @@ export function createTypescriptPrinter(
     'CaseClause',
     'DefaultClause',
   ]);
-  const chainLinkKinds = kinds([
-    'PropertyAccessExpression',
-    'ElementAccessExpression',
-    'NonNullExpression',
-  ]);
 
   const isParsed = (node: ts.Node) =>
     node.parent !== undefined && node.pos >= 0;
@@ -611,15 +591,11 @@ export function createTypescriptPrinter(
   // stay.
   function updateSourceOf(node: ts.Node): ts.Node | undefined {
     if (!rowByKind.has(node.kind)) return undefined;
-    let origin =
-      updateOrigins.get(node) ??
-      (node as ts.Node & { original?: ts.Node }).original;
-    while (origin && !isParsed(origin)) {
-      origin =
-        updateOrigins.get(origin) ??
-        (origin as ts.Node & { original?: ts.Node }).original;
-    }
-    return origin && origin.kind === node.kind ? origin : anchorOf(node);
+    // A parsed node has no original, so it can only be the root.
+    const origin = ops.originalNode(node);
+    return isParsed(origin) && origin.kind === node.kind
+      ? origin
+      : anchorOf(node);
   }
 
   function assertUpdateSourceInReach(source: ts.Node, where: string): void {
@@ -1026,6 +1002,7 @@ export function createTypescriptPrinter(
         return newItem(node, listClass, className, where, indent, newLine);
       }
       const source = before[index];
+      if (source !== node) assertNoLeadingComments(node);
       const lead = index === 0 ? leadFirst : leadOf(source, text, false);
       return {
         kind: source.kind,
@@ -1205,156 +1182,29 @@ export function createTypescriptPrinter(
     node: T,
     kind: ts.SyntaxKind,
     text: string,
-    _hasTrailingNewLine?: boolean
+    hasTrailingNewLine?: boolean
   ): T {
-    if (kind !== K.SingleLineCommentTrivia) {
-      fail('a leading comment that is not a // comment');
-    }
     if (isParsed(node)) fail('a leading comment on a parsed node');
-    if (BREAK.test(text)) fail('a leading comment with a line break');
-    const comments = leadingComments.get(node) ?? [];
-    comments.push(`//${text}`);
-    leadingComments.set(node, comments);
+    if (kind === K.SingleLineCommentTrivia) {
+      if (BREAK.test(text)) fail('a // comment with a line break');
+    } else if (kind === K.MultiLineCommentTrivia) {
+      if (text.includes('*/')) fail('a block comment that holds */');
+    } else {
+      fail(`a leading comment of kind ${kindName(kind)}`);
+    }
+    ops.addLeadingComment(node, kind, text, hasTrailingNewLine);
     return node;
   }
 
   const isLiteral = (node: ts.Node) =>
     node.kind === K.ObjectLiteralExpression ||
     node.kind === K.ArrayLiteralExpression;
-  const elementsOf = (node: ts.Node): NodeList =>
-    node.kind === K.ObjectLiteralExpression
-      ? (node as ts.ObjectLiteralExpression).properties
-      : (node as ts.ArrayLiteralExpression).elements;
 
-  function commentedElements(node: ts.Node): ts.Node[] {
-    if (isParsed(node) || !isLiteral(node)) return [];
-    const elements = [...elementsOf(node)];
-    const commented = elements.filter((e) => leadingComments.has(e));
-    if (
-      commented.length &&
-      (!(node as ts.ObjectLiteralExpression & { multiLine?: boolean })
-        .multiLine ||
-        elements.some(isParsed))
-    ) {
-      fail(COMMENT_PLACE);
-    }
-    return commented;
-  }
-
-  // The native printer puts the placeholder element on its own line, at the
-  // commented element's indentation. The comment lines then take its place.
-  function withCommentSlots(
-    node: ts.Node,
-    rewritten: ts.Node,
-    newName: () => string,
-    units: Unit[]
-  ): ts.Node {
-    const isObject = node.kind === K.ObjectLiteralExpression;
-    const listClass = isObject ? listClasses.objectMember : listClasses.expr;
-    const out: ts.Node[] = [];
-    const now = [...elementsOf(rewritten)];
-    [...elementsOf(node)].forEach((element, i) => {
-      const comment = leadingComments.get(element);
-      if (comment) {
-        const name = newName();
-        units.push({ kind: 'comment', names: [name], comment });
-        out.push(listClass.placeholder(name));
-      }
-      out.push(now[i]);
-    });
-    return isObject ? ops.objectLiteral(out) : ops.arrayLiteral(out);
-  }
-
-  function commentText(
-    printed: string,
-    comment: string[],
-    end: number,
-    indent: string,
-    aloneOnLine: boolean,
-    newLine: string
-  ): string {
-    if (!aloneOnLine || printed[end] !== ',') fail(COMMENT_PLACE);
-    return comment.join(newLine + indent);
-  }
-
-  // TypeScript 7.1's printer writes `new (a().c)()` as `new a().c()`.
-  // TypeScript 6's factory already added the parentheses.
-  function withCalleeParentheses(node: ts.Node): ts.Node {
-    if (node.kind !== K.NewExpression) return node;
-    const callee = expressionOf(node);
-    let base = callee;
-    while (chainLinkKinds.has(base.kind)) base = expressionOf(base);
-    if (base.kind !== K.CallExpression) return node;
-    return ops.newExpression(
-      ops.parenthesized(callee),
-      listOf(node, 'typeArguments'),
-      listOf(node, 'arguments')
-    );
-  }
-
-  function printBuiltNode(node: ts.Node): string {
-    for (let attempt = 0; ; attempt++) {
-      const tag = `__nx_c${tagCount++}_`;
-      let names = 0;
-      const units: CommentUnit[] = [];
-      const placed = new Set<ts.Node>();
-      const rewrite = (current: ts.Node): ts.Node => {
-        if (leadingComments.has(current) && !placed.has(current)) {
-          fail(COMMENT_PLACE);
-        }
-        const commented = commentedElements(current);
-        for (const element of commented) placed.add(element);
-        const rewritten = withCalleeParentheses(
-          ops.visitEachChild(current, rewrite)
-        );
-        return commented.length
-          ? withCommentSlots(
-              current,
-              rewritten,
-              () => `${tag}${names++}_`,
-              units
-            )
-          : rewritten;
-      };
-      const printed = ops.print(rewrite(node));
-      if (names === 0) return printed;
-      const pattern = new RegExp(`${tag}\\d+_`, 'g');
-      const found: RegExpExecArray[] = [];
-      for (let match = pattern.exec(printed); match;) {
-        found.push(match);
-        match = pattern.exec(printed);
-      }
-      // Built text can hold the placeholder name: print again under a new one.
-      if (found.length !== names) {
-        if (attempt > 5) fail('placeholder collision');
-        continue;
-      }
-      const commentByName = new Map(
-        units.map((unit) => [unit.names[0], unit.comment])
-      );
-      const parts: string[] = [];
-      let pos = 0;
-      for (const match of found) {
-        const comment =
-          commentByName.get(match[0]) ?? fail('placeholder collision');
-        const end = match.index + match[0].length;
-        const lineStart = printed.lastIndexOf('\n', match.index - 1) + 1;
-        const indent = printed.slice(lineStart, match.index);
-        parts.push(
-          printed.slice(pos, match.index),
-          commentText(
-            printed,
-            comment,
-            end,
-            indent,
-            /^[ \t]*$/.test(indent) && lineStart > 0,
-            '\n'
-          )
-        );
-        pos = end + 1;
-      }
-      parts.push(printed.slice(pos));
-      return parts.join('');
+  // The text of an edit is copied from the file, so a comment put on the
+  // edited node would not print.
+  function assertNoLeadingComments(updated: ts.Node): void {
+    if (ops.hasLeadingComments(updated)) {
+      fail('a leading comment on a node edited in place');
     }
   }
 
@@ -1369,6 +1219,7 @@ export function createTypescriptPrinter(
     const rootSource = updateSourceOf(built);
     if (rootSource) {
       assertUpdateSourceInReach(rootSource, where);
+      assertNoLeadingComments(built);
       return editText(rootSource, built);
     }
     for (let attempt = 0; ; attempt++) {
@@ -1377,8 +1228,6 @@ export function createTypescriptPrinter(
       const units: Unit[] = [];
       const replacements = new Map<ts.Node, ts.Node>();
       const seen = new Set<ts.Node>();
-      const commentPlaced = new Set<ts.Node>();
-      const commentHosts = new Set<ts.Node>();
       const collect = (
         node: ts.Node,
         slotWhere: string,
@@ -1388,14 +1237,6 @@ export function createTypescriptPrinter(
           fail(
             `built ${slotWhere} holds a parsed ${kindName(node.kind)} outside a list`
           );
-        }
-        if (leadingComments.has(node) && !commentPlaced.has(node)) {
-          fail(COMMENT_PLACE);
-        }
-        const commented = commentedElements(node);
-        if (commented.length) {
-          commentHosts.add(node);
-          for (const element of commented) commentPlaced.add(element);
         }
         // A node that became a placeholder cannot also print elsewhere.
         if (replacements.has(node)) {
@@ -1407,7 +1248,9 @@ export function createTypescriptPrinter(
           assertUpdateSourceInReach(source, slotWhere);
           const name = `${tag}${names++}_`;
           units.push({ kind: 'update', names: [name], source, updated: node });
-          replacements.set(node, ops.identifier(name));
+          const placeholder = ops.identifier(name);
+          ops.carryLeadingComments(node, placeholder);
+          replacements.set(node, placeholder);
           return;
         }
         if (!builtKinds.has(node.kind)) {
@@ -1466,14 +1309,9 @@ export function createTypescriptPrinter(
       const rewrite = (node: ts.Node): ts.Node => {
         const replacement = replacements.get(node);
         if (replacement) return replacement;
-        const rewritten = ops.visitEachChild(node, rewrite);
-        return commentHosts.has(node)
-          ? withCommentSlots(node, rewritten, () => `${tag}${names++}_`, units)
-          : rewritten;
+        return ops.visitEachChild(node, rewrite);
       };
-      let printed = ops.print(
-        names === 0 && commentHosts.size === 0 ? built : rewrite(built)
-      );
+      let printed = ops.print(names === 0 ? built : rewrite(built));
       if (names === 0) {
         return printed.includes('\n')
           ? printed.replace(/\n/g, newLine + indent())
@@ -1527,20 +1365,6 @@ export function createTypescriptPrinter(
           aloneOnLine = false;
         }
         parts.push(segment);
-        if (unit.kind === 'comment') {
-          parts.push(
-            commentText(
-              printed,
-              unit.comment,
-              to,
-              lineIndent,
-              aloneOnLine && lineStart > 0,
-              newLine
-            )
-          );
-          pos = to + 1;
-          continue;
-        }
         if (unit.kind === 'update') {
           parts.push(editText(unit.source, unit.updated));
           pos = to;
@@ -1619,6 +1443,7 @@ export function createTypescriptPrinter(
     if (isParsed(updated)) fail('the updated node is another parsed node');
     root = original;
     if (updated.kind === original.kind && rowByKind.has(original.kind)) {
+      assertNoLeadingComments(updated);
       return editText(original, updated);
     }
     // A variable statement starts with a keyword, so it cannot continue the
@@ -1653,7 +1478,7 @@ export function createTypescriptPrinter(
       assertOutputParses(original, replacement);
       return replacement;
     },
-    printBuiltNode,
+    printBuiltNode: (node) => ops.print(node),
     addSyntheticLeadingComment,
   };
 }
@@ -1685,24 +1510,21 @@ function createBackendOps(backend: TypescriptBackend): BackendOps {
             undefined,
             factory.createIdentifier(name)
           ),
-        parenthesized: (expression) =>
-          factory.createParenthesizedExpression(expression as ts.Expression),
-        newExpression: (expression, typeArguments, args) =>
-          factory.createNewExpression(
-            expression as ts.Expression,
-            typeArguments as ts.NodeArray<ts.TypeNode> | undefined,
-            args as ts.NodeArray<ts.Expression> | undefined
-          ),
-        objectLiteral: (properties) =>
-          factory.createObjectLiteralExpression(
-            properties as ts.ObjectLiteralElementLike[],
-            true
-          ),
-        arrayLiteral: (elements) =>
-          factory.createArrayLiteralExpression(
-            elements as ts.Expression[],
-            true
-          ),
+        originalNode: (node) => tsModule.getOriginalNode(node),
+        addLeadingComment: (node, kind, text, hasTrailingNewLine) => {
+          tsModule.addSyntheticLeadingComment(
+            node,
+            kind as ts.CommentKind,
+            text,
+            hasTrailingNewLine
+          );
+        },
+        hasLeadingComments: (node) =>
+          !!tsModule.getSyntheticLeadingComments(node)?.length,
+        carryLeadingComments: (from, to) => {
+          const comments = tsModule.getSyntheticLeadingComments(from);
+          if (comments) tsModule.setSyntheticLeadingComments(to, comments);
+        },
       };
     }
     case 'api':
@@ -1721,19 +1543,38 @@ function createApiBackendOps(backend: ApiTypescriptBackend): BackendOps {
     ])
   );
   const identifier = (name: string) => factory.createIdentifier(name);
+  // Created with the first comment, so printing without comments needs none.
+  let emitContext: ApiEmitContext | undefined;
+  const carryLeadingComments = (from: ts.Node, to: ts.Node) => {
+    const context = emitContext;
+    if (!context) return;
+    const comments = context.getSyntheticLeadingComments(from as never);
+    if (comments) {
+      context.setSyntheticLeadingComments(to as never, [...comments]);
+    }
+  };
   return {
     optionalChain: backend.ast.NodeFlags.OptionalChain,
     print: (node) =>
-      withTypescriptApi(backend, (api) => api.printer.printNode(node as never)),
-    visitEachChild: (node, visit) =>
-      visitor.visitEachChild(node as never, visit as never) as never,
+      withTypescriptApi(backend, (api) =>
+        api.printer.printNode(node as never, { emitContext })
+      ),
+    visitEachChild: (node, visit) => {
+      const rebuilt: ts.Node = visitor.visitEachChild(
+        node as never,
+        visit as never
+      ) as never;
+      // TypeScript 6 copies the comments to the rebuilt node, 7.1 does not.
+      if (rebuilt !== node) carryLeadingComments(node, rebuilt);
+      return rebuilt;
+    },
     identifier: (name) => identifier(name) as never,
     shorthandProperty: (name) =>
       factory.createShorthandPropertyAssignment(
         undefined,
         identifier(name),
         undefined,
-        undefined as never
+        undefined
       ) as never,
     importSpecifier: (name) =>
       factory.createImportSpecifier(
@@ -1741,17 +1582,21 @@ function createApiBackendOps(backend: ApiTypescriptBackend): BackendOps {
         undefined,
         identifier(name)
       ) as never,
-    parenthesized: (expression) =>
-      factory.createParenthesizedExpression(expression as never) as never,
-    newExpression: (expression, typeArguments, args) =>
-      factory.createNewExpression(
-        expression as never,
-        typeArguments as never,
-        args as never
-      ) as never,
-    objectLiteral: (properties) =>
-      factory.createObjectLiteralExpression(properties as never, true) as never,
-    arrayLiteral: (elements) =>
-      factory.createArrayLiteralExpression(elements as never, true) as never,
+    originalNode: (node) => backend.ast.getOriginalNode(node as never) as never,
+    addLeadingComment: (node, kind, text, hasTrailingNewLine) => {
+      emitContext ??= withTypescriptApi(backend, (api) =>
+        api.printer.createEmitContext()
+      );
+      emitContext.addSyntheticLeadingComment(
+        node as never,
+        kind as never,
+        text,
+        hasTrailingNewLine ?? false,
+        false
+      );
+    },
+    hasLeadingComments: (node) =>
+      !!emitContext?.getSyntheticLeadingComments(node as never)?.length,
+    carryLeadingComments,
   };
 }

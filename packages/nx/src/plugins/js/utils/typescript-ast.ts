@@ -11,20 +11,14 @@ import {
 } from './typescript-backend';
 import {
   createTypescriptPrinter,
-  recordUpdateOrigin,
   type TypescriptPrinter,
 } from './typescript-printer';
 
 /** @ts-ignore resolves only when `typescript` is >= 7.1 */
-type ApiDiagnostic = import('typescript/sync').Diagnostic;
-/** @ts-ignore resolves only when `typescript` is >= 7.1 */
 type ApiProgram = import('typescript/sync').Program;
 
-// TypeScript 6 guards that TypeScript 7.1 exports under another name, and
-// `isFunctionLike`, which the adapter builds from `isFunctionLikeDeclaration`
-// and the signature kinds.
+// TypeScript 6 guards that TypeScript 7.1 exports under another name.
 type RenamedNodeGuard =
-  | 'isFunctionLike'
   | 'isMethodSignature'
   | 'isParameter'
   | 'isPropertySignature'
@@ -112,13 +106,14 @@ const divergentNodeGuards = [
   'isConciseBody',
   'isDeclarationName',
   'isDestructuringAssignment',
+  'isEmptyBindingElement',
   'isExpression',
   'isForInitializer',
   'isLiteralExpression',
   'isLiteralTypeLiteral',
-  'isModuleBody',
   'isPropertyName',
   'isPropertyNameLiteral',
+  'isRestParameter',
   'isStatement',
   'isTypeNode',
   'isValidTypeOnlyAliasUseSite',
@@ -327,10 +322,13 @@ export function printNodeUpdate(
 }
 
 /**
- * Stands in for `ts.addSyntheticLeadingComment`, which TypeScript 7.1 lacks.
- * Pass the adapter's `SyntaxKind.SingleLineCommentTrivia`. The comment prints
- * on its own line above `node`, which has to be an element of a built
- * multi-line object or array literal.
+ * `ts.addSyntheticLeadingComment` for the workspace's TypeScript. Pass the
+ * adapter's `SyntaxKind.SingleLineCommentTrivia` or `MultiLineCommentTrivia`.
+ * Throws for a parsed node, whose text is copied rather than printed. For the
+ * same reason, {@link printNodeUpdate} throws for a comment on a node it edits
+ * in place, such as an update of a parsed list element or a built node that
+ * takes the place of a parsed one of its kind in a list. Comments on the nodes
+ * it prints, such as a new list element, print.
  */
 export function addSyntheticLeadingComment<T extends ts.Node>(
   node: T,
@@ -564,53 +562,6 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
     Object.entries(astGuards).filter(([name]) => !divergent.has(name))
   );
   const { NodeFlags, ScriptKind, SyntaxKind, TokenFlags } = ast;
-  // The kinds TypeScript 6's `isFunctionLike` adds to function declarations.
-  const signatureKinds = new Set<number>(
-    [
-      'CallSignature',
-      'ConstructSignature',
-      'ConstructorType',
-      'FunctionType',
-      'IndexSignature',
-      'JSDocFunctionType',
-      'JSDocSignature',
-      'MethodSignature',
-    ]
-      .map((name) => SyntaxKind[name as keyof typeof SyntaxKind])
-      .filter((kind) => kind !== undefined)
-  );
-  // The kinds TypeScript 6's `canHaveModifiers` accepts.
-  const modifiableKinds = new Set<number>(
-    [
-      'TypeParameter',
-      'Parameter',
-      'PropertySignature',
-      'PropertyDeclaration',
-      'MethodSignature',
-      'MethodDeclaration',
-      'Constructor',
-      'GetAccessor',
-      'SetAccessor',
-      'IndexSignature',
-      'ConstructorType',
-      'FunctionExpression',
-      'ArrowFunction',
-      'ClassExpression',
-      'VariableStatement',
-      'FunctionDeclaration',
-      'ClassDeclaration',
-      'InterfaceDeclaration',
-      'TypeAliasDeclaration',
-      'EnumDeclaration',
-      'ModuleDeclaration',
-      'ImportEqualsDeclaration',
-      'ImportDeclaration',
-      'ExportAssignment',
-      'ExportDeclaration',
-    ].map((name) => SyntaxKind[name as keyof typeof SyntaxKind])
-  );
-  const canHaveModifiers = (node: { kind: number }) =>
-    modifiableKinds.has(node.kind);
 
   const createSourceFile = (
     fileName: string,
@@ -651,57 +602,10 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
     (typeof index === 'number'
       ? f.createNumericLiteral(String(index), TokenFlags.None)
       : index) as never;
-  // TypeScript 6 parenthesizes `&&` or `||` mixed with `??`, which is a syntax
-  // error without parentheses.
-  const logicalOperators = new Set<number>([
-    SyntaxKind.AmpersandAmpersandToken,
-    SyntaxKind.BarBarToken,
-  ]);
-  const withMixedOperatorParentheses = (
-    operator: number,
-    operand: { kind: number; operatorToken?: { kind: number } }
-  ) => {
-    const operandOperator =
-      operand.kind === SyntaxKind.BinaryExpression
-        ? operand.operatorToken?.kind
-        : undefined;
-    const mixed =
-      operandOperator !== undefined &&
-      (operator === SyntaxKind.QuestionQuestionToken
-        ? logicalOperators.has(operandOperator)
-        : operandOperator === SyntaxKind.QuestionQuestionToken &&
-          logicalOperators.has(operator));
-    return (
-      mixed ? f.createParenthesizedExpression(operand as never) : operand
-    ) as never;
-  };
-  const recordingOrigin =
-    <A extends unknown[]>(update: (node: never, ...args: A) => unknown) =>
-    (node: never, ...args: A) => {
-      const updated = update(node, ...args);
-      recordUpdateOrigin(updated as ts.Node, node);
-      return updated;
-    };
   const factory = {
     createArrayLiteralExpression: (elements?: never[], multiLine?: boolean) =>
       f.createArrayLiteralExpression(elements ?? [], multiLine),
-    createArrowFunction: (
-      modifiers: never,
-      typeParameters: never,
-      parameters: never,
-      type: never,
-      equalsGreaterThanToken: never,
-      body: never
-    ) =>
-      f.createArrowFunction(
-        modifiers,
-        typeParameters,
-        parameters,
-        type,
-        equalsGreaterThanToken ??
-          f.createToken(SyntaxKind.EqualsGreaterThanToken),
-        body
-      ),
+    createArrowFunction: f.createArrowFunction,
     createAwaitExpression: f.createAwaitExpression,
     createBinaryExpression: (left: never, operator: unknown, right: never) => {
       const operatorToken = (
@@ -711,10 +615,10 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
       ) as { kind: number };
       return f.createBinaryExpression(
         undefined,
-        withMixedOperatorParentheses(operatorToken.kind, left),
+        left,
         undefined,
         operatorToken as never,
-        withMixedOperatorParentheses(operatorToken.kind, right)
+        right
       );
     },
     createBindingElement: (
@@ -767,7 +671,7 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
       f.createExportAssignment(
         modifiers,
         isExportEquals,
-        undefined as never,
+        undefined,
         expression
       ),
     createExpressionStatement: f.createExpressionStatement,
@@ -841,7 +745,7 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
         undefined,
         asIdentifier(name),
         undefined,
-        undefined as never,
+        undefined,
         initializer
       ),
     createSpreadAssignment: f.createSpreadAssignment,
@@ -877,46 +781,35 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
           ? f.createVariableDeclarationList(declarationList, NodeFlags.None)
           : declarationList) as never
       ),
-    updateArrayLiteralExpression: recordingOrigin(
-      f.updateArrayLiteralExpression
-    ),
-    updateCallExpression: recordingOrigin(
-      (
-        node: { questionDotToken?: unknown },
-        expression: never,
-        typeArguments: never,
-        args: never[]
-      ) =>
-        f.updateCallExpression(
-          node as never,
-          expression,
-          node.questionDotToken as never,
-          typeArguments,
-          args
-        )
-    ),
-    updateImportDeclaration: recordingOrigin(f.updateImportDeclaration),
-    updateNamedImports: recordingOrigin(f.updateNamedImports),
-    updateNewExpression: recordingOrigin(f.updateNewExpression),
-    updateObjectLiteralExpression: recordingOrigin(
-      f.updateObjectLiteralExpression
-    ),
+    updateArrayLiteralExpression: f.updateArrayLiteralExpression,
+    updateCallExpression: (
+      node: { questionDotToken?: unknown },
+      expression: never,
+      typeArguments: never,
+      args: never[]
+    ) =>
+      f.updateCallExpression(
+        node as never,
+        expression,
+        node.questionDotToken as never,
+        typeArguments,
+        args
+      ),
+    updateImportDeclaration: f.updateImportDeclaration,
+    updateNamedImports: f.updateNamedImports,
+    updateNewExpression: f.updateNewExpression,
+    updateObjectLiteralExpression: f.updateObjectLiteralExpression,
   } satisfies Record<keyof TypescriptFactory, unknown>;
 
   // 7.1 nodes have TypeScript 6's shape for what Nx reads, but not its
   // declared types.
   return {
     ...sharedGuards,
-    isFunctionLike: (node: { kind: number } | undefined) =>
-      node !== undefined &&
-      (astGuards.isFunctionLikeDeclaration(node as never) ||
-        signatureKinds.has(node.kind)),
     isMethodSignature: astGuards.isMethodSignatureDeclaration,
     isParameter: astGuards.isParameterDeclaration,
     isPropertySignature: astGuards.isPropertySignatureDeclaration,
     isStringLiteralLike: astGuards.isStringLiteralLikeNode,
     isTypeAssertionExpression: astGuards.isTypeAssertion,
-    canHaveModifiers,
     createScanner: (
       _languageVersion: unknown,
       skipTrivia: boolean,
@@ -939,18 +832,12 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
       cbNode: unknown,
       cbNodes?: unknown
     ) => node?.forEachChild(cbNode, cbNodes),
-    getModifiers: (node: {
-      kind: number;
-      modifiers?: readonly { kind: number }[];
-    }) => {
-      if (!canHaveModifiers(node)) {
-        return undefined;
-      }
-      const modifiers = node.modifiers?.filter((modifier) =>
-        astGuards.isModifier(modifier as never)
-      );
-      return modifiers?.length ? modifiers : undefined;
-    },
+    // TypeScript 7.1 also returns modifiers the parser rejected, such as
+    // `public` on a property assignment. TypeScript 6 returns none there.
+    getModifiers: (node: { getModifiers(): unknown }) =>
+      astGuards.canHaveModifiers(node as never)
+        ? node.getModifiers()
+        : undefined,
     factory,
     getJSDocTags: ast.getJSDocTags,
     getLeadingCommentRanges: ast.getLeadingCommentRanges,
@@ -1001,23 +888,8 @@ function getApiSyntaxErrors(
   return withSingleFileProgram(backend, filePath, content, (program) =>
     program
       .getSyntacticDiagnostics(filePath)
-      .map((diagnostic) => flattenApiDiagnosticMessage(diagnostic, ' '))
+      .map((diagnostic) =>
+        backend.sync.flattenDiagnosticMessage(diagnostic, ' ')
+      )
   );
-}
-
-/**
- * The message of a TypeScript 7.1 diagnostic with its chain, as TypeScript 6's
- * `flattenDiagnosticMessageText(messageText, newLine)` returns it.
- */
-export function flattenApiDiagnosticMessage(
-  diagnostic: ApiDiagnostic,
-  newLine: string,
-  indent = 0
-): string {
-  let result = indent ? newLine + '  '.repeat(indent) : '';
-  result += diagnostic.text;
-  for (const child of diagnostic.messageChain ?? []) {
-    result += flattenApiDiagnosticMessage(child, newLine, indent + 1);
-  }
-  return result;
 }

@@ -278,7 +278,6 @@ export {
   findMatchingTargetNames,
   findProjectForPath,
   findProjectsNpmDependencies,
-  flattenApiDiagnosticMessage,
   flushChanges,
   forceRegisterEsmLoader,
   generatePrunedDeployOutput,
