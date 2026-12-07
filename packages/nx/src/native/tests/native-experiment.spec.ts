@@ -1,4 +1,4 @@
-import { nativeExperimentEnabled } from './native-experiment';
+import { nativeExperimentEnabled } from '../index';
 
 describe('nativeExperimentEnabled', () => {
   const original = process.env.NX_NATIVE_EXPERIMENT;

@@ -6,7 +6,7 @@ import { join } from 'path';
 import { startAnalytics } from '../../analytics';
 import { coerceToError } from '../../project-graph/error-types';
 import { hashArray } from '../../hasher/file-hasher';
-import { hashFile } from '../../native';
+import { hashFile, nativeExperimentEnabled } from '../../native';
 import { fileSignature } from '../../utils/file-signature';
 import {
   consumeMessagesFromSocket,
@@ -16,7 +16,6 @@ import {
 } from '../../utils/consume-messages-from-socket';
 import '../../utils/perf-logging';
 import { nxVersion } from '../../utils/versions';
-import { nativeExperimentEnabled } from '../../utils/native-experiment';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { getDaemonProcessIdSync, writeDaemonJsonProcessCache } from '../cache';
 import { isNxVersionMismatch } from '../is-nx-version-mismatch';

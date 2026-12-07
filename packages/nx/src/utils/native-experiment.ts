@@ -1,1 +1,0 @@
-export { nativeExperimentEnabled } from '../native';

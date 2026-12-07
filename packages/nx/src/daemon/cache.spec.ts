@@ -1,6 +1,6 @@
 import type { Mock } from 'vitest';
 import { readJsonFile } from '../utils/fileutils';
-import { nativeExperimentEnabled } from '../utils/native-experiment';
+import { nativeExperimentEnabled } from '../native';
 import { nxVersion } from '../utils/versions';
 import { readDaemonProcessJsonCache } from './cache';
 import {
@@ -14,7 +14,8 @@ vi.mock('../utils/fileutils', async () => ({
   ...(await vi.importActual('../utils/fileutils')),
   readJsonFile: vi.fn(),
 }));
-vi.mock('../utils/native-experiment', () => ({
+vi.mock('../native', async () => ({
+  ...(await vi.importActual('../native')),
   nativeExperimentEnabled: vi.fn(),
 }));
 

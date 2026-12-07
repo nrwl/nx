@@ -3,7 +3,7 @@ import { join } from 'path';
 import { DAEMON_DIR_FOR_CURRENT_WORKSPACE } from './tmp-dir';
 import { readJsonFile, writeJsonFileAsync } from '../utils/fileutils';
 import { nxVersion } from '../utils/versions';
-import { nativeExperimentEnabled } from '../utils/native-experiment';
+import { nativeExperimentEnabled } from '../native';
 import { clientLogger } from './logger';
 import {
   DaemonMismatchError,
