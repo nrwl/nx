@@ -354,10 +354,6 @@ pub struct ChangeBatch {
     pub created_files: Vec<FileData>,
     pub updated_files: Vec<FileData>,
     pub deleted_files: Vec<String>,
-    /// A changed path is a `.gitignore` or `.nxignore`, so the ignore rules
-    /// built from the last walk no longer match the disk. `.git/info/exclude`
-    /// and the global excludes file are never watched, so they never set it.
-    pub ignore_rules_changed: bool,
 }
 
 impl ChangeBatch {
@@ -390,6 +386,26 @@ impl Change {
             path: String::new(),
             kind: ChangeKind::Rescan,
         }
+    }
+
+    /// Whether this needs a re-walk: the reporter lost events, or it edits an
+    /// ignore file in a directory the walk enters, whose rules are fixed per walk.
+    /// `.git/info/exclude` and the global excludes file are never watched.
+    fn needs_walk(&self, policy: Option<&Policy>) -> bool {
+        if self.kind == ChangeKind::Rescan {
+            return true;
+        }
+        let Some(admits) = policy else {
+            return false;
+        };
+        if !is_ignore_file(&self.path) {
+            return false;
+        }
+        let dir = Path::new(&self.path)
+            .parent()
+            .and_then(Path::to_str)
+            .unwrap_or_default();
+        dir.is_empty() || admits(dir, true)
     }
 }
 
@@ -427,7 +443,6 @@ fn outcomes_to_batch(outcomes: Outcomes, seq: u64) -> ChangeBatch {
         ..Default::default()
     };
     for (file, outcome) in outcomes {
-        batch.ignore_rules_changed |= is_ignore_file(&file);
         match outcome {
             Outcome::Created(hash) => batch.created_files.push(FileData { file, hash }),
             Outcome::Updated(hash) => batch.updated_files.push(FileData { file, hash }),
@@ -523,15 +538,15 @@ enum Phase {
     Ready,
 }
 
-/// Whether a reported write to a workspace-relative path belongs in the
-/// files. A watching context has one: its watch admits more than the files
+/// Whether a workspace-relative path, a directory when the flag says so, is
+/// one a walk keeps. A watching context has one: its watch admits more than the files
 /// should hold, so the ignore rules apply here, at the one place a path enters
 /// the files, rather than at the watch. Caller-supplied updates are held to
 /// the same rule, so the files never diverge from what a walk would find. A
 /// context without a watch has none and trusts its callers as before. A
 /// watching context builds it from each walk's ignore files as the walk lands,
 /// so it is in place before anything is applied.
-type Policy = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+type Policy = Arc<dyn Fn(&str, bool) -> bool + Send + Sync>;
 
 struct State {
     phase: Phase,
@@ -677,9 +692,10 @@ impl FileState {
 
     /// Adopts a walk's result and reports what it changed: the diff against
     /// the list it replaces (none for the first walk), with the changes queued
-    /// during the walk applied on top. A rescan queued during the walk walks
-    /// again: the events it stands for may have been lost after the walk
-    /// passed their directories. Wakes every waiting reader once current.
+    /// during the walk applied on top. A queued change that needs a walk walks
+    /// again: the events a rescan stands for may have been lost after the walk
+    /// passed their directories, and the walk may have read an ignore file
+    /// before its edit. Wakes every waiting reader once current.
     fn finish_walk(
         &self,
         workspace_root: &Path,
@@ -727,8 +743,9 @@ impl FileState {
             if policy.is_some() {
                 state.policy = policy;
             }
-            if state.queued.iter().any(|c| c.kind == ChangeKind::Rescan) {
-                state.queued.retain(|c| c.kind != ChangeKind::Rescan);
+            let policy = state.policy.clone();
+            if state.queued.iter().any(|c| c.needs_walk(policy.as_ref())) {
+                state.queued.retain(|c| !c.needs_walk(policy.as_ref()));
                 let watching = state.watching;
                 drop(state);
                 initial = false;
@@ -817,7 +834,7 @@ impl FileState {
     }
 
     /// Applies reported changes, consulting the disk for each, and says what
-    /// really changed. A rescan re-walks instead, under `Scanning` so anything
+    /// really changed. A change that needs a walk re-walks instead, under `Scanning` so anything
     /// reported meanwhile queues rather than racing the walk.
     fn ingest(
         &self,
@@ -858,7 +875,7 @@ impl FileState {
         if changes.is_empty() {
             return ChangeBatch::default();
         }
-        if changes.iter().any(|c| c.kind == ChangeKind::Rescan) {
+        if changes.iter().any(|c| c.needs_walk(state.policy.as_ref())) {
             // Walk before locking: the walk is the slow part and readers should
             // not block on it any longer than the phase already makes them.
             state.phase = Phase::Scanning;
@@ -977,7 +994,7 @@ fn apply(state: &mut State, workspace_root: &Path, changes: Vec<Change>) -> Outc
     let hashed: Vec<(&Change, String)> = changes
         .par_iter()
         .filter(|c| matches!(c.kind, ChangeKind::Created | ChangeKind::Updated))
-        .filter(|c| policy.as_ref().is_none_or(|admits| admits(&c.path)))
+        .filter(|c| policy.as_ref().is_none_or(|admits| admits(&c.path, false)))
         .filter_map(|change| {
             let full_path = workspace_root.join(&change.path);
             let Ok(content) = std::fs::read(&full_path) else {
@@ -1294,8 +1311,8 @@ impl WorkspaceContext {
         ignore_files.extend(parent_gitignore_files(&origin).into_iter().flatten());
         let filter = create_filter(&origin_str, &globs, Some(ignore_files))
             .map_err(|e| format!("failed to build the workspace ignore rules: {e}"))?;
-        Ok(Arc::new(move |path: &str| {
-            filter.admits(&origin.join(path), false)
+        Ok(Arc::new(move |path: &str, is_dir: bool| {
+            filter.admits(&origin.join(path), is_dir)
         }))
     }
 
@@ -2599,47 +2616,6 @@ mod tests {
     }
 
     #[test]
-    fn a_batch_says_when_an_ignore_file_changed() {
-        let temp = TempDir::new().unwrap();
-        temp.child("a.txt").write_str("a").unwrap();
-        temp.child("pkg/.gitignore").write_str("dist\n").unwrap();
-        temp.child("pkg/.ignore").write_str("dist\n").unwrap();
-        temp.child(".nxignore").write_str("tmp\n").unwrap();
-        let cache = TempDir::new().unwrap();
-        let ctx = context(&temp, &cache);
-        files_of(&ctx);
-
-        temp.child("a.txt").write_str("changed").unwrap();
-        let ordinary = ctx.incremental_update(vec!["a.txt".into()], vec![]);
-        assert!(
-            !ordinary.is_empty() && !ordinary.ignore_rules_changed,
-            "got {ordinary:?}"
-        );
-
-        temp.child("pkg/.ignore").write_str("out\n").unwrap();
-        let not_read = ctx.incremental_update(vec!["pkg/.ignore".into()], vec![]);
-        assert!(
-            !not_read.is_empty() && !not_read.ignore_rules_changed,
-            "the walk reads no rules from .ignore; got {not_read:?}"
-        );
-
-        temp.child("pkg/.gitignore").write_str("dist\n").unwrap();
-        let no_op = ctx.incremental_update(vec!["pkg/.gitignore".into()], vec![]);
-        assert!(
-            no_op.is_empty() && !no_op.ignore_rules_changed,
-            "got {no_op:?}"
-        );
-
-        temp.child("pkg/.gitignore").write_str("out\n").unwrap();
-        let nested = ctx.incremental_update(vec!["pkg/.gitignore".into()], vec![]);
-        assert!(nested.ignore_rules_changed, "got {nested:?}");
-
-        std::fs::remove_file(temp.path().join(".nxignore")).unwrap();
-        let deleted = ctx.incremental_update(vec![], vec![".nxignore".into()]);
-        assert!(deleted.ignore_rules_changed, "got {deleted:?}");
-    }
-
-    #[test]
     fn deleting_a_directory_removes_every_file_under_it_and_names_each() {
         let temp = workspace_with(&[
             "libs/a/x.ts",
@@ -2789,6 +2765,46 @@ mod tests {
             names_of(&ctx) == vec!["src/b.ts"]
         });
         assert_eq!(ctx.change_seq(), scanned + 2);
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn only_an_ignore_file_the_walk_reads_needs_a_walk() {
+        let temp = workspace_with(&["pkg/a.ts"]);
+        temp.child(".gitignore").write_str("cache\n").unwrap();
+        let policy = WorkspaceContext::workspace_policy(temp.path(), None).unwrap();
+        let change = |path: &str, kind| Change {
+            path: path.into(),
+            kind,
+        };
+        let needs = |path: &str| change(path, ChangeKind::Updated).needs_walk(Some(&policy));
+
+        assert!(needs(".gitignore"));
+        assert!(needs("pkg/.nxignore"));
+        assert!(change("pkg/.gitignore", ChangeKind::Deleted).needs_walk(Some(&policy)));
+        assert!(!needs("cache/.gitignore"), "the walk never enters cache");
+        assert!(!needs("node_modules/dep/.gitignore"));
+        assert!(!needs("pkg/.ignore"));
+        assert!(!needs("pkg/a.ts"));
+        assert!(
+            !change(".gitignore", ChangeKind::Updated).needs_walk(None),
+            "a context without a watch applies no rules of its own"
+        );
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn editing_an_ignore_file_re_walks_under_the_new_rules() {
+        let temp = workspace_with(&["a.ts", "dist/out.js"]);
+        temp.child(".gitignore").write_str("dist\n").unwrap();
+        let cache = TempDir::new().unwrap();
+        let ctx = watching_context(&temp, &cache);
+        assert_eq!(names_of(&ctx), vec![".gitignore", "a.ts"]);
+
+        temp.child(".gitignore").write_str("a.ts\n").unwrap();
+        wait_until("the files never took up the new rules", || {
+            names_of(&ctx) == vec![".gitignore", "dist/out.js"]
+        });
     }
 
     #[test]

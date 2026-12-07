@@ -706,12 +706,6 @@ export interface ChangeBatch {
   createdFiles: Array<FileData>
   updatedFiles: Array<FileData>
   deletedFiles: Array<string>
-  /**
-   * A changed path is a `.gitignore` or `.nxignore`, so the ignore rules
-   * built from the last walk no longer match the disk. `.git/info/exclude`
-   * and the global excludes file are never watched, so they never set it.
-   */
-  ignoreRulesChanged: boolean
 }
 
 /** How git saw a changed file between the two ends of the diff. */

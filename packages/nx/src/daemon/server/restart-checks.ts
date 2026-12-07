@@ -40,17 +40,6 @@ export function changedPaths(batch: ChangeBatch): string[] {
 }
 
 /**
- * The ignore rules are fixed when the workspace context walks, so an
- * ignore-file edit needs a daemon restart to take effect. True when it stopped
- * the daemon.
- */
-export function restartDaemonIfIgnoreRulesChanged(batch: ChangeBatch): boolean {
-  if (!batch.ignoreRulesChanged) return false;
-  stopDaemon('Stopping the daemon the set of ignored files changed (native)');
-  return true;
-}
-
-/**
  * Stops this daemon when the events show another process has written the
  * daemon's process file. True when it stopped the daemon.
  */

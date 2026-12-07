@@ -4,6 +4,7 @@ use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
+use std::time::SystemTime;
 
 use notify::event::{CreateKind, ModifyKind, RemoveKind, RenameMode};
 use notify::{Event, EventKind};
@@ -261,10 +262,10 @@ pub(super) fn transform_event_to_watch_events(
     }
 }
 
-/// The ignore rules `folder_events` applies, built once per workspace root.
-/// The root `.nxignore` is read at first use; a change to it restarts the
-/// daemon, so the rules never go stale under it.
+/// The ignore rules `folder_events` applies, cached per workspace root and
+/// rebuilt when the root `.nxignore`'s stamp changes.
 struct FolderEventRules {
+    stamp: Option<(SystemTime, u64)>,
     nxignore: ignore::gitignore::Gitignore,
     hardcoded: std::sync::Arc<crate::native::glob::NxGlobSet>,
 }
@@ -276,14 +277,20 @@ fn folder_event_rules(origin: &str) -> anyhow::Result<Arc<FolderEventRules>> {
 
     static RULES: OnceLock<RwLock<HashMap<String, Arc<FolderEventRules>>>> = OnceLock::new();
     let cache = RULES.get_or_init(Default::default);
-    if let Some(rules) = cache.read().get(origin) {
+    let nxignore = Path::new(origin).join(".nxignore");
+    let stamp = fs::metadata(&nxignore)
+        .ok()
+        .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
+    if let Some(rules) = cache.read().get(origin)
+        && rules.stamp == stamp
+    {
         return Ok(Arc::clone(rules));
     }
 
     let mut builder = GitignoreBuilder::new(origin);
-    let origin_path: &Path = origin.as_ref();
-    builder.add(origin_path.join(".nxignore"));
+    builder.add(nxignore);
     let rules = Arc::new(FolderEventRules {
+        stamp,
         nxignore: builder.build()?,
         hardcoded: build_glob_set(HARDCODED_IGNORE_PATTERNS)?,
     });
@@ -382,6 +389,7 @@ fn relative_to_origin(path: &Path, origin: &str) -> PathBuf {
 mod tests {
     use super::*;
     use crate::native::watch::watch_filterer::create_filter;
+    use tempfile::TempDir;
 
     #[test]
     fn a_folder_walk_reports_only_what_the_filter_admits() {
@@ -417,6 +425,36 @@ mod tests {
         assert_eq!(
             reported,
             vec!["tmp/data/d/server-process.json", "tmp/keep.txt"]
+        );
+    }
+
+    fn created_under(dir: &Path, origin: &str) -> Vec<String> {
+        let mut paths: Vec<String> =
+            folder_events(dir, origin, &create_filter(origin, &[], None).unwrap())
+                .unwrap()
+                .into_iter()
+                .map(|event| event.path.to_string_lossy().replace('\\', "/"))
+                .collect();
+        paths.sort();
+        paths
+    }
+
+    #[test]
+    fn folder_events_follow_an_edited_root_nxignore() {
+        let temp = TempDir::new().unwrap();
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let origin = root.to_str().unwrap();
+        fs::create_dir_all(root.join("pkg")).unwrap();
+        fs::write(root.join("pkg/a.ts"), "a").unwrap();
+        fs::write(root.join("pkg/b.tmp"), "b").unwrap();
+
+        fs::write(root.join(".nxignore"), "*.tmp\n").unwrap();
+        assert_eq!(created_under(&root.join("pkg"), origin), vec!["pkg/a.ts"]);
+
+        fs::write(root.join(".nxignore"), "").unwrap();
+        assert_eq!(
+            created_under(&root.join("pkg"), origin),
+            vec!["pkg/a.ts", "pkg/b.tmp"]
         );
     }
 }
