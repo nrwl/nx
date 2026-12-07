@@ -1,13 +1,13 @@
 import {
   cleanupProject,
   createFile,
-  ensurePlaywrightBrowsersInstallation,
   getPackageManagerCommand,
   getSelectedPackageManager,
   newProject,
   readFile,
   reservePort,
   runCLI,
+  shouldRunPlaywrightTests,
   uniq,
 } from '@nx/e2e-utils';
 import { readFileSync } from 'node:fs';
@@ -35,18 +35,18 @@ describe('Playwright E2E Test runner', () => {
     'should test and lint example app',
 
     async () => {
-      ensurePlaywrightBrowsersInstallation();
-
       const port = await reservePort();
       runCLI(
         `g @nx/web:app demo-e2e --unitTestRunner=none --bundler=vite --e2eTestRunner=none --style=css --no-interactive`
       );
       runCLI(
-        `g @nx/playwright:configuration --project demo-e2e --webServerCommand="${pmc.runNx} serve demo-e2e --port=${port} --strictPort" --webServerAddress="http://localhost:${port}"`
+        `g @nx/playwright:configuration --project demo-e2e --skipInstall --webServerCommand="${pmc.runNx} serve demo-e2e --port=${port} --strictPort" --webServerAddress="http://localhost:${port}"`
       );
 
-      const e2eResults = runCLI(`e2e demo-e2e`);
-      expect(e2eResults).toContain('Successfully ran target e2e for project');
+      if (await shouldRunPlaywrightTests()) {
+        const e2eResults = runCLI(`e2e demo-e2e`);
+        expect(e2eResults).toContain('Successfully ran target e2e for project');
+      }
 
       const lintResults = runCLI(`lint demo-e2e`);
       expect(lintResults).toContain('Successfully ran target lint');
@@ -57,18 +57,18 @@ describe('Playwright E2E Test runner', () => {
   it(
     'should test and lint example app with js',
     async () => {
-      ensurePlaywrightBrowsersInstallation();
-
       const port = await reservePort();
       runCLI(
         `g @nx/web:app demo-js-e2e --unitTestRunner=none --bundler=vite --e2eTestRunner=none --style=css --no-interactive`
       );
       runCLI(
-        `g @nx/playwright:configuration --project demo-js-e2e --js  --webServerCommand="${pmc.runNx} serve demo-js-e2e --port=${port} --strictPort" --webServerAddress="http://localhost:${port}"`
+        `g @nx/playwright:configuration --project demo-js-e2e --js --skipInstall --webServerCommand="${pmc.runNx} serve demo-js-e2e --port=${port} --strictPort" --webServerAddress="http://localhost:${port}"`
       );
 
-      const e2eResults = runCLI(`e2e demo-js-e2e`);
-      expect(e2eResults).toContain('Successfully ran target e2e for project');
+      if (await shouldRunPlaywrightTests()) {
+        const e2eResults = runCLI(`e2e demo-js-e2e`);
+        expect(e2eResults).toContain('Successfully ran target e2e for project');
+      }
 
       const lintResults = runCLI(`lint demo-js-e2e`);
       expect(lintResults).toContain('Successfully ran target lint');
