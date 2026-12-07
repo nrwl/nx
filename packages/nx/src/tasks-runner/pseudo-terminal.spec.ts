@@ -14,6 +14,7 @@ import {
   createPseudoTerminal,
   PseudoTerminal,
   PseudoTtyProcess,
+  supportedPtyPlatform,
 } from './pseudo-terminal';
 
 function linuxPtyFds(): Set<string> | undefined {
@@ -168,4 +169,32 @@ describe('PseudoTerminal', () => {
       expect(code).toEqual(0);
     });
   }
+});
+
+describe('supportedPtyPlatform', () => {
+  it('uses a pty on windows 1809 and later by default', () => {
+    expect(supportedPtyPlatform('win32', '10.0.17763', {})).toBe(true);
+    expect(supportedPtyPlatform('win32', '10.0.26100', {})).toBe(true);
+  });
+
+  it('does not use a pty on windows before 1809', () => {
+    expect(supportedPtyPlatform('win32', '10.0.17134', {})).toBe(false);
+    expect(supportedPtyPlatform('win32', '6.3', {})).toBe(false);
+  });
+
+  it('lets NX_WINDOWS_PTY_SUPPORT=false opt out on windows', () => {
+    expect(
+      supportedPtyPlatform('win32', '10.0.26100', {
+        NX_WINDOWS_PTY_SUPPORT: 'false',
+      })
+    ).toBe(false);
+  });
+
+  it('ignores NX_WINDOWS_PTY_SUPPORT elsewhere', () => {
+    expect(
+      supportedPtyPlatform('linux', '6.8.0', {
+        NX_WINDOWS_PTY_SUPPORT: 'false',
+      })
+    ).toBe(true);
+  });
 });
