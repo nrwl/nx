@@ -7,6 +7,11 @@ import { getInstalledPackageVersionFromGraph } from '@nx/devkit/internal';
 import { clean, coerce, major } from 'semver';
 import {
   // v58 versions
+  expoRouterV58Version,
+  expoLinkingV58Version,
+  expoConstantsV58Version,
+  reactNativeScreensV58Version,
+  reactNativeSafeAreaContextV58Version,
   expoV58Version,
   expoV58SplashScreenVersion,
   expoV58StatusBarVersion,
@@ -26,6 +31,11 @@ import {
   reactTestRendererV58Version,
   reactNativeSvgV58Version,
   // v57 versions
+  expoRouterV57Version,
+  expoLinkingV57Version,
+  expoConstantsV57Version,
+  reactNativeScreensV57Version,
+  reactNativeSafeAreaContextV57Version,
   expoV57Version,
   expoV57SplashScreenVersion,
   expoV57StatusBarVersion,
@@ -45,6 +55,11 @@ import {
   reactTestRendererV57Version,
   reactNativeSvgV57Version,
   // v56 versions
+  expoRouterV56Version,
+  expoLinkingV56Version,
+  expoConstantsV56Version,
+  reactNativeScreensV56Version,
+  reactNativeSafeAreaContextV56Version,
   expoV56Version,
   expoV56SplashScreenVersion,
   expoV56StatusBarVersion,
@@ -63,6 +78,11 @@ import {
   reactNativeWebV56Version,
   reactTestRendererV56Version,
   // v55 versions
+  expoRouterV55Version,
+  expoLinkingV55Version,
+  expoConstantsV55Version,
+  reactNativeScreensV55Version,
+  reactNativeSafeAreaContextV55Version,
   expoV55Version,
   expoV55SplashScreenVersion,
   expoV55StatusBarVersion,
@@ -81,6 +101,11 @@ import {
   reactNativeWebV55Version,
   reactTestRendererV55Version,
   // v54 versions
+  expoRouterV54Version,
+  expoLinkingV54Version,
+  expoConstantsV54Version,
+  reactNativeScreensV54Version,
+  reactNativeSafeAreaContextV54Version,
   expoV54Version,
   expoV54SplashScreenVersion,
   expoV54StatusBarVersion,
@@ -98,6 +123,11 @@ import {
   reactNativeWebV54Version,
   reactTestRendererV54Version,
   // v53 versions
+  expoRouterV53Version,
+  expoLinkingV53Version,
+  expoConstantsV53Version,
+  reactNativeScreensV53Version,
+  reactNativeSafeAreaContextV53Version,
   expoV53Version,
   expoV53SplashScreenVersion,
   expoV53StatusBarVersion,
@@ -138,6 +168,12 @@ export type ExpoDependenciesVersions = {
   reactNative: string;
   metro: string;
   reactNativeWeb: string;
+  // Expo Router and its peers, used by the application template
+  expoRouter: string;
+  expoLinking: string;
+  expoConstants: string;
+  reactNativeScreens: string;
+  reactNativeSafeAreaContext: string;
   // Shared (version-independent)
   reactNativeSvgTransformer: string;
   reactNativeSvg: string;
@@ -180,6 +216,11 @@ const expoVersionsByMajor: Record<
     metro: metroV53Version,
     reactNativeWeb: reactNativeWebV53Version,
     reactTestRenderer: reactTestRendererV53Version,
+    expoRouter: expoRouterV53Version,
+    expoLinking: expoLinkingV53Version,
+    expoConstants: expoConstantsV53Version,
+    reactNativeScreens: reactNativeScreensV53Version,
+    reactNativeSafeAreaContext: reactNativeSafeAreaContextV53Version,
     ...sharedVersions,
   },
   54: {
@@ -199,6 +240,11 @@ const expoVersionsByMajor: Record<
     metro: metroV54Version,
     reactNativeWeb: reactNativeWebV54Version,
     reactTestRenderer: reactTestRendererV54Version,
+    expoRouter: expoRouterV54Version,
+    expoLinking: expoLinkingV54Version,
+    expoConstants: expoConstantsV54Version,
+    reactNativeScreens: reactNativeScreensV54Version,
+    reactNativeSafeAreaContext: reactNativeSafeAreaContextV54Version,
     ...sharedVersions,
   },
   55: {
@@ -219,6 +265,11 @@ const expoVersionsByMajor: Record<
     metro: metroV55Version,
     reactNativeWeb: reactNativeWebV55Version,
     reactTestRenderer: reactTestRendererV55Version,
+    expoRouter: expoRouterV55Version,
+    expoLinking: expoLinkingV55Version,
+    expoConstants: expoConstantsV55Version,
+    reactNativeScreens: reactNativeScreensV55Version,
+    reactNativeSafeAreaContext: reactNativeSafeAreaContextV55Version,
     ...sharedVersions,
   },
   56: {
@@ -239,6 +290,11 @@ const expoVersionsByMajor: Record<
     metro: metroV56Version,
     reactNativeWeb: reactNativeWebV56Version,
     reactTestRenderer: reactTestRendererV56Version,
+    expoRouter: expoRouterV56Version,
+    expoLinking: expoLinkingV56Version,
+    expoConstants: expoConstantsV56Version,
+    reactNativeScreens: reactNativeScreensV56Version,
+    reactNativeSafeAreaContext: reactNativeSafeAreaContextV56Version,
     ...sharedVersions,
   },
   57: {
@@ -259,6 +315,11 @@ const expoVersionsByMajor: Record<
     metro: metroV57Version,
     reactNativeWeb: reactNativeWebV57Version,
     reactTestRenderer: reactTestRendererV57Version,
+    expoRouter: expoRouterV57Version,
+    expoLinking: expoLinkingV57Version,
+    expoConstants: expoConstantsV57Version,
+    reactNativeScreens: reactNativeScreensV57Version,
+    reactNativeSafeAreaContext: reactNativeSafeAreaContextV57Version,
     ...sharedVersions,
     reactNativeSvg: reactNativeSvgV57Version,
   },
@@ -280,6 +341,11 @@ const expoVersionsByMajor: Record<
     metro: metroV58Version,
     reactNativeWeb: reactNativeWebV58Version,
     reactTestRenderer: reactTestRendererV58Version,
+    expoRouter: expoRouterV58Version,
+    expoLinking: expoLinkingV58Version,
+    expoConstants: expoConstantsV58Version,
+    reactNativeScreens: reactNativeScreensV58Version,
+    reactNativeSafeAreaContext: reactNativeSafeAreaContextV58Version,
     ...sharedVersions,
     reactNativeSvg: reactNativeSvgV58Version,
   },
