@@ -1126,8 +1126,8 @@ export interface MetricsUpdate {
 
 /**
  * `NX_NATIVE_EXPERIMENT=true` opts into native rewrites that are not the
- * default yet. The only reader of the variable: JS calls it through the
- * binding, so both sides always agree on the mode. WASM has no native half.
+ * default yet. The only reader of the variable. It ignores WASM: a feature
+ * with no WASM build checks `IS_WASM` itself.
  */
 export declare function nativeExperimentEnabled(): boolean
 
