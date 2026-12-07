@@ -20,25 +20,61 @@ In PingOne, create one group for each access level, for example `nx-cloud-users`
 
 1. Go to **Applications** > **Applications** and click **+**
 2. Enter a name, for example `Nx Cloud`, select **SAML Application** and click **Configure**
+
+   ![Add a SAML application](../../../../assets/enterprise/single-tenant/saml/ping_1.png)
+
 3. Choose **Manually Enter** and set:
    1. **ACS URLs**: your Nx Cloud app URL, ending with `/auth-callback`
    2. **Entity ID**: `nx-private-cloud`
+
+   ![Enter the ACS URL and entity ID](../../../../assets/enterprise/single-tenant/saml/ping_2.png)
+
 4. Click **Save**
 5. On the **Configuration** tab, click the edit icon and set:
    1. **Sign Assertion & Response**
    2. **Signing Algorithm**: `RSA_SHA256`
    3. **Subject NameID Format**: `urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress`
-6. On the **Attribute Mappings** tab, map:
-   - `saml_subject` to **Email Address**
-   - `email` to **Email Address** (required: Nx Cloud reads the user's email from this attribute)
+
+   ![Sign the assertion and the response](../../../../assets/enterprise/single-tenant/saml/ping_3.png)
+
+6. Click **Save**
+7. On the **Attributes** tab, click the edit icon and map:
+   - `saml_subject` to **Email Address** (it defaults to **User ID**)
+   - `email` to **Email Address**. Nx Cloud reads the user's email from this attribute, and sign-in fails without it.
    - `firstName` to **Given Name**
    - `lastName` to **Family Name**
-7. On the **Access** tab, restrict access to your Nx Cloud groups
-8. Turn the application on with the toggle at the top of the panel
-9. On the **Configuration** tab, copy the **Single Signon Service** URL and click **Download Signing Certificate** (X509 PEM)
-10. Extract the certificate as a one-line string:
-    1. `awk 'NF {sub(/\r/, ""); printf "%s\\n",$0;}' ping_signing_cert.crt`
+
+   ![Map the SAML attributes](../../../../assets/enterprise/single-tenant/saml/ping_4.png)
+
+8. Click **Save**
+9. On the **Access** tab, click the edit icon, select your Nx Cloud groups and click **Save**
+
+   ![Restrict access to the Nx Cloud groups](../../../../assets/enterprise/single-tenant/saml/ping_5.png)
+
+10. Turn the application on with the toggle at the top of the panel
+11. On the **Overview** tab, under **Connection Details**, copy the **Single Signon Service** URL. Then click **Download Signing Certificate** and select **X509 PEM (.crt)**
+
+    ![Single Signon Service URL and signing certificate download](../../../../assets/enterprise/single-tenant/saml/ping_6.png)
+
+12. Extract the certificate as a one-line string:
+    1. `awk 'NF {sub(/\r/, ""); printf "%s\\n",$0;}' <downloaded-file>.crt`
     2. You'll send this to your DPE with the Single Signon Service URL
+
+### Check the sign-in
+
+Once your DPE has set the certificate and URL on your Nx Cloud instance:
+
+1. Open your Nx Cloud app URL and click **Sign in with SSO**
+
+   ![Nx Cloud sign-in page](../../../../assets/enterprise/single-tenant/saml/ping_7.png)
+
+2. Sign in with a PingOne user who is in one of your Nx Cloud groups
+
+   ![PingOne sign-on page](../../../../assets/enterprise/single-tenant/saml/ping_8.png)
+
+3. PingOne sends you back to Nx Cloud. Users provisioned through SCIM see your organization with the access level from their rule
+
+   ![Signed in to Nx Cloud as a provisioned user](../../../../assets/enterprise/single-tenant/saml/ping_9.png)
 
 ## SCIM provisioning
 
@@ -149,5 +185,5 @@ PingFederate uses the same values:
 
 After you finish the SAML setup, send:
 
-1. **SAML Certificate**: the one-line certificate string from SAML setup step 10: `SAML_CERT=<your-cert-string>`
-2. **SAML Entry Point**: the Single Signon Service URL from SAML setup step 9: `SAML_ENTRY_POINT=<your-sso-url>`
+1. **SAML Certificate**: the one-line certificate string from SAML setup step 12: `SAML_CERT=<your-cert-string>`
+2. **SAML Entry Point**: the Single Signon Service URL from SAML setup step 11: `SAML_ENTRY_POINT=<your-sso-url>`
