@@ -77,8 +77,8 @@ export class NativeDaemonClient extends DaemonClient {
     return this.native;
   }
 
-  protected override async sendToDaemonViaQueue<T extends DaemonMessage>(
-    messageToDaemon: T,
+  protected override async sendToDaemonViaQueue(
+    messageToDaemon: DaemonMessage,
     spinner?: DelayedSpinner
   ): Promise<any> {
     let response: Buffer;

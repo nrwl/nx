@@ -68,7 +68,6 @@ import { DaemonMessage } from '../message-types/daemon-message';
 import type {
   ChangedFile,
   DaemonEnvelope,
-  DaemonRequest,
   FileWatcherChanges,
   FileWatcherConfig,
   HashTasksRequest,
@@ -411,7 +410,7 @@ export class DaemonClient {
   async requestShutdown(): Promise<void> {
     return this.sendToDaemonViaQueue({
       type: 'REQUEST_SHUTDOWN',
-    } satisfies DaemonRequest);
+    });
   }
 
   async getProjectGraphAndSourceMaps(): Promise<{
@@ -422,7 +421,7 @@ export class DaemonClient {
     try {
       const response = await this.sendWithGraphSpinner({
         type: 'REQUEST_PROJECT_GRAPH',
-      } satisfies DaemonRequest);
+      });
       return {
         projectGraph: response.projectGraph,
         sourceMaps: response.sourceMaps,
@@ -455,7 +454,7 @@ export class DaemonClient {
       // An External cannot cross the socket: the version names the stored set
       // to hash from. Absent means native hashing.
       ultracacheConfigurationsVersion,
-    } satisfies DaemonRequest);
+    });
   }
 
   hashTasksUpfront(
@@ -475,7 +474,7 @@ export class DaemonClient {
       cwd,
       collectInputs,
       ultracacheConfigurationsVersion,
-    } satisfies DaemonRequest);
+    });
   }
 
   async registerFileWatcher(
@@ -626,7 +625,7 @@ export class DaemonClient {
           type: 'REGISTER_FILE_WATCHER',
           config: this.fileWatcherConfigs.get(callbackId)!,
           registrationId: callbackId,
-        } satisfies DaemonRequest);
+        });
       } catch (error) {
         fail(error);
       }
@@ -816,7 +815,7 @@ export class DaemonClient {
         this.fileWatcherMessenger.sendMessage({
           type: 'REGISTER_FILE_WATCHER',
           config: cfg,
-        } satisfies DaemonRequest);
+        });
       }
 
       // Successfully reconnected - notify callbacks
@@ -856,7 +855,7 @@ export class DaemonClient {
       if (this.projectGraphListenerMessenger) {
         this.projectGraphListenerMessenger.sendMessage({
           type: REGISTER_PROJECT_GRAPH_LISTENER,
-        } satisfies DaemonRequest);
+        });
         return;
       }
 
@@ -911,7 +910,7 @@ export class DaemonClient {
       );
       this.projectGraphListenerMessenger.sendMessage({
         type: REGISTER_PROJECT_GRAPH_LISTENER,
-      } satisfies DaemonRequest);
+      });
     });
 
     // Return unregister function
@@ -1037,7 +1036,7 @@ export class DaemonClient {
       // Re-register
       this.projectGraphListenerMessenger.sendMessage({
         type: REGISTER_PROJECT_GRAPH_LISTENER,
-      } satisfies DaemonRequest);
+      });
 
       // Successfully reconnected - notify callbacks
       clientLogger.log(`[ProjectGraphListener] Reconnected successfully`);
@@ -1062,21 +1061,21 @@ export class DaemonClient {
       type: 'PROCESS_IN_BACKGROUND',
       requirePath,
       data,
-    } satisfies DaemonRequest);
+    });
   }
 
   recordOutputsHashBatch(entries: TaskOutputs[]): Promise<any> {
     return this.sendToDaemonViaQueue({
       type: 'RECORD_OUTPUTS_HASH_BATCH',
       data: entries,
-    } satisfies DaemonRequest);
+    });
   }
 
   outputsHashesMatchBatch(entries: TaskOutputs[]): Promise<boolean[]> {
     return this.sendToDaemonViaQueue({
       type: 'OUTPUTS_HASHES_MATCH_BATCH',
       data: entries,
-    } satisfies DaemonRequest);
+    });
   }
 
   glob(globs: string[], exclude?: string[]): Promise<string[]> {
@@ -1389,8 +1388,8 @@ export class DaemonClient {
   }
 
   /** Shows the daemon's streamed graph and selection progress while waiting. */
-  private async sendWithGraphSpinner<T extends DaemonMessage>(
-    messageToDaemon: T
+  private async sendWithGraphSpinner(
+    messageToDaemon: DaemonMessage
   ): Promise<any> {
     const { DelayedSpinner } = await handleImport<
       typeof import('../../utils/delayed-spinner')
@@ -1405,8 +1404,8 @@ export class DaemonClient {
     }
   }
 
-  protected async sendToDaemonViaQueue<T extends DaemonMessage>(
-    messageToDaemon: T,
+  protected async sendToDaemonViaQueue(
+    messageToDaemon: DaemonMessage,
     spinner?: DelayedSpinner
   ): Promise<any> {
     return this.queue.sendToQueue(async () => {

@@ -35,7 +35,7 @@ export class DaemonModeMismatchError extends DaemonMismatchError {
 export class DaemonSocketMessenger {
   constructor(private socket: Socket) {}
 
-  sendMessage<T extends DaemonMessage>(messageToDaemon: T) {
+  sendMessage(messageToDaemon: DaemonMessage) {
     if (!this.socket) {
       throw new Error('Socket not initialized.');
     }
