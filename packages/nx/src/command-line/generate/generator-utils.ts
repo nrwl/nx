@@ -107,15 +107,21 @@ export function getGeneratorInformation(
   }
 }
 
+// GeneratorsJson types `extends` as a string, but collections also use lists.
+// TODO(v25): widen GeneratorsJson['extends'] to match and drop this type.
+type GeneratorsCollectionJson = Omit<GeneratorsJson, 'extends'> & {
+  extends?: string | string[];
+};
+
 type GeneratorsCollection = {
   collectionName: string;
   generatorsFilePath: string;
-  generatorsJson: GeneratorsJson;
+  generatorsJson: GeneratorsCollectionJson;
 };
 
 type FoundGenerator = {
   generatorsFilePath: string;
-  generatorsJson: GeneratorsJson;
+  generatorsJson: GeneratorsCollectionJson;
   normalizedGeneratorName: string;
   resolvedCollectionName: string;
 };
@@ -250,7 +256,7 @@ function readGeneratorsCollection(
   return {
     collectionName,
     generatorsFilePath,
-    generatorsJson: readJsonFile<GeneratorsJson>(generatorsFilePath),
+    generatorsJson: readJsonFile<GeneratorsCollectionJson>(generatorsFilePath),
   };
 }
 
@@ -291,7 +297,11 @@ function findGenerator(
     }
   }
 
-  for (const parent of generatorsJson.extends || []) {
+  const parents =
+    typeof generatorsJson.extends === 'string'
+      ? [generatorsJson.extends]
+      : generatorsJson.extends || [];
+  for (const parent of parents) {
     try {
       const parentCollection = readGeneratorsCollection(parent, root, projects);
       if (visited.has(parentCollection.generatorsFilePath)) {

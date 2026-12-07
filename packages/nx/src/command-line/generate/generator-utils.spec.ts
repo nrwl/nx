@@ -27,20 +27,32 @@ describe('readGeneratorsJson', () => {
       'parent.json': JSON.stringify({
         generators: { 'fix-configuration': generator, move: generator },
       }),
+      'string-extends.json': JSON.stringify({ extends: parentCollection }),
     });
   });
 
   afterEach(() => tempFs.cleanup());
 
-  it('should resolve generators from the collections it extends', () => {
-    expect(
-      readGeneratorsJson(collection, 'fix-configuration', null, {})
-    ).toMatchObject({
-      generatorsFilePath: parentCollection,
-      normalizedGeneratorName: 'fix-configuration',
-      resolvedCollectionName: parentCollection,
-    });
-  });
+  it.each([
+    ['a list', 'generators.json'],
+    ['a string', 'string-extends.json'],
+  ])(
+    'should resolve generators from collections it extends as %s',
+    (_, file) => {
+      expect(
+        readGeneratorsJson(
+          join(tempFs.tempDir, file),
+          'fix-configuration',
+          null,
+          {}
+        )
+      ).toMatchObject({
+        generatorsFilePath: parentCollection,
+        normalizedGeneratorName: 'fix-configuration',
+        resolvedCollectionName: parentCollection,
+      });
+    }
+  );
 
   it.each([
     ['libary', ['library']],
