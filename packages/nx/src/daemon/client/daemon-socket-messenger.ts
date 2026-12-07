@@ -10,10 +10,18 @@ import { DaemonMessage } from '../message-types/daemon-message';
 import { serialize } from '../socket-utils';
 
 export class VersionMismatchError extends Error {
-  constructor() {
-    super('Version mismatch with daemon server');
-    this.name = 'VersionMismatchError';
-    Object.setPrototypeOf(this, VersionMismatchError.prototype);
+  constructor(message = 'Nx version changed. Please restart your command.') {
+    super(message);
+    this.name = new.target.name;
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+export class DaemonModeMismatchError extends VersionMismatchError {
+  constructor(daemonNativeExperiment: boolean) {
+    super(
+      `The Nx Daemon now runs with NX_NATIVE_EXPERIMENT=${daemonNativeExperiment}, so it no longer serves this command. Please restart your command.`
+    );
   }
 }
 

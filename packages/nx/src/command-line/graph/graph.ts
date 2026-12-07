@@ -988,7 +988,7 @@ function createProjectGraphListener() {
         process.exit(1);
       } else if (error instanceof VersionMismatchError) {
         output.error({
-          title: 'Nx version changed. Please restart your command.',
+          title: error.message,
         });
         process.exit(1);
       } else if (error) {

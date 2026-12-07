@@ -287,7 +287,7 @@ export async function watch(args: WatchArguments) {
         process.exit(1);
       } else if (err instanceof VersionMismatchError) {
         output.error({
-          title: 'Nx version changed. Please restart your command.',
+          title: err.message,
         });
         process.exit(1);
       } else if (err instanceof WatcherFailedError) {

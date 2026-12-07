@@ -3,7 +3,10 @@ import { readJsonFile } from '../utils/fileutils';
 import { nativeExperimentEnabled } from '../utils/native-experiment';
 import { nxVersion } from '../utils/versions';
 import { readDaemonProcessJsonCache } from './cache';
-import { VersionMismatchError } from './client/daemon-socket-messenger';
+import {
+  DaemonModeMismatchError,
+  VersionMismatchError,
+} from './client/daemon-socket-messenger';
 
 vi.mock('./tmp-dir', () => ({ DAEMON_DIR_FOR_CURRENT_WORKSPACE: '/tmp/d' }));
 vi.mock('../utils/fileutils', async () => ({
@@ -38,7 +41,30 @@ describe('readDaemonProcessJsonCache', () => {
       (nativeExperimentEnabled as Mock).mockReturnValue(mode);
       (readJsonFile as Mock).mockReturnValue(daemonJson(!mode));
 
-      expect(() => readDaemonProcessJsonCache()).toThrow(VersionMismatchError);
+      expect(() => readDaemonProcessJsonCache()).toThrow(
+        new DaemonModeMismatchError(!mode)
+      );
+      expect(() => readDaemonProcessJsonCache()).toThrow(
+        `NX_NATIVE_EXPERIMENT=${!mode}`
+      );
     }
   );
+
+  it('reports a different Nx version as a version change', () => {
+    (nativeExperimentEnabled as Mock).mockReturnValue(false);
+    (readJsonFile as Mock).mockReturnValue({
+      ...daemonJson(true),
+      nxVersion: '0.0.0-other',
+    });
+
+    let thrown: unknown;
+    try {
+      readDaemonProcessJsonCache();
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(VersionMismatchError);
+    expect(thrown).not.toBeInstanceOf(DaemonModeMismatchError);
+    expect((thrown as Error).message).toContain('Nx version changed');
+  });
 });

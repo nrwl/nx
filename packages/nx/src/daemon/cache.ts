@@ -5,7 +5,10 @@ import { readJsonFile, writeJsonFileAsync } from '../utils/fileutils';
 import { nxVersion } from '../utils/versions';
 import { nativeExperimentEnabled } from '../utils/native-experiment';
 import { clientLogger } from './logger';
-import { VersionMismatchError } from './client/daemon-socket-messenger';
+import {
+  DaemonModeMismatchError,
+  VersionMismatchError,
+} from './client/daemon-socket-messenger';
 
 export interface DaemonProcessJson {
   processId: number;
@@ -35,7 +38,7 @@ export function readDaemonProcessJsonCache(): DaemonProcessJson | null {
       clientLogger.log(
         `[Cache] NX_NATIVE_EXPERIMENT mismatch: daemon=${daemonJson.nativeExperiment}, client=${nativeExperimentEnabled()}`
       );
-      throw new VersionMismatchError();
+      throw new DaemonModeMismatchError(daemonJson.nativeExperiment);
     }
     return daemonJson;
   } catch (e) {
