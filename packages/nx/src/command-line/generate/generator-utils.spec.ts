@@ -43,10 +43,8 @@ describe('readGeneratorsJson', () => {
   });
 
   it.each([
-    // `libraryx` is hidden.
     ['libary', ['library']],
     ['fix-confiugration', ['fix-configuration']],
-    // `component` and `hook` share the alias `c`.
     ['v', ['c']],
     // The hidden `internal` claims `move` before the parent's `move`.
     ['mvoe', []],
