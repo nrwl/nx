@@ -3,7 +3,9 @@ import '@nx/devkit/internal-testing-utils/mock-project-graph';
 import { readJson, readProjectConfiguration, Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { validateOptsAgainstSchema } from '@nx/devkit/internal';
-import { presetGenerator } from './preset';
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import { presetGenerator, supportedStyles } from './preset';
 import { Preset } from '../utils/presets';
 
 const presetSchema = require('./schema.json');
@@ -352,6 +354,58 @@ describe('preset', () => {
       )
     ).not.toThrow();
   });
+
+  it.each([
+    [Preset.AngularMonorepo, 'none'],
+    [Preset.AngularStandalone, 'SCSS'],
+    [Preset.VueMonorepo, 'less'],
+    [Preset.Nuxt, 'less'],
+    [Preset.WebComponents, 'none'],
+  ])(
+    'should reject %s with the unsupported style %s before generating files',
+    async (preset, style) => {
+      const changesBefore = tree.listChanges();
+
+      await expect(
+        presetGenerator(tree, {
+          name: 'my-app',
+          preset,
+          style,
+          linter: 'eslint',
+        })
+      ).rejects.toThrow(`Invalid style: ${style}.`);
+      expect(tree.listChanges()).toEqual(changesBefore);
+    }
+  );
+
+  it.each([
+    [Preset.AngularMonorepo, 'angular'],
+    [Preset.AngularStandalone, 'angular'],
+    [Preset.ReactMonorepo, 'react'],
+    [Preset.ReactStandalone, 'react'],
+    [Preset.NextJs, 'next'],
+    [Preset.NextJsStandalone, 'next'],
+    [Preset.VueMonorepo, 'vue'],
+    [Preset.VueStandalone, 'vue'],
+    [Preset.Nuxt, 'nuxt'],
+    [Preset.NuxtStandalone, 'nuxt'],
+    [Preset.WebComponents, 'web'],
+  ])(
+    'should accept exactly the styles the %s application generator supports',
+    (preset, pkg) => {
+      const schema = JSON.parse(
+        readFileSync(
+          join(
+            __dirname,
+            `../../../../${pkg}/src/generators/application/schema.json`
+          ),
+          'utf-8'
+        )
+      );
+
+      expect(supportedStyles[preset]).toEqual(schema.properties.style.enum);
+    }
+  );
 
   it(`should create files (preset = express)`, async () => {
     const name = `express-preset`;

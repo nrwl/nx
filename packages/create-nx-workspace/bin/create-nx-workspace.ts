@@ -1366,10 +1366,6 @@ async function determineVueOptions(
             value: 'scss',
             label: 'SASS(.scss)       [ https://sass-lang.com   ]',
           },
-          {
-            value: 'less',
-            label: 'LESS              [ https://lesscss.org     ]',
-          },
           { value: 'none', label: 'None' },
         ],
         initial: 'css',

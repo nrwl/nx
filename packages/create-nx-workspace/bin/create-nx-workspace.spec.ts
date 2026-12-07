@@ -745,6 +745,8 @@ describe('stylesheet format prompts', () => {
       { bundler: 'vite', useReactRouter: false },
     ],
     ['react', Preset.NextJsStandalone, { nextAppDir: true, nextSrcDir: true }],
+    ['vue', Preset.VueStandalone, { unitTestRunner: 'vitest' }],
+    ['vue', Preset.NuxtStandalone, { unitTestRunner: 'vitest' }],
   ])(
     'should offer %s/%s only the formats its generator supports',
     async (stack, preset, extra) => {
