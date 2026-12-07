@@ -33,8 +33,8 @@ export function printNativeFlakyTasksMessage() {
  * `TaskTimingsLifeCycle`, `TaskProfilingLifeCycle`, `PerformanceLifeCycle`,
  * `TaskTelemetryLifeCycle`, `TaskHistoryLifeCycle` and `TaskResultsLifeCycle`.
  * It hears of each task from the orchestrator itself. JS calls the command's
- * start and end, and `endTasks`, which collects results whenever Rust cannot
- * hear them; it reads the performance summary and the task results.
+ * start and end, and `endTasks`, which, once asked to collect, keeps the
+ * results Rust cannot hear; it reads the performance summary and the task results.
  */
 export class RustLifeCycles implements LifeCycle, PerformanceSource {
   readonly native = new NativeLifeCycles(
