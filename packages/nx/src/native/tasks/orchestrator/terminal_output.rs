@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use napi_derive::napi;
 
 use super::host::TaskStatus;
-use super::terminal::{self, Out};
+use super::terminal::{self, Out, parse_status};
 
 #[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
@@ -80,10 +80,6 @@ pub struct NativeTerminalOutput {
     stopped_with_output: usize,
     cloud_link: Option<(String, String)>,
     batch_logs: Vec<(String, String)>,
-}
-
-fn parse_status(status: &str) -> Option<TaskStatus> {
-    serde_json::from_value(serde_json::Value::String(status.into())).ok()
 }
 
 fn plural(count: usize, one: &str, many: &str) -> String {
