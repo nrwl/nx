@@ -4,6 +4,7 @@ import { join } from 'path';
 import { performance } from 'perf_hooks';
 import { customDimensions } from '../../analytics';
 import { cacheDir } from '../../utils/cache-directory';
+import { getPerformanceSummaryPayload } from './performance-life-cycle';
 import { RustLifeCycles } from './rust-life-cycles';
 
 vi.mock('../../utils/cache-directory', async () => {
@@ -43,6 +44,13 @@ describe('RustLifeCycles', () => {
   afterEach(() => {
     process.env = { ...env };
     vi.restoreAllMocks();
+  });
+
+  it('should be the report source, with no summary before any task ran', () => {
+    const lifeCycles = new RustLifeCycles();
+    const summary = vi.spyOn(lifeCycles, 'getSummary');
+    expect(getPerformanceSummaryPayload()).toBeNull();
+    expect(summary).toHaveReturnedWith(null);
   });
 
   it('should write run.json and print timings once the command ends', () => {
