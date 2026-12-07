@@ -27,15 +27,15 @@ Depot and Nx aren't the same kind of product:
 
 For a monorepo, raw machine speed matters far less than the work Nx removes before it runs.
 
-| Topic                                                             | Nx Cloud                                                 | Depot                                                     |
-| ----------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------- |
-| [Model](#model)                                                   | Task-graph platform on top of your existing CI           | Faster runners, container builds, and a CI engine         |
-| [Remote caching](#remote-caching)                                 | Nx Cloud caches Nx tasks across developers and CI        | Depot Cache supports Nx, Turborepo, Bazel, Gradle         |
-| [Cache security](#cache-security)                                 | Enforced branch-scoped isolation against cache poisoning | Shared namespace, isolation left to your cache keys       |
-| [Affected detection](#affected-detection)                         | `nx affected` prunes tasks before anything runs          | Not available                                             |
-| [Distribution](#distribution)                                     | Task-level distribution with dynamic balancing           | Job-level scheduling, sharding is manual                  |
-| [Test splitting and flaky tests](#test-splitting-and-flaky-tests) | Atomizer, flaky detection, self-healing CI               | Not available                                             |
-| [Observability](#observability)                                   | Task-level cache and utilization analytics               | Job and machine metrics, log search                       |
+| Topic                                                             | Nx Cloud                                                 | Depot                                               |
+| ----------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------- |
+| [Model](#model)                                                   | Task-graph platform on top of your existing CI           | Faster runners, container builds, and a CI engine   |
+| [Remote caching](#remote-caching)                                 | Nx Cloud caches Nx tasks across developers and CI        | Depot Cache supports Nx, Turborepo, Bazel, Gradle   |
+| [Cache security](#cache-security)                                 | Enforced branch-scoped isolation against cache poisoning | Shared namespace, isolation left to your cache keys |
+| [Affected detection](#affected-detection)                         | `nx affected` prunes tasks before anything runs          | Not available                                       |
+| [Distribution](#distribution)                                     | Task-level distribution with dynamic balancing           | Job-level scheduling, sharding is manual            |
+| [Test splitting and flaky tests](#test-splitting-and-flaky-tests) | Atomizer, flaky detection, self-healing CI               | Not available                                       |
+| [Observability](#observability)                                   | Task-level cache and utilization analytics               | Job and machine metrics, log search                 |
 
 ## Model
 
