@@ -63,6 +63,11 @@ vi.mock('../../utils/nx-cloud-utils', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   isNxCloudUsed: () => false,
 }));
+// Routing would take the writes this captures
+vi.mock('../native-terminal', () => ({
+  shareTerminal: () => Promise.resolve(),
+  unshareTerminal: () => {},
+}));
 vi.mock('../terminal-output-path', () => ({
   terminalOutputPathForHash: (hash: string) => `/cache/terminalOutputs/${hash}`,
 }));
