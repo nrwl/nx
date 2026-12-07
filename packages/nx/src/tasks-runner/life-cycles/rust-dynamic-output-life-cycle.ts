@@ -6,6 +6,7 @@ import { flushTerminal, NativeDynamicOutput } from '../../native';
 import { isNxCloudUsed } from '../../utils/nx-cloud-utils';
 import { isLogGroupingEnabled, output } from '../../utils/output';
 import type { LifeCycle, TaskResult } from '../life-cycle';
+import { shareTerminal, unshareTerminal } from '../native-terminal';
 import type { TaskStatus } from '../tasks-runner';
 import { formatFlags, formatTargetsAndProjects } from './formatting-utils';
 
@@ -54,6 +55,8 @@ export async function createRustDynamicOutputRenderer({
     columns: process.stdout.columns,
   });
 
+  // Its ticker writes between JS's writes, whoever drives it
+  const shared = shareTerminal();
   cliCursor.hide();
   const onResize = () => native.setColumns(process.stdout.columns);
   process.stdout.on('resize', onResize);
@@ -73,12 +76,14 @@ export async function createRustDynamicOutputRenderer({
     native.stop();
     process.stdout.off('resize', onResize);
     cliCursor.show();
+    unshareTerminal();
   });
 
   const lifeCycle: LifeCycle = {
     // Outside the orchestrator's run, so JS's pending writes go first and the
     // queue is written before JS writes again
     async startCommand() {
+      await shared;
       await output.drain();
       const done = native.startCommand();
       flushTerminal();
