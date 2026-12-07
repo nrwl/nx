@@ -14,7 +14,7 @@ Your developer productivity engineer (DPE) provides:
 2. **SCIM bearer token** (a JWT), used for SCIM authentication
 3. **Organization ID** (`organization_id`), used in the access specification
 
-In PingOne, create one group for each access level, for example `nx-cloud-users` (read access) and `nx-cloud-admins` (write access). Put each user in only one of them.
+In PingOne, create one group for each access level, for example `nx-cloud-users` (read access) and `nx-cloud-admins` (write access). Put each user in only one of them, and make sure each user has an **Email Address**: PingOne doesn't provision users without one.
 
 ## SAML setup
 
@@ -72,9 +72,9 @@ Once your DPE has set the certificate and URL on your Nx Cloud instance:
 
    ![PingOne sign-on page](../../../../assets/enterprise/single-tenant/saml/ping_8.png)
 
-3. PingOne sends you back to Nx Cloud. Users provisioned through SCIM see your organization with the access level from their rule
+3. PingOne sends you back to Nx Cloud. Users provisioned through SCIM see your organization with the access level from their rule. The **Members** page shows each user as **Read** or **Full Access**
 
-   ![Signed in to Nx Cloud as a provisioned user](../../../../assets/enterprise/single-tenant/saml/ping_9.png)
+   ![Members page with SCIM-provisioned users](../../../../assets/enterprise/single-tenant/saml/ping_9.png)
 
 ## SCIM provisioning
 
@@ -113,13 +113,13 @@ SCIM provisioning lets PingOne create, update and deactivate Nx Cloud users. Nx 
    3. **Custom Attribute Schema URNs**: leave empty
    4. **Group Membership Handling**: **Overwrite**
    5. Check **Enable users creation**, **Enable users updation** and **Enable users deprovision**, and turn on **Enable users disable**
-   6. **Remove Action**: **Disable**
+   6. **Remove Action**: **Disable**. Nx Cloud handles **Delete** the same way: it deactivates the user rather than deleting them
 
    ![Connection preferences](../../../../assets/enterprise/single-tenant/saml/ping_scim_5.png)
 
 8. Click **Save**, then turn the connection on with the toggle at the top of the panel
 
-   ![The enabled SCIM connection](../../../../assets/enterprise/single-tenant/saml/ping_scim_6.png)
+   ![The enabled SCIM connection with its two rules](../../../../assets/enterprise/single-tenant/saml/ping_scim_6.png)
 
 ### Create a rule for each access level
 
@@ -168,11 +168,19 @@ Don't select any groups under the rule's **Groups** section. Nx Cloud doesn't pr
 
 ### Provision users
 
-Add users to the `nx-cloud-users` or `nx-cloud-admins` group. PingOne creates them in Nx Cloud with the access level of that group's rule.
+Add users to the `nx-cloud-users` or `nx-cloud-admins` group. PingOne creates them in Nx Cloud with the access level of that group's rule, usually within a few seconds. Changes to a user's name sync the same way.
 
 ![A test user in PingOne](../../../../assets/enterprise/single-tenant/saml/ping_scim_12.png)
 
-When you remove a user from the group, or disable them in PingOne, PingOne deactivates them in Nx Cloud and their access ends.
+To remove a user's access, remove them from the group, disable them or delete them in PingOne. PingOne deactivates them in Nx Cloud: their access ends, they're signed out, and their personal access tokens stop working. If you enable or add them again later, PingOne reactivates them with the access level of their group.
+
+### Change a user's access level
+
+Remove the user from their current group, wait for PingOne to sync it (under a minute), then add them to the other group. Don't add them to the new group first: while a user is in both groups, the two rules overwrite each other's access level, and removing them from either group deactivates them.
+
+Between the two steps the user is deactivated, so they sign in again afterwards and create new personal access tokens.
+
+If you change access levels often, you can clear **Enable users deprovision** on the connection instead. Moving a user between groups then changes their access level without deactivating them. But PingOne no longer deactivates users who leave both groups or are deleted, so disable a user in PingOne, and wait for the sync, before you remove them from their group or delete them. Disabling still deactivates them in Nx Cloud.
 
 ## PingFederate
 
