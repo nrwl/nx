@@ -23,10 +23,25 @@ const CORPUS = join(
 
 const native = vi.hoisted(() => ({ calls: [] as unknown[] }));
 
+const colors = vi.hoisted(() => ({ on: false }));
+
+// output.ts keeps picocolors' functions, so these look up the variant's colors
 vi.mock('picocolors', async (importOriginal) => {
   const pc = await importOriginal<typeof import('picocolors')>();
-  const plain = pc.createColors(false);
-  return { ...plain, default: plain };
+  const both = { true: pc.createColors(true), false: pc.createColors(false) };
+  const mocked = Object.fromEntries(
+    Object.entries(both.false)
+      .filter(([, value]) => typeof value === 'function')
+      .map(([name]) => [
+        name,
+        (...args: unknown[]) => both[`${colors.on}`][name](...args),
+      ])
+  );
+  Object.defineProperty(mocked, 'isColorSupported', {
+    get: () => colors.on,
+    enumerable: true,
+  });
+  return Object.assign(mocked, { default: mocked });
 });
 vi.mock('../../native', async (importOriginal) => {
   const recorder = (cls: string) =>
@@ -77,10 +92,22 @@ vi.mock('./rust-life-cycles', async (importOriginal) => ({
 }));
 
 const VARIANTS = {
-  'columns-unset': { columns: undefined, grouping: false },
-  'columns-unset-grouped': { columns: undefined, grouping: true },
-  'columns-40': { columns: 40, grouping: false },
-  'columns-40-grouped': { columns: 40, grouping: true },
+  'columns-unset': { columns: undefined, grouping: false, colors: false },
+  'columns-unset-grouped': {
+    columns: undefined,
+    grouping: true,
+    colors: false,
+  },
+  'columns-40': { columns: 40, grouping: false, colors: false },
+  'columns-40-grouped': { columns: 40, grouping: true, colors: false },
+  'colors-columns-unset': { columns: undefined, grouping: false, colors: true },
+  'colors-columns-unset-grouped': {
+    columns: undefined,
+    grouping: true,
+    colors: true,
+  },
+  'colors-columns-40': { columns: 40, grouping: false, colors: true },
+  'colors-columns-40-grouped': { columns: 40, grouping: true, colors: true },
 };
 
 const task = (
@@ -146,6 +173,7 @@ describe('the terminal corpus Rust replays', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     delete process.env.GITHUB_ACTIONS;
+    colors.on = false;
   });
 
   // figures draws plainer glyphs on Windows, and Rust replays it elsewhere
@@ -153,7 +181,10 @@ describe('the terminal corpus Rust replays', () => {
     'holds what the JS life cycles write and what Rust is called with',
     async () => {
       const corpus: Record<string, Record<string, unknown>> = {};
-      for (const [variant, { columns, grouping }] of Object.entries(VARIANTS)) {
+      for (const [variant, { columns, grouping, colors: on }] of Object.entries(
+        VARIANTS
+      )) {
+        colors.on = on;
         const columnsWas = Object.getOwnPropertyDescriptor(
           process.stdout,
           'columns'
