@@ -176,6 +176,7 @@ pub(super) mod tests {
                 hash: Some("123"),
                 start_time: Some(2_500.0),
                 end_time: None,
+                terminal_output: None,
             }],
             0,
             3_000.0,
@@ -188,6 +189,7 @@ pub(super) mod tests {
                 hash: None,
                 start_time: None,
                 end_time: Some(4_000.0),
+                terminal_output: None,
             }],
             0,
             5_000.0,
@@ -199,6 +201,7 @@ pub(super) mod tests {
             hash: None,
             start_time: None,
             end_time: None,
+            terminal_output: None,
         };
         info.end_tasks(
             &[

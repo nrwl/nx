@@ -172,6 +172,7 @@ mod tests {
             hash: Some(hash),
             start_time: None,
             end_time: Some(5_000.0),
+            terminal_output: None,
         }
     }
 

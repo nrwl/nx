@@ -51,6 +51,7 @@ mod tests {
             hash: None,
             start_time: None,
             end_time: None,
+            terminal_output: None,
         };
         telemetry.end_tasks(
             &[
