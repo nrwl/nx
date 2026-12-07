@@ -30,7 +30,7 @@ struct Case {
 enum Renderer {
     Static(NativeTerminalOutput),
     Dynamic(NativeDynamicOutput),
-    Tui(NativeTuiSummary),
+    Tui(Box<NativeTuiSummary>),
 }
 
 impl Call {
@@ -97,7 +97,7 @@ fn written(calls: &[Call]) -> Vec<(String, String)> {
     let mut renderer = match new.cls.as_str() {
         "NativeTerminalOutput" => Renderer::Static(NativeTerminalOutput::new(new.arg(0)).unwrap()),
         "NativeDynamicOutput" => Renderer::Dynamic(NativeDynamicOutput::new(new.arg(0))),
-        "NativeTuiSummary" => Renderer::Tui(NativeTuiSummary::new(new.arg(0))),
+        "NativeTuiSummary" => Renderer::Tui(Box::new(NativeTuiSummary::new(new.arg(0)))),
         cls => panic!("{cls}"),
     };
     let pieces = capture::sent(|| {

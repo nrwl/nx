@@ -17,8 +17,6 @@ pub struct NativeTerminalTask {
     pub continuous: bool,
     /// `getPrintableCommandArgsForTask(task).join(' ')`
     pub command: String,
-    /// `getUnparsedOverrideArgs(task).join(' ')`
-    pub overrides: String,
 }
 
 #[napi(object)]
@@ -231,12 +229,8 @@ impl NativeTerminalOutput {
 
     fn write_start(&self, out: &mut Out, targets: &str, columns: Option<u32>) {
         match self.style {
-            Style::Summary => {}
-            Style::InvokeRunner => {
-                let body: Vec<String> = self.tasks.iter().map(task_line).collect();
-                out.log(&format!("Running {} tasks:", self.tasks.len()), Some(&body));
-                out.separator("cyan", columns);
-            }
+            // No runner starts or ends the programmatic runner's life cycle
+            Style::Summary | Style::InvokeRunner => {}
             Style::RunOne => {
                 if self.tasks.len() > 1 {
                     out.log(&format!("Running {targets}:"), None);
@@ -270,7 +264,7 @@ impl NativeTerminalOutput {
     fn write_end(&self, out: &mut Out, targets: &str, columns: Option<u32>) {
         match self.style {
             Style::Summary => self.write_summary(out),
-            Style::InvokeRunner => self.write_invoke_runner_end(out, columns),
+            Style::InvokeRunner => {}
             Style::RunOne | Style::RunMany => self.write_static_end(out, targets, columns),
         }
     }
@@ -489,43 +483,6 @@ impl NativeTerminalOutput {
             out.success(&title, Some(&body));
         }
     }
-
-    fn write_invoke_runner_end(&self, out: &mut Out, columns: Option<u32>) {
-        out.newline(false);
-        let failed: Vec<usize> = self.failed.iter().map(|e| e.task).collect();
-        let body: Vec<String> = self
-            .tasks
-            .iter()
-            .enumerate()
-            .map(|(i, t)| {
-                let cached = if self.cached.contains(&i) {
-                    "CACHED"
-                } else {
-                    ""
-                };
-                let failed = if failed.contains(&i) { "FAILED" } else { "" };
-                format!("{} {cached} {failed}", task_line(t))
-            })
-            .collect();
-        let count = self.tasks.len();
-        if failed.is_empty() {
-            out.separator("green", columns);
-            out.success(&format!("Successfully ran {count} tasks:"), Some(&body));
-        } else {
-            out.separator("red", columns);
-            out.error(&format!("Ran {count} tasks:"), Some(&body));
-        }
-    }
-}
-
-/// The programmatic runner's `- Task <id> Overrides: …` line
-fn task_line(task: &NativeTerminalTask) -> String {
-    let overrides = if task.overrides.is_empty() {
-        String::new()
-    } else {
-        format!("Overrides: {}", task.overrides)
-    };
-    format!("- Task {} {overrides}", task.id)
 }
 
 #[cfg(test)]
@@ -543,11 +500,6 @@ mod tests {
                     project: id.split(':').next().unwrap().to_string(),
                     continuous: false,
                     command: format!("run {id}"),
-                    overrides: if *id == "a:t" {
-                        "--x=1".into()
-                    } else {
-                        String::new()
-                    },
                 })
                 .collect(),
             project_names: vec!["a".into(), "b".into()],
@@ -587,31 +539,12 @@ mod tests {
     }
 
     #[test]
-    fn lists_the_programmatic_runner_s_tasks_as_its_life_cycle_does() {
-        let mut runner = output("invokeRunner", &["a:t", "b:t"]);
-        let mut out = Out::new(false);
-        runner.write_start(&mut out, "", None);
-        assert_eq!(
-            text(out),
-            "\n NX   Running 2 tasks:\n\n- Task a:t Overrides: --x=1\n- Task b:t \n\n\n"
-        );
-        ended(&mut runner, &[("a:t", "local-cache"), ("b:t", "failure")]);
-        let mut out = Out::new(false);
-        runner.write_end(&mut out, "", None);
-        assert_eq!(
-            text(out),
-            "\n\n\n NX   Ran 2 tasks:\n\n- Task a:t Overrides: --x=1 CACHED \n- Task b:t   FAILED\n\n"
-        );
-    }
-
-    #[test]
     fn prints_run_one_s_initiating_task_whose_project_has_a_colon() {
         let task = |id: &str, project: &str| NativeTerminalTask {
             id: id.into(),
             project: project.into(),
             continuous: false,
             command: format!("run {id}"),
-            overrides: String::new(),
         };
         let mut one = NativeTerminalOutput::new(NativeTerminalOutputOptions {
             style: "runOne".into(),
