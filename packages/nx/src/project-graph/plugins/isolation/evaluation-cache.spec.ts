@@ -18,8 +18,22 @@ const dataDir = vi.hoisted(() => {
 });
 vi.mock('node:fs', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs')>();
-  return { ...fs, readdirSync: vi.fn(fs.readdirSync) };
+  return {
+    ...fs,
+    readdirSync: vi.fn(fs.readdirSync),
+    statSync: vi.fn(fs.statSync),
+  };
 });
+const hostPm = vi.hoisted(() => ({
+  current: { name: 'pnpm', version: '9.0.0' } as {
+    name: string;
+    version: string;
+  } | null,
+}));
+vi.mock('./read-tracing', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./read-tracing')>()),
+  hostPackageManager: () => hostPm.current,
+}));
 vi.mock('../../../utils/cache-directory', () => ({
   workspaceDataDirectory: dataDir,
 }));
@@ -133,6 +147,24 @@ describe('readCallTrace', () => {
       writes: [resolve('/ws/tmp.mjs')],
       spawned: false,
     });
+  });
+
+  it("should leave the worker's own read log out of the writes", () => {
+    const own = join(dataDir, 'plugin-reads', 'worker.log');
+    write(workerScript, '!begin a', `!write ${own}`, '!end a');
+    expect(readCallTrace(markers(), 'a')?.writes).toEqual([]);
+  });
+
+  it('should distrust a trace whose paths are not UTF-8', () => {
+    writeFileSync(
+      logPath,
+      Buffer.concat([
+        Buffer.from(`${workerScript}\n!begin a\n/ws/`),
+        Buffer.from([0xff, 0xfe]),
+        Buffer.from('.js\n!end a\n'),
+      ])
+    );
+    expect(readCallTrace(markers(), 'a')).toBeNull();
   });
 
   it('should separate probed paths from reads', () => {
@@ -399,6 +431,26 @@ describe('EvaluationCache', () => {
     env: { names, all },
   });
 
+  it('should miss when the package manager the host passed the plugin changes', async () => {
+    await cache.store(
+      configFiles,
+      context,
+      [...results],
+      withEnv(['NX_PLUGIN_WORKER_PACKAGE_MANAGER']),
+      later(),
+      true
+    );
+    expect(await cache.lookup(configFiles, context)).toEqual(results);
+
+    const before = hostPm.current;
+    hostPm.current = { name: 'pnpm', version: '10.0.0' };
+    try {
+      expect(await cache.lookup(configFiles, context)).toBeNull();
+    } finally {
+      hostPm.current = before;
+    }
+  });
+
   it('should miss when a variable the plugin read changes', async () => {
     process.env.EVAL_CACHE_READ = 'a';
     await cache.store(
@@ -599,6 +651,52 @@ describe('EvaluationCache', () => {
       ).toBe(false);
     });
 
+    it('should miss when a directory that was both opened and probed is removed', async () => {
+      const sub = join(dir, 'sub');
+      mkdirSync(sub);
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a, sub], [], [], [sub]),
+        later(),
+        true
+      );
+      expect(await cache.lookup(configFiles, context)).toEqual(results);
+
+      rmSync(sub, { recursive: true });
+      expect(await cache.lookup(configFiles, context)).toBeNull();
+    });
+
+    it('should record what a probe saw when the path appears as it is checked', async () => {
+      const flag = join(dir, 'FLAG');
+      const started = await stampAfter(a);
+      const realStat = vi.mocked(statSync).getMockImplementation()!;
+      let created = false;
+      vi.mocked(statSync).mockImplementation(((path: any, options?: any) => {
+        const result = realStat(path, options);
+        if (path === dir && !created) {
+          created = true;
+          writeFileSync(flag, '');
+        }
+        return result;
+      }) as typeof statSync);
+      try {
+        await cache.store(
+          configFiles,
+          context,
+          [...results],
+          t([a], [], [], [flag]),
+          started,
+          true
+        );
+      } finally {
+        vi.mocked(statSync).mockImplementation(realStat);
+      }
+      expect(created).toBe(true);
+      expect(await cache.lookup(configFiles, context)).toBeNull();
+    });
+
     it('should watch a probed plugin cache rather than key on it', async () => {
       const pluginCache = join(dataDir, 'jest-options.hash');
       await cache.store(
@@ -702,6 +800,31 @@ describe('EvaluationCache', () => {
   });
 
   describe('carrying inputs forward', () => {
+    it("should not watch the worker's own read log", async () => {
+      const logDir = join(dataDir, 'plugin-reads');
+      mkdirSync(logDir, { recursive: true });
+      const logPath = join(logDir, 'worker.log');
+      const workerScript = join(dir, 'plugin-worker.js');
+      writeFileSync(
+        logPath,
+        [workerScript, '!begin a', a, `!write ${logPath}`, '!end a', ''].join(
+          '\n'
+        )
+      );
+      const trace = readCallTrace({ logPath, workerScript }, 'a')!;
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        { ...trace, env: noEnv },
+        later(),
+        true
+      );
+
+      rmSync(logPath);
+      expect(cache.canCarryForward()).toBe(true);
+    });
+
     const pluginCache = join(dataDir, 'vite-options.hash');
     beforeEach(() => writeFileSync(pluginCache, '{}'));
     afterEach(() => rmSync(pluginCache, { force: true }));

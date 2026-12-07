@@ -35,6 +35,12 @@ describe('recordEnvReads', () => {
     expect(recorder.stop().names).toEqual([]);
   });
 
+  it('should record reading the package manager the host passes', () => {
+    const recorder = recordEnvReads();
+    process.env.NX_PLUGIN_WORKER_PACKAGE_MANAGER;
+    expect(recorder.stop().names).toEqual(['NX_PLUGIN_WORKER_PACKAGE_MANAGER']);
+  });
+
   it('should hand writes and deletes on to child processes', () => {
     recordEnvReads().stop();
     process.env.ENV_READS_A = 'written';
