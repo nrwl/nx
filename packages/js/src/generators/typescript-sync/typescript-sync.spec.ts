@@ -365,6 +365,22 @@ describe('syncGenerator()', () => {
       `);
     });
 
+    it('should not report a non-composite project as missing from the root tsconfig.json', async () => {
+      addProject('c');
+      writeJson(tree, 'packages/c/tsconfig.json', { compilerOptions: {} });
+      updateJson(tree, 'tsconfig.json', (json) => ({
+        ...json,
+        references: [{ path: './packages/a' }, { path: './packages/b' }],
+      }));
+
+      const result = await syncGenerator(tree);
+
+      expect((result as any).outOfSyncDetails).toStrictEqual([
+        'packages/b/tsconfig.json:',
+        '  - Missing references: packages/a/tsconfig.json',
+      ]);
+    });
+
     it('should not list the source files of the referenced projects when checking composite', async () => {
       const readDirectory = vi.spyOn(ts.sys, 'readDirectory');
 
