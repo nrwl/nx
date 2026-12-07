@@ -34,7 +34,7 @@ vi.mock('picocolors', async (importOriginal) => {
       .filter(([, value]) => typeof value === 'function')
       .map(([name]) => [
         name,
-        (...args: unknown[]) => both[`${colors.on}`][name](...args),
+        (...args: unknown[]) => (both[`${colors.on}`] as any)[name](...args),
       ])
   );
   Object.defineProperty(mocked, 'isColorSupported', {
