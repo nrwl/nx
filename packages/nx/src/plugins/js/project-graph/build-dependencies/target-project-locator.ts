@@ -24,6 +24,7 @@ import {
   type CatalogManager,
   getCatalogManager,
 } from '../../../../utils/catalog';
+import { hashArray } from '../../../../hasher/file-hasher';
 import { isRelativePath, readJsonFile } from '../../../../utils/fileutils';
 import { getPackageNameFromImportPath } from '../../../../utils/get-package-name-from-import-path';
 import type { PackageJson } from '../../../../utils/package-json';
@@ -71,13 +72,31 @@ function isLinkedProjectTarget(
 
 /**
  * Use a shared cache to avoid repeated npm package resolution work within the TargetProjectLocator.
+ * Its resolutions name npm nodes, so a graph with other npm node names gets a
+ * new map, while locators of the earlier graph keep filling theirs.
  */
-const defaultNpmResolutionCache: NpmResolutionCache = new Map();
+let defaultNpmResolutionCache:
+  | { nodesKey: string; cache: NpmResolutionCache }
+  | undefined;
 const defaultPackageJsonResolutionCache: PackageJsonResolutionCache = new Map();
 // Locators on the default cache share the local-path resolutions of one record
 let defaultLocalPathNpmResolutionCache:
   | { recordKey: string; cache: NpmResolutionCache }
   | undefined;
+
+function getDefaultNpmResolutionCache(
+  externalNodes: Record<string, ProjectGraphExternalNode>
+): NpmResolutionCache {
+  const nodesKey = hashArray(
+    Object.values(externalNodes)
+      .filter((node) => node.type === 'npm')
+      .map((node) => node.name)
+  );
+  if (defaultNpmResolutionCache?.nodesKey !== nodesKey) {
+    defaultNpmResolutionCache = { nodesKey, cache: new Map() };
+  }
+  return defaultNpmResolutionCache.cache;
+}
 
 // A plain x.y.z that semver's valid() accepts, which spares most nodes the
 // parse. The 15-digit cap keeps each number under Number.MAX_SAFE_INTEGER
@@ -164,6 +183,7 @@ type LocatorProjectNode = Omit<ProjectGraphProjectNode, 'type'>;
 
 export class TargetProjectLocator {
   private projectRootMappings = createProjectRootMappings(this.nodes);
+  private readonly npmResolutionCache: NpmResolutionCache;
   private npmProjects: Record<string, ProjectGraphExternalNode | null>;
   private packageNamesWithSeveralNodes: Set<string> | undefined;
   private packageNamesWithLocalPathNodes = new Set<string>();
@@ -217,7 +237,7 @@ export class TargetProjectLocator {
       string,
       ProjectGraphExternalNode
     > = {},
-    private readonly npmResolutionCache: NpmResolutionCache = defaultNpmResolutionCache,
+    npmResolutionCache?: NpmResolutionCache,
     private readonly packageJsonResolutionCache: PackageJsonResolutionCache = defaultPackageJsonResolutionCache,
     // The local-path node each importer installs per package name, keyed by
     // the importer's workspace-relative root ('.' for the workspace root).
@@ -232,10 +252,9 @@ export class TargetProjectLocator {
         this.packageNamesWithLocalPathNodes.add(packageName);
       }
     }
-    if (
-      this.packageNamesWithLocalPathNodes.size &&
-      this.npmResolutionCache === defaultNpmResolutionCache
-    ) {
+    this.npmResolutionCache =
+      npmResolutionCache ?? getDefaultNpmResolutionCache(this.externalNodes);
+    if (this.packageNamesWithLocalPathNodes.size && !npmResolutionCache) {
       const recordKey = JSON.stringify(this.installedLocalPathNodes);
       if (defaultLocalPathNpmResolutionCache?.recordKey !== recordKey) {
         defaultLocalPathNpmResolutionCache = { recordKey, cache: new Map() };
