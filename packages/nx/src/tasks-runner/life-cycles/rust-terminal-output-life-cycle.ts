@@ -7,6 +7,7 @@ import {
   printsFullTaskOutput,
 } from '../../utils/output';
 import type { LifeCycle, TaskResult } from '../life-cycle';
+import { shareTerminal, unshareTerminal } from '../native-terminal';
 import { terminalOutputPathForHash } from '../terminal-output-path';
 import { TaskStatus } from '../tasks-runner';
 import {
@@ -24,6 +25,7 @@ type Style = 'runOne' | 'runMany' | 'summary' | 'invokeRunner';
 export class RustTerminalOutputLifeCycle implements LifeCycle {
   private readonly native: NativeTerminalOutput;
   private targetsText: string | undefined;
+  private shared: Promise<void> | undefined;
 
   constructor(
     private readonly style: Style,
@@ -55,6 +57,9 @@ export class RustTerminalOutputLifeCycle implements LifeCycle {
       grouping: isLogGroupingEnabled(),
       colors: pc.isColorSupported,
     });
+    // Nx Cloud's DTE main job calls it with no orchestrator, start or end. The
+    // programmatic runner's never ends, and runs only inside the orchestrator's.
+    if (style !== 'invokeRunner') this.shared = shareTerminal();
   }
 
   private targets(): string | undefined {
@@ -74,6 +79,7 @@ export class RustTerminalOutputLifeCycle implements LifeCycle {
   // Outside the orchestrator's run, so JS's pending writes go first and the
   // queue is written before JS writes again
   async startCommand(): Promise<void> {
+    await this.shared;
     await output.drain();
     this.native.startCommand(this.targets(), process.stdout.columns);
     flushTerminal();
@@ -83,6 +89,10 @@ export class RustTerminalOutputLifeCycle implements LifeCycle {
     await output.drain();
     this.native.endCommand(this.targets(), process.stdout.columns);
     flushTerminal();
+    if (this.shared) {
+      this.shared = undefined;
+      unshareTerminal();
+    }
   }
 
   endTasks(taskResults: TaskResult[]): void {
