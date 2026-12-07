@@ -58,19 +58,35 @@ describe('RustLifeCycles', () => {
     const result = { task, status: 'success' as const, code: 0 };
     const lifeCycles = new RustLifeCycles();
     lifeCycles.endTasks([result]);
+    expect(lifeCycles.getTaskResults({})).toEqual({});
+
+    lifeCycles.collectTaskResults();
+    lifeCycles.endTasks([result]);
     expect(lifeCycles.getTaskResults({})).toEqual({ 'a:build': result });
   });
 
   it('should take task results from Rust once the orchestrator finds it', () => {
     const task = { id: 'a:build' } as any;
     const lifeCycles = new RustLifeCycles();
+    lifeCycles.collectTaskResults();
     vi.spyOn(lifeCycles.native, 'takeTaskResults').mockReturnValue([
       { taskId: 'a:build', status: 'failure', code: 1, terminalOutput: 'out' },
     ]);
     lifeCycles.attach();
-    lifeCycles.endTasks([{ task, status: 'success', code: 0 }]);
-    expect(lifeCycles.getTaskResults({ 'a:build': task })).toEqual({
+    const other = { id: 'b:build' } as any;
+    lifeCycles.endTasks([{ task: other, status: 'success', code: 0 }]);
+    const results = lifeCycles.getTaskResults({ 'a:build': task });
+    expect(results).toEqual({
       'a:build': { task, status: 'failure', code: 1, terminalOutput: 'out' },
+    });
+
+    // Once the orchestrator is disposed, a late end lands in the same map
+    lifeCycles.orchestratorDisposed();
+    lifeCycles.endTasks([{ task: other, status: 'success', code: 0 }]);
+    expect(results['b:build']).toEqual({
+      task: other,
+      status: 'success',
+      code: 0,
     });
   });
 

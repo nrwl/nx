@@ -32,8 +32,9 @@ export function printNativeFlakyTasksMessage() {
  * What the native orchestrator runs in place of `StoreRunInformationLifeCycle`,
  * `TaskTimingsLifeCycle`, `TaskProfilingLifeCycle`, `PerformanceLifeCycle`,
  * `TaskTelemetryLifeCycle`, `TaskHistoryLifeCycle` and `TaskResultsLifeCycle`.
- * It hears of each task from the orchestrator itself; JS calls only the
- * command's start and end, and reads the performance summary and task results.
+ * It hears of each task from the orchestrator itself. JS calls the command's
+ * start and end, and `endTasks`, which collects results whenever Rust cannot
+ * hear them; it reads the performance summary and the task results.
  */
 export class RustLifeCycles implements LifeCycle, PerformanceSource {
   readonly native = new NativeLifeCycles(
@@ -49,8 +50,11 @@ export class RustLifeCycles implements LifeCycle, PerformanceSource {
     getDbConnection()
   );
 
-  // Until the orchestrator finds this set, as when a runner wraps it, JS collects the results
+  private collecting = false;
+  // Rust hears no task before the orchestrator finds this set, as when a
+  // runner wraps it, nor after the orchestrator is disposed
   private attached = false;
+  private disposed = false;
   private readonly jsResults = new TaskResultsLifeCycle();
 
   constructor(
@@ -64,8 +68,20 @@ export class RustLifeCycles implements LifeCycle, PerformanceSource {
     return this.native;
   }
 
+  /** Disposed: a late result lands in the map `getTaskResults` returned, as in JS */
+  orchestratorDisposed(): void {
+    this.disposed = true;
+  }
+
+  collectTaskResults(): void {
+    this.collecting = true;
+    this.native.collectTaskResults();
+  }
+
   endTasks(results: TaskResult[]): void {
-    if (!this.attached) this.jsResults.endTasks(results);
+    if (this.collecting && (!this.attached || this.disposed)) {
+      this.jsResults.endTasks(results);
+    }
   }
 
   getTaskResults(tasks: Record<string, Task>): Record<string, TaskResult> {
