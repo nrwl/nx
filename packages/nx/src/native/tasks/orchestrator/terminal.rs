@@ -7,7 +7,7 @@
 #[cfg(not(unix))]
 use std::io::{self, Write};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
@@ -387,14 +387,16 @@ pub fn send(pieces: Vec<Piece>) {
     }
 }
 
-/// Bytes the writer thread has written, so `flush` can tell a slow reader from a stalled one
+/// Bytes the writer thread has written to a non-blocking fd
 static WRITTEN: AtomicUsize = AtomicUsize::new(0);
+/// Whether the writer thread waits for a non-blocking fd's reader
+static POLLING: AtomicBool = AtomicBool::new(false);
 
-/// How long `flush` waits on a reader that takes nothing
+/// How long `flush` waits on a pipe whose reader takes nothing
 const STALL: Duration = Duration::from_secs(5);
 
-/// Returns once everything queued before it is written, or once the reader
-/// stops reading, which loses the rest as Node's exit does
+/// Returns once everything queued before it is written. A pipe whose reader
+/// stops reading loses the rest, as Node's exit does; a terminal is waited on.
 pub fn flush() {
     // A reader that stalled one flush, and has taken nothing since, stalls the next
     static STALLED_AT: AtomicUsize = AtomicUsize::new(usize::MAX);
@@ -403,23 +405,24 @@ pub fn flush() {
     }
     let (done, wait) = mpsc::channel();
     if queue().send(Queued::Flush(done)).is_ok()
-        && let Some(at) = wait_while_writing(&wait, &WRITTEN, STALL)
+        && let Some(at) = wait_while_writing(&wait, &WRITTEN, &POLLING, STALL)
     {
         STALLED_AT.store(at, Ordering::Relaxed);
     }
 }
 
-/// Waits for `wait`, unless `written` stops growing for `stall`: then it returns
-/// what was written by then
+/// Waits for `wait`, unless the writer polls with `written` still for `stall`:
+/// then it returns what was written by then
 fn wait_while_writing(
     wait: &mpsc::Receiver<()>,
     written: &AtomicUsize,
+    polling: &AtomicBool,
     stall: Duration,
 ) -> Option<usize> {
     let mut seen = written.load(Ordering::Relaxed);
     while let Err(mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(stall) {
         let now = written.load(Ordering::Relaxed);
-        if now == seen {
+        if now == seen && polling.load(Ordering::Relaxed) {
             return Some(now);
         }
         seen = now;
@@ -536,7 +539,10 @@ fn write_fd(fd: std::os::fd::RawFd, mut bytes: &[u8]) {
             Err(Errno::EINTR) => {}
             Err(Errno::EAGAIN) => {
                 let mut fds = [PollFd::new(fd, PollFlags::POLLOUT)];
-                if poll(&mut fds, PollTimeout::NONE).is_err_and(|e| e != Errno::EINTR) {
+                POLLING.store(true, Ordering::Relaxed);
+                let polled = poll(&mut fds, PollTimeout::NONE);
+                POLLING.store(false, Ordering::Relaxed);
+                if polled.is_err_and(|e| e != Errno::EINTR) {
                     return;
                 }
             }
@@ -569,7 +575,6 @@ impl Stream {
             false => out.write_all(bytes),
         };
         let _ = out.flush();
-        WRITTEN.fetch_add(bytes.len(), Ordering::Relaxed);
     }
 }
 
@@ -626,9 +631,10 @@ mod tests {
     }
 
     #[test]
-    fn waits_on_a_slow_reader_but_not_a_stalled_one() {
+    fn waits_on_a_slow_reader_or_a_blocking_write_but_not_a_stalled_pipe() {
         use std::time::Instant;
         let stall = Duration::from_millis(200);
+        let polling = AtomicBool::new(true);
         let written = std::sync::Arc::new(AtomicUsize::new(0));
         let (done, wait) = mpsc::channel();
         let writer = {
@@ -642,14 +648,28 @@ mod tests {
             })
         };
         let start = Instant::now();
-        assert_eq!(wait_while_writing(&wait, &written, stall), None);
+        assert_eq!(wait_while_writing(&wait, &written, &polling, stall), None);
         assert!(start.elapsed() >= stall * 3, "gave up on a slow reader");
+        writer.join().unwrap();
+
+        let (done, wait) = mpsc::channel();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(stall * 3);
+            let _ = done.send(());
+        });
+        let start = Instant::now();
+        let blocking = AtomicBool::new(false);
+        assert_eq!(
+            wait_while_writing(&wait, &AtomicUsize::new(0), &blocking, stall),
+            None
+        );
+        assert!(start.elapsed() >= stall * 3, "gave up on a blocking write");
         writer.join().unwrap();
 
         let (_done, wait) = mpsc::channel();
         let start = Instant::now();
         assert_eq!(
-            wait_while_writing(&wait, &AtomicUsize::new(0), stall),
+            wait_while_writing(&wait, &AtomicUsize::new(0), &polling, stall),
             Some(0)
         );
         assert!(start.elapsed() < stall * 3, "waited on a stalled reader");
