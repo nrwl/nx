@@ -441,9 +441,7 @@ impl Orchestrator {
                     self.st().ready_urls.insert(id.clone(), url);
                 }
                 self.settle_readiness(task, Ok(()));
-                self.calls()
-                    .set_task_readiness(&id, TaskReadiness::Ready)
-                    .await?;
+                self.set_task_readiness(&id, TaskReadiness::Ready).await?;
             } else {
                 let wait = ReadyWait {
                     timeout: Duration::from_millis(timeout_ms),
@@ -911,8 +909,7 @@ impl Orchestrator {
             };
             if Some(status) != last {
                 last = Some(status);
-                self.calls()
-                    .set_task_readiness(producer, status)
+                self.set_task_readiness(producer, status)
                     .await
                     .map_err(other)?;
             }
@@ -1118,7 +1115,7 @@ impl Orchestrator {
         url: Option<&str>,
     ) -> anyhow::Result<()> {
         let id = self.graph.id(task);
-        self.calls().set_task_readiness(id, status).await?;
+        self.set_task_readiness(id, status).await?;
         self.publish_readiness(id, status, url).await;
         Ok(())
     }
@@ -1213,10 +1210,7 @@ impl Orchestrator {
                 () = handle.wait_started() => {}
             }
             // As `startReadinessProbe`: a restart drops the last verdict's label
-            let pending = this
-                .calls()
-                .set_task_readiness(&id, TaskReadiness::Pending)
-                .await;
+            let pending = this.set_task_readiness(&id, TaskReadiness::Pending).await;
             let verdict = match pending {
                 Ok(()) => this.probe(task, &ready_when, matched, &token).await,
                 Err(e) => ProbeVerdict::Failed {

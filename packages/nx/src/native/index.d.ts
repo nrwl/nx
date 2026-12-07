@@ -238,6 +238,8 @@ export declare class NativeDynamicOutput {
 export declare class NativeLifeCycles {
   constructor(options: NativeLifeCyclesOptions, historyDb?: ExternalObject<NxDbConnection> | null)
   startCommand(): void
+  /** `PerformanceAnalysis.summary()`, or none when no discrete task has times */
+  performanceSummary(env: NativePerformanceEnv): NativePerformanceSummary | null
   /** Stops at the first life cycle that throws, as JS's composite does */
   endCommand(): NativeCommandEnd
 }
@@ -1718,6 +1720,42 @@ export interface NativeOrchestratorTaskStatic {
   readyWhenInputs?: string
 }
 
+/** What JS knows of the run's environment, which the summary reads */
+export interface NativePerformanceEnv {
+  /** The `hash*` measures JS made, as absolute `[start, end]` epoch ms */
+  hashWindows: Array<Array<number>>
+  skipNxCache: boolean
+  remoteCacheEnabled: boolean
+  cloudOptedOut: boolean
+  isCi: boolean
+  distributing: boolean
+  cores: number
+}
+
+/** `PerformanceSummary` */
+export interface NativePerformanceSummary {
+  runDuration: number
+  criticalPathDuration: number
+  criticalPathTaskCount: number
+  criticalPathTop: Array<NativeTaskDurationRow>
+  failedTasks: Array<string>
+  overhead: number
+  recoverableByParallel: number
+  recoverableByMachines: number
+  coordinatorOverhead: number
+  parallel: number
+  cores: number
+  isCI: boolean
+  canDistribute: boolean
+  distributing: boolean
+  coordinatorDominated: boolean
+  cacheHits: number
+  cacheableCount: number
+  cacheSkipped: boolean
+  remoteCacheEnabled: boolean
+  cloudOptedOut: boolean
+}
+
 /** `getReadyWhenWait` for one producer */
 export interface NativeProducerWait {
   kind: 'wait' | 'none' | 'invalid'
@@ -1768,6 +1806,11 @@ export interface NativeTaskCounts {
    * monotonic clock: `task-execution` ends at the turn
    */
   sinceTurn: number
+}
+
+export interface NativeTaskDurationRow {
+  id: string
+  duration: number
 }
 
 export interface NativeTaskResult {

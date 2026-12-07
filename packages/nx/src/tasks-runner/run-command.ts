@@ -1259,7 +1259,7 @@ export function constructLifeCycles(
 ): LifeCycle[] {
   const lifeCycles = [] as LifeCycle[];
   if (nativeExperimentEnabled()) {
-    lifeCycles.push(lifeCycle, new RustLifeCycles());
+    lifeCycles.push(lifeCycle, new RustLifeCycles({ skipNxCache, nxJson }));
   } else {
     lifeCycles.push(new StoreRunInformationLifeCycle());
     lifeCycles.push(lifeCycle);
@@ -1270,8 +1270,10 @@ export function constructLifeCycles(
       lifeCycles.push(new TaskProfilingLifeCycle(process.env.NX_PROFILE));
     }
   }
-  lifeCycles.push(new PerformanceLifeCycle(taskGraph, { skipNxCache, nxJson }));
   if (!nativeExperimentEnabled()) {
+    lifeCycles.push(
+      new PerformanceLifeCycle(taskGraph, { skipNxCache, nxJson })
+    );
     lifeCycles.push(new TaskTelemetryLifeCycle());
     lifeCycles.push(getTasksHistoryLifeCycle());
   }

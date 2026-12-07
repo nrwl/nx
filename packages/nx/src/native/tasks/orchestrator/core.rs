@@ -795,6 +795,9 @@ impl Orchestrator {
         continuous: usize,
     ) -> anyhow::Result<()> {
         self.st().overflow_group_start = discrete + continuous;
+        if let Some(life_cycles) = &self.config.life_cycles {
+            life_cycles.start_run(&self.graph, discrete);
+        }
         self.calls()
             .performance_mark("task-execution:start")
             .await?;
@@ -1026,6 +1029,31 @@ impl Orchestrator {
     // region processing
 
     async fn hash_tasks(&self, tasks: &[TaskIdx], rehash: bool) -> anyhow::Result<()> {
+        let start = now_ms();
+        let hashed = self.hash_tasks_in_js_or_rust(tasks, rehash).await;
+        if let Some(life_cycles) = &self.config.life_cycles {
+            life_cycles.hashed(start, now_ms());
+        }
+        hashed
+    }
+
+    /// The life cycles' `setTaskReadiness`
+    pub(super) async fn set_task_readiness(
+        &self,
+        id: &str,
+        status: TaskReadiness,
+    ) -> anyhow::Result<()> {
+        if let (Some(life_cycles), TaskReadiness::Ready) = (&self.config.life_cycles, status) {
+            life_cycles.set_task_ready(id);
+        }
+        self.calls().set_task_readiness(id, status).await
+    }
+
+    async fn hash_tasks_in_js_or_rust(
+        &self,
+        tasks: &[TaskIdx],
+        rehash: bool,
+    ) -> anyhow::Result<()> {
         let (rust, js): (Vec<TaskIdx>, Vec<TaskIdx>) = tasks
             .iter()
             .partition(|&&t| self.hashing.is_some() && self.statics[t].command_hash.is_some());

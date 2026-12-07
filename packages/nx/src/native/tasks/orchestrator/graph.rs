@@ -34,7 +34,7 @@ pub struct OrchestratorTaskGraph {
     pub continuous_dependencies: Vec<Vec<TaskGraphEdge>>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct IndexedTaskGraph {
     pub tasks: Vec<OrchestratorTask>,
     pub index: HashMap<String, TaskIdx>,
