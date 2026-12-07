@@ -40,11 +40,13 @@ export function getInstalledPackageVersion(
 
 /**
  * Returns the version of a package that the project graph records: the bare
- * `npm:<name>` node's, else that of the copy installed at `root` when the graph
- * has a node for it. A package with several versions can have only versioned
- * nodes.
+ * `npm:<name>` node's, else that of the copy resolved from `root` when the
+ * graph has a node for its version. A package with several versions can have
+ * only versioned nodes. With pnpm's isolated layout, a package the root doesn't
+ * declare is in the root's `node_modules` only when a hoist pattern puts it
+ * there.
  *
- * Returns `null` when the graph records neither.
+ * Returns `null` when neither gives a version.
  */
 export function getInstalledPackageVersionFromGraph(
   projectGraph: ProjectGraph,

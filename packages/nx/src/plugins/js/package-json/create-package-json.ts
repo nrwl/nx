@@ -1135,8 +1135,8 @@ function readDependencyPackageJson(
 }
 
 // A peer with several versions can have only versioned nodes. Then the copy the
-// host resolves stands in for the bare one, else the copy at the workspace root,
-// if it satisfies the host's range.
+// host resolves stands in for the bare one, else the copy hoisted to the
+// workspace root, if it satisfies the host's range.
 function findVersionedPeerNode(
   graph: ProjectGraph,
   hostNodeName: string,
