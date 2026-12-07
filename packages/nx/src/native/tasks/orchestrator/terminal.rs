@@ -303,12 +303,45 @@ impl Out {
     }
 }
 
-/// figures' tick, which it draws plainer on Windows
-const TICK: &str = if cfg!(windows) {
+pub(super) const LEFT_PAD: &str = "   ";
+pub(super) const SPACER: &str = "  ";
+pub(super) const EXTENDED_LEFT_PAD: &str = "      ";
+// figures, which draws some plainer on Windows
+pub(super) const TICK: &str = if cfg!(windows) {
     "\u{221a}"
 } else {
     "\u{2714}"
 };
+pub(super) const CROSS: &str = if cfg!(windows) { "\u{d7}" } else { "\u{2716}" };
+pub(super) const ELLIPSIS: &str = if cfg!(windows) { "..." } else { "\u{2026}" };
+pub(super) const NEXT_TRACK: &str = "\u{23ed}";
+pub(super) const FAILED_TO_PRINT: usize = 5;
+
+pub(super) fn parse_status(status: &str) -> Option<TaskStatus> {
+    serde_json::from_value(serde_json::Value::String(status.into())).ok()
+}
+
+pub(super) fn override_rows(out: &Out, override_lines: &[String], color: &str) -> Vec<String> {
+    if override_lines.is_empty() {
+        return vec![];
+    }
+    let dim = |text: &str| out.paint("dim", &out.paint(color, text));
+    let mut rows = vec![
+        String::new(),
+        format!("{EXTENDED_LEFT_PAD}{}", dim("With additional flags:")),
+    ];
+    rows.extend(override_lines.iter().map(|line| dim(line)));
+    rows
+}
+
+pub(super) fn view_logs(out: &Out, failed: usize, enabled: bool) -> Vec<String> {
+    if failed >= 2 && enabled {
+        let hint = " Hint: Try \"nx view-logs\" to get structured, searchable errors logs in your browser.";
+        vec![String::new(), out.paint("dim", hint)]
+    } else {
+        vec![]
+    }
+}
 
 /// `getStatusIcon`
 fn status_icon(status: TaskStatus) -> &'static str {
