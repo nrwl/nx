@@ -9,15 +9,22 @@ import { clientLogger } from '../logger';
 import { DaemonMessage } from '../message-types/daemon-message';
 import { serialize } from '../socket-utils';
 
-export class VersionMismatchError extends Error {
-  constructor(message = 'Nx version changed. Please restart your command.') {
+/** The running daemon cannot serve this client and has to be replaced. */
+export class DaemonMismatchError extends Error {
+  constructor(message: string) {
     super(message);
     this.name = new.target.name;
     Object.setPrototypeOf(this, new.target.prototype);
   }
 }
 
-export class DaemonModeMismatchError extends VersionMismatchError {
+export class VersionMismatchError extends DaemonMismatchError {
+  constructor() {
+    super('Nx version changed. Please restart your command.');
+  }
+}
+
+export class DaemonModeMismatchError extends DaemonMismatchError {
   constructor(daemonNativeExperiment: boolean) {
     super(
       `The Nx Daemon now runs with NX_NATIVE_EXPERIMENT=${daemonNativeExperiment}, so it no longer serves this command. Please restart your command.`

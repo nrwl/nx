@@ -88,7 +88,10 @@ import {
   daemonProcessException,
   DaemonStatus,
 } from './client';
-import { VersionMismatchError } from './daemon-socket-messenger';
+import {
+  DaemonModeMismatchError,
+  VersionMismatchError,
+} from './daemon-socket-messenger';
 
 declare global {
   // eslint-disable-next-line no-var
@@ -873,29 +876,28 @@ describe('DaemonClient state machine', () => {
     });
   });
 
-  describe('handleConnectionError() with a version mismatch on reconnect', () => {
-    it('surfaces the error to concurrent callers awaiting _waitForDaemonReady', async () => {
-      vi.spyOn(client, 'waitForServerToBeAvailable').mockRejectedValue(
-        new VersionMismatchError()
-      );
-      const currentReject = vi.fn();
-      client.currentReject = currentReject;
+  describe('handleConnectionError() with a daemon mismatch on reconnect', () => {
+    it.each([new VersionMismatchError(), new DaemonModeMismatchError(true)])(
+      'surfaces %s to concurrent callers awaiting _waitForDaemonReady',
+      async (error) => {
+        vi.spyOn(client, 'waitForServerToBeAvailable').mockRejectedValue(error);
+        const currentReject = vi.fn();
+        client.currentReject = currentReject;
 
-      // Drive handleConnectionError; it will create a new _waitForDaemonReady
-      // and replace the existing reference. Grab that new one after the fact.
-      const settle = client.handleConnectionError(new Error('daemon gone'));
-      // Wait for it to create the new promise; handleConnectionError is
-      // synchronous up to the first await.
-      const newReady = client._waitForDaemonReady!;
+        // Drive handleConnectionError; it will create a new _waitForDaemonReady
+        // and replace the existing reference. Grab that new one after the fact.
+        const settle = client.handleConnectionError(new Error('daemon gone'));
+        // Wait for it to create the new promise; handleConnectionError is
+        // synchronous up to the first await.
+        const newReady = client._waitForDaemonReady!;
 
-      await settle;
+        await settle;
 
-      await expect(newReady).rejects.toBeInstanceOf(VersionMismatchError);
-      expect(client._daemonStatus).toBe(DaemonStatus.DISCONNECTED);
-      expect(currentReject).toHaveBeenCalledWith(
-        expect.any(VersionMismatchError)
-      );
-    });
+        await expect(newReady).rejects.toBe(error);
+        expect(client._daemonStatus).toBe(DaemonStatus.DISCONNECTED);
+        expect(currentReject).toHaveBeenCalledWith(error);
+      }
+    );
   });
 });
 

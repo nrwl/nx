@@ -6,6 +6,7 @@ import { nxVersion } from '../utils/versions';
 import { nativeExperimentEnabled } from '../utils/native-experiment';
 import { clientLogger } from './logger';
 import {
+  DaemonMismatchError,
   DaemonModeMismatchError,
   VersionMismatchError,
 } from './client/daemon-socket-messenger';
@@ -34,16 +35,18 @@ export function readDaemonProcessJsonCache(): DaemonProcessJson | null {
     }
     // A daemon serves only the mode it was started in, so a client on the
     // other side of NX_NATIVE_EXPERIMENT replaces it like a version change.
-    if (daemonJson.nativeExperiment !== nativeExperimentEnabled()) {
+    // A daemon file from before the flag has no field and ran without it.
+    const daemonNativeExperiment = daemonJson.nativeExperiment === true;
+    if (daemonNativeExperiment !== nativeExperimentEnabled()) {
       clientLogger.log(
-        `[Cache] NX_NATIVE_EXPERIMENT mismatch: daemon=${daemonJson.nativeExperiment}, client=${nativeExperimentEnabled()}`
+        `[Cache] NX_NATIVE_EXPERIMENT mismatch: daemon=${daemonNativeExperiment}, client=${nativeExperimentEnabled()}`
       );
-      throw new DaemonModeMismatchError(daemonJson.nativeExperiment);
+      throw new DaemonModeMismatchError(daemonNativeExperiment);
     }
     return daemonJson;
   } catch (e) {
-    if (e instanceof VersionMismatchError) {
-      throw e; // Let version mismatch bubble up
+    if (e instanceof DaemonMismatchError) {
+      throw e;
     }
     return null;
   }
