@@ -8,6 +8,7 @@ import { generate } from './generate';
 vi.mock('../../project-graph/utils/retrieve-workspace-files', () => ({
   retrieveProjectConfigurationsWithoutPluginInference: async () => ({
     'tools/my-plugin': { name: 'my-plugin', root: 'tools/my-plugin' },
+    'tools/other-plugin': { name: 'other-plugin', root: 'tools/other-plugin' },
   }),
 }));
 
@@ -19,6 +20,7 @@ describe('generate', () => {
     vi.spyOn(output, 'error').mockImplementation(() => {});
     tempFs = new TempFs('generate');
     const generator = { factory: './generator', schema: './schema.json' };
+    const deprecated = { ...generator, 'x-deprecated': 'Use library.' };
     const collection = (
       dir: string,
       name: string,
@@ -29,6 +31,7 @@ describe('generate', () => {
         generators: './generators.json',
       }),
       [`${dir}/generators.json`]: JSON.stringify(generatorsJson),
+      [`${dir}/schema.json`]: '{}',
     });
     await tempFs.createFiles({
       'nx.json': '{}',
@@ -37,15 +40,20 @@ describe('generate', () => {
         devDependencies: { '@acme/a': '*', '@acme/b': '*', '@acme/c': '*' },
       }),
       ...collection('tools/my-plugin', 'my-plugin', {
+        extends: ['@acme/shared'],
         generators: { library: generator },
+      }),
+      ...collection('tools/other-plugin', 'other-plugin', {
+        extends: ['@acme/shared'],
+        generators: { component: generator },
       }),
       ...collection('node_modules/@acme/a', '@acme/a', {
         extends: ['@acme/base'],
-        generators: { library: generator },
+        generators: { library: generator, setup: deprecated },
       }),
       ...collection('node_modules/@acme/b', '@acme/b', {
         extends: ['@acme/base'],
-        generators: { library: generator },
+        generators: { library: generator, setup: deprecated },
       }),
       ...collection('node_modules/@acme/c', '@acme/c', {
         extends: ['@acme/tools'],
@@ -55,18 +63,24 @@ describe('generate', () => {
           workshopx: { ...generator, hidden: true },
         },
       }),
-      'node_modules/@acme/c/schema.json': '{}',
       ...collection('node_modules/@acme/tools', '@acme/tools', {
         generators: { workshop: generator },
       }),
       ...collection('node_modules/@acme/base', '@acme/base', {
         generators: { move: generator },
       }),
+      ...collection('node_modules/@acme/shared', '@acme/shared', {
+        generators: { format: { ...generator, factory: './format' } },
+      }),
+      'node_modules/@acme/shared/format.js':
+        "module.exports = (tree) => tree.write('format.txt', 'formatted');",
     });
-    symlinkSync(
-      join(tempFs.tempDir, 'tools/my-plugin'),
-      join(tempFs.tempDir, 'node_modules/my-plugin')
-    );
+    for (const plugin of ['my-plugin', 'other-plugin']) {
+      symlinkSync(
+        join(tempFs.tempDir, `tools/${plugin}`),
+        join(tempFs.tempDir, `node_modules/${plugin}`)
+      );
+    }
   });
 
   afterEach(() => {
@@ -103,4 +117,43 @@ describe('generate', () => {
       });
     }
   );
+
+  it.each([
+    [
+      'library',
+      'Specify the generator name (e.g., nx generate my-plugin:library, @acme/a:library, @acme/b:library, @acme/c:library)',
+      [],
+    ],
+    [
+      'setup',
+      'All installed generators named "setup" are deprecated. To run one, provide its full `collection:generator` id.',
+      ['  - @acme/a:setup', '  - @acme/b:setup'],
+    ],
+  ])(
+    'should list every generator named %s',
+    async (generatorName, title, ids) => {
+      expect(
+        await generate({
+          generator: generatorName,
+          interactive: false,
+          skipProjectGraph: true,
+        })
+      ).toBe(1);
+      expect(output.error).toHaveBeenCalledWith({
+        title,
+        bodyLines: [...ids, 'Pass --verbose to see the stacktrace.'],
+      });
+    }
+  );
+
+  it('should run the only generator that several local plugins inherit', async () => {
+    expect(
+      await generate({
+        generator: 'format',
+        interactive: false,
+        skipProjectGraph: true,
+      })
+    ).toBe(0);
+    expect(await tempFs.readFile('format.txt')).toBe('formatted');
+  });
 });
