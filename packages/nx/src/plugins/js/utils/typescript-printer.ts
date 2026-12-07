@@ -1543,7 +1543,6 @@ function createApiBackendOps(backend: ApiTypescriptBackend): BackendOps {
     ])
   );
   const identifier = (name: string) => factory.createIdentifier(name);
-  // Created with the first comment, so printing without comments needs none.
   let emitContext: ApiEmitContext | undefined;
   const carryLeadingComments = (from: ts.Node, to: ts.Node) => {
     const context = emitContext;
