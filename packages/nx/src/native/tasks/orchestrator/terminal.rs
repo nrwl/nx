@@ -340,6 +340,10 @@ fn queue() -> &'static Sender<Queued> {
 
 /// Queues `pieces`, in order with every other write
 pub fn send(pieces: Vec<Piece>) {
+    #[cfg(test)]
+    let Some(pieces) = capture::take(pieces) else {
+        return;
+    };
     // One call's pieces stay together when threads send at once
     static SENDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _sending = SENDING.lock().unwrap_or_else(|e| e.into_inner());
@@ -357,30 +361,84 @@ pub fn flush() {
 }
 
 fn write_all(rx: mpsc::Receiver<Queued>) {
-    let mut at_line_start = true;
-    let mut silent = false;
+    let mut lines = Lines::default();
     let mut streams = [Stream::default(), Stream::default()];
     for queued in rx {
         match queued {
-            Queued::Piece(Piece::Silence) => silent = true,
-            Queued::Piece(_) if silent => {}
-            Queued::Piece(Piece::Text { text, stderr }) => {
-                if let Some(&last) = text.last() {
-                    at_line_start = last == b'\n';
+            Queued::Piece(piece) => {
+                if let Some((text, stderr)) = lines.resolve(piece) {
                     streams[stderr as usize].write(&text, stderr);
                 }
             }
-            Queued::Piece(Piece::FreshLine) => {
-                if !at_line_start {
-                    streams[0].write(EOL.as_bytes(), false);
-                    at_line_start = true;
-                }
-            }
-            Queued::Piece(Piece::External { ends_line }) => at_line_start = ends_line,
             Queued::Flush(done) => {
                 let _ = done.send(());
             }
         }
+    }
+}
+
+/// Where the terminal's cursor is, and what each piece writes there
+pub(super) struct Lines {
+    at_line_start: bool,
+    silent: bool,
+}
+
+impl Default for Lines {
+    fn default() -> Self {
+        Self {
+            at_line_start: true,
+            silent: false,
+        }
+    }
+}
+
+impl Lines {
+    /// The bytes `piece` writes, and whether to stderr
+    pub(super) fn resolve(&mut self, piece: Piece) -> Option<(Vec<u8>, bool)> {
+        match piece {
+            Piece::Silence => self.silent = true,
+            _ if self.silent => {}
+            Piece::Text { text, stderr } => {
+                let &last = text.last()?;
+                self.at_line_start = last == b'\n';
+                return Some((text, stderr));
+            }
+            Piece::FreshLine if !self.at_line_start => {
+                self.at_line_start = true;
+                return Some((EOL.as_bytes().to_vec(), false));
+            }
+            Piece::FreshLine => {}
+            Piece::External { ends_line } => self.at_line_start = ends_line,
+        }
+        None
+    }
+}
+
+/// Lets a test take what this thread sends, in place of the terminal
+#[cfg(test)]
+pub(super) mod capture {
+    use super::Piece;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static CAPTURED: RefCell<Option<Vec<Piece>>> = const { RefCell::new(None) };
+    }
+
+    /// Runs `f`, and returns what it sent
+    pub(in super::super) fn sent(f: impl FnOnce()) -> Vec<Piece> {
+        CAPTURED.with(|c| *c.borrow_mut() = Some(vec![]));
+        f();
+        CAPTURED.with(|c| c.borrow_mut().take()).unwrap()
+    }
+
+    pub(super) fn take(pieces: Vec<Piece>) -> Option<Vec<Piece>> {
+        CAPTURED.with(|c| match c.borrow_mut().as_mut() {
+            Some(captured) => {
+                captured.extend(pieces);
+                None
+            }
+            None => Some(pieces),
+        })
     }
 }
 

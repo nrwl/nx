@@ -10,6 +10,7 @@ use super::host::TaskStatus;
 use super::terminal::{self, Out};
 
 #[napi(object)]
+#[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct NativeTerminalTask {
     pub id: String,
     pub project: String,
@@ -21,6 +22,7 @@ pub struct NativeTerminalTask {
 }
 
 #[napi(object)]
+#[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct NativeTerminalOutputOptions {
     /// `runOne`, `runMany`, `summary` or `invokeRunner`
     pub style: String,
@@ -37,6 +39,7 @@ pub struct NativeTerminalOutputOptions {
 }
 
 #[napi(object)]
+#[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct NativeTerminalResult {
     pub task_id: String,
     pub status: String,

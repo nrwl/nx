@@ -31,12 +31,14 @@ const NEXT_TRACK: &str = "\u{23ed}";
 const FAILED_TO_PRINT: usize = 5;
 
 #[napi(object)]
+#[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct NativeDynamicTask {
     pub id: String,
     pub project: String,
 }
 
 #[napi(object)]
+#[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct NativeDynamicOutputOptions {
     pub run_one: bool,
     pub tasks: Vec<NativeDynamicTask>,
@@ -62,6 +64,7 @@ pub struct NativeDynamicOutputOptions {
 }
 
 #[napi(object)]
+#[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct NativeDynamicResult {
     pub task_id: String,
     pub status: String,
@@ -81,7 +84,7 @@ enum Row {
     Ended,
 }
 
-struct State {
+pub(super) struct State {
     options: NativeDynamicOutputOptions,
     index: HashMap<String, usize>,
     start: Instant,
@@ -167,7 +170,7 @@ impl NativeDynamicOutput {
         })))
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
+    pub(super) fn lock(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -272,6 +275,9 @@ impl NativeDynamicOutput {
 
 impl NativeDynamicOutput {
     fn tick(&self) {
+        if cfg!(test) {
+            return;
+        }
         let state = Arc::downgrade(&self.0);
         std::thread::Builder::new()
             .name("nx-terminal-ticker".into())
@@ -280,19 +286,29 @@ impl NativeDynamicOutput {
                     std::thread::sleep(Duration::from_millis(100));
                     let Some(state) = state.upgrade() else { return };
                     let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
-                    if !state.ticking {
+                    if !state.render_tick() {
                         return;
                     }
-                    let mut out = state.out();
-                    if state.options.run_one {
-                        state.render_dependent_targets(&mut out, true);
-                    } else {
-                        state.render_rows(&mut out);
-                    }
-                    terminal::send(out.pieces);
                 }
             })
             .ok();
+    }
+}
+
+impl State {
+    /// One redraw of the ticker, unless it has stopped
+    pub(super) fn render_tick(&mut self) -> bool {
+        if !self.ticking {
+            return false;
+        }
+        let mut out = self.out();
+        if self.options.run_one {
+            self.render_dependent_targets(&mut out, true);
+        } else {
+            self.render_rows(&mut out);
+        }
+        terminal::send(out.pieces);
+        true
     }
 }
 

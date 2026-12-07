@@ -71,6 +71,7 @@ impl InsertionSet {
 }
 
 #[napi(object)]
+#[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct NativeTuiSummaryOptions {
     pub task_count: u32,
     /// `initiatingProject && targets?.length === 1`
@@ -90,6 +91,7 @@ pub struct NativeTuiSummaryOptions {
 }
 
 #[napi(object)]
+#[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct NativeTuiSummaryResult {
     pub task_id: String,
     pub status: String,
