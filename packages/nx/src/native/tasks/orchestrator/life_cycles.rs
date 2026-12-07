@@ -7,6 +7,7 @@ mod history;
 mod performance;
 mod profiling;
 mod run_information;
+mod task_results;
 mod telemetry;
 mod timings;
 
@@ -30,6 +31,7 @@ pub struct EndedTask<'a> {
     pub hash: Option<&'a str>,
     pub start_time: Option<f64>,
     pub end_time: Option<f64>,
+    pub terminal_output: Option<&'a str>,
 }
 
 /// Text for JS to write, in order
@@ -77,6 +79,9 @@ trait LifeCycle: Send {
     /// The orchestrator hashed from `start` to `end`
     fn hashed(&mut self, _start: f64, _end: f64) {}
     fn performance(&self) -> Option<&performance::Performance> {
+        None
+    }
+    fn task_results(&mut self) -> Option<&mut task_results::TaskResults> {
         None
     }
 }
@@ -175,6 +180,7 @@ impl NativeLifeCycles {
         }
         set.push(Box::new(performance::Performance::default()));
         set.push(Box::new(telemetry::Telemetry::default()));
+        set.push(Box::new(task_results::TaskResults::default()));
         if let Some(history) = history_db.and_then(|db| NxTaskHistory::new(db).ok()) {
             set.push(Box::new(history::History::new(history)));
         }
@@ -202,6 +208,19 @@ impl NativeLifeCycles {
             .iter()
             .find_map(|l| l.performance())
             .and_then(|p| p.summary(&env))
+    }
+
+    /// Each task's last result, handed over once
+    #[napi]
+    pub fn take_task_results(
+        &self,
+    ) -> Vec<crate::native::tasks::orchestrator::napi::NativeTaskResult> {
+        self.set
+            .lock()
+            .iter_mut()
+            .find_map(|l| l.task_results())
+            .map(|r| r.take())
+            .unwrap_or_default()
     }
 
     /// Stops at the first life cycle that throws, as JS's composite does

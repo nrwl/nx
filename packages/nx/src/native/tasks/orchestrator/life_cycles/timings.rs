@@ -76,6 +76,7 @@ mod tests {
             hash: None,
             start_time,
             end_time,
+            terminal_output: None,
         };
         timings.end_tasks(&[ended(&b, Some(1_500.0), None)], 0, 2_000.0);
         timings.end_tasks(&[ended(&a, None, Some(4_000.0))], 0, 5_000.0);

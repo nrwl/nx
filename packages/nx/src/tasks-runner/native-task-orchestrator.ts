@@ -163,7 +163,7 @@ export function rustLifeCyclesOf(lifeCycle: LifeCycle) {
       ],
     });
   }
-  return found?.native ?? null;
+  return found?.attach() ?? null;
 }
 
 // This orchestrator never runs on WASM, the only place the cache isn't DbCache

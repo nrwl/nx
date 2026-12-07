@@ -1151,6 +1151,51 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
         summary.failed_tasks.contains(&"fail-b".to_string()),
         "{summary:?}"
     );
+
+    // Each task's last result as JS's `endTasks` handler was given it; the order
+    // can differ, as each side awaits its own work
+    let mut expected: Vec<(String, Value)> = vec![];
+    for (kind, p) in host.calls.borrow().iter() {
+        let ended: Vec<Value> = match kind.as_str() {
+            "endTasks" => p["results"].as_array().unwrap().clone(),
+            "postRunSteps" => p["end"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| {
+                    let output = p["results"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|r| r["taskId"] == e["taskId"])
+                        .map(|r| r["terminalOutput"].clone());
+                    let mut e = e.clone();
+                    e["terminalOutput"] = output.unwrap_or(Value::Null);
+                    e
+                })
+                .collect(),
+            _ => continue,
+        };
+        for r in ended {
+            let id = r["taskId"].as_str().unwrap().to_string();
+            let r = json!([r["status"], r["code"], r["terminalOutput"]]);
+            match expected.iter_mut().find(|(i, _)| *i == id) {
+                Some(e) => e.1 = r,
+                None => expected.push((id, r)),
+            }
+        }
+    }
+    let results: Vec<(String, Value)> = life_cycles
+        .take_task_results()
+        .into_iter()
+        .map(|r| (r.task_id, json!([r.status, r.code, r.terminal_output])))
+        .collect();
+    let sorted = |mut v: Vec<(String, Value)>| {
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    };
+    assert_eq!(sorted(results.clone()), sorted(expected));
+    assert!(results.iter().any(|(_, r)| r[2].is_string()), "{results:?}");
 }
 
 #[test]

@@ -1131,10 +1131,19 @@ export async function invokeTasksRunner({
     nxArgs,
     ultracacheSkippedTaskIds
   );
+  const lifeCycles = constructLifeCycles(
+    lifeCycle,
+    taskGraph,
+    nxJson,
+    nxArgs.skipNxCache
+  );
+  const rustLifeCycles = lifeCycles.find(
+    (l): l is RustLifeCycles => l instanceof RustLifeCycles
+  );
   const taskResultsLifecycle = new TaskResultsLifeCycle();
   const compositedLifeCycle: LifeCycle = new CompositeLifeCycle([
-    ...constructLifeCycles(lifeCycle, taskGraph, nxJson, nxArgs.skipNxCache),
-    taskResultsLifecycle,
+    ...lifeCycles,
+    ...(rustLifeCycles ? [] : [taskResultsLifecycle]),
   ]);
 
   let promiseOrObservable:
@@ -1242,7 +1251,9 @@ export async function invokeTasksRunner({
     [id: string]: TaskStatus;
   }>);
   return {
-    taskResults: taskResultsLifecycle.getTaskResults(),
+    taskResults: rustLifeCycles
+      ? rustLifeCycles.getTaskResults(taskGraph.tasks)
+      : taskResultsLifecycle.getTaskResults(),
     // Custom runners are not guaranteed to resolve to a status map.
     taskStatuses:
       taskStatuses && typeof taskStatuses === 'object'

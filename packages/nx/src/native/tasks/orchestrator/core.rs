@@ -2054,10 +2054,20 @@ impl Orchestrator {
         self.st().times.insert(task, (start, end));
     }
 
-    fn end_life_cycle_tasks(&self, results: &[TaskResult], group_id: usize) {
+    /// `outputs`: where each result's terminal output is, as JS's `endTasks` gets it
+    fn end_life_cycle_tasks(
+        &self,
+        results: &[TaskResult],
+        outputs: &[TaskResult],
+        group_id: usize,
+    ) {
         let Some(life_cycles) = &self.config.life_cycles else {
             return;
         };
+        let outputs: HashMap<&str, &str> = outputs
+            .iter()
+            .filter_map(|r| Some((r.task_id.as_str(), r.terminal_output.as_deref()?)))
+            .collect();
         let hashes: Vec<(TaskIdx, Option<String>)> = results
             .iter()
             .map(|r| {
@@ -2078,6 +2088,7 @@ impl Orchestrator {
                     hash: hash.as_deref(),
                     start_time,
                     end_time,
+                    terminal_output: outputs.get(r.task_id.as_str()).copied(),
                 }
             })
             .collect();
@@ -2180,7 +2191,7 @@ impl Orchestrator {
             })
             .await;
         if posted.is_ok() {
-            self.end_life_cycle_tasks(&end, group_id);
+            self.end_life_cycle_tasks(&end, results, group_id);
         }
         let completed = match posted {
             Ok(()) => self.complete_tasks(with_display, group_id, true).await,
@@ -2479,7 +2490,7 @@ impl Orchestrator {
                     self.calls()
                         .end_tasks(&to_report, &statuses, group_id)
                         .await?;
-                    self.end_life_cycle_tasks(&to_report, group_id);
+                    self.end_life_cycle_tasks(&to_report, &to_report, group_id);
                 } else if !statuses.is_empty() {
                     self.calls().set_task_statuses(&statuses).await?;
                 }

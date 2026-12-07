@@ -6,7 +6,9 @@ import { cacheDir } from '../../utils/cache-directory';
 import { getDbConnection } from '../../utils/db-connection';
 import { readPerfLoggingMode } from '../../utils/perf-logging-mode';
 import { isTuiEnabled } from '../is-tui-enabled';
-import type { LifeCycle } from '../life-cycle';
+import type { Task } from '../../config/task-graph';
+import type { LifeCycle, TaskResult } from '../life-cycle';
+import type { TaskStatus } from '../tasks-runner';
 import {
   performanceEnv,
   type PerformanceLifeCycleOptions,
@@ -17,6 +19,7 @@ import {
   type PerformanceSource,
 } from './performance-life-cycle';
 import { printFlakyTasksMessage } from './task-history-life-cycle';
+import { TaskResultsLifeCycle } from './task-results-life-cycle';
 
 /** What the TUI summary prints once the TUI is gone */
 let flakyTasksForTui: string[] = [];
@@ -28,9 +31,9 @@ export function printNativeFlakyTasksMessage() {
 /**
  * What the native orchestrator runs in place of `StoreRunInformationLifeCycle`,
  * `TaskTimingsLifeCycle`, `TaskProfilingLifeCycle`, `PerformanceLifeCycle`,
- * `TaskTelemetryLifeCycle` and `TaskHistoryLifeCycle`. It hears of each task
- * from the orchestrator itself; JS calls only the command's start and end, and
- * the performance report reads its summary.
+ * `TaskTelemetryLifeCycle`, `TaskHistoryLifeCycle` and `TaskResultsLifeCycle`.
+ * It hears of each task from the orchestrator itself; JS calls only the
+ * command's start and end, and reads the performance summary and task results.
  */
 export class RustLifeCycles implements LifeCycle, PerformanceSource {
   readonly native = new NativeLifeCycles(
@@ -46,10 +49,38 @@ export class RustLifeCycles implements LifeCycle, PerformanceSource {
     getDbConnection()
   );
 
+  // Until the orchestrator finds this set, as when a runner wraps it, JS collects the results
+  private attached = false;
+  private readonly jsResults = new TaskResultsLifeCycle();
+
   constructor(
     private readonly performanceOptions: PerformanceLifeCycleOptions = {}
   ) {
     setActivePerformanceSource(this);
+  }
+
+  attach(): NativeLifeCycles {
+    this.attached = true;
+    return this.native;
+  }
+
+  endTasks(results: TaskResult[]): void {
+    if (!this.attached) this.jsResults.endTasks(results);
+  }
+
+  getTaskResults(tasks: Record<string, Task>): Record<string, TaskResult> {
+    const results = this.jsResults.getTaskResults();
+    if (this.attached) {
+      for (const r of this.native.takeTaskResults()) {
+        results[r.taskId] = {
+          task: tasks[r.taskId],
+          status: r.status as TaskStatus,
+          code: r.code,
+          terminalOutput: r.terminalOutput,
+        };
+      }
+    }
+    return results;
   }
 
   getSummary(): PerformanceSummary | null {

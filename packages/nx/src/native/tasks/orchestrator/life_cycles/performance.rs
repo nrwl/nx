@@ -750,6 +750,7 @@ mod tests {
                             hash: None,
                             start_time: r.start,
                             end_time: r.end,
+                            terminal_output: None,
                         })
                         .collect();
                     perf.end_tasks(&ended, 0, 0.0);
@@ -810,6 +811,7 @@ mod tests {
             hash: None,
             start_time: Some(start),
             end_time: Some(end),
+            terminal_output: None,
         }
     }
 

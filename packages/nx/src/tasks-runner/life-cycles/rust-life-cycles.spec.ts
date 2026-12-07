@@ -53,6 +53,27 @@ describe('RustLifeCycles', () => {
     expect(summary).toHaveReturnedWith(null);
   });
 
+  it('should collect task results in JS until the orchestrator finds it', () => {
+    const task = { id: 'a:build' } as any;
+    const result = { task, status: 'success' as const, code: 0 };
+    const lifeCycles = new RustLifeCycles();
+    lifeCycles.endTasks([result]);
+    expect(lifeCycles.getTaskResults({})).toEqual({ 'a:build': result });
+  });
+
+  it('should take task results from Rust once the orchestrator finds it', () => {
+    const task = { id: 'a:build' } as any;
+    const lifeCycles = new RustLifeCycles();
+    vi.spyOn(lifeCycles.native, 'takeTaskResults').mockReturnValue([
+      { taskId: 'a:build', status: 'failure', code: 1, terminalOutput: 'out' },
+    ]);
+    lifeCycles.attach();
+    lifeCycles.endTasks([{ task, status: 'success', code: 0 }]);
+    expect(lifeCycles.getTaskResults({ 'a:build': task })).toEqual({
+      'a:build': { task, status: 'failure', code: 1, terminalOutput: 'out' },
+    });
+  });
+
   it('should write run.json and print timings once the command ends', () => {
     process.env.NX_PERF_LOGGING = 'true';
     delete process.env.NX_PROFILE;
