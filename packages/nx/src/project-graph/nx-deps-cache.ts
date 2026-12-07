@@ -19,6 +19,7 @@ import {
   writeJsonFile,
 } from '../utils/fileutils';
 import { logger } from '../utils/logger';
+import { createSerializableError } from '../utils/serializable-error';
 import { nxVersion } from '../utils/versions';
 import {
   ProjectGraphError,
@@ -240,7 +241,7 @@ export function writeCache(
     try {
       writeJsonFile(tmpProjectGraphPath, {
         ...projectGraph,
-        errors,
+        errors: errors.map(createSerializableError),
         computedAt,
       });
       renameSync(tmpProjectGraphPath, nxProjectGraph);

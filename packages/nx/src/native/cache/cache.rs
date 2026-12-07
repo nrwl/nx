@@ -23,6 +23,7 @@ use crate::native::pseudo_terminal::strip_queries::strip_queries;
 use crate::native::utils::Normalize;
 use crate::native::workspace::outputs_tracking::OutputFile;
 use napi::bindgen_prelude::External;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// What `put` copied into the cache.
@@ -199,6 +200,10 @@ pub struct NxCache {
     db: Arc<Mutex<NxDbConnection>>,
     link_task_details: bool,
     max_cache_size: i64,
+    /// Bytes that can still be recorded before the cache could pass
+    /// `max_cache_size`, as last measured. Starts at zero, so the first record
+    /// measures.
+    headroom: AtomicI64,
 }
 
 #[napi]
@@ -228,6 +233,7 @@ impl NxCache {
             cache_path,
             link_task_details: link_task_details.unwrap_or(true),
             max_cache_size,
+            headroom: AtomicI64::new(0),
         };
 
         r.setup()?;
@@ -575,10 +581,7 @@ impl NxCache {
             })?;
         }
 
-        if self.max_cache_size != 0 {
-            self.ensure_cache_size_within_limit()?;
-        }
-        Ok(())
+        self.count_recorded_bytes(records.iter().map(|r| r.size).sum())
     }
 
     fn get_task_outputs_path_internal(&self, hash: &str) -> PathBuf {
@@ -601,10 +604,19 @@ impl NxCache {
              ON CONFLICT(hash) DO UPDATE SET code = excluded.code, size = excluded.size, is_cache_entry = TRUE, created_at = CURRENT_TIMESTAMP, accessed_at = CURRENT_TIMESTAMP",
             params![hash, code, size],
         )?;
-        if self.max_cache_size != 0 {
-            self.ensure_cache_size_within_limit()?
+        self.count_recorded_bytes(size)
+    }
+
+    /// Measures the cache only once `size` more bytes could carry it past
+    /// `max_cache_size`.
+    fn count_recorded_bytes(&self, size: i64) -> anyhow::Result<()> {
+        if self.max_cache_size == 0 {
+            return Ok(());
         }
-        Ok(())
+        if self.headroom.fetch_sub(size, Ordering::Relaxed) - size > 0 {
+            return Ok(());
+        }
+        self.ensure_cache_size_within_limit()
     }
 
     #[napi]
@@ -637,14 +649,19 @@ impl NxCache {
         let buffer_amount = (0.1 * user_specified_max_cache_size as f64) as i64;
         let target_cache_size = user_specified_max_cache_size - buffer_amount;
 
-        if self.get_cache_size()? <= user_specified_max_cache_size {
+        let cache_size = self.get_cache_size()?;
+        if cache_size <= user_specified_max_cache_size {
+            self.headroom.store(
+                user_specified_max_cache_size - cache_size,
+                Ordering::Relaxed,
+            );
             return Ok(());
         }
         let mut db = self.db.lock().unwrap();
         loop {
             // Size, batch and delete under one write lock, so caches sharing the
             // db never choose the same entries or count space another freed.
-            let evicted = db.transaction_immediate(|conn| {
+            let (evicted, cache_size) = db.transaction_immediate(|conn| {
                 let mut cache_size: i64 = conn.query_row(
                     "SELECT COALESCE(SUM(size), 0) FROM cache_outputs",
                     [],
@@ -652,7 +669,7 @@ impl NxCache {
                 )?;
                 let mut evicted = Vec::new();
                 if cache_size <= target_cache_size {
-                    return Ok(evicted);
+                    return Ok((evicted, cache_size));
                 }
                 let oldest = conn
                     .prepare(
@@ -670,9 +687,13 @@ impl NxCache {
                 for hash in &evicted {
                     conn.execute("DELETE FROM cache_outputs WHERE hash = ?1", params![hash])?;
                 }
-                Ok(evicted)
+                Ok((evicted, cache_size))
             })?;
             if evicted.is_empty() {
+                self.headroom.store(
+                    user_specified_max_cache_size - cache_size,
+                    Ordering::Relaxed,
+                );
                 break;
             }
             // Both paths, matching remove_old_cache_records. Dropping the row
@@ -774,7 +795,9 @@ impl NxCache {
 
         remove_items(&outdated_cache)?;
 
-        Ok(())
+        // Whatever the headroom says, since other processes sharing the cache
+        // write without moving it.
+        self.ensure_cache_size_within_limit()
     }
 
     /// Stop counting a row whose `<cacheDir>/<hash>` directory is gone as a
@@ -1198,7 +1221,58 @@ mod test {
             }
         });
 
+        // Each headroom is stale once the others write; the end-of-run check
+        // catches what they let through.
+        caches[0].remove_old_cache_records().unwrap();
         assert!(caches[0].get_cache_size().unwrap() <= 500);
+    }
+
+    /// Stores a row of `size` bytes the way another process sharing the
+    /// database would, without touching this cache's headroom.
+    fn record_elsewhere(cache: &NxCache, hash: &str, size: i64) {
+        record_task(cache, hash);
+        cache
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO cache_outputs (hash, code, size) VALUES (?1, 0, ?2)",
+                params![hash, size],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn cache_size_is_measured_only_once_records_use_up_the_headroom() {
+        let temp = TempDir::new().unwrap();
+        let mut cache = cache_in(&temp);
+        cache.max_cache_size = 1000;
+
+        record_task(&cache, "first");
+        cache.record_to_cache("first".into(), 0, 100).unwrap();
+        record_elsewhere(&cache, "elsewhere", 5000);
+
+        record_task(&cache, "within");
+        cache.record_to_cache("within".into(), 0, 10).unwrap();
+        assert_eq!(cache.get_cache_size().unwrap(), 5110);
+
+        record_task(&cache, "crossing");
+        cache.record_to_cache("crossing".into(), 0, 890).unwrap();
+        assert!(cache.get_cache_size().unwrap() <= 900);
+    }
+
+    #[test]
+    fn remove_old_cache_records_measures_the_cache_whatever_the_headroom() {
+        let temp = TempDir::new().unwrap();
+        let mut cache = cache_in(&temp);
+        cache.max_cache_size = 1000;
+
+        record_task(&cache, "first");
+        cache.record_to_cache("first".into(), 0, 100).unwrap();
+        record_elsewhere(&cache, "elsewhere", 5000);
+
+        cache.remove_old_cache_records().unwrap();
+        assert!(cache.get_cache_size().unwrap() <= 900);
     }
 
     #[test]

@@ -155,9 +155,11 @@ the pnpm-specific guidance below does not apply.
 {% /aside %}
 
 On pnpm 11 and above, the emitted `pnpm-workspace.yaml` carries build-script approvals
-(`allowBuilds`), `supportedArchitectures`, declared release-age settings (`minimumReleaseAge`,
-`minimumReleaseAgeExclude`, and `minimumReleaseAgeStrict`), and any applicable
-`patchedDependencies`.
+(`allowBuilds`), `supportedArchitectures`, and any applicable `patchedDependencies`.
+It also carries the declared release-age settings (`minimumReleaseAge`,
+`minimumReleaseAgeExclude`, `minimumReleaseAgeStrict`, and `minimumReleaseAgeIgnoreMissingTime`),
+trust settings (`trustPolicy`, `trustPolicyExclude`, `trustPolicyIgnoreAfter`, and
+`trustLockfile`), and `blockExoticSubdeps`.
 On pnpm 10 and below, the file contains only `packages: []`.
 Nx writes build approvals as `onlyBuiltDependencies` and `neverBuiltDependencies` in the emitted
 `package.json`, along with `supportedArchitectures` and any applicable `patchedDependencies`.

@@ -63,7 +63,10 @@ export {
   confirmationPrompt,
   type Choice as PromptChoice,
 } from './utils/prompt-helpers';
-export { combineOptionsForExecutor } from './utils/params';
+export {
+  combineOptionsForExecutor,
+  validateOptsAgainstSchema,
+} from './utils/params';
 export { sortObjectByKeys } from './utils/object-sort';
 export { stripIndent } from './utils/logger';
 export {

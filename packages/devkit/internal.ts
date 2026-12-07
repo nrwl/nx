@@ -32,6 +32,7 @@ export {
   hashDaemonClientEnv,
   readLockFileSnapshot,
   resolveStartupHost,
+  validateOptsAgainstSchema,
 } from 'nx/src/devkit-internals';
 
 // Formatter detection and setup. `@nx/js` needs these to write and detect a
@@ -100,6 +101,7 @@ export { addPlugin } from './src/utils/add-plugin';
 export {
   getDeclaredPackageVersion,
   getInstalledPackageVersion,
+  getInstalledPackageVersionFromGraph,
   getInstalledPackageVersionFromTree,
 } from './src/utils/installed-version';
 export {

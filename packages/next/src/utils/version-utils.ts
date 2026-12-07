@@ -3,6 +3,7 @@ import {
   createProjectGraphAsync,
   getDependencyVersionFromPackageJson,
 } from '@nx/devkit';
+import { getInstalledPackageVersionFromGraph } from '@nx/devkit/internal';
 import { clean, coerce, major } from 'semver';
 import {
   nextVersion,
@@ -93,11 +94,11 @@ export function getInstalledNextVersion(tree: Tree): string {
 
 export async function getInstalledNextVersionFromGraph() {
   const graph = await createProjectGraphAsync();
-  const nextDep = graph.externalNodes?.['npm:next'];
-  if (!nextDep) {
+  const nextVersion = getInstalledPackageVersionFromGraph(graph, 'next');
+  if (!nextVersion) {
     return undefined;
   }
-  return toSemverVersion(nextDep.data.version);
+  return toSemverVersion(nextVersion);
 }
 
 function toSemverVersion(version: string): string {

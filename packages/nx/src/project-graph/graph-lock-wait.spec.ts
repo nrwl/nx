@@ -49,7 +49,11 @@ vi.mock('../native', () => ({
 
 vi.mock('../daemon/is-on-daemon', () => ({ isOnDaemon: () => false }));
 vi.mock('../daemon/client/client', () => ({
-  daemonClient: { enabled: () => false, reset: vi.fn() },
+  daemonClient: {
+    enabled: () => false,
+    reset: vi.fn(),
+    warnIfDisabledByMarker: vi.fn(),
+  },
 }));
 vi.mock('./nx-deps-cache', async () => {
   const { StaleProjectGraphCacheError } = await import('./error-types');

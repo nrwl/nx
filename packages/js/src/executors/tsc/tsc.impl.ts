@@ -113,7 +113,9 @@ export async function* tscExecutor(
     HelperDependency.tsc,
     options.tsConfig,
     dependencies,
-    context.projectGraph
+    context.projectGraph,
+    false,
+    join(context.root, root)
   );
 
   if (tsLibDependency) {

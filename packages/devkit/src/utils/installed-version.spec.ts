@@ -3,6 +3,7 @@ import { createTreeWithEmptyWorkspace } from '../../testing';
 import {
   getDeclaredPackageVersion,
   getInstalledPackageVersion,
+  getInstalledPackageVersionFromGraph,
 } from './installed-version';
 
 describe('getDeclaredPackageVersion', () => {
@@ -80,5 +81,43 @@ describe('getInstalledPackageVersion', () => {
     expect(getInstalledPackageVersion('semver', [__dirname])).toMatch(
       /^\d+\.\d+\.\d+/
     );
+  });
+});
+
+describe('getInstalledPackageVersionFromGraph', () => {
+  const installedSemver = getInstalledPackageVersion('semver', [__dirname]);
+  const semverNode = (version: string, name = `npm:semver@${version}`) => ({
+    [name]: {
+      type: 'npm' as const,
+      name,
+      data: { version, packageName: 'semver', hash: '' },
+    },
+  });
+
+  it('returns the version of the copy installed at the root when the package has only versioned nodes', () => {
+    expect(
+      getInstalledPackageVersionFromGraph(
+        {
+          nodes: {},
+          dependencies: {},
+          externalNodes: {
+            ...semverNode('0.0.1'),
+            ...semverNode(installedSemver!),
+          },
+        },
+        'semver',
+        __dirname
+      )
+    ).toBe(installedSemver);
+  });
+
+  it('returns null when the graph has no node for the installed copy', () => {
+    expect(
+      getInstalledPackageVersionFromGraph(
+        { nodes: {}, dependencies: {}, externalNodes: semverNode('0.0.1') },
+        'semver',
+        __dirname
+      )
+    ).toBeNull();
   });
 });

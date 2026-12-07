@@ -407,6 +407,29 @@ describe('CI Workflow generator', () => {
     });
   });
 
+  it('should run the bitbucket pipelines branch step on the git default branch', async () => {
+    const gitConfigEnv = {
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'init.defaultBranch',
+      GIT_CONFIG_VALUE_0: 'master',
+    };
+    Object.assign(process.env, gitConfigEnv);
+    try {
+      await ciWorkflowGenerator(tree, {
+        ci: 'bitbucket-pipelines',
+        name: 'CI',
+      });
+    } finally {
+      for (const key of Object.keys(gitConfigEnv)) {
+        delete process.env[key];
+      }
+    }
+
+    const pipelines = tree.read('bitbucket-pipelines.yml', 'utf-8');
+    expect(pipelines).toContain('  branches:\n    master:\n');
+    expect(pipelines).not.toContain('    main:\n');
+  });
+
   it('should add workflow files to namedInputs.sharedGlobals', async () => {
     await ciWorkflowGenerator(tree, { ci: 'azure', name: 'CI' });
     await ciWorkflowGenerator(tree, { ci: 'bitbucket-pipelines', name: 'CI' });
