@@ -501,11 +501,10 @@ function scenarios(): Record<string, Scenario> {
   S.invoke = async ({ make }) => {
     const a = task('a:t', { unparsed: ['--x=1'] });
     const b = task('b:t');
+    // As the programmatic API runs it: nothing starts or ends it
     const { lc } = await make('invoke', { tasks: [a, b] });
-    await lc.startCommand();
     ran(lc, a, 'local-cache', 'cached\n');
     ran(lc, b, 'success', 'ok');
-    await lc.endCommand();
   };
 
   const tuiOne =

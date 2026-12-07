@@ -1842,8 +1842,6 @@ export interface NativeTerminalTask {
   continuous: boolean
   /** `getPrintableCommandArgsForTask(task).join(' ')` */
   command: string
-  /** `getUnparsedOverrideArgs(task).join(' ')` */
-  overrides: string
 }
 
 export interface NativeTuiSummaryOptions {

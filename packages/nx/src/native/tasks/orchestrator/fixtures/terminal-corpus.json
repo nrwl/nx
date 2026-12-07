@@ -13,29 +13,25 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         },
         {
          "id": "d:t",
          "project": "d",
          "continuous": false,
-         "command": "run d:t",
-         "overrides": ""
+         "command": "run d:t"
         }
        ],
        "projectNames": [
@@ -160,22 +156,19 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": true,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         }
        ],
        "projectNames": [
@@ -271,15 +264,13 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         }
        ],
        "projectNames": [
@@ -419,15 +410,13 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build --prod",
-         "overrides": "--prod"
+         "command": "run app:build --prod"
         }
        ],
        "projectNames": [
@@ -522,15 +511,13 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "@s:app:build",
          "project": "@s:app",
          "continuous": false,
-         "command": "run @s:app:build --prod",
-         "overrides": "--prod"
+         "command": "run @s:app:build --prod"
         }
        ],
        "projectNames": [
@@ -625,22 +612,19 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "x:build",
          "project": "x",
          "continuous": false,
-         "command": "run x:build",
-         "overrides": ""
+         "command": "run x:build"
         },
         {
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build",
-         "overrides": ""
+         "command": "run app:build"
         }
        ],
        "projectNames": [
@@ -739,8 +723,7 @@
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build",
-         "overrides": ""
+         "command": "run app:build"
         }
        ],
        "projectNames": [
@@ -813,43 +796,37 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         },
         {
          "id": "d:t",
          "project": "d",
          "continuous": false,
-         "command": "run d:t",
-         "overrides": ""
+         "command": "run d:t"
         },
         {
          "id": "e:t",
          "project": "e",
          "continuous": true,
-         "command": "run e:t",
-         "overrides": ""
+         "command": "run e:t"
         },
         {
          "id": "f:t",
          "project": "f",
          "continuous": false,
-         "command": "run f:t",
-         "overrides": ""
+         "command": "run f:t"
         }
        ],
        "projectNames": [],
@@ -969,8 +946,7 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         }
        ],
        "projectNames": [],
@@ -1032,15 +1008,13 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t --x=1",
-         "overrides": "--x=1"
+         "command": "run a:t --x=1"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         }
        ],
        "projectNames": [],
@@ -1049,14 +1023,6 @@
        "grouping": false,
        "colors": false
       }
-     ]
-    },
-    {
-     "cls": "NativeTerminalOutput",
-     "op": "startCommand",
-     "args": [
-      null,
-      null
      ]
     },
     {
@@ -1102,20 +1068,12 @@
        }
       ]
      ]
-    },
-    {
-     "cls": "NativeTerminalOutput",
-     "op": "endCommand",
-     "args": [
-      null,
-      null
-     ]
     }
    ],
    "js": [
     [
      "out",
-     "\n NX   Running 2 tasks:\n\n- Task a:t Overrides: --x=1\n- Task b:t \n\n\n\n> nx run a:t --x=1  [local cache]\n\ncached\n\n> nx run b:t\n\nok\n\n\n NX   Successfully ran 2 tasks:\n\n- Task a:t Overrides: --x=1 CACHED \n- Task b:t   \n\n"
+     "\n> nx run a:t --x=1  [local cache]\n\ncached\n\n> nx run b:t\n\nok"
     ]
    ]
   },
@@ -2722,29 +2680,25 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         },
         {
          "id": "d:t",
          "project": "d",
          "continuous": false,
-         "command": "run d:t",
-         "overrides": ""
+         "command": "run d:t"
         }
        ],
        "projectNames": [
@@ -2869,22 +2823,19 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": true,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         }
        ],
        "projectNames": [
@@ -2980,15 +2931,13 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         }
        ],
        "projectNames": [
@@ -3128,15 +3077,13 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build --prod",
-         "overrides": "--prod"
+         "command": "run app:build --prod"
         }
        ],
        "projectNames": [
@@ -3231,15 +3178,13 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "@s:app:build",
          "project": "@s:app",
          "continuous": false,
-         "command": "run @s:app:build --prod",
-         "overrides": "--prod"
+         "command": "run @s:app:build --prod"
         }
        ],
        "projectNames": [
@@ -3334,22 +3279,19 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "x:build",
          "project": "x",
          "continuous": false,
-         "command": "run x:build",
-         "overrides": ""
+         "command": "run x:build"
         },
         {
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build",
-         "overrides": ""
+         "command": "run app:build"
         }
        ],
        "projectNames": [
@@ -3448,8 +3390,7 @@
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build",
-         "overrides": ""
+         "command": "run app:build"
         }
        ],
        "projectNames": [
@@ -3522,43 +3463,37 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         },
         {
          "id": "d:t",
          "project": "d",
          "continuous": false,
-         "command": "run d:t",
-         "overrides": ""
+         "command": "run d:t"
         },
         {
          "id": "e:t",
          "project": "e",
          "continuous": true,
-         "command": "run e:t",
-         "overrides": ""
+         "command": "run e:t"
         },
         {
          "id": "f:t",
          "project": "f",
          "continuous": false,
-         "command": "run f:t",
-         "overrides": ""
+         "command": "run f:t"
         }
        ],
        "projectNames": [],
@@ -3678,8 +3613,7 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         }
        ],
        "projectNames": [],
@@ -3741,15 +3675,13 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t --x=1",
-         "overrides": "--x=1"
+         "command": "run a:t --x=1"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         }
        ],
        "projectNames": [],
@@ -3758,14 +3690,6 @@
        "grouping": true,
        "colors": false
       }
-     ]
-    },
-    {
-     "cls": "NativeTerminalOutput",
-     "op": "startCommand",
-     "args": [
-      null,
-      null
      ]
     },
     {
@@ -3811,20 +3735,12 @@
        }
       ]
      ]
-    },
-    {
-     "cls": "NativeTerminalOutput",
-     "op": "endCommand",
-     "args": [
-      null,
-      null
-     ]
     }
    ],
    "js": [
     [
      "out",
-     "\n NX   Running 2 tasks:\n\n- Task a:t Overrides: --x=1\n- Task b:t \n\n\n\n::group::🔁 > nx run a:t --x=1  [local cache]\n\ncached\n::endgroup::\n\n::group::✅ > nx run b:t\n\nok\n::endgroup::\n\n\n\n NX   Successfully ran 2 tasks:\n\n- Task a:t Overrides: --x=1 CACHED \n- Task b:t   \n\n"
+     "\n::group::🔁 > nx run a:t --x=1  [local cache]\n\ncached\n::endgroup::\n\n::group::✅ > nx run b:t\n\nok\n::endgroup::\n"
     ]
    ]
   },
@@ -5431,29 +5347,25 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         },
         {
          "id": "d:t",
          "project": "d",
          "continuous": false,
-         "command": "run d:t",
-         "overrides": ""
+         "command": "run d:t"
         }
        ],
        "projectNames": [
@@ -5578,22 +5490,19 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": true,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         }
        ],
        "projectNames": [
@@ -5689,15 +5598,13 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         }
        ],
        "projectNames": [
@@ -5837,15 +5744,13 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build --prod",
-         "overrides": "--prod"
+         "command": "run app:build --prod"
         }
        ],
        "projectNames": [
@@ -5940,15 +5845,13 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "@s:app:build",
          "project": "@s:app",
          "continuous": false,
-         "command": "run @s:app:build --prod",
-         "overrides": "--prod"
+         "command": "run @s:app:build --prod"
         }
        ],
        "projectNames": [
@@ -6043,22 +5946,19 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "x:build",
          "project": "x",
          "continuous": false,
-         "command": "run x:build",
-         "overrides": ""
+         "command": "run x:build"
         },
         {
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build",
-         "overrides": ""
+         "command": "run app:build"
         }
        ],
        "projectNames": [
@@ -6157,8 +6057,7 @@
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build",
-         "overrides": ""
+         "command": "run app:build"
         }
        ],
        "projectNames": [
@@ -6231,43 +6130,37 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         },
         {
          "id": "d:t",
          "project": "d",
          "continuous": false,
-         "command": "run d:t",
-         "overrides": ""
+         "command": "run d:t"
         },
         {
          "id": "e:t",
          "project": "e",
          "continuous": true,
-         "command": "run e:t",
-         "overrides": ""
+         "command": "run e:t"
         },
         {
          "id": "f:t",
          "project": "f",
          "continuous": false,
-         "command": "run f:t",
-         "overrides": ""
+         "command": "run f:t"
         }
        ],
        "projectNames": [],
@@ -6387,8 +6280,7 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         }
        ],
        "projectNames": [],
@@ -6450,15 +6342,13 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t --x=1",
-         "overrides": "--x=1"
+         "command": "run a:t --x=1"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         }
        ],
        "projectNames": [],
@@ -6467,14 +6357,6 @@
        "grouping": false,
        "colors": false
       }
-     ]
-    },
-    {
-     "cls": "NativeTerminalOutput",
-     "op": "startCommand",
-     "args": [
-      null,
-      40
      ]
     },
     {
@@ -6520,20 +6402,12 @@
        }
       ]
      ]
-    },
-    {
-     "cls": "NativeTerminalOutput",
-     "op": "endCommand",
-     "args": [
-      null,
-      40
-     ]
     }
    ],
    "js": [
     [
      "out",
-     "\n NX   Running 2 tasks:\n\n- Task a:t Overrides: --x=1\n- Task b:t \n\n———————————————————————————————————————\n\n> nx run a:t --x=1  [local cache]\n\ncached\n\n> nx run b:t\n\nok\n———————————————————————————————————————\n\n NX   Successfully ran 2 tasks:\n\n- Task a:t Overrides: --x=1 CACHED \n- Task b:t   \n\n"
+     "\n> nx run a:t --x=1  [local cache]\n\ncached\n\n> nx run b:t\n\nok"
     ]
    ]
   },
@@ -8147,29 +8021,25 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         },
         {
          "id": "d:t",
          "project": "d",
          "continuous": false,
-         "command": "run d:t",
-         "overrides": ""
+         "command": "run d:t"
         }
        ],
        "projectNames": [
@@ -8294,22 +8164,19 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": true,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         }
        ],
        "projectNames": [
@@ -8405,15 +8272,13 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         }
        ],
        "projectNames": [
@@ -8553,15 +8418,13 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build --prod",
-         "overrides": "--prod"
+         "command": "run app:build --prod"
         }
        ],
        "projectNames": [
@@ -8656,15 +8519,13 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "@s:app:build",
          "project": "@s:app",
          "continuous": false,
-         "command": "run @s:app:build --prod",
-         "overrides": "--prod"
+         "command": "run @s:app:build --prod"
         }
        ],
        "projectNames": [
@@ -8759,22 +8620,19 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "x:build",
          "project": "x",
          "continuous": false,
-         "command": "run x:build",
-         "overrides": ""
+         "command": "run x:build"
         },
         {
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build",
-         "overrides": ""
+         "command": "run app:build"
         }
        ],
        "projectNames": [
@@ -8873,8 +8731,7 @@
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build",
-         "overrides": ""
+         "command": "run app:build"
         }
        ],
        "projectNames": [
@@ -8947,43 +8804,37 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         },
         {
          "id": "d:t",
          "project": "d",
          "continuous": false,
-         "command": "run d:t",
-         "overrides": ""
+         "command": "run d:t"
         },
         {
          "id": "e:t",
          "project": "e",
          "continuous": true,
-         "command": "run e:t",
-         "overrides": ""
+         "command": "run e:t"
         },
         {
          "id": "f:t",
          "project": "f",
          "continuous": false,
-         "command": "run f:t",
-         "overrides": ""
+         "command": "run f:t"
         }
        ],
        "projectNames": [],
@@ -9103,8 +8954,7 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         }
        ],
        "projectNames": [],
@@ -9166,15 +9016,13 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t --x=1",
-         "overrides": "--x=1"
+         "command": "run a:t --x=1"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         }
        ],
        "projectNames": [],
@@ -9183,14 +9031,6 @@
        "grouping": true,
        "colors": false
       }
-     ]
-    },
-    {
-     "cls": "NativeTerminalOutput",
-     "op": "startCommand",
-     "args": [
-      null,
-      40
      ]
     },
     {
@@ -9236,20 +9076,12 @@
        }
       ]
      ]
-    },
-    {
-     "cls": "NativeTerminalOutput",
-     "op": "endCommand",
-     "args": [
-      null,
-      40
-     ]
     }
    ],
    "js": [
     [
      "out",
-     "\n NX   Running 2 tasks:\n\n- Task a:t Overrides: --x=1\n- Task b:t \n\n———————————————————————————————————————\n\n::group::🔁 > nx run a:t --x=1  [local cache]\n\ncached\n::endgroup::\n\n::group::✅ > nx run b:t\n\nok\n::endgroup::\n\n———————————————————————————————————————\n\n NX   Successfully ran 2 tasks:\n\n- Task a:t Overrides: --x=1 CACHED \n- Task b:t   \n\n"
+     "\n::group::🔁 > nx run a:t --x=1  [local cache]\n\ncached\n::endgroup::\n\n::group::✅ > nx run b:t\n\nok\n::endgroup::\n"
     ]
    ]
   },
@@ -10863,29 +10695,25 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         },
         {
          "id": "d:t",
          "project": "d",
          "continuous": false,
-         "command": "run d:t",
-         "overrides": ""
+         "command": "run d:t"
         }
        ],
        "projectNames": [
@@ -11010,22 +10838,19 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": true,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         }
        ],
        "projectNames": [
@@ -11121,15 +10946,13 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         }
        ],
        "projectNames": [
@@ -11269,15 +11092,13 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build --prod",
-         "overrides": "--prod"
+         "command": "run app:build --prod"
         }
        ],
        "projectNames": [
@@ -11372,15 +11193,13 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "@s:app:build",
          "project": "@s:app",
          "continuous": false,
-         "command": "run @s:app:build --prod",
-         "overrides": "--prod"
+         "command": "run @s:app:build --prod"
         }
        ],
        "projectNames": [
@@ -11475,22 +11294,19 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "x:build",
          "project": "x",
          "continuous": false,
-         "command": "run x:build",
-         "overrides": ""
+         "command": "run x:build"
         },
         {
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build",
-         "overrides": ""
+         "command": "run app:build"
         }
        ],
        "projectNames": [
@@ -11589,8 +11405,7 @@
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build",
-         "overrides": ""
+         "command": "run app:build"
         }
        ],
        "projectNames": [
@@ -11663,43 +11478,37 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         },
         {
          "id": "d:t",
          "project": "d",
          "continuous": false,
-         "command": "run d:t",
-         "overrides": ""
+         "command": "run d:t"
         },
         {
          "id": "e:t",
          "project": "e",
          "continuous": true,
-         "command": "run e:t",
-         "overrides": ""
+         "command": "run e:t"
         },
         {
          "id": "f:t",
          "project": "f",
          "continuous": false,
-         "command": "run f:t",
-         "overrides": ""
+         "command": "run f:t"
         }
        ],
        "projectNames": [],
@@ -11819,8 +11628,7 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         }
        ],
        "projectNames": [],
@@ -11882,15 +11690,13 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t --x=1",
-         "overrides": "--x=1"
+         "command": "run a:t --x=1"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         }
        ],
        "projectNames": [],
@@ -11899,14 +11705,6 @@
        "grouping": false,
        "colors": true
       }
-     ]
-    },
-    {
-     "cls": "NativeTerminalOutput",
-     "op": "startCommand",
-     "args": [
-      null,
-      null
      ]
     },
     {
@@ -11952,20 +11750,12 @@
        }
       ]
      ]
-    },
-    {
-     "cls": "NativeTerminalOutput",
-     "op": "endCommand",
-     "args": [
-      null,
-      null
-     ]
     }
    ],
    "js": [
     [
      "out",
-     "\n\u001b[7m\u001b[1m\u001b[36m NX \u001b[39m\u001b[22m\u001b[27m  \u001b[36mRunning 2 tasks:\u001b[39m\n\n- Task a:t Overrides: --x=1\n- Task b:t \n\n\u001b[2m\u001b[36m\u001b[39m\u001b[22m\n\n\u001b[2m> \u001b[22m\u001b[2mnx run\u001b[22m a:t --x=1  \u001b[2m[local cache]\u001b[22m\n\ncached\n\n\u001b[2m> \u001b[22m\u001b[2mnx run\u001b[22m b:t\n\nok\n\u001b[2m\u001b[32m\u001b[39m\u001b[22m\n\n\u001b[7m\u001b[1m\u001b[32m NX \u001b[39m\u001b[22m\u001b[27m  \u001b[32mSuccessfully ran 2 tasks:\u001b[39m\n\n- Task a:t Overrides: --x=1 CACHED \n- Task b:t   \n\n"
+     "\n\u001b[2m> \u001b[22m\u001b[2mnx run\u001b[22m a:t --x=1  \u001b[2m[local cache]\u001b[22m\n\ncached\n\n\u001b[2m> \u001b[22m\u001b[2mnx run\u001b[22m b:t\n\nok"
     ]
    ]
   },
@@ -13572,29 +13362,25 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         },
         {
          "id": "d:t",
          "project": "d",
          "continuous": false,
-         "command": "run d:t",
-         "overrides": ""
+         "command": "run d:t"
         }
        ],
        "projectNames": [
@@ -13719,22 +13505,19 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": true,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         }
        ],
        "projectNames": [
@@ -13830,15 +13613,13 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         }
        ],
        "projectNames": [
@@ -13978,15 +13759,13 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build --prod",
-         "overrides": "--prod"
+         "command": "run app:build --prod"
         }
        ],
        "projectNames": [
@@ -14081,15 +13860,13 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "@s:app:build",
          "project": "@s:app",
          "continuous": false,
-         "command": "run @s:app:build --prod",
-         "overrides": "--prod"
+         "command": "run @s:app:build --prod"
         }
        ],
        "projectNames": [
@@ -14184,22 +13961,19 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "x:build",
          "project": "x",
          "continuous": false,
-         "command": "run x:build",
-         "overrides": ""
+         "command": "run x:build"
         },
         {
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build",
-         "overrides": ""
+         "command": "run app:build"
         }
        ],
        "projectNames": [
@@ -14298,8 +14072,7 @@
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build",
-         "overrides": ""
+         "command": "run app:build"
         }
        ],
        "projectNames": [
@@ -14372,43 +14145,37 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         },
         {
          "id": "d:t",
          "project": "d",
          "continuous": false,
-         "command": "run d:t",
-         "overrides": ""
+         "command": "run d:t"
         },
         {
          "id": "e:t",
          "project": "e",
          "continuous": true,
-         "command": "run e:t",
-         "overrides": ""
+         "command": "run e:t"
         },
         {
          "id": "f:t",
          "project": "f",
          "continuous": false,
-         "command": "run f:t",
-         "overrides": ""
+         "command": "run f:t"
         }
        ],
        "projectNames": [],
@@ -14528,8 +14295,7 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         }
        ],
        "projectNames": [],
@@ -14591,15 +14357,13 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t --x=1",
-         "overrides": "--x=1"
+         "command": "run a:t --x=1"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         }
        ],
        "projectNames": [],
@@ -14608,14 +14372,6 @@
        "grouping": true,
        "colors": true
       }
-     ]
-    },
-    {
-     "cls": "NativeTerminalOutput",
-     "op": "startCommand",
-     "args": [
-      null,
-      null
      ]
     },
     {
@@ -14661,20 +14417,12 @@
        }
       ]
      ]
-    },
-    {
-     "cls": "NativeTerminalOutput",
-     "op": "endCommand",
-     "args": [
-      null,
-      null
-     ]
     }
    ],
    "js": [
     [
      "out",
-     "\n\u001b[7m\u001b[1m\u001b[36m NX \u001b[39m\u001b[22m\u001b[27m  \u001b[36mRunning 2 tasks:\u001b[39m\n\n- Task a:t Overrides: --x=1\n- Task b:t \n\n\u001b[2m\u001b[36m\u001b[39m\u001b[22m\n\n::group::🔁 \u001b[2m> \u001b[22m\u001b[2mnx run\u001b[22m a:t --x=1  \u001b[2m[local cache]\u001b[22m\n\ncached\n::endgroup::\n\n::group::✅ \u001b[2m> \u001b[22m\u001b[2mnx run\u001b[22m b:t\n\nok\n::endgroup::\n\n\u001b[2m\u001b[32m\u001b[39m\u001b[22m\n\n\u001b[7m\u001b[1m\u001b[32m NX \u001b[39m\u001b[22m\u001b[27m  \u001b[32mSuccessfully ran 2 tasks:\u001b[39m\n\n- Task a:t Overrides: --x=1 CACHED \n- Task b:t   \n\n"
+     "\n::group::🔁 \u001b[2m> \u001b[22m\u001b[2mnx run\u001b[22m a:t --x=1  \u001b[2m[local cache]\u001b[22m\n\ncached\n::endgroup::\n\n::group::✅ \u001b[2m> \u001b[22m\u001b[2mnx run\u001b[22m b:t\n\nok\n::endgroup::\n"
     ]
    ]
   },
@@ -16281,29 +16029,25 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         },
         {
          "id": "d:t",
          "project": "d",
          "continuous": false,
-         "command": "run d:t",
-         "overrides": ""
+         "command": "run d:t"
         }
        ],
        "projectNames": [
@@ -16428,22 +16172,19 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": true,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         }
        ],
        "projectNames": [
@@ -16539,15 +16280,13 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         }
        ],
        "projectNames": [
@@ -16687,15 +16426,13 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build --prod",
-         "overrides": "--prod"
+         "command": "run app:build --prod"
         }
        ],
        "projectNames": [
@@ -16790,15 +16527,13 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "@s:app:build",
          "project": "@s:app",
          "continuous": false,
-         "command": "run @s:app:build --prod",
-         "overrides": "--prod"
+         "command": "run @s:app:build --prod"
         }
        ],
        "projectNames": [
@@ -16893,22 +16628,19 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "x:build",
          "project": "x",
          "continuous": false,
-         "command": "run x:build",
-         "overrides": ""
+         "command": "run x:build"
         },
         {
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build",
-         "overrides": ""
+         "command": "run app:build"
         }
        ],
        "projectNames": [
@@ -17007,8 +16739,7 @@
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build",
-         "overrides": ""
+         "command": "run app:build"
         }
        ],
        "projectNames": [
@@ -17081,43 +16812,37 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         },
         {
          "id": "d:t",
          "project": "d",
          "continuous": false,
-         "command": "run d:t",
-         "overrides": ""
+         "command": "run d:t"
         },
         {
          "id": "e:t",
          "project": "e",
          "continuous": true,
-         "command": "run e:t",
-         "overrides": ""
+         "command": "run e:t"
         },
         {
          "id": "f:t",
          "project": "f",
          "continuous": false,
-         "command": "run f:t",
-         "overrides": ""
+         "command": "run f:t"
         }
        ],
        "projectNames": [],
@@ -17237,8 +16962,7 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         }
        ],
        "projectNames": [],
@@ -17300,15 +17024,13 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t --x=1",
-         "overrides": "--x=1"
+         "command": "run a:t --x=1"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         }
        ],
        "projectNames": [],
@@ -17317,14 +17039,6 @@
        "grouping": false,
        "colors": true
       }
-     ]
-    },
-    {
-     "cls": "NativeTerminalOutput",
-     "op": "startCommand",
-     "args": [
-      null,
-      40
      ]
     },
     {
@@ -17370,20 +17084,12 @@
        }
       ]
      ]
-    },
-    {
-     "cls": "NativeTerminalOutput",
-     "op": "endCommand",
-     "args": [
-      null,
-      40
-     ]
     }
    ],
    "js": [
     [
      "out",
-     "\n\u001b[7m\u001b[1m\u001b[36m NX \u001b[39m\u001b[22m\u001b[27m  \u001b[36mRunning 2 tasks:\u001b[39m\n\n- Task a:t Overrides: --x=1\n- Task b:t \n\n\u001b[2m\u001b[36m———————————————————————————————————————\u001b[39m\u001b[22m\n\n\u001b[2m> \u001b[22m\u001b[2mnx run\u001b[22m a:t --x=1  \u001b[2m[local cache]\u001b[22m\n\ncached\n\n\u001b[2m> \u001b[22m\u001b[2mnx run\u001b[22m b:t\n\nok\n\u001b[2m\u001b[32m———————————————————————————————————————\u001b[39m\u001b[22m\n\n\u001b[7m\u001b[1m\u001b[32m NX \u001b[39m\u001b[22m\u001b[27m  \u001b[32mSuccessfully ran 2 tasks:\u001b[39m\n\n- Task a:t Overrides: --x=1 CACHED \n- Task b:t   \n\n"
+     "\n\u001b[2m> \u001b[22m\u001b[2mnx run\u001b[22m a:t --x=1  \u001b[2m[local cache]\u001b[22m\n\ncached\n\n\u001b[2m> \u001b[22m\u001b[2mnx run\u001b[22m b:t\n\nok"
     ]
    ]
   },
@@ -18997,29 +18703,25 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         },
         {
          "id": "d:t",
          "project": "d",
          "continuous": false,
-         "command": "run d:t",
-         "overrides": ""
+         "command": "run d:t"
         }
        ],
        "projectNames": [
@@ -19144,22 +18846,19 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": true,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         }
        ],
        "projectNames": [
@@ -19255,15 +18954,13 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         }
        ],
        "projectNames": [
@@ -19403,15 +19100,13 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build --prod",
-         "overrides": "--prod"
+         "command": "run app:build --prod"
         }
        ],
        "projectNames": [
@@ -19506,15 +19201,13 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "@s:app:build",
          "project": "@s:app",
          "continuous": false,
-         "command": "run @s:app:build --prod",
-         "overrides": "--prod"
+         "command": "run @s:app:build --prod"
         }
        ],
        "projectNames": [
@@ -19609,22 +19302,19 @@
          "id": "lib:build",
          "project": "lib",
          "continuous": false,
-         "command": "run lib:build",
-         "overrides": ""
+         "command": "run lib:build"
         },
         {
          "id": "x:build",
          "project": "x",
          "continuous": false,
-         "command": "run x:build",
-         "overrides": ""
+         "command": "run x:build"
         },
         {
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build",
-         "overrides": ""
+         "command": "run app:build"
         }
        ],
        "projectNames": [
@@ -19723,8 +19413,7 @@
          "id": "app:build",
          "project": "app",
          "continuous": false,
-         "command": "run app:build",
-         "overrides": ""
+         "command": "run app:build"
         }
        ],
        "projectNames": [
@@ -19797,43 +19486,37 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         },
         {
          "id": "c:t",
          "project": "c",
          "continuous": false,
-         "command": "run c:t",
-         "overrides": ""
+         "command": "run c:t"
         },
         {
          "id": "d:t",
          "project": "d",
          "continuous": false,
-         "command": "run d:t",
-         "overrides": ""
+         "command": "run d:t"
         },
         {
          "id": "e:t",
          "project": "e",
          "continuous": true,
-         "command": "run e:t",
-         "overrides": ""
+         "command": "run e:t"
         },
         {
          "id": "f:t",
          "project": "f",
          "continuous": false,
-         "command": "run f:t",
-         "overrides": ""
+         "command": "run f:t"
         }
        ],
        "projectNames": [],
@@ -19953,8 +19636,7 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t",
-         "overrides": ""
+         "command": "run a:t"
         }
        ],
        "projectNames": [],
@@ -20016,15 +19698,13 @@
          "id": "a:t",
          "project": "a",
          "continuous": false,
-         "command": "run a:t --x=1",
-         "overrides": "--x=1"
+         "command": "run a:t --x=1"
         },
         {
          "id": "b:t",
          "project": "b",
          "continuous": false,
-         "command": "run b:t",
-         "overrides": ""
+         "command": "run b:t"
         }
        ],
        "projectNames": [],
@@ -20033,14 +19713,6 @@
        "grouping": true,
        "colors": true
       }
-     ]
-    },
-    {
-     "cls": "NativeTerminalOutput",
-     "op": "startCommand",
-     "args": [
-      null,
-      40
      ]
     },
     {
@@ -20086,20 +19758,12 @@
        }
       ]
      ]
-    },
-    {
-     "cls": "NativeTerminalOutput",
-     "op": "endCommand",
-     "args": [
-      null,
-      40
-     ]
     }
    ],
    "js": [
     [
      "out",
-     "\n\u001b[7m\u001b[1m\u001b[36m NX \u001b[39m\u001b[22m\u001b[27m  \u001b[36mRunning 2 tasks:\u001b[39m\n\n- Task a:t Overrides: --x=1\n- Task b:t \n\n\u001b[2m\u001b[36m———————————————————————————————————————\u001b[39m\u001b[22m\n\n::group::🔁 \u001b[2m> \u001b[22m\u001b[2mnx run\u001b[22m a:t --x=1  \u001b[2m[local cache]\u001b[22m\n\ncached\n::endgroup::\n\n::group::✅ \u001b[2m> \u001b[22m\u001b[2mnx run\u001b[22m b:t\n\nok\n::endgroup::\n\n\u001b[2m\u001b[32m———————————————————————————————————————\u001b[39m\u001b[22m\n\n\u001b[7m\u001b[1m\u001b[32m NX \u001b[39m\u001b[22m\u001b[27m  \u001b[32mSuccessfully ran 2 tasks:\u001b[39m\n\n- Task a:t Overrides: --x=1 CACHED \n- Task b:t   \n\n"
+     "\n::group::🔁 \u001b[2m> \u001b[22m\u001b[2mnx run\u001b[22m a:t --x=1  \u001b[2m[local cache]\u001b[22m\n\ncached\n::endgroup::\n\n::group::✅ \u001b[2m> \u001b[22m\u001b[2mnx run\u001b[22m b:t\n\nok\n::endgroup::\n"
     ]
    ]
   },

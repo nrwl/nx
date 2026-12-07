@@ -10,10 +10,7 @@ import type { LifeCycle, TaskResult } from '../life-cycle';
 import { shareTerminal, unshareTerminal } from '../native-terminal';
 import { terminalOutputPathForHash } from '../terminal-output-path';
 import { TaskStatus } from '../tasks-runner';
-import {
-  getPrintableCommandArgsForTask,
-  getUnparsedOverrideArgs,
-} from '../utils';
+import { getPrintableCommandArgsForTask } from '../utils';
 import { formatFlags, formatTargetsAndProjects } from './formatting-utils';
 
 type Style = 'runOne' | 'runMany' | 'summary' | 'invokeRunner';
@@ -45,7 +42,6 @@ export class RustTerminalOutputLifeCycle implements LifeCycle {
         project: task.target.project,
         continuous: !!task.continuous,
         command: getPrintableCommandArgsForTask(task).join(' '),
-        overrides: getUnparsedOverrideArgs(task).join(' '),
       })),
       projectNames,
       initiatingProject: options.initiatingProject,
