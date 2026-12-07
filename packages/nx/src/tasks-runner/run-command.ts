@@ -133,6 +133,7 @@ const SYNC_FIX_MESSAGE_LINES = [
   '- Run `nx sync` (no flags) to sync now.',
   '- Run `nx sync:check` to preview the changes without modifying any files.',
   '- Set `sync.applyChanges` to `true` in your `nx.json` to sync automatically when running tasks in interactive environments.',
+  '- Pass `--skip-sync` to run the tasks without syncing.',
   '',
   'For more information, refer to the docs: https://nx.dev/concepts/sync-generators',
 ];
