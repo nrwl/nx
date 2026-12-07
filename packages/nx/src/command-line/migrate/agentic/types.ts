@@ -89,11 +89,11 @@ export interface AgentDefinition {
   /** Absolute paths to probe as a fallback when PATH lookup misses. */
   wellKnownPaths(): string[];
   /**
-   * Reads `<binary> --version` output, set when another product installs a
-   * binary under the same name or when releases differ in how nx launches
-   * them. Nx runs that check only after the user opts in to the agentic flow.
+   * Reads `<binary> --version` output against the earliest release nx
+   * launches. Nx runs the binary only after the user opts in to the agentic
+   * flow, and reads only output from a run that exited 0.
    */
-  readVersionOutput?(stdout: string): VersionOutputReading;
+  readVersionOutput(stdout: string): VersionOutputReading;
 }
 
 /** A launchable binary's details are added to its detected agent. */
@@ -102,9 +102,12 @@ export type VersionOutputReading =
       kind: 'launchable';
       details: Pick<DetectedInstalledAgent, 'opencodeMajor'>;
     }
+  // Output without a version. Nx launches the agent and warns with the
+  // requirement it could not check.
+  | { kind: 'unchecked'; requirement: string }
   // This agent at a release nx cannot launch. The reason tells the user what to do.
   | { kind: 'unsupported'; reason: string }
-  // Another product, or output nx cannot read.
+  // Another product that installs a binary under the agent's name.
   | { kind: 'unrecognized' };
 
 /**

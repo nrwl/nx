@@ -118,7 +118,7 @@ describe.skipIf(process.platform === 'win32')(
 
         expect(identity).toEqual({
           kind: 'rejected',
-          binaries: [{ binary: aws, reason: AWS_REASON, unsupported: false }],
+          binaries: [{ binary: aws, reason: AWS_REASON, anotherProduct: true }],
         });
       }
     );
@@ -133,54 +133,24 @@ describe.skipIf(process.platform === 'win32')(
       afterEach(() => vi.unstubAllEnvs());
 
       it.each([
-        ['1.19.6', 1],
-        ['opencode v2.0.19', 2],
-        ['opencode v2.4.1', 2],
-      ])(
-        'reads the release from `--version` printing "%s"',
-        async (printed, opencodeMajor) => {
-          const binary = standIn(
-            'opencode',
-            `#!/bin/sh\necho "${printed}"\n`,
-            'opencode'
-          );
-          putOnPath(binary);
-
-          const identity = await confirmAgentIdentity(
-            opencode,
-            detectedAt(binary, opencode)
-          );
-
-          expect(identity).toEqual({
-            kind: 'confirmed',
-            agent: { ...detectedAt(binary, opencode), opencodeMajor },
-          });
-        }
-      );
-
-      it.each([
-        ['matches no release', 'local', '`--version` printed "local"', false],
         [
-          'predates 2.0.19',
-          'opencode v2.0.18',
-          'OpenCode 2.0.18 can leave its starting prompt unsent; update OpenCode to 2.0.19 or later',
-          true,
+          'has no version to pick the launch arguments by',
+          'local',
+          '`--version` printed "local", which has no version to tell OpenCode 1 from OpenCode 2, and nx launches them differently; install an OpenCode release, 0.6.4 or later',
         ],
         [
           'is a prerelease',
           'opencode v0.0.0-beta-19507',
           "OpenCode 0.0.0-beta-19507 is not a stable release, so Nx can't tell whether it sends its starting prompt; install a stable release of OpenCode, 2.0.19 or later",
-          true,
         ],
         [
           'carries no version',
           'opencode vlocal',
           "OpenCode local is not a stable release, so Nx can't tell whether it sends its starting prompt; install a stable release of OpenCode, 2.0.19 or later",
-          true,
         ],
       ])(
         'rejects an opencode whose `--version` output %s and says why',
-        async (_label, printed, reason, unsupported) => {
+        async (_label, printed, reason) => {
           const binary = standIn(
             'opencode',
             `#!/bin/sh\necho "${printed}"\n`,
@@ -195,7 +165,7 @@ describe.skipIf(process.platform === 'win32')(
 
           expect(identity).toEqual({
             kind: 'rejected',
-            binaries: [{ binary, reason, unsupported }],
+            binaries: [{ binary, reason, anotherProduct: false }],
           });
         }
       );
@@ -207,12 +177,8 @@ describe.skipIf(process.platform === 'win32')(
 
       afterEach(() => vi.unstubAllEnvs());
 
-      it('confirms a 2.x grok', async () => {
-        const binary = standIn(
-          'grok',
-          '#!/bin/sh\necho "grok 2.0.9 (a43f92cc35ed, public 1.0.100) [unified]"\n',
-          'grok'
-        );
+      it('marks a grok that prints only a version as another product', async () => {
+        const binary = standIn('grok', '#!/bin/sh\necho "2.1.0"\n', 'grok');
         putOnPath(binary);
 
         const identity = await confirmAgentIdentity(
@@ -221,42 +187,170 @@ describe.skipIf(process.platform === 'win32')(
         );
 
         expect(identity).toEqual({
-          kind: 'confirmed',
-          agent: detectedAt(binary, grok),
+          kind: 'rejected',
+          binaries: [
+            {
+              binary,
+              reason: '`--version` printed "2.1.0"',
+              anotherProduct: true,
+            },
+          ],
         });
       });
+    });
+
+    describe('minimum releases', () => {
+      // Each adds a well-known path outside the stand-ins.
+      beforeEach(() => {
+        vi.stubEnv('OPENCODE_INSTALL_DIR', undefined);
+        vi.stubEnv('XDG_BIN_DIR', undefined);
+        vi.stubEnv('GROK_HOME', undefined);
+      });
+
+      afterEach(() => vi.unstubAllEnvs());
+
+      function confirmPrinting(id: string, printed: string) {
+        const definition = AGENT_DEFINITIONS.find((d) => d.id === id)!;
+        const name = definition.binaryNames[0];
+        const binary = standIn(
+          join(id, printed.replace(/\W+/g, '-')),
+          `#!/bin/sh\necho "${printed}"\n`,
+          name
+        );
+        putOnPath(binary);
+        return {
+          binary,
+          detected: detectedAt(binary, definition),
+          identity: confirmAgentIdentity(
+            definition,
+            detectedAt(binary, definition)
+          ),
+        };
+      }
+
+      // Each agent's `--version` output at its minimum, then one release earlier.
+      it.each([
+        [
+          'Claude Code',
+          'claude-code',
+          '1.0.49 (Claude Code)',
+          '1.0.48 (Claude Code)',
+          'Claude Code 1.0.48 is installed. nx needs Claude Code 1.0.49 or later; update Claude Code',
+          {},
+        ],
+        [
+          'OpenAI Codex',
+          'codex',
+          'codex-cli 0.53.0',
+          'codex-cli 0.52.0',
+          'OpenAI Codex 0.52.0 is installed. nx needs OpenAI Codex 0.53.0 or later; update OpenAI Codex',
+          {},
+        ],
+        [
+          'OpenCode 1',
+          'opencode',
+          '0.6.4',
+          '0.6.3',
+          'OpenCode 0.6.3 is installed. nx needs OpenCode 0.6.4 or later; update OpenCode',
+          { opencodeMajor: 1 },
+        ],
+        [
+          'OpenCode 2',
+          'opencode',
+          'opencode v2.0.19',
+          'opencode v2.0.18',
+          'OpenCode 2.0.18 is installed. nx needs OpenCode 2.0.19 or later; update OpenCode',
+          { opencodeMajor: 2 },
+        ],
+        [
+          'GitHub Copilot CLI',
+          'copilot',
+          "GitHub Copilot CLI 1.0.76.\nRun 'copilot update' to check for updates.",
+          "GitHub Copilot CLI 1.0.75.\nRun 'copilot update' to check for updates.",
+          'GitHub Copilot CLI 1.0.75 is installed. nx needs GitHub Copilot CLI 1.0.76 or later; update GitHub Copilot CLI',
+          {},
+        ],
+        [
+          'Antigravity CLI',
+          'antigravity',
+          '1.5.0',
+          '1.4.12',
+          'Antigravity CLI 1.4.12 is installed. nx needs Antigravity CLI 1.5.0 or later; update Antigravity CLI',
+          {},
+        ],
+        [
+          'Grok Build',
+          'grok',
+          'grok 2.0.5 (d7d7ffad0170, public 1.0.96) [unified]',
+          'grok 1.0.96 (abc1234) [stable]',
+          'Grok Build 1.0.96 is installed. nx needs Grok Build 2.0.5 or later; run `grok update --channel unified`',
+          {},
+        ],
+      ])(
+        'launches %s at its minimum release and rejects the one before',
+        async (_label, id, atMinimum, below, reason, details) => {
+          const launched = confirmPrinting(id, atMinimum);
+          expect(await launched.identity).toEqual({
+            kind: 'confirmed',
+            agent: { ...launched.detected, ...details },
+          });
+
+          const rejected = confirmPrinting(id, below);
+          expect(await rejected.identity).toEqual({
+            kind: 'rejected',
+            binaries: [
+              { binary: rejected.binary, reason, anotherProduct: false },
+            ],
+          });
+        }
+      );
 
       it.each([
         [
-          'is a 1.x release',
-          'grok 1.0.100 (abc1234) [stable]',
-          'Nx supports Grok Build 2.0 or later and this is 1.0.100; run `grok update --channel unified` to update it',
-          true,
+          'claude-code',
+          'dev (Claude Code)',
+          '`--version` printed "dev (Claude Code)", which has no version nx can read; nx needs Claude Code 1.0.49 or later',
         ],
         [
-          'comes from another product',
-          '2.1.0',
-          '`--version` printed "2.1.0"',
-          false,
+          'copilot',
+          'GitHub Copilot CLI dev.',
+          '`--version` printed "GitHub Copilot CLI dev.", which has no version nx can read; nx needs GitHub Copilot CLI 1.0.76 or later',
         ],
       ])(
-        'rejects a grok whose `--version` output %s and says why',
-        async (_label, printed, reason, unsupported) => {
-          const binary = standIn(
-            'grok',
-            `#!/bin/sh\necho "${printed}"\n`,
-            'grok'
-          );
+        'launches %s with a warning when `--version` prints "%s"',
+        async (id, printed, versionWarning) => {
+          const { detected, identity } = confirmPrinting(id, printed);
+
+          expect(await identity).toEqual({
+            kind: 'confirmed',
+            agent: detected,
+            versionWarning,
+          });
+        }
+      );
+
+      it.each([
+        [
+          'exits non-zero',
+          'echo "1.0.49 (Claude Code)"; exit 1',
+          '`--version` printed "1.0.49 (Claude Code)" and exited with code 1',
+        ],
+        ['prints nothing', 'true', '`--version` printed nothing'],
+      ])(
+        'rejects a claude whose `--version` %s',
+        async (_label, body, reason) => {
+          const binary = standIn('claude', `#!/bin/sh\n${body}\n`, 'claude');
           putOnPath(binary);
+          const claude = AGENT_DEFINITIONS.find((d) => d.id === 'claude-code')!;
 
           const identity = await confirmAgentIdentity(
-            grok,
-            detectedAt(binary, grok)
+            claude,
+            detectedAt(binary, claude)
           );
 
           expect(identity).toEqual({
             kind: 'rejected',
-            binaries: [{ binary, reason, unsupported }],
+            binaries: [{ binary, reason, anotherProduct: false }],
           });
         }
       );
