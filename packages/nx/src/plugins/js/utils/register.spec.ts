@@ -533,8 +533,6 @@ describe('mergeResolveConditions', () => {
     expect(merged).toEqual(['require', 'node', 'development']);
   });
 
-  // Node 22.18's CJS resolver hands the hook a Set and calls `.has()` on the
-  // conditions it gets back (#37502).
   it('returns a Set when Node passed a Set', () => {
     const merged = mergeResolveConditions(new Set(['require', 'node']), [
       'development',

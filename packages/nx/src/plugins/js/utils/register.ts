@@ -561,10 +561,8 @@ export function ensureResolveConditionsInjected(conditions: string[]): void {
 }
 
 /**
- * Append `conditions` to the conditions Node passed to a `registerHooks()`
- * resolve hook, keeping the container type Node handed us. Node 22.18's CJS
- * resolver passes (and later calls `.has()` on) a `Set`, while newer releases
- * pass and validate an array, so returning the wrong one breaks `require()`.
+ * Before Node 22.19 and 24.5, CJS resolve hooks receive a `SafeSet` and Node
+ * calls `.has()` on what they forward; later ones pass and validate an array.
  */
 export function mergeResolveConditions(
   existing: Iterable<string> | undefined,
