@@ -183,6 +183,12 @@ Running E2E tests can take some time, so it is often useful to run a single test
 nx e2e e2e-vite -t versions # I often add qqqq to my test name so I can use -t qqqq
 ```
 
+Cypress and Playwright runs inside e2e tests are skipped unless `NX_E2E_RUN_E2E=true` is set. The `main-linux` job in `.github/workflows/ci.yml` and the nightly `.github/workflows/e2e-matrix.yml` workflow set it. To include them locally, run:
+
+```bash
+NX_E2E_RUN_E2E=true pnpm nx e2e-local e2e-playwright
+```
+
 Sometimes tests pass locally but they fail on the CI. To reproduce the CI environment and be able to debug the issue, run:
 
 ```bash

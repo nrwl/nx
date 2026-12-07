@@ -32,6 +32,7 @@ export {
   hashDaemonClientEnv,
   readLockFileSnapshot,
   resolveStartupHost,
+  validateOptsAgainstSchema,
 } from 'nx/src/devkit-internals';
 
 // Formatter detection and setup. `@nx/js` needs these to write and detect a
@@ -100,6 +101,7 @@ export { addPlugin } from './src/utils/add-plugin';
 export {
   getDeclaredPackageVersion,
   getInstalledPackageVersion,
+  getInstalledPackageVersionFromGraph,
   getInstalledPackageVersionFromTree,
 } from './src/utils/installed-version';
 export {
@@ -200,16 +202,21 @@ export {
   // side — an editor auto-import can silently pick the wrong one.
   type FileChange,
   type FileDataDependency,
+  FileLock,
   type FileMapCache,
   type FinalConfigForProject,
   FsTree,
   type GeneratorInformation,
+  IS_WASM,
   type InputDefinition,
   type JsonInput,
   LARGE_BUFFER,
   type LifeCycle,
   LockFileChange,
+  NX_HOME_TMP_DIR,
   NX_PREFIX,
+  NX_TMP_DIR,
+  NX_USER_TMP_DIR,
   type NormalizedTargetDependencyConfig,
   type NxCloudOnBoardingStatus,
   type NxReleaseVersionConfiguration,
@@ -258,8 +265,11 @@ export {
   deduceDefaultBase,
   defaultFileRead,
   deriveGroupNameFromTarget,
+  describeRefusal,
   directoryExists,
   dropEmptyPeerDependencySections,
+  ensureOwnedPrivateDir,
+  ensureSafeSharedRoot,
   expandDependencyConfigSyntaxSugar,
   expandIgnoredCircularDependencies,
   expandInitiatingTasksThroughNoop,
@@ -320,6 +330,7 @@ export {
   hashObject,
   hashWithWorkspaceContext,
   hasParseErrors,
+  homeDirIsDistinctFromSharedTmp,
   interpolate,
   isBuiltinModuleImport,
   isCI,
@@ -331,6 +342,7 @@ export {
   isProjectGraphExternalNode,
   isProjectGraphProjectNode,
   isRelativePath,
+  isSafeAncestry,
   isWholeFileChange,
   killChildOnHostExit,
   killProcessTreeGraceful,

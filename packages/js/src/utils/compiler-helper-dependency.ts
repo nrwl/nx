@@ -5,6 +5,7 @@ import {
   type ProjectGraphExternalNode,
   readJsonFile,
 } from '@nx/devkit';
+import { getInstalledPackageVersion } from '@nx/devkit/internal';
 import { DependentBuildableProjectNode } from './buildable-libs-utils';
 import { join } from 'path';
 import { readTsConfig } from './typescript/ts-config';
@@ -57,13 +58,16 @@ function isJsExecutor(
  * @param {DependentBuildableProjectNode[]} dependencies
  * @param {ProjectGraph} projectGraph
  * @param {boolean=false} returnDependencyIfFound
+ * @param {string=} projectDirectory the absolute directory of the project that
+ * compiles with the config, where a helper with only versioned nodes resolves
  */
 export function getHelperDependency(
   helperDependency: HelperDependency,
   configPath: string,
   dependencies: DependentBuildableProjectNode[],
   projectGraph: ProjectGraph,
-  returnDependencyIfFound = false
+  returnDependencyIfFound = false,
+  projectDirectory?: string
 ): DependentBuildableProjectNode | null {
   const dependency = dependencies.find((dep) => dep.name === helperDependency);
 
@@ -92,6 +96,18 @@ export function getHelperDependency(
   const externalNodes = projectGraph.externalNodes ?? {};
   let libNode: ProjectGraphExternalNode | null =
     externalNodes[helperDependency] ?? null;
+
+  // A helper with several versions can have only versioned nodes, so take the
+  // copy that the project resolves.
+  if (!libNode && projectDirectory) {
+    const packageName = helperDependency.slice('npm:'.length);
+    const installedVersion = getInstalledPackageVersion(packageName, [
+      projectDirectory,
+    ]);
+    libNode = installedVersion
+      ? (externalNodes[`npm:${packageName}@${installedVersion}`] ?? null)
+      : null;
+  }
 
   // If libNode is not found due to the version suffix from pnpm lockfile, try to match it by package name.
   if (!libNode) {
@@ -136,7 +152,11 @@ export function getHelperDependenciesFromProjectGraph(
 
   const sourceDependencies = projectGraph.dependencies[sourceProject];
   const internalDependencies = sourceDependencies.reduce<
-    Array<{ helperDependency: HelperDependency; configPath: string }>
+    Array<{
+      helperDependency: HelperDependency;
+      configPath: string;
+      projectDirectory: string;
+    }>
   >((result, dependency) => {
     // we check if a dependency is part of the workspace and if it's a library
     // because we wouldn't want to include external dependencies (npm packages)
@@ -165,6 +185,7 @@ export function getHelperDependenciesFromProjectGraph(
         result.push({
           helperDependency: jsExecutor.helperDependency,
           configPath,
+          projectDirectory: join(contextRoot, projectRoot),
         });
       }
     }
@@ -173,13 +194,14 @@ export function getHelperDependenciesFromProjectGraph(
   }, []);
 
   return internalDependencies.reduce(
-    (result, { helperDependency, configPath }) => {
+    (result, { helperDependency, configPath, projectDirectory }) => {
       const dependency = getHelperDependency(
         helperDependency,
         configPath,
         [],
         projectGraph,
-        true
+        true,
+        projectDirectory
       );
 
       if (dependency) {

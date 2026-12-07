@@ -94,6 +94,28 @@ describe('handleClientEnv', () => {
     );
   });
 
+  it('keeps the cached graph when a package manager launched the next client', async () => {
+    const editorEnv = { PATH: '/usr/bin' };
+    (getAppliedDaemonClientEnv as Mock).mockReturnValue({
+      sequence: 1,
+      env: editorEnv,
+    });
+    (applyDaemonEnvFromClient as Mock).mockReturnValue(['PATH', 'NODE']);
+    const setWorkerEnv = vi.fn().mockResolvedValue(undefined);
+    (getPluginsIfLoadedOrLoading as Mock).mockReturnValue(
+      Promise.resolve([{ name: 'a', setWorkerEnv }])
+    );
+    const pnpmEnv = {
+      PATH: ['/ws/node_modules/.bin', '/usr/bin'].join(delimiter),
+      NODE: '/usr/local/bin/node',
+    };
+
+    await handleClientEnv(pnpmEnv);
+
+    expect(setWorkerEnv).toHaveBeenCalledWith(pnpmEnv);
+    expect(invalidateGraphCache).not.toHaveBeenCalled();
+  });
+
   it('discards the cached graph for a client change a config write already matches', async () => {
     // With plugins running in the daemon, a config can write the value the
     // next client sends before that client's env arrives; process.env then

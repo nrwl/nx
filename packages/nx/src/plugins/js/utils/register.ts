@@ -538,7 +538,7 @@ export function ensureResolveConditionsInjected(conditions: string[]): void {
       registerHooks?: (opts: {
         resolve?: (
           specifier: string,
-          context: { conditions?: string[] },
+          context: { conditions?: Iterable<string> },
           nextResolve: (specifier: string, context?: unknown) => unknown
         ) => unknown;
       }) => unknown;
@@ -549,15 +549,29 @@ export function ensureResolveConditionsInjected(conditions: string[]): void {
   try {
     registerHooks.call(module, {
       resolve(specifier, context, nextResolve) {
-        const merged = context.conditions
-          ? [...context.conditions, ...conditions]
-          : conditions;
-        return nextResolve(specifier, { ...context, conditions: merged });
+        return nextResolve(specifier, {
+          ...context,
+          conditions: mergeResolveConditions(context.conditions, conditions),
+        });
       },
     });
   } catch {
     // Best-effort: leave Node's native resolution in place rather than failing.
   }
+}
+
+/**
+ * Before Node 22.19 and 24.5, CJS resolve hooks receive a `SafeSet` and Node
+ * calls `.has()` on what they forward; later ones pass and validate an array.
+ */
+export function mergeResolveConditions(
+  existing: Iterable<string> | undefined,
+  conditions: string[]
+): string[] | Set<string> {
+  if (!existing) return conditions;
+  const merged = [...existing, ...conditions];
+  // Node's own `SafeSet` is not `instanceof Set`, so check for an array instead.
+  return Array.isArray(existing) ? merged : new Set(merged);
 }
 
 /**
