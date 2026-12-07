@@ -8,7 +8,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { VersionMismatchError } from '../../daemon/client/daemon-socket-messenger';
+import { DaemonMismatchError } from '../../daemon/client/daemon-socket-messenger';
 import * as http from 'node:http';
 import { minimatch } from 'minimatch';
 import { URL } from 'node:url';
@@ -986,9 +986,9 @@ function createProjectGraphListener() {
           title: `Failed to reconnect to daemon after multiple attempts`,
         });
         process.exit(1);
-      } else if (error instanceof VersionMismatchError) {
+      } else if (error instanceof DaemonMismatchError) {
         output.error({
-          title: 'Nx version changed. Please restart your command.',
+          title: error.message,
         });
         process.exit(1);
       } else if (error) {

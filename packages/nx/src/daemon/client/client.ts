@@ -156,7 +156,7 @@ import { sandboxSocketHint } from '../sandbox-socket-hint';
 import { SOCKET_REFUSED_EXIT_CODE } from '../../utils/socket-refused-exit-code';
 import {
   DaemonSocketMessenger,
-  VersionMismatchError,
+  DaemonMismatchError,
 } from './daemon-socket-messenger';
 
 import { getDaemonEnv, getDaemonSpawnEnv } from './daemon-environment';
@@ -571,7 +571,7 @@ export class DaemonClient {
             this.reconnectFileWatcher();
           },
           (err) => {
-            if (err instanceof VersionMismatchError) {
+            if (err instanceof DaemonMismatchError) {
               for (const cb of this.fileWatcherCallbacks.values()) {
                 cb('closed', null);
               }
@@ -751,7 +751,7 @@ export class DaemonClient {
         ignoreVersionMismatch: false,
       }));
     } catch (err) {
-      // Version mismatch - pass error to callbacks so they can handle it
+      // Daemon mismatch - pass error to callbacks so they can handle it
       clientLogger.log(
         `[FileWatcher] Error during reconnection: ${errorMessage(err)}`
       );
@@ -814,7 +814,7 @@ export class DaemonClient {
           this.reconnectFileWatcher();
         },
         (err) => {
-          if (err instanceof VersionMismatchError) {
+          if (err instanceof DaemonMismatchError) {
             for (const cb of this.fileWatcherCallbacks.values()) {
               cb('closed', null);
             }
@@ -912,7 +912,7 @@ export class DaemonClient {
           this.reconnectProjectGraphListener();
         },
         (err) => {
-          if (err instanceof VersionMismatchError) {
+          if (err instanceof DaemonMismatchError) {
             for (const cb of this.projectGraphListenerCallbacks.values()) {
               cb('closed', null);
             }
@@ -982,7 +982,7 @@ export class DaemonClient {
         ignoreVersionMismatch: false,
       }));
     } catch (err) {
-      // Version mismatch - pass error to callbacks so they can handle it
+      // Daemon mismatch - pass error to callbacks so they can handle it
       clientLogger.log(
         `[ProjectGraphListener] Error during reconnection: ${errorMessage(err)}`
       );
@@ -1037,7 +1037,7 @@ export class DaemonClient {
           this.reconnectProjectGraphListener();
         },
         (err) => {
-          if (err instanceof VersionMismatchError) {
+          if (err instanceof DaemonMismatchError) {
             for (const cb of this.projectGraphListenerCallbacks.values()) {
               cb('closed', null);
             }
@@ -1341,8 +1341,8 @@ export class DaemonClient {
           resolve({ available: false, refusal: { error: err, socketPath } });
         });
       } catch (err) {
-        if (err instanceof VersionMismatchError) {
-          reject(err); // Let version mismatch bubble up
+        if (err instanceof DaemonMismatchError) {
+          reject(err); // Let a daemon mismatch bubble up
         }
         resolve({ available: false });
       }
@@ -1373,8 +1373,8 @@ export class DaemonClient {
         try {
           probe = await this.probeServer();
         } catch (err) {
-          // Version mismatch - treat as server not available, start new one
-          if (err instanceof VersionMismatchError) {
+          // Daemon mismatch - treat as server not available, start new one
+          if (err instanceof DaemonMismatchError) {
             probe = { available: false };
           } else {
             throw err;
@@ -1569,7 +1569,7 @@ export class DaemonClient {
       // A new daemon on a different version and an exhausted reconnect are
       // both answers for the in-flight caller; anything else is unexpected
       // and propagates.
-      if (err instanceof VersionMismatchError || err === error) {
+      if (err instanceof DaemonMismatchError || err === error) {
         if (this.currentReject) {
           this.currentReject(err);
         }
@@ -1588,7 +1588,7 @@ export class DaemonClient {
 
   /**
    * Wait for daemon server to be available.
-   * Used for reconnection - throws VersionMismatchError if daemon version differs.
+   * Used for reconnection - throws DaemonMismatchError if the daemon must be replaced.
    */
   private async waitForServerToBeAvailable(options: {
     ignoreVersionMismatch: boolean;
@@ -1608,7 +1608,7 @@ export class DaemonClient {
         try {
           return this.getSocketPath();
         } catch (err) {
-          if (err instanceof VersionMismatchError) {
+          if (err instanceof DaemonMismatchError) {
             if (!options.ignoreVersionMismatch) {
               throw err;
             }

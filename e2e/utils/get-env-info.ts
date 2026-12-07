@@ -148,6 +148,7 @@ export function getStrippedEnvironmentVariables(cwd: string = tmpProjPath()) {
         'NX_SKIP_LOG_GROUPING',
         'NX_NATIVE_LOGGING',
         'NX_USE_LOCAL',
+        'NX_NATIVE_EXPERIMENT',
       ];
 
       if (key.startsWith('NX_') && !allowedKeys.includes(key)) {
