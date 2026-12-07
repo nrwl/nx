@@ -28,7 +28,7 @@ struct Case {
 }
 
 enum Renderer {
-    Static(NativeTerminalOutput),
+    Static(Box<NativeTerminalOutput>),
     Dynamic(NativeDynamicOutput),
     Tui(Box<NativeTuiSummary>),
 }
@@ -95,7 +95,9 @@ fn written(calls: &[Call]) -> Vec<(String, String)> {
     let new = &calls[0];
     assert_eq!(new.op, "new");
     let mut renderer = match new.cls.as_str() {
-        "NativeTerminalOutput" => Renderer::Static(NativeTerminalOutput::new(new.arg(0)).unwrap()),
+        "NativeTerminalOutput" => {
+            Renderer::Static(Box::new(NativeTerminalOutput::new(new.arg(0)).unwrap()))
+        }
         "NativeDynamicOutput" => Renderer::Dynamic(NativeDynamicOutput::new(new.arg(0))),
         "NativeTuiSummary" => Renderer::Tui(Box::new(NativeTuiSummary::new(new.arg(0)))),
         cls => panic!("{cls}"),

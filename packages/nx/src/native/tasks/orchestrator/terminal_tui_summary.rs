@@ -7,26 +7,17 @@ use std::time::Instant;
 use napi_derive::napi;
 
 use super::host::TaskStatus;
-use super::terminal::{self, EOL, Out};
-
-const LEFT_PAD: &str = "   ";
-const SPACER: &str = "  ";
-const EXTENDED_LEFT_PAD: &str = "      ";
-// figures, which draws some plainer on Windows
-const TICK: &str = if cfg!(windows) {
-    "\u{221a}"
-} else {
-    "\u{2714}"
+use super::terminal::{
+    self, CROSS, ELLIPSIS, EOL, EXTENDED_LEFT_PAD, FAILED_TO_PRINT, LEFT_PAD, NEXT_TRACK, Out,
+    SPACER, TICK, parse_status,
 };
-const CROSS: &str = if cfg!(windows) { "\u{d7}" } else { "\u{2716}" };
-const ELLIPSIS: &str = if cfg!(windows) { "..." } else { "\u{2026}" };
+
+// figures, which draws some plainer on Windows
 const SQUARE: &str = if cfg!(windows) {
     "[\u{2588}]"
 } else {
     "\u{25fc}"
 };
-const NEXT_TRACK: &str = "\u{23ed}";
-const FAILED_TO_PRINT: usize = 5;
 
 /// A JS `Set`: iterated in insertion order
 #[derive(Default)]
@@ -117,10 +108,6 @@ pub struct NativeTuiSummary {
     statuses: HashMap<String, TaskStatus>,
     batch_logs: Vec<(String, String)>,
     started: InsertionSet,
-}
-
-fn parse_status(status: &str) -> Option<TaskStatus> {
-    serde_json::from_value(serde_json::Value::String(status.into())).ok()
 }
 
 #[napi]
@@ -293,19 +280,6 @@ impl NativeTuiSummary {
         }
     }
 
-    fn override_rows(&self, out: &Out, color: &str) -> Vec<String> {
-        if self.options.override_lines.is_empty() {
-            return vec![];
-        }
-        let dim = |text: &str| out.paint("dim", &out.paint(color, text));
-        let mut rows = vec![
-            String::new(),
-            format!("{EXTENDED_LEFT_PAD}{}", dim("With additional flags:")),
-        ];
-        rows.extend(self.options.override_lines.iter().map(|line| dim(line)));
-        rows
-    }
-
     fn cached_row(&self, out: &Out) -> Option<String> {
         (self.cached > 0).then(|| {
             out.paint(
@@ -331,15 +305,6 @@ impl NativeTuiSummary {
             )
         }));
         rows
-    }
-
-    fn view_logs(&self, out: &Out, failed: usize) -> Vec<String> {
-        if failed >= 2 && self.options.view_logs {
-            let hint = " Hint: Try \"nx view-logs\" to get structured, searchable errors logs in your browser.";
-            vec![String::new(), out.paint("dim", hint)]
-        } else {
-            vec![]
-        }
     }
 
     fn succeeded_row(&self, out: &Out) -> String {
@@ -381,7 +346,11 @@ impl NativeTuiSummary {
         if !self.failure() && !self.cancelled() {
             let text = out.paint("green", &format!("Successfully ran {targets}"));
             let mut lines = vec![out.nx_prefix("green", &format!("{text}{time}"))];
-            lines.extend(self.override_rows(out, "green"));
+            lines.extend(terminal::override_rows(
+                out,
+                &self.options.override_lines,
+                "green",
+            ));
             lines.extend(self.cached_row(out));
             let text = out.paint("green", &lines.join(EOL));
             Self::log(out, &text);
@@ -397,7 +366,11 @@ impl NativeTuiSummary {
             }
             let text = out.paint("red", &text);
             let mut lines = vec![out.nx_prefix("red", &format!("{text}{time}"))];
-            lines.extend(self.override_rows(out, "red"));
+            lines.extend(terminal::override_rows(
+                out,
+                &self.options.override_lines,
+                "red",
+            ));
             lines.push(String::new());
             lines.push(format!(
                 "{LEFT_PAD}{}{SPACER}{}/{} failed",
@@ -418,7 +391,11 @@ impl NativeTuiSummary {
                 lines.push(String::new());
                 lines.extend(self.batch_log_rows(out));
             }
-            lines.extend(self.view_logs(out, self.failures));
+            lines.extend(terminal::view_logs(
+                out,
+                self.failures,
+                self.options.view_logs,
+            ));
             let text = out.paint("red", &lines.join(EOL));
             Self::log(out, &text);
         } else {
@@ -489,7 +466,11 @@ impl NativeTuiSummary {
         if self.succeeded == total {
             let text = out.paint("green", &format!("Successfully ran {targets}"));
             let mut rows = vec![out.nx_prefix("green", &format!("{text}{time}"))];
-            rows.extend(self.override_rows(out, "green"));
+            rows.extend(terminal::override_rows(
+                out,
+                &self.options.override_lines,
+                "green",
+            ));
             rows.extend(self.cached_row(out));
             Self::log(out, &rows.join(EOL));
         } else {
@@ -500,7 +481,11 @@ impl NativeTuiSummary {
             };
             let text = out.paint("red", &format!("{verb} {targets}"));
             let mut rows = vec![out.nx_prefix("red", &format!("{text}{time}"))];
-            rows.extend(self.override_rows(out, "red"));
+            rows.extend(terminal::override_rows(
+                out,
+                &self.options.override_lines,
+                "red",
+            ));
             rows.push(String::new());
             let display_completed = self.completed - self.stopped.len().min(self.completed);
             let mut in_progress: Vec<&String> = self.in_progress.iter().collect();
@@ -569,7 +554,11 @@ impl NativeTuiSummary {
                 rows.extend(self.batch_log_rows(out));
                 rows.push(String::new());
             }
-            rows.extend(self.view_logs(out, self.failed.len()));
+            rows.extend(terminal::view_logs(
+                out,
+                self.failed.len(),
+                self.options.view_logs,
+            ));
             let text = out.paint("red", &rows.join(EOL));
             Self::log(out, &text);
         }

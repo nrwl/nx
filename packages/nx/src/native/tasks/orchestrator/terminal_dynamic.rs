@@ -8,27 +8,17 @@ use std::time::{Duration, Instant};
 use napi_derive::napi;
 
 use super::host::TaskStatus;
-use super::terminal::{self, EOL, Out};
+use super::terminal::{
+    self, CROSS, ELLIPSIS, EOL, EXTENDED_LEFT_PAD, FAILED_TO_PRINT, LEFT_PAD, NEXT_TRACK, Out,
+    SPACER, TICK, parse_status,
+};
 
-const LEFT_PAD: &str = "   ";
-const SPACER: &str = "  ";
-const EXTENDED_LEFT_PAD: &str = "      ";
 /// cli-spinners' `dots`
 const DOTS: [&str; 10] = [
     "\u{280b}", "\u{2819}", "\u{2839}", "\u{2838}", "\u{283c}", "\u{2834}", "\u{2826}", "\u{2827}",
     "\u{2807}", "\u{280f}",
 ];
-// figures, which draws some plainer on Windows
-const TICK: &str = if cfg!(windows) {
-    "\u{221a}"
-} else {
-    "\u{2714}"
-};
-const CROSS: &str = if cfg!(windows) { "\u{d7}" } else { "\u{2716}" };
-const ELLIPSIS: &str = if cfg!(windows) { "..." } else { "\u{2026}" };
 const ARROW_RIGHT: &str = "\u{2192}";
-const NEXT_TRACK: &str = "\u{23ed}";
-const FAILED_TO_PRINT: usize = 5;
 
 #[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
@@ -111,10 +101,6 @@ pub(super) struct State {
 
 #[napi]
 pub struct NativeDynamicOutput(Arc<Mutex<State>>);
-
-fn parse_status(status: &str) -> Option<TaskStatus> {
-    serde_json::from_value(serde_json::Value::String(status.into())).ok()
-}
 
 /// `prettyTime` of an elapsed time, with no smallest unit
 pub(super) fn pretty_time(elapsed: Duration) -> String {
@@ -366,19 +352,6 @@ impl State {
         out.write("\x1b[0J", false);
     }
 
-    fn override_rows(&self, out: &Out, color: &str) -> Vec<String> {
-        if self.options.override_lines.is_empty() {
-            return vec![];
-        }
-        let dim = |text: &str| out.paint("dim", &out.paint(color, text));
-        let mut rows = vec![
-            String::new(),
-            format!("{EXTENDED_LEFT_PAD}{}", dim("With additional flags:")),
-        ];
-        rows.extend(self.options.override_lines.iter().map(|line| dim(line)));
-        rows
-    }
-
     fn cached_rows(&self, out: &Out) -> Option<String> {
         (self.cached > 0).then(|| {
             out.paint(
@@ -390,15 +363,6 @@ impl State {
                 ),
             )
         })
-    }
-
-    fn view_logs(&self, out: &Out, failed: usize) -> Vec<String> {
-        if failed >= 2 && self.options.view_logs {
-            let hint = " Hint: Try \"nx view-logs\" to get structured, searchable errors logs in your browser.";
-            vec![String::new(), out.paint("dim", hint)]
-        } else {
-            vec![]
-        }
     }
 
     fn time_taken(&self) -> String {
@@ -592,7 +556,11 @@ impl State {
         if rows.len() > 1 {
             let text = out.paint("cyan", &format!("Running {}", self.options.targets));
             let mut lines = vec![out.nx_prefix("cyan", &text)];
-            lines.extend(self.override_rows(out, "cyan"));
+            lines.extend(terminal::override_rows(
+                out,
+                &self.options.override_lines,
+                "cyan",
+            ));
             lines.extend(rows);
             if !self.has_task_output {
                 lines.insert(0, String::new());
@@ -634,14 +602,22 @@ impl State {
                 &format!("Successfully ran {}", self.options.targets),
             );
             let mut lines = vec![out.nx_prefix("green", &format!("{text}{time}"))];
-            lines.extend(self.override_rows(out, "green"));
+            lines.extend(terminal::override_rows(
+                out,
+                &self.options.override_lines,
+                "green",
+            ));
             lines.extend(self.cached_rows(out));
             self.render_footer(out, lines, "green", has_divider);
             return;
         }
         let text = out.paint("red", &format!("Ran {}", self.options.targets));
         let mut rows = vec![out.nx_prefix("red", &format!("{text}{time}"))];
-        rows.extend(self.override_rows(out, "red"));
+        rows.extend(terminal::override_rows(
+            out,
+            &self.options.override_lines,
+            "red",
+        ));
         if self.succeeded > 0 {
             let line = format!(
                 "{LEFT_PAD}{}{SPACER}{}/{total} succeeded {}",
@@ -700,7 +676,11 @@ impl State {
             };
             rows.extend([String::new(), out.paint("dim", &line)]);
         }
-        rows.extend(self.view_logs(out, self.failed.len()));
+        rows.extend(terminal::view_logs(
+            out,
+            self.failed.len(),
+            self.options.view_logs,
+        ));
         self.render_footer(out, rows, "red", has_divider);
     }
 
@@ -802,7 +782,11 @@ impl State {
                 &format!("Successfully ran {}", self.options.targets),
             );
             let mut lines = vec![out.nx_prefix("green", &format!("{text}{time}"))];
-            lines.extend(self.override_rows(out, "green"));
+            lines.extend(terminal::override_rows(
+                out,
+                &self.options.override_lines,
+                "green",
+            ));
             lines.extend(self.cached_rows(out));
             self.render_footer(out, lines, "green", true);
             return;
@@ -822,7 +806,11 @@ impl State {
         }
         let text = out.paint("red", &text);
         let mut lines = vec![out.nx_prefix("red", &format!("{text}{time}"))];
-        lines.extend(self.override_rows(out, "red"));
+        lines.extend(terminal::override_rows(
+            out,
+            &self.options.override_lines,
+            "red",
+        ));
         lines.extend([
             String::new(),
             format!(
@@ -858,7 +846,11 @@ impl State {
                 )
             });
         }
-        lines.extend(self.view_logs(out, self.failures));
+        lines.extend(terminal::view_logs(
+            out,
+            self.failures,
+            self.options.view_logs,
+        ));
         self.render_footer(out, lines, "red", true);
     }
 }
