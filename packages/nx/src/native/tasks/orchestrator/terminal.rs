@@ -7,7 +7,9 @@
 #[cfg(not(unix))]
 use std::io::{self, Write};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::time::Duration;
 
 use napi::Either;
 use napi::bindgen_prelude::Buffer;
@@ -385,12 +387,44 @@ pub fn send(pieces: Vec<Piece>) {
     }
 }
 
-/// Returns once everything queued before it is written
+/// Bytes the writer thread has written, so `flush` can tell a slow reader from a stalled one
+static WRITTEN: AtomicUsize = AtomicUsize::new(0);
+
+/// How long `flush` waits on a reader that takes nothing
+const STALL: Duration = Duration::from_secs(5);
+
+/// Returns once everything queued before it is written, or once the reader
+/// stops reading, which loses the rest as Node's exit does
 pub fn flush() {
-    let (done, wait) = mpsc::channel();
-    if queue().send(Queued::Flush(done)).is_ok() {
-        let _ = wait.recv();
+    // A reader that stalled one flush, and has taken nothing since, stalls the next
+    static STALLED_AT: AtomicUsize = AtomicUsize::new(usize::MAX);
+    if WRITTEN.load(Ordering::Relaxed) == STALLED_AT.load(Ordering::Relaxed) {
+        return;
     }
+    let (done, wait) = mpsc::channel();
+    if queue().send(Queued::Flush(done)).is_ok()
+        && let Some(at) = wait_while_writing(&wait, &WRITTEN, STALL)
+    {
+        STALLED_AT.store(at, Ordering::Relaxed);
+    }
+}
+
+/// Waits for `wait`, unless `written` stops growing for `stall`: then it returns
+/// what was written by then
+fn wait_while_writing(
+    wait: &mpsc::Receiver<()>,
+    written: &AtomicUsize,
+    stall: Duration,
+) -> Option<usize> {
+    let mut seen = written.load(Ordering::Relaxed);
+    while let Err(mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(stall) {
+        let now = written.load(Ordering::Relaxed);
+        if now == seen {
+            return Some(now);
+        }
+        seen = now;
+    }
+    None
 }
 
 fn write_all(rx: mpsc::Receiver<Queued>) {
@@ -495,7 +529,10 @@ fn write_fd(fd: std::os::fd::RawFd, mut bytes: &[u8]) {
     while !bytes.is_empty() {
         match nix::unistd::write(fd, bytes) {
             Ok(0) => return,
-            Ok(written) => bytes = &bytes[written..],
+            Ok(written) => {
+                WRITTEN.fetch_add(written, Ordering::Relaxed);
+                bytes = &bytes[written..];
+            }
             Err(Errno::EINTR) => {}
             Err(Errno::EAGAIN) => {
                 let mut fds = [PollFd::new(fd, PollFlags::POLLOUT)];
@@ -532,6 +569,7 @@ impl Stream {
             false => out.write_all(bytes),
         };
         let _ = out.flush();
+        WRITTEN.fetch_add(bytes.len(), Ordering::Relaxed);
     }
 }
 
@@ -585,6 +623,36 @@ mod tests {
         write_fd(write.as_raw_fd(), &vec![b'x'; 1 << 20]);
         drop(write);
         assert_eq!(reader.join().unwrap(), 1 << 20);
+    }
+
+    #[test]
+    fn waits_on_a_slow_reader_but_not_a_stalled_one() {
+        use std::time::Instant;
+        let stall = Duration::from_millis(200);
+        let written = std::sync::Arc::new(AtomicUsize::new(0));
+        let (done, wait) = mpsc::channel();
+        let writer = {
+            let written = written.clone();
+            std::thread::spawn(move || {
+                for _ in 0..6 {
+                    std::thread::sleep(stall / 2);
+                    written.fetch_add(1, Ordering::Relaxed);
+                }
+                let _ = done.send(());
+            })
+        };
+        let start = Instant::now();
+        assert_eq!(wait_while_writing(&wait, &written, stall), None);
+        assert!(start.elapsed() >= stall * 3, "gave up on a slow reader");
+        writer.join().unwrap();
+
+        let (_done, wait) = mpsc::channel();
+        let start = Instant::now();
+        assert_eq!(
+            wait_while_writing(&wait, &AtomicUsize::new(0), stall),
+            Some(0)
+        );
+        assert!(start.elapsed() < stall * 3, "waited on a stalled reader");
     }
 
     fn text(entry: Entry, colors: bool) -> (String, bool) {
