@@ -82,13 +82,19 @@ describe('Nx Commands', () => {
       runCLI(`generate @nx/web:app apps/${app1} --tags e2etag`);
       runCLI(`generate @nx/web:app apps/${app2}`);
 
-      const s = runCLI('show projects').split('\n');
+      const rootProject = readJson('package.json').name;
+      const s = runCLI('show projects').trim().split('\n');
 
-      expect(s.length).toEqual(5);
-      expect(s).toContain(app1);
-      expect(s).toContain(app2);
-      expect(s).toContain(`${app1}-e2e`);
-      expect(s).toContain(`${app2}-e2e`);
+      expect(s).toEqual(
+        expect.arrayContaining([
+          app1,
+          app2,
+          `${app1}-e2e`,
+          `${app2}-e2e`,
+          rootProject,
+        ])
+      );
+      expect(s).toHaveLength(5);
 
       const withTag = JSON.parse(runCLI('show projects -p tag:e2etag --json'));
       expect(withTag).toEqual([app1]);
@@ -694,7 +700,7 @@ describe('Nx Commands', () => {
     it('should check libs and apps specific files', async () => {
       if (isNotWindows()) {
         const stdout = runCLI(
-          `format:check --files="libs/${mylib}/index.ts,package.json" --libs-and-apps`,
+          `format:check --files="libs/${mylib}/index.ts" --libs-and-apps`,
           { silenceError: true }
         );
         expect(stdout).toContain(path.normalize(`libs/${mylib}/index.ts`));
@@ -702,6 +708,19 @@ describe('Nx Commands', () => {
           path.normalize(`libs/${mylib}/src/${mylib}.spec.ts`)
         );
         expect(stdout).not.toContain(path.normalize(`README.md`)); // It will be contained only in case of exception, that we fallback to all
+
+        // package.json affects every project, the workspace root project included, so README.md is checked here even without a fallback.
+        // The lib file shows the command didn't fail, and the missing message shows it didn't fall back to all files.
+        const withPackageJson = runCLI(
+          `format:check --files="libs/${mylib}/index.ts,package.json" --libs-and-apps`,
+          { silenceError: true, redirectStderr: true }
+        );
+        expect(withPackageJson).toContain(
+          path.normalize(`libs/${mylib}/index.ts`)
+        );
+        expect(withPackageJson).not.toContain(
+          'Defaulting to all files pattern'
+        );
       }
     }, 90000);
 

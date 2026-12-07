@@ -5,8 +5,7 @@ import { join, posix } from 'node:path';
 const INSTALLS: Array<{ task: string; usage: RegExp }> = [
   {
     task: '@nx/nx-source:playwright-install-e2e',
-    usage:
-      /\b(?:shouldRunPlaywrightTests|ensurePlaywrightBrowsersInstallation)\(/,
+    usage: /\bshouldRunPlaywrightTests\(/,
   },
   {
     // Installs only Chromium's headless shell for the repo's own Playwright.
