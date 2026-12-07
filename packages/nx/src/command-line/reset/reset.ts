@@ -42,7 +42,8 @@ export async function resetHandler(args: ResetCommandOptions) {
   const all =
     args.onlyDaemon === undefined &&
     args.onlyCache === undefined &&
-    args.onlyWorkspaceData === undefined;
+    args.onlyWorkspaceData === undefined &&
+    args.onlyCloud === undefined;
 
   const nxJson = readNxJson();
   const cloudEnabled = isNxCloudUsed(nxJson);
