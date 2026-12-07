@@ -372,6 +372,7 @@ describe('NativeTaskOrchestrator', () => {
     });
 
     expect(rustLifeCyclesOf(new CompositeLifeCycle([{}, rust]))).toBe('native');
+    expect(rust.attached).toBe(true);
     expect(warn).not.toHaveBeenCalled();
 
     // As Nx Cloud's NoTerminalOutputLifeCycle holds Nx's composite
@@ -528,9 +529,13 @@ describe('NativeTaskOrchestrator', () => {
 
   it('should kill the children Rust holds before ending its thread on dispose', async () => {
     const calls: string[] = [];
+    const rust = Object.assign(Object.create(RustLifeCycles.prototype), {
+      orchestratorDisposed: () => calls.push('results from JS'),
+    });
     const orchestrator = orchestratorWith({
       signalHandlers: [],
       killSpawnedOnExit: () => {},
+      options: { lifeCycle: new CompositeLifeCycle([rust]) },
       native: {
         killSpawnedProcesses: () => calls.push('kill'),
         dispose: () => calls.push('dispose'),
@@ -539,7 +544,7 @@ describe('NativeTaskOrchestrator', () => {
 
     await orchestrator.dispose();
 
-    expect(calls).toEqual(['kill', 'dispose']);
+    expect(calls).toEqual(['kill', 'dispose', 'results from JS']);
   });
 
   it('should send a batch worker the RunTasks message forkProcessForBatch sends', () => {

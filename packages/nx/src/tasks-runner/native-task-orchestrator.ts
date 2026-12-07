@@ -701,6 +701,10 @@ export class NativeTaskOrchestrator {
     // A batch worker can outlive its results; only `run` and `stop` kill it
     this.native.killSpawnedProcesses();
     this.native.dispose();
+    findLifeCycle(
+      this.options.lifeCycle,
+      RustLifeCycles
+    )?.orchestratorDisposed();
     this.releaseTerminal();
   }
 

@@ -1140,6 +1140,7 @@ export async function invokeTasksRunner({
   const rustLifeCycles = lifeCycles.find(
     (l): l is RustLifeCycles => l instanceof RustLifeCycles
   );
+  rustLifeCycles?.collectTaskResults();
   const taskResultsLifecycle = new TaskResultsLifeCycle();
   const compositedLifeCycle: LifeCycle = new CompositeLifeCycle([
     ...lifeCycles,

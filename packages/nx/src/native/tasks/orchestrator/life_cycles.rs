@@ -1,7 +1,6 @@
 //! The life cycles the native orchestrator calls itself. JS's composite holds
-//! them as one `NativeLifeCycles`, right after the runner's own life cycle,
-//! and calls only `startCommand` and `endCommand`; the orchestrator thread
-//! feeds them every task.
+//! them as one `NativeLifeCycles`, right after the runner's own life cycle;
+//! the orchestrator thread feeds them every task.
 
 mod history;
 mod performance;
@@ -180,7 +179,6 @@ impl NativeLifeCycles {
         }
         set.push(Box::new(performance::Performance::default()));
         set.push(Box::new(telemetry::Telemetry::default()));
-        set.push(Box::new(task_results::TaskResults::default()));
         if let Some(history) = history_db.and_then(|db| NxTaskHistory::new(db).ok()) {
             set.push(Box::new(history::History::new(history)));
         }
@@ -208,6 +206,15 @@ impl NativeLifeCycles {
             .iter()
             .find_map(|l| l.performance())
             .and_then(|p| p.summary(&env))
+    }
+
+    /// Keeps each task's result from now on, for `takeTaskResults`
+    #[napi]
+    pub fn collect_task_results(&self) {
+        let mut set = self.set.lock();
+        if !set.iter_mut().any(|l| l.task_results().is_some()) {
+            set.push(Box::new(task_results::TaskResults::default()));
+        }
     }
 
     /// Each task's last result, handed over once

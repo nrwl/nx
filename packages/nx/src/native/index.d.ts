@@ -240,6 +240,8 @@ export declare class NativeLifeCycles {
   startCommand(): void
   /** `PerformanceAnalysis.summary()`, or none when no discrete task has times */
   performanceSummary(env: NativePerformanceEnv): NativePerformanceSummary | null
+  /** Keeps each task's result from now on, for `takeTaskResults` */
+  collectTaskResults(): void
   /** Each task's last result, handed over once */
   takeTaskResults(): Array<NativeTaskResult>
   /** Stops at the first life cycle that throws, as JS's composite does */
