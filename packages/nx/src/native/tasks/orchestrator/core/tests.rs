@@ -1133,6 +1133,73 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
         .filter(|e| e["name"] == "thread_name")
         .count();
     assert!(thread_names > 0, "{profile:#}");
+
+    let summary = life_cycles
+        .performance_summary(super::super::life_cycles::NativePerformanceEnv {
+            hash_windows: vec![],
+            skip_nx_cache: false,
+            remote_cache_enabled: false,
+            cloud_opted_out: false,
+            is_ci: false,
+            distributing: false,
+            cores: 4.0,
+        })
+        .expect("a summary, from each task's start and end");
+    assert_eq!(summary.parallel, 3.0);
+    assert_eq!(summary.cache_hits, 1);
+    assert!(
+        summary.failed_tasks.contains(&"fail-b".to_string()),
+        "{summary:?}"
+    );
+}
+
+#[test]
+fn the_rust_life_cycles_hear_the_run_start_and_its_hashing() {
+    let (life_cycles, heard) = super::super::life_cycles::tests::hearing();
+    run_on(
+        FakeHost {
+            life_cycles: Some(life_cycles),
+            ..Default::default()
+        },
+        Arc::default(),
+        true,
+        false,
+        &[("a", NONE), ("b", &["a"])],
+        2,
+        false,
+    );
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard[0], "start_run 2");
+    assert!(heard.iter().any(|h| h == "hashed"), "{heard:?}");
+}
+
+#[test]
+fn the_rust_life_cycles_hear_a_batch_s_tasks() {
+    let (life_cycles, heard) = super::super::life_cycles::tests::hearing();
+    let host = FakeHost {
+        life_cycles: Some(life_cycles),
+        batch_start: json!({ "stopped": true }),
+        ..Default::default()
+    };
+    let (_host, o) = orchestrator(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE), ("b", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        o.apply_from_cache_or_run_batch(true, batch_of(&[0, 1]), 0)
+            .await
+    })
+    .unwrap();
+    assert!(
+        heard.lock().unwrap().contains(&"batch a,b".to_string()),
+        "{heard:?}"
+    );
 }
 
 #[test]
@@ -3377,8 +3444,12 @@ async fn logged(host: &FakeHost, line: &str) {
 fn rust_probes_a_server_and_records_its_readiness() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
+    let (life_cycles, heard) = super::super::life_cycles::tests::hearing();
     let host = run_probed_server(
-        FakeHost::default(),
+        FakeHost {
+            life_cycles: Some(life_cycles),
+            ..Default::default()
+        },
         json!({ "port": port, "host": "127.0.0.1", "timeout": 5000, "interval": 20 }),
         async |host, _| logged(host, "publishReadiness serve").await,
     );
@@ -3389,6 +3460,8 @@ fn rust_probes_a_server_and_records_its_readiness() {
             json!({ "taskId": "serve", "status": 1 })
         ]
     );
+    // Only Ready reaches them; the life cycles have no use for Pending
+    assert!(heard.lock().unwrap().contains(&"ready serve".to_string()));
 }
 
 #[test]
