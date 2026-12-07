@@ -387,7 +387,7 @@ pub fn send(pieces: Vec<Piece>) {
     }
 }
 
-/// Bytes the writer thread has written to a non-blocking fd
+/// Bytes `write_fd` has written
 static WRITTEN: AtomicUsize = AtomicUsize::new(0);
 /// Whether the writer thread waits for a non-blocking fd's reader
 static POLLING: AtomicBool = AtomicBool::new(false);
@@ -395,12 +395,14 @@ static POLLING: AtomicBool = AtomicBool::new(false);
 /// How long `flush` waits on a pipe whose reader takes nothing
 const STALL: Duration = Duration::from_secs(5);
 
-/// Returns once everything queued before it is written. A pipe whose reader
+/// Returns once everything queued before it is written. A POSIX pipe whose reader
 /// stops reading loses the rest, as Node's exit does; a terminal is waited on.
 pub fn flush() {
     // A reader that stalled one flush, and has taken nothing since, stalls the next
     static STALLED_AT: AtomicUsize = AtomicUsize::new(usize::MAX);
-    if WRITTEN.load(Ordering::Relaxed) == STALLED_AT.load(Ordering::Relaxed) {
+    if WRITTEN.load(Ordering::Relaxed) == STALLED_AT.load(Ordering::Relaxed)
+        && POLLING.load(Ordering::Relaxed)
+    {
         return;
     }
     let (done, wait) = mpsc::channel();
@@ -420,12 +422,14 @@ fn wait_while_writing(
     stall: Duration,
 ) -> Option<usize> {
     let mut seen = written.load(Ordering::Relaxed);
-    while let Err(mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(stall) {
+    let mut since = std::time::Instant::now();
+    while let Err(mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(stall / 10) {
         let now = written.load(Ordering::Relaxed);
-        if now == seen && polling.load(Ordering::Relaxed) {
+        if now != seen || !polling.load(Ordering::Relaxed) {
+            (seen, since) = (now, std::time::Instant::now());
+        } else if since.elapsed() >= stall {
             return Some(now);
         }
-        seen = now;
     }
     None
 }
