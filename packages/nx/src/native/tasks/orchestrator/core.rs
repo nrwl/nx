@@ -1159,11 +1159,7 @@ impl Orchestrator {
             if ids.is_empty() {
                 return Ok(Rc::default());
             }
-            let start = now_ms();
             let processed = this.calls().process_tasks(&ids).await;
-            if let Some(life_cycles) = &this.config.life_cycles {
-                life_cycles.hashed(start, now_ms());
-            }
             processed.map(Rc::new).map_err(|e| e.to_string())
         });
         for idx in pending {
