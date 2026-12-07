@@ -505,7 +505,7 @@
         },
         "@expo/metro": {
           "version": "~58.1.0",
-          "alwaysAddToPackageJson": false
+          "alwaysAddToPackageJson": "dependencies"
         },
         "@expo/metro-config": {
           "version": "~58.0.25",
@@ -597,7 +597,7 @@
         },
         "@expo/metro": {
           "version": "~58.1.0",
-          "alwaysAddToPackageJson": false
+          "alwaysAddToPackageJson": "dependencies"
         },
         "@expo/metro-config": {
           "version": "~58.0.25",
