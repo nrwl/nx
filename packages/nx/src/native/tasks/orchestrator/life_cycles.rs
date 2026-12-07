@@ -266,6 +266,33 @@ fn iso_string(ms: f64) -> String {
 pub(super) mod tests {
     use super::*;
 
+    /// Records the hooks the orchestrator calls, by name
+    struct Heard(Arc<Mutex<Vec<String>>>);
+
+    impl LifeCycle for Heard {
+        fn start_run(&mut self, _graph: &Arc<IndexedTaskGraph>, parallel: usize) {
+            self.0.lock().unwrap().push(format!("start_run {parallel}"));
+        }
+        fn register_running_batch(&mut self, task_ids: &[String]) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("batch {}", task_ids.join(",")));
+        }
+        fn set_task_ready(&mut self, task_id: &str, _now: f64) {
+            self.0.lock().unwrap().push(format!("ready {task_id}"));
+        }
+        fn hashed(&mut self, _start: f64, _end: f64) {
+            self.0.lock().unwrap().push("hashed".into());
+        }
+    }
+
+    pub(crate) fn hearing() -> (LifeCycles, Arc<Mutex<Vec<String>>>) {
+        let heard = Arc::new(Mutex::new(vec![]));
+        let set: Vec<Box<dyn LifeCycle>> = vec![Box::new(Heard(heard.clone()))];
+        (LifeCycles(Arc::new(Mutex::new(set))), heard)
+    }
+
     pub(crate) fn iso(ms: f64) -> String {
         iso_string(ms)
     }

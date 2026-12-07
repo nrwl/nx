@@ -174,8 +174,7 @@ struct State {
     cache_missed_hashes: HashSet<String>,
     completed: HashMap<TaskIdx, TaskStatus>,
     completed_order: Vec<TaskIdx>,
-    /// Each task's end, and the start its batch worker reported; the life
-    /// cycles keep their own start stamps
+    /// Each task's start and end, as its JS `Task` carries them
     times: HashMap<TaskIdx, (Option<f64>, Option<f64>)>,
     pending_workers: HashMap<u64, SharedUnit>,
     /// Group of each worker that may give its slot back early, until it does
@@ -1160,7 +1159,11 @@ impl Orchestrator {
             if ids.is_empty() {
                 return Ok(Rc::default());
             }
+            let start = now_ms();
             let processed = this.calls().process_tasks(&ids).await;
+            if let Some(life_cycles) = &this.config.life_cycles {
+                life_cycles.hashed(start, now_ms());
+            }
             processed.map(Rc::new).map_err(|e| e.to_string())
         });
         for idx in pending {
@@ -2025,10 +2028,16 @@ impl Orchestrator {
             .await
     }
 
-    /// Tells the Rust life cycles each task started, which keep the stamp;
-    /// returns it
+    /// Stamps each task's start, as the host's `startTasks` does, and tells
+    /// the Rust life cycles; returns the stamp
     fn start_life_cycle_tasks(&self, tasks: &[TaskIdx], group_id: usize) -> f64 {
         let now = now_ms();
+        {
+            let mut st = self.st();
+            for &t in tasks {
+                st.times.entry(t).or_default().0 = Some(now);
+            }
+        }
         if let Some(life_cycles) = &self.config.life_cycles {
             let started: Vec<&OrchestratorTask> =
                 tasks.iter().map(|&t| &self.graph.tasks[t]).collect();

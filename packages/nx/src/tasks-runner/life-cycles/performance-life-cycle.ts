@@ -22,7 +22,8 @@ import {
 /**
  * Measures how much wall-clock a run loses to parallelism contention versus its
  * critical-path floor, and reports it at the end of a run. Added on every run by
- * `constructLifeCycles`, but only emitted where the report is flushed (the CLI
+ * `constructLifeCycles` unless the native experiment is on, where `RustLifeCycles`
+ * analyzes the run instead. Only emitted where the report is flushed (the CLI
  * `invokeTasksRunner` path) — the programmatic `init-tasks-runner` path collects
  * timings but never displays them.
  *

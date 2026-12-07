@@ -59,7 +59,7 @@ function makeCase(rand: () => number) {
   const int = (n: number) => Math.floor(rand() * n);
   const ms = (n: number) => int(n / grain) * grain;
   const pick = <T>(xs: readonly T[]) => xs[int(xs.length)];
-  const count = 1 + int(9);
+  const count = 1 + int(12);
   const tasks = Array.from({ length: count }, (_, i) => ({
     id: `p${i}:t`,
     continuous: rand() < 0.15,
@@ -115,6 +115,10 @@ function makeCase(rand: () => number) {
         end: rand() < 0.08 ? undefined : start + ms(longest),
       };
     });
+  // A task can end over two calls, the second without its start
+  for (const e of ends.filter(() => rand() < 0.05)) {
+    ends.push({ ...e, start: undefined });
+  }
   while (ends.length) {
     events.push({ op: 'end', results: ends.splice(0, 1 + int(3)) });
   }

@@ -29,7 +29,8 @@ export function printNativeFlakyTasksMessage() {
  * What the native orchestrator runs in place of `StoreRunInformationLifeCycle`,
  * `TaskTimingsLifeCycle`, `TaskProfilingLifeCycle`, `PerformanceLifeCycle`,
  * `TaskTelemetryLifeCycle` and `TaskHistoryLifeCycle`. It hears of each task
- * from the orchestrator itself; JS calls only the command's start and end.
+ * from the orchestrator itself; JS calls only the command's start and end, and
+ * the performance report reads its summary.
  */
 export class RustLifeCycles implements LifeCycle, PerformanceSource {
   readonly native = new NativeLifeCycles(

@@ -83,7 +83,8 @@ pub(super) struct Performance {
     timings: Vec<(String, Timing)>,
     index: HashMap<String, usize>,
     statuses: HashMap<String, TaskStatus>,
-    batch_siblings: HashMap<String, Vec<String>>,
+    /// Each task's whole batch, itself included
+    batch_siblings: HashMap<String, Arc<[String]>>,
     parallel: usize,
     /// Hashing the orchestrator did, as absolute `[start, end]`
     hash_windows: Vec<(f64, f64)>,
@@ -129,9 +130,9 @@ impl LifeCycle for Performance {
     }
 
     fn register_running_batch(&mut self, task_ids: &[String]) {
+        let batch: Arc<[String]> = task_ids.into();
         for id in task_ids {
-            let others = task_ids.iter().filter(|o| *o != id).cloned().collect();
-            self.batch_siblings.insert(id.clone(), others);
+            self.batch_siblings.insert(id.clone(), batch.clone());
         }
     }
 
@@ -205,8 +206,10 @@ impl<'a> Analysis<'a> {
             .map_or(&[], |t| &self.graph.continuous_deps[t])
     }
 
-    fn siblings(&self, id: &str) -> &'a [String] {
-        self.perf.batch_siblings.get(id).map_or(&[], Vec::as_slice)
+    /// The other tasks in `id`'s batch, in the batch's order
+    fn siblings(&self, id: &'a str) -> impl Iterator<Item = &'a String> + 'a {
+        let batch: &'a [String] = self.perf.batch_siblings.get(id).map_or(&[], |b| b);
+        batch.iter().filter(move |s| *s != id)
     }
 
     fn timed(&self) -> Vec<TimedTask<'a>> {
@@ -230,7 +233,7 @@ impl<'a> Analysis<'a> {
     }
 
     /// Dependencies plus earlier batch siblings that finished before `id` started
-    fn predecessors(&self, id: &str, ctx: &Finish<'a>) -> Vec<&'a str> {
+    fn predecessors(&self, id: &'a str, ctx: &Finish<'a>) -> Vec<&'a str> {
         let start = self
             .perf
             .timing(id)
@@ -241,34 +244,73 @@ impl<'a> Analysis<'a> {
             .iter()
             .filter(|d| ctx.duration.contains_key(d.id.as_str()))
             .map(|d| d.id.as_str());
-        let siblings = self.siblings(id).iter().filter(|s| {
+        let siblings = self.siblings(id).filter(|s| {
             let end = self.perf.timing(s).and_then(|t| t.end);
             ctx.duration.contains_key(s.as_str()) && end.is_some_and(|e| e <= start)
         });
         deps.chain(siblings.map(String::as_str)).collect()
     }
 
+    /// Longest finish of any chain reaching `id`, memoized. Walks its own
+    /// stack, so a deep chain cannot overflow the thread's.
     fn finish_estimate(&self, id: &'a str, ctx: &mut Finish<'a>) -> f64 {
-        if let Some(&cached) = ctx.memo.get(id) {
-            return cached;
+        struct Frame<'a> {
+            id: &'a str,
+            preds: Vec<&'a str>,
+            next: usize,
+            best: f64,
+            best_pred: Option<&'a str>,
+            best_dur: f64,
         }
-        if ctx.visiting.contains(id) {
-            return 0.0;
+        let known = |ctx: &Finish<'a>, id: &str| {
+            ctx.memo
+                .get(id)
+                .copied()
+                .or_else(|| ctx.visiting.contains(id).then_some(0.0))
+        };
+        if let Some(f) = known(ctx, id) {
+            return f;
         }
-        ctx.visiting.insert(id);
-        let (mut best, mut best_pred, mut best_dur) = (0.0, None, -1.0);
-        for p in self.predecessors(id, ctx) {
-            let f = self.finish_estimate(p, ctx);
-            let d = ctx.duration.get(p).copied().unwrap_or(0.0);
-            if finishes_later(f, d, best, best_dur) {
-                (best, best_pred, best_dur) = (f, Some(p), d);
+        let enter = |ctx: &mut Finish<'a>, id: &'a str| {
+            ctx.visiting.insert(id);
+            Frame {
+                id,
+                preds: self.predecessors(id, ctx),
+                next: 0,
+                best: 0.0,
+                best_pred: None,
+                best_dur: -1.0,
             }
+        };
+        let mut stack = vec![enter(ctx, id)];
+        // A finished frame's (id, finish), for its parent to weigh
+        let mut done: Option<(&'a str, f64)> = None;
+        loop {
+            let frame = stack.last_mut().expect("a frame until the root finishes");
+            if let Some((p, f)) = done.take() {
+                let d = ctx.duration.get(p).copied().unwrap_or(0.0);
+                if finishes_later(f, d, frame.best, frame.best_dur) {
+                    (frame.best, frame.best_pred, frame.best_dur) = (f, Some(p), d);
+                }
+            }
+            if let Some(&p) = frame.preds.get(frame.next) {
+                frame.next += 1;
+                match known(ctx, p) {
+                    Some(f) => done = Some((p, f)),
+                    None => stack.push(enter(ctx, p)),
+                }
+                continue;
+            }
+            let frame = stack.pop().expect("the frame just read");
+            ctx.visiting.remove(frame.id);
+            let value = frame.best + ctx.duration.get(frame.id).copied().unwrap_or(0.0);
+            ctx.memo.insert(frame.id, value);
+            ctx.pred.insert(frame.id, frame.best_pred);
+            if stack.is_empty() {
+                return value;
+            }
+            done = Some((frame.id, value));
         }
-        ctx.visiting.remove(id);
-        let value = best + ctx.duration.get(id).copied().unwrap_or(0.0);
-        ctx.memo.insert(id, value);
-        ctx.pred.insert(id, best_pred);
-        value
     }
 
     fn critical_path(&self, durations: &'a [(&'a str, f64)]) -> (Vec<&'a str>, f64) {
@@ -303,7 +345,7 @@ impl<'a> Analysis<'a> {
     }
 
     /// When the task became eligible, regardless of slots
-    fn ready_time(&self, id: &str, run_start: f64) -> f64 {
+    fn ready_time(&self, id: &'a str, run_start: f64) -> f64 {
         let timing = |id: &str| self.perf.timing(id);
         let start = timing(id).and_then(|t| t.start);
         let mut result = run_start;
@@ -805,6 +847,78 @@ mod tests {
         let summary = perf.summary(&env()).unwrap();
         assert_eq!(summary.recoverable_by_parallel, 1000.0);
         assert_eq!(summary.coordinator_overhead, 0.0);
+    }
+
+    /// A chain of `n` tasks, each `each` ms, ending at `start + n * each`
+    fn chain(n: usize) -> Arc<IndexedTaskGraph> {
+        let dependencies = (0..n)
+            .map(|i| match i {
+                0 => vec![],
+                i => vec![TaskGraphEdge {
+                    id: format!("p{}:t", i - 1),
+                    ..Default::default()
+                }],
+            })
+            .collect();
+        Arc::new(
+            IndexedTaskGraph::new(OrchestratorTaskGraph {
+                tasks: (0..n).map(|i| task(&format!("p{i}:t"), false)).collect(),
+                roots: vec![],
+                dependencies,
+                continuous_dependencies: vec![vec![]; n],
+            })
+            .unwrap(),
+        )
+    }
+
+    fn run_chain(graph: &Arc<IndexedTaskGraph>, start: f64, each: f64) -> Performance {
+        let mut perf = Performance::default();
+        perf.start_run(graph, 1);
+        let ended: Vec<EndedTask> = graph
+            .tasks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| ended(t, start + i as f64 * each, start + (i + 1) as f64 * each))
+            .collect();
+        perf.end_tasks(&ended, 0, 0.0);
+        perf
+    }
+
+    #[test]
+    fn lists_at_most_three_of_the_critical_path_s_longest_tasks() {
+        let graph = chain(4);
+        let summary = run_chain(&graph, 0.0, 1000.0).summary(&env()).unwrap();
+        assert_eq!(summary.critical_path_task_count, 4);
+        assert_eq!(summary.critical_path_top.len(), 3);
+    }
+
+    #[test]
+    fn coordinator_time_dominates_only_past_three_times_the_critical_path() {
+        let graph = chain(1);
+        let perf = run_chain(&graph, 10_000.0, 1000.0);
+        // Hashing right up to the first task: overhead is exactly 3x the path
+        let dominated = |from: f64| {
+            let env = NativePerformanceEnv {
+                hash_windows: vec![vec![from, 10_000.0]],
+                ..env()
+            };
+            perf.summary(&env).unwrap().coordinator_dominated
+        };
+        assert!(!dominated(7000.0));
+        assert!(dominated(6999.0));
+    }
+
+    #[test]
+    fn a_chain_deeper_than_a_small_stack_still_has_a_critical_path() {
+        let n = 50_000;
+        let perf = run_chain(&chain(n), 0.0, 1.0);
+        let summary = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || perf.summary(&env()).unwrap())
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(summary.critical_path_task_count, n as u32);
     }
 
     #[test]
