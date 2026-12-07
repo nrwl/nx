@@ -7,6 +7,15 @@ import { getDbConnection } from '../../utils/db-connection';
 import { readPerfLoggingMode } from '../../utils/perf-logging-mode';
 import { isTuiEnabled } from '../is-tui-enabled';
 import type { LifeCycle } from '../life-cycle';
+import {
+  performanceEnv,
+  type PerformanceLifeCycleOptions,
+  type PerformanceSummary,
+} from './performance-analysis';
+import {
+  setActivePerformanceSource,
+  type PerformanceSource,
+} from './performance-life-cycle';
 import { printFlakyTasksMessage } from './task-history-life-cycle';
 
 /** What the TUI summary prints once the TUI is gone */
@@ -18,11 +27,11 @@ export function printNativeFlakyTasksMessage() {
 
 /**
  * What the native orchestrator runs in place of `StoreRunInformationLifeCycle`,
- * `TaskTimingsLifeCycle`, `TaskProfilingLifeCycle`, `TaskTelemetryLifeCycle`
- * and `TaskHistoryLifeCycle`. It hears of each task from the orchestrator
- * itself; JS calls only the command's start and end.
+ * `TaskTimingsLifeCycle`, `TaskProfilingLifeCycle`, `PerformanceLifeCycle`,
+ * `TaskTelemetryLifeCycle` and `TaskHistoryLifeCycle`. It hears of each task
+ * from the orchestrator itself; JS calls only the command's start and end.
  */
-export class RustLifeCycles implements LifeCycle {
+export class RustLifeCycles implements LifeCycle, PerformanceSource {
   readonly native = new NativeLifeCycles(
     {
       runInformationPath: join(cacheDir, 'run.json'),
@@ -35,6 +44,18 @@ export class RustLifeCycles implements LifeCycle {
     },
     getDbConnection()
   );
+
+  constructor(
+    private readonly performanceOptions: PerformanceLifeCycleOptions = {}
+  ) {
+    setActivePerformanceSource(this);
+  }
+
+  getSummary(): PerformanceSummary | null {
+    return this.native.performanceSummary(
+      performanceEnv(this.performanceOptions)
+    );
+  }
 
   startCommand(): void {
     this.native.startCommand();

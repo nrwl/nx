@@ -169,6 +169,9 @@ impl Orchestrator {
             return Ok(vec![]);
         }
         let task_ids = self.ids(&batch.tasks);
+        if let Some(life_cycles) = &self.config.life_cycles {
+            life_cycles.register_running_batch(&task_ids);
+        }
         self.calls()
             .register_running_batch(&batch.id, &batch.executor_name, &task_ids)
             .await?;
