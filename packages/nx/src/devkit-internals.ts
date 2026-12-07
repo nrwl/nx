@@ -106,7 +106,6 @@ export {
 export type { ApiTypescriptBackend } from './plugins/js/utils/typescript-backend';
 export {
   addSyntheticLeadingComment,
-  flattenApiDiagnosticMessage,
   getSyntaxErrors,
   getTypescriptAst,
   hasParseErrors,
