@@ -61,7 +61,7 @@ const nativeDir = join(__dirname, '../../../native');
 const LINUX_LAUNCHER = 'fstrace-linux';
 
 /** Directory the worker logs live in. */
-const READ_LOG_DIR = join(workspaceDataDirectory, 'plugin-reads');
+export const READ_LOG_DIR = join(workspaceDataDirectory, 'plugin-reads');
 
 function windowsArch(): string | null {
   return (
@@ -324,6 +324,24 @@ function removeStaleReadLogs(): void {
   }
 }
 
+let hostPm: { name: PackageManager; version: string } | null | undefined;
+
+/** The workspace's package manager and its version, resolved once per host. */
+export function hostPackageManager(): {
+  name: PackageManager;
+  version: string;
+} | null {
+  if (hostPm === undefined) {
+    try {
+      const name = detectPackageManager(workspaceRoot);
+      hostPm = { name, version: getPackageManagerVersion(name, workspaceRoot) };
+    } catch {
+      hostPm = null;
+    }
+  }
+  return hostPm;
+}
+
 let hostValues: Promise<Record<string, string>> | undefined;
 
 /**
@@ -338,15 +356,10 @@ export function hostValuesForTracedWorker(): Promise<Record<string, string>> {
     try {
       env[REPO_KEY_ENV] = repoKeyForTracedWorker(workspaceRoot);
     } catch {}
-    let packageManager: { name: PackageManager; version: string } | undefined;
-    try {
-      const name = detectPackageManager(workspaceRoot);
-      packageManager = {
-        name,
-        version: getPackageManagerVersion(name, workspaceRoot),
-      };
+    const packageManager = hostPackageManager();
+    if (packageManager) {
       env[PACKAGE_MANAGER_ENV] = hostValue(workspaceRoot, packageManager);
-    } catch {}
+    }
     try {
       if (packageManager && isAnalyticsEnabled(readNxJson(workspaceRoot))) {
         env[ANALYTICS_INPUTS_ENV] = JSON.stringify(

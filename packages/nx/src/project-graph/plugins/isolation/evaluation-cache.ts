@@ -25,6 +25,8 @@ import { nxVersion } from '../../../utils/versions';
 import { globWithWorkspaceContext } from '../../../utils/workspace-context';
 import type { CreateNodesContext, CreateNodesResult } from '../public-api';
 import type { EnvReads } from './env-reads';
+import { PACKAGE_MANAGER_ENV } from '../../../utils/host-value';
+import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
 
 /**
  * Reuses an isolated plugin's last `createNodes` results while nothing it
@@ -166,12 +168,14 @@ function listingFingerprint(dir: string): string {
 }
 
 // nx's own state: the temp root (node's compile cache, native binding copies,
-// re-signed binaries), ~/.nx (its database) and the daemon's directory. Derived
-// from inputs already recorded, and rewritten as nx runs.
+// re-signed binaries), ~/.nx (its database), the daemon's directory and the
+// worker read logs. Derived from inputs already recorded, and rewritten as nx
+// runs.
 const derivedDirs = [
   NX_TMP_DIR,
   join(homedir(), '.nx'),
   join(workspaceDataDirectory, 'd'),
+  READ_LOG_DIR,
 ].flatMap((dir) => [dir, canonicalDir(dir)]);
 
 /** The workspace context's file index, which nx keeps, not the plugin. */
@@ -259,6 +263,13 @@ function readTrace(
       continue;
     }
     if (phase !== 'load' && phase !== 'call') continue;
+    // A path that is not UTF-8 would be fingerprinted under the wrong name.
+    if (line.includes('\uFFFD')) {
+      logger.verbose(
+        `[plugin-evaluation-cache] untraced: a logged path is not valid UTF-8`
+      );
+      return null;
+    }
     if (line.startsWith('!untraced ')) {
       logger.verbose(`[plugin-evaluation-cache] untraced: ${line.slice(10)}`);
       return null;
@@ -274,7 +285,8 @@ function readTrace(
       continue;
     }
     if (line.startsWith('!write ')) {
-      writes.add(resolve(line.slice(7)));
+      const path = resolve(line.slice(7));
+      if (!isNoise(path)) writes.add(path);
       continue;
     }
     if (line.startsWith('!exec ')) {
@@ -327,12 +339,21 @@ function nxEnv(): string[] {
 /** This process's values of what the plugin read. */
 function envInputs(env: EnvReads): string[] {
   if (env.all) {
-    return [hashDaemonClientEnv()];
+    return env.names.includes(PACKAGE_MANAGER_ENV)
+      ? [hashDaemonClientEnv(), JSON.stringify(hostPackageManager())]
+      : [hashDaemonClientEnv()];
   }
   return [...new Set(env.names)]
     .filter(isClientGraphEnvVar)
     .sort()
-    .map((k) => JSON.stringify([k, process.env[k] ?? null]));
+    .map((k) => JSON.stringify([k, envValue(k)]));
+}
+
+/** This process's value of `name`, or the value the host passes traced workers. */
+function envValue(name: string): unknown {
+  return name === PACKAGE_MANAGER_ENV
+    ? hostPackageManager()
+    : (process.env[name] ?? null);
 }
 
 /** What a call read, counting a child it started as reading everything. */
@@ -412,6 +433,7 @@ function fingerprintTrace(
   };
 
   const inputs: EvaluationEntry['inputs'] = [];
+  const fingerprinted = new Set<string>();
   for (const path of [...paths].sort()) {
     let fp = '-';
     try {
@@ -426,6 +448,7 @@ function fingerprintTrace(
         return changed(path);
     }
     inputs.push([path, fp]);
+    fingerprinted.add(path);
   }
 
   const listings: EvaluationEntry['listings'] = [];
@@ -444,10 +467,12 @@ function fingerprintTrace(
   const probes: EvaluationEntry['probes'] = [];
   for (const path of [...probed].sort()) {
     // A read already fingerprints more than whether the path exists.
-    if (paths.has(path)) continue;
+    if (fingerprinted.has(path)) continue;
+    // Before the check, so a path created in between moves the parent's mtime.
+    const kind = existence(path);
     if (!written.has(path) && addedOrRemovedDuringCall(path))
       return changed(path);
-    probes.push([path, existence(path)]);
+    probes.push([path, kind]);
   }
   return { inputs, listings, probes };
 }

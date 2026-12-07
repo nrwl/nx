@@ -1,6 +1,5 @@
 import { ANALYTICS_INPUTS_ENV } from '../../../analytics/analytics-inputs';
 import { REPO_KEY_ENV } from '../../../utils/workspace-id';
-import { PACKAGE_MANAGER_ENV } from '../../../utils/host-value';
 
 /** The environment variables a traced plugin read, or `all` when it enumerated them. */
 export interface EnvReads {
@@ -8,7 +7,8 @@ export interface EnvReads {
   all: boolean;
 }
 
-// Set by the host, so a plugin's result never depends on them.
+// Set by the host, so a plugin's result never depends on them. The package
+// manager the host passes is recorded, because its version can shape a result.
 const TRACER_VARS = new Set([
   'FSTRACE_OUT',
   'FSTRACE_SIP_DIR',
@@ -16,7 +16,6 @@ const TRACER_VARS = new Set([
   'DYLD_INSERT_LIBRARIES',
   ANALYTICS_INPUTS_ENV,
   REPO_KEY_ENV,
-  PACKAGE_MANAGER_ENV,
 ]);
 
 export class EnvReadRecorder {
