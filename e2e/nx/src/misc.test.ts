@@ -829,8 +829,6 @@ describe('Nx Commands', () => {
       json.plugins = [...(json.plugins ?? []), './tools/slow-graph-plugin.js'];
       return json;
     });
-    // Isolated plugins hand the host plain objects, which survive the cache.
-    // In-process plugins throw real Errors, whose message and stack do not.
     const env = {
       ...getStrippedEnvironmentVariables(),
       NX_ISOLATE_PLUGINS: 'false',
