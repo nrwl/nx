@@ -79,7 +79,7 @@ describe('@nx/expo', () => {
       `generate @nx/expo:component ${libName}/src/${componentName} --name ${componentName} --export --no-interactive`
     );
 
-    updateFile(`${appName}/src/app/App.tsx`, (content) => {
+    updateFile(`${appName}/src/app/index.tsx`, (content) => {
       let updated = `// eslint-disable-next-line @typescript-eslint/no-unused-vars\nimport {${componentName}} from '@proj/${libName}';\n${content}`;
       return updated;
     });
@@ -327,7 +327,7 @@ console.log(
     );
     checkFilesExist(
       `${appName}/.storybook/main.ts`,
-      `${appName}/src/app/App.stories.tsx`
+      `${appName}/src/app/index.stories.tsx`
     );
   });
 

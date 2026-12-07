@@ -46,6 +46,7 @@ export async function createApplicationFiles(
     {
       ...options,
       offsetFromRoot: offsetFromRoot(options.appProjectRoot),
+      js: !!options.js,
       packageManager,
       usesExpoMetro,
     }
@@ -65,7 +66,7 @@ export async function createApplicationFiles(
   );
 
   if (options.unitTestRunner === 'none') {
-    host.delete(join(options.appProjectRoot, 'src/app/App.spec.tsx'));
+    host.delete(join(options.appProjectRoot, 'src/__tests__/index.spec.tsx'));
   }
   if (options.js) {
     toJS(host);
