@@ -1154,7 +1154,7 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
 }
 
 #[test]
-fn the_rust_life_cycles_hear_the_run_start_and_its_hashing() {
+fn the_rust_life_cycles_hear_the_run_start() {
     let (life_cycles, heard) = super::super::life_cycles::tests::hearing();
     run_on(
         FakeHost {
@@ -1170,11 +1170,10 @@ fn the_rust_life_cycles_hear_the_run_start_and_its_hashing() {
     );
     let heard = heard.lock().unwrap();
     assert_eq!(heard[0], "start_run 2");
-    assert!(heard.iter().any(|h| h == "hashed"), "{heard:?}");
 }
 
 #[test]
-fn the_rust_life_cycles_hear_a_batch_s_tasks() {
+fn the_rust_life_cycles_hear_a_batch_s_tasks_and_their_hashing() {
     let (life_cycles, heard) = super::super::life_cycles::tests::hearing();
     let host = FakeHost {
         life_cycles: Some(life_cycles),
@@ -1196,10 +1195,9 @@ fn the_rust_life_cycles_hear_a_batch_s_tasks() {
             .await
     })
     .unwrap();
-    assert!(
-        heard.lock().unwrap().contains(&"batch a,b".to_string()),
-        "{heard:?}"
-    );
+    let heard = heard.lock().unwrap();
+    assert!(heard.contains(&"batch a,b".to_string()), "{heard:?}");
+    assert!(heard.contains(&"hashed".to_string()), "{heard:?}");
 }
 
 #[test]
