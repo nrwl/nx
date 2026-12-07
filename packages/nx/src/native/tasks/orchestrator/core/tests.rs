@@ -1033,6 +1033,7 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
         None,
     );
     life_cycles.start_command();
+    life_cycles.collect_task_results();
     let host = FakeHost {
         life_cycles: Some(life_cycles.set.clone()),
         // A fork JSON cannot carry fails before it starts
@@ -3505,6 +3506,48 @@ fn rust_probes_a_server_and_records_its_readiness() {
     );
     // Only Ready reaches them; the life cycles have no use for Pending
     assert!(heard.lock().unwrap().contains(&"ready serve".to_string()));
+}
+
+#[test]
+fn a_waited_server_s_failed_check_reaches_the_task_results_with_its_reason() {
+    use super::super::life_cycles::{NativeLifeCycles, NativeLifeCyclesOptions};
+    let dir = tempfile::tempdir().unwrap();
+    let life_cycles = NativeLifeCycles::new(
+        NativeLifeCyclesOptions {
+            run_information_path: dir.path().join("run.json").to_string_lossy().into(),
+            command: "nx run serve".into(),
+            verbose: false,
+            timings: false,
+            profile_file: None,
+        },
+        None,
+    );
+    life_cycles.collect_task_results();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    run_probed_server(
+        FakeHost {
+            life_cycles: Some(life_cycles.set.clone()),
+            waited_producers: HashSet::from(["serve".to_string()]),
+            ..Default::default()
+        },
+        json!({ "port": port, "host": "127.0.0.1", "timeout": 200, "interval": 20 }),
+        async |host, _| logged(host, "publishReadiness serve").await,
+    );
+    let results = life_cycles.take_task_results();
+    let serve = results.iter().find(|r| r.task_id == "serve").unwrap();
+    assert_eq!((serve.status.as_str(), serve.code), ("failure", 1));
+    assert!(
+        serve
+            .terminal_output
+            .as_deref()
+            .is_some_and(|o| !o.is_empty()),
+        "{:?}",
+        serve.terminal_output
+    );
 }
 
 #[test]
