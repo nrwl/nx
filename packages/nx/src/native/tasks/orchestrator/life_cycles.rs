@@ -4,6 +4,7 @@
 //! feeds them every task.
 
 mod history;
+mod performance;
 mod profiling;
 mod run_information;
 mod telemetry;
@@ -14,10 +15,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use napi::bindgen_prelude::External;
 use napi_derive::napi;
 
+use super::graph::IndexedTaskGraph;
 use super::host::TaskStatus;
 use crate::native::db::connection::NxDbConnection;
 use crate::native::tasks::orchestrator::graph::OrchestratorTask as Task;
 use crate::native::tasks::task_history::NxTaskHistory;
+pub use performance::{NativePerformanceEnv, NativePerformanceSummary, NativeTaskDurationRow};
 
 /// A task's result, with the times its JS `Task` carries when `endTasks` runs
 pub struct EndedTask<'a> {
@@ -66,8 +69,16 @@ trait LifeCycle: Send {
     fn end_command(&mut self, _now: f64, _out: &mut NativeCommandEnd) -> Result<(), String> {
         Ok(())
     }
+    fn start_run(&mut self, _graph: &Arc<IndexedTaskGraph>, _parallel: usize) {}
     fn start_tasks(&mut self, _tasks: &[&Task], _group_id: usize, _now: f64) {}
     fn end_tasks(&mut self, _results: &[EndedTask], _group_id: usize, _now: f64) {}
+    fn register_running_batch(&mut self, _task_ids: &[String]) {}
+    fn set_task_ready(&mut self, _task_id: &str, _now: f64) {}
+    /// The orchestrator hashed from `start` to `end`
+    fn hashed(&mut self, _start: f64, _end: f64) {}
+    fn performance(&self) -> Option<&performance::Performance> {
+        None
+    }
 }
 
 #[napi(object)]
@@ -96,6 +107,31 @@ impl std::fmt::Debug for LifeCycles {
 impl LifeCycles {
     fn lock(&self) -> MutexGuard<'_, Vec<Box<dyn LifeCycle>>> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn start_run(&self, graph: &Arc<IndexedTaskGraph>, parallel: usize) {
+        for l in self.lock().iter_mut() {
+            l.start_run(graph, parallel);
+        }
+    }
+
+    pub fn register_running_batch(&self, task_ids: &[String]) {
+        for l in self.lock().iter_mut() {
+            l.register_running_batch(task_ids);
+        }
+    }
+
+    pub fn set_task_ready(&self, task_id: &str) {
+        let now = now_ms();
+        for l in self.lock().iter_mut() {
+            l.set_task_ready(task_id, now);
+        }
+    }
+
+    pub fn hashed(&self, start: f64, end: f64) {
+        for l in self.lock().iter_mut() {
+            l.hashed(start, end);
+        }
     }
 
     pub fn start_tasks(&self, tasks: &[&Task], group_id: usize, now: f64) {
@@ -137,6 +173,7 @@ impl NativeLifeCycles {
         if let Some(file) = options.profile_file {
             set.push(Box::new(profiling::Profiling::new(file.into())));
         }
+        set.push(Box::new(performance::Performance::default()));
         set.push(Box::new(telemetry::Telemetry::default()));
         if let Some(history) = history_db.and_then(|db| NxTaskHistory::new(db).ok()) {
             set.push(Box::new(history::History::new(history)));
@@ -152,6 +189,19 @@ impl NativeLifeCycles {
         for l in self.set.lock().iter_mut() {
             l.start_command(now);
         }
+    }
+
+    /// `PerformanceAnalysis.summary()`, or none when no discrete task has times
+    #[napi]
+    pub fn performance_summary(
+        &self,
+        env: NativePerformanceEnv,
+    ) -> Option<NativePerformanceSummary> {
+        self.set
+            .lock()
+            .iter()
+            .find_map(|l| l.performance())
+            .and_then(|p| p.summary(&env))
     }
 
     /// Stops at the first life cycle that throws, as JS's composite does

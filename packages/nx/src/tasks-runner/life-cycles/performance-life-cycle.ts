@@ -118,8 +118,17 @@ export class PerformanceLifeCycle implements LifeCycle {
   }
 }
 
-/** The most recently constructed performance lifecycle, read after the run. Cleared once consumed. */
-let activePerformanceLifeCycle: PerformanceLifeCycle | null = null;
+/** What the report reads its summary from: this life cycle, or the native orchestrator's */
+export interface PerformanceSource {
+  getSummary(): PerformanceSummary | null;
+}
+
+/** The most recently constructed performance source, read after the run. Cleared once consumed. */
+let activePerformanceLifeCycle: PerformanceSource | null = null;
+
+export function setActivePerformanceSource(source: PerformanceSource): void {
+  activePerformanceLifeCycle = source;
+}
 
 /**
  * Structured report for the TUI's exit-countdown popup, or null when nothing to
