@@ -1,6 +1,7 @@
 import {
   chmodSync,
   cpSync,
+  existsSync,
   linkSync,
   readFileSync,
   utimesSync,
@@ -1306,15 +1307,16 @@ describe('stored results', () => {
   let cache: CreateNodesCache;
   let before: Set<string>;
   const added = () => readdirSync(cacheDir).filter((f) => !before.has(f));
-  const store = (nxJsonConfiguration: object = {}) =>
+  const store = (nxJsonConfiguration: object = {}, results: any = []) =>
     cache.store(
       ['a/config.js'],
       { ...context, nxJsonConfiguration },
-      [],
+      results,
       reads([input]),
       later(),
       true
     );
+  const indexFile = () => added().find((f) => !f.includes('-'))!;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'stored-results-'));
@@ -1333,7 +1335,7 @@ describe('stored results', () => {
   });
 
   it('should miss when the result file of an entry is gone', async () => {
-    await store();
+    expect(await store()).toBe(true);
     for (const file of added().filter((f) => f.includes('-'))) {
       rmSync(join(cacheDir, file));
     }
@@ -1342,10 +1344,42 @@ describe('stored results', () => {
   });
 
   it('should remove the result files when it forgets its entries', async () => {
-    await store();
+    expect(await store()).toBe(true);
     cache.forget();
 
     expect(added()).toEqual([]);
+  });
+
+  it('should not pair an entry with a result stored for other inputs', async () => {
+    const one = [
+      ['plugin', 'a/config.js', { projects: { a: { name: 'one' } } }],
+    ];
+    const two = [
+      ['plugin', 'a/config.js', { projects: { a: { name: 'two' } } }],
+    ];
+    await store({}, one);
+    const index = join(cacheDir, indexFile());
+    const firstIndex = readFileSync(index, 'utf8');
+    writeFileSync(input, 'b');
+    await store({}, two);
+
+    // The second store's index write never landed, and the input is reverted.
+    writeFileSync(index, firstIndex);
+    writeFileSync(input, 'a');
+
+    expect(await cache.lookup(['a/config.js'], context)).not.toEqual(two);
+  });
+
+  it('should remove result files its index does not name', async () => {
+    await store();
+    const orphan = join(
+      cacheDir,
+      `${indexFile().slice(0, -'.json'.length)}-orphan.json`
+    );
+    writeFileSync(orphan, '{}');
+    await store({ run: 2 });
+
+    expect(existsSync(orphan)).toBe(false);
   });
 });
 
@@ -1657,6 +1691,28 @@ describe('CreateDependenciesCache', () => {
         )
       ).toBe(true);
       expect(await cache.lookup(context)).toEqual(dependencies);
+    });
+
+    it('should keep what it processed out of the index', async () => {
+      const cacheDir = join(dataDir, 'plugin-evaluations');
+      mkdirSync(cacheDir, { recursive: true });
+      const before = new Set(readdirSync(cacheDir));
+      const a = write('a/index.ts', 'import "b";');
+      await cache.store(
+        contextOf([a.data], [a.data]),
+        dependencies,
+        reads([input, a.path]),
+        later(),
+        true,
+        ['filesToProcess']
+      );
+
+      const index = readdirSync(cacheDir).find(
+        (f) => !before.has(f) && !f.includes('-')
+      )!;
+      expect(readFileSync(join(cacheDir, index), 'utf8')).not.toContain(
+        'a/index.ts'
+      );
     });
 
     it('should not store when a file changed after Nx hashed it', async () => {
