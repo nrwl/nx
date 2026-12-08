@@ -232,7 +232,12 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   private startEarlyForDependencies(known: LoadResultPayload): void {
     if (
       !known.hasCreateDependencies ||
-      new CreateDependenciesCache(this.name, this.index, this.plugin).hasEntry()
+      (cachesDependencies(known) &&
+        new CreateDependenciesCache(
+          this.name,
+          this.index,
+          this.plugin
+        ).hasEntry())
     ) {
       return;
     }
@@ -641,10 +646,14 @@ export class IsolatedPlugin implements LoadedNxPlugin {
 
     if (loadResult.hasCreateDependencies) {
       const depsCache = new CreateDependenciesCache(...cacheArgs);
-      // Undefined when the dependencies cannot be keyed to the createNodes
-      // entry they were replayed from.
+      // Undefined when the dependencies are not cached, or cannot be keyed to
+      // the createNodes entry they were replayed from.
       const createNodesStamp = () =>
-        depsFromCreateNodes ? (nodesCache?.stamp ?? undefined) : '';
+        !cachesDependencies(loadResult)
+          ? undefined
+          : depsFromCreateNodes
+            ? (nodesCache?.stamp ?? undefined)
+            : '';
       (
         this as { createDependencies: IsolatedPlugin['createDependencies'] }
       ).createDependencies = wrap(
@@ -1459,4 +1468,12 @@ function handlePluginWorkerNotification(
     return;
   }
   console[notification.level](notification.message);
+}
+
+/**
+ * createMetadata can read state createDependencies leaves in the worker, which
+ * a cache hit would skip.
+ */
+function cachesDependencies(loadResult: LoadResultPayload): boolean {
+  return !!loadResult.hasCreateDependencies && !loadResult.hasCreateMetadata;
 }
