@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Build.Construction;
 using Microsoft.Build.Definition;
 using Microsoft.Build.Evaluation;
@@ -137,6 +138,7 @@ public static partial class Analyzer
 
         using (var analyzeProjectsPerf = PerfLogger.Start($"analyze workspace > transform {nodesByPath.Count} projects"))
         {
+            using var variantEvaluator = new VariantEvaluator();
             foreach (var kvp in nodesByPath)
             {
                 var projectPath = kvp.Key;
@@ -230,12 +232,12 @@ public static partial class Analyzer
                     var ridVariants = !isTest && pluginOptions.RidVariants;
                     var frameworkVariants = pluginOptions.TfmVariants
                         ? CollectFrameworkVariants(nodes, projectPath, workspaceRoot, nxJson, directoryFilesByDir,
-                            evaluationInputs, ridVariants)
+                            evaluationInputs, ridVariants, variantEvaluator)
                         : null;
                     if (ridVariants && frameworkVariants is not null)
                     {
                         frameworkVariants = CollectRidVariants(nodes, frameworkVariants, projectPath, workspaceRoot,
-                            nxJson, directoryFilesByDir, evaluationInputs);
+                            nxJson, directoryFilesByDir, evaluationInputs, variantEvaluator);
                     }
                     if (frameworkVariants is not null)
                     {
@@ -387,6 +389,9 @@ public static partial class Analyzer
         return projectRefs;
     }
 
+    // Evaluated instances don't change, and variant inputs read the same ones many times.
+    private static readonly ConditionalWeakTable<ProjectInstance, EvaluatedProperties> PropertiesByInstance = new();
+
     /// <summary>
     /// Snapshots the project's evaluated MSBuild properties. Every property is
     /// captured rather than a curated list: <see cref="EvaluatedProperties"/> looks
@@ -394,7 +399,10 @@ public static partial class Analyzer
     /// fails silently. Empty values are skipped so callers can treat a missing
     /// key and an unset property alike.
     /// </summary>
-    private static EvaluatedProperties CollectProperties(ProjectInstance project)
+    private static EvaluatedProperties CollectProperties(ProjectInstance project) =>
+        PropertiesByInstance.GetValue(project, ReadProperties);
+
+    private static EvaluatedProperties ReadProperties(ProjectInstance project)
     {
         // MSBuild property names are case-insensitive; matching that here keeps
         // a project that spells one <outputpath> readable to the helpers.
@@ -432,10 +440,10 @@ public static partial class Analyzer
         }
         else
         {
-            // TargetFrameworks (plural) is evaluated identically on every node for the project
-            // (it isn't batched per inner build), so the primary node's value reflects the
-            // author-declared order even when primaryNode itself is an inner build.
-            var declaredOrder = primaryNode.ProjectInstance!.GetPropertyValue("TargetFrameworks");
+            // An inner build can evaluate TargetFrameworks empty when the property is conditioned
+            // on TargetFramework, so read it from the outer build, which OrderNodes puts first.
+            var declaredOrder = nodes.Select(n => n.ProjectInstance?.GetPropertyValue("TargetFrameworks"))
+                .FirstOrDefault(value => !string.IsNullOrEmpty(value));
             if (!string.IsNullOrEmpty(declaredOrder))
             {
                 var order = declaredOrder

@@ -108,6 +108,31 @@ public class DotnetMetadataAnalyzerEndToEndTests : IDisposable
     }
 
     [Fact]
+    public void AnalyzeWorkspace_ConditionalTargetFrameworks_KeepsDeclaredOrder()
+    {
+        File.WriteAllText(Path.Combine(_workspaceRoot, "Conditional.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFrameworks Condition="'$(TargetFramework)' == ''">netstandard2.1;net8.0</TargetFrameworks>
+              </PropertyGroup>
+            </Project>
+            """);
+
+        var result = Analyzer.AnalyzeWorkspace(
+            new List<string> { "Conditional.csproj" },
+            new List<string>(),
+            _workspaceRoot,
+            new PluginOptions());
+
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(result,
+            new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
+        var frameworks = document.RootElement.GetProperty("nodesByFile").GetProperty("Conditional.csproj")
+            .GetProperty("metadata").GetProperty("dotnet").GetProperty("targetFrameworks").EnumerateArray()
+            .Select(framework => framework.GetProperty("targetFramework").GetString());
+        Assert.Equal(new[] { "netstandard2.1", "net8.0" }, frameworks);
+    }
+
+    [Fact]
     public void AnalyzeWorkspace_RealMultiTargetProject_SerializesToExpectedPublicJsonShape()
     {
         var relativeProjectFile = WriteSampleProject();

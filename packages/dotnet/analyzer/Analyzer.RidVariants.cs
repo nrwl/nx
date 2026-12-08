@@ -15,10 +15,10 @@ public static partial class Analyzer
         string workspaceRoot,
         NxJsonConfig? nxJson,
         Dictionary<string, HashSet<string>> directoryFilesByDir,
-        SortedSet<string> evaluationInputs)
+        SortedSet<string> evaluationInputs,
+        VariantEvaluator evaluator)
     {
         var seed = nodes.First().ProjectInstance;
-        using var collection = new ProjectCollection();
         var graphs = new Dictionary<string, Dictionary<string, Dictionary<string, ProjectGraphNode>>>();
         foreach (var framework in frameworks)
         {
@@ -44,7 +44,7 @@ public static partial class Analyzer
                 runtimes[rid] = framework.Configurations.ToDictionary(
                     pair => pair.Key,
                     pair => EvaluateVariantGraph(
-                        seed, framework.TargetFramework, pair.Value.Configuration!, collection, rid));
+                        seed, framework.TargetFramework, pair.Value.Configuration!, evaluator, rid));
             }
             graphs[framework.TargetFramework] = runtimes;
         }
@@ -88,7 +88,8 @@ public static partial class Analyzer
                         }).ToList()),
                         Cacheable = externalItems.Length == 0 && framework.Cacheable,
                         Inputs = CollectVariantInputs(instances, allItemFiles, runtime.Value.Values,
-                            framework.TargetFramework, projectPath, workspaceRoot, nxJson, directoryFilesByDir, evaluationInputs)
+                            framework.TargetFramework, projectPath, workspaceRoot, nxJson, directoryFilesByDir, evaluationInputs,
+                            evaluator)
                     };
                 }).ToList()
             };

@@ -65,7 +65,10 @@ public class AnalyzerSmokeTests : IDisposable
     private JsonElement AnalyzeWorkspace(params string[] projectFiles) =>
         AnalyzeWorkspaceWithOptions(null, projectFiles);
 
-    private JsonElement AnalyzeWorkspaceWithOptions(string? options, params string[] projectFiles)
+    private JsonElement AnalyzeWorkspaceWithOptions(string? options, params string[] projectFiles) =>
+        RunAnalyzer(options, perfLogging: false, projectFiles).Result;
+
+    private (JsonElement Result, string Stderr) RunAnalyzer(string? options, bool perfLogging, params string[] projectFiles)
     {
         // Both MsbuildAnalyzer.dll and its runtimeconfig.json land next to the
         // test assembly via the project reference.
@@ -79,6 +82,10 @@ public class AnalyzerSmokeTests : IDisposable
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
+        if (perfLogging)
+        {
+            startInfo.Environment["NX_PERF_LOGGING"] = "true";
+        }
 
         using var process = Process.Start(startInfo)!;
         // First stdin line is the plugin-options slot; empty means defaults.
@@ -94,7 +101,7 @@ public class AnalyzerSmokeTests : IDisposable
         Assert.True(process.WaitForExit(milliseconds: 180_000), "Analyzer timed out");
         Assert.True(process.ExitCode == 0, $"Analyzer exited {process.ExitCode}. stderr:\n{stderr}");
 
-        return JsonDocument.Parse(stdout).RootElement;
+        return (JsonDocument.Parse(stdout).RootElement, stderr);
     }
 
     private Dictionary<string, JsonElement> Analyze(string projectFile)
@@ -565,6 +572,33 @@ public class AnalyzerSmokeTests : IDisposable
         Assert.Contains("apps/MyLib/MyLib.csproj", evaluationInputs);
         Assert.DoesNotContain(evaluationInputs, i => i.Contains("nuget.g.props", StringComparison.Ordinal));
         Assert.DoesNotContain(buildInputs, i => i.Contains("nuget.g.props", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void VariantEvaluation_EvaluatesEachSharedReferenceOnce()
+    {
+        string Write(string name, params string[] references)
+        {
+            var file = WriteProject(name, "");
+            File.WriteAllText(file, $"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup><TargetFrameworks>net8.0;netstandard2.1</TargetFrameworks></PropertyGroup>
+                  <ItemGroup>
+                    {string.Concat(references.Select(reference => $"<ProjectReference Include=\"../{reference}/{reference}.csproj\" />"))}
+                  </ItemGroup>
+                </Project>
+                """);
+            return file;
+        }
+        var core = Write("Core");
+        var mid = Write("Mid", "Core");
+        var app = Write("App", "Mid", "Core");
+
+        var (_, stderr) = RunAnalyzer(null, perfLogging: true, core, mid, app);
+
+        // Core, Mid and App each evaluate once per framework and configuration. Core and
+        // Mid are also referenced, which adds their outer build once per configuration.
+        Assert.Contains("evaluated 16 variant project instances", stderr);
     }
 
     [Fact]

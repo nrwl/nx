@@ -17,7 +17,8 @@ public static partial class Analyzer
         NxJsonConfig? nxJson,
         Dictionary<string, HashSet<string>> directoryFilesByDir,
         SortedSet<string> evaluationInputs,
-        bool ridVariants)
+        bool ridVariants,
+        VariantEvaluator evaluator)
     {
         var outer = nodes.FirstOrDefault(node =>
             !string.IsNullOrWhiteSpace(node.ProjectInstance.GetPropertyValue("TargetFrameworks")) &&
@@ -38,7 +39,6 @@ public static partial class Analyzer
             return null;
         }
 
-        using var collection = new ProjectCollection();
         var instances = new Dictionary<string, Dictionary<string, ProjectInstance>>();
         var graphs = new Dictionary<string, Dictionary<string, ProjectGraphNode>>();
         foreach (var tfm in frameworks)
@@ -47,7 +47,7 @@ public static partial class Analyzer
             graphs[tfm] = new Dictionary<string, ProjectGraphNode>();
             foreach (var configuration in new[] { "Debug", "Release" })
             {
-                var graph = EvaluateVariantGraph(seed.ProjectInstance, tfm, configuration, collection);
+                var graph = EvaluateVariantGraph(seed.ProjectInstance, tfm, configuration, evaluator);
                 graphs[tfm][configuration.ToLowerInvariant()] = graph;
                 instances[tfm][configuration.ToLowerInvariant()] = graph.ProjectInstance;
             }
@@ -77,7 +77,7 @@ public static partial class Analyzer
                 }).ToList()),
                 Cacheable = externalItems.Length == 0,
                 Inputs = CollectVariantInputs(configurations.Values, allItemFiles, graphs[tfm].Values, tfm,
-                    projectPath, workspaceRoot, nxJson, directoryFilesByDir, evaluationInputs)
+                    projectPath, workspaceRoot, nxJson, directoryFilesByDir, evaluationInputs, evaluator)
             });
         }
         return variants;
@@ -93,7 +93,7 @@ public static partial class Analyzer
         ProjectInstance seed,
         string tfm,
         string configuration,
-        ProjectCollection collection,
+        VariantEvaluator evaluator,
         string? runtimeIdentifier = null)
     {
         var globals = new Dictionary<string, string>(seed.GlobalProperties, StringComparer.OrdinalIgnoreCase)
@@ -110,32 +110,23 @@ public static partial class Analyzer
         }
         var graph = new ProjectGraph(
             [new ProjectGraphEntryPoint(seed.FullPath, globals)],
-            collection,
-            (path, properties, projects) =>
+            evaluator.Collection,
+            (path, properties, _) =>
             {
-                if (!File.Exists(path))
-                {
-                    return new ProjectInstance(ProjectRootElement.Create(path, projects), properties, null, projects);
-                }
-                ProjectInstance Load(IDictionary<string, string> values) => ProjectInstance.FromFile(path, new ProjectOptions
-                {
-                    GlobalProperties = values,
-                    ProjectCollection = projects
-                });
                 if (!path.Equals(seed.FullPath, StringComparison.OrdinalIgnoreCase) &&
                     (properties.ContainsKey("RuntimeIdentifier") || properties.ContainsKey("SelfContained")))
                 {
                     var withoutRuntime = new Dictionary<string, string>(properties, StringComparer.OrdinalIgnoreCase);
                     withoutRuntime.Remove("RuntimeIdentifier");
                     withoutRuntime.Remove("SelfContained");
-                    var reference = Load(withoutRuntime);
+                    var reference = evaluator.Load(path, withoutRuntime);
                     // The SDK negotiates IsRidAgnostic before forwarding runtime globals.
                     if (!reference.GetPropertyValue("IsRidAgnostic").Equals("false", StringComparison.OrdinalIgnoreCase))
                     {
                         return reference;
                     }
                 }
-                return Load(properties);
+                return evaluator.Load(path, properties);
             });
         return graph.EntryPointNodes.Single();
     }
@@ -168,14 +159,17 @@ public static partial class Analyzer
         string workspaceRoot,
         NxJsonConfig? nxJson,
         Dictionary<string, HashSet<string>> directoryFilesByDir,
-        SortedSet<string> evaluationInputs)
+        SortedSet<string> evaluationInputs,
+        VariantEvaluator evaluator)
     {
         var projectDirectory = Path.GetDirectoryName(projectPath)!;
         var productionInput = nxJson?.NamedInputs?.ContainsKey("production") == true ? "production" : "default";
         var activeFiles = configurations.SelectMany(GetVariantItemFiles).ToHashSet(StringComparer.Ordinal);
         var imports = configurations.SelectMany(instance =>
-            instance.ImportPaths.Where(path => !ProjectUtilities.IsUnderDirectory(path,
-                Path.Combine(projectDirectory, CollectProperties(instance).ProjectExtensionsPath))))
+            {
+                var extensions = Path.Combine(projectDirectory, CollectProperties(instance).ProjectExtensionsPath);
+                return instance.ImportPaths.Where(path => !ProjectUtilities.IsUnderDirectory(path, extensions));
+            })
             .ToArray();
         evaluationInputs.UnionWith(ProjectUtilities.GetWorkspaceRelativePaths(workspaceRoot, imports));
         var sharedInputs = ProjectUtilities.GetDirectoryBuildInputs(projectPath, workspaceRoot, directoryFilesByDir)
@@ -197,21 +191,13 @@ public static partial class Analyzer
         {
             Visit(node);
         }
-        sharedInputs = sharedInputs.Concat(dependencies.SelectMany(node =>
+        foreach (var dependency in dependencies)
         {
-            var instance = node.ProjectInstance;
-            var directory = Path.GetDirectoryName(instance.FullPath)!;
-            evaluationInputs.Add(ProjectUtilities.GetRelativeProjectFile(instance.FullPath, workspaceRoot));
-            var dependencyImports = instance.ImportPaths.Where(path => !ProjectUtilities.IsUnderDirectory(path,
-                Path.Combine(directory, CollectProperties(instance).ProjectExtensionsPath))).ToArray();
-            evaluationInputs.UnionWith(ProjectUtilities.GetWorkspaceRelativePaths(workspaceRoot, dependencyImports));
-            return ProjectUtilities.GetDirectoryBuildInputs(instance.FullPath, workspaceRoot, directoryFilesByDir)
-                .Concat(ProjectUtilities.GetWorkspaceRelativePaths(workspaceRoot,
-                    GetVariantItemFiles(instance).Append(instance.FullPath)).Select(path => $"{{workspaceRoot}}/{path}"))
-                .Concat(ProjectUtilities.GetSharedInputs(directory, workspaceRoot,
-                    dependencyImports))
-                .Concat(ProjectUtilities.GetSharedInputs(directory, workspaceRoot, GetVariantItemFiles(instance)));
-        }));
+            var contribution = evaluator.DependencyInputs.GetValue(dependency.ProjectInstance,
+                instance => CollectDependencyInputs(instance, workspaceRoot, directoryFilesByDir));
+            evaluationInputs.UnionWith(contribution.EvaluationInputs);
+            sharedInputs = sharedInputs.Concat(contribution.Inputs);
+        }
         var inactiveFiles = ProjectUtilities.GetWorkspaceRelativePaths(workspaceRoot,
             allItemFiles.Except(activeFiles).Where(path => ProjectUtilities.IsUnderDirectory(path, projectDirectory)));
         return
@@ -225,6 +211,31 @@ public static partial class Analyzer
             new { dependentTasksOutputFiles = "**/*", transitive = true },
             new { env = "NUGET_PACKAGES" }
         ];
+    }
+
+    /// <summary>
+    /// The inputs a referenced project adds to every variant that builds it, and the
+    /// evaluation files it adds to the analyzer's cache key.
+    /// </summary>
+    private static DependencyInputs CollectDependencyInputs(
+        ProjectInstance instance,
+        string workspaceRoot,
+        Dictionary<string, HashSet<string>> directoryFilesByDir)
+    {
+        var directory = Path.GetDirectoryName(instance.FullPath)!;
+        var extensions = Path.Combine(directory, CollectProperties(instance).ProjectExtensionsPath);
+        var imports = instance.ImportPaths.Where(path => !ProjectUtilities.IsUnderDirectory(path, extensions)).ToArray();
+        var items = GetVariantItemFiles(instance).ToArray();
+        return new DependencyInputs(
+            ProjectUtilities.GetDirectoryBuildInputs(instance.FullPath, workspaceRoot, directoryFilesByDir)
+                .Concat(ProjectUtilities.GetWorkspaceRelativePaths(workspaceRoot, items.Append(instance.FullPath))
+                    .Select(path => $"{{workspaceRoot}}/{path}"))
+                .Concat(ProjectUtilities.GetSharedInputs(directory, workspaceRoot, imports))
+                .Concat(ProjectUtilities.GetSharedInputs(directory, workspaceRoot, items))
+                .ToArray(),
+            ProjectUtilities.GetWorkspaceRelativePaths(workspaceRoot, imports)
+                .Prepend(ProjectUtilities.GetRelativeProjectFile(instance.FullPath, workspaceRoot))
+                .ToArray());
     }
 
     private static IEnumerable<string> GetVariantItemFiles(ProjectInstance instance) =>
