@@ -2613,6 +2613,9 @@ dependencies = [
  "nix 0.30.1",
  "nom 7.1.3",
  "notify",
+ "nx_dotenv",
+ "nx_js_value",
+ "nx_json_schema",
  "once_cell",
  "parking_lot",
  "portable-pty",
@@ -2621,12 +2624,10 @@ dependencies = [
  "rayon",
  "regex",
  "regex-automata",
- "regress",
  "reqwest",
  "rkyv",
  "rusqlite",
  "rustls",
- "ryu",
  "serde",
  "serde_json",
  "sha2",
@@ -2660,6 +2661,34 @@ dependencies = [
  "winres",
  "wrap-ansi",
  "xxhash-rust",
+]
+
+[[package]]
+name = "nx_dotenv"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "nx_js_value",
+ "regex-automata",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "nx_js_value"
+version = "0.1.0"
+dependencies = [
+ "ryu",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nx_json_schema"
+version = "0.1.0"
+dependencies = [
+ "nx_js_value",
+ "regress",
 ]
 
 [[package]]

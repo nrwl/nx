@@ -63,7 +63,6 @@ mod task_rows;
 mod tests;
 #[cfg(any(windows, test))]
 mod windows_args;
-use crate::native::dotenv::DotEnvFiles;
 use crate::native::tasks::executor_options::run_commands_options;
 pub use batch::BatchGraph;
 use caching::*;
@@ -72,6 +71,7 @@ use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason, gate};
 pub use continuous::{
     LaunchCheck, ProbeVerdict, ProducerWait, ReadyWait, ReadyWhenInputs, SharedCheck, StartOutcome,
 };
+use nx_dotenv::DotEnvFiles;
 use output_style::paint;
 pub(crate) use plan_commands::{JsError, PlanError};
 use plan_commands::{PlanContext, plan_plain_commands, read_env};
@@ -1163,7 +1163,7 @@ const UNPARSED_NOT_SPREAD: &str =
 /// `getPrintableCommandArgsForTask(task).join(' ')`, from the `overrides` in
 /// `json`; None where JS would throw
 fn printable_command(task: &OrchestratorTask, json: &str) -> Option<String> {
-    use crate::native::tasks::js_value::JsValue;
+    use nx_js_value::JsValue;
     #[derive(serde::Deserialize)]
     struct WithOverrides {
         overrides: Overrides,

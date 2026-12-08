@@ -32,7 +32,7 @@ impl<V> Default for JsObject<V> {
     }
 }
 
-pub(crate) fn array_index(key: &str) -> Option<u32> {
+pub fn array_index(key: &str) -> Option<u32> {
     if key.is_empty()
         || (key.len() > 1 && key.starts_with('0'))
         || !key.bytes().all(|b| b.is_ascii_digit())
@@ -583,7 +583,7 @@ mod tests {
 }
 
 /// Names JS objects inherit, which its lookups find even when unset
-pub(crate) const OBJECT_PROTOTYPE: [&str; 12] = [
+pub const OBJECT_PROTOTYPE: [&str; 12] = [
     "constructor",
     "__defineGetter__",
     "__defineSetter__",
@@ -598,16 +598,16 @@ pub(crate) const OBJECT_PROTOTYPE: [&str; 12] = [
     "toLocaleString",
 ];
 
-pub(crate) fn field<'a>(value: &'a JsValue, key: &str) -> Option<&'a JsValue> {
+pub fn field<'a>(value: &'a JsValue, key: &str) -> Option<&'a JsValue> {
     value.as_object()?.get(key)
 }
 
-pub(crate) fn is(value: Option<&JsValue>, s: &str) -> bool {
+pub fn is(value: Option<&JsValue>, s: &str) -> bool {
     value.and_then(JsValue::as_str) == Some(s)
 }
 
 /// `a === b`
-pub(crate) fn strict_equals(a: &JsValue, b: &JsValue) -> bool {
+pub fn strict_equals(a: &JsValue, b: &JsValue) -> bool {
     match (a, b) {
         (JsValue::Null, JsValue::Null) => true,
         (JsValue::Bool(a), JsValue::Bool(b)) => a == b,
@@ -618,14 +618,14 @@ pub(crate) fn strict_equals(a: &JsValue, b: &JsValue) -> bool {
 }
 
 /// `Array.prototype.includes`
-pub(crate) fn includes(items: &[JsValue], value: &JsValue) -> bool {
+pub fn includes(items: &[JsValue], value: &JsValue) -> bool {
     items.iter().any(|item| match (item, value) {
         (JsValue::Number(a), JsValue::Number(b)) if a.is_nan() && b.is_nan() => true,
         (item, value) => strict_equals(item, value),
     })
 }
 
-pub(crate) fn assign(target: &mut JsObject<JsValue>, source: &JsObject<JsValue>) {
+pub fn assign(target: &mut JsObject<JsValue>, source: &JsObject<JsValue>) {
     for (key, value) in source.entries() {
         target.set(&key, value.clone());
     }
