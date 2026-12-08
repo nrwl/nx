@@ -14,6 +14,7 @@ import {
   buildUltracacheOverrides,
   ultracacheEligibilityOptions,
 } from '../../ultracache/overrides';
+import { nativeTaskGraph } from '../../hasher/native-task-hasher-impl';
 import {
   configurationsOf,
   type UltracacheConfigurationOutcome,
@@ -332,14 +333,15 @@ async function matchAffectedTasks(
       false
     );
   const taskIds = Object.keys(taskGraph.tasks);
+  const graph = nativeTaskGraph(taskGraph);
   const plans = ultracacheConfigurations
     ? planningContext.planner.getPlansReference(
         taskIds,
-        taskGraph,
+        graph,
         ultracacheConfigurations,
         ultracacheEligibilityOptions(projectGraph, taskGraph)
       )
-    : planningContext.planner.getPlansReference(taskIds, taskGraph);
+    : planningContext.planner.getPlansReference(taskIds, graph);
 
   const dependencies = dependencyChanges(
     projectGraph,
