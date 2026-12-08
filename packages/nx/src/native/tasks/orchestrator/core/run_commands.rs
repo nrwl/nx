@@ -267,6 +267,10 @@ impl SpawnedTask {
         }
     }
 
+    pub(super) fn has_js_handle(&self) -> bool {
+        self.output_watch.borrow().is_some()
+    }
+
     /// The chunks for a JS handle, and a sender to settle once all reached
     /// JS; `None` if it is already watched
     pub(super) fn watch_output(&self) -> Option<(OutputChunks, oneshot::Sender<()>)> {

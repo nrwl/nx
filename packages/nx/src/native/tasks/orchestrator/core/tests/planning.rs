@@ -203,13 +203,8 @@ fn a_noop_task_starts_and_prints_nothing() {
     );
     // Its exit stops the run, as a server's does
     let host = run("serve-noop");
-    assert_eq!(
-        calls_of(&host, "continuousTaskOutput"),
-        [json!({
-            "taskId": "serve-noop", "code": 0, "terminalOutput": "",
-            "readinessFailure": null, "print": false, "writtenByChild": false
-        })]
-    );
+    assert_eq!(kept(&host, "serve-noop").as_deref(), Some(""));
+    assert!(calls_of(&host, "printPlannedOutput").is_empty());
 }
 
 #[test]
@@ -394,13 +389,7 @@ fn a_run_commands_task_fails_with_what_js_throws() {
             assert_eq!(printed, want, "{id}");
             assert!(calls_of(&host, "printPlannedOutput").is_empty());
             if id == "serve-streamed-here" {
-                assert_eq!(
-                    calls_of(&host, "continuousTaskOutput"),
-                    [json!({
-                        "taskId": id, "code": 1, "terminalOutput": output,
-                        "readinessFailure": null, "print": false, "writtenByChild": false
-                    })]
-                );
+                assert_eq!(kept(&host, id).as_deref(), Some(output.as_str()));
             } else {
                 // As a noop's, its exit prints nothing
                 let [post_run] = host.post_runs.take().try_into().unwrap();
@@ -461,13 +450,16 @@ fn a_run_commands_task_reports_a_missing_env_file_as_its_run_does() {
                 .collect();
             assert_eq!(printed_calls, want, "{id} {parallel}");
             if id == "serve-streamed-here" {
-                assert_eq!(
-                    calls_of(&host, "continuousTaskOutput"),
-                    [json!({
-                        "taskId": id, "code": 1, "terminalOutput": output,
-                        "readinessFailure": null, "print": printed, "writtenByChild": false
-                    })]
-                );
+                assert_eq!(kept(&host, id).as_deref(), Some(output.as_str()));
+                let planned = calls_of(&host, "printPlannedOutput");
+                let want = if printed {
+                    vec![json!({ "result": {
+                        "taskId": id, "status": "failure", "code": 1, "terminalOutput": output
+                    } })]
+                } else {
+                    vec![]
+                };
+                assert_eq!(planned, want, "{id} {parallel}");
             } else {
                 let [post_run] = host.post_runs.take().try_into().unwrap();
                 let exited = if printed { json!(id) } else { Value::Null };
@@ -866,7 +858,17 @@ fn a_legacy_fork_whose_output_file_cannot_be_read_fails_as_js_has_it() {
         ("fork-direct-unwritten", NONE),
         ("fork-direct-killed", NONE),
     ];
-    let host = run_on(host, cache_in(&dir), false, false, &tasks, 2, false);
+    let cache = cache_in(&dir);
+    // Before the run, which leaves each failure at the path
+    let errors: HashMap<&str, String> = tasks
+        .iter()
+        .map(|(id, _)| {
+            let path = dir.path().join("terminalOutputs").join(format!("h-{id}"));
+            let error = std::fs::read(&path).unwrap_err();
+            (*id, format!("Cannot open {}: {error}", path.display()))
+        })
+        .collect();
+    let host = run_on(host, cache, false, false, &tasks, 2, false);
     let results = post_run_results(&host);
     let mut logged = calls_of(&host, "log");
     logged.sort_by_key(|l| l.to_string());
@@ -875,12 +877,7 @@ fn a_legacy_fork_whose_output_file_cannot_be_read_fails_as_js_has_it() {
         ("fork-direct-killed", 143, "SIGTERM"),
         ("fork-direct-unwritten", 3, "null"),
     ] {
-        let path = dir.path().join("terminalOutputs").join(format!("h-{id}"));
-        let error = format!(
-            "Cannot open {}: {}",
-            path.display(),
-            std::fs::read(&path).unwrap_err()
-        );
+        let error = &errors[id];
         let (result, _) = &results[id];
         assert_eq!(
             (&result["code"], &result["terminalOutput"]),
@@ -977,16 +974,10 @@ fn a_legacy_forked_server_starts_here_and_hands_on_the_output_it_wrote() {
         ("slow", &["~serve-direct", "~serve-direct-unwritten"][..]),
     ];
     let host = run_on(host, cache_in(&dir), false, false, &tasks, 2, false);
-    let mut outputs = calls_of(&host, "continuousTaskOutput");
-    outputs.sort_by_key(|o| o["taskId"].to_string());
-    let output = |id: &str, terminal_output: &str| {
-        json!({
-            "taskId": id, "code": 3, "terminalOutput": terminal_output,
-            "readinessFailure": null, "print": false, "writtenByChild": true
-        })
-    };
+    // Each fork wrote its own file, or none
     let quiet = "own stream= capture=true\n";
-    assert_eq!(outputs, [output(servers[0], quiet), output(servers[1], "")]);
+    assert_eq!(kept(&host, servers[0]).as_deref(), Some(quiet));
+    assert_eq!(kept(&host, servers[1]), None);
     assert_eq!(
         calls_of(&host, "printTaskTerminalOutput"),
         [json!({ "taskId": servers[0], "status": "failure", "terminalOutput": quiet })]
