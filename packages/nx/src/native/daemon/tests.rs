@@ -1515,3 +1515,29 @@ async fn overlapping_watch_registrations_register_each_config_once() {
     first.unsubscribe();
     second.unsubscribe();
 }
+
+#[tokio::test]
+async fn a_reply_whose_type_is_not_a_string_reaches_the_caller() {
+    let fake = Fake::new();
+    let reply = json!({ "type": 1, "result": "ok" });
+    let sent = reply.clone();
+    let server = fake.serve(vec![Box::new(move |s| {
+        read_request(s);
+        respond(s, sent);
+    })]);
+
+    let response: Value = fake
+        .client()
+        .request(
+            DaemonRequest::ProcessInBackground {
+                require_path: "./module".into(),
+                data: json!({}),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+    join(server).await;
+    assert_eq!(response, reply);
+}
