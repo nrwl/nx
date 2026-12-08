@@ -10,6 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import {
   basename,
@@ -738,10 +739,11 @@ const MAX_ENTRIES = 4;
 
 /**
  * One stored entry in a hook's index. Its result lives in a file of its own,
- * read only when the entry holds.
+ * written under a fresh id for that entry and read only when the entry holds.
  */
 interface HookEntry extends Fingerprints {
   key: string;
+  resultId: string;
   env: EnvReads;
   /** The plugin's own cache files, as the call that stored this entry left them. */
   pluginCaches: Array<[path: string, fingerprint: string]>;
@@ -832,7 +834,7 @@ class HookCache<T, Extra extends object = object> {
 
   /** Drops the entries after a call that filled the plugin's caches without storing. */
   forget(): void {
-    this.removeResults(this.readEntries());
+    this.sweepResults(new Set());
     try {
       rmSync(this.cachePath, { force: true });
     } catch (e) {
@@ -865,7 +867,8 @@ class HookCache<T, Extra extends object = object> {
     accept: (
       entry: HookEntry & Extra,
       log: boolean
-    ) => boolean | Promise<boolean> = () => true
+    ) => boolean | Promise<boolean> = () => true,
+    acceptResult: (result: T, log: boolean) => boolean = () => true
   ): Promise<(HookEntry & Extra & { result: T }) | null> {
     const entries = this.readEntries();
     for (const [i, entry] of entries.entries()) {
@@ -889,7 +892,7 @@ class HookCache<T, Extra extends object = object> {
       }
       const inputs = unchanged(this.plugin, entry, log);
       if (inputs && (await accept(entry, log))) {
-        const result = this.readResult(entry.key);
+        const result = this.readResult(entry);
         if (result === undefined) {
           if (log) {
             logger.verbose(
@@ -898,6 +901,7 @@ class HookCache<T, Extra extends object = object> {
           }
           continue;
         }
+        if (!acceptResult(result, log)) continue;
         if (restatted(entry.inputs, inputs)) {
           entries[i] = { ...entry, inputs };
           saveRestatted(this.cachePath, { entries }, this.plugin);
@@ -977,6 +981,7 @@ class HookCache<T, Extra extends object = object> {
     const env = mergeEnvReads(previous?.env, envOf(call));
     const entry: HookEntry = {
       key: this.key(scope, env),
+      resultId: randomUUID(),
       ...fingerprints,
       env,
       pluginCaches: [...pluginCaches].sort().flatMap((path) => {
@@ -986,38 +991,63 @@ class HookCache<T, Extra extends object = object> {
       ...(namesWorkspaceRoot(result) ? { root: workspaceRoot } : {}),
     };
     const stored = { ...entry, ...(await extra(result)) };
-    // A few recent entries, so undoing an edit finds the earlier entry again.
-    const kept = existing.filter((e) => e.key !== entry.key);
-    const entries = [stored, ...kept.slice(0, MAX_ENTRIES - 1)];
+    // One entry per key, the newest few, so returning to an earlier key (for
+    // example a different nx.json or environment) finds its entry again.
+    const entries = [
+      stored,
+      ...existing.filter((e) => e.key !== entry.key),
+    ].slice(0, MAX_ENTRIES);
     mkdirSync(CACHE_DIR, { recursive: true });
-    // Written before the index, so a store cut short never leaves the index
-    // naming a result it did not write.
-    writeJsonFile(this.resultPath(entry.key), { result });
+    // Each store writes its result under a new id, so an index only ever names
+    // a result written for that entry, whatever another process wrote.
+    writeJsonFile(this.resultPath(entry.resultId), { result });
     writeJsonFile(this.cachePath, { entries });
-    this.removeResults(kept.slice(MAX_ENTRIES - 1));
+    this.sweepResults(new Set(entries.map((e) => e.resultId)));
     return this.stampOf(stored);
   }
 
-  private resultPath(key: string): string {
-    return `${this.cachePath.slice(0, -'.json'.length)}-${key}.json`;
+  private get resultPrefix(): string {
+    return `${basename(this.cachePath, '.json')}-`;
+  }
+
+  private resultPath(id: string): string {
+    return join(CACHE_DIR, `${this.resultPrefix}${id}.json`);
   }
 
   /** The stored result for an entry, or `undefined` when it cannot be read. */
-  private readResult(key: string): T | undefined {
+  protected readResult(entry: HookEntry): T | undefined {
+    if (!entry.resultId) return undefined;
     try {
-      return readJsonFile<{ result: T }>(this.resultPath(key)).result;
+      return readJsonFile<{ result: T }>(this.resultPath(entry.resultId))
+        .result;
     } catch {
       return undefined;
     }
   }
 
-  private removeResults(entries: HookEntry[]): void {
-    for (const { key } of entries) {
+  /**
+   * Removes this hook's result files that `keep` does not name, including
+   * ones a store cut short or another process left behind.
+   */
+  private sweepResults(keep: Set<string>): void {
+    let files: string[];
+    try {
+      files = readdirSync(CACHE_DIR);
+    } catch {
+      return;
+    }
+    for (const file of files) {
+      if (!file.startsWith(this.resultPrefix) || !file.endsWith('.json')) {
+        continue;
+      }
+      if (keep.has(file.slice(this.resultPrefix.length, -'.json'.length))) {
+        continue;
+      }
       try {
-        rmSync(this.resultPath(key), { force: true });
+        rmSync(join(CACHE_DIR, file), { force: true });
       } catch (e) {
         logger.verbose(
-          `[plugin-evaluation-cache] ${this.plugin}: could not remove the result for ${key}: ${e}`
+          `[plugin-evaluation-cache] ${this.plugin}: could not remove ${file}: ${e}`
         );
       }
     }
@@ -1297,9 +1327,18 @@ function fileMapHash(
   return hashes.get(file);
 }
 
+/**
+ * A stored dependencies result, with the files the call processed. Those can
+ * cover the whole workspace, so they stay out of the index.
+ */
+interface StoredDependencies {
+  dependencies: RawProjectGraphDependency[];
+  processed: ProcessedFile[];
+}
+
 export class CreateDependenciesCache extends HookCache<
-  RawProjectGraphDependency[],
-  { contextFields: string[]; processed?: ProcessedFile[] }
+  StoredDependencies,
+  { contextFields: string[] }
 > {
   constructor(
     name: string,
@@ -1339,8 +1378,9 @@ export class CreateDependenciesCache extends HookCache<
     const entry = await this.lookupEntry(
       (entry) =>
         this.scope(context, entry.contextFields ?? [], createNodesStamp),
-      (entry, log) => {
-        const changed = (entry.processed ?? []).find(
+      undefined,
+      (result, log) => {
+        const changed = result.processed.find(
           ([file, hash]) => fileMapHash(context, file) !== hash
         );
         if (changed && log) {
@@ -1351,7 +1391,7 @@ export class CreateDependenciesCache extends HookCache<
         return !changed;
       }
     );
-    return entry?.result ?? null;
+    return entry?.result.dependencies ?? null;
   }
 
   async store(
@@ -1381,21 +1421,21 @@ export class CreateDependenciesCache extends HookCache<
     // A pair for a file missing from the file map fails every lookup while the
     // file stays missing, so it is dropped.
     const processed = new Map(
-      (previous?.processed ?? []).filter(
+      ((previous && this.readResult(previous)?.processed) ?? []).filter(
         ([file]) => fileMapHash(context, file) !== undefined
       )
     );
     for (const [file, hash] of split.processed) processed.set(file, hash);
     const stamp = await this.storeEntry(
       this.scope(context, fields, createNodesStamp),
-      dependencies,
+      {
+        dependencies,
+        processed: [...processed].sort(([a], [b]) => (a < b ? -1 : 1)),
+      },
       split.call,
       callStartedNs,
       bypassedPluginCaches,
-      () => ({
-        contextFields: fields,
-        processed: [...processed].sort(([a], [b]) => (a < b ? -1 : 1)),
-      })
+      () => ({ contextFields: fields })
     );
     return stamp !== null;
   }
