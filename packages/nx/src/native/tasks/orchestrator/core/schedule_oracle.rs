@@ -3,6 +3,7 @@ use super::*;
 /// Answers the schedule from what the host reported up front
 pub struct StaticOracle<'a> {
     pub graph: &'a IndexedTaskGraph,
+    pub project_graph: &'a ProjectGraph,
     pub statics: &'a [TaskStatic],
     /// Readiness of a producer outside the task graph
     pub readiness_elsewhere: &'a dyn Fn(&str) -> Option<TaskReadiness>,
@@ -17,7 +18,11 @@ impl StaticOracle<'_> {
 
 impl ScheduleOracle for StaticOracle<'_> {
     fn executor_name(&mut self, task: &Task) -> anyhow::Result<Option<String>> {
-        self.of(task).executor_name.clone().map_err(|e| anyhow!(e))
+        let name = self
+            .project_graph
+            .executor_name(task)
+            .map_err(|e| anyhow!(e))?;
+        Ok(name.map(str::to_string))
     }
 
     fn batch_executor_info(&mut self, task: &Task) -> anyhow::Result<BatchExecutorInfo> {

@@ -22,6 +22,7 @@ use super::{
 };
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
 use crate::native::db::initialize::initialize_db;
+use crate::native::project_graph::types::{ProjectGraph, Target};
 use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::task_io::{TaskInputInfo, TaskPidUpdate};
@@ -240,7 +241,7 @@ struct FakeHost {
     /// Each forked task's `forkMessage`, and what forks run
     fork_messages: HashMap<String, String>,
     /// `getExecutorNameForTask` per task, where the id doesn't say
-    executor_names: HashMap<String, Result<Option<String>, String>>,
+    executor_names: HashMap<String, Option<String>>,
     ready_when_inputs: HashMap<String, Arc<ReadyWhenInputs>>,
     ready_producers: HashMap<String, Vec<String>>,
     probed_producers: HashMap<String, Vec<String>>,
@@ -944,24 +945,28 @@ fn orchestrator(
     )
     .unwrap();
     let forked = |id: &str| host.fork_messages.contains_key(id) || id.starts_with("fork");
+    let executor_name = |id: &str| -> Option<String> {
+        host.executor_names.get(id).cloned().unwrap_or_else(|| {
+            Some(
+                if id.ends_with("noop") {
+                    "nx:noop"
+                } else if forked(id) {
+                    "@nx/fake:exec"
+                } else {
+                    "nx:run-commands"
+                }
+                .into(),
+            )
+        })
+    };
+    let project_graph = Arc::new(project_graph(
+        graph.tasks.iter().map(|t| (t, executor_name(&t.id))),
+    ));
     let statics = ids
         .iter()
         .map(|id| {
-            let executor_name = host.executor_names.get(*id).cloned().unwrap_or_else(|| {
-                Ok(Some(
-                    if id.ends_with("noop") {
-                        "nx:noop"
-                    } else if forked(id) {
-                        "@nx/fake:exec"
-                    } else {
-                        "nx:run-commands"
-                    }
-                    .into(),
-                ))
-            });
-            let run_commands = executor_name
-                .as_ref()
-                .is_ok_and(|e| e.as_deref() == Some("nx:run-commands"));
+            let executor_name = executor_name(id);
+            let run_commands = executor_name.as_deref() == Some("nx:run-commands");
             let ready_when = host.ready_when_inputs.get(*id).cloned().or_else(|| {
                 let config = match *id {
                     id if host.ready_whens.contains_key(id) => host.ready_whens[id].clone(),
@@ -972,7 +977,6 @@ fn orchestrator(
                 Some(server_ready_when(id, config))
             });
             TaskStatic {
-                executor_name,
                 batch_info: Ok((false, false)),
                 has_ready_when_config: ready_when.is_some(),
                 overrides_hash: String::new(),
@@ -1067,6 +1071,7 @@ fn orchestrator(
         Rc::clone(&host) as Rc<dyn Host>,
         Arc::new(graph),
         config,
+        project_graph,
         statics,
         tracker,
         Some(rows),
@@ -1852,4 +1857,22 @@ fn a_batch_worker_reports_over_its_channel_and_its_output_is_captured() {
     );
     assert!(calls_of(&host, "writeTaskOutput").is_empty());
     assert!(o.live_pids().lock().unwrap().is_empty());
+}
+
+/// A project graph where each task's target runs `executor`
+pub(super) fn project_graph<'a>(
+    tasks: impl IntoIterator<Item = (&'a Task, Option<String>)>,
+) -> ProjectGraph {
+    let mut graph = ProjectGraph::default();
+    for (task, executor) in tasks {
+        let project = graph.nodes.entry(task.target.project.clone()).or_default();
+        project.targets.insert(
+            task.target.target.clone(),
+            Target {
+                executor,
+                ..Default::default()
+            },
+        );
+    }
+    graph
 }

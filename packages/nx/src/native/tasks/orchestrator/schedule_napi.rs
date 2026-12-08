@@ -13,13 +13,13 @@ use crate::native::tasks::types::TaskGraphEdge;
 use super::core::{StaticOracle, TaskStatic};
 use super::graph::{IndexedTaskGraph, TaskIdx};
 use super::schedule;
+use crate::native::project_graph::types::ProjectGraph;
 use crate::native::tasks::types::TaskGraph;
+use napi::bindgen_prelude::External;
 
 /// What `TaskStatic` tells the schedule about a task
 #[napi(object)]
 pub struct ScheduleFacts {
-    pub executor_name: Option<String>,
-    pub executor_name_error: Option<String>,
     pub has_batch_implementation: bool,
     pub prefer_batch: bool,
     pub batch_info_error: Option<String>,
@@ -29,10 +29,6 @@ pub struct ScheduleFacts {
 impl From<ScheduleFacts> for TaskStatic {
     fn from(f: ScheduleFacts) -> Self {
         TaskStatic {
-            executor_name: match f.executor_name_error {
-                Some(e) => Err(e),
-                None => Ok(f.executor_name),
-            },
             batch_info: match f.batch_info_error {
                 Some(e) => Err(e),
                 None => Ok((f.has_batch_implementation, f.prefer_batch)),
@@ -85,6 +81,7 @@ pub(super) fn to_native_batch(
 
 #[napi]
 pub struct TasksSchedule {
+    project_graph: Arc<ProjectGraph>,
     schedule: schedule::TasksSchedule,
     statics: Vec<TaskStatic>,
 }
@@ -94,6 +91,9 @@ impl TasksSchedule {
     #[napi(constructor)]
     pub fn new(
         graph: TaskGraph,
+        #[napi(ts_arg_type = "ExternalObject<ProjectGraph>")] project_graph: &External<
+            Arc<ProjectGraph>,
+        >,
         probed_producers: HashMap<String, Vec<String>>,
         facts: Vec<ScheduleFacts>,
     ) -> anyhow::Result<Self> {
@@ -104,6 +104,7 @@ impl TasksSchedule {
         );
         Ok(Self {
             schedule: schedule::TasksSchedule::new(graph, probed_producers),
+            project_graph: Arc::clone(project_graph),
             statics: facts.into_iter().map(TaskStatic::from).collect(),
         })
     }
@@ -130,6 +131,7 @@ impl TasksSchedule {
         let mut holds = vec![];
         let mut oracle = StaticOracle {
             graph: &graph,
+            project_graph: &self.project_graph,
             statics: &self.statics,
             readiness_elsewhere: &readiness,
             holds: &mut holds,

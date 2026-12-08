@@ -35,6 +35,7 @@ use super::host::{
 };
 use super::life_cycles::{EndedTask, now_ms};
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
+use crate::native::project_graph::types::ProjectGraph;
 use crate::native::tasks::types::Task;
 
 mod batch;
@@ -88,8 +89,6 @@ pub use task_rows::TaskRows;
 /// What the host knows about a task up front, so the schedule never waits on JS
 #[derive(Clone)]
 pub struct TaskStatic {
-    /// `getExecutorNameForTask`, or why it threw
-    pub executor_name: Result<Option<String>, String>,
     /// `getExecutorForTask`, or why it threw
     pub batch_info: Result<(bool, bool), String>,
     pub has_ready_when_config: bool,
@@ -277,6 +276,7 @@ pub struct Orchestrator {
     host: Rc<dyn Host>,
     graph: Arc<IndexedTaskGraph>,
     config: OrchestratorConfig,
+    project_graph: Arc<ProjectGraph>,
     statics: Vec<TaskStatic>,
     tracker: Option<TaskInvocationTracker>,
     /// None where JS has no `RunningTasksService`
@@ -315,6 +315,7 @@ impl Orchestrator {
         host: Rc<dyn Host>,
         graph: Arc<IndexedTaskGraph>,
         config: OrchestratorConfig,
+        project_graph: Arc<ProjectGraph>,
         statics: Vec<TaskStatic>,
         tracker: Option<TaskInvocationTracker>,
         rows: Option<Box<dyn TaskRows>>,
@@ -335,6 +336,7 @@ impl Orchestrator {
             schedule: RefCell::new(schedule),
             graph,
             config,
+            project_graph,
             statics,
             tracker,
             rows,
@@ -502,6 +504,7 @@ impl Orchestrator {
                 |id: &str| rows.and_then(|rows| rows.readiness(id).ok().flatten());
             let mut oracle = StaticOracle {
                 graph: &self.graph,
+                project_graph: &self.project_graph,
                 statics: &self.statics,
                 readiness_elsewhere: &readiness_elsewhere,
                 holds: &mut holds,
