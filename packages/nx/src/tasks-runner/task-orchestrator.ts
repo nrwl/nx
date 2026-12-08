@@ -776,24 +776,16 @@ export class TaskOrchestrator {
       }))
     );
 
-    // Copy outputs in parallel for tasks that need it. A local entry can be
-    // evicted after the lookup; omit those hits so the caller runs the task.
-    const vanishedCacheEntries = new Set<string>();
+    // Copy outputs in parallel for tasks that need it.
     await Promise.all(
       cacheHits.map(async ({ task, cachedResult }) => {
         if (shouldCopyMap.get(task.hash)) {
-          const restored = await this.cache.copyFilesFromCache(
+          const files = await this.cache.copyFilesFromCache(
             task.hash,
             cachedResult,
             task.outputs
           );
-          if (!restored) return;
-          if (restored.evicted) {
-            vanishedCacheEntries.add(task.id);
-            this.cacheMissedHashes.add(task.hash);
-          } else if (restored.files) {
-            this.copiedOutputFiles.set(task.id, restored.files);
-          }
+          if (files) this.copiedOutputFiles.set(task.id, files);
         }
       })
     );
@@ -801,7 +793,6 @@ export class TaskOrchestrator {
     // Derive status, print terminal output, build results.
     const results: TaskResult[] = [];
     for (const { task, cachedResult } of cacheHits) {
-      if (vanishedCacheEntries.has(task.id)) continue;
       const shouldCopy = shouldCopyMap.get(task.hash) ?? false;
       // A cached failure (only replayed when NX_CACHE_FAILURES is enabled) is
       // reported as a plain failure so exit codes, run summaries, and the TUI

@@ -1,7 +1,7 @@
 import { TaskDetails, NxCache, getFilesForOutputsBatch } from '../index';
 import { join } from 'path';
 import { TempFs } from '../../internal-testing-utils/temp-fs';
-import { existsSync, rmSync, statSync, symlinkSync } from 'fs';
+import { rmSync, statSync, symlinkSync } from 'fs';
 import { getDbConnection } from '../../utils/db-connection';
 import { randomBytes } from 'crypto';
 
@@ -81,21 +81,9 @@ describe('Cache', () => {
 
     tempFs.removeFileSync('dist/output.txt');
     const restored = cache.copyFilesFromCache(cache.get('123'), ['dist']);
-    expect(restored).toEqual({
-      evicted: false,
-      files: [{ path: 'dist/output.txt', stamp: stampOf('dist/output.txt') }],
-    });
-  });
-
-  it('should report an entry evicted before it is restored', () => {
-    tempFs.createFileSync('dist/output.txt', 'output contents 123');
-    cache.put('123', 'output 123', ['dist'], 0);
-    const hit = cache.get('123');
-    tempFs.removeFileSync('dist/output.txt');
-    rmSync(hit.outputsPath, { recursive: true, force: true });
-
-    expect(cache.copyFilesFromCache(hit, ['dist']).evicted).toBe(true);
-    expect(existsSync(join(tempFs.tempDir, 'dist/output.txt'))).toBe(false);
+    expect(restored).toEqual([
+      { path: 'dist/output.txt', stamp: stampOf('dist/output.txt') },
+    ]);
   });
 
   it('should copy exactly the output files getFilesForOutputs defines', () => {
@@ -155,18 +143,16 @@ describe('Cache', () => {
 
     expect(
       cache.copyFilesFromCache(cache.get('123'), ['dist/app', 'dist/other'])
-        .files
     ).toEqual([expect.objectContaining({ path: 'dist/app/a.js' })]);
     // A glob restores its matches and leaves other matching files in place.
-    expect(
-      cache.copyFilesFromCache(cache.get('123'), ['dist/app/*.js']).files
-    ).toBeUndefined();
+    expect(cache.copyFilesFromCache(cache.get('123'), ['dist/app/*.js'])).toBe(
+      null
+    );
     // An output the cache never held keeps whatever the workspace has there.
     tempFs.createFileSync('dist/other/stale.js', 'stale');
     expect(
       cache.copyFilesFromCache(cache.get('123'), ['dist/app', 'dist/other'])
-        .files
-    ).toBeUndefined();
+    ).toBe(null);
   });
 
   it('should return restored links to files the same restore writes', () => {
@@ -185,7 +171,7 @@ describe('Cache', () => {
 
     const restored = cache
       .copyFilesFromCache(cache.get('123'), outputs)
-      .files?.map((file) => file.path);
+      ?.map((file) => file.path);
     const [defined] = getFilesForOutputsBatch(tempFs.tempDir, [outputs]);
     expect([...new Set(restored)].sort()).toEqual(defined);
   });

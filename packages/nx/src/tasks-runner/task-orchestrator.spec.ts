@@ -186,127 +186,6 @@ describe('TaskOrchestrator', () => {
       return { dep, taskGraph };
     }
 
-    describe('local cache entry eviction', () => {
-      function useRealCacheResolution(
-        orchestrator: any,
-        task: Task,
-        restored: unknown
-      ) {
-        orchestrator.applyCachedResults =
-          TaskOrchestrator.prototype['applyCachedResults'];
-        orchestrator.cacheMissedHashes = new Set();
-        orchestrator.copiedOutputFiles = new Map();
-        orchestrator.cache = {
-          getBatch: vi.fn(
-            async () =>
-              new Map([
-                [
-                  task.hash,
-                  {
-                    code: 0,
-                    terminalOutput: 'cached output',
-                    remote: false,
-                    outputsPath: `/cache/${task.hash}`,
-                  },
-                ],
-              ])
-          ),
-          copyFilesFromCache: vi.fn(async () => restored),
-        };
-        orchestrator.shouldCopyOutputsFromCacheBatch = vi.fn(
-          async () => new Map([[task.hash, true]])
-        );
-        orchestrator.options.lifeCycle.printTaskTerminalOutput = vi.fn();
-      }
-
-      function createSingleTaskGraph() {
-        const task = createTask('app:build');
-        const taskGraph: TaskGraph = {
-          roots: ['app:build'],
-          tasks: { 'app:build': task },
-          dependencies: { 'app:build': [] },
-          continuousDependencies: { 'app:build': [] },
-        };
-        return { task, taskGraph };
-      }
-
-      it('runs the task when its cache entry was evicted', async () => {
-        const { task, taskGraph } = createSingleTaskGraph();
-        const { orchestrator } = createOrchestrator(taskGraph);
-        useRealCacheResolution(orchestrator, task, {
-          evicted: true,
-          files: null,
-        });
-
-        const results = await orchestrator.applyFromCacheOrRunBatch(
-          true,
-          { id: 'batch-1', executorName: 'my-plugin:batch', taskGraph },
-          0
-        );
-
-        expect(orchestrator.cache.copyFilesFromCache).toHaveBeenCalledTimes(1);
-        expect(orchestrator.runBatch).toHaveBeenCalledTimes(1);
-        expect(results).toEqual([
-          expect.objectContaining({ task, status: 'success', code: 0 }),
-        ]);
-      });
-
-      it('preserves restoration errors', async () => {
-        const { task, taskGraph } = createSingleTaskGraph();
-        const { orchestrator } = createOrchestrator(taskGraph);
-        useRealCacheResolution(orchestrator, task, undefined);
-        const error = Object.assign(new Error('permission denied'), {
-          code: 'EACCES',
-        });
-        orchestrator.cache.copyFilesFromCache.mockRejectedValue(error);
-
-        await expect(
-          orchestrator.applyFromCacheOrRunBatch(
-            true,
-            { id: 'batch-1', executorName: 'my-plugin:batch', taskGraph },
-            0
-          )
-        ).rejects.toBe(error);
-        expect(orchestrator.runBatch).not.toHaveBeenCalled();
-      });
-
-      it('replays an intact cache entry without running the task', async () => {
-        const { task, taskGraph } = createSingleTaskGraph();
-        const { orchestrator } = createOrchestrator(taskGraph);
-        const files = [{ path: 'dist/app/main.js', stamp: '1:5' }];
-        useRealCacheResolution(orchestrator, task, { evicted: false, files });
-
-        const results = await orchestrator.applyFromCacheOrRunBatch(
-          true,
-          { id: 'batch-1', executorName: 'my-plugin:batch', taskGraph },
-          0
-        );
-
-        expect(orchestrator.runBatch).not.toHaveBeenCalled();
-        expect(orchestrator.copiedOutputFiles.get(task.id)).toBe(files);
-        expect(results).toEqual([
-          expect.objectContaining({ task, status: 'local-cache', code: 0 }),
-        ]);
-      });
-
-      it('replays a hit the legacy cache restored', async () => {
-        const { task, taskGraph } = createSingleTaskGraph();
-        const { orchestrator } = createOrchestrator(taskGraph);
-        useRealCacheResolution(orchestrator, task, undefined);
-
-        await expect(
-          orchestrator.applyFromCacheOrRunBatch(
-            true,
-            { id: 'batch-1', executorName: 'my-plugin:batch', taskGraph },
-            0
-          )
-        ).resolves.toEqual([
-          expect.objectContaining({ task, status: 'local-cache', code: 0 }),
-        ]);
-        expect(orchestrator.runBatch).not.toHaveBeenCalled();
-      });
-    });
-
     it('does not start the lifecycle of a member skipped while the cache was resolved', async () => {
       const { dep, taskGraph } = createDepConsumerGraph();
       const { orchestrator } = createOrchestrator(taskGraph);
@@ -858,7 +737,7 @@ describe('TaskOrchestrator', () => {
       orchestrator.stopRequested = false;
       orchestrator.cache = {
         put: vi.fn(async () => files),
-        copyFilesFromCache: vi.fn(async () => ({ evicted: false, files })),
+        copyFilesFromCache: vi.fn(async () => files),
         recordTerminalOutputs: vi.fn(),
       };
       orchestrator.options = {
