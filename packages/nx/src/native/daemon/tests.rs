@@ -1441,3 +1441,77 @@ async fn the_experiment_mode_comes_from_the_options_not_the_environment() {
         "{other_mode:?}"
     );
 }
+
+#[tokio::test]
+async fn overlapping_watch_registrations_register_each_config_once() {
+    let fake = Fake::new();
+    let (requests, record) = received();
+    let server = fake.serve(vec![Box::new(move |s| {
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut acknowledged = 0;
+        let mut second_configs = 0;
+        while acknowledged < 2 {
+            let request = read_request(s);
+            if request["config"]["watchProjects"] == json!(["two"]) {
+                second_configs += 1;
+            }
+            if let Some(id) = request.get("registrationId") {
+                respond(
+                    s,
+                    json!({ "type": "FILE_WATCHER_REGISTERED", "registrationId": id }),
+                );
+                acknowledged += 1;
+            }
+            record(request);
+        }
+        // The daemon pushes once per stored config that matches.
+        for _ in 0..second_configs {
+            respond(
+                s,
+                json!({
+                    "changedProjects": ["two"],
+                    "changedFiles": [{ "path": "two/a.ts", "type": "update" }]
+                }),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    })]);
+    let client = fake.client();
+    let (first_events, first_callback) = events();
+    let (second_events, second_callback) = events();
+
+    // Hold the queue so both registrations are subscribed before either connects.
+    let queue = client.queue().await;
+    let mut first = Box::pin(
+        client.register_file_watcher(watch(json!({ "watchProjects": ["one"] })), first_callback),
+    );
+    let mut second = Box::pin(
+        client.register_file_watcher(watch(json!({ "watchProjects": ["two"] })), second_callback),
+    );
+    assert!(futures::poll!(first.as_mut()).is_pending());
+    assert!(futures::poll!(second.as_mut()).is_pending());
+    drop(queue);
+    let (first, second) = tokio::join!(first, second);
+    let (first, second) = (first.unwrap(), second.unwrap());
+    join(server).await;
+
+    let data = |log: &EventLog| {
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter(|e| matches!(e, SubscriptionEvent::Data(_)))
+            .count()
+    };
+    let reconnected = |log: &EventLog| {
+        log.lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, SubscriptionEvent::Reconnected))
+    };
+    let requests = requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_eq!((data(&first_events), data(&second_events)), (1, 1));
+    assert!(!reconnected(&second_events));
+    first.unsubscribe();
+    second.unsubscribe();
+}

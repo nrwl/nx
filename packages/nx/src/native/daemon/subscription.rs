@@ -47,6 +47,10 @@ pub type SubscriptionCallback = Arc<dyn Fn(SubscriptionEvent) + Send + Sync>;
 struct Subscriber {
     callback: SubscriptionCallback,
     config: Option<FileWatcherConfig>,
+    /// Set once the daemon has this subscription. Only registered
+    /// subscribers are replayed onto a new channel; one still registering
+    /// sends its own registration.
+    registered: bool,
 }
 
 #[derive(Default)]
@@ -171,21 +175,6 @@ impl Subscriptions {
         writer
     }
 
-    fn emit_except(&self, id: u64, event: SubscriptionEvent) {
-        let callbacks: Vec<SubscriptionCallback> = self
-            .state
-            .lock()
-            .unwrap()
-            .subscribers
-            .iter()
-            .filter(|(other, _)| **other != id)
-            .map(|(_, s)| s.callback.clone())
-            .collect();
-        for callback in callbacks {
-            callback(event.clone());
-        }
-    }
-
     /// Registers the subscribers other than `id` on a channel a new
     /// subscription just installed, as the reconnect it replaced would have.
     async fn take_over_reconnect(
@@ -194,16 +183,16 @@ impl Subscriptions {
         client: &DaemonClient,
         id: u64,
     ) -> Result<()> {
-        let configs: Vec<Option<FileWatcherConfig>> = self
+        let (configs, callbacks): (Vec<_>, Vec<_>) = self
             .state
             .lock()
             .unwrap()
             .subscribers
             .iter()
-            .filter(|(other, _)| **other != id)
-            .map(|(_, s)| s.config.clone())
-            .collect();
-        if configs.is_empty() {
+            .filter(|(other, s)| **other != id && s.registered)
+            .map(|(_, s)| (s.config.clone(), s.callback.clone()))
+            .unzip();
+        if callbacks.is_empty() {
             return Ok(());
         }
         if self.kind == SubscriptionKind::FileWatcher {
@@ -211,7 +200,9 @@ impl Subscriptions {
                 send(writer, client, &register_message(config, None)?).await?;
             }
         }
-        self.emit_except(id, SubscriptionEvent::Reconnected);
+        for callback in callbacks {
+            callback(SubscriptionEvent::Reconnected);
+        }
         Ok(())
     }
 
@@ -297,7 +288,18 @@ impl Subscriptions {
     }
 
     fn settle(&self, registration_id: &str, result: Result<()>) {
-        if let Some(pending) = self.state.lock().unwrap().pending.remove(registration_id) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(pending) = state.pending.remove(registration_id) {
+            // Marked on the reader, before any later close can start a
+            // reconnect that would leave this subscriber out.
+            if result.is_ok()
+                && let Some(subscriber) = registration_id
+                    .parse()
+                    .ok()
+                    .and_then(|id| state.subscribers.get_mut(&id))
+            {
+                subscriber.registered = true;
+            }
             let _ = pending.send(result);
         }
     }
@@ -419,6 +421,7 @@ impl Subscriptions {
                 SubscriptionKind::FileWatcher => state
                     .subscribers
                     .values()
+                    .filter(|s| s.registered)
                     .filter_map(|s| s.config.clone())
                     .map(|config| register_message(config, None))
                     .collect::<Result<_>>()
@@ -525,6 +528,7 @@ impl DaemonClient {
                 Subscriber {
                     callback,
                     config: config.clone(),
+                    registered: false,
                 },
             );
             id
@@ -574,7 +578,11 @@ impl DaemonClient {
                     self,
                     &json!({ "type": "REGISTER_PROJECT_GRAPH_LISTENER" }),
                 )
-                .await
+                .await?;
+                if let Some(subscriber) = channel.state.lock().unwrap().subscribers.get_mut(&id) {
+                    subscriber.registered = true;
+                }
+                Ok(())
             }
             SubscriptionKind::FileWatcher => {
                 let registration_id = id.to_string();
