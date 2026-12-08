@@ -337,9 +337,13 @@ export function createAPI(
     deleted.forEach((f) => additionalDeletedFiles.add(f));
 
     // After all version actions have run, process docker projects as a layer above
-    if (nxReleaseConfig.docker?.preVersionCommand) {
+    if (
+      nxReleaseConfig.docker?.preVersionCommand &&
+      hasDockerProjectsInScope(releaseGraph, projectGraph)
+    ) {
       /**
-       * Run any configured top level docker pre-version command
+       * Run any configured top level docker pre-version command, but only when
+       * the (possibly filtered) release includes something docker releasable
        */
       runPreVersionCommand(
         nxReleaseConfig.docker.preVersionCommand,
@@ -509,6 +513,24 @@ export function hasDockerReleaseConfiguration(
   if (nxReleaseConfig.docker) {
     return true;
   }
+  if (releaseGraph.releaseGroups.some((rg) => rg.docker)) {
+    return true;
+  }
+  return Array.from(releaseGraph.allProjectsToProcess).some(
+    (projectName) =>
+      projectGraph.nodes[projectName]?.data.release?.docker !== undefined
+  );
+}
+
+/**
+ * Whether the release group or project selected for this run has docker release
+ * configuration. Unlike hasDockerReleaseConfiguration it ignores the root level
+ * docker config, which is present whenever any docker option is set.
+ */
+export function hasDockerProjectsInScope(
+  releaseGraph: ReleaseGraph,
+  projectGraph: ProjectGraph
+): boolean {
   if (releaseGraph.releaseGroups.some((rg) => rg.docker)) {
     return true;
   }

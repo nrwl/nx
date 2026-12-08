@@ -1,7 +1,10 @@
 import type { ProjectGraph } from '../../config/project-graph';
 import type { NxReleaseConfig } from './config/config';
 import { ReleaseGraph } from './utils/release-graph';
-import { hasDockerReleaseConfiguration } from './version';
+import {
+  hasDockerProjectsInScope,
+  hasDockerReleaseConfiguration,
+} from './version';
 
 describe('hasDockerReleaseConfiguration', () => {
   it('should be false when a project has a docker target but no docker release configuration', () => {
@@ -98,6 +101,41 @@ describe('hasDockerReleaseConfiguration', () => {
         projectGraph
       )
     ).toBe(false);
+  });
+});
+
+describe('hasDockerProjectsInScope', () => {
+  it('should be false when only the root release level has docker configuration', () => {
+    const releaseGraph = createReleaseGraph(['app']);
+    const projectGraph = createProjectGraph({ app: {} });
+
+    expect(hasDockerProjectsInScope(releaseGraph, projectGraph)).toBe(false);
+  });
+
+  it('should be false when the only docker project is outside the filtered scope', () => {
+    const releaseGraph = createReleaseGraph(['app']);
+    const projectGraph = createProjectGraph({
+      app: {},
+      api: { release: { docker: { repositoryName: 'acme/api' } } },
+    });
+
+    expect(hasDockerProjectsInScope(releaseGraph, projectGraph)).toBe(false);
+  });
+
+  it('should be true when a selected project has docker configuration', () => {
+    const releaseGraph = createReleaseGraph(['api']);
+    const projectGraph = createProjectGraph({
+      api: { release: { docker: { repositoryName: 'acme/api' } } },
+    });
+
+    expect(hasDockerProjectsInScope(releaseGraph, projectGraph)).toBe(true);
+  });
+
+  it('should be true when a selected release group has docker configuration', () => {
+    const releaseGraph = createReleaseGraph(['app'], { docker: {} });
+    const projectGraph = createProjectGraph({ app: {} });
+
+    expect(hasDockerProjectsInScope(releaseGraph, projectGraph)).toBe(true);
   });
 });
 
