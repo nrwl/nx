@@ -12,8 +12,10 @@ import {
   lt,
   lte,
   major,
+  minVersion,
   satisfies,
   valid,
+  validRange,
 } from 'semver';
 import { URL } from 'node:url';
 import { promisify } from 'util';
@@ -305,6 +307,8 @@ export interface MigratorOptions {
   include?: MigrateInclude;
   /** Packages in the `required` partition; `include` filters against this set. */
   requiredPackages?: ReadonlySet<string>;
+  /** Packages defined in workspace catalogs (pnpm/yarn/bun) even if absent from root package.json. */
+  catalogPackages?: ReadonlySet<string>;
 }
 
 interface PendingPackageJsonUpdate {
@@ -323,6 +327,7 @@ export class Migrator {
   private readonly excludeAppliedMigrations: MigratorOptions['excludeAppliedMigrations'];
   private readonly include: MigratorOptions['include'];
   private readonly requiredPackages: MigratorOptions['requiredPackages'];
+  private readonly catalogPackages: MigratorOptions['catalogPackages'];
   private readonly packageUpdates: Record<string, PackageUpdate> = {};
   private readonly collectedVersions: Record<string, string> = {};
   private readonly promptAnswers: Record<string, boolean> = {};
@@ -354,6 +359,7 @@ export class Migrator {
     this.excludeAppliedMigrations = opts.excludeAppliedMigrations;
     this.include = opts.include;
     this.requiredPackages = opts.requiredPackages;
+    this.catalogPackages = opts.catalogPackages;
   }
 
   private async fetchMigrationConfig(
@@ -908,7 +914,8 @@ export class Migrator {
         this.getPkgVersion(packageUpdate.ifPackageInstalled)) &&
       (packageUpdate.alwaysAddToPackageJson ||
         packageUpdate.addToPackageJson ||
-        !!dependencies?.[packageName]) &&
+        !!dependencies?.[packageName] ||
+        !!this.catalogPackages?.has(packageName)) &&
       (!this.collectedVersions[packageName] ||
         this.gt(packageUpdate.version, this.collectedVersions[packageName]))
     );
@@ -2472,6 +2479,36 @@ async function updatePackageJson(
       return;
     }
 
+    // Update catalog entries for packages defined in workspace catalogs even when
+    // root package.json does not reference them directly (e.g. used by a workspace package).
+    if (manager) {
+      const catalogMatches = manager.getCatalogReferencesForPackage(root, p);
+      if (catalogMatches.length > 0) {
+        const proposed = normalizeVersion(updatedPackages[p].version);
+        for (const { catalogRef, versionSpec } of catalogMatches) {
+          if (versionSpec === updatedPackages[p].version) {
+            continue;
+          }
+          const currentFloor = validRange(versionSpec)
+            ? minVersion(versionSpec)
+            : null;
+          if (currentFloor && gt(currentFloor.version, proposed)) {
+            continue;
+          }
+          const parsed = manager.parseCatalogReference(catalogRef);
+          if (!parsed) {
+            continue;
+          }
+          catalogUpdates.push({
+            packageName: p,
+            version: updatedPackages[p].version,
+            catalogName: parsed.catalogName,
+          });
+        }
+        return;
+      }
+    }
+
     const dependencyType = updatedPackages[p].addToPackageJson;
     if (
       dependencyType === 'dependencies' ||
@@ -2589,6 +2626,24 @@ async function isMigratingToNewMajor(from: string, to: string) {
   return major(from) < major(to);
 }
 
+function collectCatalogPackages(root: string): ReadonlySet<string> {
+  const manager = getCatalogManager(root);
+  const defs = manager?.getCatalogDefinitions(root);
+  if (!defs) {
+    return new Set();
+  }
+  const names = new Set<string>();
+  for (const name of Object.keys(defs.catalog ?? {})) {
+    names.add(name);
+  }
+  for (const catalog of Object.values(defs.catalogs ?? {})) {
+    for (const name of Object.keys(catalog ?? {})) {
+      names.add(name);
+    }
+  }
+  return names;
+}
+
 function readNxVersion(packageJson: PackageJson | null, root: string) {
   if (!packageJson) {
     throw new Error(`Unable to find a package.json in "${root}".`);
@@ -2673,6 +2728,7 @@ export async function generateMigrationsJsonAndUpdatePackageJson(
       excludeAppliedMigrations: excludeApplied,
       include,
       requiredPackages,
+      catalogPackages: collectCatalogPackages(root),
     });
 
     const {
