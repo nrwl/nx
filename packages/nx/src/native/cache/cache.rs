@@ -68,7 +68,7 @@ const BATCH_OUTPUT_MIN_EVICTION_AGE: Duration = Duration::from_secs(60 * 60);
 /// task hash, since one worker produces one log and the hash of any task in
 /// it is still preliminary while it runs. Mirrored by
 /// `batchOutputPathForKey` in tasks-runner/cache.ts, which writes them.
-fn batch_outputs_path(cache_path: &Path) -> PathBuf {
+pub(crate) fn batch_outputs_path(cache_path: &Path) -> PathBuf {
     cache_path.join("batchOutputs")
 }
 

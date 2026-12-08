@@ -154,6 +154,7 @@ impl Orchestrator {
         self.st().ending.extend(ending.iter().copied());
         let with_display: Vec<_> = results.iter().map(|r| (r.clone(), None)).collect();
         let statuses = self.status_updates(&with_display);
+        let times = self.take_reported_times(&end);
         let posted = self.persist_terminal_outputs(results, &cached).await;
         let posted = match posted {
             Ok(()) => {
@@ -167,6 +168,7 @@ impl Orchestrator {
                         record: &record,
                         end: &end,
                         statuses: &statuses,
+                        times: &times,
                         group_id,
                     })
                     .await
@@ -268,6 +270,22 @@ impl Orchestrator {
         Ok(())
     }
 
+    fn take_reported_times(&self, results: &[TaskResult]) -> Vec<TaskTimes> {
+        let mut st = self.st();
+        results
+            .iter()
+            .filter_map(|r| {
+                let t = self.graph.idx(&r.task_id)?;
+                let (start_time, end_time) = st.reported_times.remove(&t)?;
+                Some(TaskTimes {
+                    task_id: r.task_id.clone(),
+                    start_time,
+                    end_time,
+                })
+            })
+            .collect()
+    }
+
     /// Results `endTasks` reports: not yet completed and not skipped
     pub(super) fn results_to_report<'a>(
         &self,
@@ -322,8 +340,9 @@ impl Orchestrator {
                 let statuses = self.status_updates(&results);
                 let to_report = self.results_to_report(results.iter().map(|(r, _)| r));
                 if !to_report.is_empty() {
+                    let times = self.take_reported_times(&to_report);
                     self.calls()
-                        .end_tasks(&to_report, &statuses, group_id)
+                        .end_tasks(&to_report, &statuses, &times, group_id)
                         .await?;
                     self.end_life_cycle_tasks(&to_report, &to_report, group_id);
                 } else if !statuses.is_empty() {

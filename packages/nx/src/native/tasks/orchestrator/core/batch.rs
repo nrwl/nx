@@ -1,15 +1,34 @@
 //! Port of `applyFromCacheOrRunBatch` and its waves. `batch_worker` runs the
-//! worker. Rendering its output stays in JS.
+//! worker, and `batch_output` renders what it reports.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use crate::native::tasks::types::TaskGraphEdge;
 
 use super::super::graph::{IndexedTaskGraph, TaskIdx};
-use super::super::host::{BatchGraphPayload, BatchStart, TaskResult, TaskStatus};
+use super::super::host::{BatchFork, EdgePayload, TaskResult, TaskStatus};
 use super::super::schedule::ScheduledBatch;
+use super::super::terminal::Entry;
 use super::Orchestrator;
+use crate::native::tui::lifecycle::{BatchInfo, BatchStatus};
+
+/// `mintBatchCapturePath`'s key: unique within the process and across runs
+fn batch_capture_key(batch_id: &str) -> String {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut name = String::with_capacity(batch_id.len());
+    for c in batch_id.chars() {
+        match c.is_ascii_alphanumeric() {
+            true => name.push(c),
+            false if !name.ends_with('-') => name.push('-'),
+            false => {}
+        }
+    }
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let nonce: [u8; 4] = rand::random();
+    let nonce: String = nonce.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{name}-{}-{seq}-{nonce}", std::process::id())
+}
 
 /// `Batch.taskGraph`: edges are aligned with `tasks`
 #[derive(Debug, Clone)]
@@ -125,28 +144,44 @@ impl BatchGraph {
             .collect()
     }
 
-    pub fn payload(&self, graph: &IndexedTaskGraph) -> BatchGraphPayload {
-        let id = |t: TaskIdx| graph.id(t).to_string();
-        let mut dependencies = HashMap::new();
-        let mut continuous_dependencies = HashMap::new();
-        for (i, &t) in self.tasks.iter().enumerate() {
-            dependencies.insert(id(t), self.dependencies[i].iter().map(Into::into).collect());
-            continuous_dependencies.insert(
-                id(t),
-                self.continuous_dependencies[i]
-                    .iter()
-                    .map(Into::into)
-                    .collect(),
-            );
+    /// The `batchTaskGraph` `forkProcessForBatch` sends, as JSON, with each
+    /// task's own
+    fn task_graph_json(
+        &self,
+        graph: &IndexedTaskGraph,
+        task_json: impl Fn(TaskIdx) -> Option<String>,
+    ) -> Result<String, String> {
+        let id = |t: TaskIdx| serde_json::to_string(graph.id(t)).expect("a string");
+        let edges = |all: &[Vec<TaskGraphEdge>]| {
+            let by_task: Vec<String> = self
+                .tasks
+                .iter()
+                .zip(all)
+                .map(|(&t, edges)| {
+                    let edges: Vec<EdgePayload> = edges.iter().map(Into::into).collect();
+                    format!(
+                        "{}:{}",
+                        id(t),
+                        serde_json::to_string(&edges).expect("edges")
+                    )
+                })
+                .collect();
+            format!("{{{}}}", by_task.join(","))
+        };
+        let mut tasks = Vec::with_capacity(self.tasks.len());
+        for &t in &self.tasks {
+            let json = task_json(t)
+                .ok_or_else(|| format!("{} was not readied to run in a batch", graph.id(t)))?;
+            tasks.push(format!("{}:{json}", id(t)));
         }
-        BatchGraphPayload {
-            id: self.id.clone(),
-            executor_name: self.executor_name.clone(),
-            task_ids: self.tasks.iter().map(|&t| id(t)).collect(),
-            dependencies,
-            continuous_dependencies,
-            roots: self.roots.iter().map(|&t| id(t)).collect(),
-        }
+        let roots: Vec<String> = self.roots.iter().map(|&t| id(t)).collect();
+        Ok(format!(
+            r#"{{"tasks":{{{}}},"dependencies":{},"continuousDependencies":{},"roots":[{}]}}"#,
+            tasks.join(","),
+            edges(&self.dependencies),
+            edges(&self.continuous_dependencies),
+            roots.join(",")
+        ))
     }
 }
 
@@ -172,9 +207,13 @@ impl Orchestrator {
         if let Some(life_cycles) = &self.config.life_cycles {
             life_cycles.register_running_batch(&task_ids);
         }
-        self.calls()
-            .register_running_batch(&batch.id, &batch.executor_name, &task_ids)
-            .await?;
+        if let Some(tui) = &self.config.tui {
+            let info = BatchInfo {
+                executor_name: batch.executor_name.clone(),
+                task_ids,
+            };
+            tui.register_running_batch(batch.id.clone(), info)?;
+        }
 
         // Each wave restores or runs what it can; what is held back goes again
         let mut results = vec![];
@@ -215,9 +254,13 @@ impl Orchestrator {
                 Some(TaskStatus::Failure | TaskStatus::Skipped)
             )
         });
-        self.calls()
-            .set_batch_status(&batch.id, !has_failures)
-            .await?;
+        if let Some(tui) = &self.config.tui {
+            let status = match has_failures {
+                true => BatchStatus::Failure,
+                false => BatchStatus::Success,
+            };
+            tui.set_batch_status(batch.id.clone(), status)?;
+        }
         Ok(results)
     }
 
@@ -403,23 +446,61 @@ impl Orchestrator {
         self: &Rc<Self>,
         batch: &BatchGraph,
     ) -> anyhow::Result<Vec<TaskResult>> {
-        let payload = batch.payload(&self.graph);
-        let mut fork = match self.calls().start_batch(&payload).await? {
-            BatchStart { stopped: true, .. } => return self.stopped_batch_results(batch).await,
-            BatchStart {
-                fork: Some(fork), ..
-            } => fork,
-            _ => anyhow::bail!("startBatch returned no worker for {}", batch.id),
-        };
-        if !self.captures_batch_output() {
-            fork.capture_path = None;
-        }
         // Cleanup may have run meanwhile, and would never kill a worker forked now
         if self.stop_requested() {
             return self.stopped_batch_results(batch).await;
         }
+        let fork = self.batch_fork(batch).await?;
+        if self.stop_requested() {
+            return self.stopped_batch_results(batch).await;
+        }
+        self.log_batch_start(batch);
         let end = self.fork_batch_worker(batch, fork).await;
         self.finish_batch(batch, end).await
+    }
+
+    /// `forkProcessForBatch`'s fork, and the capture `BatchProcess` writes
+    /// where the output is not printed as it comes
+    async fn batch_fork(self: &Rc<Self>, batch: &BatchGraph) -> anyhow::Result<BatchFork> {
+        let Some(worker) = &self.config.batch_worker else {
+            anyhow::bail!("Nx did not ready {} to run as a batch", batch.id);
+        };
+        let full_task_graph = self
+            .fork_task_graph()
+            .await
+            .map_err(|e| anyhow::anyhow!(e))?;
+        let task_graph = batch
+            .task_graph_json(&self.graph, |t| self.statics[t].batch_task_json.clone())
+            .map_err(|e| anyhow::anyhow!(e))?;
+        let message = format!(
+            r#"{{"type":0,"executorName":{},"projectGraph":{},"batchTaskGraph":{task_graph},"fullTaskGraph":{full_task_graph}}}"#,
+            serde_json::to_string(&batch.executor_name)?,
+            worker.project_graph,
+        );
+        let mut env = worker.env.clone();
+        env.insert("NX_FORKED_TASK_EXECUTOR".into(), "true".into());
+        Ok(BatchFork {
+            argv: worker.argv.clone(),
+            cwd: self.config.fork_cwd.clone(),
+            env,
+            message,
+            capture_path: self
+                .captures_batch_output()
+                .then(|| self.cache.batch_output_path(&batch_capture_key(&batch.id))),
+        })
+    }
+
+    /// `logBatchStart`
+    fn log_batch_start(&self, batch: &BatchGraph) {
+        let command = match batch.tasks[..] {
+            [t] => self.printed_command(t),
+            _ => String::new(),
+        };
+        self.calls().0.terminal(Entry::BatchStart {
+            executor: &batch.executor_name,
+            count: batch.tasks.len(),
+            command: &command,
+        });
     }
 
     /// What a killed worker reports

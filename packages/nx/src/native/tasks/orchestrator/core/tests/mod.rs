@@ -205,8 +205,8 @@ struct FakeHost {
     task_hashes: RefCell<HashMap<String, String>>,
     /// Every call with its payload
     calls: RefCell<Vec<(String, Value)>>,
-    /// What `startBatch` answers
-    batch_start: Value,
+    /// What a batch's worker is forked with
+    batch_worker: Option<super::BatchWorker>,
     /// How long each `continuousOutput` takes
     chunk_delay: Duration,
     /// Given to the orchestrator
@@ -642,6 +642,45 @@ impl Host for FakeHost {
                 "reportInvocationLoop",
                 json!({ "chain": chain, "taskId": task_id }),
             ),
+            Entry::BatchStart {
+                executor,
+                count,
+                command,
+            } => (
+                "batchStart",
+                json!({ "executor": executor, "count": count, "command": command }),
+            ),
+            Entry::BatchFold {
+                batch_id,
+                label,
+                worst,
+                grouping,
+                log,
+                trailer,
+                redirects,
+            } => {
+                use std::io::Read;
+                let log = log.map(|log| match log {
+                    Ok(mut file) => {
+                        let mut text = String::new();
+                        file.0.read_to_string(&mut text).unwrap();
+                        json!(text)
+                    }
+                    Err(e) => json!({ "error": e }),
+                });
+                (
+                    "batchFold",
+                    json!({
+                        "batchId": batch_id,
+                        "label": label,
+                        "worst": worst,
+                        "grouping": grouping,
+                        "log": log,
+                        "trailer": trailer,
+                        "redirects": redirects,
+                    }),
+                )
+            }
         };
         let ids = task_ids(&payload);
         self.calls.borrow_mut().push((kind.to_string(), payload));
@@ -737,18 +776,6 @@ impl Host for FakeHost {
                     }
                     self.set_hashes.borrow_mut().extend(hashes.iter().cloned());
                     Value::Null
-                }
-                "startBatch" => self.batch_start.clone(),
-                "batchTaskResult" => {
-                    let message: Value =
-                        serde_json::from_str(payload["message"].as_str().unwrap()).unwrap();
-                    batch_report(message["task"].as_str().unwrap(), &message["result"])
-                }
-                "batchResults" => {
-                    let message: Value =
-                        serde_json::from_str(payload["message"].as_str().unwrap()).unwrap();
-                    let results = message["results"].as_object().unwrap();
-                    results.iter().map(|(id, r)| batch_report(id, r)).collect()
                 }
                 "forkTaskGraph" => json!(r#"{"g":1}"#),
                 "continuousOutput" => {
@@ -960,6 +987,7 @@ fn orchestrator(
                 direct_output: id.contains("-direct"),
                 ultracache_off: id.contains("untraced"),
                 ready_when,
+                batch_task_json: Some(format!(r#"{{"id":"{id}"}}"#)),
             }
         })
         .collect();
@@ -1013,6 +1041,7 @@ fn orchestrator(
         waited_producers: host.waited_producers.clone(),
         producer_waits: host.producer_waits.clone(),
         life_cycles: host.life_cycles.clone(),
+        batch_worker: host.batch_worker.clone(),
         ..Default::default()
     };
     if let Some(configure) = host.configure {
@@ -1716,33 +1745,27 @@ fn output_of(result: &Value) -> &str {
     result["terminalOutput"].as_str().unwrap()
 }
 
-/// What `batchTaskResult` and `batchResults` make of a worker's result
-fn batch_report(task: &str, result: &Value) -> Value {
-    json!({
-        "taskId": task,
-        "success": result["success"].as_bool().unwrap_or(false),
-        "status": result["status"],
-        "terminalOutput": result["terminalOutput"],
-        "startTime": result["startTime"],
-        "endTime": result["endTime"],
-    })
+/// A batch worker that is `script`, reading and writing the channel on fd 3
+fn batch_worker(script: &str) -> super::BatchWorker {
+    super::BatchWorker {
+        argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+        env: HashMap::from([("PATH".into(), std::env::var("PATH").unwrap_or_default())]),
+        project_graph: r#"{"p":1}"#.into(),
+    }
 }
 
-fn worker_json(script: &str) -> Value {
-    json!({
-        "argv": ["/bin/sh", "-c", script],
-        "cwd": "/",
-        "env": { "PATH": std::env::var("PATH").unwrap_or_default() },
-        "message": r#"{"type":0}"#,
-        "capturePath": null,
-    })
-}
-
-/// What `finish_batch` had JS render; Rust writes none of it itself
+/// What a batch rendered: `{ fold }` or `{ print }`, in order
 fn renders(host: &FakeHost) -> Vec<Value> {
     assert!(calls_of(host, "writeTaskOutput").is_empty());
-    assert!(calls_of(host, "printTaskTerminalOutput").is_empty());
-    calls_of(host, "renderBatch")
+    host.calls
+        .borrow()
+        .iter()
+        .filter_map(|(kind, payload)| match kind.as_str() {
+            "batchFold" => Some(json!({ "fold": payload })),
+            "printTaskTerminalOutput" => Some(json!({ "print": payload })),
+            _ => None,
+        })
+        .collect()
 }
 
 fn grouped_batch(tasks: &[(&str, &[&str])]) -> (Rc<FakeHost>, Rc<Orchestrator>) {
@@ -1763,7 +1786,7 @@ fn ended(message: Option<&str>, error: Option<&str>, capture: &std::path::Path) 
 
 const REPORTS: &str = r#"
     read -r line <&3
-    [ "$line" = '{"type":0}' ] || exit 9
+    case "$line" in '{"type":0'*) ;; *) exit 9 ;; esac
     echo out; echo err >&2
     echo '{"type":1,"task":"a","result":{"success":true}}' >&3
     echo '{"custom":1}' >&3
@@ -1809,8 +1832,8 @@ fn a_batch_worker_reports_over_its_channel_and_its_output_is_captured() {
     // Dropped once the results are in
     assert!(!captured.contains("after"), "{captured}");
     assert_eq!(
-        calls_of(&host, "batchTaskResult"),
-        [json!({ "message": r#"{"type":1,"task":"a","result":{"success":true}}"# })]
+        calls_of(&host, "setTaskStatuses"),
+        [json!({ "statuses": [{ "taskId": "a", "status": "success", "display": null }] })]
     );
     assert_eq!(
         calls_of(&host, "sendToParent"),

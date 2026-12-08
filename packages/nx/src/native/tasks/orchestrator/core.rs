@@ -31,7 +31,7 @@ use super::graph::{IndexedTaskGraph, OrchestratorTask, TaskIdx};
 use super::hashing::TaskHashing;
 use super::host::{
     CachedTask, DisplayStatus, HashedTask, Host, HostCalls, PostRun, RecordedOutputs,
-    RemoteCacheKind, StatusUpdate, TaskResult, TaskStatus,
+    RemoteCacheKind, StatusUpdate, TaskResult, TaskStatus, TaskTimes,
 };
 use super::life_cycles::{EndedTask, now_ms};
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
@@ -113,6 +113,19 @@ pub struct TaskStatic {
     pub ultracache_off: bool,
     /// What `getReadyWhenInputs` reads, when JSON carries it exactly
     pub ready_when: Option<Arc<ReadyWhenInputs>>,
+    /// The task as `pruneTaskGraph` leaves it, as JSON, where it may batch
+    pub batch_task_json: Option<String>,
+}
+
+/// What a batch's worker is forked with, given where anything may batch
+#[derive(Debug, Clone)]
+pub struct BatchWorker {
+    /// `forkedNodeArgv(workerPath)`
+    pub argv: Vec<String>,
+    /// `getEnvVariablesForBatchProcess`
+    pub env: HashMap<String, String>,
+    /// The project graph, as JSON
+    pub project_graph: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -173,6 +186,7 @@ pub struct OrchestratorConfig {
     pub fork_argv: Vec<String>,
     /// Where forked executors run
     pub fork_cwd: String,
+    pub batch_worker: Option<BatchWorker>,
 }
 
 type SharedHash = Shared<LocalBoxFuture<'static, Result<Option<String>, String>>>;
@@ -193,6 +207,10 @@ struct State {
     completed_order: Vec<TaskIdx>,
     /// Each task's start and end, as its JS `Task` carries them
     times: HashMap<TaskIdx, (Option<f64>, Option<f64>)>,
+    /// Times a batch worker reported, until `endTasks` hands them to JS
+    reported_times: HashMap<TaskIdx, (Option<f64>, Option<f64>)>,
+    /// `batchOutputAvailable`'s calls, made once the run ends
+    batch_logs: Vec<(String, String)>,
     pending_workers: HashMap<u64, SharedUnit>,
     /// Group of each worker that may give its slot back early, until it does
     worker_slots: HashMap<TaskIdx, usize>,
@@ -456,6 +474,11 @@ impl Orchestrator {
         };
         let ms = |at: Instant| at.elapsed().as_secs_f64() * 1000.0;
         Some((ms(start), ms(end)))
+    }
+
+    /// Each batch log `batchOutputAvailable` hears of: its batch and path
+    pub fn take_batch_logs(&self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.st().batch_logs)
     }
 
     pub fn completed_tasks(&self) -> Vec<(String, TaskStatus)> {
@@ -1119,9 +1142,20 @@ impl Orchestrator {
         now
     }
 
-    /// The times JS set on a task from what it was told
+    /// `getPrintableCommandArgsForTask(task).join(' ')`, without the overrides
+    /// where JS could not read them
+    pub(super) fn printed_command(&self, task: TaskIdx) -> String {
+        let t = &self.graph.tasks[task];
+        let json = self.statics[task].fork_message.as_deref();
+        json.and_then(|json| printable_command(t, json))
+            .unwrap_or_else(|| format!("run {}:{}", t.project, t.target))
+    }
+
+    /// A batch worker's times for a task, which JS's `Task` gets at `endTasks`
     pub(super) fn set_times(&self, task: TaskIdx, start: Option<f64>, end: Option<f64>) {
-        self.st().times.insert(task, (start, end));
+        let mut st = self.st();
+        st.times.insert(task, (start, end));
+        st.reported_times.insert(task, (start, end));
     }
 
     // endregion

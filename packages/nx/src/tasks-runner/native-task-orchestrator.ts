@@ -3,7 +3,6 @@ import * as pc from 'picocolors';
 import { defaultMaxListeners } from 'events';
 import { performance } from 'perf_hooks';
 import type { OutputStyle } from '../command-line/yargs-utils/shared-options';
-import type { TaskResult as BatchTaskResult } from '../config/misc-interfaces';
 import type { NxJsonConfiguration } from '../config/nx-json';
 import type { ProjectGraph } from '../config/project-graph';
 import type { Task, TaskGraph } from '../config/task-graph';
@@ -16,7 +15,6 @@ import {
   type TaskHasher,
 } from '../hasher/task-hasher';
 import {
-  BatchStatus,
   type CachedOutputs,
   type HostCall,
   AppLifeCycle,
@@ -40,7 +38,6 @@ import { readProjectsConfigurationFromProjectGraph } from '../project-graph/proj
 import type { NxArgs } from '../utils/command-line-utils';
 import { getDbConnection, getLocalDbConnection } from '../utils/db-connection';
 import { signalToCode } from '../utils/exit-codes';
-import { isErrorLike } from '../utils/is-error-like';
 import { SchemaError } from '../utils/params';
 import {
   isStaticOutputStyle,
@@ -56,7 +53,6 @@ import { shareTerminal, unshareTerminal } from './native-terminal';
 import type { DefaultTasksRunnerOptions } from './default-tasks-runner';
 import {
   ForkedProcessTaskRunner,
-  logBatchStart,
   workerPath,
 } from './forked-process-task-runner';
 import { isTuiEnabled } from './is-tui-enabled';
@@ -105,15 +101,12 @@ import {
 } from './task-orchestrator';
 import type { TaskStatus } from './tasks-runner';
 import type { Batch } from './tasks-schedule';
-import { BatchMessageType, type BatchResults } from './batch/batch-messages';
 import { pruneTaskGraph } from './prune-task-graph';
 import { RustLifeCycles } from './life-cycles/rust-life-cycles';
-import { mintBatchCapturePath } from './running-tasks/batch-process';
 import {
   expandInitiatingTasksThroughNoop,
   getExecutorForTask,
   getExecutorNameForTask,
-  getPrintableCommandArgsForTask,
   getTaskHash,
   hashTaskOverrides,
   shouldStreamOutput,
@@ -182,15 +175,12 @@ function dbCache(options: DefaultTasksRunnerOptions): DbCache {
 
 const PERF_LOGGING = readPerfLoggingMode().enabled;
 
-/** A `Batch`, as Rust sends it */
-interface NativeBatch {
-  id: string;
-  executorName: string;
-  taskIds: string[];
-  dependencies: TaskGraph['dependencies'];
-  continuousDependencies: TaskGraph['continuousDependencies'];
-  roots: string[];
-}
+/** The times batch workers reported for the tasks ending */
+type ReportedTimes = {
+  taskId: string;
+  startTime: number | null;
+  endTime: number | null;
+}[];
 
 // Rust cannot hand a forked Node its IPC channel on Windows, so a relay forks
 // it there
@@ -200,41 +190,6 @@ export function forkedNodeArgv(script: string): string[] {
       ? [join(__dirname, 'native-fork-relay.js')]
       : [];
   return [process.execPath, ...relay, ...process.execArgv, script];
-}
-
-/** A batch task's result as Rust resolved it, for `reportBatchTask` */
-interface BatchTaskReported {
-  taskId: string;
-  status: TaskStatus;
-  terminalOutput: string;
-  print: boolean;
-  startTime: number | null;
-  endTime: number | null;
-}
-
-/** What Rust decided to show of a batch, for `renderBatch` */
-interface BatchRender {
-  batchId: string;
-  fold: {
-    label: string;
-    worst: TaskStatus;
-    capturedOutputPath: string | null;
-    trailer: string | null;
-    redirects: { taskId: string; status: Exclude<TaskStatus, 'skipped'> }[];
-  } | null;
-  prints: { taskId: string; status: TaskStatus; terminalOutput: string }[];
-}
-
-/** A batch task's result for Rust, which resolves its status */
-function batchTaskReport(taskId: string, result: BatchTaskResult) {
-  return {
-    taskId,
-    success: !!result.success,
-    status: result.status ?? null,
-    terminalOutput: result.terminalOutput ?? null,
-    startTime: result.startTime ?? null,
-    endTime: result.endTime ?? null,
-  };
 }
 
 // `orchestrator:js-sync:*` is the time the handler holds the JS thread before
@@ -352,6 +307,9 @@ export class NativeTaskOrchestrator {
         execPath: process.execPath,
         forkArgv: forkedNodeArgv(this.forkedProcessTaskRunner.cliPath),
         forkCwd: process.cwd(),
+        batchWorker: statics.some((s) => s.batchTaskJson !== undefined)
+          ? this.batchWorker()
+          : undefined,
         parallel: typeof options.parallel === 'number' ? options.parallel : 0,
         bail: !!bail,
         doNotSkipCache:
@@ -433,6 +391,11 @@ export class NativeTaskOrchestrator {
         getExecutorForTask(task, this.projects);
       result.hasBatchImplementation = !!batchImplementationFactory;
       result.preferBatch = !!preferBatch;
+      if (result.hasBatchImplementation && this.mayBatch(!!preferBatch)) {
+        result.batchTaskJson = JSON.stringify(
+          pruneTaskGraph(this.taskGraph).tasks[task.id]
+        );
+      }
       result.readyWhenInputs = this.readyWhenInputs(task, schema);
     } catch (e) {
       result.batchInfoError = errorMessage(e);
@@ -565,10 +528,13 @@ export class NativeTaskOrchestrator {
 
     this.running = true;
     try {
-      const { statuses, execution } = await this.native.run(
+      const { statuses, execution, batchLogs } = await this.native.run(
         discrete,
         continuous
       );
+      for (const { batchId, path } of batchLogs) {
+        this.options.lifeCycle.batchOutputAvailable?.(batchId, path);
+      }
       if (execution) {
         const now = performance.now();
         performance.measure('task-execution', {
@@ -786,7 +752,30 @@ export class NativeTaskOrchestrator {
   }
 
   /** Fixed for the run, and the bulk of every worker's first message */
-  private forkJson: { projectGraph?: string; fullTaskGraph?: string } = {};
+  private forkJson: { fullTaskGraph?: string } = {};
+
+  // As the schedule decides from `--batch` and `NX_BATCH_MODE`
+  private mayBatch(preferBatch: boolean) {
+    const mode = process.env.NX_BATCH_MODE;
+    if (this.options.batch === false || mode === 'false') return false;
+    return preferBatch || this.options.batch === true || mode === 'true';
+  }
+
+  private batchWorker() {
+    const env = getEnvVariablesForBatchProcess(
+      this.options.skipNxCache,
+      this.options.captureStderr
+    );
+    return {
+      argv: forkedNodeArgv(workerPath),
+      env: Object.fromEntries(
+        Object.entries(env).filter(
+          (entry): entry is [string, string] => entry[1] !== undefined
+        )
+      ),
+      projectGraph: JSON.stringify(this.projectGraph),
+    };
+  }
 
   /** The pruned full task graph forked executors get, as JSON */
   private fullTaskGraphJson() {
@@ -795,29 +784,6 @@ export class NativeTaskOrchestrator {
     ));
   }
 
-  private batchTaskGraph(batch: NativeBatch): TaskGraph {
-    return {
-      tasks: Object.fromEntries(batch.taskIds.map((id) => [id, this.task(id)])),
-      dependencies: batch.dependencies,
-      continuousDependencies: batch.continuousDependencies,
-      roots: batch.roots,
-    };
-  }
-
-  /** The `RunTasks` message `forkProcessForBatch` sends, as JSON */
-  private runTasksMessage(executorName: string, batchTaskGraph: TaskGraph) {
-    this.forkJson.projectGraph ??= JSON.stringify(this.projectGraph);
-    return `{"type":${BatchMessageType.RunTasks},"executorName":${JSON.stringify(
-      executorName
-    )},"projectGraph":${this.forkJson.projectGraph},"batchTaskGraph":${JSON.stringify(
-      pruneTaskGraph(batchTaskGraph)
-    )},"fullTaskGraph":${this.fullTaskGraphJson()}}`;
-  }
-  private batchEnv = getEnvVariablesForBatchProcess(
-    this.options.skipNxCache,
-    this.options.captureStderr
-  );
-
   // Rust claimed the row; a release only removes this process's claim
   private releaseRow(taskId: string) {
     this.runningTasksService?.removeRunningTask(taskId);
@@ -825,79 +791,6 @@ export class NativeTaskOrchestrator {
 
   private task(taskId: string): Task {
     return this.taskGraph.tasks[taskId];
-  }
-
-  private batchResults(message: string) {
-    const { results } = JSON.parse(message) as { results: BatchResults };
-    return Object.entries(results).map(([taskId, result]) => {
-      const task = this.task(taskId);
-      task.startTime = result.startTime;
-      task.endTime = result.endTime;
-      return batchTaskReport(taskId, result);
-    });
-  }
-
-  private reportBatchTask({
-    taskId,
-    status,
-    terminalOutput,
-    print,
-    startTime,
-    endTime,
-  }: BatchTaskReported) {
-    const task = this.task(taskId);
-    // Appended first, so the life cycle's print finds the pane filled
-    if (terminalOutput) {
-      this.options.lifeCycle.appendTaskOutput?.(taskId, terminalOutput, false);
-    }
-    if (print) {
-      this.options.lifeCycle.printTaskTerminalOutput?.(
-        task,
-        status,
-        terminalOutput
-      );
-    }
-    task.startTime = startTime ?? undefined;
-    task.endTime = endTime ?? undefined;
-    if (startTime && endTime) {
-      this.options.lifeCycle.setTaskTiming?.(taskId, startTime, endTime);
-    }
-    this.options.lifeCycle.setTaskStatus?.(taskId, parseTaskStatus(status));
-  }
-
-  // Synchronous, as `renderBatchOutputSafely` is, so nothing lands in the fold
-  private renderBatch({ batchId, fold, prints }: BatchRender) {
-    try {
-      if (fold) {
-        output.logBatchGroup(
-          fold.label,
-          {
-            capturedOutputPath: fold.capturedOutputPath ?? undefined,
-            trailer: fold.trailer ?? undefined,
-          },
-          fold.worst
-        );
-        for (const { taskId, status } of fold.redirects) {
-          output.logCommandRedirect(
-            getPrintableCommandArgsForTask(this.task(taskId)).join(' '),
-            status,
-            `(output in "${fold.label}" above)`
-          );
-        }
-      }
-      for (const { taskId, status, terminalOutput } of prints) {
-        this.options.lifeCycle.printTaskTerminalOutput?.(
-          this.task(taskId),
-          status,
-          terminalOutput
-        );
-      }
-    } catch (e) {
-      output.warn({
-        title: `Could not render output for batch ${batchId}`,
-        bodyLines: [isErrorLike(e) ? e.message : String(e)],
-      });
-    }
   }
 
   // What `runTask` does when a run-commands task exits
@@ -1174,12 +1067,19 @@ export class NativeTaskOrchestrator {
     endTasks: async ({
       results,
       statuses,
+      times,
       groupId,
     }: {
       results: OrchestratorTaskResult[];
       statuses: NativeStatusUpdate[];
+      times: ReportedTimes;
       groupId: number;
     }) => {
+      for (const { taskId, startTime, endTime } of times) {
+        const task = this.task(taskId);
+        task.startTime = startTime ?? undefined;
+        task.endTime = endTime ?? undefined;
+      }
       await this.options.lifeCycle.endTasks?.(
         results.map((r) => this.toTaskResult(r)),
         { groupId }
@@ -1236,6 +1136,7 @@ export class NativeTaskOrchestrator {
       record,
       end,
       statuses,
+      times,
       groupId,
     }: {
       results: OrchestratorTaskResult[];
@@ -1250,6 +1151,7 @@ export class NativeTaskOrchestrator {
       record: { taskId: string; files?: OutputFile[] }[];
       end: OrchestratorTaskResult[];
       statuses: NativeStatusUpdate[];
+      times: ReportedTimes;
       groupId: number;
     }) => {
       if (replayed) {
@@ -1290,6 +1192,7 @@ export class NativeTaskOrchestrator {
             terminalOutput: outputs.get(r.taskId),
           })),
           statuses,
+          times,
           groupId,
         });
       } else {
@@ -1299,88 +1202,12 @@ export class NativeTaskOrchestrator {
 
     forkTaskGraph: async () => this.fullTaskGraphJson(),
 
-    registerRunningBatch: async ({
-      batchId,
-      executorName,
-      taskIds,
-    }: {
-      batchId: string;
-      executorName: string;
-      taskIds: string[];
-    }) => {
-      this.options.lifeCycle.registerRunningBatch?.(batchId, {
-        executorName,
-        taskIds,
-      });
-    },
-
-    startBatch: async ({ batch }: { batch: NativeBatch }) => {
-      // A stop can land after Rust's own check; a worker forked after cleanup
-      // would never be killed
-      if (this.stopRequested) {
-        return { stopped: true };
-      }
-      const taskGraph = this.batchTaskGraph(batch);
-      logBatchStart(batch.executorName, taskGraph);
-      return {
-        fork: {
-          argv: forkedNodeArgv(workerPath),
-          cwd: process.cwd(),
-          env: { ...this.batchEnv, NX_FORKED_TASK_EXECUTOR: 'true' },
-          message: this.runTasksMessage(batch.executorName, taskGraph),
-          // Rust uses it where the output is not printed as it comes
-          capturePath: mintBatchCapturePath(batch.id),
-        },
-      };
-    },
-
-    // A worker's messages come as the JSON it sent: Rust's parse would
-    // reject a lone surrogate and reorder keys
-    batchTaskResult: async ({ message }: { message: string }) => {
-      const { task, result } = JSON.parse(message) as {
-        task: string;
-        result: BatchTaskResult;
-      };
-      return batchTaskReport(task, result);
-    },
-
-    batchResults: async ({ message }: { message: string }) =>
-      this.batchResults(message),
-
-    reportBatchTask: async (report: BatchTaskReported) =>
-      this.reportBatchTask(report),
-
-    batchOutputAvailable: async ({
-      batchId,
-      path,
-    }: {
-      batchId: string;
-      path: string;
-    }) => {
-      this.options.lifeCycle.batchOutputAvailable?.(batchId, path);
-    },
-
-    renderBatch: async (render: BatchRender) => this.renderBatch(render),
-
     sendToParent: async ({ message }: { message: string }) => {
       process.send?.(JSON.parse(message));
     },
 
     exitProcess: async ({ code }: { code: number }) => {
       process.exit(code);
-    },
-
-    setBatchStatus: async ({
-      batchId,
-      success,
-    }: {
-      batchId: string;
-      success: boolean;
-    }) => {
-      this.options.lifeCycle.setBatchStatus?.(
-        batchId,
-        success ? BatchStatus.Success : BatchStatus.Failure
-      );
     },
 
     setTaskReadiness: async ({

@@ -48,6 +48,7 @@ impl From<ScheduleFacts> for TaskStatic {
             direct_output: false,
             ultracache_off: false,
             ready_when: None,
+            batch_task_json: None,
         }
     }
 }
