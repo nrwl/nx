@@ -20,7 +20,7 @@ use crate::native::tasks::running_tasks_service::TaskReadiness;
 use nx_js_value::JsValue;
 
 use super::super::graph::TaskIdx;
-use super::super::host::{DisplayStatus, TaskResult, TaskStatus};
+use super::super::host::{TaskResult, TaskStatus, TuiTaskStatus};
 use super::super::ready_when::{
     self, NormalizeError, NormalizedReadyWhen, ReadyCheck, ReadyWhenData,
 };
@@ -421,7 +421,7 @@ impl Orchestrator {
         self.pre_run_steps(&[task], group_id).await?;
         if self.config.tui_enabled {
             self.calls()
-                .set_task_status(&id, TaskStatus::Success, Some(DisplayStatus::Shared))
+                .set_task_status(&id, TaskStatus::Success, Some(TuiTaskStatus::Shared))
                 .await?;
         }
 
@@ -799,7 +799,7 @@ impl Orchestrator {
         let ended_at = self.stamp_end_time(task);
         self.calls().set_end_time(&id, ended_at).await?;
         let (status, display) = match reason {
-            StopReason::Fulfilled => (TaskStatus::Success, Some(DisplayStatus::Stopped)),
+            StopReason::Fulfilled => (TaskStatus::Success, Some(TuiTaskStatus::Stopped)),
             StopReason::Crashed => (TaskStatus::Failure, None),
             StopReason::Interrupted => (TaskStatus::Stopped, None),
         };
