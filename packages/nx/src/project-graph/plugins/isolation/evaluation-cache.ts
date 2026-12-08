@@ -57,8 +57,7 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  * returning to an earlier key (for example a different nx.json or environment)
  * can hit again. What a result depended on:
  *
- * - the plugin's identity and options, the workspace root, `nx.json`, the
- *   `NX_*` environment and
+ * - the plugin's identity and options, `nx.json`, the `NX_*` environment and
  *   the variables the worker read, or the whole environment once it enumerated
  *   it or started a child, less the variables that never reach the daemon;
  * - the hook's arguments: for `createNodes` the exact config files its pattern
@@ -88,9 +87,8 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  * are not inputs, because every call rewrites them.
  *
  * Entries live in the workspace data directory and hold on another machine
- * that restores it under the same workspace root. A plugin can derive its
- * result from where the workspace is, so a different root never hits. Paths
- * are stored relative to the workspace or
+ * that restores it, except one whose result names the workspace root, which
+ * holds only under that root. Paths are stored relative to the workspace or
  * the home directory, or absolute otherwise, and each file keeps its stat,
  * checked first, and a portable part checked when the stat differs: the
  * package version for a file in a package installed outside the workspace, its
@@ -690,12 +688,7 @@ export class LoadResultCache<T> {
   }
 
   private key(env: EnvReads): string {
-    return hashArray([
-      ...this.identity,
-      workspaceRoot,
-      ...nxEnv(),
-      ...envInputs(env),
-    ]);
+    return hashArray([...this.identity, ...nxEnv(), ...envInputs(env)]);
   }
 
   private read():
@@ -758,6 +751,8 @@ interface HookEntry extends Fingerprints {
   env: EnvReads;
   /** The plugin's own cache files, as the call that stored this entry left them. */
   pluginCaches: Array<[path: string, fingerprint: string]>;
+  /** The workspace root, when the result names it and so only holds there. */
+  root?: string;
 }
 
 export type CachedHook =
@@ -794,7 +789,6 @@ class HookCache<T, Extra extends object = object> {
   private key(scope: string[], env: EnvReads): string {
     return hashArray([
       ...this.identity,
-      workspaceRoot,
       ...scope,
       ...nxEnv(),
       ...envInputs(env),
@@ -883,11 +877,19 @@ class HookCache<T, Extra extends object = object> {
     const entries = this.readEntries();
     for (const [i, entry] of entries.entries()) {
       const log = i === 0;
+      if (entry.root !== undefined && entry.root !== workspaceRoot) {
+        if (log) {
+          logger.verbose(
+            `[plugin-evaluation-cache] ${this.plugin}: its result names another workspace root`
+          );
+        }
+        continue;
+      }
       const keyScope = typeof scope === 'function' ? scope(entry) : scope;
       if (!entry.env || entry.key !== this.key(keyScope, entry.env)) {
         if (log) {
           logger.verbose(
-            `[plugin-evaluation-cache] ${this.plugin}: its arguments, the workspace root, nx.json, the plugin's options or an environment variable it read changed`
+            `[plugin-evaluation-cache] ${this.plugin}: its arguments, nx.json, the plugin's options or an environment variable it read changed`
           );
         }
         continue;
@@ -990,6 +992,7 @@ class HookCache<T, Extra extends object = object> {
         const fp = cacheFingerprint(path);
         return fp ? [[toStored(path), fp] as [string, string]] : [];
       }),
+      ...(namesWorkspaceRoot(result) ? { root: workspaceRoot } : {}),
     };
     const stored = { ...entry, ...(await extra(result)) };
     // One entry per key, the newest few, so returning to an earlier key (for
@@ -1054,6 +1057,17 @@ class HookCache<T, Extra extends object = object> {
       }
     }
   }
+}
+
+/**
+ * Whether a result spells out the workspace root, as an absolute path in a
+ * target's options does, so it may be wrong in a copy of the workspace.
+ */
+function namesWorkspaceRoot(result: unknown): boolean {
+  const json = JSON.stringify(result) ?? '';
+  return [workspaceRoot, workspaceRoot.split(sep).join('/')].some((root) =>
+    json.includes(JSON.stringify(root).slice(1, -1))
+  );
 }
 
 function contextScope(context: { nxJsonConfiguration?: unknown }): string[] {
