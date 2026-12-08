@@ -47,7 +47,8 @@ pub type SubscriptionCallback = Arc<dyn Fn(SubscriptionEvent) + Send + Sync>;
 struct Subscriber {
     callback: SubscriptionCallback,
     config: Option<FileWatcherConfig>,
-    /// Set once the daemon has this subscription. Only registered
+    /// Set once the daemon has this subscription: on its acknowledgement for
+    /// a file watcher, after the send for a graph listener. Only registered
     /// subscribers are replayed onto a new channel; one still registering
     /// sends its own registration.
     registered: bool,
@@ -563,8 +564,8 @@ impl DaemonClient {
                     handler(pid.or_else(|| discovery::process_id(&self.inner.options.daemon_dir)));
                 }
                 let writer = channel.install(connection, self);
-                // Other subscribers here mean a reconnect is under way, and
-                // this connection replaces the one it would have made.
+                // Registered subscribers here are waiting on a reconnect this
+                // connection replaces; unregistered ones send their own.
                 channel.take_over_reconnect(&writer, self, id).await?;
                 writer
             }
