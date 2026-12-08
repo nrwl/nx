@@ -14,6 +14,7 @@ use super::core::{StaticOracle, TaskStatic};
 use super::graph::{IndexedTaskGraph, TaskIdx};
 use super::schedule;
 use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::utils::count_dependents;
 use crate::native::tasks::types::TaskGraph;
 use napi::bindgen_prelude::External;
 
@@ -110,11 +111,14 @@ impl TasksSchedule {
     }
 
     #[napi]
-    pub fn init(
-        &mut self,
-        estimated_task_timings: HashMap<String, f64>,
-        project_dependencies: HashMap<String, f64>,
-    ) {
+    pub fn init(&mut self, estimated_task_timings: HashMap<String, f64>) {
+        let projects = self
+            .schedule
+            .graph()
+            .tasks
+            .iter()
+            .map(|t| t.target.project.as_str());
+        let project_dependencies = count_dependents(&self.project_graph, projects);
         self.schedule
             .init(estimated_task_timings, project_dependencies);
     }
