@@ -183,80 +183,77 @@ public static class TestClassScanner
             source.Contains("DiscoverInternals", StringComparison.Ordinal) &&
             DeclaresAssemblyDiscoverInternals(source, options));
 
-        var units = new ConcurrentBag<TestUnit>();
-        var skippedNested = 0;
-        var skippedGeneric = 0;
-        var skippedUnrunnable = 0;
-        var skippedNoOwnMethod = 0;
-
+        var declarations = new ConcurrentBag<ClassDeclarationSyntax>();
         Parallel.ForEach(materialized, source =>
         {
-            var exclusions = new Exclusions();
-            foreach (var unit in ScanSource(
-                source, splitBy, assemblyDoNotParallelize, assemblyDiscoverInternals, exclusions, options))
+            var root = CSharpSyntaxTree.ParseText(source, options).GetCompilationUnitRoot();
+            foreach (var declaration in root.DescendantNodes().OfType<ClassDeclarationSyntax>())
             {
-                units.Add(unit);
+                declarations.Add(declaration);
             }
-
-            Interlocked.Add(ref skippedNested, exclusions.Nested);
-            Interlocked.Add(ref skippedGeneric, exclusions.Generic);
-            Interlocked.Add(ref skippedUnrunnable, exclusions.Unrunnable);
-            Interlocked.Add(ref skippedNoOwnMethod, exclusions.NoOwnMethod);
         });
 
-        // Deduplicating by Id is what collapses `partial` classes declared
-        // across several files into a single class unit, while still letting
-        // their methods surface as distinct method units.
-        //
-        // Ordering must be deterministic: target names derive from these, and
-        // an unstable order would change the project graph hash on every run.
-        var merged = units
+        // C# merges a partial class's attributes, modifiers and members across
+        // all of its declarations, so each class is judged as a whole: one half
+        // may carry [TestClass] or `public` while another declares the tests.
+        var exclusions = new Exclusions();
+        var classUnits = declarations
+            .GroupBy(ClassKey, StringComparer.Ordinal)
+            .SelectMany(group => ScanClass(
+                [.. group], splitBy, assemblyDoNotParallelize, assemblyDiscoverInternals, exclusions))
+            .ToList();
+
+        // Overloads share a FullyQualifiedName filter, so they collapse into one
+        // method unit. Ordering must be deterministic: target names derive from
+        // these, and an unstable order would change the project graph hash on
+        // every run.
+        var units = classUnits
             .GroupBy(unit => unit.Id, StringComparer.Ordinal)
-            .Select(group => group.Aggregate(MergeDuplicates))
+            .Select(group => group.First() with
+            {
+                DoNotParallelize = group.Any(unit => unit.DoNotParallelize)
+            })
             .OrderBy(unit => unit.Id, StringComparer.Ordinal)
             .ToList();
 
-        // A class unit with no runnable signal on any of its partial halves is
-        // dropped only here, after merging — one half might declare the test
-        // method or base list that justifies the other.
-        skippedUnrunnable += merged.Count(unit => !unit.HasRunnableMembers);
-
         return new TestDiscoveryResult
         {
-            Units = [.. merged.Where(unit => unit.HasRunnableMembers)],
-            SkippedNested = skippedNested,
-            SkippedGeneric = skippedGeneric,
-            SkippedUnrunnable = skippedUnrunnable,
-            SkippedNoOwnMethod = skippedNoOwnMethod
+            Units = units,
+            SkippedNested = exclusions.Nested,
+            SkippedGeneric = exclusions.Generic,
+            SkippedUnrunnable = exclusions.Unrunnable,
+            SkippedNoOwnMethod = exclusions.NoOwnMethod
         };
     }
 
-    /// <summary>Per-file tally of test classes and methods left out.</summary>
+    /// <summary>Tally of test classes and methods left out.</summary>
     private sealed class Exclusions
     {
         public int Nested;
         public int Generic;
         public int Unrunnable;
 
-        /// <summary>
-        /// Method mode only. Tallied per file, so a partial class with no local
-        /// test method on either half counts twice — a known imprecision in an
-        /// informational count, not in what gets split.
-        /// </summary>
+        /// <summary>Method mode only.</summary>
         public int NoOwnMethod;
     }
 
     /// <summary>
-    /// Two declarations of the same unit (partial class halves) may disagree
-    /// about their attributes; take the union so a <c>[DoNotParallelize]</c> on
-    /// either half is honored, and so a class unit is kept if either half shows
-    /// a sign of having something runnable.
+    /// Identifies a class across its partial declarations: namespace,
+    /// containing types, name and arity.
     /// </summary>
-    private static TestUnit MergeDuplicates(TestUnit left, TestUnit right) => left with
+    private static string ClassKey(ClassDeclarationSyntax declaration)
     {
-        DoNotParallelize = left.DoNotParallelize || right.DoNotParallelize,
-        HasRunnableMembers = left.HasRunnableMembers || right.HasRunnableMembers
-    };
+        var containingTypes = declaration.Ancestors()
+            .OfType<TypeDeclarationSyntax>()
+            .Reverse()
+            .Select(type => $"{type.Identifier.ValueText}`{type.Arity}");
+
+        return string.Join('+', [
+            GetNamespace(declaration),
+            .. containingTypes,
+            $"{declaration.Identifier.ValueText}`{declaration.Arity}"
+        ]);
+    }
 
     private static bool DeclaresAssemblyDoNotParallelize(string source, CSharpParseOptions options) =>
         CSharpSyntaxTree.ParseText(source, options)
@@ -272,119 +269,34 @@ public static class TestClassScanner
             .Where(list => list.Target?.Identifier.ValueText == "assembly")
             .Any(list => HasAttribute(list, "DiscoverInternals"));
 
-    private static IEnumerable<TestUnit> ScanSource(
-        string source,
+    /// <summary>
+    /// Produces the units for one class, given every partial declaration of it.
+    /// </summary>
+    private static IEnumerable<TestUnit> ScanClass(
+        IReadOnlyList<ClassDeclarationSyntax> parts,
         SplitBy splitBy,
         bool assemblyDoNotParallelize,
         bool assemblyDiscoverInternals,
-        Exclusions exclusions,
-        CSharpParseOptions options)
-    {
-        var root = CSharpSyntaxTree.ParseText(source, options).GetCompilationUnitRoot();
-
-        foreach (var declaration in root.DescendantNodes().OfType<ClassDeclarationSyntax>())
-        {
-            if (!IsAtomizableTestClass(declaration, assemblyDiscoverInternals, exclusions))
-            {
-                continue;
-            }
-
-            var classDoNotParallelize =
-                assemblyDoNotParallelize || HasAttribute(declaration.AttributeLists, "DoNotParallelize");
-
-            var ns = GetNamespace(declaration);
-            var className = declaration.Identifier.ValueText;
-
-            if (splitBy == SplitBy.Class)
-            {
-                yield return new TestUnit
-                {
-                    Namespace = ns,
-                    ClassName = className,
-                    DoNotParallelize = classDoNotParallelize,
-                    // A local test method is direct evidence; a base list is the
-                    // only signal available for tests inherited from a shared
-                    // base, which this syntax-only pass cannot see into.
-                    // ScanSources drops the unit only if no partial half shows
-                    // either.
-                    HasRunnableMembers =
-                        declaration.Members.OfType<MethodDeclarationSyntax>()
-                            .Any(method => HasAttribute(method.AttributeLists, "TestMethod", "DataTestMethod")) ||
-                        declaration.BaseList is not null
-                };
-                continue;
-            }
-
-            var hasOwnTestMethod = false;
-
-            foreach (var method in declaration.Members.OfType<MethodDeclarationSyntax>())
-            {
-                if (!HasAttribute(method.AttributeLists, "TestMethod", "DataTestMethod"))
-                {
-                    continue;
-                }
-
-                // Counted whether or not this specific method goes on to be
-                // excluded below — a class with an excluded method still
-                // declared one of its own, which is a different situation from
-                // declaring none at all.
-                hasOwnTestMethod = true;
-
-                // Generic test methods would need their type arguments encoded
-                // (and commas %2C-escaped) in the FullyQualifiedName filter.
-                // Excluded rather than guessed at.
-                if (method.TypeParameterList is not null)
-                {
-                    exclusions.Generic++;
-                    continue;
-                }
-
-                // MSTest never runs an ignored method; a target for it would
-                // only fail on --minimum-expected-tests.
-                if (HasAttribute(method.AttributeLists, "Ignore"))
-                {
-                    exclusions.Unrunnable++;
-                    continue;
-                }
-
-                yield return new TestUnit
-                {
-                    Namespace = ns,
-                    ClassName = className,
-                    MethodName = method.Identifier.ValueText,
-                    DoNotParallelize =
-                        classDoNotParallelize || HasAttribute(method.AttributeLists, "DoNotParallelize")
-                    // HasRunnableMembers defaults to true: reaching this point
-                    // already required a qualifying [TestMethod]/[DataTestMethod].
-                };
-            }
-
-            if (!hasOwnTestMethod)
-            {
-                exclusions.NoOwnMethod++;
-            }
-        }
-    }
-
-    private static bool IsAtomizableTestClass(
-        ClassDeclarationSyntax declaration,
-        bool assemblyDiscoverInternals,
         Exclusions exclusions)
     {
-        // Checked first so the exclusion tallies below only count declarations
-        // that are actually test classes.
-        if (!HasAttribute(declaration.AttributeLists, "TestClass"))
+        // Checked first so the exclusion tallies below only count classes that
+        // are actually test classes.
+        if (!parts.Any(part => HasAttribute(part.AttributeLists, "TestClass")))
         {
-            return false;
+            yield break;
         }
 
         // An abstract class has no tests of its own; its concrete subclasses
         // carry their own [TestClass] in practice. Not counted as an exclusion —
         // it is the normal shape of a shared test base, not something withheld.
-        if (declaration.Modifiers.Any(SyntaxKind.AbstractKeyword))
+        if (parts.Any(part => part.Modifiers.Any(SyntaxKind.AbstractKeyword)))
         {
-            return false;
+            yield break;
         }
+
+        // Every part shares the key's namespace, containing types, name and
+        // arity, so any one of them answers for those.
+        var declaration = parts[0];
 
         // Nested classes are excluded: the platform encodes them into the class
         // segment in a form we have not confirmed, so filtering on the outer name
@@ -392,34 +304,95 @@ public static class TestClassScanner
         if (declaration.Parent is not (BaseNamespaceDeclarationSyntax or CompilationUnitSyntax))
         {
             exclusions.Nested++;
-            return false;
+            yield break;
         }
 
         // Generic classes are name-mangled in both filter syntaxes.
         if (declaration.TypeParameterList is not null)
         {
             exclusions.Generic++;
-            return false;
+            yield break;
         }
 
         // MSTest never runs an ignored class's tests; a target for it would
-        // only fail on --minimum-expected-tests. Applies to both split modes —
-        // an ignored class has nothing runnable regardless of how it splits.
-        if (HasAttribute(declaration.AttributeLists, "Ignore"))
+        // only fail on --minimum-expected-tests.
+        if (parts.Any(part => HasAttribute(part.AttributeLists, "Ignore")))
         {
             exclusions.Unrunnable++;
-            return false;
+            yield break;
         }
 
         // MSTest does not discover a non-public class's tests unless the
         // assembly opts in.
-        if (!declaration.Modifiers.Any(SyntaxKind.PublicKeyword) && !assemblyDiscoverInternals)
+        if (!parts.Any(part => part.Modifiers.Any(SyntaxKind.PublicKeyword)) && !assemblyDiscoverInternals)
         {
             exclusions.Unrunnable++;
-            return false;
+            yield break;
         }
 
-        return true;
+        var classDoNotParallelize = assemblyDoNotParallelize ||
+            parts.Any(part => HasAttribute(part.AttributeLists, "DoNotParallelize"));
+        var ns = GetNamespace(declaration);
+        var className = declaration.Identifier.ValueText;
+        var testMethods = parts
+            .SelectMany(part => part.Members.OfType<MethodDeclarationSyntax>())
+            .Where(method => HasAttribute(method.AttributeLists, "TestMethod", "DataTestMethod"))
+            .ToList();
+
+        if (splitBy == SplitBy.Class)
+        {
+            // A local test method is direct evidence; a base list is the only
+            // signal available for tests inherited from a shared base, which
+            // this syntax-only pass cannot see into.
+            if (testMethods.Count == 0 && parts.All(part => part.BaseList is null))
+            {
+                exclusions.Unrunnable++;
+                yield break;
+            }
+
+            yield return new TestUnit
+            {
+                Namespace = ns,
+                ClassName = className,
+                DoNotParallelize = classDoNotParallelize
+            };
+            yield break;
+        }
+
+        if (testMethods.Count == 0)
+        {
+            exclusions.NoOwnMethod++;
+            yield break;
+        }
+
+        foreach (var method in testMethods)
+        {
+            // Generic test methods would need their type arguments encoded
+            // (and commas %2C-escaped) in the FullyQualifiedName filter.
+            // Excluded rather than guessed at.
+            if (method.TypeParameterList is not null)
+            {
+                exclusions.Generic++;
+                continue;
+            }
+
+            // MSTest never runs an ignored method; a target for it would only
+            // fail on --minimum-expected-tests.
+            if (HasAttribute(method.AttributeLists, "Ignore"))
+            {
+                exclusions.Unrunnable++;
+                continue;
+            }
+
+            yield return new TestUnit
+            {
+                Namespace = ns,
+                ClassName = className,
+                MethodName = method.Identifier.ValueText,
+                DoNotParallelize =
+                    classDoNotParallelize || HasAttribute(method.AttributeLists, "DoNotParallelize")
+            };
+        }
     }
 
     /// <summary>
