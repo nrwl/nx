@@ -728,9 +728,9 @@ export type CachedHook =
   | 'createMetadata';
 
 /**
- * One hook's last result for one plugin, reused while its scope (the hook's
- * arguments, reduced to what decides the answer) and everything the call read
- * or listed are unchanged.
+ * One hook's few most recent results for one plugin, each reused while its
+ * scope (the hook's arguments, reduced to what decides the answer) and
+ * everything its call read or listed are unchanged.
  */
 class HookCache<T, Extra extends object = object> {
   private readonly cachePath: string;
@@ -1124,6 +1124,24 @@ function contextFieldHash(
   return hash;
 }
 
+/**
+ * The key already holds the hash of every file the plugin was asked to
+ * process, so watching them too would only stat the whole workspace on a
+ * plugin that reads each file it processes.
+ */
+function withoutProcessedFiles(
+  call: CallReads,
+  context: CreateDependenciesContext
+): CallReads {
+  const { projectFileMap, nonProjectFiles } = context.filesToProcess;
+  const processed = new Set(
+    [...nonProjectFiles, ...Object.values(projectFileMap).flat()].map(
+      ({ file }) => join(context.workspaceRoot, file)
+    )
+  );
+  return { ...call, reads: call.reads.filter((path) => !processed.has(path)) };
+}
+
 export class CreateDependenciesCache extends HookCache<
   RawProjectGraphDependency[],
   { contextFields: string[] }
@@ -1186,7 +1204,9 @@ export class CreateDependenciesCache extends HookCache<
     const stamp = await this.storeEntry(
       this.scope(context, fields, createNodesStamp),
       dependencies,
-      call,
+      fields.includes('filesToProcess')
+        ? withoutProcessedFiles(call, context)
+        : call,
       callStartedNs,
       bypassedPluginCaches,
       () => ({ contextFields: fields })

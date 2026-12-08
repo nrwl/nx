@@ -749,9 +749,10 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   }
 
   /**
-   * Sends a graph hook call, traced while the cache is enabled, and stores its
-   * result with what the call read. The first entry has no inputs to carry
-   * forward, so it comes from a call made with plugin caches off.
+   * Sends a graph hook call, traced while the cache is enabled and the result
+   * can be stored, and stores its result with what the call read. The first
+   * entry has no inputs to carry forward, so it comes from a call made with
+   * plugin caches off.
    */
   private async callTraced<
     R extends
