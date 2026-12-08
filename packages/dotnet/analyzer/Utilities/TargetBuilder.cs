@@ -44,9 +44,17 @@ public static partial class TargetBuilder
         {
             AddTestTarget(targets, projectName, fileName, packageRefs, properties, projectDirectory, workspaceRoot, options, productionInput, directoryBuildInputs);
 
-            if (options.TestCiTargetName is not null && discoverTestUnits is not null && supportsSplitting)
+            if (options.TestCiTargetName is not null && discoverTestUnits is not null)
             {
-                if (!canDiscover)
+                if (!supportsSplitting)
+                {
+                    Console.Error.WriteLine(
+                        $"@nx/dotnet: cannot split tests for '{projectName}'. Splitting needs MSTest on " +
+                        "Microsoft.Testing.Platform, with `dotnet test` routed to it. Set EnableMSTestRunner " +
+                        "and TestingPlatformDotnetTestSupport, or on the .NET 10 SDK select Microsoft.Testing.Platform " +
+                        "as the test runner in global.json.");
+                }
+                else if (!canDiscover)
                 {
                     // Nothing the project can change, so it is worth saying.
                     Console.Error.WriteLine(

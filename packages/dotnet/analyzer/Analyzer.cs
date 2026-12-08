@@ -295,7 +295,8 @@ public static partial class Analyzer
                         frameworkVariants,
                         variantPlan?.Referenced.Contains(projectPath) == true,
                         variantPlan?.Selections.GetValueOrDefault(projectPath).Frameworks,
-                        SupportsTestSplitting(properties),
+                        SupportsTestSplitting(
+                            properties, TestRunnerSelection.GlobalJsonSelectsTestingPlatform(projectDirectory)),
                         // Passed as a callback so the sources are only read and
                         // parsed for projects that actually opt into splitting.
                         splitBy => TestClassScanner.Scan(
@@ -551,15 +552,23 @@ public static partial class Analyzer
     /// Whether a test project can have its tests split into separate tasks.
     /// </summary>
     /// <remarks>
-    /// Requires MSTest on Microsoft.Testing.Platform. The platform alone is not
-    /// enough: its <c>--treenode-filter</c> is only registered by frameworks
-    /// that opt in, and MSTest is not one, so the filters use <c>--filter</c>,
-    /// whose syntax comes from MSTest. Short of both conditions
-    /// <c>dotnet test</c> routes through the VSTest bridge, which accepts the
-    /// split arguments and ignores them, so every task would silently run the
-    /// whole suite.
+    /// Requires MSTest on Microsoft.Testing.Platform, and <c>dotnet test</c>
+    /// handing the split arguments to it. The platform alone is not enough: its
+    /// <c>--treenode-filter</c> is only registered by frameworks that opt in,
+    /// and MSTest is not one, so the filters use <c>--filter</c>, whose syntax
+    /// comes from MSTest.
+    ///
+    /// <c>dotnet test</c> reaches the platform in one of two ways:
+    /// <c>TestingPlatformDotnetTestSupport</c> in its VSTest mode, or, from the
+    /// .NET 10 SDK, a <c>global.json</c> whose <c>test.runner</c> selects the
+    /// platform. Short of both it routes through the VSTest bridge, which
+    /// accepts the split arguments and ignores them, so every task would
+    /// silently run the whole suite. <c>IsTestingPlatformApplication</c> is no
+    /// evidence either way: MSTest 4 derives it from <c>EnableMSTestRunner</c>.
     /// </remarks>
-    internal static bool SupportsTestSplitting(EvaluatedProperties properties)
+    internal static bool SupportsTestSplitting(
+        EvaluatedProperties properties,
+        bool globalJsonSelectsTestingPlatform)
     {
         if (!properties.EnableMSTestRunner)
         {
@@ -572,7 +581,7 @@ public static partial class Analyzer
         }
 
         return properties.TestingPlatformDotnetTestSupport ||
-               properties.IsTestingPlatformApplication;
+               (globalJsonSelectsTestingPlatform && properties.SdkMajorVersion >= 10);
     }
 
     private static bool IsExplicitlyFalse(EvaluatedProperties properties, string name) =>
