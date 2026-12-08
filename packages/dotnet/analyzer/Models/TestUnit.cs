@@ -29,17 +29,6 @@ public sealed record TestUnit
     /// </summary>
     public bool DoNotParallelize { get; init; }
 
-    /// <summary>
-    /// Whether this unit has anything that could actually run.
-    /// </summary>
-    /// <remarks>
-    /// Always true for a method unit, which already required a
-    /// <c>[TestMethod]</c>. A class unit sets it from a local test method, or
-    /// from a base list — the only signal syntax-only scanning has for
-    /// inherited tests.
-    /// </remarks>
-    public bool HasRunnableMembers { get; init; } = true;
-
     public string ClassFqn =>
         string.IsNullOrEmpty(Namespace) ? ClassName : $"{Namespace}.{ClassName}";
 
