@@ -151,10 +151,10 @@ export declare class HashPlanner {
    */
   getPlans(taskIds: Array<string>, taskGraph: TaskGraph, configurations?: UltracacheConfigurations | undefined | null, options?: UltracacheEligibilityOptions | undefined | null): Record<string, string[]>
   /**
-   * `task_graph` may be a `taskGraphReference`, so a graph planned against
-   * many times crosses N-API once
+   * `task_graph` is a `taskGraphReference`, so a graph planned against many
+   * times crosses N-API once
    */
-  getPlansReference(taskIds: Array<string>, taskGraph: TaskGraph | ExternalObject<TaskGraph>, configurations?: UltracacheConfigurations | undefined | null, options?: UltracacheEligibilityOptions | undefined | null): ExternalObject<Record<string, Array<HashInstruction>>>
+  getPlansReference(taskIds: Array<string>, taskGraph: ExternalObject<TaskGraph>, configurations?: UltracacheConfigurations | undefined | null, options?: UltracacheEligibilityOptions | undefined | null): ExternalObject<Record<string, Array<HashInstruction>>>
 }
 
 export declare class HttpRemoteCache {

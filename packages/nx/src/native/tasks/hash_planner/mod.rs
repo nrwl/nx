@@ -11,7 +11,7 @@ use crate::native::tasks::ultracache_eligibility::{
 };
 use crate::native::types::NxJson;
 use crate::native::ultracache::UltracacheConfigurations;
-use napi::bindgen_prelude::{ClassInstance, Either, External};
+use napi::bindgen_prelude::{ClassInstance, External};
 use rayon::prelude::*;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
@@ -414,25 +414,18 @@ impl HashPlanner {
         )
     }
 
-    /// `task_graph` may be a `taskGraphReference`, so a graph planned against
-    /// many times crosses N-API once
+    /// `task_graph` is a `taskGraphReference`, so a graph planned against many
+    /// times crosses N-API once
     #[napi(ts_return_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
     pub fn get_plans_reference(
         &self,
         task_ids: Vec<String>,
-        #[napi(ts_arg_type = "TaskGraph | ExternalObject<TaskGraph>")] task_graph: Either<
-            TaskGraph,
-            &External<TaskGraph>,
-        >,
+        #[napi(ts_arg_type = "ExternalObject<TaskGraph>")] task_graph: &External<TaskGraph>,
         configurations: Option<ClassInstance<'_, UltracacheConfigurations>>,
         options: Option<UltracacheEligibilityOptions>,
     ) -> anyhow::Result<External<HashPlans>> {
         let task_ids: Vec<&str> = task_ids.iter().map(|s| s.as_str()).collect();
         let options = options.unwrap_or_default();
-        let task_graph = match &task_graph {
-            Either::A(graph) => graph,
-            Either::B(graph) => &***graph,
-        };
         let plans = self.get_plans_internal(
             task_ids,
             task_graph,
