@@ -14,6 +14,7 @@ import { readNxJson } from '../../config/configuration';
 import { hasNxJson, NxJsonConfiguration } from '../../config/nx-json';
 import { FileData, ProjectGraph } from '../../config/project-graph';
 import { Task, TaskGraph } from '../../config/task-graph';
+import { shareTaskEnvs } from '../message-types/task-envs';
 import type { UltracacheConfigurationVersion } from '../message-types/ultracache-configuration-version';
 import { pruneTaskGraph } from '../../tasks-runner/prune-task-graph';
 import { Hash } from '../../hasher/task-hasher';
@@ -456,7 +457,7 @@ export class DaemonClient {
     return this.sendToDaemonViaQueue({
       type: 'HASH_TASKS',
       runnerOptions,
-      perTaskEnvs,
+      taskEnvs: shareTaskEnvs(perTaskEnvs),
       ...withoutTaskResults(tasks, taskGraph),
       cwd,
       collectInputs,
@@ -478,7 +479,7 @@ export class DaemonClient {
     return this.sendToDaemonViaQueue({
       type: 'HASH_TASKS_UPFRONT',
       runnerOptions,
-      perTaskEnvs,
+      taskEnvs: shareTaskEnvs(perTaskEnvs),
       ...withoutTaskResults(tasks, taskGraph),
       cwd,
       collectInputs,
