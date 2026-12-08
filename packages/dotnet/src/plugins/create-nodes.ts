@@ -381,8 +381,31 @@ function userConfigForVariant(
 }
 
 /**
+ * The variant's pinned build plus the user's prerequisites. Dependency builds are
+ * dropped because MSBuild builds project references inside the variant itself.
+ */
+function variantDependsOn(
+  user: Partial<TargetConfiguration>,
+  variant: TargetConfiguration
+): TargetConfiguration['dependsOn'] {
+  const owner: unknown = variant.metadata?.variantOf;
+  return [
+    ...(variant.dependsOn ?? []),
+    ...(user.dependsOn ?? []).filter((dependency) => {
+      if (typeof owner !== 'string') return true;
+      return typeof dependency === 'string'
+        ? dependency !== `^${owner}` && dependency !== '^build'
+        : !(
+            dependency.dependencies &&
+            (dependency.target === owner || dependency.target === 'build')
+          );
+    }),
+  ];
+}
+
+/**
  * Layers the base target's user config onto a variant whose arguments are plain
- * `options.args`, keeping those arguments, its pinned dependency, and its outputs.
+ * `options.args`, keeping those arguments and its outputs.
  */
 function mergeArgsVariantTarget(
   user: Partial<TargetConfiguration>,
@@ -393,7 +416,7 @@ function mergeArgsVariantTarget(
   return {
     ...merged,
     command: variant.command,
-    dependsOn: variant.dependsOn,
+    dependsOn: variantDependsOn(user, variant),
     outputs: variant.outputs,
     options: {
       ...merged.options,
@@ -472,19 +495,7 @@ function mergeVariantTarget(
     ...merged,
     command: variant.command,
     executor: variant.executor,
-    dependsOn: [
-      ...(variant.dependsOn ?? []),
-      ...(user.dependsOn ?? []).filter((dependency) => {
-        const owner: unknown = variant.metadata?.variantOf;
-        if (typeof owner !== 'string') return true;
-        return typeof dependency === 'string'
-          ? dependency !== `^${owner}` && dependency !== '^build'
-          : !(
-              dependency.dependencies &&
-              (dependency.target === owner || dependency.target === 'build')
-            );
-      }),
-    ],
+    dependsOn: variantDependsOn(user, variant),
     inputs: [...(variant.inputs ?? []), ...(user.inputs ?? [])],
     outputs: variant.outputs,
     parallelism: variant.parallelism,

@@ -310,9 +310,10 @@ describe('TFM variant integration with Nx', () => {
     expect(data.targets!['build:net10.0'].configurations).toBeUndefined();
   });
 
-  it('layers base test config onto test leaves without dropping their framework arguments', () => {
+  it('layers base test config onto test leaves, keeping their framework arguments and the user prerequisites', () => {
     const node = project();
     node.targets!['test:net10.0:release'] = {
+      executor: 'nx:run-commands',
       command: 'dotnet test',
       options: {
         cwd: '{projectRoot}',
@@ -356,9 +357,28 @@ describe('TFM variant integration with Nx', () => {
       '--blame',
     ]);
     expect(leaf.configurations).toBeUndefined();
-    expect(leaf.dependsOn).toEqual(['build:net10.0:release']);
+    expect(leaf.dependsOn).toEqual(['build:net10.0:release', 'lint']);
     expect(leaf.outputs).toEqual(['{projectRoot}/TestResults/net10.0/release']);
     expect(result.targets!.test.dependsOn).toEqual(['lint']);
+
+    result.targets!.lint = { executor: 'nx:noop' };
+    const graph: ProjectGraph = {
+      nodes: { app: { name: 'app', type: 'lib', data: result } },
+      dependencies: { app: [] },
+    };
+    const tasks = createTaskGraph(
+      graph,
+      {},
+      ['app'],
+      ['test:net10.0:release'],
+      undefined,
+      {}
+    );
+    expect(
+      tasks.dependencies['app:test:net10.0:release']
+        .map((dependency) => dependency.id)
+        .sort()
+    ).toEqual(['app:build:net10.0:release', 'app:lint']);
   });
 
   it('removes disabled variants and keeps independent target groups', () => {
