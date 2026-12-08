@@ -238,8 +238,8 @@ pub struct NxCache {
     max_cache_size: i64,
     /// Bytes that can still be recorded before the cache could pass
     /// `max_cache_size`, as last measured. Starts at zero, so the first record
-    /// measures.
-    headroom: AtomicI64,
+    /// measures. Shared by clones, as they share the db.
+    headroom: Arc<AtomicI64>,
 }
 
 #[napi]
@@ -267,7 +267,7 @@ impl NxCache {
             cache_path,
             link_task_details: link_task_details.unwrap_or(true),
             max_cache_size,
-            headroom: AtomicI64::new(0),
+            headroom: Arc::new(AtomicI64::new(0)),
         };
 
         r.setup()?;
