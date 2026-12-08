@@ -13,8 +13,8 @@ public record DotnetCapabilities
     public bool Test { get; init; }
 
     /// <summary>
-    /// True when the evaluated <c>OutputType</c> is <c>Exe</c> — the same signal the analyzer
-    /// uses to decide whether to emit <c>publish</c>/<c>run</c> targets.
+    /// True when the evaluated <c>OutputType</c> is <c>Exe</c> or <c>WinExe</c>, the same
+    /// signal the analyzer uses to decide whether to emit <c>publish</c>/<c>run</c> targets.
     /// </summary>
     public bool Executable { get; init; }
 
