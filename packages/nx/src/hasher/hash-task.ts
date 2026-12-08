@@ -6,9 +6,10 @@ import {
   getUltracacheDeferredTaskIds,
   type UltracacheConfigurations,
   TaskDetails,
+  hasTaskInputSubscribers,
+  notifyTaskInputs,
 } from '../native';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
-import { getTaskIOService } from '../tasks-runner/task-io-service';
 import { getTaskSpecificEnv } from '../tasks-runner/task-env';
 // TODO(v25): remove custom hasher support (NXC-5052).
 import { getCustomHasher } from '../tasks-runner/utils';
@@ -79,16 +80,15 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
     perTaskEnvs
   );
   const tasksToHash = candidates.filter((task) => task.id in hashes);
-  const ioService = getTaskIOService();
-  const hasInputSubscribers = ioService.hasTaskInputSubscribers();
+  const hasInputSubscribers = hasTaskInputSubscribers();
   for (const task of tasksToHash) {
     const hash = hashes[task.id];
     task.hash = hash.value;
     task.hashDetails = hash.details;
 
-    // Notify TaskIOService of hash inputs
+    // Notify task IO subscribers of hash inputs
     if (hasInputSubscribers && hash.inputs) {
-      ioService.notifyTaskInputs(task.id, hash.inputs);
+      notifyTaskInputs(task.id, hash.inputs);
     }
   }
   if (tasksDetails?.recordTaskDetails) {
@@ -153,10 +153,9 @@ export async function hashTask(
   task.hash = value;
   task.hashDetails = details;
 
-  // Notify TaskIOService of hash inputs
-  const ioService = getTaskIOService();
-  if (ioService.hasTaskInputSubscribers() && inputs) {
-    ioService.notifyTaskInputs(task.id, inputs);
+  // Notify task IO subscribers of hash inputs
+  if (hasTaskInputSubscribers() && inputs) {
+    notifyTaskInputs(task.id, inputs);
   }
 
   if (taskDetails?.recordTaskDetails) {
@@ -220,8 +219,7 @@ export async function hashTasks(
   }
 
   // Hash tasks with custom hashers individually
-  const ioService = getTaskIOService();
-  const hasInputSubscribers = ioService.hasTaskInputSubscribers();
+  const hasInputSubscribers = hasTaskInputSubscribers();
   const customHasherPromises = tasksWithCustomHashers.map(
     async ({ task, customHasher }) => {
       const { value, details, inputs } = await customHasher(task, {
@@ -236,9 +234,9 @@ export async function hashTasks(
       task.hash = value;
       task.hashDetails = details;
 
-      // Notify TaskIOService of hash inputs
+      // Notify task IO subscribers of hash inputs
       if (hasInputSubscribers && inputs) {
-        ioService.notifyTaskInputs(task.id, inputs);
+        notifyTaskInputs(task.id, inputs);
       }
     }
   );
@@ -253,10 +251,10 @@ export async function hashTasks(
           tasksWithoutCustomHashers[i].hash = hashes[i].value;
           tasksWithoutCustomHashers[i].hashDetails = hashes[i].details;
 
-          // Notify TaskIOService of hash inputs
+          // Notify task IO subscribers of hash inputs
           const inputs = hashes[i].inputs;
           if (hasInputSubscribers && inputs) {
-            ioService.notifyTaskInputs(tasksWithoutCustomHashers[i].id, inputs);
+            notifyTaskInputs(tasksWithoutCustomHashers[i].id, inputs);
           }
         }
       });

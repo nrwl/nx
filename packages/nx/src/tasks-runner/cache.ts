@@ -14,6 +14,7 @@ import {
   NxCache,
   getDefaultMaxCacheSize,
   sweepBatchOutputs as nativeSweepBatchOutputs,
+  notifyTaskOutputs,
 } from '../native';
 import {
   NxCloudClientUnavailableError,
@@ -32,7 +33,6 @@ import {
   RemoteCache,
   RemoteCacheV2,
 } from './default-tasks-runner';
-import { getTaskIOService } from './task-io-service';
 import { handleImport } from '../utils/handle-import';
 import { resolveInstalledPackage } from '../utils/installation-directory';
 import { getTaskHash } from './utils';
@@ -352,8 +352,8 @@ export class DbCache {
     upload = true
   ): Promise<void> {
     const hash = getTaskHash(task);
-    // Notify TaskIOService of actual output files
-    getTaskIOService().notifyTaskOutputs(task.id, expandedOutputs);
+    // Notify task IO subscribers of actual output files
+    notifyTaskOutputs(task.id, expandedOutputs);
 
     if (outputsBelowALink.length > 0) {
       output.warn({

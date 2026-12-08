@@ -125,7 +125,7 @@ pub struct OrchestratorConfig {
     pub color_supported: bool,
     pub workspace_root: std::path::PathBuf,
     pub process_env: ProcessEnv,
-    /// The TaskIOService wants each task's hash inputs
+    /// Something subscribes to task hash inputs, in `task_io`
     pub collect_task_inputs: bool,
     pub cache_failures: bool,
     pub batch_option: Option<bool>,

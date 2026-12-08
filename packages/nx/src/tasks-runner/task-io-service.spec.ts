@@ -4,6 +4,11 @@ import {
   TaskPidUpdate,
 } from './task-io-service';
 import { getProcessMetricsService } from './process-metrics-service';
+import {
+  hasTaskInputSubscribers,
+  notifyTaskInputs,
+  notifyTaskOutputs,
+} from '../native';
 
 describe('registerTaskProcessStart', () => {
   // The service is a singleton with no unsubscribe, so one subscription for
@@ -87,7 +92,7 @@ describe('registerTaskProcessStart', () => {
   });
 });
 
-describe('TaskIOService', () => {
+describe('task IO subscribers', () => {
   const inputs = {
     files: ['a.ts'],
     runtime: [],
@@ -96,20 +101,21 @@ describe('TaskIOService', () => {
     external: [],
   };
 
-  it('hands inputs and outputs to every subscriber before it returns, past one that throws', () => {
+  it('hear inputs and outputs before the notify returns, past one that throws', () => {
     const io = getTaskIOService();
-    expect(io.hasTaskInputSubscribers()).toBe(false);
+    expect(hasTaskInputSubscribers()).toBe(false);
     const heard: unknown[] = [];
     io.subscribeToTaskInputs(() => {
       throw new Error('a subscriber failed');
     });
+    // `push` returns a value, which Rust ignores too
     io.subscribeToTaskInputs((info) => heard.push(info));
     io.subscribeToTaskOutputs((update) => heard.push(update));
 
-    io.notifyTaskInputs('proj:build', inputs);
-    io.notifyTaskOutputs('proj:build', ['dist/proj']);
+    notifyTaskInputs('proj:build', inputs);
+    notifyTaskOutputs('proj:build', ['dist/proj']);
 
-    expect(io.hasTaskInputSubscribers()).toBe(true);
+    expect(hasTaskInputSubscribers()).toBe(true);
     expect(heard).toEqual([
       { taskId: 'proj:build', inputs },
       { taskId: 'proj:build', outputs: ['dist/proj'] },

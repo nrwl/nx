@@ -34,9 +34,6 @@ vi.mock('../native', async (importOriginal) => ({
 }));
 vi.mock('../utils/db-connection', () => ({ getDbConnection: () => 'db' }));
 vi.mock('../config/nx-json', () => ({ readNxJson: () => ({}) }));
-vi.mock('./task-io-service', () => ({
-  getTaskIOService: () => ({ notifyTaskOutputs: vi.fn() }),
-}));
 vi.mock('../utils/output', () => ({
   output: { warn: vi.fn(), error: vi.fn(), note: vi.fn() },
 }));

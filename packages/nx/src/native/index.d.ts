@@ -1643,9 +1643,9 @@ export interface NativeLifeCycleWrite {
 }
 
 export interface NativeOrchestratorOptions {
-  /** Something in JS listens for task pids; see `TaskIOService` */
+  /** Something in JS listens for task pids, in `task_io` */
   notifyTaskPids: boolean
-  /** Something in JS listens for task hash inputs; see `TaskIOService` */
+  /** Something in JS listens for task hash inputs, in `task_io` */
   collectTaskInputs: boolean
   workspaceRoot: string
   /** `process.execPath` */

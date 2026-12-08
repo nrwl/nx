@@ -52,7 +52,7 @@ impl ThreadedSubscribers {
     pub async fn pid(&self, update: TaskPidUpdate) -> anyhow::Result<()> {
         let subscribers = self.pids.read().unwrap().clone();
         for subscriber in subscribers {
-            subscriber.call_async(update.clone()).await?;
+            closing(subscriber.call_async(update.clone()).await)?;
         }
         Ok(())
     }
@@ -61,9 +61,18 @@ impl ThreadedSubscribers {
     pub async fn inputs(&self, info: TaskInputInfo) -> anyhow::Result<()> {
         let subscribers = self.inputs.read().unwrap().clone();
         for subscriber in subscribers {
-            subscriber.call_async(info.clone()).await?;
+            closing(subscriber.call_async(info.clone()).await)?;
         }
         Ok(())
+    }
+}
+
+/// Skips a subscriber that threw or returned a value, as `notify` does
+#[cfg(not(target_arch = "wasm32"))]
+fn closing(called: Result<()>) -> anyhow::Result<()> {
+    match called {
+        Err(e) if e.status == napi::Status::Closing => Err(e.into()),
+        _ => Ok(()),
     }
 }
 
@@ -96,7 +105,7 @@ fn subscribe(env: &Env, add: impl FnOnce(&mut Subscribers) -> Result<()>) -> Res
     })
 }
 
-/// Calls each subscriber before it returns. A subscriber that throws is skipped.
+/// Calls each subscriber before it returns, skipping one that throws or returns a value
 fn notify<T: ToNapiValue + Clone>(
     env: &Env,
     pick: impl Fn(&Subscribers) -> &Vec<FunctionRef<T, ()>>,

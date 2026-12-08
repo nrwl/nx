@@ -18,8 +18,8 @@ import {
   UltracacheConfigurations,
   NxWorkspaceFilesExternals,
   type JsonInput,
+  hasTaskInputSubscribers,
 } from '../native';
-import { getTaskIOService } from '../tasks-runner/task-io-service';
 import type { UltracacheConfigurationVersion } from '../daemon/message-types/messages';
 
 // Re-export HashInputs from native module for public API
@@ -187,7 +187,7 @@ export class DaemonBasedTaskHasher implements TaskHasher {
     taskGraph: TaskGraph,
     envOrPerTaskEnvs: NodeJS.ProcessEnv | Record<string, NodeJS.ProcessEnv>
   ): Promise<Hash[]> {
-    const collectInputs = getTaskIOService().hasTaskInputSubscribers();
+    const collectInputs = hasTaskInputSubscribers();
     return this.daemonClient.hashTasks(
       this.runnerOptions,
       tasks,
@@ -204,7 +204,7 @@ export class DaemonBasedTaskHasher implements TaskHasher {
     taskGraph: TaskGraph,
     perTaskEnvs: Record<string, NodeJS.ProcessEnv>
   ): Promise<Record<string, Hash>> {
-    const collectInputs = getTaskIOService().hasTaskInputSubscribers();
+    const collectInputs = hasTaskInputSubscribers();
     return this.daemonClient.hashTasksUpfront(
       this.runnerOptions,
       tasks,
