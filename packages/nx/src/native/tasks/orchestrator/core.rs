@@ -76,7 +76,7 @@ use output_style::paint;
 pub(crate) use plan_commands::{JsError, PlanError};
 use plan_commands::{PlanContext, plan_plain_commands, read_env};
 pub use run_commands::{CommandsPlan, ForkPlan, LivePids, TaskPlan, kill_live_pids};
-use schedule_oracle::*;
+pub use schedule_oracle::StaticOracle;
 pub use task_env::ProcessEnv;
 use task_env::{DotEnvTarget, OutputPath, TaskEnv, TaskEnvs, child_env};
 pub use task_rows::TaskRows;
@@ -463,10 +463,13 @@ impl Orchestrator {
     async fn schedule_next_tasks(&self) -> anyhow::Result<()> {
         let holds = {
             let mut holds = std::mem::take(&mut self.st().readiness_holds);
+            let rows = self.rows.as_deref();
+            let readiness_elsewhere =
+                |id: &str| rows.and_then(|rows| rows.readiness(id).ok().flatten());
             let mut oracle = StaticOracle {
                 graph: &self.graph,
                 statics: &self.statics,
-                rows: self.rows.as_deref(),
+                readiness_elsewhere: &readiness_elsewhere,
                 holds: &mut holds,
             };
             self.schedule

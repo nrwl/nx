@@ -67,6 +67,7 @@ import {
   type TaskResult,
 } from './life-cycle';
 import {
+  errorMessage,
   readProjectDependencies,
   toBatch,
   toOrchestratorTaskGraph,
@@ -178,10 +179,6 @@ function dbCache(options: DefaultTasksRunnerOptions): DbCache {
     throw new Error('The native task orchestrator needs the database cache.');
   }
   return cache;
-}
-
-function errorMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
 }
 
 const PERF_LOGGING = readPerfLoggingMode().enabled;
