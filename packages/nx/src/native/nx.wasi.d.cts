@@ -591,6 +591,13 @@ export declare function matchOutputPaths(entries: Array<string>, paths: Array<st
  */
 export declare function matchPluginFiles(files: Array<string>, globs: PluginGlobs): Array<string>
 
+/**
+ * `NX_NATIVE_EXPERIMENT=true` opts into native rewrites that are not the
+ * default yet. The only reader of the variable. It ignores WASM: a feature
+ * with no WASM build checks `IS_WASM` itself.
+ */
+export declare function nativeExperimentEnabled(): boolean
+
 /** Stripped version of the NxJson interface for use in rust */
 export interface NxJson {
   namedInputs?: Record<string, Array<InputsInput | string | FileSetInput | RuntimeInput | EnvironmentInput | ExternalDependenciesInput | DepsOutputsInput | WorkingDirectoryInput | JsonInput>>

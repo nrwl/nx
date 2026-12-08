@@ -1479,6 +1479,7 @@ export const logDebug = __napiModule.exports.logDebug
 export const matchGlobPaths = __napiModule.exports.matchGlobPaths
 export const matchOutputPaths = __napiModule.exports.matchOutputPaths
 export const matchPluginFiles = __napiModule.exports.matchPluginFiles
+export const nativeExperimentEnabled = __napiModule.exports.nativeExperimentEnabled
 export const openUrl = __napiModule.exports.openUrl
 export const readShebangHeaders = __napiModule.exports.readShebangHeaders
 export const remove = __napiModule.exports.remove
