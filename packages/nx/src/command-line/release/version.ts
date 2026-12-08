@@ -44,7 +44,10 @@ import {
   handleDuplicateGitTags,
 } from './utils/shared';
 import { validateResolvedVersionPlansAgainstFilter } from './utils/version-plan-utils';
-import { ReleaseGroupProcessor } from './version/release-group-processor';
+import {
+  hasDockerTechnology,
+  ReleaseGroupProcessor,
+} from './version/release-group-processor';
 import {
   ReleaseBoundaryCheckError,
   ReleaseBoundaryFinding,
@@ -343,7 +346,7 @@ export function createAPI(
     ) {
       /**
        * Run any configured top level docker pre-version command, but only when
-       * the (possibly filtered) release includes something docker releasable
+       * the (possibly filtered) release includes a docker project
        */
       runPreVersionCommand(
         nxReleaseConfig.docker.preVersionCommand,
@@ -523,20 +526,16 @@ export function hasDockerReleaseConfiguration(
 }
 
 /**
- * Whether the release group or project selected for this run has docker release
- * configuration. Unlike hasDockerReleaseConfiguration it ignores the root level
- * docker config, which is present whenever any docker option is set.
+ * Whether any project selected for this run has a docker target. Release group
+ * docker config is not consulted because every group inherits the root level
+ * docker config.
  */
 export function hasDockerProjectsInScope(
   releaseGraph: ReleaseGraph,
   projectGraph: ProjectGraph
 ): boolean {
-  if (releaseGraph.releaseGroups.some((rg) => rg.docker)) {
-    return true;
-  }
-  return Array.from(releaseGraph.allProjectsToProcess).some(
-    (projectName) =>
-      projectGraph.nodes[projectName]?.data.release?.docker !== undefined
+  return Array.from(releaseGraph.allProjectsToProcess).some((projectName) =>
+    hasDockerTechnology(projectGraph.nodes[projectName])
   );
 }
 
