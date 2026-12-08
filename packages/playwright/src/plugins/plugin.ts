@@ -13,6 +13,7 @@ import {
   PluginCache,
   getFilesInDirectoryUsingContext,
   applyTestFileDirectives,
+  isContainedRelativePath,
   quoteShellArg,
 } from '@nx/devkit/internal';
 import {
@@ -35,15 +36,7 @@ import { walkTsconfigExtendsChain } from '@nx/js/internal';
 import type { PlaywrightTestConfig } from '@playwright/test';
 import { minimatch } from 'minimatch';
 import { existsSync, readdirSync } from 'node:fs';
-import {
-  dirname,
-  isAbsolute,
-  join,
-  parse,
-  relative,
-  resolve,
-  sep,
-} from 'node:path';
+import { dirname, join, parse, relative, resolve, sep } from 'node:path';
 import type { Schema as WaitForWebserverSchema } from '../executors/wait-for-webserver/schema';
 import { installedPlaywrightVersion } from '../utils/installed-playwright';
 import { installedPlaywrightReadsNpmConfigProxy } from '../utils/npm-config-proxy';
@@ -1400,12 +1393,7 @@ function normalizeAtomizedTaskPath(
 ): string {
   const fullProjectRoot = resolve(workspaceRoot, projectRoot);
   const fullPath = resolve(fullProjectRoot, path);
-  const pathRelativeToWorkspace = relative(workspaceRoot, fullPath);
-  if (
-    pathRelativeToWorkspace === '..' ||
-    pathRelativeToWorkspace.startsWith(`..${sep}`) ||
-    isAbsolute(pathRelativeToWorkspace)
-  ) {
+  if (!isContainedRelativePath(relative(workspaceRoot, fullPath))) {
     return path;
   }
   return normalizePath(relative(fullProjectRoot, fullPath));
