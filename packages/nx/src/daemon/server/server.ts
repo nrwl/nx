@@ -252,28 +252,28 @@ export async function handleMessage(socket: Socket, data: Buffer) {
     case 'PING':
       return handleRequest(
         socket,
-        'PING',
+        payload,
         async () => ({ response: true, description: 'ping' }),
         mode
       );
     case 'REQUEST_PROJECT_GRAPH':
       return handleRequest(
         socket,
-        'REQUEST_PROJECT_GRAPH',
+        payload,
         () => handleRequestProjectGraph(socket),
         mode
       );
     case 'HASH_TASKS':
       return handleRequest(
         socket,
-        'HASH_TASKS',
+        payload,
         () => handleHashTasks(payload),
         mode
       );
     case 'HASH_TASKS_UPFRONT':
       return handleRequest(
         socket,
-        'HASH_TASKS_UPFRONT',
+        payload,
         () => handleHashTasksUpfront(payload),
         mode
       );
@@ -282,7 +282,7 @@ export async function handleMessage(socket: Socket, data: Buffer) {
       // the daemon's health. Respond, but stay alive for other clients.
       return handleRequest(
         socket,
-        'PROCESS_IN_BACKGROUND',
+        payload,
         () => handleProcessInBackground(payload),
         mode,
         respondWithError
@@ -290,21 +290,21 @@ export async function handleMessage(socket: Socket, data: Buffer) {
     case 'RECORD_OUTPUTS_HASH_BATCH':
       return handleRequest(
         socket,
-        'RECORD_OUTPUTS_HASH_BATCH',
+        payload,
         () => handleRecordOutputsHashBatch(payload),
         mode
       );
     case 'OUTPUTS_HASHES_MATCH_BATCH':
       return handleRequest(
         socket,
-        'OUTPUTS_HASHES_MATCH_BATCH',
+        payload,
         () => handleOutputsHashesMatchBatch(payload),
         mode
       );
     case 'REQUEST_SHUTDOWN':
       return handleRequest(
         socket,
-        'REQUEST_SHUTDOWN',
+        payload,
         () => handleRequestShutdown(server, numberOfOpenConnections),
         mode
       );
@@ -316,126 +316,126 @@ export async function handleMessage(socket: Socket, data: Buffer) {
     case 'GLOB':
       return handleRequest(
         socket,
-        'GLOB',
+        payload,
         () => handleGlob(payload.globs, payload.exclude),
         mode
       );
     case 'MULTI_GLOB':
       return handleRequest(
         socket,
-        'MULTI_GLOB',
+        payload,
         () => handleMultiGlob(payload.globs, payload.exclude),
         mode
       );
     case 'GLOB_PLUGIN_FILES':
       return handleRequest(
         socket,
-        'GLOB_PLUGIN_FILES',
+        payload,
         () => handleGlobPluginFiles(payload.plugins),
         mode
       );
     case 'GET_NX_WORKSPACE_FILES':
       return handleRequest(
         socket,
-        'GET_NX_WORKSPACE_FILES',
+        payload,
         () => handleNxWorkspaceFiles(payload.projectRootMap),
         mode
       );
     case 'GET_FILES_IN_DIRECTORY':
       return handleRequest(
         socket,
-        'GET_FILES_IN_DIRECTORY',
+        payload,
         () => handleGetFilesInDirectory(payload.dir),
         mode
       );
     case 'GET_CONTEXT_FILE_DATA':
       return handleRequest(
         socket,
-        'GET_CONTEXT_FILE_DATA',
+        payload,
         () => handleContextFileData(),
         mode
       );
     case 'HASH_GLOB':
       return handleRequest(
         socket,
-        'HASH_GLOB',
+        payload,
         () => handleHashGlob(payload.globs, payload.exclude),
         mode
       );
     case 'HASH_MULTI_GLOB':
       return handleRequest(
         socket,
-        'HASH_MULTI_GLOB',
+        payload,
         () => handleHashMultiGlob(payload.globGroups),
         mode
       );
     case 'GET_FLAKY_TASKS':
       return handleRequest(
         socket,
-        'GET_FLAKY_TASKS',
+        payload,
         () => handleGetFlakyTasks(payload.hashes),
         mode
       );
     case 'GET_ESTIMATED_TASK_TIMINGS':
       return handleRequest(
         socket,
-        'GET_ESTIMATED_TASK_TIMINGS',
+        payload,
         () => handleGetEstimatedTaskTimings(payload.targets),
         mode
       );
     case 'RECORD_TASK_RUNS':
       return handleRequest(
         socket,
-        'RECORD_TASK_RUNS',
+        payload,
         () => handleRecordTaskRuns(payload.taskRuns),
         mode
       );
     case 'FORCE_SHUTDOWN':
       return handleRequest(
         socket,
-        'FORCE_SHUTDOWN',
+        payload,
         () => handleForceShutdown(server),
         mode
       );
     case 'GET_SYNC_GENERATOR_CHANGES':
       return handleRequest(
         socket,
-        'GET_SYNC_GENERATOR_CHANGES',
+        payload,
         () => handleGetSyncGeneratorChanges(payload.generators),
         mode
       );
     case 'CLEAR_CACHED_SYNC_GENERATOR_CHANGES':
       return handleRequest(
         socket,
-        'CLEAR_CACHED_SYNC_GENERATOR_CHANGES',
+        payload,
         () => handleFlushSyncGeneratorChangesToDisk(payload.generators),
         mode
       );
     case 'GET_REGISTERED_SYNC_GENERATORS':
       return handleRequest(
         socket,
-        'GET_REGISTERED_SYNC_GENERATORS',
+        payload,
         () => handleGetRegisteredSyncGenerators(),
         mode
       );
     case 'GET_PLUGIN_CAPABILITIES':
       return handleRequest(
         socket,
-        'GET_PLUGIN_CAPABILITIES',
+        payload,
         () => handleGetPluginCapabilities(),
         mode
       );
     case 'SELECT_AFFECTED_TASKS':
       return handleRequest(
         socket,
-        'SELECT_AFFECTED_TASKS',
+        payload,
         () => handleSelectAffectedTasks(payload.request, socket),
         mode
       );
     case 'UPDATE_WORKSPACE_CONTEXT':
       return handleRequest(
         socket,
-        'UPDATE_WORKSPACE_CONTEXT',
+        payload,
         () =>
           handleUpdateWorkspaceContext(
             payload.createdFiles,
@@ -447,49 +447,49 @@ export async function handleMessage(socket: Socket, data: Buffer) {
     case 'PRE_TASKS_EXECUTION':
       return handleRequest(
         socket,
-        'PRE_TASKS_EXECUTION',
+        payload,
         () => handleRunPreTasksExecution(payload.context),
         mode
       );
     case 'POST_TASKS_EXECUTION':
       return handleRequest(
         socket,
-        'POST_TASKS_EXECUTION',
+        payload,
         () => handleRunPostTasksExecution(payload.context),
         mode
       );
     case 'SHOULD_RUN_POST_TASKS_EXECUTION':
       return handleRequest(
         socket,
-        'SHOULD_RUN_POST_TASKS_EXECUTION',
+        payload,
         () => handleShouldRunPostTasksExecution(),
         mode
       );
     case 'GET_NX_CONSOLE_STATUS':
       return handleRequest(
         socket,
-        'GET_NX_CONSOLE_STATUS',
+        payload,
         () => handleGetNxConsoleStatus(),
         mode
       );
     case 'SET_NX_CONSOLE_PREFERENCE_AND_INSTALL':
       return handleRequest(
         socket,
-        'SET_NX_CONSOLE_PREFERENCE_AND_INSTALL',
+        payload,
         () => handleSetNxConsolePreferenceAndInstall(payload.preference),
         mode
       );
     case 'GET_CONFIGURE_AI_AGENTS_STATUS':
       return handleRequest(
         socket,
-        'GET_CONFIGURE_AI_AGENTS_STATUS',
+        payload,
         () => handleGetConfigureAiAgentsStatus(),
         mode
       );
     case 'RESET_CONFIGURE_AI_AGENTS_STATUS':
       return handleRequest(
         socket,
-        'RESET_CONFIGURE_AI_AGENTS_STATUS',
+        payload,
         () => handleResetConfigureAiAgentsStatus(),
         mode
       );
@@ -509,15 +509,18 @@ export async function handleMessage(socket: Socket, data: Buffer) {
   }
 }
 
-/** `handleResult` for a request: the handler must produce its response type. */
+/**
+ * `handleResult` for a request: the handler must produce its response type.
+ * The type comes from the request itself, so the label cannot drift from it.
+ */
 function handleRequest<K extends DaemonRequestType>(
   socket: Socket,
-  type: K,
-  hrFn: () => Promise<RequestResult<K>>,
+  request: { type: K },
+  hrFn: () => Promise<RequestResult<NoInfer<K>>>,
   mode: 'json' | 'v8',
   respondToError = respondWithErrorAndExit
 ) {
-  return handleResult(socket, type, hrFn, mode, respondToError);
+  return handleResult(socket, request.type, hrFn, mode, respondToError);
 }
 
 async function handleRegisterFileWatcher(
@@ -536,7 +539,7 @@ async function handleRegisterFileWatcher(
     if (registrationId) {
       await handleRequest(
         socket,
-        'REGISTER_FILE_WATCHER',
+        payload,
         async () => ({
           description: 'File watcher registered',
           response: {
@@ -557,7 +560,7 @@ async function handleRegisterFileWatcher(
       );
       await handleRequest(
         socket,
-        'REGISTER_FILE_WATCHER',
+        payload,
         async () => ({
           description: 'File watcher registration failed',
           response: {

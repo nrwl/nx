@@ -1,6 +1,6 @@
 //! The daemon protocol's messages. These definitions are the source for the TS
-//! types in `daemon/message-types/generated/` and for its JSON Schema; the
-//! `generated_files_are_current` test writes both.
+//! types in `daemon/message-types/generated/`; the
+//! `generated_files_are_current` test writes them.
 //!
 //! Fields that carry a TS domain object (a project graph, a task graph, a
 //! plugin context) stay JSON here and are named by their TS type.
