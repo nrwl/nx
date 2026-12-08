@@ -1224,12 +1224,23 @@ function fileMapContentHash({
   return hashArray(files);
 }
 
+/**
+ * The files to process as the plugin is given them: each file's hash and the
+ * project it is listed under, including projects listed with no files.
+ */
 function filesHash({ projectFileMap, nonProjectFiles }: FileMap): string {
-  const files = [
-    ...nonProjectFiles,
-    ...Object.values(projectFileMap).flat(),
-  ].map((f) => `${f.file}\0${f.hash}`);
-  return hashArray(files.sort());
+  const byFile = (files: FileData[]) =>
+    files
+      .map(({ file, hash }) => [file, hash])
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return hashArray([
+    JSON.stringify([
+      byFile(nonProjectFiles),
+      Object.keys(projectFileMap)
+        .sort()
+        .map((project) => [project, byFile(projectFileMap[project])]),
+    ]),
+  ]);
 }
 
 type DependenciesContextField =
