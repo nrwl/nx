@@ -7,8 +7,6 @@ import {
   type ScheduledBatch,
   TaskReadiness,
 } from '../native';
-import { reverse } from '../project-graph/operators';
-import { findAllProjectNodeDependencies } from '../utils/project-graph-utils';
 import { getTaskHistory } from '../utils/task-history';
 import type { DefaultTasksRunnerOptions } from './default-tasks-runner';
 import {
@@ -85,39 +83,19 @@ export function readBatchMode(options: DefaultTasksRunnerOptions) {
   };
 }
 
-/** What `TasksSchedule.init` reads before the first schedule. */
-export async function readScheduleInitData(
-  projectGraph: ProjectGraph,
+/** The task history timings `TasksSchedule.init` reads before the first schedule. */
+async function readEstimatedTaskTimings(
   taskGraph: TaskGraph
-) {
+): Promise<Record<string, number>> {
   const taskHistory = getTaskHistory();
-  const estimatedTaskTimings: Record<string, number> = taskHistory
+  return taskHistory
     ? ((await taskHistory.getEstimatedTaskTimings(
         Object.values(taskGraph.tasks).map((t) => t.target)
       )) ?? {})
     : {};
-  return {
-    estimatedTaskTimings,
-    projectDependencies: readProjectDependencies(projectGraph, taskGraph),
-  };
 }
 
 /** How many projects depend on each task's project, for the schedule's order */
-export function readProjectDependencies(
-  projectGraph: ProjectGraph,
-  taskGraph: TaskGraph
-) {
-  const reverseProjectGraph = reverse(projectGraph);
-  const projectDependencies: Record<string, number> = {};
-  for (const task of Object.values(taskGraph.tasks)) {
-    projectDependencies[task.target.project] ??= findAllProjectNodeDependencies(
-      task.target.project,
-      reverseProjectGraph
-    ).length;
-  }
-  return projectDependencies;
-}
-
 /**
  * The Rust schedule behind `TasksSchedule`'s interface, so the schedule spec
  * holds both to the same behavior.
@@ -150,9 +128,7 @@ export class NativeTasksSchedule {
   }
 
   async init() {
-    const { estimatedTaskTimings, projectDependencies } =
-      await readScheduleInitData(this.projectGraph, this.taskGraph);
-    this.schedule.init(estimatedTaskTimings, projectDependencies);
+    this.schedule.init(await readEstimatedTaskTimings(this.taskGraph));
   }
 
   async scheduleNextTasks() {

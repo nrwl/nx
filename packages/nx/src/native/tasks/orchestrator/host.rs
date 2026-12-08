@@ -196,7 +196,6 @@ pub struct RunOutcome {
 #[derive(Deserialize, Debug, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct InitData {
-    pub project_dependencies: HashMap<String, f64>,
     pub remote_cache: Option<RemoteCacheKind>,
     pub daemon: bool,
 }

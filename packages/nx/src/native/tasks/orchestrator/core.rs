@@ -36,6 +36,7 @@ use super::host::{
 use super::life_cycles::{EndedTask, now_ms};
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
 use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::utils::count_dependents;
 use crate::native::tasks::types::Task;
 
 mod batch;
@@ -544,7 +545,7 @@ impl Orchestrator {
         }
         self.schedule
             .borrow_mut()
-            .init(estimates?, data.project_dependencies);
+            .init(estimates?, self.project_dependents());
         self.schedule_next_tasks().await?;
         if self.config.tui_enabled {
             let timings = self.schedule.borrow().estimated_task_timings().clone();
@@ -785,6 +786,11 @@ impl Orchestrator {
             life_cycles.set_task_ready(id);
         }
         self.calls().set_task_readiness(id, status).await
+    }
+
+    fn project_dependents(&self) -> HashMap<String, f64> {
+        let projects = self.graph.tasks.iter().map(|t| t.target.project.as_str());
+        count_dependents(&self.project_graph, projects)
     }
 
     pub fn process_all_scheduled_tasks(self: &Rc<Self>) {

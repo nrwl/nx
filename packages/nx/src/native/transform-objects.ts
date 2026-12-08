@@ -134,8 +134,8 @@ const transferredForOrchestrator = new WeakMap<
 >();
 
 /**
- * Only what the task orchestrator reads: each target's executor. Reuses the
- * full copy when the hasher already made one.
+ * Only what the task orchestrator reads: each target's executor and the edges
+ * between projects. Reuses the full copy when the hasher already made one.
  */
 export function transformProjectGraphForOrchestrator(
   graph: ProjectGraph
@@ -143,14 +143,19 @@ export function transformProjectGraphForOrchestrator(
   let ref = transferred.get(graph) ?? transferredForOrchestrator.get(graph);
   if (!ref) {
     const nodes: Record<string, Project> = {};
+    const dependencies: Record<string, string[]> = {};
     for (const [name, node] of Object.entries(graph.nodes)) {
       const targets: Record<string, Target> = {};
       for (const [target, config] of Object.entries(node.data.targets ?? {})) {
         targets[target] = { executor: config.executor };
       }
       nodes[name] = { root: node.data.root, targets };
+      dependencies[name] = [];
+      for (const dep of graph.dependencies[name] ?? []) {
+        if (graph.nodes[dep.target]) dependencies[name].push(dep.target);
+      }
     }
-    ref = transferProjectGraph({ nodes, externalNodes: {}, dependencies: {} });
+    ref = transferProjectGraph({ nodes, externalNodes: {}, dependencies });
     transferredForOrchestrator.set(graph, ref);
   }
   return ref;
