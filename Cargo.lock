@@ -2353,6 +2353,7 @@ dependencies = [
  "chrono",
  "ctor",
  "futures",
+ "indexmap",
  "libc",
  "napi-build",
  "napi-sys",

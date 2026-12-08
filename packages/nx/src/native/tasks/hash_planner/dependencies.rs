@@ -825,7 +825,7 @@ mod tests {
                         })
                         .collect(),
                     continuous_dependencies: HashMap::new(),
-                    tasks,
+                    tasks: tasks.into_iter().collect(),
                 }
             };
             let mut ids: Vec<_> = tasks().tasks.keys().cloned().collect();
@@ -1163,7 +1163,7 @@ mod tests {
         let task = Task::new("app", "build");
         let task_graph = TaskGraph {
             roots: vec![task.id.clone()],
-            tasks: HashMap::from([(task.id.clone(), task)]),
+            tasks: indexmap::IndexMap::from([(task.id.clone(), task)]),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
         };
@@ -1227,7 +1227,7 @@ mod tests {
         let (a, b) = (Task::new("a", "build"), Task::new("b", "build"));
         let task_graph = TaskGraph {
             roots: vec![a.id.clone(), b.id.clone()],
-            tasks: HashMap::from([(a.id.clone(), a), (b.id.clone(), b)]),
+            tasks: indexmap::IndexMap::from([(a.id.clone(), a), (b.id.clone(), b)]),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
         };

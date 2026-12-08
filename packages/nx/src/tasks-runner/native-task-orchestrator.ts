@@ -265,7 +265,7 @@ export class NativeTaskOrchestrator {
   ) {
     const nativeHashing = nativeHashingOf(hasher);
     const graph = toOrchestratorTaskGraph(taskGraph);
-    const statics = graph.tasks.map(({ id }) =>
+    const statics = Object.keys(graph.tasks).map((id) =>
       this.readTaskStatic(taskGraph.tasks[id], !!nativeHashing)
     );
     const readyProducers: Record<string, string[]> = {};
