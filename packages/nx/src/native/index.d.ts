@@ -509,6 +509,39 @@ export declare class TaskIOService {
 }
 export type TaskIoService = TaskIOService
 
+export declare class TaskOrchestrator {
+  constructor(graph: OrchestratorTaskGraph, statics: Array<TaskStatic>, options: OrchestratorOptions, db: ExternalObject<NxDbConnection> | null, historyDb: ExternalObject<NxDbConnection> | null, cache: NxCache, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, registerTaskProcesses: boolean, tui?: AppLifeCycle | undefined | null, lifeCycles?: LifeCycles | undefined | null)
+  init(): Promise<undefined>
+  /** `run()`: init, the loops until done or stopped, then cleanup */
+  run(discrete: number, continuous: number): Promise<Array<TaskStatusEntry>>
+  /** Stops the run; resolves once cleanup has run */
+  stop(): Promise<undefined>
+  processTasks(taskIds: Array<string>): Promise<undefined>
+  resolveCachedTasks(doNotSkipCache: boolean, taskIds: Array<string>, groupId: number): Promise<Array<OrchestratorTaskResult>>
+  runTaskDirectly(doNotSkipCache: boolean, taskId: string, groupId: number): Promise<OrchestratorTaskResult>
+  /** The next batch the schedule holds, if any */
+  nextBatch(): ScheduledBatch | null
+  applyFromCacheOrRunBatch(doNotSkipCache: boolean, batch: ScheduledBatch, groupId: number): Promise<Array<OrchestratorTaskResult>>
+  /** Resolves once the task started, or with why it did not */
+  startContinuousTask(taskId: string, groupId: number): Promise<StartOutcome>
+  /** A JS handle's `kill`, for a continuous task this thread runs or watches */
+  killContinuousTask(taskId: string, signal?: string | number | undefined | null): Promise<undefined>
+  /**
+   * Whether a JS handle's task sends its output to `continuousOutput`;
+   * blocking, so a subscribe misses nothing printed after it
+   */
+  watchContinuousOutput(taskId: string, watch: boolean): void
+  /**
+   * Resolves once the exit of a continuous task this thread started or
+   * watches is handled, and no command it left runs
+   */
+  continuousTaskExitHandled(taskId: string): Promise<undefined>
+  /** Kills the children this orchestrator spawned, for a process exit hook */
+  killSpawnedProcesses(): void
+  /** Ends the orchestrator thread; calls still in flight are cancelled and reject */
+  dispose(): void
+}
+
 export declare class TasksSchedule {
   constructor(graph: OrchestratorTaskGraph, probedProducers: Record<string, Array<string>>)
   init(estimatedTaskTimings: Record<string, number>, projectDependencies: Record<string, number>): void

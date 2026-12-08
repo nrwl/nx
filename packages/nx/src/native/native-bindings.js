@@ -863,6 +863,7 @@ module.exports.TaskHasher = nativeBinding.TaskHasher
 module.exports.TaskInvocationTracker = nativeBinding.TaskInvocationTracker
 module.exports.TaskIOService = nativeBinding.TaskIOService
 module.exports.TaskIoService = nativeBinding.TaskIoService
+module.exports.TaskOrchestrator = nativeBinding.TaskOrchestrator
 module.exports.TasksSchedule = nativeBinding.TasksSchedule
 module.exports.TerminalOutput = nativeBinding.TerminalOutput
 module.exports.TuiSummary = nativeBinding.TuiSummary

@@ -130,7 +130,7 @@ impl LocalCache for FakeCache {
 
 type ChunkHook = Rc<RefCell<Option<Box<dyn Fn()>>>>;
 
-/// Answers as `NativeTaskOrchestrator` does for tasks Rust runs itself, and
+/// Answers as the napi `TaskOrchestrator` does for tasks Rust runs itself, and
 /// logs each call as `<kind> <task ids>`
 
 #[derive(Default)]
