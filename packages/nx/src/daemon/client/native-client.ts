@@ -245,12 +245,12 @@ function definedEntries(env: NodeJS.ProcessEnv): Record<string, string> {
   return out;
 }
 
-/** A mismatch means the daemon runs in the other mode from this client. */
 function mismatchError(code: string | undefined): Error | undefined {
   switch (code) {
     case 'DAEMON_VERSION_MISMATCH':
       return new VersionMismatchError();
     case 'DAEMON_MODE_MISMATCH':
+      // The daemon runs in the other mode from this client.
       return new DaemonModeMismatchError(!nativeExperimentEnabled());
   }
 }
