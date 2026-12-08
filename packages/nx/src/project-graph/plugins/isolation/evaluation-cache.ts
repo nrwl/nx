@@ -1236,7 +1236,7 @@ export class CreateDependenciesCache extends HookCache<
         );
         if (changed && log) {
           logger.verbose(
-            `[plugin-evaluation-cache] ${this.plugin}: ${changed[0]} changed since it was processed`
+            `[plugin-evaluation-cache] ${this.plugin}: ${changed[0]} changed or was removed since it was processed`
           );
         }
         return !changed;
@@ -1269,7 +1269,13 @@ export class CreateDependenciesCache extends HookCache<
       );
       return false;
     }
-    const processed = new Map(previous?.processed ?? []);
+    // A carried file that is gone can never match again, so keeping its pair
+    // would make every later lookup miss.
+    const processed = new Map(
+      (previous?.processed ?? []).filter(
+        ([file]) => fileMapHash(context, file) !== undefined
+      )
+    );
     for (const [file, hash] of split.processed) processed.set(file, hash);
     const stamp = await this.storeEntry(
       this.scope(context, fields, createNodesStamp),
