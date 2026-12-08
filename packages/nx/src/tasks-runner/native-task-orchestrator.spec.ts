@@ -1,12 +1,9 @@
 import { readFileSync } from 'fs';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { join } from 'path';
-import type { ProjectGraph } from '../config/project-graph';
-import type { TaskGraph } from '../config/task-graph';
 import { TaskStatus as NativeTaskStatus } from '../native';
 import { output } from '../utils/output';
 import { SchemaError } from '../utils/params';
-import { BatchMessageType } from './batch/batch-messages';
 import {
   forkedNodeArgv,
   NativeTaskOrchestrator,
@@ -16,7 +13,6 @@ import { CompositeLifeCycle } from './life-cycle';
 import { RustLifeCycles } from './life-cycles/rust-life-cycles';
 import { NativeRunningTask } from './running-tasks/native-running-task';
 import { SharedRunningTask } from './running-tasks/shared-running-task';
-import { pruneTaskGraph } from './prune-task-graph';
 import { readySignalSocketPath } from './readiness/ready-signal-server';
 
 vi.mock('./readiness/ready-signal-server', async (original) => ({
@@ -380,147 +376,6 @@ describe('NativeTaskOrchestrator', () => {
     warn.mockRestore();
   });
 
-  describe('renderBatch', () => {
-    const task = (id: string) => ({
-      id,
-      target: { project: id, target: 'build' },
-      overrides: { __overrides_unparsed__: [] },
-      outputs: [],
-    });
-    const withBatch = (calls: string[]) =>
-      orchestratorWith({
-        taskGraph: { tasks: { a: task('a'), b: task('b') } },
-        options: {
-          lifeCycle: {
-            printTaskTerminalOutput: (t: { id: string }, status: string) =>
-              calls.push(`print ${t.id} ${status}`),
-          },
-        },
-      });
-
-    afterEach(() => vi.restoreAllMocks());
-
-    it('writes the fold, its redirect lines, then each task, in one call', () => {
-      const calls: string[] = [];
-      vi.spyOn(output, 'logBatchGroup').mockImplementation(
-        (label, body, status) =>
-          calls.push(`group ${label} ${body.capturedOutputPath} ${status}`)
-      );
-      vi.spyOn(output, 'logCommandRedirect').mockImplementation(
-        (command, status, note) =>
-          calls.push(`redirect ${command} ${status} ${note}`)
-      );
-
-      withBatch(calls).renderBatch({
-        batchId: 'exec 1',
-        fold: {
-          label: 'batch exec 1',
-          worst: 'failure',
-          capturedOutputPath: '/log',
-          trailer: null,
-          redirects: [{ taskId: 'a', status: 'failure' }],
-        },
-        prints: [{ taskId: 'b', status: 'success', terminalOutput: 'B' }],
-      });
-
-      expect(calls).toEqual([
-        'group batch exec 1 /log failure',
-        'redirect run a:build failure (output in "batch exec 1" above)',
-        'print b success',
-      ]);
-    });
-
-    it("sets each task's times as it parses the batch's results", () => {
-      const orchestrator = withBatch([]);
-
-      const reports = orchestrator.batchResults(
-        JSON.stringify({
-          type: BatchMessageType.CompleteBatchExecution,
-          results: {
-            a: {
-              success: false,
-              terminalOutput: 'A',
-              startTime: 1,
-              endTime: 2,
-            },
-            b: { success: true },
-          },
-        })
-      );
-
-      expect(reports.map((r: { taskId: string }) => r.taskId)).toEqual([
-        'a',
-        'b',
-      ]);
-      expect(orchestrator.taskGraph.tasks.a).toMatchObject({
-        startTime: 1,
-        endTime: 2,
-      });
-      expect(orchestrator.taskGraph.tasks.b.startTime).toBeUndefined();
-    });
-
-    it("fills a task's pane before the life cycle prints it, then reports it", () => {
-      const calls: string[] = [];
-      const orchestrator = orchestratorWith({
-        taskGraph: { tasks: { a: task('a') } },
-        options: {
-          lifeCycle: {
-            appendTaskOutput: (id: string, text: string) =>
-              calls.push(`append ${id} ${text}`),
-            printTaskTerminalOutput: (t: { id: string }, status: string) =>
-              calls.push(`print ${t.id} ${status}`),
-            setTaskTiming: (id: string, start: number, end: number) =>
-              calls.push(`timing ${id} ${start}-${end}`),
-            setTaskStatus: (id: string, status: number) =>
-              calls.push(`status ${id} ${status}`),
-          },
-        },
-      });
-
-      orchestrator.reportBatchTask({
-        taskId: 'a',
-        status: 'failure',
-        terminalOutput: 'A',
-        print: true,
-        startTime: 1,
-        endTime: 2,
-      });
-
-      expect(calls).toEqual([
-        'append a A',
-        'print a failure',
-        'timing a 1-2',
-        `status a ${NativeTaskStatus.Failure}`,
-      ]);
-    });
-
-    it('warns instead of throwing, as renderBatchOutputSafely does', () => {
-      const calls: string[] = [];
-      vi.spyOn(output, 'logBatchGroup').mockImplementation(() => {
-        throw new Error('EPIPE');
-      });
-      const warn = vi.spyOn(output, 'warn').mockImplementation(() => {});
-
-      withBatch(calls).renderBatch({
-        batchId: 'exec 1',
-        fold: {
-          label: 'batch exec 1',
-          worst: 'failure',
-          capturedOutputPath: null,
-          trailer: 'boom',
-          redirects: [],
-        },
-        prints: [{ taskId: 'b', status: 'success', terminalOutput: 'B' }],
-      });
-
-      expect(warn).toHaveBeenCalledWith({
-        title: 'Could not render output for batch exec 1',
-        bodyLines: ['EPIPE'],
-      });
-      expect(calls).toEqual([]);
-    });
-  });
-
   it('should kill the children Rust holds before ending its thread on dispose', async () => {
     const calls: string[] = [];
     const rust = Object.assign(Object.create(RustLifeCycles.prototype), {
@@ -541,50 +396,34 @@ describe('NativeTaskOrchestrator', () => {
     expect(calls).toEqual(['kill', 'dispose', 'results from JS']);
   });
 
-  it('should send a batch worker the RunTasks message forkProcessForBatch sends', () => {
-    const task = (id: string) => ({
-      id,
-      target: { project: id, target: 'build' },
-      overrides: {},
-      outputs: [],
-      parallelism: true,
-    });
-    const fullTaskGraph = {
-      roots: ['a'],
-      tasks: { a: task('a'), b: task('b') },
-      dependencies: { a: [], b: ['a'] },
-      continuousDependencies: { a: [], b: [] },
-    } as unknown as TaskGraph;
-    const batchTaskGraph = {
-      ...fullTaskGraph,
-      roots: ['b'],
-      tasks: { b: task('b') },
-      dependencies: { b: [] },
-      continuousDependencies: { b: [] },
-    } as unknown as TaskGraph;
-    const projectGraph = {
-      nodes: {},
-      dependencies: { a: [] },
-    } as unknown as ProjectGraph;
-    const orchestrator = orchestratorWith({
-      projectGraph,
-      fullTaskGraph,
-      forkJson: {},
-    });
+  it('hands Rust what a batch worker is forked with', () => {
+    const projectGraph = { nodes: {}, dependencies: { a: [] } };
+    const orchestrator = orchestratorWith({ projectGraph, options: {} });
 
-    expect(
-      JSON.parse(orchestrator.runTasksMessage('@x/y:build', batchTaskGraph))
-    ).toEqual(
-      JSON.parse(
-        JSON.stringify({
-          type: BatchMessageType.RunTasks,
-          executorName: '@x/y:build',
-          projectGraph,
-          batchTaskGraph: pruneTaskGraph(batchTaskGraph),
-          fullTaskGraph: pruneTaskGraph(fullTaskGraph),
-        })
-      )
-    );
+    const worker = orchestrator.batchWorker();
+
+    expect(worker.argv.at(-1)).toMatch(/batch[\\/]run-batch\.js$/);
+    expect(JSON.parse(worker.projectGraph)).toEqual(projectGraph);
+    expect(worker.env.PATH).toBe(process.env.PATH);
+    expect(Object.values(worker.env)).not.toContain(undefined);
+  });
+
+  it('readies a task to batch only where the schedule may batch it', () => {
+    const mayBatch = (batch: boolean | undefined, preferBatch: boolean) =>
+      orchestratorWith({ options: { batch } }).mayBatch(preferBatch);
+
+    expect(mayBatch(undefined, false)).toBe(false);
+    expect(mayBatch(undefined, true)).toBe(true);
+    expect(mayBatch(true, false)).toBe(true);
+    expect(mayBatch(false, true)).toBe(false);
+    vi.stubEnv('NX_BATCH_MODE', 'true');
+    try {
+      expect(mayBatch(undefined, false)).toBe(true);
+      vi.stubEnv('NX_BATCH_MODE', 'false');
+      expect(mayBatch(true, true)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

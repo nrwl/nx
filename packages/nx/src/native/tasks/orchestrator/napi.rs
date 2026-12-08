@@ -82,7 +82,7 @@ impl Host for TsfnHost {
 
     fn terminal(&self, entry: Entry<'_>) {
         if !self.tui {
-            terminal::send(terminal::render(&entry, self.colors));
+            terminal::send(terminal::render(entry, self.colors));
         }
     }
 
@@ -128,6 +128,19 @@ pub struct TaskStatic {
     pub ultracache_off: bool,
     /// What `getReadyWhenInputs` reads, as JSON, with its schema in `readyWhenSchemas`
     pub ready_when_inputs: Option<String>,
+    /// The task as `pruneTaskGraph` leaves it, as JSON, where it may batch
+    pub batch_task_json: Option<String>,
+}
+
+/// What a batch's worker is forked with
+#[napi(object)]
+pub struct BatchWorkerOptions {
+    /// `forkedNodeArgv(workerPath)`
+    pub argv: Vec<String>,
+    /// `getEnvVariablesForBatchProcess`
+    pub env: HashMap<String, String>,
+    /// The project graph, as JSON
+    pub project_graph: String,
 }
 
 #[napi(object)]
@@ -144,6 +157,8 @@ pub struct OrchestratorOptions {
     pub fork_argv: Vec<String>,
     /// `process.cwd()`, where forked executors run
     pub fork_cwd: String,
+    /// Set where some task may run in a batch
+    pub batch_worker: Option<BatchWorkerOptions>,
     pub parallel: u32,
     pub bail: bool,
     pub do_not_skip_cache: bool,
@@ -234,6 +249,14 @@ pub struct RunOutcome {
     /// Milliseconds since the loops started and since they finished, on a
     /// monotonic clock, for JS's `task-execution` measure
     pub execution: Option<ExecutionTimes>,
+    /// The batch logs for the life cycle's `batchOutputAvailable`
+    pub batch_logs: Vec<BatchLog>,
+}
+
+#[napi(object)]
+pub struct BatchLog {
+    pub batch_id: String,
+    pub path: String,
 }
 
 #[napi(object)]
@@ -396,6 +419,7 @@ impl TaskOrchestrator {
                 fork_message: s.fork_message,
                 direct_output: s.direct_output,
                 ultracache_off: s.ultracache_off,
+                batch_task_json: s.batch_task_json,
             })
             .collect();
         let config = OrchestratorConfig {
@@ -416,6 +440,11 @@ impl TaskOrchestrator {
             exec_path: options.exec_path,
             fork_argv: options.fork_argv,
             fork_cwd: options.fork_cwd,
+            batch_worker: options.batch_worker.map(|w| core::BatchWorker {
+                argv: w.argv,
+                env: w.env,
+                project_graph: w.project_graph,
+            }),
             // `process.env` writes reach the process's env
             process_env: ProcessEnv(Arc::new(
                 std::env::vars_os()
@@ -590,9 +619,15 @@ impl TaskOrchestrator {
                             since_start,
                             since_end,
                         });
+                let batch_logs = o
+                    .take_batch_logs()
+                    .into_iter()
+                    .map(|(batch_id, path)| BatchLog { batch_id, path })
+                    .collect();
                 Ok(RunOutcome {
                     statuses,
                     execution,
+                    batch_logs,
                 })
             }
             .boxed_local()

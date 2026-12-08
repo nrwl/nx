@@ -27,6 +27,13 @@ pub trait LocalCache: Send + Sync {
     ) -> anyhow::Result<CachedOutputs>;
     /// Prunes old cache records and batch logs as a run ends
     fn finish_run(&self) -> anyhow::Result<()>;
+    /// `batchOutputPathForKey`: where a batch's worker log is captured
+    fn batch_output_path(&self, key: &str) -> String {
+        let dir = crate::native::cache::cache::batch_outputs_path(std::path::Path::new(&self.cache_directory()));
+        dir.join(format!("{key}.log"))
+            .to_string_lossy()
+            .into_owned()
+    }
     /// Rows for terminal output files written without a cache entry, by size
     fn record_terminal_outputs(&self, records: Vec<(String, u64)>) -> anyhow::Result<()>;
     fn write_terminal_output(&self, hash: &str, output: &str) -> std::io::Result<()> {

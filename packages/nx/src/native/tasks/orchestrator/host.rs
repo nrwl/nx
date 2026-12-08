@@ -187,6 +187,8 @@ pub struct PostRun<'a> {
     pub record: &'a [RecordedOutputs],
     pub end: &'a [TaskResult],
     pub statuses: &'a [StatusUpdate],
+    /// What a batch worker reported of `end`'s times
+    pub times: &'a [TaskTimes],
     pub group_id: usize,
 }
 
@@ -237,29 +239,8 @@ impl From<&crate::native::tasks::types::TaskGraphEdge> for EdgePayload {
     }
 }
 
-/// A `Batch`, by task id; JS fills in the task objects
-#[derive(Serialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct BatchGraphPayload {
-    pub id: String,
-    pub executor_name: String,
-    pub task_ids: Vec<String>,
-    pub dependencies: HashMap<String, Vec<EdgePayload>>,
-    pub continuous_dependencies: HashMap<String, Vec<EdgePayload>>,
-    pub roots: Vec<String>,
-}
-
-/// `startBatch`: a worker to fork, unless a stop landed first
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BatchStart {
-    #[serde(default)]
-    pub stopped: bool,
-    pub fork: Option<BatchFork>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// What `forkProcessForBatch` forks
+#[derive(Debug, Clone)]
 pub struct BatchFork {
     /// `forkedNodeArgv(worker)`
     pub argv: Vec<String>,
@@ -272,8 +253,7 @@ pub struct BatchFork {
 }
 
 /// A batch task's result, as its worker reported it
-#[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct BatchTaskReport {
     pub task_id: String,
     pub success: bool,
@@ -283,9 +263,8 @@ pub struct BatchTaskReport {
     pub end_time: Option<f64>,
 }
 
-/// `printBatchFold`'s fold, which JS writes with `output.logBatchGroup`
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
+/// `printBatchFold`'s fold
+#[derive(Debug)]
 pub struct BatchFold<'a> {
     pub label: String,
     /// For the group's icon
@@ -293,14 +272,16 @@ pub struct BatchFold<'a> {
     pub captured_output_path: Option<&'a str>,
     pub trailer: Option<&'a str>,
     /// The tasks given a line pointing at the fold
-    pub redirects: Vec<BatchRedirect<'a>>,
+    pub redirects: Vec<(&'a str, TaskStatus)>,
 }
 
-#[derive(Serialize, Debug)]
+/// A task's start and end, as a batch worker reported them
+#[derive(Serialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct BatchRedirect<'a> {
-    pub task_id: &'a str,
-    pub status: TaskStatus,
+pub struct TaskTimes {
+    pub task_id: String,
+    pub start_time: Option<f64>,
+    pub end_time: Option<f64>,
 }
 
 /// How a batch's worker ended
@@ -397,15 +378,17 @@ impl HostCalls<'_> {
 
     /// `endTasks` for results not yet reported
     /// `statuses` are set after `endTasks`, as TaskOrchestrator sets them
+    /// `times` are those a batch worker reported, for JS's `Task`s
     pub async fn end_tasks(
         &self,
         results: &[TaskResult],
         statuses: &[StatusUpdate],
+        times: &[TaskTimes],
         group_id: usize,
     ) -> anyhow::Result<()> {
         self.call_unit(
             "endTasks",
-            json!({ "results": results, "statuses": statuses, "groupId": group_id }),
+            json!({ "results": results, "statuses": statuses, "times": times, "groupId": group_id }),
         )
         .await
     }
@@ -533,111 +516,11 @@ impl HostCalls<'_> {
         self.exit_process(1).await
     }
 
-    /// A worker's failure written as the task's output, as
-    /// `handleDiscreteWorkerFailure` reports it
-
-    pub async fn register_running_batch(
-        &self,
-        batch_id: &str,
-        executor_name: &str,
-        task_ids: &[String],
-    ) -> anyhow::Result<()> {
-        self.call_unit(
-            "registerRunningBatch",
-            json!({ "batchId": batch_id, "executorName": executor_name, "taskIds": task_ids }),
-        )
-        .await
-    }
-
-    /// Logs the batch's start and readies its worker, unless a stop landed
-    /// first
-    pub async fn start_batch(&self, batch: &BatchGraphPayload) -> anyhow::Result<BatchStart> {
-        self.call("startBatch", json!({ "batch": batch })).await
-    }
-
-    /// A `CompleteTask` message, as the JSON the worker sent, parsed
-    pub async fn batch_task_result(&self, message: &str) -> anyhow::Result<BatchTaskReport> {
-        self.call("batchTaskResult", json!({ "message": message }))
-            .await
-    }
-
-    /// A `CompleteBatchExecution` message, as the JSON the worker sent, parsed
-    /// in the worker's order. JS sets each task's times on its `Task`.
-    pub async fn batch_results(&self, message: &str) -> anyhow::Result<Vec<BatchTaskReport>> {
-        self.call("batchResults", json!({ "message": message }))
-            .await
-    }
-
-    /// The life cycle hears of a reported task, with its output printed
-    /// when `print` is set
-    pub async fn report_batch_task(
-        &self,
-        report: &BatchTaskReport,
-        status: TaskStatus,
-        print: bool,
-    ) -> anyhow::Result<()> {
-        self.call_unit(
-            "reportBatchTask",
-            json!({
-                "taskId": report.task_id,
-                "status": status,
-                "terminalOutput": report.terminal_output.as_deref().unwrap_or_default(),
-                "print": print,
-                "startTime": report.start_time,
-                "endTime": report.end_time,
-            }),
-        )
-        .await
-    }
-
-    /// `lifeCycle.batchOutputAvailable`
-    pub async fn batch_output_available(&self, batch_id: &str, path: &str) -> anyhow::Result<()> {
-        self.call_unit(
-            "batchOutputAvailable",
-            json!({ "batchId": batch_id, "path": path }),
-        )
-        .await
-    }
-
-    /// Writes a batch's fold, if any, then prints each task through the life
-    /// cycle, as `renderBatchOutputSafely` does. One call, so no other output
-    /// lands inside the fold.
-    pub async fn render_batch(
-        &self,
-        batch_id: &str,
-        fold: Option<&BatchFold<'_>>,
-        prints: &[&TaskResult],
-    ) -> anyhow::Result<()> {
-        let prints: Vec<_> = prints
-            .iter()
-            .map(|r| {
-                json!({
-                    "taskId": r.task_id,
-                    "status": r.status,
-                    "terminalOutput": r.terminal_output.as_deref().unwrap_or_default(),
-                })
-            })
-            .collect();
-        self.call_unit(
-            "renderBatch",
-            json!({ "batchId": batch_id, "fold": fold, "prints": prints }),
-        )
-        .await
-    }
-
     /// `process.send`, for a child's message that isn't the batch protocol's,
     /// as the JSON it sent
     pub async fn send_to_parent(&self, message: &str) -> anyhow::Result<()> {
         self.call_unit("sendToParent", json!({ "message": message }))
             .await
-    }
-
-    pub async fn set_batch_status(&self, batch_id: &str, success: bool) -> anyhow::Result<()> {
-        self.call_unit(
-            "setBatchStatus",
-            json!({ "batchId": batch_id, "success": success }),
-        )
-        .await
     }
 
     // region continuous tasks and readiness
