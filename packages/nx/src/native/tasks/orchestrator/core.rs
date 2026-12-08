@@ -77,11 +77,11 @@ pub use continuous::{
 use nx_dotenv::DotEnvFiles;
 use output_style::paint;
 pub(crate) use plan_commands::{JsError, PlanError};
-use plan_commands::{PlanContext, plan_plain_commands, read_env};
+use plan_commands::{PlanContext, plan_plain_commands};
 pub use run_commands::{CommandsPlan, ForkPlan, LivePids, TaskPlan, kill_live_pids};
 pub use schedule_oracle::StaticOracle;
 pub use task_env::ProcessEnv;
-use task_env::{DotEnvTarget, OutputPath, TaskEnv, TaskEnvs, child_env};
+use task_env::{DotEnvTarget, OutputPath, TaskEnvs, child_env};
 pub use task_rows::TaskRows;
 
 /// What the host knows about a task up front, so the schedule never waits on JS
@@ -196,8 +196,6 @@ type SharedJson = Shared<LocalBoxFuture<'static, Result<Rc<String>, String>>>;
 #[derive(Default)]
 struct State {
     hashes: Vec<Option<String>>,
-    /// Each task's `getTaskSpecificEnv`, from when it was first read
-    task_envs: HashMap<TaskIdx, Result<Arc<TaskEnv>, String>>,
     processed: HashMap<TaskIdx, SharedHash>,
     /// Sent to step 1's `hashTasks`, so it asks once per task
     hash_requested: HashSet<TaskIdx>,
@@ -794,6 +792,26 @@ impl Orchestrator {
         self.process_tasks(&scheduled);
     }
 
+    /// Reads the env of each task that has none yet, off this thread
+    pub(super) async fn load_task_envs(&self, tasks: &[TaskIdx]) {
+        let missing: Vec<(TaskIdx, DotEnvTarget)> = (self.task_envs.missing(tasks).into_iter())
+            .map(|t| {
+                let owner = self.statics[t].env_owner_target.as_ref();
+                (t, DotEnvTarget::new(&self.graph.tasks[t], owner))
+            })
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let order: Vec<TaskIdx> = missing.iter().map(|(t, _)| *t).collect();
+        let envs = Arc::clone(&self.task_envs);
+        if let Err(e) = blocking(move || Ok(envs.load(missing))).await {
+            for t in order {
+                self.task_envs.record(t, Err(e.to_string()));
+            }
+        }
+    }
+
     pub fn process_tasks(self: &Rc<Self>, tasks: &[TaskIdx]) {
         let pending: Vec<TaskIdx> = {
             let st = self.st.borrow();
@@ -815,7 +833,7 @@ impl Orchestrator {
             // JS's `processTask` would expand a failed env forever
             let ids: Vec<String> = tasks
                 .iter()
-                .filter(|&&t| this.task_env(t).is_ok())
+                .filter(|&&t| this.task_envs.get(t).is_ok())
                 .map(|&t| this.id(t))
                 .collect();
             if ids.is_empty() {
@@ -834,7 +852,7 @@ impl Orchestrator {
                     .cloned()
                     .unwrap_or_default();
                 // `processTask` reads the env before it hashes
-                this.task_env(idx)?;
+                this.task_envs.get(idx)?;
                 if let Some(error) = processed.error {
                     return Err(error);
                 }

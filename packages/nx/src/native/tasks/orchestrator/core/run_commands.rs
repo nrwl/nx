@@ -608,7 +608,7 @@ impl Orchestrator {
                 terminal_output: String::new(),
             }),
             TaskPlan::Thrown { error, cause, .. } => {
-                let logged = match self.process_env_is("NX_VERBOSE_LOGGING", "true") {
+                let logged = match self.config.process_env.is("NX_VERBOSE_LOGGING", "true") {
                     true => {
                         if let Some(cause) = cause {
                             self.calls().log_error(&cause.stack()).await?;

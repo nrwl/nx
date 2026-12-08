@@ -6,11 +6,22 @@ use std::sync::{Arc, Mutex};
 
 use super::plan_commands::read_env;
 use crate::native::tasks::orchestrator::graph::OrchestratorTask;
+use crate::native::tasks::orchestrator::graph::TaskIdx;
 use nx_dotenv::{DotEnvFiles, EnvVars, ROOT_DOT_ENV_FILES, Signature};
 
 /// The host's `process.env` when the run started
 #[derive(Clone, Default)]
 pub struct ProcessEnv(pub Arc<HashMap<String, String>>);
+
+impl ProcessEnv {
+    /// Whether `key`, read as `process.env` does on this platform, is `value`
+    pub fn is(&self, key: &str, value: &str) -> bool {
+        read_env(&self.0, key, cfg!(windows))
+            .ok()
+            .flatten()
+            .is_some_and(|v| v == value)
+    }
+}
 
 // The values may be secrets
 impl std::fmt::Debug for ProcessEnv {
@@ -161,6 +172,21 @@ pub struct DotEnvTarget {
     pub configuration: Option<String>,
 }
 
+impl DotEnvTarget {
+    /// `owner` is the target that owns an atomized task's env, and its own
+    pub fn new(task: &OrchestratorTask, owner: Option<&(String, Option<String>)>) -> Self {
+        let (target, non_atomized_target) = owner
+            .cloned()
+            .unwrap_or_else(|| (task.target.clone(), None));
+        Self {
+            project_root: task.project_root.clone(),
+            target,
+            non_atomized_target,
+            configuration: task.configuration.clone(),
+        }
+    }
+}
+
 /// `getEnvPathsForTask`: most specific first, the project's before the workspace's
 fn env_paths(task: &DotEnvTarget) -> Vec<String> {
     let non_empty = |s: &Option<String>| s.clone().filter(|s| !s.is_empty());
@@ -213,6 +239,8 @@ pub struct TaskEnvs {
     files: Mutex<DotEnvFiles>,
     /// `getRootUnloadedEnv`, kept while the root files' stats match
     root_unloaded: Mutex<Option<RootUnloaded>>,
+    /// Each task's `getTaskSpecificEnv`, from when it was first read
+    by_task: Mutex<HashMap<TaskIdx, Result<Arc<TaskEnv>, String>>>,
 }
 
 impl TaskEnvs {
@@ -222,6 +250,7 @@ impl TaskEnvs {
             files: Mutex::new(DotEnvFiles::new(&env.0)),
             env,
             root_unloaded: Mutex::default(),
+            by_task: Mutex::default(),
         }
     }
 
@@ -254,15 +283,46 @@ impl TaskEnvs {
             base: self.root_unloaded(&mut files)?,
             set: HashMap::new(),
         };
-        if read_env(&self.env.0, "NX_LOAD_DOT_ENV_FILES", cfg!(windows))
-            .ok()
-            .flatten()
-            .is_some_and(|v| v == "true")
-        {
+        if self.env.is("NX_LOAD_DOT_ENV_FILES", "true") {
             let paths: Vec<PathBuf> = env_paths(task).iter().map(|f| self.root.join(f)).collect();
             files.load(&paths, &mut env)?;
         }
         Ok(env)
+    }
+
+    /// The tasks whose env has not been read yet
+    pub fn missing(&self, tasks: &[TaskIdx]) -> Vec<TaskIdx> {
+        let by_task = self.by_task.lock().unwrap_or_else(|e| e.into_inner());
+        tasks
+            .iter()
+            .copied()
+            .filter(|t| !by_task.contains_key(t))
+            .collect()
+    }
+
+    /// Reads each task's env, keeping the first one read
+    pub fn load(&self, targets: Vec<(TaskIdx, DotEnvTarget)>) {
+        for (task, target) in targets {
+            let env = self
+                .task_env(&target)
+                .map(Arc::new)
+                .map_err(|e| e.to_string());
+            self.record(task, env);
+        }
+    }
+
+    pub fn record(&self, task: TaskIdx, env: Result<Arc<TaskEnv>, String>) {
+        let mut by_task = self.by_task.lock().unwrap_or_else(|e| e.into_inner());
+        by_task.entry(task).or_insert(env);
+    }
+
+    /// A task's env, once `load` read it
+    pub fn get(&self, task: TaskIdx) -> Result<Arc<TaskEnv>, String> {
+        let by_task = self.by_task.lock().unwrap_or_else(|e| e.into_inner());
+        by_task
+            .get(&task)
+            .cloned()
+            .unwrap_or_else(|| Err("No env was read for this task".into()))
     }
 }
 

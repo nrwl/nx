@@ -119,7 +119,7 @@ impl Orchestrator {
             &inputs.schema,
             Some(&inputs.project_name),
             Some(&inputs.relative_cwd),
-            self.process_env_is("NX_VERBOSE_LOGGING", "true"),
+            self.config.process_env.is("NX_VERBOSE_LOGGING", "true"),
         );
         let (data, warnings) = match combined {
             Ok(ExecutorOptions { options, warnings }) => {
