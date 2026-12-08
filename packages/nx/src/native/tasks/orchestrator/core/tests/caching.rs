@@ -1,0 +1,304 @@
+//! Local, HTTP and host caches
+
+use super::*;
+
+#[test]
+fn local_cache_hits_are_replayed_without_a_host_lookup() {
+    let cache = Arc::new(FakeCache {
+        hits: HashMap::from([("h-a".to_string(), (0, "cached a".to_string()))]),
+        ..Default::default()
+    });
+    let host = run_on(
+        FakeHost::default(),
+        Arc::clone(&cache),
+        true,
+        false,
+        &[("a", NONE), ("b", NONE)],
+        1,
+        false,
+    );
+    let log = host.log.borrow();
+    assert!(
+        !log.iter().any(|l| l.starts_with("remoteCacheGetBatch")),
+        "{log:#?}"
+    );
+
+    let results = post_run_results(&host);
+    let (a, replayed) = &results["a"];
+    assert!(replayed);
+    assert_eq!(a["status"], "local-cache-kept-existing");
+    assert_eq!(a["terminalOutput"], "cached a");
+    // b missed, ran, and was written back from here
+    assert_eq!(results["b"].0["status"], "success");
+    assert_eq!(*cache.puts.lock().unwrap(), ["h-b"]);
+    let b_post_run = host
+        .post_runs
+        .borrow()
+        .iter()
+        .find(|p| p["results"][0]["taskId"] == "b")
+        .cloned()
+        .unwrap();
+    assert_eq!(b_post_run["cached"][0]["taskId"], "b");
+}
+
+#[test]
+fn only_local_misses_go_to_the_remote_cache() {
+    let cache = Arc::new(FakeCache {
+        hits: HashMap::from([("h-a".to_string(), (0, "cached a".to_string()))]),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        remote_hits: Some(HashMap::from([(
+            "b".to_string(),
+            (0, "remote b".to_string()),
+        )])),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::clone(&cache),
+        true,
+        false,
+        &[("a", NONE), ("b", NONE), ("c", NONE)],
+        3,
+        false,
+    );
+    let log = host.log.borrow();
+    position(&log, "remoteCacheGetBatch b,c");
+
+    let results = post_run_results(&host);
+    assert_eq!(results["b"].0["status"], "remote-cache");
+    assert_eq!(results["b"].0["terminalOutput"], "remote b");
+    assert_eq!(results["c"].0["status"], "success");
+    assert_eq!(*cache.puts.lock().unwrap(), ["h-c"]);
+}
+
+#[test]
+fn a_planned_task_prints_before_its_cache_write_finishes() {
+    let events = Arc::new(Mutex::new(vec![]));
+    let cache = Arc::new(FakeCache {
+        put_delay: Duration::from_millis(200),
+        events: Some(Arc::clone(&events)),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        events: Some(Arc::clone(&events)),
+        ..Default::default()
+    };
+    run_on(host, cache, true, false, &[("a", NONE)], 1, false);
+    let events = events.lock().unwrap();
+    assert!(
+        position(&events, "printPlannedOutput a") < position(&events, "put h-a"),
+        "{events:#?}"
+    );
+}
+
+#[test]
+fn hits_are_restored_unless_the_daemon_has_their_outputs() {
+    let cache = Arc::new(FakeCache {
+        hits: HashMap::from([
+            ("h-copied".to_string(), (0, "c".to_string())),
+            ("h-kept".to_string(), (0, "k".to_string())),
+        ]),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        daemon: true,
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        cache,
+        true,
+        true,
+        &[("copied", NONE), ("kept", NONE)],
+        2,
+        false,
+    );
+    let results = post_run_results(&host);
+    assert_eq!(results["copied"].0["status"], "local-cache");
+    assert_eq!(results["kept"].0["status"], "local-cache-kept-existing");
+    // Only restored outputs are recorded, with the files the restore wrote
+    let record: Vec<Value> = host
+        .post_runs
+        .borrow()
+        .iter()
+        .flat_map(|p| p["record"].as_array().unwrap().clone())
+        .collect();
+    assert_eq!(
+        record,
+        [json!({ "taskId": "copied", "files": [{ "path": "out", "stamp": "1:1" }] })]
+    );
+}
+
+#[test]
+fn http_cache_misses_are_fetched_and_stored_without_the_host() {
+    let cache = Arc::new(FakeCache {
+        hits: HashMap::from([("h-a".to_string(), (0, "cached a".to_string()))]),
+        ..Default::default()
+    });
+    let remote = Rc::new(FakeRemote {
+        hits: HashMap::from([
+            ("h-b".to_string(), (0, "remote b".to_string())),
+            ("h-linked".to_string(), (0, "remote linked".to_string())),
+        ]),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        http: Some(Rc::clone(&remote)),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::clone(&cache),
+        true,
+        false,
+        &[("a", NONE), ("b", NONE), ("linked", NONE), ("c", NONE)],
+        4,
+        false,
+    );
+    assert!(
+        !host
+            .log
+            .borrow()
+            .iter()
+            .any(|l| l.starts_with("remoteCacheGetBatch")),
+        "{:#?}",
+        host.log.borrow()
+    );
+    let results = post_run_results(&host);
+    assert_eq!(results["b"].0["status"], "remote-cache");
+    assert_eq!(results["b"].0["terminalOutput"], "remote b");
+    assert_eq!(results["linked"].0["status"], "success");
+    assert_eq!(results["c"].0["status"], "success");
+    assert_eq!(
+        *host.warnings.borrow(),
+        ["Ignoring the remote cache result for linked"]
+    );
+
+    // Only local misses are fetched
+    let mut fetched = remote.retrieves.borrow().clone();
+    fetched.sort();
+    assert_eq!(fetched, ["h-b", "h-c", "h-linked"]);
+    let mut stored = remote.stores.borrow().clone();
+    stored.sort();
+    assert_eq!(stored, ["h-c", "h-linked"]);
+    // JS doesn't upload what Rust already did
+    let uploads: Vec<Value> = host
+        .post_runs
+        .borrow()
+        .iter()
+        .flat_map(|p| p["cached"].as_array().unwrap().clone())
+        .map(|c| c["upload"].clone())
+        .collect();
+    assert_eq!(uploads, [json!(false), json!(false)]);
+}
+
+#[test]
+fn http_cache_read_failures_warn_and_run_the_task() {
+    let remote = Rc::new(FakeRemote {
+        retrieve_failure: Some(napi::Status::GenericFailure),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        http: Some(Rc::clone(&remote)),
+        ..Default::default()
+    };
+    let host = run_on(host, Arc::default(), true, false, &[("a", NONE)], 1, false);
+    assert_eq!(
+        *host.warnings.borrow(),
+        ["Failed to read from the remote cache for a"]
+    );
+    assert_eq!(post_run_results(&host)["a"].0["status"], "success");
+    // A failed read isn't retried
+    assert_eq!(*remote.retrieves.borrow(), ["h-a"]);
+    assert_eq!(*remote.stores.borrow(), ["h-a"]);
+}
+
+#[test]
+#[should_panic(expected = "the server is down")]
+fn a_fatal_http_cache_error_stops_the_run() {
+    let host = FakeHost {
+        http: Some(Rc::new(FakeRemote {
+            retrieve_failure: Some(napi::Status::InvalidArg),
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    run_on(host, Arc::default(), true, false, &[("a", NONE)], 1, false);
+}
+
+#[test]
+fn http_cache_hits_are_applied_one_at_a_time() {
+    let cache = Arc::new(FakeCache {
+        apply_delay: Duration::from_millis(50),
+        ..Default::default()
+    });
+    let remote = Rc::new(FakeRemote {
+        hits: ["a", "b", "c"]
+            .map(|id| (format!("h-{id}"), (0, format!("remote {id}"))))
+            .into(),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        http: Some(remote),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::clone(&cache),
+        true,
+        false,
+        &[("a", NONE), ("b", NONE), ("c", NONE)],
+        3,
+        false,
+    );
+    assert_eq!(post_run_results(&host)["c"].0["status"], "remote-cache");
+    // Outputs may nest, as `dist` and `dist/docs`
+    assert_eq!(cache.most_applying.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_failed_upload_is_retried() {
+    let remote = Rc::new(FakeRemote {
+        store_failures: Cell::new(2),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        http: Some(Rc::clone(&remote)),
+        ..Default::default()
+    };
+    let host = run_on(host, Arc::default(), true, false, &[("a", NONE)], 1, false);
+    assert_eq!(*remote.stores.borrow(), ["h-a", "h-a", "h-a"]);
+    assert!(host.warnings.borrow().is_empty());
+}
+
+#[test]
+fn uploads_are_not_capped_by_parallel() {
+    let remote = Rc::new(FakeRemote {
+        store_delay: Duration::from_millis(50),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        http: Some(Rc::clone(&remote)),
+        ..Default::default()
+    };
+    let tasks = [("a", NONE), ("b", NONE), ("c", NONE)];
+    let (_host, o) = orchestrator(host, Arc::default(), true, false, &tasks, 1, false);
+    let results: Vec<TaskResult> = tasks
+        .iter()
+        .map(|(id, _)| TaskResult {
+            task_id: id.to_string(),
+            status: TaskStatus::Success,
+            code: 0,
+            terminal_output: Some(String::new()),
+        })
+        .collect();
+    let cached = block_on(async {
+        o.init().await.unwrap();
+        o.cache_results(&results).await.unwrap()
+    });
+    assert_eq!(cached.len(), 3);
+    // As a batch's would, with JS's Promise.all
+    assert_eq!(remote.most_storing.get(), 3);
+}
