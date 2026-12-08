@@ -3,6 +3,7 @@ import {
   readNxJson,
   readProjectConfiguration,
   updateNxJson,
+  type NxJsonConfiguration,
   type Tree,
 } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
@@ -12,6 +13,22 @@ const BUN_SETTINGS_INPUT = {
   json: '{workspaceRoot}/package.json',
   fields: ['trustedDependencies', 'patchedDependencies'],
 };
+
+function readExistingNxJson(tree: Tree): NxJsonConfiguration {
+  const nxJson = readNxJson(tree);
+  if (!nxJson) {
+    throw new Error('nx.json not found');
+  }
+  return nxJson;
+}
+
+function readTargets(tree: Tree, projectName: string) {
+  const { targets } = readProjectConfiguration(tree, projectName);
+  if (!targets) {
+    throw new Error(`Project "${projectName}" has no targets.`);
+  }
+  return targets;
+}
 
 describe('add-bun-deploy-output-cache-inputs migration', () => {
   let tree: Tree;
@@ -35,13 +52,13 @@ describe('add-bun-deploy-output-cache-inputs migration', () => {
     await update(tree);
     await update(tree);
 
-    expect(readProjectConfiguration(tree, 'app1').targets.build.inputs).toEqual(
-      ['default', '^default', BUN_SETTINGS_INPUT]
-    );
+    expect(
+      readProjectConfiguration(tree, 'app1').targets?.build?.inputs
+    ).toEqual(['default', '^default', BUN_SETTINGS_INPUT]);
   });
 
   it('appends to an overlay that replaces the inferred inputs', async () => {
-    const nxJson = readNxJson(tree);
+    const nxJson = readExistingNxJson(tree);
     nxJson.plugins = ['@nx/rspack/plugin'];
     updateNxJson(tree, nxJson);
     tree.write('apps/app1/rspack.config.js', '');
@@ -52,9 +69,9 @@ describe('add-bun-deploy-output-cache-inputs migration', () => {
 
     await update(tree);
 
-    expect(readProjectConfiguration(tree, 'app1').targets.build.inputs).toEqual(
-      ['production', '^production', BUN_SETTINGS_INPUT]
-    );
+    expect(
+      readProjectConfiguration(tree, 'app1').targets?.build?.inputs
+    ).toEqual(['production', '^production', BUN_SETTINGS_INPUT]);
   });
 
   it('adds the settings fields on the binary bun.lockb', async () => {
@@ -72,9 +89,9 @@ describe('add-bun-deploy-output-cache-inputs migration', () => {
 
     await update(tree);
 
-    expect(readProjectConfiguration(tree, 'app1').targets.build.inputs).toEqual(
-      ['default', '^default', BUN_SETTINGS_INPUT]
-    );
+    expect(
+      readProjectConfiguration(tree, 'app1').targets?.build?.inputs
+    ).toEqual(['default', '^default', BUN_SETTINGS_INPUT]);
   });
 
   it('does nothing without a Bun lockfile', async () => {
@@ -91,8 +108,6 @@ describe('add-bun-deploy-output-cache-inputs migration', () => {
 
     await update(tree);
 
-    expect(
-      readProjectConfiguration(tree, 'app1').targets.build.inputs
-    ).toBeUndefined();
+    expect(readTargets(tree, 'app1').build.inputs).toBeUndefined();
   });
 });

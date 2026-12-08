@@ -57,6 +57,8 @@ export interface DetectedInstalledAgent {
   displayName: string;
   binary: string;
   source: 'path' | 'well-known';
+  /** Read from `--version`: OpenCode 2.x does not take the 1.x launch arguments. */
+  opencodeMajor?: 1 | 2;
 }
 
 /**
@@ -66,7 +68,14 @@ export interface DetectedInstalledAgent {
 export interface InvocationSpec {
   args: string[];
   env?: NodeJS.ProcessEnv;
-  cwd?: string;
+  /** Written before the agent starts, at paths relative to the run directory. */
+  files?: InvocationFile[];
+}
+
+export interface InvocationFile {
+  /** Forward slashes; every directory it names is created under the run directory. */
+  path: string;
+  content: string;
 }
 
 /**
@@ -79,7 +88,27 @@ export interface AgentDefinition {
   binaryNames: string[];
   /** Absolute paths to probe as a fallback when PATH lookup misses. */
   wellKnownPaths(): string[];
+  /**
+   * Reads `<binary> --version` output against the earliest release nx
+   * launches. Nx runs the binary only after the user opts in to the agentic
+   * flow, and reads only output from a run that exited 0.
+   */
+  readVersionOutput(stdout: string): VersionOutputReading;
 }
+
+/** A launchable binary's details are added to its detected agent. */
+export type VersionOutputReading =
+  | {
+      kind: 'launchable';
+      details: Pick<DetectedInstalledAgent, 'opencodeMajor'>;
+    }
+  // Output without a version. Nx launches the agent and warns with the
+  // requirement it could not check.
+  | { kind: 'unchecked'; requirement: string }
+  // This agent at a release nx cannot launch. The reason tells the user what to do.
+  | { kind: 'unsupported'; reason: string }
+  // Another product that installs a binary under the agent's name.
+  | { kind: 'unrecognized' };
 
 /**
  * Output of the agent's handoff file, written at the end of an agentic step.

@@ -228,6 +228,51 @@ describe('daemon environment', () => {
       expect(env.CLAUDE_CODE_SESSION_ID).toBeUndefined();
     });
 
+    it('should exclude Antigravity harness vars while preserving other AGY_ vars', () => {
+      process.env.ANTIGRAVITY_AGENT = '1';
+      process.env.ANTIGRAVITY_CONVERSATION_ID = 'per-session-uuid';
+      process.env.ANTIGRAVITY_TRAJECTORY_ID = 'per-session-trajectory';
+      process.env.ANTIGRAVITY_CSRF_TOKEN = 'per-session-token';
+      process.env.ANTIGRAVITY_LS_ADDRESS = '127.0.0.1:12345';
+      process.env.ANTIGRAVITY_LS_VERSION = '1.0.0';
+      process.env.AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP = '1';
+      process.env.AGY_CUSTOM_SETTING = 'keep-me';
+
+      const env = getDaemonEnv();
+
+      expect(env.ANTIGRAVITY_AGENT).toBeUndefined();
+      expect(env.ANTIGRAVITY_CONVERSATION_ID).toBeUndefined();
+      expect(env.ANTIGRAVITY_TRAJECTORY_ID).toBeUndefined();
+      expect(env.ANTIGRAVITY_CSRF_TOKEN).toBeUndefined();
+      expect(env.ANTIGRAVITY_LS_ADDRESS).toBeUndefined();
+      expect(env.ANTIGRAVITY_LS_VERSION).toBeUndefined();
+      expect(env.AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP).toBeUndefined();
+      expect(env.AGY_CUSTOM_SETTING).toBe('keep-me');
+    });
+
+    it('should send the same env from different Grok Build turns, sessions and processes while keeping CURSOR_SANDBOX and user GROK_ vars', () => {
+      const grokShellEnv = (session: string, turn: string, pid: string) => ({
+        GROK_SESSION_ID: session,
+        GROK_HOST_SERVER_REMOTE_SETTINGS_FILE: `/home/u/.grok/agent-host/daemon-${pid}.remote-settings.json`,
+        GROK_PERMISSION_CLI_RULES: `[{"action":"allow","tool":"edit","pattern":".nx/migrate-runs/${session}/handoffs/**"}]`,
+        CURSOR_CONVERSATION_ID: session,
+        CURSOR_REQUEST_ID: turn,
+        CURSOR_PRIVATE_INFERENCE_CONFIG: `/home/u/.grok/agent-host/private-inference-${pid}.toml`,
+        __CURSOR_SANDBOX_ENV_RESTORE: `builtin export CURSOR_CONVERSATION_ID='${session}'; builtin export CURSOR_REQUEST_ID='${turn}'`,
+      });
+      process.env.CURSOR_SANDBOX = '1';
+      process.env.GROK_MODEL = 'local-model';
+
+      Object.assign(process.env, grokShellEnv('session-1', 'turn-1', '4824'));
+      const first = getDaemonEnv();
+      Object.assign(process.env, grokShellEnv('session-2', 'turn-2', '23193'));
+      const second = getDaemonEnv();
+
+      expect(getChangedEnvKeys(first, second)).toEqual([]);
+      expect(second.CURSOR_SANDBOX).toBe('1');
+      expect(second.GROK_MODEL).toBe('local-model');
+    });
+
     it('should exclude Nx CLI mechanics vars', () => {
       process.env.NX_CLI_SET = 'true';
       process.env.NX_WORKSPACE_ROOT_PATH = '/workspace/root';
@@ -304,6 +349,14 @@ describe('daemon environment', () => {
       expect(env.ELECTRON_NO_ASAR).toBeUndefined();
     });
 
+    it('should pass a perf logging report directory on, and nothing else', () => {
+      process.env.NX_PERF_LOGGING = '/tmp/profile-out';
+      expect(getDaemonSpawnEnv().NX_PERF_LOGGING).toBe('/tmp/profile-out');
+
+      process.env.NX_PERF_LOGGING = 'false';
+      expect(getDaemonSpawnEnv().NX_PERF_LOGGING).toBe('true');
+    });
+
     it('should not add ELECTRON_RUN_AS_NODE when the client does not have it', () => {
       delete process.env.ELECTRON_RUN_AS_NODE;
 
@@ -365,6 +418,54 @@ describe('daemon environment', () => {
       expect('NX_ALLOW_INSECURE_DIRECTORIES' in getDaemonSpawnEnv()).toBe(
         false
       );
+    });
+
+    it('should keep NX_ANALYTICS_PACKAGE_MANAGER_VERSION in the spawn env but not reflect it', () => {
+      delete process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION;
+      const base = hashDaemonClientEnv();
+      process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION = '10.0.0';
+
+      expect(getDaemonSpawnEnv().NX_ANALYTICS_PACKAGE_MANAGER_VERSION).toBe(
+        '10.0.0'
+      );
+      expect(
+        getDaemonEnv().NX_ANALYTICS_PACKAGE_MANAGER_VERSION
+      ).toBeUndefined();
+      expect(hashDaemonClientEnv()).toEqual(base);
+    });
+
+    it('should not add NX_ANALYTICS_PACKAGE_MANAGER_VERSION when the client does not have it', () => {
+      delete process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION;
+
+      expect(
+        'NX_ANALYTICS_PACKAGE_MANAGER_VERSION' in getDaemonSpawnEnv()
+      ).toBe(false);
+    });
+
+    it('should keep NX_WORKSPACE_REPO_KEY in the spawn env but not reflect it', () => {
+      delete process.env.NX_WORKSPACE_REPO_KEY;
+      const base = hashDaemonClientEnv();
+      process.env.NX_WORKSPACE_REPO_KEY = 'key|/workspace';
+
+      expect(getDaemonSpawnEnv().NX_WORKSPACE_REPO_KEY).toBe('key|/workspace');
+      expect(getDaemonEnv().NX_WORKSPACE_REPO_KEY).toBeUndefined();
+      expect(hashDaemonClientEnv()).toEqual(base);
+
+      delete process.env.NX_WORKSPACE_REPO_KEY;
+      expect('NX_WORKSPACE_REPO_KEY' in getDaemonSpawnEnv()).toBe(false);
+    });
+
+    it('should keep NX_NATIVE_EXPERIMENT in the spawn env but not reflect it', () => {
+      delete process.env.NX_NATIVE_EXPERIMENT;
+      const base = hashDaemonClientEnv();
+      process.env.NX_NATIVE_EXPERIMENT = 'true';
+
+      expect(getDaemonSpawnEnv().NX_NATIVE_EXPERIMENT).toBe('true');
+      expect(getDaemonEnv().NX_NATIVE_EXPERIMENT).toBeUndefined();
+      expect(hashDaemonClientEnv()).toEqual(base);
+
+      delete process.env.NX_NATIVE_EXPERIMENT;
+      expect('NX_NATIVE_EXPERIMENT' in getDaemonSpawnEnv()).toBe(false);
     });
   });
 
@@ -690,6 +791,78 @@ describe('daemon environment', () => {
       );
 
       expect(normalized.Path).toEqual('C:\\Windows');
+    });
+
+    it('yields equal identities for a pnpm launch and a direct one', () => {
+      const pnpmStore = '/ws/node_modules/.pnpm';
+      const pnpmIdentity = normalizeDaemonEnvironmentForGraph(
+        {
+          PATH: './node_modules/.bin:/ws/node_modules/.bin:/usr/bin',
+          NODE: '/usr/local/bin/node',
+          NODE_PATH: [
+            `${pnpmStore}/nx@24.1.0/node_modules/nx/bin/node_modules`,
+            `${pnpmStore}/nx@24.1.0/node_modules`,
+            `${pnpmStore}/node_modules`,
+          ].join(':'),
+        },
+        'linux'
+      );
+      const directIdentity = normalizeDaemonEnvironmentForGraph(
+        { PATH: '/usr/bin' },
+        'linux'
+      );
+
+      expect(pnpmIdentity).toEqual(directIdentity);
+    });
+
+    it('yields equal identities for an npm launch and a direct one', () => {
+      const npmIdentity = normalizeDaemonEnvironmentForGraph(
+        {
+          PATH: [
+            '/ws/packages/a/node_modules/.bin',
+            '/ws/node_modules/.bin',
+            '/node_modules/.bin',
+            '/opt/node/lib/node_modules/npm/node_modules/@npmcli/run-script/lib/node-gyp-bin',
+            '/usr/bin',
+          ].join(':'),
+          NODE: '/opt/node/bin/node',
+        },
+        'linux'
+      );
+
+      expect(npmIdentity).toEqual({ PATH: '/usr/bin' });
+    });
+
+    it('drops package-manager entries with either separator on win32', () => {
+      const normalized = normalizeDaemonEnvironmentForGraph(
+        {
+          Path: [
+            'C:\\ws\\node_modules\\.bin',
+            'C:/ws/packages/a/Node_Modules/.bin',
+            'C:\\Windows',
+          ].join(';'),
+          NODE: 'C:\\node\\node.exe',
+          NODE_PATH: 'C:\\ws\\node_modules\\.pnpm\\node_modules',
+        },
+        'win32'
+      );
+
+      expect(normalized).toEqual({ Path: 'C:\\Windows' });
+    });
+
+    it('keeps toolchain PATH entries and user NODE_PATH entries in the identity', () => {
+      const normalized = normalizeDaemonEnvironmentForGraph(
+        {
+          PATH: '/ws/node_modules/.bin:/opt/jdk-21/bin:/usr/bin',
+          NODE_PATH: '/ws/node_modules/.pnpm/node_modules:/opt/shared/lib',
+        },
+        'linux'
+      );
+
+      expect(normalized).toEqual({
+        PATH: '/opt/jdk-21/bin:/usr/bin',
+        NODE_PATH: '/opt/shared/lib',
+      });
     });
 
     it('returns the env untouched without a Berry folder and never mutates its input', () => {

@@ -23,7 +23,14 @@ import {
 } from '@nx/devkit';
 import { getLockFileName } from '@nx/js';
 import { existsSync, readdirSync, statSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from 'node:path';
 import * as posix from 'node:path/posix';
 import { pathToFileURL } from 'node:url';
 import { targetFromTargetString } from '../utils/targets';
@@ -52,6 +59,19 @@ export type AngularProjectConfiguration = {
   targets?: Record<string, AngularTargetConfiguration>;
 };
 type AngularJson = { projects?: Record<string, AngularProjectConfiguration> };
+type TargetInput = NonNullable<TargetConfiguration['inputs']>[number];
+
+type TargetMetadata = NonNullable<TargetConfiguration['metadata']>;
+type InferredTargetConfiguration = TargetConfiguration & {
+  metadata: TargetMetadata & { help: NonNullable<TargetMetadata['help']> };
+};
+type InferredProjects = Record<
+  string,
+  AngularProjects[string] & {
+    root: string;
+    targets: Record<string, InferredTargetConfiguration>;
+  }
+>;
 
 const knownExecutors = {
   appShell: new Set(['@angular-devkit/build-angular:app-shell']),
@@ -62,6 +82,7 @@ const knownExecutors = {
     '@angular-devkit/build-angular:browser',
     '@angular-devkit/build-angular:ng-packagr',
     '@angular/build:ng-packagr',
+    '@angular/build:library',
   ]),
   devServer: new Set([
     '@angular-devkit/build-angular:dev-server',
@@ -157,7 +178,7 @@ export const createNodesV2 = createNodes;
 
 async function createNodesInternal(
   configFilePath: string,
-  options: {} | undefined,
+  options: AngularPluginOptions | undefined,
   context: CreateNodesContext,
   projectsCache: PluginCache<AngularProjects>,
   pmc: ReturnType<typeof getPackageManagerCommand>,
@@ -183,23 +204,21 @@ async function createNodesInternal(
 
 async function buildAngularProjects(
   configFilePath: string,
-  options: AngularPluginOptions,
+  options: AngularPluginOptions | undefined,
   angularWorkspaceRoot: string,
   context: CreateNodesContext,
   pmc: ReturnType<typeof getPackageManagerCommand>
 ): Promise<AngularProjects> {
-  const projects: Record<string, AngularProjects[string] & { root: string }> =
-    {};
+  const projects: InferredProjects = {};
 
   const absoluteConfigFilePath = join(context.workspaceRoot, configFilePath);
   const angularJson = readJsonFile<AngularJson>(absoluteConfigFilePath);
+  const angularProjects = angularJson.projects ?? {};
 
   const appShellTargets: Target[] = [];
   const prerenderTargets: Target[] = [];
-  for (const [projectName, project] of Object.entries(
-    angularJson.projects ?? {}
-  )) {
-    const targets: Record<string, TargetConfiguration> = {};
+  for (const [projectName, project] of Object.entries(angularProjects)) {
+    const targets: Record<string, InferredTargetConfiguration> = {};
 
     const projectTargets = getAngularJsonProjectTargets(project);
     if (!projectTargets) {
@@ -291,7 +310,10 @@ async function buildAngularProjects(
       }
 
       if (targets[nxTargetName].inputs?.length) {
-        targets[nxTargetName].inputs.push({ externalDependencies });
+        targets[nxTargetName].inputs.push(
+          getAngularJsonInput(configFilePath, projectName),
+          { externalDependencies }
+        );
       }
 
       if (angularTarget.configurations) {
@@ -328,14 +350,21 @@ async function buildAngularProjects(
       project,
       target,
       projects,
-      angularJson,
+      angularProjects,
+      configFilePath,
       angularWorkspaceRoot,
       context
     );
   }
 
   for (const { project, target } of prerenderTargets) {
-    updatePrerenderTarget(project, target, projects, angularJson);
+    updatePrerenderTarget(
+      project,
+      target,
+      projects,
+      angularProjects,
+      configFilePath
+    );
   }
 
   return Object.entries(projects).reduce((acc, [projectName, project]) => {
@@ -351,8 +380,9 @@ async function buildAngularProjects(
 function updateAppShellTarget(
   projectName: string,
   targetName: string,
-  projects: AngularProjects,
-  angularJson: AngularJson,
+  projects: InferredProjects,
+  angularProjects: Record<string, AngularProjectConfiguration>,
+  configFilePath: string,
   angularWorkspaceRoot: string,
   context: CreateNodesContext
 ): void {
@@ -365,12 +395,12 @@ function updateAppShellTarget(
     projectName,
     targetName,
     projects,
-    angularJson
+    angularProjects
   );
 
   const outputIndexPath = getAngularJsonProjectTargets(
-    angularJson.projects[projectName]
-  )[targetName].options?.outputIndexPath;
+    angularProjects[projectName]
+  )?.[targetName].options?.outputIndexPath;
   if (outputIndexPath) {
     const fullOutputIndexPath = join(
       context.workspaceRoot,
@@ -382,7 +412,7 @@ function updateAppShellTarget(
         fullOutputIndexPath,
         context.workspaceRoot,
         angularWorkspaceRoot,
-        angularJson.projects[projectName].root
+        angularProjects[projectName].root
       )
     );
   }
@@ -394,14 +424,17 @@ function updateAppShellTarget(
   }
 
   target.cache = true;
-  target.inputs = inputs;
+  target.inputs = mergeInputs(
+    ...inputs,
+    getAngularJsonInput(configFilePath, projectName)
+  );
   target.outputs = outputs;
 }
 
 async function updateBuildTarget(
   projectName: string,
   targetName: string,
-  target: TargetConfiguration,
+  target: InferredTargetConfiguration,
   angularTarget: AngularTargetConfiguration,
   context: CreateNodesContext,
   angularWorkspaceRoot: string,
@@ -424,19 +457,31 @@ async function updateBuildTarget(
       target.outputs = outputs;
     }
   } else {
-    const fullOutputPath = join(
-      context.workspaceRoot,
-      angularWorkspaceRoot,
-      angularTarget.options?.outputPath ?? posix.join('dist', projectName)
-    );
-    target.outputs = [
-      getOutput(
-        fullOutputPath,
+    const outputPath =
+      angularTarget.options?.outputPath ?? posix.join('dist', projectName);
+    if (
+      angularTarget.builder !== '@angular/build:library' ||
+      !hasConfigurationWithOtherOutputPath(
+        angularTarget,
+        outputPath,
+        context,
+        angularWorkspaceRoot
+      )
+    ) {
+      const fullOutputPath = join(
         context.workspaceRoot,
         angularWorkspaceRoot,
-        projectRoot
-      ),
-    ];
+        outputPath
+      );
+      target.outputs = [
+        getOutput(
+          fullOutputPath,
+          context.workspaceRoot,
+          angularWorkspaceRoot,
+          projectRoot
+        ),
+      ];
+    }
   }
 
   if (target.outputs?.length) {
@@ -450,7 +495,8 @@ async function updateBuildTarget(
 
   if (
     angularTarget.builder === '@angular-devkit/build-angular:ng-packagr' ||
-    angularTarget.builder === '@angular/build:ng-packagr'
+    angularTarget.builder === '@angular/build:ng-packagr' ||
+    angularTarget.builder === '@angular/build:library'
   ) {
     target.metadata.help.example.options = { watch: true };
   } else {
@@ -459,7 +505,7 @@ async function updateBuildTarget(
 }
 
 async function updateTestTarget(
-  target: TargetConfiguration,
+  target: InferredTargetConfiguration,
   angularTarget: AngularTargetConfiguration,
   context: CreateNodesContext,
   angularWorkspaceRoot: string,
@@ -504,7 +550,7 @@ async function updateTestTarget(
 }
 
 function updateServerTarget(
-  target: TargetConfiguration,
+  target: InferredTargetConfiguration,
   angularTarget: AngularTargetConfiguration,
   context: CreateNodesContext,
   angularWorkspaceRoot: string,
@@ -542,14 +588,15 @@ function updateServerTarget(
 function updatePrerenderTarget(
   projectName: string,
   targetName: string,
-  projects: AngularProjects,
-  angularJson: AngularJson
+  projects: InferredProjects,
+  angularProjects: Record<string, AngularProjectConfiguration>,
+  configFilePath: string
 ): void {
   // it must exist since we collected it when processing it
   const target = projects[projectName].targets[targetName];
 
   target.metadata.help.example.options =
-    getAngularJsonProjectTargets(angularJson.projects[projectName])[targetName]
+    getAngularJsonProjectTargets(angularProjects[projectName])?.[targetName]
       .builder === '@angular-devkit/build-angular:prerender'
       ? { discoverRoutes: false }
       : { guessRoutes: false };
@@ -558,7 +605,7 @@ function updatePrerenderTarget(
     projectName,
     targetName,
     projects,
-    angularJson
+    angularProjects
   );
 
   if (!outputs.length) {
@@ -568,7 +615,10 @@ function updatePrerenderTarget(
   }
 
   target.cache = true;
-  target.inputs = inputs;
+  target.inputs = mergeInputs(
+    ...inputs,
+    getAngularJsonInput(configFilePath, projectName)
+  );
   target.outputs = outputs;
 }
 
@@ -851,10 +901,10 @@ function getBrowserAndServerTargetInputsAndOutputs(
   projectName: string,
   targetName: string,
   projects: AngularProjects,
-  angularJson: AngularJson
+  angularProjects: Record<string, AngularProjectConfiguration>
 ) {
   const { browserTarget, serverTarget } = extractBrowserAndServerTargets(
-    angularJson,
+    angularProjects,
     projectName,
     targetName
   );
@@ -885,20 +935,21 @@ function getBrowserAndServerTargetInputsAndOutputs(
 }
 
 function extractBrowserAndServerTargets(
-  angularJson: AngularJson,
+  angularProjects: Record<string, AngularProjectConfiguration>,
   projectName: string,
   targetName: string
 ): {
-  browserTarget: Target;
-  serverTarget: Target;
+  browserTarget: Target | undefined;
+  serverTarget: Target | undefined;
 } {
   let browserTarget: Target | undefined;
   let serverTarget: Target | undefined;
 
   try {
-    const targets = getAngularJsonProjectTargets(
-      angularJson.projects[projectName]
-    );
+    const targets = getAngularJsonProjectTargets(angularProjects[projectName]);
+    if (!targets) {
+      return { browserTarget, serverTarget };
+    }
     const target = targets[targetName];
 
     let browserTargetSpecifier = target.options?.browserTarget;
@@ -936,17 +987,19 @@ function extractBrowserAndServerTargets(
   return { browserTarget: browserTarget, serverTarget };
 }
 
-function mergeInputs(
-  ...inputs: TargetConfiguration['inputs']
-): TargetConfiguration['inputs'] {
+function mergeInputs(...inputs: TargetInput[]): TargetInput[] {
   const stringInputs = new Set<string>();
+  const jsonInputs = new Map<string, TargetInput>();
   const externalDependencies = new Set<string>();
 
+  // we only infer json and external dependencies input definitions, so we
+  // don't need to handle the other ones
   for (const input of inputs) {
     if (typeof input === 'string') {
       stringInputs.add(input);
+    } else if ('json' in input) {
+      jsonInputs.set(JSON.stringify(input), input);
     } else if ('externalDependencies' in input) {
-      // we only infer external dependencies, so we don't need to handle the other input definitions
       for (const externalDependency of input.externalDependencies) {
         externalDependencies.add(externalDependency);
       }
@@ -955,10 +1008,46 @@ function mergeInputs(
 
   return [
     ...stringInputs,
+    ...jsonInputs.values(),
     ...(externalDependencies.size
       ? [{ externalDependencies: Array.from(externalDependencies) }]
       : []),
   ];
+}
+
+// JSON input fields are split on '.', so a project name containing one can't
+// be selected and the whole file is used instead.
+function getAngularJsonInput(
+  configFilePath: string,
+  projectName: string
+): TargetInput {
+  const angularJsonPath = `{workspaceRoot}/${configFilePath}`;
+
+  return projectName.includes('.')
+    ? angularJsonPath
+    : { json: angularJsonPath, fields: [`projects.${projectName}`] };
+}
+
+// Inferred outputs can't vary by configuration, so a target with a
+// configuration writing to another directory can't be cached.
+function hasConfigurationWithOtherOutputPath(
+  angularTarget: AngularTargetConfiguration,
+  outputPath: string,
+  context: CreateNodesContext,
+  angularWorkspaceRoot: string
+): boolean {
+  const angularWorkspacePath = join(
+    context.workspaceRoot,
+    angularWorkspaceRoot
+  );
+  const outputDirectory = resolve(angularWorkspacePath, outputPath);
+
+  return Object.values(angularTarget.configurations ?? {}).some(
+    (configuration) =>
+      configuration?.outputPath !== undefined &&
+      resolve(angularWorkspacePath, configuration.outputPath) !==
+        outputDirectory
+  );
 }
 
 function getOutput(
@@ -984,7 +1073,7 @@ function getOutput(
 
 function getAngularJsonProjectTargets(
   project: AngularProjectConfiguration
-): Record<string, AngularTargetConfiguration> {
+): Record<string, AngularTargetConfiguration> | undefined {
   return project.architect ?? project.targets;
 }
 

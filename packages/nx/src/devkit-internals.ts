@@ -42,6 +42,7 @@ export { findMatchingProjects } from './utils/find-matching-projects';
 export {
   createTargetDefaultsResults,
   readTargetDefaultsForTarget,
+  resolveApplicableTargetDefaults,
 } from './project-graph/utils/project-configuration/target-defaults';
 // Only the tree-bound checkers and their type cross the boundary. The
 // primitives they are built from carry preconditions a caller can violate - a
@@ -62,7 +63,10 @@ export {
   confirmationPrompt,
   type Choice as PromptChoice,
 } from './utils/prompt-helpers';
-export { combineOptionsForExecutor } from './utils/params';
+export {
+  combineOptionsForExecutor,
+  validateOptsAgainstSchema,
+} from './utils/params';
 export { sortObjectByKeys } from './utils/object-sort';
 export { stripIndent } from './utils/logger';
 export {
@@ -92,6 +96,38 @@ export {
   isTsEsmNamedExportLinkageError,
   requireWithTsconfigFallback,
 } from './plugins/js/utils/register';
+export {
+  getTypescriptBackend,
+  requireClassicTypescript,
+  unhandledTypescriptBackend,
+  useTemporaryTypescript,
+  withTypescriptApi,
+} from './plugins/js/utils/typescript-backend';
+export type { ApiTypescriptBackend } from './plugins/js/utils/typescript-backend';
+export {
+  addSyntheticLeadingComment,
+  getSyntaxErrors,
+  getTypescriptAst,
+  hasParseErrors,
+  printList,
+  printNode,
+  printNodeUpdate,
+  withSourceFileChecker,
+} from './plugins/js/utils/typescript-ast';
+export type {
+  SourceFileChecker,
+  SourceFileSymbol,
+  TypescriptAst,
+} from './plugins/js/utils/typescript-ast';
+export {
+  createTsModuleResolver,
+  parseTsConfigContent,
+  readTsConfig,
+  readTsConfigWithoutFiles,
+  transpileTypescript,
+} from './plugins/js/utils/typescript';
+export * as tsEnums from './plugins/js/utils/typescript-enums';
+export type { TsConfigHost } from './plugins/js/utils/typescript';
 export { interpolate } from './tasks-runner/utils';
 export {
   getEnvFilesForTask,
@@ -196,8 +232,12 @@ export { hashFile } from './hasher/file-hasher';
 export { filterUsingGlobPatterns, getTargetInputs } from './hasher/task-hasher';
 export type { JsonInput } from './native';
 export {
+  FileLock,
+  IS_WASM,
   isAiAgent,
   killProcessTreeGraceful,
+  matchGlobPaths,
+  matchPluginFiles,
   readShebangHeaders,
   unmatchedProjectPatterns,
 } from './native';
@@ -213,9 +253,10 @@ export { createNxCloudOnboardingURL } from './nx-cloud/utilities/url-shorten';
 export {
   createLockFile,
   generatePrunedDeployOutput,
-  getLockFileName,
   hasTextBunLockfile,
 } from './plugins/js/lock-file/lock-file';
+export { getLockFileName } from './plugins/js/lock-file/lock-file-paths';
+export { readLockFileSnapshot } from './plugins/js/lock-file/lock-file-snapshot';
 export {
   createPackageJson,
   findProjectsNpmDependencies,
@@ -260,9 +301,9 @@ export {
   buildProjectGraphAndSourceMapsWithoutDaemon,
   createProjectGraphAndSourceMapsAsync,
   handleProjectGraphError,
-  preventRecursionInGraphConstruction,
   readCachedProjectConfiguration,
 } from './project-graph/project-graph';
+export { preventRecursionInGraphConstruction } from './project-graph/prevent-recursion';
 export type { ProjectRootMappings } from './project-graph/utils/find-project-for-path';
 export { createFileMapUsingProjectGraph } from './project-graph/file-map-utils';
 export type { BatchResults } from './tasks-runner/batch/batch-messages';
@@ -329,6 +370,18 @@ export type {
 } from './utils/output';
 export { orange } from './utils/output';
 export { getNxCloudUrl, isNxCloudUsed } from './utils/nx-cloud-utils';
+export {
+  homeDirIsDistinctFromSharedTmp,
+  NX_HOME_TMP_DIR,
+  NX_TMP_DIR,
+  NX_USER_TMP_DIR,
+} from './utils/nx-tmp-dir';
+export {
+  describeRefusal,
+  ensureOwnedPrivateDir,
+  ensureSafeSharedRoot,
+  isSafeAncestry,
+} from './utils/owned-private-dir';
 export type {
   PackageJson,
   PackageJsonDependencySection,
@@ -349,7 +402,7 @@ export { deriveGroupNameFromTarget } from './utils/plugins/atomizer-utils';
 export { findInstalledPlugins } from './utils/plugins/installed-plugins';
 export {
   findAllProjectNodeDependencies,
-  getSourceDirOfDependentProjects,
+  getProjectSourceRoot,
 } from './utils/project-graph-utils';
 export { quoteShellArg } from './utils/shell-quoting';
 export type { SyncGeneratorResult } from './utils/sync-generators';

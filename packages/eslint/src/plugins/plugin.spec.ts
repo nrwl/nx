@@ -13,6 +13,9 @@ import { createNodesV2, EslintPluginOptions } from './plugin';
 import { existsSync, mkdirSync, rmSync } from 'fs';
 import { join } from 'path';
 
+// Covers the eslintrc path, which ESLint 10 removed.
+vi.mock('eslint', async () => vi.importActual('eslint-v9'));
+
 vi.mock('@nx/devkit/internal', async () => {
   const actual = await vi.importActual<any>('@nx/devkit/internal');
   return {
@@ -1387,6 +1390,43 @@ module.exports = [];`
     });
   });
 
+  const flatConfig = `module.exports = [{ files: ['**/*.ts'] }];`;
+  const mixedLibsConfigs = {
+    'libs/.eslintrc.json': '{}',
+    'libs/eslint.config.cjs': flatConfig,
+  };
+  it.each`
+    configs                                                                      | cwd                | expectedCommand                                    | expectedConfigInput
+    ${{ 'eslint.config.cjs': flatConfig }}                                       | ${undefined}       | ${'eslint .'}                                      | ${'eslint.config.cjs'}
+    ${{ 'eslint.config.cjs': flatConfig }}                                       | ${'workspaceRoot'} | ${'eslint libs/a'}                                 | ${'eslint.config.cjs'}
+    ${{ 'eslint.config.cjs': flatConfig, 'libs/eslint.config.cjs': flatConfig }} | ${undefined}       | ${'eslint .'}                                      | ${'libs/eslint.config.cjs'}
+    ${{ 'eslint.config.cjs': flatConfig, 'libs/eslint.config.cjs': flatConfig }} | ${'workspaceRoot'} | ${'eslint libs/a --config libs/eslint.config.cjs'} | ${'libs/eslint.config.cjs'}
+    ${{ '.eslintrc.json': '{}', 'libs/.eslintrc.json': '{}' }}                   | ${undefined}       | ${'eslint .'}                                      | ${'libs/.eslintrc.json'}
+    ${{ '.eslintrc.json': '{}', 'libs/.eslintrc.json': '{}' }}                   | ${'workspaceRoot'} | ${'eslint libs/a'}                                 | ${'libs/.eslintrc.json'}
+    ${{ 'eslint.config.cjs': flatConfig, ...mixedLibsConfigs }}                  | ${undefined}       | ${'eslint .'}                                      | ${'libs/eslint.config.cjs'}
+    ${{ 'eslint.config.cjs': flatConfig, ...mixedLibsConfigs }}                  | ${'workspaceRoot'} | ${'eslint libs/a --config libs/eslint.config.cjs'} | ${'libs/eslint.config.cjs'}
+  `(
+    'should lint a project with the parent configs an include leaves out ($expectedConfigInput, cwd: $cwd)',
+    async ({ configs, cwd, expectedCommand, expectedConfigInput }) => {
+      createFiles({
+        ...configs,
+        'libs/a/project.json': `{}`,
+        'libs/a/index.ts': `console.log('hello world')`,
+      });
+      configFiles = configFiles.filter((file) => file.startsWith('libs/a/'));
+
+      const { projects } = await invokeCreateNodesOnMatchingFiles(context, {
+        targetName: 'lint',
+        cwd,
+      });
+
+      expect(projects['libs/a'].targets.lint.command).toBe(expectedCommand);
+      expect(projects['libs/a'].targets.lint.inputs).toContain(
+        `{workspaceRoot}/${expectedConfigInput}`
+      );
+    }
+  );
+
   describe('tsconfig extends chain inputs', () => {
     it('should not add tsconfig inputs when the project has no tsconfig.json', async () => {
       createFiles({
@@ -1553,6 +1593,34 @@ module.exports = [];`
       expect(inputs).toContain('{workspaceRoot}/tsconfig.a.json');
       expect(inputs).toContain('{workspaceRoot}/tsconfig.b.json');
     });
+  });
+
+  it('should escape glob characters in real path inputs', async () => {
+    createFiles({
+      '.eslintrc.json': `{}`,
+      'apps/(group)/tsconfig.shared.json': `{}`,
+      'apps/(group)/[id]/.eslintrc.json': `{}`,
+      'apps/(group)/[id]/.eslintignore': `dist`,
+      'apps/(group)/[id]/project.json': `{}`,
+      'apps/(group)/[id]/index.ts': `console.log('hello world')`,
+      'apps/(group)/[id]/tsconfig.json': JSON.stringify({
+        extends: '../tsconfig.shared.json',
+      }),
+    });
+    const { projects } = await invokeCreateNodesOnMatchingFiles(context, {
+      targetName: 'lint',
+    });
+
+    expect(projects['apps/(group)/[id]'].targets.lint.inputs).toEqual([
+      'default',
+      '^default',
+      '{workspaceRoot}/.eslintrc.json',
+      '{workspaceRoot}/apps/\\(group\\)/\\[id\\]/.eslintrc.json',
+      '{workspaceRoot}/apps/\\(group\\)/\\[id\\]/.eslintignore',
+      '{workspaceRoot}/apps/\\(group\\)/tsconfig.shared.json',
+      '{workspaceRoot}/tools/eslint-rules/**/*',
+      { externalDependencies: ['eslint'] },
+    ]);
   });
 
   function createFiles(fileSys: Record<string, string>) {

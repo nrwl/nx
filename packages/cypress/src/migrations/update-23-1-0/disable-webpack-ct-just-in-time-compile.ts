@@ -1,6 +1,6 @@
 import { formatFiles, type Tree } from '@nx/devkit';
 import { ensureTypescript } from '@nx/js/internal';
-import { query } from '@phenomnomnominal/tsquery';
+import { tsquery, type TypescriptAst } from '@nx/devkit/internal';
 import type { CallExpression, PropertyAssignment } from 'typescript';
 import {
   JIT_COMPILE_DISABLE_COMMENT,
@@ -16,16 +16,17 @@ import {
 // (webpack only) does not apply even though the preset takes no bundler option.
 const NX_VITE_CT_PRESET = '@nx/remix/plugins/component-testing';
 
-let ts: typeof import('typescript');
+let ts: TypescriptAst;
 
 export default async function disableWebpackCtJustInTimeCompile(tree: Tree) {
   let wereProjectsMigrated = false;
   for await (const { cypressConfigPath } of cypressProjectConfigs(tree)) {
-    if (!tree.exists(cypressConfigPath)) {
+    const contents = tree.exists(cypressConfigPath)
+      ? tree.read(cypressConfigPath, 'utf-8')
+      : null;
+    if (contents === null) {
       continue;
     }
-
-    const contents = tree.read(cypressConfigPath, 'utf-8');
     const config = resolveCypressConfigObject(contents);
     if (!config) {
       continue;
@@ -81,11 +82,13 @@ function isWebpackComponentTesting(component: PropertyAssignment): boolean {
 function usesNxComponentTestingPreset(component: PropertyAssignment): boolean {
   ts ??= ensureTypescript();
 
-  return query<CallExpression>(component, 'CallExpression').some(
-    (call) =>
-      ts.isIdentifier(call.expression) &&
-      call.expression.text === 'nxComponentTestingPreset'
-  );
+  return tsquery
+    .query<CallExpression>(component, 'CallExpression')
+    .some(
+      (call) =>
+        ts.isIdentifier(call.expression) &&
+        call.expression.text === 'nxComponentTestingPreset'
+    );
 }
 
 function hasInlineDevServerFramework(component: PropertyAssignment): boolean {
@@ -108,9 +111,12 @@ function getComponentProperty(
 ): PropertyAssignment[] {
   ts ??= ensureTypescript();
 
-  return query<PropertyAssignment>(component, 'PropertyAssignment').filter(
-    (property) => ts.isIdentifier(property.name) && property.name.text === name
-  );
+  return tsquery
+    .query<PropertyAssignment>(component, 'PropertyAssignment')
+    .filter(
+      (property) =>
+        ts.isIdentifier(property.name) && property.name.text === name
+    );
 }
 
 function setsJustInTimeCompile(component: PropertyAssignment): boolean {

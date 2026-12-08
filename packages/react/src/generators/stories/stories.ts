@@ -1,6 +1,6 @@
 import {
   formatFiles,
-  getProjects,
+  readProjectConfiguration,
   joinPathFragments,
   ProjectConfiguration,
   Tree,
@@ -20,8 +20,9 @@ import {
 import { getUiFramework } from '../../utils/framework';
 import componentStoryGenerator from '../component-story/component-story';
 import { assertSupportedReactVersion } from '../../utils/assert-supported-react-version';
+import type { TypescriptAst } from '@nx/devkit/internal';
 
-let tsModule: typeof import('typescript');
+let tsModule: TypescriptAst;
 
 export interface StorybookStoriesSchema {
   project: string;
@@ -147,8 +148,7 @@ export async function storiesGenerator(
 ) {
   assertSupportedReactVersion(host);
 
-  const projects = getProjects(host);
-  const projectConfiguration = projects.get(schema.project);
+  const projectConfiguration = readProjectConfiguration(host, schema.project);
   schema.interactionTests = schema.interactionTests ?? true;
   schema.uiFramework ??= getUiFramework(host, schema.project);
   await createAllStories(host, schema, projectConfiguration);

@@ -491,10 +491,17 @@
             },
             {
               "type": "string",
-              "enum": ["claude-code", "codex", "opencode"]
+              "enum": [
+                "claude-code",
+                "codex",
+                "opencode",
+                "copilot",
+                "antigravity",
+                "grok"
+              ]
             }
           ],
-          "description": "Default for the agentic flow used by `nx migrate --run-migrations`. Equivalent to the `--agentic` flag. `false` never uses the agentic flow, `true` uses it and resolves the installed agent, and an agent id always uses that agent."
+          "description": "Default for the agentic flow used by `nx migrate --run-migrations`. Equivalent to the `--agentic` flag. `false` never uses the agentic flow, `true` uses it and resolves the installed agent, and an agent id uses that agent. If Nx can't find or use the requested agent, it warns and selects from the other usable agents, and exits with an error when none is usable. A non-interactive run skips the agentic flow with a warning."
         },
         "validate": {
           "type": "boolean",
@@ -1255,6 +1262,11 @@
               "default": false,
               "description": "Collect successful stat metadata accesses as inputs. Missing-path probes are tracked independently of this setting."
             },
+            "includeUnstableFiles": {
+              "type": "boolean",
+              "default": true,
+              "description": "Also hash recorded reads of unstable files: files that `.gitignore` or `.nxignore` exclude, such as the outputs of a dependency task. If the recording read a dependency's outputs, the task is hashed only after that dependency runs. Set it to `false` to hash only reads of stable files."
+            },
             "ignoreReads": {
               "type": "array",
               "items": {
@@ -1374,6 +1386,12 @@
         "preVersionCommand": {
           "type": "string",
           "description": "A command to run after validation of nx release configuration, but before versioning begins. Useful for preparing build artifacts. If --dry-run is passed, the command is still executed, but with the NX_DRY_RUN environment variable set to 'true'."
+        },
+        "releaseBoundaryCheck": {
+          "type": "string",
+          "enum": ["off", "warn", "error"],
+          "default": "off",
+          "description": "Whether to check, after the new versions are determined and before they are written, for dependency relationships that cross the boundary of what is being released: projects added to the release because they depend on something being released, dependents that are not being released, and dependencies with pending changes that are not being released. 'off' skips the check, 'warn' prints any findings and continues, and 'error' prints any findings and fails before the new versions are written."
         },
         "specifierSource": {
           "type": "string",

@@ -2,6 +2,7 @@ import type { NxPluginCapabilities } from './nx-plugin-capabilities';
 import {
   runPostTasksExecution,
   runPreTasksExecution,
+  shouldRunPostTasksExecution,
 } from './tasks-execution-hooks';
 
 const mocks = vi.hoisted(() => ({
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   isDaemonEnabled: vi.fn(),
   daemonRunPreTasksExecution: vi.fn(),
   daemonRunPostTasksExecution: vi.fn(),
+  daemonShouldRunPostTasksExecution: vi.fn(),
 }));
 
 vi.mock('./get-plugins', () => ({
@@ -31,6 +33,7 @@ vi.mock('../../daemon/client/client', () => ({
   daemonClient: {
     runPreTasksExecution: mocks.daemonRunPreTasksExecution,
     runPostTasksExecution: mocks.daemonRunPostTasksExecution,
+    shouldRunPostTasksExecution: mocks.daemonShouldRunPostTasksExecution,
   },
 }));
 
@@ -121,13 +124,38 @@ describe('task execution hooks', () => {
   });
 
   describe('runPostTasksExecution', () => {
-    it('leaves it to the daemon when there is one, and loads nothing', async () => {
+    it('sends the context to the daemon when its handler would run a hook, whatever an older graph recorded', async () => {
       mocks.isDaemonEnabled.mockReturnValue(true);
+      mocks.capabilitiesOfNxPluginsReadFromCache.mockReturnValue([INERT]);
+      mocks.daemonShouldRunPostTasksExecution.mockResolvedValue(true);
+      const context = postTasksContext();
+
+      await runPostTasksExecution(context);
+
+      expect(mocks.daemonRunPostTasksExecution).toHaveBeenCalledWith(context);
+      expect(mocks.getPlugins).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing to the daemon when its handler would run no hook', async () => {
+      mocks.isDaemonEnabled.mockReturnValue(true);
+      mocks.daemonShouldRunPostTasksExecution.mockResolvedValue(false);
 
       await runPostTasksExecution(postTasksContext());
 
-      expect(mocks.daemonRunPostTasksExecution).toHaveBeenCalled();
+      expect(mocks.daemonRunPostTasksExecution).not.toHaveBeenCalled();
       expect(mocks.getPlugins).not.toHaveBeenCalled();
+    });
+
+    it("fails with the daemon's error and sends nothing when the daemon cannot answer", async () => {
+      mocks.isDaemonEnabled.mockReturnValue(true);
+      const error = new Error("Failed to load 1 Nx plugin(s): '@acme/plugin'");
+      mocks.daemonShouldRunPostTasksExecution.mockRejectedValue(error);
+
+      await expect(runPostTasksExecution(postTasksContext())).rejects.toBe(
+        error
+      );
+
+      expect(mocks.daemonRunPostTasksExecution).not.toHaveBeenCalled();
     });
 
     it('loads nothing when the build of the graph it read recorded no such hook', async () => {
@@ -150,6 +178,32 @@ describe('task execution hooks', () => {
       await runPostTasksExecution(postTasksContext());
 
       expect(postTasksExecution).toHaveBeenCalled();
+    });
+  });
+
+  describe('shouldRunPostTasksExecution', () => {
+    it.each([
+      ['no when the rows of its graph show no hook', [INERT], [], false, false],
+      [
+        'yes when nothing was recorded and a loaded plugin has the hook',
+        null,
+        [{ name: '@acme/plugin', postTasksExecution: async () => {} }],
+        true,
+        true,
+      ],
+      [
+        'no when nothing was recorded and no loaded plugin has the hook',
+        null,
+        [{ name: '@acme/plugin' }],
+        true,
+        false,
+      ],
+    ])('answers %s', async (_, recorded, plugins, loads, expected) => {
+      mocks.capabilitiesOfNxPluginsReadFromCache.mockReturnValue(recorded);
+      mocks.getPlugins.mockResolvedValue(plugins);
+
+      expect(await shouldRunPostTasksExecution()).toBe(expected);
+      expect(mocks.getPlugins).toHaveBeenCalledTimes(loads ? 1 : 0);
     });
   });
 });

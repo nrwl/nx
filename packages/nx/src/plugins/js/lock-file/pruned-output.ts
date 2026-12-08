@@ -21,7 +21,6 @@ import { listLocalPathFiles } from './utils/local-path-hashes';
 import { extractMainLockfileDocument } from './utils/pnpm-normalizer';
 
 type PnpmManifestConfigField = keyof NonNullable<PackageJson['pnpm']>;
-export type PnpmLockfileConfigField = keyof Lockfile | 'catalogs';
 
 /**
  * The resolution-time pnpm config a pruned standalone output must not carry,
@@ -35,10 +34,7 @@ export type PnpmLockfileConfigField = keyof Lockfile | 'catalogs';
  * `patchedDependencies` is deliberately absent: it is filtered and re-declared
  * against the shipped patch files rather than dropped.
  */
-const PNPM_RESOLUTION_CONFIG: readonly {
-  manifest: PnpmManifestConfigField | null;
-  lockfile: PnpmLockfileConfigField;
-}[] = [
+const PNPM_RESOLUTION_CONFIG = [
   { manifest: 'overrides', lockfile: 'overrides' },
   {
     manifest: 'ignoredOptionalDependencies',
@@ -48,7 +44,18 @@ const PNPM_RESOLUTION_CONFIG: readonly {
   { manifest: null, lockfile: 'pnpmfileChecksum' },
   { manifest: null, lockfile: 'settings' },
   { manifest: null, lockfile: 'catalogs' },
-];
+] as const satisfies readonly {
+  manifest: PnpmManifestConfigField | null;
+  lockfile: keyof Lockfile | 'catalogs';
+}[];
+
+/**
+ * The table's own names rather than `keyof Lockfile`, because nx's published
+ * declarations must not import `@pnpm/lockfile-types` - consumers do not
+ * install it. The `satisfies` above still checks each name against pnpm's type.
+ */
+export type PnpmLockfileConfigField =
+  (typeof PNPM_RESOLUTION_CONFIG)[number]['lockfile'];
 
 const PNPM_MANIFEST_RESOLUTION_CONFIG_FIELDS = PNPM_RESOLUTION_CONFIG.flatMap(
   (field) => (field.manifest === null ? [] : [field.manifest])
@@ -121,8 +128,10 @@ type PrunedPnpmConfig = {
  * pnpm 9, 10 and 11.
  *
  * On pnpm 11+, this file carries declared `minimumReleaseAge`,
- * `minimumReleaseAgeExclude`, `minimumReleaseAgeStrict`, build approvals,
- * `supportedArchitectures`, and applicable `patchedDependencies` from the
+ * `minimumReleaseAgeExclude`, `minimumReleaseAgeStrict`,
+ * `minimumReleaseAgeIgnoreMissingTime`, `trustPolicy`, `trustPolicyExclude`,
+ * `trustPolicyIgnoreAfter`, `trustLockfile`, `blockExoticSubdeps`, build
+ * approvals, `supportedArchitectures`, and applicable `patchedDependencies` from the
  * workspace root. Approvals and patches are scoped to the pruned lockfile.
  *
  * On pnpm <=10, only build approvals, `supportedArchitectures`, and
@@ -159,6 +168,12 @@ type PnpmRootWorkspaceSettings = {
   minimumReleaseAge?: number;
   minimumReleaseAgeExclude?: string[];
   minimumReleaseAgeStrict?: boolean;
+  minimumReleaseAgeIgnoreMissingTime?: boolean;
+  trustPolicy?: 'no-downgrade' | 'off';
+  trustPolicyExclude?: string[];
+  trustPolicyIgnoreAfter?: number;
+  trustLockfile?: boolean;
+  blockExoticSubdeps?: boolean;
 };
 
 /**
@@ -177,6 +192,25 @@ type PnpmRootWorkspaceSettings = {
  *   silently re-enable strict mode in the pruned output and make its
  *   install reject an immature exact dependency the source workspace
  *   accepted.
+ * - `minimumReleaseAgeIgnoreMissingTime`: also governs `trustPolicy` (both
+ *   read the same publish dates), so it must travel with the settings above.
+ * - `trustPolicy`/`trustPolicyExclude`/`trustPolicyIgnoreAfter`: like
+ *   `minimumReleaseAge`, these re-verify every entry already in the loaded
+ *   lockfile on install (not just on a fresh resolution), so a pruned output
+ *   needs them to reject (or accept) the same entries the source workspace
+ *   would.
+ * - `trustLockfile`: turns that same per-entry `minimumReleaseAge`/
+ *   `trustPolicy` re-verification off; dropping it would force a pruned
+ *   output to redo a check the source workspace opted out of.
+ * - `blockExoticSubdeps`: starting with pnpm 12.23.0, a frozen install
+ *   checks it against the entries already in the lockfile. Dropping an
+ *   explicit `false` would make the pruned output's install reject the
+ *   git or tarball subdependencies the source workspace allows.
+ *
+ * `trustPolicyExcludePrune` and `minimumReleaseAgeExcludePrune` are
+ * deliberately not copied: they only affect rewriting a fresh lockfile
+ * (pruning stale exclude entries), which a pruned output's
+ * `--frozen-lockfile` install never does.
  */
 const STRAIGHT_COPY_WORKSPACE_SETTINGS: readonly Exclude<
   keyof PnpmRootWorkspaceSettings,
@@ -186,6 +220,12 @@ const STRAIGHT_COPY_WORKSPACE_SETTINGS: readonly Exclude<
   'minimumReleaseAge',
   'minimumReleaseAgeExclude',
   'minimumReleaseAgeStrict',
+  'minimumReleaseAgeIgnoreMissingTime',
+  'trustPolicy',
+  'trustPolicyExclude',
+  'trustPolicyIgnoreAfter',
+  'trustLockfile',
+  'blockExoticSubdeps',
 ];
 
 /**
@@ -218,7 +258,7 @@ function getPrunedPnpmWorkspaceSettings(
   } catch {
     // Unreadable or malformed pnpm-workspace.yaml: skip rather than guess.
     logger.warn(
-      'Could not read the workspace root pnpm-workspace.yaml; the pruned output will not declare pnpm install settings (build-script approvals, supportedArchitectures, minimumReleaseAge, patchedDependencies).'
+      'Could not read the workspace root pnpm-workspace.yaml; the pruned output will not declare pnpm install settings (build-script approvals, supportedArchitectures, minimumReleaseAge, trustPolicy, trustLockfile, patchedDependencies).'
     );
     return null;
   }
@@ -260,8 +300,9 @@ const pnpmMajorByWorkspaceRoot = new Map<string, number | null>();
  * it on every rebuild.
  */
 function getPnpmMajor(workspaceRootPath: string): number | null {
-  if (pnpmMajorByWorkspaceRoot.has(workspaceRootPath)) {
-    return pnpmMajorByWorkspaceRoot.get(workspaceRootPath);
+  const cachedMajor = pnpmMajorByWorkspaceRoot.get(workspaceRootPath);
+  if (cachedMajor !== undefined) {
+    return cachedMajor;
   }
   let major: number | null;
   try {
@@ -290,7 +331,7 @@ function getPnpmMajorOrWarn(workspaceRootPath: string): number | null {
   const pnpmMajor = getPnpmMajor(workspaceRootPath);
   if (pnpmMajor === null) {
     logger.warn(
-      'Could not determine the pnpm version. The pruned output will not carry pnpm build-script approvals, supportedArchitectures, minimumReleaseAge, or patchedDependencies declarations; patch files still ship.'
+      'Could not determine the pnpm version. The pruned output will not carry pnpm build-script approvals, supportedArchitectures, minimumReleaseAge, trustPolicy, trustLockfile, or patchedDependencies declarations; patch files still ship.'
     );
   }
   return pnpmMajor;
@@ -326,9 +367,21 @@ function filterAllowBuildsToLockfile(
     return allowBuilds;
   }
   const filtered: Record<string, boolean> = {};
-  for (const [name, allowed] of Object.entries(allowBuilds)) {
+  for (const [selector, allowed] of Object.entries(allowBuilds)) {
+    // Skip a scoped package's leading @ and retain version constraints verbatim.
+    const separator = selector.indexOf('@', 1);
+    const name = separator === -1 ? selector : selector.slice(0, separator);
     if (present.has(name)) {
-      filtered[name] = allowed;
+      const relocation =
+        separator === -1
+          ? null
+          : relocatePrunedLocalPathSpec(selector.slice(separator + 1), '', '');
+      const outputSelector =
+        relocation && !relocation.reason
+          ? `${name}@${relocation.spec}`
+          : selector;
+      // Equivalent local paths can collapse to one selector. Preserve denials.
+      filtered[outputSelector] = filtered[outputSelector] !== false && allowed;
     }
   }
   return filtered;
@@ -1000,14 +1053,17 @@ export function assertNoWorkspaceModulePathCollision(
  * are left untouched. Mutates `lockfile` in place; the key rename and every ref
  * use the same `file:` path, so they stay in sync.
  *
- * Takes the normalized document rather than a looser shape: dependency refs are
- * rewritten only where they are plain strings, which is what normalization
- * guarantees. A raw v9 file records an importer ref as `{ specifier, version }`
- * and would have its package key renamed while that ref kept pointing at the
- * old path.
+ * Callers must pass the normalized document, not a looser shape: dependency
+ * refs are rewritten only where they are plain strings, which is what
+ * normalization guarantees. A raw v9 file records an importer ref as
+ * `{ specifier, version }` and would have its package key renamed while that
+ * ref kept pointing at the old path.
  */
 export function containShippedLocalFilePaths(
-  lockfile: Partial<Pick<Lockfile, 'importers' | 'packages'>>,
+  lockfile: {
+    importers?: Record<string, unknown>;
+    packages?: Record<string, unknown>;
+  },
   synthesizedModulePaths: ReadonlySet<string> = new Set()
 ): void {
   const synthesized = synthesizedModulePaths;
@@ -1047,7 +1103,7 @@ export function containShippedLocalFilePaths(
   };
 
   if (lockfile.packages) {
-    const contained: Lockfile['packages'] = {};
+    const contained: Record<string, unknown> = {};
     for (const [key, snapshot] of Object.entries(lockfile.packages)) {
       containSnapshot(snapshot);
       contained[containFileToken(key, synthesized)] = snapshot;
@@ -1634,11 +1690,26 @@ export function resolveWorkspaceModuleDependency(
  * lockfile snapshot refs) relocates through this one function so the layers
  * cannot disagree.
  */
+type PrunedLocalPathRelocation = {
+  spec: string;
+  reason?: 'outside-workspace' | 'workspace-root';
+};
+
+export function relocatePrunedLocalPathSpec(
+  spec: `file:${string}` | `link:${string}`,
+  sourceDir: string,
+  destDir: string
+): PrunedLocalPathRelocation;
 export function relocatePrunedLocalPathSpec(
   spec: string,
   sourceDir: string,
   destDir: string
-): { spec: string; reason?: 'outside-workspace' | 'workspace-root' } | null {
+): PrunedLocalPathRelocation | null;
+export function relocatePrunedLocalPathSpec(
+  spec: string,
+  sourceDir: string,
+  destDir: string
+): PrunedLocalPathRelocation | null {
   const protocol = spec.startsWith('link:')
     ? 'link:'
     : spec.startsWith('file:')

@@ -3,6 +3,7 @@ import type { MaybeStubbedPostTasksExecutionContext } from '../../project-graph/
 import {
   runPostTasksExecution,
   runPreTasksExecution,
+  shouldRunPostTasksExecution,
 } from '../../project-graph/plugins/tasks-execution-hooks';
 
 export async function handleRunPreTasksExecution(
@@ -34,6 +35,19 @@ export async function handleRunPostTasksExecution(
     return {
       error: e,
       description: `Error when running postTasksExecution.`,
+    };
+  }
+}
+export async function handleShouldRunPostTasksExecution() {
+  try {
+    return {
+      response: await shouldRunPostTasksExecution(),
+      description: 'handleShouldRunPostTasksExecution',
+    };
+  } catch (e) {
+    return {
+      error: e,
+      description: `Error when selecting the postTasksExecution plugins.`,
     };
   }
 }

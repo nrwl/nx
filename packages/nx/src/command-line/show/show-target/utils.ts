@@ -3,6 +3,7 @@ import { calculateDefaultProjectName } from '../../../config/calculate-default-p
 import { readNxJson } from '../../../config/configuration';
 import type { NxJsonConfiguration } from '../../../config/nx-json';
 import type { ProjectGraph } from '../../../config/project-graph';
+import type { TargetConfiguration } from '../../../config/workspace-json-project-json';
 import {
   createProjectGraphAsync,
   createProjectGraphAndSourceMapsAsync,
@@ -12,6 +13,7 @@ import type { ConfigurationSourceMaps } from '../../../project-graph/utils/proje
 import { findMatchingProjects } from '../../../utils/find-matching-projects';
 import { output } from '../../../utils/output';
 import { splitTarget } from '../../../utils/split-target';
+import { findClosestMatches } from '../../../utils/string-similarity';
 import { workspaceRoot } from '../../../utils/workspace-root';
 import type {
   ShowTargetBaseOptions,
@@ -27,6 +29,7 @@ export interface ResolvedTarget {
   targetName: string;
   configuration: string | undefined;
   node: ProjectGraph['nodes'][string];
+  targetConfig: TargetConfiguration;
   sourceMaps?: ConfigurationSourceMaps;
 }
 
@@ -42,6 +45,9 @@ export async function resolveTarget(
 
   if (opts?.withSourceMaps) {
     const result = await createProjectGraphAndSourceMapsAsync();
+    if (!result) {
+      throw new Error('Failed to create the project graph.');
+    }
     graph = result.projectGraph;
     sourceMaps = result.sourceMaps;
   } else {
@@ -59,7 +65,8 @@ export async function resolveTarget(
   const node = resolveProjectNode(projectName, graph);
   const resolvedProjectName = node.name;
 
-  if (!node.data.targets?.[targetName]) {
+  const targetConfig = node.data.targets?.[targetName];
+  if (!targetConfig) {
     reportTargetNotFound(resolvedProjectName, targetName, node);
   }
 
@@ -69,7 +76,7 @@ export async function resolveTarget(
       resolvedProjectName,
       targetName,
       configuration,
-      node.data.targets[targetName]
+      targetConfig
     );
   }
 
@@ -80,6 +87,7 @@ export async function resolveTarget(
     targetName,
     configuration,
     node,
+    targetConfig,
     sourceMaps,
   };
 }
@@ -155,11 +163,24 @@ function resolveProjectNode(projectName: string, graph: ProjectGraph) {
       });
       process.exit(1);
     } else {
-      output.error({ title: `Could not find project "${projectName}".` });
+      output.error(getProjectNotFoundError(projectName, graph));
       process.exit(1);
     }
   }
   return node;
+}
+
+export function getProjectNotFoundError(
+  projectName: string,
+  graph: ProjectGraph
+): { title: string; bodyLines: string[] } {
+  const suggestions = findClosestMatches(projectName, Object.keys(graph.nodes));
+  return {
+    title: `Could not find project "${projectName}".`,
+    bodyLines: suggestions.length
+      ? ['Did you mean one of these?', ...suggestions.map((p) => `  - ${p}`)]
+      : [],
+  };
 }
 
 function reportTargetNotFound(

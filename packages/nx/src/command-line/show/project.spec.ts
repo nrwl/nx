@@ -3,6 +3,7 @@ import type {
   ProjectGraphProjectNode,
 } from '../../config/project-graph';
 import type { ProjectConfiguration } from '../../config/workspace-json-project-json';
+import { output } from '../../utils/output';
 import { showProjectHandler } from './project';
 
 let graph: ProjectGraph = {
@@ -177,6 +178,41 @@ describe('show project', () => {
       ]),
     });
   });
+
+  it.each([
+    {
+      projectName: 'my-ap',
+      error: {
+        title: 'Could not find project "my-ap".',
+        bodyLines: ['Did you mean one of these?', '  - my-app'],
+      },
+    },
+    {
+      projectName: 'my-*',
+      error: {
+        title: 'Multiple projects matched:',
+        bodyLines: ['my-app', 'my-lib'],
+      },
+    },
+  ])(
+    'should report $projectName on stderr only',
+    async ({ projectName, error }) => {
+      vi.spyOn(process, 'exit').mockImplementation((code) => {
+        throw new Error(`process.exit: ${code}`);
+      });
+      graph = new GraphBuilder()
+        .addProjectConfiguration({ root: 'apps/my-app', name: 'my-app' }, 'app')
+        .addProjectConfiguration({ root: 'libs/my-lib', name: 'my-lib' }, 'lib')
+        .build();
+
+      await expect(
+        showProjectHandler({ projectName, json: true })
+      ).rejects.toThrow('process.exit: 1');
+
+      expect(output.error).toHaveBeenCalledWith(error);
+      expect(console.log).not.toHaveBeenCalled();
+    }
+  );
 
   it('should handle project at workspace root', async () => {
     graph = new GraphBuilder()

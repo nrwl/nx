@@ -8,6 +8,7 @@ import {
 } from '../../tasks-runner/pseudo-terminal';
 import { hasExited, whenStdioClosed } from '../../utils/child-process';
 import { getPackageManagerCommand } from '../../utils/package-manager';
+import { wrapArgIntoQuotesIfNeeded } from '../../utils/shell-quoting';
 
 export interface RunScriptOptions {
   script: string;
@@ -20,7 +21,13 @@ export default async function (
 ) {
   const pm = getPackageManagerCommand();
   try {
-    let command = pm.run(options.script, options.__unparsed__.join(' '));
+    if (!context.projectName) {
+      throw new Error('run-script requires a project');
+    }
+    let command = pm.run(
+      options.script,
+      options.__unparsed__.map(wrapArgIntoQuotesIfNeeded).join(' ')
+    );
     let cwd = path.join(
       context.root,
       context.projectsConfigurations.projects[context.projectName].root
@@ -50,7 +57,7 @@ export default async function (
 function nodeProcess(
   command: string,
   cwd: string,
-  env: Record<string, string>
+  env: NodeJS.ProcessEnv
 ): Promise<void> {
   return new Promise<void>((res, rej) => {
     let cp = spawn(command, [], {
@@ -101,7 +108,7 @@ function nodeProcess(
 async function ptyProcess(
   command: string,
   cwd: string,
-  env: Record<string, string>
+  env: NodeJS.ProcessEnv
 ) {
   const terminal = createPseudoTerminal();
   await terminal.init();

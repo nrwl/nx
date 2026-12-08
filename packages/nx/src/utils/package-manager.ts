@@ -21,18 +21,9 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import { gte, lt, parse, satisfies, valid } from 'semver';
 import { dirSync } from 'tmp';
 import { promisify } from 'util';
-import {
-  Pair,
-  ParsedNode,
-  parseDocument,
-  Scalar,
-  YAMLMap,
-  YAMLSeq,
-  stringify as YAMLStringify,
-} from 'yaml';
+import type { Pair, ParsedNode, YAMLSeq as YAMLSeqType } from 'yaml';
 import { readNxJson } from '../config/configuration';
 import { readPackageJson } from '../project-graph/file-utils';
-import { getCatalogManager, resolveCatalogReferenceIfNeeded } from './catalog';
 import {
   fileExists,
   readFileIfExisting,
@@ -49,7 +40,7 @@ import {
   ensureOwnedPrivateDir,
   isOwnedRealDirectory,
 } from './owned-private-dir';
-import { PackageJson, readModulePackageJson } from './package-json';
+import type { PackageJson } from './package-json';
 // Type-only so it stays erased: a value import would defeat the deferred
 // require in createRegistrySpawnContext.
 import type { NpmConfigEnv } from './registry-config';
@@ -58,6 +49,11 @@ import { quoteShellArg } from './shell-quoting';
 import { workspaceRoot } from './workspace-root';
 
 const execAsync = promisify(exec);
+
+// Loaded on use: every nx process imports this file and few of them parse yaml.
+function loadYaml(): typeof import('yaml') {
+  return require('yaml');
+}
 const execFileAsync = promisify(execFile);
 
 /**
@@ -473,7 +469,6 @@ export function getPackageManagerCommand(
         args: [
           'publish',
           `--cwd=${packageRoot}`,
-          '--json',
           ...(registry ? [`--registry=${registry}`] : []),
           `--tag=${tag}`,
         ],
@@ -489,7 +484,7 @@ export function getPackageManagerCommand(
         rm: 'bun rm',
         exec: 'bun',
         dlx: 'bunx',
-        run: (script: string, args: string) => `bun run ${script} -- ${args}`,
+        run: (script: string, args?: string) => `bun run ${script} -- ${args}`,
         list: 'bun pm ls',
         why: 'bun why',
         // Unlike npm, bun publish does not support a custom registryConfigKey option
@@ -512,31 +507,13 @@ export function getPackageManagerVersion(
   packageManager: PackageManager = detectPackageManager(),
   cwd = process.cwd()
 ): string {
-  let version: string;
-  if (existsSync(join(cwd, 'package.json'))) {
-    const packageManagerEntry = readJsonFile<PackageJson>(
-      join(cwd, 'package.json')
-    )?.packageManager;
-    version = parseVersionFromPackageManagerField(
-      packageManager,
-      packageManagerEntry
-    );
-  }
+  let version = readVersionFromPackageManagerField(packageManager, cwd);
   if (!version) {
     try {
-      const versionArgs =
-        packageManager === 'pnpm'
-          ? '--ignore-workspace --version'
-          : '--version';
-      version = execSync(`${packageManager} ${versionArgs}`, {
-        cwd,
-        encoding: 'utf-8',
+      const probe = getVersionProbe(packageManager, cwd);
+      version = execSync(probe.command, {
+        ...probe.options,
         windowsHide: true,
-        // Store discovery creates temporary workspace files even for --version.
-        env:
-          packageManager === 'pnpm'
-            ? { ...process.env, PNPM_CONFIG_STORE_DIR: tmpdir() }
-            : undefined,
       }).trim();
     } catch {}
   }
@@ -544,6 +521,38 @@ export function getPackageManagerVersion(
     throw new Error(`Cannot determine the version of ${packageManager}.`);
   }
   return version;
+}
+
+function readVersionFromPackageManagerField(
+  packageManager: PackageManager,
+  cwd: string
+): string | null {
+  if (!existsSync(join(cwd, 'package.json'))) {
+    return null;
+  }
+  return parseVersionFromPackageManagerField(
+    packageManager,
+    readJsonFile<PackageJson>(join(cwd, 'package.json'))?.packageManager
+  );
+}
+
+function getVersionProbe(packageManager: PackageManager, cwd: string) {
+  return {
+    command:
+      packageManager === 'pnpm'
+        ? 'pnpm --ignore-workspace --version'
+        : `${packageManager} --version`,
+    options: {
+      cwd,
+      encoding: 'utf-8' as const,
+      windowsHide: true,
+      // Store discovery creates temporary workspace files even for --version.
+      env:
+        packageManager === 'pnpm'
+          ? { ...process.env, PNPM_CONFIG_STORE_DIR: tmpdir() }
+          : undefined,
+    },
+  };
 }
 
 export function parseVersionFromPackageManagerField(
@@ -655,7 +664,7 @@ export function modifyYarnRcToFitNewDirectory(contents: string): string {
 export function modifyPnpmWorkspaceYamlToFitNewDirectory(
   contents: string
 ): string {
-  const doc = parseDocument(contents);
+  const doc = loadYaml().parseDocument(contents);
   // Set unconditionally so an empty/comments-only source (null doc.contents)
   // still gets a packages field; doc.set creates the root map.
   doc.set('packages', ['.']);
@@ -837,6 +846,9 @@ const TMPDIR_INSTALL_ROOT = 'nx-installs';
 function createInPrivateInstallRoot(): string {
   let homeRefusal = homeInstallRootRefusal();
   if (!homeRefusal) {
+    if (!NX_HOME_TMP_DIR) {
+      throw new Error('Expected a home temp directory after it passed checks.');
+    }
     const root = join(NX_HOME_TMP_DIR, 'tmp');
     try {
       return createInstallDirectory(root);
@@ -894,9 +906,10 @@ function privateTreeRefusal(dir: string): string | undefined {
       ? undefined
       : `${dir} is not a real directory`;
   }
+  const uid = process.getuid();
   for (const leaf of [resolve(dir), canonicalDir(dir)]) {
     for (let p = leaf; ; p = dirname(p)) {
-      const refusal = privatePathRefusal(p, p === leaf);
+      const refusal = privatePathRefusal(p, p === leaf, uid);
       if (refusal) {
         return refusal;
       }
@@ -908,14 +921,17 @@ function privateTreeRefusal(dir: string): string | undefined {
   return undefined;
 }
 
-function privatePathRefusal(path: string, isLeaf: boolean): string | undefined {
+function privatePathRefusal(
+  path: string,
+  isLeaf: boolean,
+  uid: number
+): string | undefined {
   let stats: ReturnType<typeof lstatSync>;
   try {
     stats = lstatSync(path);
   } catch (e: any) {
     return `${path} could not be inspected${e?.code ? ` (${e.code})` : ''}`;
   }
-  const uid = process.getuid();
   const trustedOwner = stats.uid === uid || (!isLeaf && stats.uid === 0);
   if (stats.isSymbolicLink() && !isLeaf) {
     return trustedOwner ? undefined : `${path} is owned by uid ${stats.uid}`;
@@ -1004,6 +1020,8 @@ export async function resolvePackageVersionUsingRegistry(
   version: string
 ): Promise<string> {
   try {
+    const { resolveCatalogReferenceIfNeeded } =
+      require('./catalog') as typeof import('./catalog');
     const resolvedVersion = resolveCatalogReferenceIfNeeded(
       packageName,
       version
@@ -1031,13 +1049,15 @@ export async function resolvePackageVersionUsingRegistry(
      *
      * <package>@<version> '<version>'
      */
-    const finalResolvedVersion = lines
+    const latestLine = lines
       .map((line) => line.split(' ')[1])
       .sort()
-      .pop()
-      .replace(/'/g, '');
+      .pop();
+    if (latestLine === undefined) {
+      throw new Error(`Unable to resolve version ${packageName}@${version}.`);
+    }
 
-    return assertResolvedVersion(packageName, finalResolvedVersion);
+    return assertResolvedVersion(packageName, latestLine.replace(/'/g, ''));
   } catch (e) {
     if (e instanceof InvalidResolvedVersionError) {
       throw e;
@@ -1076,20 +1096,12 @@ export async function resolvePackageVersionUsingInstallation(
   const { dir, cleanup } = createTempNpmDirectory();
 
   try {
-    let resolvedVersion = version;
-    const manager = getCatalogManager(workspaceRoot);
-    if (manager.isCatalogReference(version)) {
-      resolvedVersion = manager.resolveCatalogReference(
-        workspaceRoot,
-        packageName,
-        version
-      );
-      if (!resolvedVersion) {
-        throw new Error(
-          `Unable to resolve catalog reference ${packageName}@${version}.`
-        );
-      }
-    }
+    const { resolveCatalogReferenceIfNeeded } =
+      require('./catalog') as typeof import('./catalog');
+    const resolvedVersion = resolveCatalogReferenceIfNeeded(
+      packageName,
+      version
+    );
 
     const pmc = getPackageManagerCommand();
     const addCommand = [
@@ -1106,6 +1118,8 @@ export async function resolvePackageVersionUsingInstallation(
       env: { ...process.env, YARN_ENABLE_SCRIPTS: 'false' },
     });
 
+    const { readModulePackageJson } =
+      require('./package-json') as typeof import('./package-json');
     const { packageJson } = readModulePackageJson(packageName, [dir]);
 
     return assertResolvedVersion(packageName, packageJson.version);
@@ -1231,7 +1245,7 @@ export function getWorkspaceRegistryUrlForDisplay(pkg: string): string | null {
 function resolveRegistrySpawnTarget(
   workspacePm: PackageManager,
   workspacePmVersion: string | null,
-  buildEnv: (extra?: NodeJS.ProcessEnv) => NodeJS.ProcessEnv,
+  buildEnv: (extra: NpmConfigEnv) => NodeJS.ProcessEnv,
   options?: { forceNpm?: boolean }
 ): { pm: PackageManager; env: NodeJS.ProcessEnv; usesNativePnpm: boolean } {
   let pm = workspacePm;
@@ -1375,19 +1389,51 @@ function getPackageManagerVersionSafe(
   root: string
 ): string | null {
   const key = `${packageManager}:${root}`;
-  if (!packageManagerVersionCache.has(key)) {
-    let version: string | null = null;
+  const cached = packageManagerVersionCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  let version: string | null = null;
+  try {
+    version = getPackageManagerVersion(packageManager, root);
+  } catch (e) {
+    logger.verbose(
+      `Failed to determine the ${packageManager} version in "${root}".`,
+      e
+    );
+  }
+  packageManagerVersionCache.set(key, version);
+  return version;
+}
+
+/**
+ * `getPackageManagerVersionSafe` without blocking on the version probe, for
+ * the daemon to call while it serves clients. Shares its cache.
+ */
+export async function getPackageManagerVersionSafeAsync(
+  packageManager: PackageManager,
+  root: string
+): Promise<string | null> {
+  const key = `${packageManager}:${root}`;
+  const cached = packageManagerVersionCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  let version = readVersionFromPackageManagerField(packageManager, root);
+  if (!version) {
     try {
-      version = getPackageManagerVersion(packageManager, root);
+      const probe = getVersionProbe(packageManager, root);
+      version = (await execAsync(probe.command, probe.options)).stdout.trim();
     } catch (e) {
       logger.verbose(
         `Failed to determine the ${packageManager} version in "${root}".`,
         e
       );
     }
-    packageManagerVersionCache.set(key, version);
   }
-  return packageManagerVersionCache.get(key);
+  version ||= null;
+  packageManagerVersionCache.set(key, version);
+  return version;
 }
 
 // Test-only: production never re-resolves a version mid-run.
@@ -1403,7 +1449,7 @@ export function getPackageWorkspaces(
   packageManager: PackageManager = detectPackageManager(),
   root: string = workspaceRoot
 ): string[] {
-  let workspaces: string[];
+  let workspaces: string[] | undefined;
 
   if (
     packageManager === 'npm' ||
@@ -1411,7 +1457,9 @@ export function getPackageWorkspaces(
     packageManager === 'bun'
   ) {
     const packageJson = readPackageJson(root);
-    workspaces = packageJson.workspaces;
+    workspaces = Array.isArray(packageJson.workspaces)
+      ? packageJson.workspaces
+      : packageJson.workspaces?.packages;
   } else if (packageManager === 'pnpm') {
     const pnpmWorkspacePath = join(root, 'pnpm-workspace.yaml');
     if (existsSync(pnpmWorkspacePath)) {
@@ -1447,11 +1495,21 @@ export function addPackagePathToWorkspaces(
     const packageJson = readPackageJson(root);
     const updatedPackageJson = {
       ...packageJson,
-      workspaces,
+      workspaces:
+        !packageJson.workspaces || Array.isArray(packageJson.workspaces)
+          ? workspaces
+          : { ...packageJson.workspaces, packages: workspaces },
     };
     const packageJsonPath = join(root, 'package.json');
     writeJsonFile(packageJsonPath, updatedPackageJson);
   } else if (packageManager === 'pnpm') {
+    const {
+      parseDocument,
+      Scalar,
+      YAMLMap,
+      YAMLSeq,
+      stringify: YAMLStringify,
+    } = loadYaml();
     const pnpmWorkspacePath = join(root, 'pnpm-workspace.yaml');
     if (existsSync(pnpmWorkspacePath)) {
       const pnpmWorkspaceDocument = parseDocument(
@@ -1478,8 +1536,8 @@ export function addPackagePathToWorkspaces(
           if (packages.value instanceof YAMLSeq === false) {
             packages.value = new YAMLSeq();
           }
-          (packages.value as YAMLSeq).items ??= [];
-          (packages.value as YAMLSeq).items.push(packagePath);
+          (packages.value as YAMLSeqType).items ??= [];
+          (packages.value as YAMLSeqType).items.push(packagePath);
         } else {
           // if the 'packages' key doesn't exist, create it
           const packagesSeq = new YAMLSeq();

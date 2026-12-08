@@ -1,5 +1,5 @@
 import type { Mock } from 'vitest';
-vi.mock('child_process');
+vi.mock('./run-config-command');
 // detectSurfaces reads os.homedir() and the .npmrc files through named imports
 // bound at module load, so a per-test spyOn never intercepts them. Mock at
 // module scope (as yarn.spec.ts does for os) so the host's real ~/.npmrc cannot
@@ -12,11 +12,11 @@ vi.mock('../../package-manager-config/npmrc', () => ({
   readNpmrcEntries: vi.fn(() => null),
 }));
 
-import * as childProcess from 'child_process';
 import { MinReleaseAgeViolationError } from '../errors';
 import { readNpmrcEntries } from '../../package-manager-config/npmrc';
 import type { RegistryMetadata } from '../packument';
 import type { MinReleaseAgePolicy } from '../policy';
+import { runConfigCommand } from './run-config-command';
 import { pickNpmVersion, readNpmPolicy } from './npm';
 
 // The real parser drives the mocked surface map (path -> contents) so
@@ -374,7 +374,7 @@ describe('npm min-release-age behavior', () => {
   });
 
   describe('readNpmPolicy', () => {
-    const execSyncMock = childProcess.execSync as Mock;
+    const runConfigCommandMock = runConfigCommand as Mock;
     const readNpmrcEntriesMock = readNpmrcEntries as Mock;
 
     // path -> .npmrc contents; absent paths read as missing files.
@@ -392,7 +392,7 @@ describe('npm min-release-age behavior', () => {
     });
 
     function mockConfig(config: Record<string, unknown>) {
-      execSyncMock.mockReturnValue(JSON.stringify(config));
+      runConfigCommandMock.mockResolvedValue(JSON.stringify(config));
     }
 
     it('no cooldown keys -> inactive', async () => {
@@ -558,7 +558,7 @@ describe('npm min-release-age behavior', () => {
     });
 
     it('config read failure -> ambiguous', async () => {
-      execSyncMock.mockImplementation(() => {
+      runConfigCommandMock.mockImplementation(async () => {
         throw new Error('npm not found');
       });
       const result = await readNpmPolicy('/root', '11.16.0');

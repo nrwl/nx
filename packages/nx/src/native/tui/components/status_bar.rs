@@ -68,8 +68,8 @@ pub struct StatusBarProps {
 #[derive(Debug, Clone, Default)]
 pub struct PaneProps {
     /// Whether the pane is showing terminal output (the task has started) as
-    /// opposed to a dependency view (a not-yet-started task). Gates the hints
-    /// that act on output — search, copy — which are meaningless without it.
+    /// opposed to a dependency view (a pending or skipped task). Gates the
+    /// search hint, which is meaningless without output.
     pub has_output: bool,
     /// Whether the pane's task can take input, and whether it currently is
     /// (`None` when interactivity doesn't apply, e.g. a finished task).
@@ -633,7 +633,7 @@ mod tests {
     /// (before the pinned interactivity indicator), items dropping from the
     /// left as the row narrows.
     #[test]
-    fn pane_without_output_hides_search_and_copy() {
+    fn pane_without_output_hides_search_but_keeps_copy() {
         let mut props = base_props();
         props.pane = Some(PaneProps {
             has_output: false,
@@ -651,7 +651,7 @@ mod tests {
             !row.contains("search:"),
             "search hidden without output: {row}"
         );
-        assert!(!row.contains("copy:"), "copy hidden without output: {row}");
+        assert!(row.contains("copy: c"), "copy shown without output: {row}");
     }
 
     #[test]

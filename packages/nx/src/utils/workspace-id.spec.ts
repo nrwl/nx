@@ -30,13 +30,22 @@ describe('deriveRepoKey', () => {
 
   beforeEach(() => {
     repo = mkdtempSync(join(tmpdir(), 'nx-repo-key-'));
+    // deriveRepoKey spawns git with process.env, so the developer's git
+    // config and inherited GIT_* variables would reach it too.
+    for (const key of Object.keys(process.env)) {
+      if (/^GIT_/i.test(key)) vi.stubEnv(key, undefined);
+    }
+    vi.stubEnv('GIT_CONFIG_GLOBAL', join(repo, 'no-such-gitconfig'));
+    vi.stubEnv('GIT_CONFIG_SYSTEM', join(repo, 'no-such-gitconfig'));
     git('init');
     git('config user.email test@test.com');
     git('config user.name Test');
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     rmSync(repo, { recursive: true, force: true });
+    delete process.env.NX_WORKSPACE_REPO_KEY;
   });
 
   it('should key on the normalized remote regardless of protocol', () => {
@@ -85,6 +94,55 @@ describe('deriveRepoKey', () => {
     const firstSha = git('rev-list --max-parents=0 HEAD');
 
     expect(deriveRepoKey(repo)).toEqual(computeRepoKey(firstSha, ''));
+  });
+
+  it('should return null for a shallow clone with no remote', () => {
+    writeFileSync(join(repo, 'f'), '');
+    git('add .');
+    git('commit -m first');
+    git('commit --allow-empty -m second');
+    const clone = mkdtempSync(join(tmpdir(), 'nx-repo-key-shallow-'));
+    try {
+      git(`clone --depth 1 file://${repo} .`, clone);
+      git('remote remove origin', clone);
+
+      expect(deriveRepoKey(clone)).toBeNull();
+    } finally {
+      rmSync(clone, { recursive: true, force: true });
+    }
+  });
+
+  it('should publish the key for child processes', () => {
+    git('remote add origin git@github.com:nrwl/nx.git');
+
+    const key = deriveRepoKey(repo);
+
+    expect(process.env.NX_WORKSPACE_REPO_KEY).toEqual(`${key}|${repo}`);
+  });
+
+  describe('with a key inherited from a parent process', () => {
+    async function deriveWithInherited(inherited: string, directory: string) {
+      process.env.NX_WORKSPACE_REPO_KEY = inherited;
+      vi.resetModules();
+      return (await import('./workspace-id')).deriveRepoKey(directory);
+    }
+
+    it('should use it for the directory it was derived for', async () => {
+      git('remote add origin git@github.com:nrwl/nx.git');
+
+      expect(await deriveWithInherited(`inherited|${repo}`, repo)).toEqual(
+        'inherited'
+      );
+      expect(await deriveWithInherited(`|${repo}`, repo)).toBeNull();
+    });
+
+    it('should derive its own for any other directory', async () => {
+      git('remote add origin git@github.com:nrwl/nx.git');
+
+      expect(
+        await deriveWithInherited(`inherited|${join(repo, 'other')}`, repo)
+      ).toEqual(computeRepoKey('github.com/nrwl/nx', ''));
+    });
   });
 
   it('should return null when there is no remote and no commits', () => {

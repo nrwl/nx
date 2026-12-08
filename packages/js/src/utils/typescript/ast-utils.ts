@@ -1,20 +1,20 @@
 import type { Tree } from '@nx/devkit';
 import type * as ts from 'typescript';
 import { ensureTypescript } from './ensure-typescript';
-import { Node, SyntaxKind } from 'typescript';
+import type { Node, SyntaxKind } from 'typescript';
 import { workspaceRoot } from '@nx/devkit';
-import { dirname } from 'path';
+import {
+  createTsModuleResolver,
+  readTsConfigWithoutFiles,
+  type TypescriptAst,
+} from '@nx/devkit/internal';
 import { getSourceNodes } from './get-source-nodes';
 
 const normalizedAppRoot = workspaceRoot.replace(/\\/g, '/');
 
-let tsModule: typeof import('typescript');
+let tsModule: TypescriptAst;
 
-let compilerHost: {
-  host: ts.CompilerHost;
-  options: ts.CompilerOptions;
-  moduleResolutionCache: ts.ModuleResolutionCache;
-};
+let moduleResolver: ReturnType<typeof createTsModuleResolver> | undefined;
 
 /**
  * Find a module based on its import
@@ -28,60 +28,28 @@ export function resolveModuleByImport(
   filePath: string,
   tsConfigPath: string
 ) {
-  compilerHost = compilerHost || getCompilerHost(tsConfigPath);
-  const { options, host, moduleResolutionCache } = compilerHost;
-
-  const { resolvedModule } = tsModule.resolveModuleName(
-    importExpr,
-    filePath,
-    options,
-    host,
-    moduleResolutionCache
+  moduleResolver ??= createTsModuleResolver(
+    readTsConfigWithoutFiles(tsConfigPath).options
   );
 
-  if (!resolvedModule) {
+  const resolvedFileName = moduleResolver(importExpr, filePath);
+  if (!resolvedFileName) {
     return;
   } else {
-    return resolvedModule.resolvedFileName.replace(`${normalizedAppRoot}/`, '');
+    return resolvedFileName.replace(`${normalizedAppRoot}/`, '');
   }
-}
-
-function getCompilerHost(tsConfigPath: string) {
-  const options = readTsConfigOptions(tsConfigPath);
-  const host = tsModule.createCompilerHost(options, true);
-  const moduleResolutionCache = tsModule.createModuleResolutionCache(
-    workspaceRoot,
-    host.getCanonicalFileName
-  );
-  return { options, host, moduleResolutionCache };
-}
-
-function readTsConfigOptions(tsConfigPath: string) {
-  if (!tsModule) {
-    tsModule = require('typescript');
-  }
-
-  const readResult = tsModule.readConfigFile(
-    tsConfigPath,
-    tsModule.sys.readFile
-  );
-
-  // we don't need to scan the files, we only care about options
-  const host: Partial<ts.ParseConfigHost> = {
-    readDirectory: () => [],
-    readFile: () => '',
-    fileExists: tsModule.sys.fileExists,
-  };
-
-  return tsModule.parseJsonConfigFileContent(
-    readResult.config,
-    host as ts.ParseConfigHost,
-    dirname(tsConfigPath)
-  ).options;
 }
 
 function nodesByPosition(first: ts.Node, second: ts.Node): number {
   return first.getStart() - second.getStart();
+}
+
+function readFile(host: Tree, filePath: string): string {
+  const content = host.read(filePath, 'utf-8');
+  if (content === null) {
+    throw new Error(`Cannot read ${filePath}: file does not exist.`);
+  }
+  return content;
 }
 
 function updateTsSourceFile(
@@ -89,14 +57,19 @@ function updateTsSourceFile(
   sourceFile: ts.SourceFile,
   filePath: string
 ): ts.SourceFile {
-  const newFileContents = host.read(filePath).toString('utf-8');
-  return sourceFile.update(newFileContents, {
-    newLength: newFileContents.length,
-    span: {
-      length: sourceFile.text.length,
-      start: 0,
-    },
-  });
+  if (!tsModule) {
+    tsModule = ensureTypescript();
+  }
+  const newFileContents = readFile(host, filePath);
+  // TypeScript 7.1 source files have no `update`. A full parse gives the tree
+  // TypeScript 6's `update` returns for a whole-file change.
+  return tsModule.createSourceFile(
+    sourceFile.fileName,
+    newFileContents,
+    sourceFile.languageVersion,
+    true,
+    (sourceFile as { scriptKind?: ts.ScriptKind }).scriptKind
+  );
 }
 
 export function insertChange(
@@ -106,7 +79,7 @@ export function insertChange(
   insertPosition: number,
   contentToInsert: string
 ): ts.SourceFile {
-  const content = host.read(filePath).toString();
+  const content = readFile(host, filePath);
   const prefix = content.substring(0, insertPosition);
   const suffix = content.substring(insertPosition);
 
@@ -123,7 +96,7 @@ export function replaceChange(
   contentToInsert: string,
   oldContent: string
 ) {
-  const content = host.read(filePath, 'utf-8');
+  const content = readFile(host, filePath);
 
   const prefix = content.substring(0, insertPosition);
   const suffix = content.substring(insertPosition + oldContent.length);
@@ -147,7 +120,7 @@ export function removeChange(
   removePosition: number,
   contentToRemove: string
 ): ts.SourceFile {
-  const content = host.read(filePath).toString();
+  const content = readFile(host, filePath);
   const prefix = content.substring(0, removePosition);
   const suffix = content.substring(removePosition + contentToRemove.length);
   host.write(filePath, `${prefix}${suffix}`);
@@ -232,7 +205,7 @@ export function insertImport(
   const useStrict = findNodes(
     rootNode,
     tsModule.SyntaxKind.StringLiteral
-  ).filter((n: ts.StringLiteral) => n.text === 'use strict');
+  ).filter((n) => tsModule.isStringLiteral(n) && n.text === 'use strict');
   let fallbackPos = 0;
   if (useStrict.length > 0) {
     fallbackPos = useStrict[0].end;
@@ -315,16 +288,25 @@ export function getImport(
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
-  const allImports = findNodes(source, tsModule.SyntaxKind.ImportDeclaration);
-  const matching = allImports.filter((i: ts.ImportDeclaration) =>
+  const allImports = findNodes(
+    source,
+    tsModule.SyntaxKind.ImportDeclaration
+  ).filter(tsModule.isImportDeclaration);
+  const matching = allImports.filter((i) =>
     predicate(i.moduleSpecifier.getText())
   );
 
-  return matching.map((i: ts.ImportDeclaration) => {
+  return matching.map((i) => {
     const moduleSpec = i.moduleSpecifier
       .getText()
       .substring(1, i.moduleSpecifier.getText().length - 1);
-    const t = i.importClause.namedBindings.getText();
+    const namedBindings = i.importClause?.namedBindings;
+    if (!namedBindings) {
+      throw new Error(
+        `Import of "${moduleSpec}" in ${source.fileName} has no named bindings.`
+      );
+    }
+    const t = namedBindings.getText();
     const bindings = t
       .replace('{', '')
       .replace('}', '')

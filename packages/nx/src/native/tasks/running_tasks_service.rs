@@ -4,7 +4,7 @@ use hashbrown::HashSet;
 use napi::bindgen_prelude::External;
 use std::env::args_os;
 use std::ffi::OsString;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use tracing::debug;
 
@@ -20,29 +20,6 @@ pub const READINESS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS running_task_read
     status INTEGER NOT NULL,
     url TEXT
 );";
-
-/// Adds `url` to a db made before it, which keeps its file name since the
-/// column is additive. Older Nx processes sharing the db only touch `task_id`
-/// and `status`, and their `INSERT OR REPLACE` leaves `url` empty. Runs under
-/// the db lock file, from `initialize_db`.
-pub(crate) fn add_readiness_url_column(db: &NxDbConnection) -> anyhow::Result<()> {
-    let has_url = db
-        .query_row(
-            "SELECT 1 FROM pragma_table_info('running_task_readiness') WHERE name = 'url'",
-            [],
-            |row| row.get::<_, i64>(0),
-        )?
-        .is_some();
-    if !has_url {
-        db.execute("ALTER TABLE running_task_readiness ADD COLUMN url TEXT", [])?;
-    }
-    Ok(())
-}
-
-// A db whose `url` column couldn't be added still records readiness
-fn is_missing_url_column(e: &anyhow::Error) -> bool {
-    e.to_string().contains("no such column: url")
-}
 
 #[napi]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +39,10 @@ impl TaskReadiness {
         }
     }
 }
+
+/// Tasks this process has claimed, through any service. Keyed by id alone
+/// because the Nx orchestrators in a process share one database connection.
+static CLAIMED_TASKS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
 #[napi]
 struct RunningTasksService {
@@ -109,6 +90,12 @@ impl RunningTasksService {
                 Ok((pid, command, cwd))
             },
         )? {
+            // A restarted container reuses pids, so a killed process can leave a
+            // claim with the pid this process has now
+            if pid == std::process::id() && !CLAIMED_TASKS.lock().unwrap().contains(task_id) {
+                return Ok(false);
+            }
+
             debug!("Checking if {} exists", pid);
 
             let mut sys = System::new();
@@ -119,6 +106,9 @@ impl RunningTasksService {
             );
 
             match sys.process(sysinfo::Pid::from(pid as usize)) {
+                // The pid now belongs to a Linux thread, which reports the
+                // command and cwd of its process
+                Some(process_info) if process_info.thread_kind().is_some() => Ok(false),
                 Some(process_info) => {
                     let cmd = process_info.cmd().to_vec();
                     let cmd_str = cmd
@@ -168,6 +158,7 @@ impl RunningTasksService {
             Ok(())
         })?;
         debug!("Added {} to running tasks", &task_id);
+        CLAIMED_TASKS.lock().unwrap().insert(task_id.clone());
         self.added_tasks.insert(task_id);
         Ok(())
     }
@@ -206,23 +197,11 @@ impl RunningTasksService {
     ) -> anyhow::Result<()> {
         let db = self.db.lock().unwrap();
         let pid = std::process::id().to_string();
-        let updated = db.execute(
+        db.execute(
             "UPDATE running_task_readiness SET status = ?, url = ? WHERE task_id = ? AND task_id IN \
              (SELECT task_id FROM running_tasks WHERE task_id = ? AND pid = ?)",
             (status as i64, &url, &task_id, &task_id, &pid),
-        );
-        match updated {
-            Err(e) if is_missing_url_column(&e) => {
-                db.execute(
-                    "UPDATE running_task_readiness SET status = ? WHERE task_id = ? AND task_id IN \
-                     (SELECT task_id FROM running_tasks WHERE task_id = ? AND pid = ?)",
-                    (status as i64, &task_id, &task_id, &pid),
-                )?;
-            }
-            other => {
-                other?;
-            }
-        }
+        )?;
         debug!("Set readiness of {} to {:?}", task_id, status);
         Ok(())
     }
@@ -247,15 +226,12 @@ impl RunningTasksService {
         if !self.is_task_running(&task_id)? {
             return Ok(None);
         }
-        match self.db.lock().unwrap().query_row(
+        let url = self.db.lock().unwrap().query_row(
             "SELECT url FROM running_task_readiness WHERE task_id = ?",
             [&task_id],
             |row| row.get::<_, Option<String>>(0),
-        ) {
-            Ok(url) => Ok(url.flatten()),
-            Err(e) if is_missing_url_column(&e) => Ok(None),
-            Err(e) => Err(e),
-        }
+        )?;
+        Ok(url.flatten())
     }
 }
 
@@ -355,77 +331,6 @@ mod tests {
     }
 
     #[test]
-    fn adds_the_url_column_to_a_db_made_before_it() {
-        let temp_dir = tempfile::tempdir().unwrap();
-        let path = temp_dir.path().join("old.db");
-        // The readiness table as an older Nx created it
-        initialize_db(&path)
-            .unwrap()
-            .execute_batch(
-                "DROP TABLE running_task_readiness; \
-                 CREATE TABLE running_task_readiness (task_id TEXT PRIMARY KEY NOT NULL, status INTEGER NOT NULL);",
-            )
-            .unwrap();
-        // Opening the existing db adds the column, and opening it again finds it
-        initialize_db(&path).unwrap();
-        let db = External::new(Arc::new(Mutex::new(initialize_db(&path).unwrap())));
-        let mut service = RunningTasksService::new(&db).unwrap();
-
-        let id = "app:serve".to_string();
-        service.add_running_task(id.clone()).unwrap();
-        service
-            .set_task_readiness(
-                id.clone(),
-                TaskReadiness::Ready,
-                Some("http://localhost:4300/".into()),
-            )
-            .unwrap();
-        assert_eq!(
-            service.get_task_ready_url(id.clone()).unwrap().as_deref(),
-            Some("http://localhost:4300/")
-        );
-        // An older Nx writes rows without the column, which reads as no url
-        db.lock()
-            .unwrap()
-            .execute(
-                "INSERT OR REPLACE INTO running_task_readiness (task_id, status) VALUES (?, ?)",
-                (&id, TaskReadiness::Ready as i64),
-            )
-            .unwrap();
-        assert_eq!(service.get_task_ready_url(id).unwrap(), None);
-    }
-
-    #[test]
-    fn records_readiness_when_the_url_column_is_missing() {
-        let temp_dir = tempfile::tempdir().unwrap();
-        let path = temp_dir.path().join("no-url.db");
-        // A db whose url column couldn't be added
-        let conn = initialize_db(&path).unwrap();
-        conn.execute_batch(
-            "DROP TABLE running_task_readiness; \
-             CREATE TABLE running_task_readiness (task_id TEXT PRIMARY KEY NOT NULL, status INTEGER NOT NULL);",
-        )
-        .unwrap();
-        let mut service =
-            RunningTasksService::new(&External::new(Arc::new(Mutex::new(conn)))).unwrap();
-        let id = "app:serve".to_string();
-
-        service.add_running_task(id.clone()).unwrap();
-        service
-            .set_task_readiness(
-                id.clone(),
-                TaskReadiness::Ready,
-                Some("http://localhost:4300/".into()),
-            )
-            .unwrap();
-        assert_eq!(
-            service.get_task_readiness(id.clone()).unwrap(),
-            Some(TaskReadiness::Ready)
-        );
-        assert_eq!(service.get_task_ready_url(id).unwrap(), None);
-    }
-
-    #[test]
     fn test_add_task() {
         let pid = std::process::id();
 
@@ -446,6 +351,61 @@ mod tests {
         } else {
             dbg!("Process {} is not running", pid);
         }
+    }
+
+    /// Writes the claim a killed nx process with this one's command and cwd left
+    fn service_with_leftover_claim(task_id: &str, pid: u32) -> RunningTasksService {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        conn.execute_batch(READINESS_SCHEMA).unwrap();
+        let command = args_os()
+            .map(|arg| arg.to_string_lossy().to_string())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let cwd = std::env::current_dir().unwrap().to_normalized_string();
+        conn.execute(
+            "INSERT INTO running_tasks (task_id, pid, command, cwd) VALUES (?, ?, ?, ?)",
+            (task_id, pid, command, cwd),
+        )
+        .unwrap();
+        RunningTasksService {
+            db: Arc::new(Mutex::new(NxDbConnection::new(conn))),
+            added_tasks: Default::default(),
+        }
+    }
+
+    #[test]
+    fn ignores_a_leftover_claim_with_the_pid_of_this_process() {
+        let id = "app:leftover-own-pid".to_string();
+        let mut service = service_with_leftover_claim(&id, std::process::id());
+
+        assert!(
+            service
+                .get_running_tasks(vec![id.clone()])
+                .unwrap()
+                .is_empty()
+        );
+
+        service.add_running_task(id.clone()).unwrap();
+        assert_eq!(service.get_running_tasks(vec![id.clone()]).unwrap(), [id]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ignores_a_leftover_claim_with_the_pid_of_a_thread() {
+        let (send_tid, tid) = std::sync::mpsc::channel();
+        let (stop, stopped) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || {
+            send_tid.send(unsafe { libc::gettid() } as u32).unwrap();
+            stopped.recv().ok();
+        });
+        let id = "app:leftover-thread".to_string();
+        let mut service = service_with_leftover_claim(&id, tid.recv().unwrap());
+
+        let running = service.get_running_tasks(vec![id]).unwrap();
+        drop(stop);
+        thread.join().unwrap();
+        assert!(running.is_empty());
     }
 
     #[test]

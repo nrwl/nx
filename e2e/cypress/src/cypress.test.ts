@@ -5,7 +5,6 @@ import {
   configureCypressComponentTesting,
   cleanupProject,
   createFile,
-  killPort,
   killPorts,
   newProject,
   readFile,
@@ -291,13 +290,13 @@ export default defineConfig({
     TEN_MINS_MS
   );
 
-  // TODO(leosvelperez): Re-enable once a Cypress release fixes https://github.com/cypress-io/cypress/issues/34259
-  xit(
+  it(
     `should allow CT and e2e in same project for an angular project`,
     async () => {
-      let appName = uniq(`angular-cy-app`);
+      const appName = uniq(`angular-cy-app`);
+      const port = await reservePort();
       runCLI(
-        `generate @nx/angular:app apps/${appName} --e2eTestRunner=none --no-interactive --bundler=webpack --no-zoneless`
+        `generate @nx/angular:app apps/${appName} --e2eTestRunner=none --no-interactive --bundler=webpack --no-zoneless --port=${port}`
       );
       runCLI(
         `generate @nx/angular:component apps/${appName}/src/app/btn/btn --no-interactive`
@@ -307,16 +306,24 @@ export default defineConfig({
         `generate @nx/angular:cypress-component-configuration --project=${appName} --generate-tests --no-interactive`
       );
       runCLI(
-        `generate @nx/cypress:e2e --project=${appName} --baseUrl=http://localhost:4200 --no-interactive`
+        `generate @nx/cypress:e2e --project=${appName} --baseUrl=http://localhost:${port} --no-interactive`
       );
 
       if (await shouldRunCypressTests()) {
-        expect(runCLI(`run ${appName}:component-test`)).toContain(
-          'All specs passed!'
-        );
-        expect(runCLI(`run ${appName}:e2e`)).toContain('All specs passed!');
+        let portReleased = false;
+        try {
+          const componentTestArgs = await configureCypressComponentTesting(
+            `apps/${appName}/cypress.config.ts`
+          );
+          expect(
+            runCLI(`run ${appName}:component-test ${componentTestArgs}`)
+          ).toContain('All specs passed!');
+          expect(runCLI(`run ${appName}:e2e`)).toContain('All specs passed!');
+        } finally {
+          portReleased = await killPorts(port);
+        }
+        expect(portReleased).toBe(true);
       }
-      expect(await killPort(4200)).toBeTruthy();
     },
     TEN_MINS_MS
   );

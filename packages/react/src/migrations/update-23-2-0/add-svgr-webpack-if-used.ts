@@ -71,5 +71,5 @@ function referencesSvgrWebpack(tree: Tree, path: string): boolean {
     return false;
   }
 
-  return tree.read(path, 'utf-8').includes('@svgr/webpack');
+  return tree.read(path, 'utf-8')?.includes('@svgr/webpack') ?? false;
 }
