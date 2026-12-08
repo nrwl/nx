@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use anyhow::bail;
 
-use crate::native::tasks::types::{Task, TaskGraph, TaskGraphEdge};
+use crate::native::tasks::types::{Task, TaskGraph, TaskGraphEdge, UltracacheMode};
 
 pub type TaskIdx = usize;
 
@@ -129,6 +129,13 @@ impl Task {
     /// `task.parallelism !== false`
     pub fn is_parallel(&self) -> bool {
         self.parallelism != Some(false)
+    }
+
+    /// Its target's `ultracache.mode` is `off`, so no one hears its pid
+    pub fn ultracache_off(&self) -> bool {
+        self.ultracache
+            .as_ref()
+            .is_some_and(|u| u.mode == Some(UltracacheMode::Off))
     }
 }
 

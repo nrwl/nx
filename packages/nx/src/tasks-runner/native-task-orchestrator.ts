@@ -358,9 +358,7 @@ export class NativeTaskOrchestrator {
       hasBatchImplementation: false,
       preferBatch: false,
       hasReadyWhenConfig: getReadyWhenConfig(task, this.projectGraph) != null,
-      hasOutputs: task.outputs.length > 0,
       overridesHash: hashTaskOverrides(task),
-      hash: task.hash,
       streamOutput: this.streamsOutput(task),
       runCommandsOptions: runCommandsOptionsJson(this.projectGraph, task),
       directOutput: !pipeOutputCapture(
@@ -369,7 +367,6 @@ export class NativeTaskOrchestrator {
         this.projects,
         this.tuiEnabled
       ),
-      ultracacheOff: task.ultracache?.mode === 'off',
     };
     try {
       result.forkMessage = forkMessage(
