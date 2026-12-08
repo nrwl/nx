@@ -371,16 +371,16 @@ describe('TFM variant integration with Nx', () => {
   });
 
   describe('publish aggregate', () => {
-    const publishName = (tfm: string, configuration: string) =>
+    const publishName = (target: string, tfm: string, configuration: string) =>
       configuration === 'release'
-        ? `publish:${tfm}`
-        : `publish:${tfm}:${configuration}`;
+        ? `${target}:${tfm}`
+        : `${target}:${tfm}:${configuration}`;
 
-    function withPublish(): ProjectConfiguration {
+    function withPublish(target = 'publish'): ProjectConfiguration {
       const node = project();
       for (const tfm of ['net10.0', 'netstandard2.1']) {
         for (const configuration of ['debug', 'release']) {
-          node.targets![publishName(tfm, configuration)] = {
+          node.targets![publishName(target, tfm, configuration)] = {
             executor: 'nx:run-commands',
             command: 'dotnet publish {args.nxArgs}',
             options: {
@@ -395,28 +395,51 @@ describe('TFM variant integration with Nx', () => {
             dependsOn: [leafName(tfm, configuration)],
             cache: true,
             metadata: {
-              variantOf: 'publish',
+              variantOf: target,
+              targetFramework: tfm,
+              configuration,
+            },
+          };
+          node.targets![
+            `test:${tfm}${configuration === 'release' ? ':release' : ''}`
+          ] = {
+            command: 'dotnet test',
+            options: {
+              cwd: '{projectRoot}',
+              args: [
+                '--no-build',
+                '--framework',
+                tfm,
+                '--configuration',
+                configuration,
+              ],
+            },
+            dependsOn: [leafName(tfm, configuration)],
+            cache: true,
+            metadata: {
+              variantOf: 'test',
               targetFramework: tfm,
               configuration,
             },
           };
         }
       }
-      node.targets!.publish = {
+      node.targets![target] = {
         executor: 'nx:noop',
         cache: false,
-        dependsOn: ['publish:net10.0', 'publish:netstandard2.1'],
+        dependsOn: [`${target}:net10.0`, `${target}:netstandard2.1`],
         outputs: [],
       };
       return node;
     }
 
-    function merge(publish: DotNetPluginOptions['publish']) {
+    function merge(options: DotNetPluginOptions, target?: string) {
       const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
       try {
-        const result = mergeUserTargetConfigurations(withPublish(), {
-          publish,
-        });
+        const result = mergeUserTargetConfigurations(
+          withPublish(target),
+          options
+        );
         return {
           result,
           warnings: warn.mock.calls.map(([text]) => String(text)),
@@ -428,7 +451,7 @@ describe('TFM variant integration with Nx', () => {
 
     it('keeps the aggregate when every framework publish accepts the user config', () => {
       const { result, warnings } = merge({
-        options: { args: ['--verbosity', 'minimal'] },
+        publish: { options: { args: ['--verbosity', 'minimal'] } },
       });
 
       expect(warnings).toEqual([]);
@@ -443,32 +466,40 @@ describe('TFM variant integration with Nx', () => {
 
     it('removes the aggregate instead of leaving it empty when the user config rejects its framework publishes', () => {
       const { result, warnings } = merge({
-        options: { args: ['--framework', 'net10.0'] },
+        publish: { options: { args: ['--framework', 'net10.0'] } },
       });
 
       expect(result.targets!.publish).toBeUndefined();
       expect(result.targets!['publish:net10.0']).toBeUndefined();
       expect(warnings).toContainEqual(
         expect.stringMatching(
-          /Removing 'publish' on Debug\/app.*tfmVariants: false/
+          /on Debug\/app\. Also removed 'publish' .*tfmVariants: false/
         )
       );
       expect(warnings.join('\n')).not.toMatch(/still applies/);
     });
 
-    it('removes a renamed aggregate under both names', () => {
-      const { result } = merge({
-        targetName: 'dist',
-        options: { args: ['--self-contained'] },
-      });
+    it('removes a renamed aggregate along with the framework publishes it runs', () => {
+      const { result } = merge(
+        {
+          publish: {
+            targetName: 'dist',
+            options: { args: ['--self-contained'] },
+          },
+        },
+        'dist'
+      );
 
-      expect(result.targets!.publish).toBeUndefined();
+      expect(result.targets!['dist:net10.0']).toBeUndefined();
       expect(result.targets!.dist).toBeUndefined();
+      expect(result.targets!.publish).toBeUndefined();
     });
 
     it('keeps the aggregate when only framework publishes it does not run are rejected', () => {
       const { result } = merge({
-        configurations: { debug: { args: ['-p:PublishSingleFile=true'] } },
+        publish: {
+          configurations: { debug: { args: ['-p:PublishSingleFile=true'] } },
+        },
       });
 
       expect(result.targets!['publish:net10.0:debug']).toBeUndefined();
@@ -476,6 +507,40 @@ describe('TFM variant integration with Nx', () => {
         'publish:net10.0',
         'publish:netstandard2.1',
       ]);
+    });
+
+    it('removes the test and publish targets that would run without a build the user config rejects', () => {
+      const { result, warnings } = merge({
+        build: {
+          configurations: {
+            release: { args: ['-p:ContinuousIntegrationBuild=true'] },
+          },
+        },
+      });
+
+      for (const name of [
+        'build:net10.0:release',
+        'test:net10.0:release',
+        'publish:net10.0',
+        'publish',
+      ]) {
+        expect(result.targets![name]).toBeUndefined();
+      }
+      expect(result.targets!['test:net10.0'].dependsOn).toEqual([
+        'build:net10.0',
+      ]);
+      expect(result.targets!['publish:net10.0:debug'].dependsOn).toEqual([
+        'build:net10.0',
+      ]);
+      expect(result.targets!.build.command).toBe('dotnet build');
+      const summary = warnings.find((text) => text.startsWith('Skipped '));
+      for (const name of [
+        "'test:net10.0:release'",
+        "'publish'",
+        "'build' still applies",
+      ]) {
+        expect(summary).toContain(name);
+      }
     });
   });
 

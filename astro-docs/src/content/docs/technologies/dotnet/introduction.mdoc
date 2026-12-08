@@ -232,8 +232,11 @@ configuration.
 Framework build and publish targets accept extra `--verbosity`, `-v`, and `--nologo` arguments.
 If your settings change anything else, such as MSBuild properties, `env`, or the command, the
 plugin skips those framework targets with a warning and keeps your settings on the base target.
-On a multi-targeted project, `publish` only runs its framework targets, so the plugin removes
-`publish` too.
+It also removes every target that runs a skipped one.
+For example, a skipped `build:net8.0` takes `test:net8.0` and `publish:net8.0` with it, because
+they run with `--no-build`.
+On a multi-targeted project, `publish` only runs its framework targets, so a skipped framework
+publish target removes `publish` too.
 `.env.build` files don't apply to framework targets.
 
 Set `tfmVariants` to `false` to turn framework targets off:

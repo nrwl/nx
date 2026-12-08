@@ -128,8 +128,8 @@ export interface DotNetPluginOptions {
 // name invalidates the graph; the analyzer discovers which ones matter by evaluating and
 // reports them back as evaluationInputs, which covers imports with other extensions.
 // The analyzer partitions matched paths by filename, so nothing is classified here.
-// Source files stay out because their contents never change evaluation, and the
-// analyzer's cache key already tracks added and removed paths.
+// Source files stay out because their contents never change evaluation. With
+// variants on, the analyzer's cache key tracks added and removed paths.
 const dotnetProjectGlob =
   '**/{*.{csproj,fsproj,vbproj,props,targets},Directory.Build.rsp,global.json,nuget.config,NuGet.config,NuGet.Config,.editorconfig}';
 
@@ -195,19 +195,16 @@ export function mergeUserTargetConfigurations(
       targetOption === true ? {} : (targetOption ?? {});
     const actualTargetName = targetName ?? defaultTargetName;
 
-    // Find the generated target - it might be under the default name or the user-specified name
-    const generatedTarget =
-      mergedTargets[actualTargetName] ?? mergedTargets[defaultTargetName];
-
     const hasUserConfig = Object.keys(userSpecifiedConfig).length > 0;
-    const isAggregate = generatedTarget?.executor === 'nx:noop';
-    const skipped = new Set<string>();
 
     if (hasUserConfig) {
+      const skipped: string[] = [];
+      const dependents: string[] = [];
       for (const [name, variant] of Object.entries(mergedTargets)) {
         if (
-          variant.metadata?.variantOf !== actualTargetName &&
-          variant.metadata?.variantOf !== defaultTargetName
+          !mergedTargets[name] ||
+          (variant.metadata?.variantOf !== actualTargetName &&
+            variant.metadata?.variantOf !== defaultTargetName)
         ) {
           continue;
         }
@@ -217,31 +214,34 @@ export function mergeUserTargetConfigurations(
             : mergeArgsVariantTarget(userSpecifiedConfig, variant);
         } catch (e) {
           logger.warn(
-            `${(e as Error).message} Skipping '${name}' on ${node.root}${isAggregate ? '.' : `; '${actualTargetName}' still applies your configuration.`}`
+            `${(e as Error).message} Skipping '${name}' on ${node.root}.`
           );
-          removeTarget(mergedTargets, name);
-          skipped.add(name);
+          skipped.push(name);
+          dependents.push(...removeWithDependents(mergedTargets, name));
         }
+      }
+      if (skipped.length > 0) {
+        const kept =
+          mergedTargets[actualTargetName] ?? mergedTargets[defaultTargetName];
+        logger.warn(
+          [
+            `Skipped ${quoteList(skipped)} on ${node.root}.`,
+            dependents.length > 0 &&
+              `Also removed ${quoteList(dependents)} because each runs a skipped target.`,
+            kept
+              ? `'${actualTargetName}' still applies your configuration.`
+              : `Set tfmVariants: false to run '${actualTargetName}' as a single command with your configuration.`,
+          ]
+            .filter(Boolean)
+            .join(' ')
+        );
       }
     }
 
+    // Read after the variant merge, which can remove or rewrite it.
+    const generatedTarget =
+      mergedTargets[actualTargetName] ?? mergedTargets[defaultTargetName];
     if (!generatedTarget) {
-      continue;
-    }
-
-    // An aggregate missing any of its variants would succeed without doing that work.
-    const droppedFromAggregate = isAggregate
-      ? (generatedTarget.dependsOn ?? []).filter(
-          (dependency) =>
-            typeof dependency === 'string' && skipped.has(dependency)
-        )
-      : [];
-    if (droppedFromAggregate.length > 0) {
-      logger.warn(
-        `Removing '${actualTargetName}' on ${node.root} because it runs ${droppedFromAggregate.join(', ')}, which your configuration cannot apply to. Set tfmVariants: false to run '${actualTargetName}' as a single command with your configuration.`
-      );
-      removeTarget(mergedTargets, defaultTargetName);
-      removeTarget(mergedTargets, actualTargetName);
       continue;
     }
 
@@ -303,6 +303,39 @@ function removeTarget(
 ): void {
   delete targets[name];
   removeFromDependsOn(targets, name);
+}
+
+/**
+ * Removes `name` and every target in this project that runs it, directly or
+ * through another removed target. Variants built with `--no-build` and
+ * aggregates over variants would otherwise succeed without the work they need.
+ * Returns the dependents it removed.
+ */
+function removeWithDependents(
+  targets: Record<string, TargetConfiguration>,
+  name: string
+): string[] {
+  const dependents = Object.entries(targets)
+    .filter(([, target]) =>
+      target.dependsOn?.some((dependency) =>
+        typeof dependency === 'string'
+          ? dependency === name
+          : dependency.target === name &&
+            !dependency.projects &&
+            !dependency.dependencies
+      )
+    )
+    .map(([dependent]) => dependent);
+  removeTarget(targets, name);
+  return dependents.flatMap((dependent) =>
+    targets[dependent]
+      ? [dependent, ...removeWithDependents(targets, dependent)]
+      : []
+  );
+}
+
+function quoteList(names: string[]): string {
+  return names.map((name) => `'${name}'`).join(', ');
 }
 
 function argsText(args: unknown, name: string): string {
