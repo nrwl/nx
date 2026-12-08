@@ -429,7 +429,7 @@ impl Orchestrator {
                     st.hashes[t]
                         .as_ref()
                         .is_some_and(|h| !st.cache_missed_hashes.contains(h))
-                        && !task.continuous
+                        && !task.is_continuous()
                         && task.cache
                 })
                 .collect()

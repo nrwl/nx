@@ -284,16 +284,19 @@ fn a_task_with_dependents_hands_its_slot_to_the_one_it_unblocks() {
 #[test]
 fn estimates_come_from_task_history_not_the_host() {
     let graph = IndexedTaskGraph::new(OrchestratorTaskGraph {
-        tasks: vec![OrchestratorTask {
+        tasks: vec![Task {
             id: "app:build:prod".into(),
-            project: "app".into(),
-            target: "build".into(),
-            configuration: Some("prod".into()),
+            target: TaskTarget {
+                project: "app".into(),
+                target: "build".into(),
+                configuration: Some("prod".into()),
+            },
             project_root: None,
-            continuous: false,
-            parallelism: true,
+            continuous: Some(false),
+            parallelism: Some(true),
             cache: false,
             outputs: vec![],
+            ..Default::default()
         }],
         roots: vec!["app:build:prod".into()],
         dependencies: vec![vec![]],

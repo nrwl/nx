@@ -8,7 +8,8 @@ use std::sync::Arc;
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 use crate::native::tasks::types::TaskGraphEdge;
 
-use super::graph::{IndexedTaskGraph, OrchestratorTask, RemainingGraph, TaskIdx};
+use super::graph::{IndexedTaskGraph, RemainingGraph, TaskIdx};
+use crate::native::tasks::types::Task;
 
 pub struct BatchExecutorInfo {
     pub has_batch_implementation: bool,
@@ -18,10 +19,9 @@ pub struct BatchExecutorInfo {
 /// What the schedule asks of the workspace while it runs. Asked lazily, where
 /// `tasks-schedule.ts` asks, so a lookup that throws fails at the same point.
 pub trait ScheduleOracle {
-    fn executor_name(&mut self, task: &OrchestratorTask) -> anyhow::Result<Option<String>>;
-    fn batch_executor_info(&mut self, task: &OrchestratorTask)
-    -> anyhow::Result<BatchExecutorInfo>;
-    fn has_ready_when_config(&mut self, task: &OrchestratorTask) -> anyhow::Result<bool>;
+    fn executor_name(&mut self, task: &Task) -> anyhow::Result<Option<String>>;
+    fn batch_executor_info(&mut self, task: &Task) -> anyhow::Result<BatchExecutorInfo>;
+    fn has_ready_when_config(&mut self, task: &Task) -> anyhow::Result<bool>;
     /// Readiness of a producer outside this schedule's task graph
     fn readiness_elsewhere(&mut self, producer_id: &str) -> anyhow::Result<Option<TaskReadiness>>;
     fn on_readiness_hold(&mut self, producer_id: &str) -> anyhow::Result<()>;
@@ -239,7 +239,7 @@ impl TasksSchedule {
         for &idx in ids {
             self.scheduled_tasks.push(idx);
             self.running.insert(idx);
-            if self.graph.tasks[idx].continuous && !self.probed_producers_of(idx).is_empty() {
+            if self.graph.tasks[idx].is_continuous() && !self.probed_producers_of(idx).is_empty() {
                 self.pending_start.insert(idx);
             }
         }
@@ -266,7 +266,7 @@ impl TasksSchedule {
         }
         let deps_of = |idx: TaskIdx| {
             self.project_dependencies
-                .get(&self.graph.tasks[idx].project)
+                .get(&self.graph.tasks[idx].target.project)
                 .copied()
         };
         match (deps_of(a), deps_of(b)) {
@@ -305,8 +305,8 @@ impl TasksSchedule {
             let Some(executor_name) = oracle.executor_name(task)?.filter(|n| !n.is_empty()) else {
                 anyhow::bail!(
                     "Target \"{}:{}\" does not have an executor configured",
-                    task.project,
-                    task.target
+                    task.target.project,
+                    task.target.target
                 );
             };
             let mut visited = HashSet::new();
@@ -363,7 +363,7 @@ impl TasksSchedule {
         // declares a probe, runs alone
         let graph = Arc::clone(&self.graph);
         let task = &graph.tasks[idx];
-        if task.continuous
+        if task.is_continuous()
             && (self.reverse_dep_count(idx) > 0 || oracle.has_ready_when_config(task)?)
         {
             return Ok(());
@@ -455,7 +455,7 @@ impl TasksSchedule {
         batch: Option<&ScheduledBatch>,
         oracle: &mut dyn ScheduleOracle,
     ) -> anyhow::Result<bool> {
-        if !self.graph.tasks[idx].parallelism {
+        if !self.graph.tasks[idx].is_parallel() {
             return Ok(false);
         }
         let deps_done = self.graph.dep_idx[idx]
@@ -506,7 +506,7 @@ impl TasksSchedule {
         let serial_running = self
             .running
             .iter()
-            .any(|&t| !self.graph.tasks[t].parallelism);
-        Ok(!serial_running && self.graph.tasks[idx].parallelism)
+            .any(|&t| !self.graph.tasks[t].is_parallel());
+        Ok(!serial_running && self.graph.tasks[idx].is_parallel())
     }
 }

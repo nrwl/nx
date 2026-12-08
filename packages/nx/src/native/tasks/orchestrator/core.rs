@@ -27,7 +27,7 @@ use crate::native::tasks::task_io::TaskInputInfo;
 use crate::native::tasks::types::TaskTarget;
 use crate::native::workspace::outputs_tracking::OutputFile;
 
-use super::graph::{IndexedTaskGraph, OrchestratorTask, TaskIdx};
+use super::graph::{IndexedTaskGraph, TaskIdx};
 use super::hashing::TaskHashing;
 use super::host::{
     CachedTask, HashedTask, Host, HostCalls, PostRun, RecordedOutputs, RemoteCacheKind,
@@ -35,6 +35,7 @@ use super::host::{
 };
 use super::life_cycles::{EndedTask, now_ms};
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
+use crate::native::tasks::types::Task;
 
 mod batch;
 mod batch_output;
@@ -562,9 +563,9 @@ impl Orchestrator {
                 .tasks
                 .iter()
                 .map(|t| TaskTarget {
-                    project: t.project.clone(),
-                    target: t.target.clone(),
-                    configuration: t.configuration.clone(),
+                    project: t.target.project.clone(),
+                    target: t.target.target.clone(),
+                    configuration: t.target.configuration.clone(),
                 })
                 .collect(),
         )
@@ -635,7 +636,7 @@ impl Orchestrator {
                     break;
                 }
                 for idx in 0..self.graph.len() {
-                    if !self.graph.tasks[idx].continuous && !self.is_completed(idx) {
+                    if !self.graph.tasks[idx].is_continuous() && !self.is_completed(idx) {
                         self.record_completed(idx, TaskStatus::Skipped);
                         if self.config.tui_enabled {
                             self.calls()
@@ -700,7 +701,7 @@ impl Orchestrator {
             } {
                 let next = {
                     let graph = &self.graph;
-                    let discrete = |t: TaskIdx| !graph.tasks[t].continuous;
+                    let discrete = |t: TaskIdx| !graph.tasks[t].is_continuous();
                     self.schedule.borrow_mut().next_task(Some(&discrete))
                 };
                 let Some(task) = next else { break };
@@ -1166,7 +1167,7 @@ impl Orchestrator {
         let t = &self.graph.tasks[task];
         let json = self.statics[task].fork_message.as_deref();
         json.and_then(|json| printable_command(t, json))
-            .unwrap_or_else(|| format!("run {}:{}", t.project, t.target))
+            .unwrap_or_else(|| format!("run {}:{}", t.target.project, t.target.target))
     }
 
     /// A batch worker's times for a task, which JS's `Task` gets at `endTasks`
@@ -1229,7 +1230,7 @@ const UNPARSED_NOT_SPREAD: &str =
 
 /// `getPrintableCommandArgsForTask(task).join(' ')`, from the `overrides` in
 /// `json`; None where JS would throw
-fn printable_command(task: &OrchestratorTask, json: &str) -> Option<String> {
+fn printable_command(task: &Task, json: &str) -> Option<String> {
     use nx_js_value::JsValue;
     #[derive(serde::Deserialize)]
     struct WithOverrides {
@@ -1253,17 +1254,17 @@ fn printable_command(task: &OrchestratorTask, json: &str) -> Option<String> {
             .collect(),
         _ => return None,
     };
-    let target = match task.target.contains(':') {
-        true => format!("\"{}\"", task.target),
-        false => task.target.clone(),
+    let target = match task.target.target.contains(':') {
+        true => format!("\"{}\"", task.target.target),
+        false => task.target.target.clone(),
     };
-    let configuration = match task.configuration.as_deref() {
+    let configuration = match task.target.configuration.as_deref() {
         Some(c) if !c.is_empty() => format!(":{c}"),
         _ => String::new(),
     };
     let mut args = vec![
         "run".to_string(),
-        format!("{}:{target}{configuration}", task.project),
+        format!("{}:{target}{configuration}", task.target.project),
     ];
     args.extend(unparsed);
     Some(args.join(" "))

@@ -8,9 +8,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::graph::OrchestratorTask;
 use super::terminal::{Entry, LogLevel};
 use crate::native::tasks::task_io::{TaskInputInfo, TaskPidUpdate};
+use crate::native::tasks::types::Task;
 pub use crate::native::tui::components::tasks_list::TaskStatus as TuiTaskStatus;
 use crate::native::workspace::outputs_tracking::OutputFile;
 
@@ -499,13 +499,13 @@ impl HostCalls<'_> {
     pub async fn report_invocation_loop(
         &self,
         chain: &[String],
-        task: &OrchestratorTask,
+        task: &Task,
     ) -> anyhow::Result<()> {
         self.0.terminal(Entry::InvocationLoop {
             chain,
             task_id: &task.id,
-            project: &task.project,
-            target: &task.target,
+            project: &task.target.project,
+            target: &task.target.target,
         });
         self.exit_process(1).await
     }

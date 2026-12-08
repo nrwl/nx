@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use super::{CommandEnd, EndedTask, LifeCycle, LifeCycleWrite, truthy};
-use crate::native::tasks::orchestrator::graph::OrchestratorTask as Task;
+use crate::native::tasks::types::Task;
 use nx_js_value::{JsObject, JsValue};
 
 #[derive(Default)]

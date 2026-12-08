@@ -112,7 +112,7 @@ impl Performance {
     fn continuous(&self, id: &str) -> bool {
         self.graph
             .as_ref()
-            .and_then(|g| g.idx(id).map(|t| g.tasks[t].continuous))
+            .and_then(|g| g.idx(id).map(|t| g.tasks[t].is_continuous()))
             .unwrap_or(false)
     }
 
@@ -151,7 +151,7 @@ impl LifeCycle for Performance {
 
     fn end_tasks(&mut self, results: &[EndedTask], _group_id: usize, _now: f64) {
         for r in results {
-            let entry = self.entry(&r.task.id, r.task.continuous);
+            let entry = self.entry(&r.task.id, r.task.is_continuous());
             if r.start_time.is_some() {
                 entry.start = r.start_time;
             }
@@ -225,7 +225,7 @@ impl<'a> Analysis<'a> {
                     non_parallel: self
                         .graph
                         .idx(id)
-                        .is_some_and(|t| !self.graph.tasks[t].parallelism),
+                        .is_some_and(|t| !self.graph.tasks[t].is_parallel()),
                 }),
                 _ => None,
             })
@@ -633,8 +633,9 @@ mod tests {
     use serde::Deserialize;
 
     use super::*;
-    use crate::native::tasks::orchestrator::graph::{OrchestratorTask, OrchestratorTaskGraph};
+    use crate::native::tasks::orchestrator::graph::OrchestratorTaskGraph;
     use crate::native::tasks::types::TaskGraphEdge;
+    use crate::native::tasks::types::{Task, TaskTarget};
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -688,19 +689,22 @@ mod tests {
     }
 
     fn replay(case: &Case) -> Option<PerformanceSummary> {
-        let tasks: Vec<OrchestratorTask> = case
+        let tasks: Vec<Task> = case
             .tasks
             .iter()
-            .map(|t| OrchestratorTask {
+            .map(|t| Task {
                 id: t.id.clone(),
-                project: t.id.split(':').next().unwrap().into(),
-                target: "t".into(),
-                configuration: None,
+                target: TaskTarget {
+                    project: t.id.split(':').next().unwrap().into(),
+                    target: "t".into(),
+                    configuration: None,
+                },
                 project_root: None,
-                continuous: t.continuous,
-                parallelism: t.parallelism,
+                continuous: Some(t.continuous),
+                parallelism: Some(t.parallelism),
                 cache: true,
                 outputs: vec![],
+                ..Default::default()
             })
             .collect();
         let edges = |id: &str| -> Vec<TaskGraphEdge> {
@@ -777,17 +781,20 @@ mod tests {
         assert_eq!(mismatched, 0, "of {} cases", cases.len());
     }
 
-    fn task(id: &str, continuous: bool) -> OrchestratorTask {
-        OrchestratorTask {
+    fn task(id: &str, continuous: bool) -> Task {
+        Task {
             id: id.into(),
-            project: id.split(':').next().unwrap().into(),
-            target: "t".into(),
-            configuration: None,
+            target: TaskTarget {
+                project: id.split(':').next().unwrap().into(),
+                target: "t".into(),
+                configuration: None,
+            },
             project_root: None,
-            continuous,
-            parallelism: true,
+            continuous: Some(continuous),
+            parallelism: Some(true),
             cache: true,
             outputs: vec![],
+            ..Default::default()
         }
     }
 
@@ -803,7 +810,7 @@ mod tests {
         }
     }
 
-    fn ended(task: &OrchestratorTask, start: f64, end: f64) -> EndedTask<'_> {
+    fn ended(task: &Task, start: f64, end: f64) -> EndedTask<'_> {
         EndedTask {
             task,
             status: TaskStatus::Success,

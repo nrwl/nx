@@ -521,7 +521,7 @@ impl Orchestrator {
         let Some(message) = &commands.env_error else {
             return plan;
         };
-        let continuous = self.graph.tasks[task].continuous;
+        let continuous = self.graph.tasks[task].is_continuous();
         let pty = uses_pty(
             self.config.pty_supported,
             self.config.tui_enabled,
@@ -593,7 +593,7 @@ impl Orchestrator {
                     self.config.tui_enabled,
                     is_last_task,
                     plan,
-                    self.graph.tasks[task].continuous,
+                    self.graph.tasks[task].is_continuous(),
                 );
                 if plan.parallel && !pty {
                     debug_assert!(plan.env_error.is_none(), "`throw_env_error` throws it");
@@ -889,7 +889,7 @@ impl Orchestrator {
                 );
                 self.calls().log(&unable).await?;
                 // A continuous task's exit handler reads no output
-                Ok(match self.graph.tasks[task].continuous {
+                Ok(match self.graph.tasks[task].is_continuous() {
                     true => RunOutcome {
                         code,
                         terminal_output: String::new(),

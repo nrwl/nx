@@ -17,6 +17,7 @@ import {
   getReadyWhenConfig,
 } from './readiness/ready-when';
 import type { Batch, TasksScheduleHooks } from './tasks-schedule';
+import { pruneTask } from './prune-task-graph';
 import { getExecutorForTask, getExecutorNameForTask } from './utils';
 
 export function toOrchestratorTaskGraph(
@@ -24,20 +25,7 @@ export function toOrchestratorTaskGraph(
 ): OrchestratorTaskGraph {
   const ids = Object.keys(taskGraph.tasks);
   return {
-    tasks: ids.map((id) => {
-      const task = taskGraph.tasks[id];
-      return {
-        id,
-        project: task.target.project,
-        target: task.target.target,
-        configuration: task.target.configuration,
-        projectRoot: task.projectRoot,
-        continuous: !!task.continuous,
-        parallelism: task.parallelism !== false,
-        cache: !!task.cache,
-        outputs: task.outputs,
-      };
-    }),
+    tasks: ids.map((id) => pruneTask(taskGraph.tasks[id])),
     roots: taskGraph.roots,
     dependencies: ids.map((id) => taskGraph.dependencies[id] ?? []),
     continuousDependencies: ids.map(
