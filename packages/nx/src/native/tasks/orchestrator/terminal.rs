@@ -37,7 +37,42 @@ pub enum Entry<'a> {
         project: &'a str,
         target: &'a str,
     },
+    /// `logBatchStart`: its one task's command, or how many it runs
+    BatchStart {
+        executor: &'a str,
+        count: usize,
+        command: &'a str,
+    },
+    /// `logBatchGroup`, then a line for each task pointing at it
+    BatchFold {
+        batch_id: &'a str,
+        label: &'a str,
+        worst: TaskStatus,
+        grouping: bool,
+        /// The worker's log, opened, or why it could not be
+        log: Option<Result<OpenFile, String>>,
+        trailer: Option<&'a str>,
+        /// Each task's command and status
+        redirects: &'a [(String, TaskStatus)],
+    },
 }
+
+/// A file copied to the terminal a chunk at a time, as `copyFileToStream` does
+pub struct OpenFile(pub std::fs::File);
+
+impl std::fmt::Debug for OpenFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OpenFile")
+    }
+}
+
+impl PartialEq for OpenFile {
+    fn eq(&self, _: &Self) -> bool {
+        false
+    }
+}
+
+impl Eq for OpenFile {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LogLevel {
@@ -61,17 +96,19 @@ pub enum Piece {
     },
     /// Drops everything after it, as JS's writes go quiet after Ctrl-C
     Silence,
+    /// A file's bytes, to stdout
+    File(OpenFile),
 }
 
 pub const EOL: &str = if cfg!(windows) { "\r\n" } else { "\n" };
 
 /// The pieces `entry` writes, as JS writes them
-pub fn render(entry: &Entry, colors: bool) -> Vec<Piece> {
+pub fn render(entry: Entry, colors: bool) -> Vec<Piece> {
     let text = |text: String, stderr: bool| Piece::Text {
         text: text.into_bytes(),
         stderr,
     };
-    match *entry {
+    match entry {
         Entry::TaskOutput { chunk, stderr } => vec![text(chunk.to_string(), stderr)],
         Entry::External { chunk } => vec![Piece::External {
             ends_line: chunk.ends_with('\n'),
@@ -113,6 +150,74 @@ pub fn render(entry: &Entry, colors: bool) -> Vec<Piece> {
             ];
             let mut out = Out::new(colors);
             out.error("Recursive task invocation detected", Some(&body));
+            out.pieces
+        }
+        Entry::BatchStart {
+            executor,
+            count,
+            command,
+        } => {
+            let mut out = Out::new(colors);
+            if count > 1 {
+                let bold = |text: &str| out.paint("bold", text);
+                let line = format!(
+                    "Running {} {} with {}",
+                    bold(&count.to_string()),
+                    bold("tasks"),
+                    bold(executor)
+                );
+                out.single_line(&line);
+            } else {
+                out.command_output_of(command, None, "", false);
+            }
+            out.pieces
+        }
+        Entry::BatchFold {
+            batch_id,
+            label,
+            worst,
+            grouping,
+            log,
+            trailer,
+            redirects,
+        } => {
+            let mut out = Out::new(colors);
+            let mut header = format!("{}{}", out.paint("dim", "> "), out.paint("bold", label));
+            if grouping {
+                header = format!("::group::{} {header}", status_icon(worst));
+            }
+            out.newline(false);
+            out.write(&header, false);
+            out.newline(false);
+            out.newline(false);
+            let failed = match log {
+                Some(Err(e)) => Some(e),
+                Some(Ok(file)) => {
+                    out.pieces.push(Piece::File(file));
+                    None
+                }
+                None => None,
+            };
+            if let (None, Some(trailer)) = (&failed, trailer) {
+                out.fresh_line();
+                out.write(&format!("{trailer}{EOL}"), false);
+            }
+            out.fresh_line();
+            if grouping {
+                out.write(&format!("::endgroup::{EOL}"), false);
+            }
+            match failed {
+                Some(e) => out.warn(
+                    &format!("Could not render output for batch {batch_id}"),
+                    Some(&[e]),
+                ),
+                None => {
+                    let note = format!("(output in \"{label}\" above)");
+                    for (command, status) in redirects {
+                        out.command_redirect(command, *status, &note);
+                    }
+                }
+            }
             out.pieces
         }
     }
@@ -296,6 +401,19 @@ impl Out {
         }
     }
 
+    /// `logCommandRedirect`
+    fn command_redirect(&mut self, message: &str, status: TaskStatus, note: &str) {
+        self.fresh_line();
+        let icon = match status {
+            TaskStatus::Stopped => self.paint("cyan", SQUARE_SMALL_FILLED),
+            TaskStatus::Failure => self.paint("red", CROSS),
+            _ => self.paint("green", TICK),
+        };
+        let command = self.command(message);
+        let note = self.paint("dim", note);
+        self.write(&format!("{icon}  {command}  {note}{EOL}"), false);
+    }
+
     /// `logCommandSummary`
     pub fn command_summary(&mut self, message: &str, status: TaskStatus) {
         self.fresh_line();
@@ -315,6 +433,11 @@ pub(super) const TICK: &str = if cfg!(windows) {
     "\u{2714}"
 };
 pub(super) const CROSS: &str = if cfg!(windows) { "\u{d7}" } else { "\u{2716}" };
+const SQUARE_SMALL_FILLED: &str = if cfg!(windows) {
+    "\u{25a0}"
+} else {
+    "\u{25fc}"
+};
 pub(super) const ELLIPSIS: &str = if cfg!(windows) { "..." } else { "\u{2026}" };
 pub(super) const NEXT_TRACK: &str = "\u{23ed}";
 pub(super) const FAILED_TO_PRINT: usize = 5;
@@ -439,6 +562,20 @@ fn write_all(rx: mpsc::Receiver<Queued>) {
     let mut streams = [Stream::default(), Stream::default()];
     for queued in rx {
         match queued {
+            Queued::Piece(Piece::File(OpenFile(mut file))) => {
+                use std::io::Read;
+                let mut chunk = vec![0; 64 * 1024];
+                // A read that fails ends the copy, as a throwing stream would
+                while let Ok(read @ 1..) = file.read(&mut chunk) {
+                    let text = chunk[..read].to_vec();
+                    if let Some((text, _)) = lines.resolve(Piece::Text {
+                        text,
+                        stderr: false,
+                    }) {
+                        streams[0].write(&text, false);
+                    }
+                }
+            }
             Queued::Piece(piece) => {
                 if let Some((text, stderr)) = lines.resolve(piece) {
                     streams[stderr as usize].write(&text, stderr);
@@ -483,6 +620,8 @@ impl Lines {
             }
             Piece::FreshLine => {}
             Piece::External { ends_line } => self.at_line_start = ends_line,
+            // The writer thread copies it
+            Piece::File(_) => {}
         }
         None
     }
@@ -680,7 +819,7 @@ mod tests {
     }
 
     fn text(entry: Entry, colors: bool) -> (String, bool) {
-        match render(&entry, colors).pop() {
+        match render(entry, colors).pop() {
             Some(Piece::Text { text, stderr }) => (String::from_utf8(text).unwrap(), stderr),
             piece => panic!("{piece:?}"),
         }
@@ -721,5 +860,83 @@ mod tests {
             level: LogLevel::Info,
         };
         assert_eq!(text(info, true), ("a%%b\n".into(), false));
+    }
+
+    /// What `entry` writes, both streams in order, with files copied
+    fn written(entry: Entry) -> String {
+        use std::io::Read;
+        let mut lines = Lines::default();
+        let mut out = String::new();
+        for piece in render(entry, false) {
+            let piece = match piece {
+                Piece::File(OpenFile(mut file)) => {
+                    let mut text = vec![];
+                    file.read_to_end(&mut text).unwrap();
+                    Piece::Text {
+                        text,
+                        stderr: false,
+                    }
+                }
+                piece => piece,
+            };
+            if let Some((text, _)) = lines.resolve(piece) {
+                out.push_str(&String::from_utf8(text).unwrap());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_batch_start_logs_as_log_batch_start_does() {
+        let many = Entry::BatchStart {
+            executor: "@nx/jest:jest",
+            count: 2,
+            command: "",
+        };
+        assert_eq!(
+            written(many),
+            format!("{EOL} NX   Running 2 tasks with @nx/jest:jest{EOL}{EOL}")
+        );
+        let one = Entry::BatchStart {
+            executor: "@nx/jest:jest",
+            count: 1,
+            command: "run a:test",
+        };
+        assert_eq!(written(one), format!("{EOL}> nx run a:test{EOL}{EOL}"));
+    }
+
+    #[test]
+    fn a_batch_fold_writes_as_log_batch_group_and_log_command_redirect_do() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("exec.log");
+        std::fs::write(&path, "log\n").unwrap();
+        let redirects = [
+            ("run a:t".to_string(), TaskStatus::Failure),
+            ("run b:t".to_string(), TaskStatus::Stopped),
+        ];
+        let fold = |log| Entry::BatchFold {
+            batch_id: "exec 1",
+            label: "batch exec 1",
+            worst: TaskStatus::Failure,
+            grouping: true,
+            log,
+            trailer: Some("boom"),
+            redirects: &redirects,
+        };
+        let note = "(output in \"batch exec 1\" above)";
+        let opened = Some(Ok(OpenFile(std::fs::File::open(&path).unwrap())));
+        assert_eq!(
+            written(fold(opened)),
+            format!(
+                "{EOL}::group::\u{274c} > batch exec 1{EOL}{EOL}log\nboom{EOL}::endgroup::{EOL}{CROSS}  nx run a:t  {note}{EOL}{SQUARE_SMALL_FILLED}  nx run b:t  {note}{EOL}"
+            )
+        );
+        let failed = written(fold(Some(Err("gone".into()))));
+        assert!(
+            failed.starts_with(&format!(
+                "{EOL}::group::\u{274c} > batch exec 1{EOL}{EOL}::endgroup::{EOL}{EOL} NX   Could not render output for batch exec 1{EOL}{EOL}gone{EOL}"
+            )),
+            "{failed:?}"
+        );
     }
 }

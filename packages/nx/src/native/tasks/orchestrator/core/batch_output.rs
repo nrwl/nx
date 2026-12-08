@@ -1,12 +1,138 @@
 //! What `runBatch` renders of a batch: each task as its worker reports it,
-//! then the results, with the worker's captured log folded or announced. Rust
-//! decides what is shown; JS writes it, a batch at a time.
+//! then the results, with the worker's captured log folded or announced.
 
-use super::super::host::{
-    BatchEnd, BatchFold, BatchRedirect, BatchTaskReport, TaskResult, TaskStatus,
-};
+use std::borrow::Cow;
+
+use serde::Deserialize;
+
+use super::super::host::{BatchEnd, BatchFold, BatchTaskReport, TaskResult, TaskStatus};
+use super::super::terminal::{Entry, OpenFile};
 use super::Orchestrator;
 use super::batch::BatchGraph;
+
+/// A `CompleteTask` message
+#[derive(Deserialize)]
+struct CompleteTask {
+    task: String,
+    result: WorkerResult,
+}
+
+/// A `CompleteBatchExecution` message, its results in the worker's order
+#[derive(Deserialize)]
+struct CompleteBatch {
+    results: Ordered,
+}
+
+/// What the worker reports of a task, as `batchTaskReport` reads it
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkerResult {
+    #[serde(default)]
+    success: serde_json::Value,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    terminal_output: Option<String>,
+    #[serde(default)]
+    start_time: Option<f64>,
+    #[serde(default)]
+    end_time: Option<f64>,
+}
+
+impl WorkerResult {
+    fn report(self, task_id: String) -> BatchTaskReport {
+        use serde_json::Value;
+        // `!!result.success`
+        let success = match &self.success {
+            Value::Null => false,
+            Value::Bool(b) => *b,
+            Value::Number(n) => n.as_f64().is_some_and(|n| n != 0.0),
+            Value::String(s) => !s.is_empty(),
+            Value::Array(_) | Value::Object(_) => true,
+        };
+        BatchTaskReport {
+            task_id,
+            success,
+            status: self.status,
+            terminal_output: self.terminal_output,
+            start_time: self.start_time,
+            end_time: self.end_time,
+        }
+    }
+}
+
+struct Ordered(Vec<(String, WorkerResult)>);
+
+impl<'de> Deserialize<'de> for Ordered {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Visit;
+        impl<'de> serde::de::Visitor<'de> for Visit {
+            type Value = Ordered;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("results by task id")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Ordered, A::Error> {
+                let mut entries = vec![];
+                while let Some(entry) = map.next_entry()? {
+                    entries.push(entry);
+                }
+                Ok(Ordered(entries))
+            }
+        }
+        d.deserialize_map(Visit)
+    }
+}
+
+/// A worker's message parsed as `JSON.parse` does, but for lone surrogates,
+/// which become U+FFFD as they do when a JS string reaches Rust
+fn parse<T: serde::de::DeserializeOwned>(message: &str) -> anyhow::Result<T> {
+    Ok(serde_json::from_str(&without_lone_surrogates(message))?)
+}
+
+/// `message` with each `\u` escape of half a surrogate pair as `\ufffd`
+fn without_lone_surrogates(message: &str) -> Cow<'_, str> {
+    if !message.contains("\\u") {
+        return Cow::Borrowed(message);
+    }
+    let escape = |at: usize| -> Option<u32> {
+        let hex = message.get(at..at + 6)?.strip_prefix("\\u")?;
+        u32::from_str_radix(hex, 16).ok()
+    };
+    let bytes = message.as_bytes();
+    let mut out = String::with_capacity(message.len());
+    let (mut i, mut copied) = (0, 0);
+    while i < bytes.len() {
+        if bytes[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        let Some(unit) = escape(i) else {
+            // Any other escape: skip what it escapes
+            i += 2;
+            continue;
+        };
+        let high = (0xd800..0xdc00).contains(&unit);
+        let paired = high && escape(i + 6).is_some_and(|u| (0xdc00..0xe000).contains(&u));
+        if paired {
+            i += 12;
+        } else if (0xd800..0xe000).contains(&unit) {
+            out.push_str(&message[copied..i]);
+            out.push_str("\\ufffd");
+            i += 6;
+            copied = i;
+        } else {
+            i += 6;
+        }
+    }
+    if copied == 0 {
+        return Cow::Borrowed(message);
+    }
+    out.push_str(&message[copied..]);
+    Cow::Owned(out)
+}
 
 /// `batchWorkerLogExplains`
 fn worker_log_explains(status: TaskStatus) -> bool {
@@ -22,15 +148,46 @@ fn worker_log_explains(status: TaskStatus) -> bool {
 impl Orchestrator {
     /// `runBatch`'s `onTaskResults`, for a `CompleteTask` message
     pub(super) async fn apply_batch_task_result(&self, message: &str) -> anyhow::Result<()> {
-        let calls = self.calls();
-        let report = calls.batch_task_result(message).await?;
+        let CompleteTask { task, result } = parse(message)?;
+        let report = result.report(task);
         let status = report.resolved_status();
         if let Some(t) = self.graph.idx(&report.task_id) {
             self.set_times(t, report.start_time, report.end_time);
         }
         // Under grouping, printed with the batch's results instead
         let print = status != TaskStatus::Skipped && !self.config.group_batch_output;
-        calls.report_batch_task(&report, status, print).await
+        self.report_batch_task(&report, status, print).await
+    }
+
+    /// The life cycle hears of a reported task, with its output printed
+    /// when `print` is set
+    async fn report_batch_task(
+        &self,
+        report: &BatchTaskReport,
+        status: TaskStatus,
+        print: bool,
+    ) -> anyhow::Result<()> {
+        let id = &report.task_id;
+        let output = report.terminal_output.as_deref().unwrap_or_default();
+        // Appended first, so the life cycle's print finds the pane filled
+        if let Some(tui) = &self.config.tui
+            && !output.is_empty()
+        {
+            tui.append_task_output(id.clone(), output.to_string(), false);
+        }
+        if print {
+            self.calls()
+                .print_task_terminal_output(id, status, output)
+                .await?;
+        }
+        if let (Some(tui), Some(start), Some(end)) = (
+            &self.config.tui,
+            report.start_time.filter(|&t| t != 0.0),
+            report.end_time.filter(|&t| t != 0.0),
+        ) {
+            tui.set_task_timing(id.clone(), start as i64, end as i64);
+        }
+        self.calls().set_task_status(id, status, None).await
     }
 
     /// `printsBatchOutput`: a batch's output reaches the terminal as it comes
@@ -73,18 +230,21 @@ impl Orchestrator {
 
     /// `runBatch`'s results, from a `CompleteBatchExecution` message
     async fn reported_results(&self, message: &str) -> anyhow::Result<Vec<TaskResult>> {
-        let reports = self.calls().batch_results(message).await?;
+        let CompleteBatch {
+            results: Ordered(reports),
+        } = parse(message)?;
         let mut results = Vec::with_capacity(reports.len());
-        for report in &reports {
+        for (task_id, result) in reports {
+            let report = result.report(task_id);
             let status = report.resolved_status();
             if let Some(t) = self.graph.idx(&report.task_id) {
                 self.set_times(t, report.start_time, report.end_time);
             }
             results.push(TaskResult {
-                task_id: report.task_id.clone(),
+                task_id: report.task_id,
                 status,
                 code: if status == TaskStatus::Success { 0 } else { 1 },
-                terminal_output: report.terminal_output.clone(),
+                terminal_output: report.terminal_output,
             });
         }
         Ok(results)
@@ -125,9 +285,7 @@ impl Orchestrator {
             let trailer = Some(error).filter(|e| !stopping && !e.is_empty());
             if capture.is_some() || trailer.is_some() {
                 let fold = self.fold(batch, &results, capture, trailer, true);
-                self.calls()
-                    .render_batch(&batch.id, Some(&fold), &[])
-                    .await?;
+                self.render_batch(&batch.id, Some(&fold), &[]).await?;
             }
         }
         Ok((results, announced))
@@ -153,9 +311,51 @@ impl Orchestrator {
         if fold.is_none() && prints.is_empty() {
             return Ok(());
         }
-        self.calls()
-            .render_batch(&batch.id, fold.as_ref(), &prints)
-            .await
+        self.render_batch(&batch.id, fold.as_ref(), &prints).await
+    }
+
+    /// `renderBatchOutputSafely`: the fold, if any, then each task through
+    /// the life cycle. A log that cannot be read is warned of, and ends it.
+    async fn render_batch(
+        &self,
+        batch_id: &str,
+        fold: Option<&BatchFold<'_>>,
+        prints: &[&TaskResult],
+    ) -> anyhow::Result<()> {
+        if let Some(fold) = fold {
+            let log = fold.captured_output_path.map(|path| {
+                std::fs::File::open(path)
+                    .map(OpenFile)
+                    .map_err(|e| format!("{path}: {e}"))
+            });
+            let failed = matches!(log, Some(Err(_)));
+            let redirects: Vec<(String, TaskStatus)> = fold
+                .redirects
+                .iter()
+                .filter_map(|&(id, status)| {
+                    Some((self.printed_command(self.graph.idx(id)?), status))
+                })
+                .collect();
+            self.calls().0.terminal(Entry::BatchFold {
+                batch_id,
+                label: &fold.label,
+                worst: fold.worst,
+                grouping: self.config.group_batch_output,
+                log,
+                trailer: fold.trailer,
+                redirects: &redirects,
+            });
+            if failed {
+                return Ok(());
+            }
+        }
+        for r in prints {
+            let output = r.terminal_output.as_deref().unwrap_or_default();
+            self.calls()
+                .print_task_terminal_output(&r.task_id, r.status, output)
+                .await?;
+        }
+        Ok(())
     }
 
     /// `printBatchFold`'s label, icon and redirect lines
@@ -185,10 +385,7 @@ impl Orchestrator {
         let redirects = results
             .iter()
             .filter(|r| redirect_lines && r.status != TaskStatus::Skipped)
-            .map(|r| BatchRedirect {
-                task_id: &r.task_id,
-                status: r.status,
-            })
+            .map(|r| (r.task_id.as_str(), r.status))
             .collect();
         BatchFold {
             label: match renders {
@@ -223,7 +420,9 @@ impl Orchestrator {
         if std::fs::metadata(path).map_or(true, |m| m.len() == 0) {
             return Ok(false);
         }
-        self.calls().batch_output_available(&batch.id, path).await?;
+        self.st()
+            .batch_logs
+            .push((batch.id.clone(), path.to_string()));
         Ok(true)
     }
 }

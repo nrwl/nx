@@ -1318,7 +1318,7 @@ fn a_batch_task_whose_env_never_settles_fails_the_run_before_the_batch_starts() 
             result.unwrap_err().to_string(),
             "Expanding AMP from its dotenv files never ends"
         );
-        assert!(calls_of(&host, "startBatch").is_empty());
+        assert!(calls_of(&host, "batchStart").is_empty());
     }
 }
 

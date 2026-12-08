@@ -217,7 +217,9 @@ fn the_rust_life_cycles_hear_a_batch_s_tasks_and_their_hashing() {
     let (life_cycles, heard) = super::super::super::life_cycles::tests::hearing();
     let host = FakeHost {
         life_cycles: Some(life_cycles),
-        batch_start: json!({ "stopped": true }),
+        batch_worker: Some(batch_worker(
+            r#"read -r line <&3; echo '{"type":2,"results":{"a":{"success":true},"b":{"success":true}}}' >&3; cat <&3 >/dev/null"#,
+        )),
         ..Default::default()
     };
     let (_host, o) = orchestrator(
@@ -309,6 +311,7 @@ fn estimates_come_from_task_history_not_the_host() {
         direct_output: false,
         ultracache_off: false,
         ready_when: None,
+        batch_task_json: None,
     }];
     let host = Rc::new(FakeHost::default());
     let asked = Rc::new(RefCell::new(vec![]));
