@@ -44,15 +44,15 @@ describe('isPreloadSafe', () => {
 });
 
 describe('traceWorkerCommand', () => {
-  const env = process.env.NX_CREATE_NODES_CACHE;
+  const env = process.env.NX_PLUGIN_CACHE;
   beforeEach(() => {
     vi.resetModules();
-    process.env.NX_CREATE_NODES_CACHE = 'true';
+    process.env.NX_PLUGIN_CACHE = 'true';
   });
   afterEach(() => {
     vi.doUnmock('node:fs');
-    if (env === undefined) delete process.env.NX_CREATE_NODES_CACHE;
-    else process.env.NX_CREATE_NODES_CACHE = env;
+    if (env === undefined) delete process.env.NX_PLUGIN_CACHE;
+    else process.env.NX_PLUGIN_CACHE = env;
   });
 
   it('runs the worker untraced when its read log cannot be created', async () => {
@@ -66,8 +66,9 @@ describe('traceWorkerCommand', () => {
         throw new Error('EROFS: read-only file system');
       },
     }));
-    const { findTracer, traceWorkerCommand } = await import('./read-tracing');
-    expect(findTracer()).not.toBeNull();
+    const { isReadTracingEnabled, traceWorkerCommand } =
+      await import('./read-tracing');
+    expect(isReadTracingEnabled()).toBe(true);
 
     expect(
       traceWorkerCommand(
