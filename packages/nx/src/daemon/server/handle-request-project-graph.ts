@@ -3,11 +3,12 @@ import { performance } from 'perf_hooks';
 import { serializeResult } from '../socket-utils';
 import { serverLogger } from '../logger';
 import { getCachedSerializedProjectGraphPromise } from './project-graph-incremental-recomputation';
-import { HandlerResult } from './server';
+import type { RequestResult, Serialized } from './handler-result';
+import type { DaemonResponseOf } from '../message-types/generated/daemon-messages';
 
 export async function handleRequestProjectGraph(
   socket: Socket
-): Promise<HandlerResult> {
+): Promise<RequestResult<'REQUEST_PROJECT_GRAPH'>> {
   try {
     performance.mark('server-connection');
     serverLogger.requestLog('Client Request for Project Graph Received');
@@ -41,7 +42,13 @@ export async function handleRequestProjectGraph(
       'serialized-project-graph-ready'
     );
 
-    return { response: serializedResult, description: 'project-graph' };
+    // serializeResult writes this response's JSON by hand.
+    return {
+      response: serializedResult as Serialized<
+        DaemonResponseOf<'REQUEST_PROJECT_GRAPH'>
+      >,
+      description: 'project-graph',
+    };
   } catch (e) {
     return {
       description: `Unexpected error when creating Project Graph.`,

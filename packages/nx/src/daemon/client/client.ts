@@ -15,7 +15,6 @@ import { hasNxJson, NxJsonConfiguration } from '../../config/nx-json';
 import { FileData, ProjectGraph } from '../../config/project-graph';
 import { Task, TaskGraph } from '../../config/task-graph';
 import { shareTaskEnvs } from '../message-types/task-envs';
-import type { UltracacheConfigurationVersion } from '../message-types/ultracache-configuration-version';
 import { pruneTaskGraph } from '../../tasks-runner/prune-task-graph';
 import { Hash } from '../../hasher/task-hasher';
 import {
@@ -58,101 +57,28 @@ import { workspaceRoot } from '../../utils/workspace-root';
 import { getDaemonProcessIdSync, readDaemonProcessJsonCache } from '../cache';
 import { isNxVersionMismatch } from '../is-nx-version-mismatch';
 import { clientLogger } from '../logger';
-import {
-  type ConfigureAiAgentsStatusResponse,
-  GET_CONFIGURE_AI_AGENTS_STATUS,
-  type HandleGetConfigureAiAgentsStatusMessage,
-  type HandleResetConfigureAiAgentsStatusMessage,
-  RESET_CONFIGURE_AI_AGENTS_STATUS,
-} from '../message-types/configure-ai-agents';
 import { DaemonMessage } from '../message-types/daemon-message';
 import type {
   ChangedFile,
+  ConfigureAiAgentsStatusResponse,
   DaemonEnvelope,
+  DaemonRequestOf,
+  DaemonRequestType,
+  DaemonResponseOf,
   FileWatcherChanges,
   FileWatcherConfig,
   HashTasksRequest,
+  NxConsoleStatusResponse,
+  SelectAffectedTasksResponse,
+  SetNxConsolePreferenceAndInstallResponse,
+  UltracacheConfigurationVersion,
 } from '../message-types/generated/daemon-messages';
-import {
-  FLUSH_SYNC_GENERATOR_CHANGES_TO_DISK,
-  type HandleFlushSyncGeneratorChangesToDiskMessage,
-} from '../message-types/flush-sync-generator-changes-to-disk';
-import {
-  GET_CONTEXT_FILE_DATA,
-  HandleContextFileDataMessage,
-} from '../message-types/get-context-file-data';
-import {
-  GET_FILES_IN_DIRECTORY,
-  HandleGetFilesInDirectoryMessage,
-} from '../message-types/get-files-in-directory';
-import {
-  GET_NX_WORKSPACE_FILES,
-  HandleNxWorkspaceFilesMessage,
-} from '../message-types/get-nx-workspace-files';
-import {
-  GET_REGISTERED_SYNC_GENERATORS,
-  type HandleGetRegisteredSyncGeneratorsMessage,
-} from '../message-types/get-registered-sync-generators';
-import {
-  GET_PLUGIN_CAPABILITIES,
-  type HandleGetPluginCapabilitiesMessage,
-} from '../message-types/get-plugin-capabilities';
-import {
-  SELECT_AFFECTED_TASKS,
-  type HandleSelectAffectedTasksMessage,
-  type SelectAffectedTasksResponse,
-} from '../message-types/select-affected-tasks';
 import type { AffectedTasksRequest } from '../../project-graph/affected/affected-tasks';
 import type { NxPluginCapabilities } from '../../project-graph/plugins/nx-plugin-capabilities';
-import {
-  GET_SYNC_GENERATOR_CHANGES,
-  type HandleGetSyncGeneratorChangesMessage,
-} from '../message-types/get-sync-generator-changes';
-import {
-  GLOB_PLUGIN_FILES,
-  HandleGlobMessage,
-  HandleGlobPluginFilesMessage,
-  HandleMultiGlobMessage,
-} from '../message-types/glob';
-import {
-  HandleHashGlobMessage,
-  HandleHashMultiGlobMessage,
-  HASH_GLOB,
-  HASH_MULTI_GLOB,
-} from '../message-types/hash-glob';
-import {
-  GET_NX_CONSOLE_STATUS,
-  type HandleGetNxConsoleStatusMessage,
-  type HandleSetNxConsolePreferenceAndInstallMessage,
-  type NxConsoleStatusResponse,
-  SET_NX_CONSOLE_PREFERENCE_AND_INSTALL,
-  type SetNxConsolePreferenceAndInstallResponse,
-} from '../message-types/nx-console';
-import { REGISTER_PROJECT_GRAPH_LISTENER } from '../message-types/register-project-graph-listener';
-import {
-  HandlePostTasksExecutionMessage,
-  HandlePreTasksExecutionMessage,
-  HandleShouldRunPostTasksExecutionMessage,
-  POST_TASKS_EXECUTION,
-  PRE_TASKS_EXECUTION,
-  SHOULD_RUN_POST_TASKS_EXECUTION,
-} from '../message-types/run-tasks-execution-hooks';
 import {
   isEmitLogMessage,
   isUpdateProgressMessage,
 } from '../message-types/streaming-messages';
-import {
-  GET_ESTIMATED_TASK_TIMINGS,
-  GET_FLAKY_TASKS,
-  HandleGetEstimatedTaskTimings,
-  HandleGetFlakyTasks,
-  HandleRecordTaskRunsMessage,
-  RECORD_TASK_RUNS,
-} from '../message-types/task-history';
-import {
-  type HandleUpdateWorkspaceContextMessage,
-  UPDATE_WORKSPACE_CONTEXT,
-} from '../message-types/update-workspace-context';
 import {
   DAEMON_DIR_FOR_CURRENT_WORKSPACE,
   DAEMON_OUTPUT_LOG_FILE,
@@ -854,7 +780,7 @@ export class DaemonClient {
       // If we already have a connection, just send the registration
       if (this.projectGraphListenerMessenger) {
         this.projectGraphListenerMessenger.sendMessage({
-          type: REGISTER_PROJECT_GRAPH_LISTENER,
+          type: 'REGISTER_PROJECT_GRAPH_LISTENER',
         });
         return;
       }
@@ -909,7 +835,7 @@ export class DaemonClient {
         }
       );
       this.projectGraphListenerMessenger.sendMessage({
-        type: REGISTER_PROJECT_GRAPH_LISTENER,
+        type: 'REGISTER_PROJECT_GRAPH_LISTENER',
       });
     });
 
@@ -1035,7 +961,7 @@ export class DaemonClient {
 
       // Re-register
       this.projectGraphListenerMessenger.sendMessage({
-        type: REGISTER_PROJECT_GRAPH_LISTENER,
+        type: 'REGISTER_PROJECT_GRAPH_LISTENER',
       });
 
       // Successfully reconnected - notify callbacks
@@ -1079,7 +1005,7 @@ export class DaemonClient {
   }
 
   glob(globs: string[], exclude?: string[]): Promise<string[]> {
-    const message: HandleGlobMessage = {
+    const message: DaemonRequestOf<'GLOB'> = {
       type: 'GLOB',
       globs,
       exclude,
@@ -1088,7 +1014,7 @@ export class DaemonClient {
   }
 
   multiGlob(globs: string[], exclude?: string[]): Promise<string[][]> {
-    const message: HandleMultiGlobMessage = {
+    const message: DaemonRequestOf<'MULTI_GLOB'> = {
       type: 'MULTI_GLOB',
       globs,
       exclude,
@@ -1097,16 +1023,16 @@ export class DaemonClient {
   }
 
   globPluginFiles(plugins: PluginGlobs[]): Promise<string[][]> {
-    const message: HandleGlobPluginFilesMessage = {
-      type: GLOB_PLUGIN_FILES,
+    const message: DaemonRequestOf<'GLOB_PLUGIN_FILES'> = {
+      type: 'GLOB_PLUGIN_FILES',
       plugins,
     };
     return this.sendToDaemonViaQueue(message);
   }
 
   getWorkspaceContextFileData(): Promise<FileData[]> {
-    const message: HandleContextFileDataMessage = {
-      type: GET_CONTEXT_FILE_DATA,
+    const message: DaemonRequestOf<'GET_CONTEXT_FILE_DATA'> = {
+      type: 'GET_CONTEXT_FILE_DATA',
     };
     return this.sendToDaemonViaQueue(message);
   }
@@ -1114,24 +1040,24 @@ export class DaemonClient {
   getWorkspaceFiles(
     projectRootMap: Record<string, string>
   ): Promise<NxWorkspaceFiles> {
-    const message: HandleNxWorkspaceFilesMessage = {
-      type: GET_NX_WORKSPACE_FILES,
+    const message: DaemonRequestOf<'GET_NX_WORKSPACE_FILES'> = {
+      type: 'GET_NX_WORKSPACE_FILES',
       projectRootMap,
     };
     return this.sendToDaemonViaQueue(message);
   }
 
   getFilesInDirectory(dir: string): Promise<string[]> {
-    const message: HandleGetFilesInDirectoryMessage = {
-      type: GET_FILES_IN_DIRECTORY,
+    const message: DaemonRequestOf<'GET_FILES_IN_DIRECTORY'> = {
+      type: 'GET_FILES_IN_DIRECTORY',
       dir,
     };
     return this.sendToDaemonViaQueue(message);
   }
 
   hashGlob(globs: string[], exclude?: string[]): Promise<string> {
-    const message: HandleHashGlobMessage = {
-      type: HASH_GLOB,
+    const message: DaemonRequestOf<'HASH_GLOB'> = {
+      type: 'HASH_GLOB',
       globs,
       exclude,
     };
@@ -1139,16 +1065,16 @@ export class DaemonClient {
   }
 
   hashMultiGlob(globGroups: string[][]): Promise<string[]> {
-    const message: HandleHashMultiGlobMessage = {
-      type: HASH_MULTI_GLOB,
+    const message: DaemonRequestOf<'HASH_MULTI_GLOB'> = {
+      type: 'HASH_MULTI_GLOB',
       globGroups: globGroups,
     };
     return this.sendToDaemonViaQueue(message);
   }
 
   getFlakyTasks(hashes: string[]): Promise<string[]> {
-    const message: HandleGetFlakyTasks = {
-      type: GET_FLAKY_TASKS,
+    const message: DaemonRequestOf<'GET_FLAKY_TASKS'> = {
+      type: 'GET_FLAKY_TASKS',
       hashes,
     };
 
@@ -1158,8 +1084,8 @@ export class DaemonClient {
   async getEstimatedTaskTimings(
     targets: TaskTarget[]
   ): Promise<Record<string, number>> {
-    const message: HandleGetEstimatedTaskTimings = {
-      type: GET_ESTIMATED_TASK_TIMINGS,
+    const message: DaemonRequestOf<'GET_ESTIMATED_TASK_TIMINGS'> = {
+      type: 'GET_ESTIMATED_TASK_TIMINGS',
       targets,
     };
 
@@ -1167,8 +1093,8 @@ export class DaemonClient {
   }
 
   recordTaskRuns(taskRuns: TaskRun[]): Promise<void> {
-    const message: HandleRecordTaskRunsMessage = {
-      type: RECORD_TASK_RUNS,
+    const message: DaemonRequestOf<'RECORD_TASK_RUNS'> = {
+      type: 'RECORD_TASK_RUNS',
       taskRuns,
     };
     return this.sendToDaemonViaQueue(message);
@@ -1177,8 +1103,8 @@ export class DaemonClient {
   getSyncGeneratorChanges(
     generators: string[]
   ): Promise<SyncGeneratorRunResult[]> {
-    const message: HandleGetSyncGeneratorChangesMessage = {
-      type: GET_SYNC_GENERATOR_CHANGES,
+    const message: DaemonRequestOf<'GET_SYNC_GENERATOR_CHANGES'> = {
+      type: 'GET_SYNC_GENERATOR_CHANGES',
       generators,
     };
     return this.sendToDaemonViaQueue(message);
@@ -1187,8 +1113,8 @@ export class DaemonClient {
   flushSyncGeneratorChangesToDisk(
     generators: string[]
   ): Promise<FlushSyncGeneratorChangesResult> {
-    const message: HandleFlushSyncGeneratorChangesToDiskMessage = {
-      type: FLUSH_SYNC_GENERATOR_CHANGES_TO_DISK,
+    const message: DaemonRequestOf<'CLEAR_CACHED_SYNC_GENERATOR_CHANGES'> = {
+      type: 'CLEAR_CACHED_SYNC_GENERATOR_CHANGES',
       generators,
     };
     return this.sendToDaemonViaQueue(message);
@@ -1198,15 +1124,15 @@ export class DaemonClient {
     globalGenerators: string[];
     taskGenerators: string[];
   }> {
-    const message: HandleGetRegisteredSyncGeneratorsMessage = {
-      type: GET_REGISTERED_SYNC_GENERATORS,
+    const message: DaemonRequestOf<'GET_REGISTERED_SYNC_GENERATORS'> = {
+      type: 'GET_REGISTERED_SYNC_GENERATORS',
     };
     return this.sendToDaemonViaQueue(message);
   }
 
   getPluginCapabilities(): Promise<NxPluginCapabilities[]> {
-    const message: HandleGetPluginCapabilitiesMessage = {
-      type: GET_PLUGIN_CAPABILITIES,
+    const message: DaemonRequestOf<'GET_PLUGIN_CAPABILITIES'> = {
+      type: 'GET_PLUGIN_CAPABILITIES',
     };
     return this.sendToDaemonViaQueue(message);
   }
@@ -1215,8 +1141,8 @@ export class DaemonClient {
   selectAffectedTasks(
     request: AffectedTasksRequest
   ): Promise<SelectAffectedTasksResponse> {
-    const message: HandleSelectAffectedTasksMessage = {
-      type: SELECT_AFFECTED_TASKS,
+    const message: DaemonRequestOf<'SELECT_AFFECTED_TASKS'> = {
+      type: 'SELECT_AFFECTED_TASKS',
       request,
     };
     return this.sendWithGraphSpinner(message);
@@ -1227,8 +1153,8 @@ export class DaemonClient {
     updatedFiles: string[],
     deletedFiles: string[]
   ): Promise<void> {
-    const message: HandleUpdateWorkspaceContextMessage = {
-      type: UPDATE_WORKSPACE_CONTEXT,
+    const message: DaemonRequestOf<'UPDATE_WORKSPACE_CONTEXT'> = {
+      type: 'UPDATE_WORKSPACE_CONTEXT',
       createdFiles,
       updatedFiles,
       deletedFiles,
@@ -1239,16 +1165,16 @@ export class DaemonClient {
   async runPreTasksExecution(
     context: PreTasksExecutionContext
   ): Promise<NodeJS.ProcessEnv[]> {
-    const message: HandlePreTasksExecutionMessage = {
-      type: PRE_TASKS_EXECUTION,
+    const message: DaemonRequestOf<'PRE_TASKS_EXECUTION'> = {
+      type: 'PRE_TASKS_EXECUTION',
       context,
     };
     return this.sendToDaemonViaQueue(message);
   }
 
   shouldRunPostTasksExecution(): Promise<boolean> {
-    const message: HandleShouldRunPostTasksExecutionMessage = {
-      type: SHOULD_RUN_POST_TASKS_EXECUTION,
+    const message: DaemonRequestOf<'SHOULD_RUN_POST_TASKS_EXECUTION'> = {
+      type: 'SHOULD_RUN_POST_TASKS_EXECUTION',
     };
     return this.sendToDaemonViaQueue(message);
   }
@@ -1256,16 +1182,16 @@ export class DaemonClient {
   async runPostTasksExecution(
     context: MaybeStubbedPostTasksExecutionContext
   ): Promise<void> {
-    const message: HandlePostTasksExecutionMessage = {
-      type: POST_TASKS_EXECUTION,
+    const message: DaemonRequestOf<'POST_TASKS_EXECUTION'> = {
+      type: 'POST_TASKS_EXECUTION',
       context,
     };
     return this.sendToDaemonViaQueue(message);
   }
 
   getNxConsoleStatus(): Promise<NxConsoleStatusResponse> {
-    const message: HandleGetNxConsoleStatusMessage = {
-      type: GET_NX_CONSOLE_STATUS,
+    const message: DaemonRequestOf<'GET_NX_CONSOLE_STATUS'> = {
+      type: 'GET_NX_CONSOLE_STATUS',
     };
     return this.sendToDaemonViaQueue(message);
   }
@@ -1273,23 +1199,23 @@ export class DaemonClient {
   setNxConsolePreferenceAndInstall(
     preference: boolean
   ): Promise<SetNxConsolePreferenceAndInstallResponse> {
-    const message: HandleSetNxConsolePreferenceAndInstallMessage = {
-      type: SET_NX_CONSOLE_PREFERENCE_AND_INSTALL,
+    const message: DaemonRequestOf<'SET_NX_CONSOLE_PREFERENCE_AND_INSTALL'> = {
+      type: 'SET_NX_CONSOLE_PREFERENCE_AND_INSTALL',
       preference,
     };
     return this.sendToDaemonViaQueue(message);
   }
 
   getConfigureAiAgentsStatus(): Promise<ConfigureAiAgentsStatusResponse> {
-    const message: HandleGetConfigureAiAgentsStatusMessage = {
-      type: GET_CONFIGURE_AI_AGENTS_STATUS,
+    const message: DaemonRequestOf<'GET_CONFIGURE_AI_AGENTS_STATUS'> = {
+      type: 'GET_CONFIGURE_AI_AGENTS_STATUS',
     };
     return this.sendToDaemonViaQueue(message);
   }
 
   resetConfigureAiAgentsStatus(): Promise<{ success: boolean }> {
-    const message: HandleResetConfigureAiAgentsStatusMessage = {
-      type: RESET_CONFIGURE_AI_AGENTS_STATUS,
+    const message: DaemonRequestOf<'RESET_CONFIGURE_AI_AGENTS_STATUS'> = {
+      type: 'RESET_CONFIGURE_AI_AGENTS_STATUS',
     };
     return this.sendToDaemonViaQueue(message);
   }
@@ -1388,9 +1314,9 @@ export class DaemonClient {
   }
 
   /** Shows the daemon's streamed graph and selection progress while waiting. */
-  private async sendWithGraphSpinner(
-    messageToDaemon: DaemonMessage
-  ): Promise<any> {
+  private async sendWithGraphSpinner<K extends DaemonRequestType>(
+    messageToDaemon: DaemonRequestOf<K> & DaemonEnvelope
+  ): Promise<DaemonResponseOf<K>> {
     const { DelayedSpinner } = await handleImport<
       typeof import('../../utils/delayed-spinner')
     >('../../utils/delayed-spinner.js', __dirname);
@@ -1404,10 +1330,10 @@ export class DaemonClient {
     }
   }
 
-  protected async sendToDaemonViaQueue(
-    messageToDaemon: DaemonMessage,
+  protected async sendToDaemonViaQueue<K extends DaemonRequestType>(
+    messageToDaemon: DaemonRequestOf<K> & DaemonEnvelope,
     spinner?: DelayedSpinner
-  ): Promise<any> {
+  ): Promise<DaemonResponseOf<K>> {
     return this.queue.sendToQueue(async () => {
       // Set inside the queued function so a waiting request cannot take
       // over the in-flight request's spinner.

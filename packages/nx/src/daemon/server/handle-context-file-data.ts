@@ -1,8 +1,10 @@
 import { getAllFileDataInContext } from '../../utils/workspace-context';
 import { workspaceRoot } from '../../utils/workspace-root';
-import { HandlerResult } from './server';
+import type { RequestResult } from './handler-result';
 
-export async function handleContextFileData(): Promise<HandlerResult> {
+export async function handleContextFileData(): Promise<
+  RequestResult<'GET_CONTEXT_FILE_DATA'>
+> {
   const files = await getAllFileDataInContext(workspaceRoot);
   return {
     response: files,

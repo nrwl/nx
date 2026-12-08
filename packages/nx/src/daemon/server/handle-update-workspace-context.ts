@@ -1,15 +1,15 @@
 import { scheduleProjectGraphRecomputation } from './project-graph-incremental-recomputation';
-import type { HandlerResult } from './server';
+import { EMPTY_RESPONSE, type RequestResult } from './handler-result';
 
 export async function handleUpdateWorkspaceContext(
   createdFiles: string[],
   updatedFiles: string[],
   deletedFiles: string[]
-): Promise<HandlerResult> {
+): Promise<RequestResult<'UPDATE_WORKSPACE_CONTEXT'>> {
   scheduleProjectGraphRecomputation(createdFiles, updatedFiles, deletedFiles);
 
   return {
-    response: '{}',
+    response: EMPTY_RESPONSE,
     description: 'handleUpdateContextFiles',
   };
 }

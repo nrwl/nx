@@ -5,143 +5,126 @@
 //! Fields that carry a TS domain object (a project graph, a task graph, a
 //! plugin context) stay JSON here and are named by their TS type.
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use ts_rs::TS;
 
 /// Every message a client sends the daemon, discriminated by `type`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
-#[serde(tag = "type", rename_all_fields = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, strum::VariantNames)]
+#[serde(
+    tag = "type",
+    rename_all = "SCREAMING_SNAKE_CASE",
+    rename_all_fields = "camelCase"
+)]
+#[strum(serialize_all = "SCREAMING_SNAKE_CASE")]
 pub enum DaemonRequest {
-    #[serde(rename = "PING")]
     Ping,
-    #[serde(rename = "REQUEST_PROJECT_GRAPH")]
     RequestProjectGraph,
-    #[serde(rename = "REQUEST_SHUTDOWN")]
     RequestShutdown,
-    #[serde(rename = "FORCE_SHUTDOWN")]
     ForceShutdown,
-    #[serde(rename = "HASH_TASKS")]
     HashTasks(HashTasksRequest),
-    #[serde(rename = "HASH_TASKS_UPFRONT")]
     HashTasksUpfront(HashTasksRequest),
-    #[serde(rename = "PROCESS_IN_BACKGROUND")]
     ProcessInBackground {
         require_path: String,
         #[ts(type = "any")]
         data: Value,
     },
-    #[serde(rename = "RECORD_OUTPUTS_HASH_BATCH")]
     RecordOutputsHashBatch {
         #[ts(type = "TaskOutputs[]")]
         data: Value,
     },
-    #[serde(rename = "OUTPUTS_HASHES_MATCH_BATCH")]
     OutputsHashesMatchBatch {
         #[ts(type = "TaskOutputs[]")]
         data: Value,
     },
-    #[serde(rename = "GLOB")]
     Glob {
         globs: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         exclude: Option<Vec<String>>,
     },
-    #[serde(rename = "MULTI_GLOB")]
     MultiGlob {
         globs: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         exclude: Option<Vec<String>>,
     },
-    #[serde(rename = "GLOB_PLUGIN_FILES")]
     GlobPluginFiles {
         #[ts(type = "PluginGlobs[]")]
         plugins: Value,
     },
-    #[serde(rename = "GET_CONTEXT_FILE_DATA")]
     GetContextFileData,
-    #[serde(rename = "GET_NX_WORKSPACE_FILES")]
     GetNxWorkspaceFiles {
         project_root_map: HashMap<String, String>,
     },
-    #[serde(rename = "GET_FILES_IN_DIRECTORY")]
-    GetFilesInDirectory { dir: String },
-    #[serde(rename = "HASH_GLOB")]
+    GetFilesInDirectory {
+        dir: String,
+    },
     HashGlob {
         globs: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         exclude: Option<Vec<String>>,
     },
-    #[serde(rename = "HASH_MULTI_GLOB")]
-    HashMultiGlob { glob_groups: Vec<Vec<String>> },
-    #[serde(rename = "GET_FLAKY_TASKS")]
-    GetFlakyTasks { hashes: Vec<String> },
-    #[serde(rename = "GET_ESTIMATED_TASK_TIMINGS")]
+    HashMultiGlob {
+        glob_groups: Vec<Vec<String>>,
+    },
+    GetFlakyTasks {
+        hashes: Vec<String>,
+    },
     GetEstimatedTaskTimings {
         #[ts(type = "TaskTarget[]")]
         targets: Value,
     },
-    #[serde(rename = "RECORD_TASK_RUNS")]
     RecordTaskRuns {
         #[ts(type = "TaskRun[]")]
         task_runs: Value,
     },
-    #[serde(rename = "GET_SYNC_GENERATOR_CHANGES")]
-    GetSyncGeneratorChanges { generators: Vec<String> },
+    GetSyncGeneratorChanges {
+        generators: Vec<String>,
+    },
     #[serde(rename = "CLEAR_CACHED_SYNC_GENERATOR_CHANGES")]
-    FlushSyncGeneratorChangesToDisk { generators: Vec<String> },
-    #[serde(rename = "GET_REGISTERED_SYNC_GENERATORS")]
+    #[strum(serialize = "CLEAR_CACHED_SYNC_GENERATOR_CHANGES")]
+    FlushSyncGeneratorChangesToDisk {
+        generators: Vec<String>,
+    },
     GetRegisteredSyncGenerators,
-    #[serde(rename = "GET_PLUGIN_CAPABILITIES")]
     GetPluginCapabilities,
-    #[serde(rename = "SELECT_AFFECTED_TASKS")]
     SelectAffectedTasks {
         #[ts(type = "AffectedTasksRequest")]
         request: Value,
     },
-    #[serde(rename = "UPDATE_WORKSPACE_CONTEXT")]
     UpdateWorkspaceContext {
         created_files: Vec<String>,
         updated_files: Vec<String>,
         deleted_files: Vec<String>,
     },
-    #[serde(rename = "PRE_TASKS_EXECUTION")]
     PreTasksExecution {
         #[ts(type = "PreTasksExecutionContext")]
         context: Value,
     },
-    #[serde(rename = "POST_TASKS_EXECUTION")]
     PostTasksExecution {
         #[ts(type = "MaybeStubbedPostTasksExecutionContext")]
         context: Value,
     },
-    #[serde(rename = "SHOULD_RUN_POST_TASKS_EXECUTION")]
     ShouldRunPostTasksExecution,
-    #[serde(rename = "GET_NX_CONSOLE_STATUS")]
     GetNxConsoleStatus,
-    #[serde(rename = "SET_NX_CONSOLE_PREFERENCE_AND_INSTALL")]
-    SetNxConsolePreferenceAndInstall { preference: bool },
-    #[serde(rename = "GET_CONFIGURE_AI_AGENTS_STATUS")]
+    SetNxConsolePreferenceAndInstall {
+        preference: bool,
+    },
     GetConfigureAiAgentsStatus,
-    #[serde(rename = "RESET_CONFIGURE_AI_AGENTS_STATUS")]
     ResetConfigureAiAgentsStatus,
-    #[serde(rename = "REGISTER_FILE_WATCHER")]
     RegisterFileWatcher {
         config: FileWatcherConfig,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         registration_id: Option<String>,
     },
-    #[serde(rename = "REGISTER_PROJECT_GRAPH_LISTENER")]
     RegisterProjectGraphListener,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct HashTasksRequest {
     #[ts(type = "any")]
@@ -161,7 +144,7 @@ pub struct HashTasksRequest {
 }
 
 /// The env of every task, with each distinct env held once.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedTaskEnvs {
     pub envs: Vec<HashMap<String, String>>,
@@ -170,14 +153,14 @@ pub struct SharedTaskEnvs {
 
 /// One stored version of a commit's Ultracache configurations, sent in place
 /// of the handle that cannot cross the socket.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct UltracacheConfigurationVersion {
     pub commit: String,
     pub fetched_at: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FileWatcherConfig {
     pub watch_projects: WatchProjects,
@@ -198,14 +181,14 @@ pub struct FileWatcherConfig {
     pub exclude_files: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum WatchProjects {
     All(AllProjects),
     Named(Vec<String>),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub enum AllProjects {
     #[serde(rename = "all")]
     All,
@@ -213,26 +196,31 @@ pub enum AllProjects {
 
 /// Messages the daemon pushes that do not answer a request, discriminated by
 /// `type`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
-#[serde(tag = "type", rename_all_fields = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "SCREAMING_SNAKE_CASE",
+    rename_all_fields = "camelCase"
+)]
 pub enum DaemonPush {
     #[serde(rename = "UPDATE_PROGRESS_MESSAGE")]
-    UpdateProgress { message: String },
-    #[serde(rename = "EMIT_LOG")]
+    UpdateProgress {
+        message: String,
+    },
     EmitLog {
         level: EmitLogLevel,
         message: String,
     },
-    #[serde(rename = "FILE_WATCHER_REGISTERED")]
-    FileWatcherRegistered { registration_id: String },
-    #[serde(rename = "FILE_WATCHER_REGISTRATION_FAILED")]
+    FileWatcherRegistered {
+        registration_id: String,
+    },
     FileWatcherRegistrationFailed {
         registration_id: String,
         message: String,
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum EmitLogLevel {
     Log,
@@ -241,21 +229,21 @@ pub enum EmitLogLevel {
 }
 
 /// What a file watcher registration receives when files change.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FileWatcherChanges {
     pub changed_projects: Vec<String>,
     pub changed_files: Vec<ChangedFile>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ChangedFile {
     pub path: String,
     #[serde(rename = "type")]
     pub change: ChangeType,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum ChangeType {
     Create,
@@ -263,26 +251,26 @@ pub enum ChangeType {
     Delete,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct NxConsoleStatusResponse {
     pub should_prompt: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SetNxConsolePreferenceAndInstallResponse {
     pub installed: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentStatusInfo {
     pub name: String,
     pub display_name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigureAiAgentsStatusResponse {
     pub fully_configured_agents: Vec<AgentStatusInfo>,
@@ -291,14 +279,14 @@ pub struct ConfigureAiAgentsStatusResponse {
     pub non_configured_agents: Vec<AgentStatusInfo>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisteredSyncGenerators {
     pub global_generators: Vec<String>,
     pub task_generators: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SelectAffectedTasksResponse {
     #[ts(type = "ProjectGraph")]
@@ -313,8 +301,80 @@ pub struct SelectAffectedTasksResponse {
     pub explanation: Option<Value>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetConfigureAiAgentsStatusResponse {
+    pub success: bool,
+}
+
+/// The response to each request, keyed by request type.
+/// `every_request_type_has_one_response` keeps the keys in step with
+/// `DaemonRequest`.
+#[derive(Debug, Default, Serialize, TS)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub struct DaemonResponses {
+    pub ping: bool,
+    #[ts(type = "{ projectGraph: ProjectGraph, sourceMaps: ConfigurationSourceMaps }")]
+    pub request_project_graph: Value,
+    #[ts(type = "void")]
+    pub request_shutdown: (),
+    #[ts(type = "void")]
+    pub force_shutdown: (),
+    #[ts(type = "Hash[]")]
+    pub hash_tasks: Value,
+    #[ts(type = "Record<string, Hash>")]
+    pub hash_tasks_upfront: Value,
+    #[ts(type = "unknown")]
+    pub process_in_background: Value,
+    #[ts(type = "void")]
+    pub record_outputs_hash_batch: (),
+    pub outputs_hashes_match_batch: Vec<bool>,
+    pub glob: Vec<String>,
+    pub multi_glob: Vec<Vec<String>>,
+    pub glob_plugin_files: Vec<Vec<String>>,
+    #[ts(type = "FileData[]")]
+    pub get_context_file_data: Value,
+    #[ts(type = "NxWorkspaceFiles")]
+    pub get_nx_workspace_files: Value,
+    pub get_files_in_directory: Vec<String>,
+    pub hash_glob: String,
+    pub hash_multi_glob: Vec<String>,
+    pub get_flaky_tasks: Vec<String>,
+    pub get_estimated_task_timings: HashMap<String, f64>,
+    #[ts(type = "void")]
+    pub record_task_runs: (),
+    #[ts(type = "SyncGeneratorRunResult[]")]
+    pub get_sync_generator_changes: Value,
+    #[ts(type = "FlushSyncGeneratorChangesResult")]
+    pub clear_cached_sync_generator_changes: Value,
+    pub get_registered_sync_generators: RegisteredSyncGenerators,
+    #[ts(type = "NxPluginCapabilities[]")]
+    pub get_plugin_capabilities: Value,
+    pub select_affected_tasks: SelectAffectedTasksResponse,
+    #[ts(type = "void")]
+    pub update_workspace_context: (),
+    #[ts(type = "NodeJS.ProcessEnv[]")]
+    pub pre_tasks_execution: Value,
+    #[ts(type = "void")]
+    pub post_tasks_execution: (),
+    pub should_run_post_tasks_execution: bool,
+    pub get_nx_console_status: NxConsoleStatusResponse,
+    pub set_nx_console_preference_and_install: SetNxConsolePreferenceAndInstallResponse,
+    pub get_configure_ai_agents_status: ConfigureAiAgentsStatusResponse,
+    pub reset_configure_ai_agents_status: ResetConfigureAiAgentsStatusResponse,
+    /// The acknowledgement, when the registration asks for one. Changes then
+    /// arrive as pushes.
+    #[ts(
+        type = "Extract<DaemonPush, { type: 'FILE_WATCHER_REGISTERED' | 'FILE_WATCHER_REGISTRATION_FAILED' }>"
+    )]
+    pub register_file_watcher: (),
+    /// Never answered; graph updates arrive as pushes.
+    #[ts(type = "never")]
+    pub register_project_graph_listener: (),
+}
+
 /// The fields every message carries beside its `type`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonEnvelope {
     /// The sender's workspace root. The daemon refuses a message from another
@@ -340,8 +400,8 @@ pub struct DaemonMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use schemars::schema_for;
     use std::collections::BTreeSet;
+    use strum::VariantNames;
     use ts_rs::{Config, TS};
 
     const GENERATED_DIR: &str = concat!(
@@ -359,8 +419,10 @@ mod tests {
 // Regenerate: NX_UPDATE_GENERATED_TYPES=true cargo test -p nx daemon::messages
 
 import type { TaskGraph, Task } from '../../../config/task-graph';
-import type { ProjectGraph } from '../../../config/project-graph';
+import type { FileData, ProjectGraph } from '../../../config/project-graph';
+import type { Hash } from '../../../hasher/task-hasher';
 import type {
+  NxWorkspaceFiles,
   PluginGlobs,
   TaskOutputs,
   TaskRun,
@@ -368,9 +430,28 @@ import type {
 } from '../../../native';
 import type { AffectedTasksRequest } from '../../../project-graph/affected/affected-tasks';
 import type { InternedExplanation } from '../../../project-graph/affected/affected-reasons';
+import type { NxPluginCapabilities } from '../../../project-graph/plugins/nx-plugin-capabilities';
 import type { PreTasksExecutionContext } from '../../../project-graph/plugins';
 import type { MaybeStubbedPostTasksExecutionContext } from '../../../project-graph/plugins/task-results-stub';
+import type { ConfigurationSourceMaps } from '../../../project-graph/utils/project-configuration/source-maps';
 import type { TaskSelection } from '../../../tasks-runner/run-command';
+import type {
+  FlushSyncGeneratorChangesResult,
+  SyncGeneratorRunResult,
+} from '../../../utils/sync-generators';
+";
+
+    const FOOTER: &str = "
+export type DaemonMessage = DaemonRequest & DaemonEnvelope;
+
+export type DaemonRequestType = DaemonRequest['type'];
+
+export type DaemonRequestOf<T extends DaemonRequestType> = Extract<
+  DaemonRequest,
+  { type: T }
+>;
+
+export type DaemonResponseOf<T extends DaemonRequestType> = DaemonResponses[T];
 ";
 
     fn render_typescript() -> String {
@@ -394,6 +475,8 @@ import type { TaskSelection } from '../../../tasks-runner/run-command';
             ConfigureAiAgentsStatusResponse::decl(&config),
             RegisteredSyncGenerators::decl(&config),
             SelectAffectedTasksResponse::decl(&config),
+            ResetConfigureAiAgentsStatusResponse::decl(&config),
+            DaemonResponses::decl(&config),
             DaemonEnvelope::decl(&config),
         ];
         let mut out = String::from(HEADER);
@@ -403,18 +486,8 @@ import type { TaskSelection } from '../../../tasks-runner/run-command';
             out.push_str(&declaration);
             out.push('\n');
         }
-        out.push_str("\nexport type DaemonMessage = DaemonRequest & DaemonEnvelope;\n");
+        out.push_str(FOOTER);
         out
-    }
-
-    fn render_schema() -> String {
-        let schemas = serde_json::json!({
-            "DaemonRequest": schema_for!(DaemonRequest),
-            "DaemonEnvelope": schema_for!(DaemonEnvelope),
-            "DaemonPush": schema_for!(DaemonPush),
-            "FileWatcherChanges": schema_for!(FileWatcherChanges),
-        });
-        format!("{}\n", serde_json::to_string_pretty(&schemas).unwrap())
     }
 
     fn check_or_update(file: &str, rendered: String) {
@@ -435,7 +508,6 @@ import type { TaskSelection } from '../../../tasks-runner/run-command';
     #[test]
     fn generated_files_are_current() {
         check_or_update("daemon-messages.ts", render_typescript());
-        check_or_update("daemon-messages.schema.json", render_schema());
     }
 
     fn fixture() -> Vec<Value> {
@@ -453,17 +525,9 @@ import type { TaskSelection } from '../../../tasks-runner/run-command';
 
     #[test]
     fn the_fixture_covers_every_request_type() {
-        let schema = serde_json::to_value(schema_for!(DaemonRequest)).unwrap();
-        let declared: BTreeSet<String> = schema["oneOf"]
-            .as_array()
-            .unwrap()
+        let declared: BTreeSet<String> = DaemonRequest::VARIANTS
             .iter()
-            .map(|variant| {
-                variant["properties"]["type"]["const"]
-                    .as_str()
-                    .unwrap()
-                    .to_string()
-            })
+            .map(|v| v.to_string())
             .collect();
         let sampled: BTreeSet<String> = fixture()
             .iter()
@@ -471,5 +535,17 @@ import type { TaskSelection } from '../../../tasks-runner/run-command';
             .collect();
 
         assert_eq!(sampled, declared);
+    }
+
+    #[test]
+    fn every_request_type_has_one_response() {
+        let responses = serde_json::to_value(DaemonResponses::default()).unwrap();
+        let keyed: BTreeSet<String> = responses.as_object().unwrap().keys().cloned().collect();
+        let declared: BTreeSet<String> = DaemonRequest::VARIANTS
+            .iter()
+            .map(|v| v.to_string())
+            .collect();
+
+        assert_eq!(keyed, declared);
     }
 }

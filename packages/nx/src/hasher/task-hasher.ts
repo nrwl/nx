@@ -6,7 +6,6 @@ import {
 import { NxJsonConfiguration } from '../config/nx-json';
 import { Task, TaskGraph } from '../config/task-graph';
 import { DaemonClient } from '../daemon/client/client';
-import type { UltracacheConfigurationVersion } from '../daemon/message-types/ultracache-configuration-version';
 import { hashArray } from './file-hasher';
 import { InputDefinition } from '../config/workspace-json-project-json';
 import { minimatch } from 'minimatch';
@@ -21,6 +20,7 @@ import {
   type JsonInput,
 } from '../native';
 import { getTaskIOService } from '../tasks-runner/task-io-service';
+import type { UltracacheConfigurationVersion } from '../daemon/message-types/generated/daemon-messages';
 
 // Re-export HashInputs from native module for public API
 export { HashInputs };
