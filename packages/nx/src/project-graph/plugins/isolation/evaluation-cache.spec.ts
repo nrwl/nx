@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   cpSync,
   linkSync,
   readFileSync,
@@ -329,6 +330,23 @@ describe('LoadResultCache', () => {
     rmSync(dir, { recursive: true, force: true });
     delete process.env.NX_LOAD_TEST;
     delete process.env.LOAD_CACHE_TEST;
+  });
+
+  it('should still answer when the stats it took on cannot be saved', () => {
+    cache.store(result, reads([pluginFile]), later());
+    utimesSync(pluginFile, new Date(0), new Date(0));
+    const files = readdirSync(join(dataDir, 'plugin-evaluations')).map((f) =>
+      join(dataDir, 'plugin-evaluations', f)
+    );
+    try {
+      for (const file of files) chmodSync(file, 0o444);
+      chmodSync(join(dataDir, 'plugin-evaluations'), 0o555);
+
+      expect(cache.lookup()).toEqual(result);
+    } finally {
+      chmodSync(join(dataDir, 'plugin-evaluations'), 0o755);
+      for (const file of files) chmodSync(file, 0o644);
+    }
   });
 
   it('should reuse the result until a file read while loading changes', () => {
