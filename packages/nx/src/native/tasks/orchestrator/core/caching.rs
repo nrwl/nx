@@ -1,0 +1,642 @@
+//! Cache lookups, restores and writes, local and remote
+
+use super::*;
+
+/// The local cache: `NxCache`, shared with JS. Its calls block, so they run
+/// off this thread.
+pub trait LocalCache: Send + Sync {
+    fn cache_directory(&self) -> String;
+    /// `temporaryOutputPath`: where a task's terminal output is kept
+    fn task_outputs_path(&self, hash: &str) -> String;
+    fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>>;
+    /// Indexes an entry the remote cache extracted and restores its outputs; `None`
+    /// if an output links outside
+    fn apply_remote(
+        &self,
+        hash: String,
+        result: CachedResult,
+        outputs: Vec<String>,
+    ) -> anyhow::Result<Option<String>>;
+    fn restore(&self, entries: Vec<CacheRestore>) -> anyhow::Result<Vec<Option<Vec<OutputFile>>>>;
+    fn put(
+        &self,
+        hash: String,
+        terminal_output: String,
+        outputs: Vec<String>,
+        code: i16,
+    ) -> anyhow::Result<CachedOutputs>;
+}
+
+impl LocalCache for NxCache {
+    fn cache_directory(&self) -> String {
+        self.cache_directory.clone()
+    }
+
+    fn task_outputs_path(&self, hash: &str) -> String {
+        self.get_task_outputs_path(hash.to_string())
+    }
+
+    fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>> {
+        NxCache::get_batch(self, hashes)
+    }
+
+    fn apply_remote(
+        &self,
+        hash: String,
+        result: CachedResult,
+        outputs: Vec<String>,
+    ) -> anyhow::Result<Option<String>> {
+        self.apply_remote_cache_results(hash, result, Some(outputs))
+    }
+
+    fn restore(&self, entries: Vec<CacheRestore>) -> anyhow::Result<Vec<Option<Vec<OutputFile>>>> {
+        self.copy_files_from_cache_batch(entries)
+    }
+
+    fn put(
+        &self,
+        hash: String,
+        terminal_output: String,
+        outputs: Vec<String>,
+        code: i16,
+    ) -> anyhow::Result<CachedOutputs> {
+        NxCache::put(self, hash, terminal_output, outputs, code)
+    }
+}
+
+/// The self-hosted HTTP remote cache, which needs no JS
+pub trait RemoteCache {
+    fn retrieve(
+        &self,
+        hash: String,
+        cache_directory: String,
+    ) -> LocalBoxFuture<'static, napi::Result<Option<CachedResult>>>;
+    fn store(
+        &self,
+        hash: String,
+        cache_directory: String,
+        terminal_output: String,
+        code: u32,
+    ) -> LocalBoxFuture<'static, napi::Result<bool>>;
+}
+
+pub type RemoteCacheSource = Box<dyn Fn() -> Rc<dyn RemoteCache>>;
+
+/// On napi's multi-thread runtime, as packing and unpacking block
+impl RemoteCache for Arc<HttpRemoteCache> {
+    fn retrieve(
+        &self,
+        hash: String,
+        cache_directory: String,
+    ) -> LocalBoxFuture<'static, napi::Result<Option<CachedResult>>> {
+        let http = Arc::clone(self);
+        on_napi_runtime(
+            async move { HttpRemoteCache::retrieve(&http, hash, cache_directory).await },
+        )
+    }
+
+    fn store(
+        &self,
+        hash: String,
+        cache_directory: String,
+        terminal_output: String,
+        code: u32,
+    ) -> LocalBoxFuture<'static, napi::Result<bool>> {
+        let http = Arc::clone(self);
+        on_napi_runtime(async move {
+            HttpRemoteCache::store(&http, hash, cache_directory, terminal_output, code).await
+        })
+    }
+}
+
+pub(super) fn on_napi_runtime<T: Send + 'static>(
+    work: impl std::future::Future<Output = napi::Result<T>> + Send + 'static,
+) -> LocalBoxFuture<'static, napi::Result<T>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    napi::bindgen_prelude::spawn(async move {
+        let _ = tx.send(work.await);
+    });
+    async move {
+        rx.await.unwrap_or_else(|_| {
+            Err(napi::Error::from_reason(
+                "The remote cache call was dropped",
+            ))
+        })
+    }
+    .boxed_local()
+}
+
+/// Where local misses are fetched from and new entries uploaded to
+#[derive(Clone)]
+pub(super) enum Remote {
+    Http(Rc<dyn RemoteCache>),
+    /// Through the host: Nx Cloud and the npm-package caches
+    Js,
+}
+
+pub(super) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> anyhow::Result<T> {
+    tokio::task::spawn_blocking(work).await?
+}
+
+/// `tryAndRetry` on a blocking thread
+pub(super) async fn with_retries<T: Send + 'static>(
+    work: impl Fn() -> anyhow::Result<T> + Send + Sync + 'static,
+) -> anyhow::Result<T> {
+    let work = Arc::new(work);
+    retrying(|| {
+        let attempt = Arc::clone(&work);
+        blocking(move || attempt())
+    })
+    .await
+}
+
+/// `tryAndRetry`: six attempts, backing off over up to ~20 s
+pub(super) async fn retrying<
+    T,
+    E: std::fmt::Debug,
+    F: std::future::Future<Output = Result<T, E>>,
+>(
+    mut attempt: impl FnMut() -> F,
+) -> Result<T, E> {
+    let base: f64 = rand::random_range(2.0..4.0);
+    let mut attempts = 0;
+    loop {
+        attempts += 1;
+        match attempt().await {
+            Err(e) if attempts < 6 => {
+                tracing::debug!("Retrying a cache operation: {e:?}");
+                tokio::time::sleep(std::time::Duration::from_secs_f64(
+                    0.015 * base.powi(attempts),
+                ))
+                .await;
+            }
+            done => return done,
+        }
+    }
+}
+
+/// Restores all in one call, or, if that fails, each on its own with
+/// `copyFilesFromCache`'s retries
+pub(super) async fn restore_outputs(
+    cache: &Arc<dyn LocalCache>,
+    entries: Vec<CacheRestore>,
+) -> anyhow::Result<Vec<Option<Vec<OutputFile>>>> {
+    let copy = |e: &CacheRestore| CacheRestore {
+        cached_result: e.cached_result.clone(),
+        outputs: e.outputs.clone(),
+    };
+    let batch: Vec<CacheRestore> = entries.iter().map(copy).collect();
+    let all = Arc::clone(cache);
+    if let Ok(files) = blocking(move || all.restore(batch)).await {
+        return Ok(files);
+    }
+    join_all(entries.into_iter().map(|entry| {
+        let cache = Arc::clone(cache);
+        with_retries(move || Ok(cache.restore(vec![copy(&entry)])?.pop().flatten()))
+    }))
+    .await
+    .into_iter()
+    .collect()
+}
+
+/// A cache hit, before its outputs are restored
+pub(super) struct CacheHit {
+    code: i32,
+    terminal_output: String,
+    /// The entry to restore outputs from; remote hits come restored
+    local: Option<CachedResult>,
+}
+
+impl Orchestrator {
+    pub(super) fn should_cache_task_result(&self, idx: TaskIdx, code: i32) -> bool {
+        self.graph.tasks[idx].cache && (self.config.cache_failures || code == 0)
+    }
+
+    pub(super) async fn fetch_cache_hits(
+        &self,
+        tasks: &[TaskIdx],
+    ) -> anyhow::Result<Vec<(TaskIdx, CacheHit)>> {
+        let to_query: Vec<TaskIdx> = {
+            let st = self.st.borrow();
+            tasks
+                .iter()
+                .copied()
+                .filter(|&t| {
+                    st.hashes[t]
+                        .as_ref()
+                        .is_some_and(|h| !st.cache_missed_hashes.contains(h))
+                })
+                .collect()
+        };
+        if to_query.is_empty() {
+            return Ok(vec![]);
+        }
+        let hashes: Vec<String> = to_query
+            .iter()
+            .map(|&t| self.hash(t).expect("queried tasks have hashes"))
+            .collect();
+        let cache = Arc::clone(&self.cache);
+        let entries = blocking(move || cache.get_batch(hashes)).await?;
+        let mut found: HashMap<TaskIdx, CacheHit> = HashMap::new();
+        let mut misses = vec![];
+        for (&t, entry) in to_query.iter().zip(entries) {
+            match entry {
+                Some(mut entry) => {
+                    let hit = CacheHit {
+                        code: entry.code.into(),
+                        terminal_output: entry.terminal_output.take().unwrap_or_default(),
+                        local: Some(entry),
+                    };
+                    found.insert(t, hit);
+                }
+                None => misses.push(t),
+            }
+        }
+        let remote = self.st.borrow().remote.clone();
+        match remote {
+            _ if misses.is_empty() => {}
+            Some(Remote::Http(http)) => found.extend(self.http_cache_hits(&*http, &misses).await?),
+            Some(Remote::Js) => {
+                for hit in self
+                    .calls()
+                    .remote_cache_get_batch(&self.ids(&misses))
+                    .await?
+                {
+                    let t = self.graph.idx(&hit.task_id).ok_or_else(|| {
+                        anyhow!("Unknown task {} from the remote cache", hit.task_id)
+                    })?;
+                    let hit = CacheHit {
+                        code: hit.code,
+                        terminal_output: hit.terminal_output,
+                        local: None,
+                    };
+                    found.insert(t, hit);
+                }
+            }
+            None => {}
+        }
+        let mut hits = vec![];
+        for t in to_query {
+            match found.remove(&t) {
+                // Replay a cached result only under the condition it was cached under
+                Some(hit) if self.should_cache_task_result(t, hit.code) => hits.push((t, hit)),
+                _ => {
+                    let hash = self.hash(t).expect("queried tasks have hashes");
+                    self.st().cache_missed_hashes.insert(hash);
+                }
+            }
+        }
+        Ok(hits)
+    }
+
+    /// Restores the hits' outputs. `start`: the group to fire `scheduleTask`
+    /// (for `schedule`) and `startTasks` in first, in the same round trip
+    pub(super) async fn finalize_cache_hits(
+        &self,
+        mut hits: Vec<(TaskIdx, CacheHit)>,
+        start: Option<(usize, &[TaskIdx])>,
+    ) -> anyhow::Result<Vec<TaskResult>> {
+        let daemon = self.st.borrow().daemon;
+        let checks: Vec<usize> = (0..hits.len())
+            .filter(|&i| hits[i].1.local.is_some() && self.statics[hits[i].0].has_outputs)
+            .collect();
+        let matches = if start.is_some() || (daemon && !checks.is_empty()) {
+            let check: Vec<String> = if daemon {
+                checks.iter().map(|&i| self.id(hits[i].0)).collect()
+            } else {
+                vec![]
+            };
+            let hit_ids: Vec<String> = hits.iter().map(|(t, _)| self.id(*t)).collect();
+            let start = start.map(|(group_id, schedule)| {
+                let hit_idxs: Vec<TaskIdx> = hits.iter().map(|(t, _)| *t).collect();
+                let now = self.start_life_cycle_tasks(&hit_idxs, group_id);
+                (group_id, self.ids(schedule), now)
+            });
+            self.calls()
+                .start_cache_hits(
+                    &hit_ids,
+                    start.as_ref().map(|(g, s, now)| (*g, s.as_slice(), *now)),
+                    &check,
+                )
+                .await?
+        } else {
+            None
+        };
+        // Copied unless the daemon says they are on disk already
+        let copies: Vec<usize> = checks
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| !matches.as_ref().is_some_and(|m| m.get(*j) == Some(&true)))
+            .map(|(_, &i)| i)
+            .collect();
+        if !copies.is_empty() {
+            let entries: Vec<CacheRestore> = copies
+                .iter()
+                .map(|&i| CacheRestore {
+                    cached_result: hits[i].1.local.take().expect("checked hits are local"),
+                    outputs: self.graph.tasks[hits[i].0].outputs.clone(),
+                })
+                .collect();
+            let files = restore_outputs(&self.cache, entries).await?;
+            if daemon {
+                let mut st = self.st();
+                for (&i, files) in copies.iter().zip(files) {
+                    if let Some(files) = files {
+                        st.output_files.insert(hits[i].0, files);
+                    }
+                }
+            }
+        }
+        let copied: HashSet<usize> = copies.into_iter().collect();
+        Ok(hits
+            .into_iter()
+            .enumerate()
+            .map(|(i, (t, hit))| TaskResult {
+                task_id: self.id(t),
+                // A replayed failure reports as a failure, so it counts as a failed run
+                status: if hit.code != 0 {
+                    TaskStatus::Failure
+                } else if copied.contains(&i) {
+                    TaskStatus::LocalCache
+                } else if hit.local.is_none() {
+                    TaskStatus::RemoteCache
+                } else {
+                    TaskStatus::LocalCacheKeptExisting
+                },
+                code: hit.code,
+                terminal_output: Some(hit.terminal_output),
+            })
+            .collect())
+    }
+
+    /// Peeks at the scheduled tasks and resolves the cacheable ones that hit
+    pub(super) async fn resolve_cached_tasks_bulk(self: &Rc<Self>) -> anyhow::Result<bool> {
+        let candidates: Vec<TaskIdx> = {
+            let schedule = self.schedule.borrow();
+            let st = self.st.borrow();
+            schedule
+                .scheduled_tasks()
+                .iter()
+                .copied()
+                .filter(|&t| {
+                    let task = &self.graph.tasks[t];
+                    st.hashes[t]
+                        .as_ref()
+                        .is_some_and(|h| !st.cache_missed_hashes.contains(h))
+                        && !task.continuous
+                        && task.cache
+                })
+                .collect()
+        };
+        if candidates.is_empty() {
+            return Ok(false);
+        }
+        let group_id = self.close_group();
+        let results = self.resolve_cached_tasks(true, &candidates, group_id).await;
+        self.open_group(group_id);
+        Ok(!results?.is_empty())
+    }
+
+    /// Resolves the tasks that hit the cache and returns their results; the
+    /// misses are left for the caller to run
+    pub async fn resolve_cached_tasks(
+        self: &Rc<Self>,
+        do_not_skip_cache: bool,
+        tasks: &[TaskIdx],
+        group_id: usize,
+    ) -> anyhow::Result<Vec<TaskResult>> {
+        if !do_not_skip_cache || tasks.is_empty() {
+            return Ok(vec![]);
+        }
+        let cacheable: Vec<TaskIdx> = tasks
+            .iter()
+            .copied()
+            .filter(|&t| self.graph.tasks[t].cache)
+            .collect();
+        if cacheable.is_empty() {
+            return Ok(vec![]);
+        }
+        for result in join_all(cacheable.iter().map(|&t| self.processed(t))).await {
+            result?;
+        }
+
+        let hits = self.fetch_cache_hits(&cacheable).await?;
+        if hits.is_empty() {
+            return Ok(vec![]);
+        }
+
+        // scheduleTask for hits resolved before processing could fire it
+        let unprocessed: Vec<TaskIdx> = {
+            let st = self.st.borrow();
+            hits.iter()
+                .map(|(t, _)| *t)
+                .filter(|t| !st.processed.contains_key(t))
+                .collect()
+        };
+        let results = self
+            .finalize_cache_hits(hits, Some((group_id, &unprocessed)))
+            .await?;
+        // Replayed from the cache, so not written back
+        self.post_run_steps_after(&results, None, false, true, group_id)
+            .await?;
+        Ok(results)
+    }
+
+    /// Writes each result to the local cache, in parallel
+    pub(super) async fn cache_results(
+        &self,
+        results: &[TaskResult],
+    ) -> anyhow::Result<Vec<CachedTask>> {
+        let remote = self.st.borrow().remote.clone();
+        let http = match remote {
+            Some(Remote::Http(http)) => Some(http),
+            _ => None,
+        };
+        let upload_in_js = http.is_none();
+        let puts = futures::stream::iter(results).map(|r| async move {
+            let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+            let terminal_output = r
+                .terminal_output
+                .clone()
+                .ok_or_else(|| anyhow!("Task {} has no terminal output to cache.", r.task_id))?;
+            let hash = self
+                .hash(t)
+                .ok_or_else(|| anyhow!("Task {} has no hash to cache under.", r.task_id))?;
+            let cache = Arc::clone(&self.cache);
+            let outputs = self.graph.tasks[t].outputs.clone();
+            let code = r.code as i16;
+            let written = with_retries({
+                let (hash, terminal_output) = (hash.clone(), terminal_output.clone());
+                move || cache.put(hash.clone(), terminal_output.clone(), outputs.clone(), code)
+            })
+            .await?;
+            {
+                let mut st = self.st();
+                if st.daemon {
+                    st.output_files.insert(t, written.files);
+                }
+            }
+            let upload = written
+                .outputs_below_a_link
+                .is_empty()
+                .then_some((hash, terminal_output));
+            let cached = CachedTask {
+                task_id: r.task_id.clone(),
+                code: r.code,
+                expanded_outputs: written.expanded_outputs,
+                outputs_below_a_link: written.outputs_below_a_link,
+                upload: upload_in_js,
+            };
+            Ok((cached, upload))
+        });
+        let written: Vec<(CachedTask, Option<(String, String)>)> = puts
+            .buffer_unordered(self.cache_concurrency())
+            .collect::<Vec<_>>()
+            .await
+            .into_iter()
+            .collect::<anyhow::Result<_>>()?;
+        if let Some(http) = &http {
+            // Uncapped, as JS's Promise.all over finishPut
+            let cache_directory = self.cache.cache_directory();
+            let uploads = written.iter().filter_map(|(cached, upload)| {
+                let (hash, terminal_output) = upload.as_ref()?;
+                let cache_directory = &cache_directory;
+                Some(async move {
+                    let stored = retrying(|| {
+                        http.store(
+                            hash.clone(),
+                            cache_directory.clone(),
+                            terminal_output.clone(),
+                            cached.code as u32,
+                        )
+                    })
+                    .await;
+                    match stored {
+                        Ok(_) => Ok(()),
+                        Err(e) => {
+                            self.remote_cache_failed(e, "write to", &cached.task_id)
+                                .await
+                        }
+                    }
+                })
+            });
+            join_all(uploads)
+                .await
+                .into_iter()
+                .collect::<anyhow::Result<Vec<()>>>()?;
+        }
+        Ok(written.into_iter().map(|(cached, _)| cached).collect())
+    }
+
+    /// `remoteCacheRetrieveConcurrency`: `--parallel`, 10 when unset, at most 16
+    pub(super) fn cache_concurrency(&self) -> usize {
+        match self.config.parallel {
+            0 => 10,
+            n => n.min(16),
+        }
+    }
+
+    /// `getRemoteBatch` against the HTTP cache
+    pub(super) async fn http_cache_hits(
+        &self,
+        http: &dyn RemoteCache,
+        misses: &[TaskIdx],
+    ) -> anyhow::Result<Vec<(TaskIdx, CacheHit)>> {
+        let cache_directory = self.cache.cache_directory();
+        // One at a time, as JS's sync applyRemoteCacheResults: outputs may nest
+        let applying = &tokio::sync::Mutex::new(());
+        let lookups = futures::stream::iter(misses).map(|&t| {
+            let cache_directory = cache_directory.clone();
+            async move {
+                let id = &self.graph.tasks[t].id;
+                let hash = self.hash(t).expect("queried tasks have hashes");
+                let result = match http.retrieve(hash.clone(), cache_directory).await {
+                    Ok(Some(result)) => result,
+                    Ok(None) => return Ok(None),
+                    Err(e) => return self.remote_cache_failed(e, "read from", id).await.map(|_| None),
+                };
+                let code = result.code.into();
+                let cache = Arc::clone(&self.cache);
+                let outputs = self.graph.tasks[t].outputs.clone();
+                let applied = {
+                    let _one = applying.lock().await;
+                    blocking(move || cache.apply_remote(hash, result, outputs)).await?
+                };
+                match applied {
+                    Some(terminal_output) => Ok(Some((
+                        t,
+                        CacheHit {
+                            code,
+                            terminal_output,
+                            local: None,
+                        },
+                    ))),
+                    None => {
+                        let why = "One of its outputs is a symlink, or contains a symlink that points outside the workspace.";
+                        self.calls()
+                            .warn(
+                                &format!("Ignoring the remote cache result for {id}"),
+                                &[why.to_string()],
+                            )
+                            .await?;
+                        Ok(None)
+                    }
+                }
+            }
+        });
+        // Stops at the first fatal error, where mapWithConcurrency's promise rejects
+        let found: Vec<_> = lookups
+            .buffer_unordered(self.cache_concurrency())
+            .try_collect()
+            .await?;
+        Ok(found.into_iter().flatten().collect())
+    }
+
+    /// `handleRemoteCacheError`: a fatal error stops the run, the rest warn
+    pub(super) async fn remote_cache_failed(
+        &self,
+        e: napi::Error,
+        operation: &str,
+        task_id: &str,
+    ) -> anyhow::Result<()> {
+        if e.status == napi::Status::InvalidArg {
+            return Err(anyhow!(e.reason.clone()));
+        }
+        let consequence = if operation == "read from" {
+            "The task will be run locally instead."
+        } else {
+            "The task is cached locally, but other machines will not get a cache hit for it."
+        };
+        self.calls()
+            .warn(
+                &format!("Failed to {operation} the remote cache for {task_id}"),
+                &[e.reason.clone(), String::new(), consequence.to_string()],
+            )
+            .await
+    }
+
+    pub(super) fn results_to_cache(&self, results: &[TaskResult]) -> Vec<TaskResult> {
+        results
+            .iter()
+            .filter(|r| {
+                !r.status.is_cache_hit()
+                    && r.status != TaskStatus::Skipped
+                    && r.status != TaskStatus::Stopped
+            })
+            .map(|r| TaskResult {
+                code: if r.status == TaskStatus::Success {
+                    0
+                } else {
+                    1
+                },
+                ..r.clone()
+            })
+            .filter(|r| {
+                let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                self.should_cache_task_result(t, r.code)
+            })
+            .collect()
+    }
+}

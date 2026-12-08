@@ -1,0 +1,359 @@
+//! Each task's start and end: life cycle hooks, post-run steps, completion and groups
+
+use super::*;
+
+impl Orchestrator {
+    pub(super) async fn pre_run_steps(
+        &self,
+        tasks: &[TaskIdx],
+        group_id: usize,
+    ) -> anyhow::Result<()> {
+        let now = self.start_life_cycle_tasks(tasks, group_id);
+        self.calls()
+            .start_tasks(&self.ids(tasks), group_id, now)
+            .await
+    }
+
+    /// Stamps each task's start, as the host's `startTasks` does, and tells
+    /// the Rust life cycles; returns the stamp
+    pub(super) fn start_life_cycle_tasks(&self, tasks: &[TaskIdx], group_id: usize) -> f64 {
+        let now = now_ms();
+        {
+            let mut st = self.st();
+            for &t in tasks {
+                st.times.entry(t).or_default().0 = Some(now);
+            }
+        }
+        if let Some(life_cycles) = &self.config.life_cycles {
+            let started: Vec<&OrchestratorTask> =
+                tasks.iter().map(|&t| &self.graph.tasks[t]).collect();
+            life_cycles.start_tasks(&started, group_id, now);
+        }
+        now
+    }
+
+    /// `outputs`: where each result's terminal output is, as JS's `endTasks` gets it
+    pub(super) fn end_life_cycle_tasks(
+        &self,
+        results: &[TaskResult],
+        outputs: &[TaskResult],
+        group_id: usize,
+    ) {
+        let Some(life_cycles) = &self.config.life_cycles else {
+            return;
+        };
+        let outputs: HashMap<&str, &str> = outputs
+            .iter()
+            .filter_map(|r| Some((r.task_id.as_str(), r.terminal_output.as_deref()?)))
+            .collect();
+        let hashes: Vec<(TaskIdx, Option<String>)> = results
+            .iter()
+            .map(|r| {
+                let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                (t, self.hash(t))
+            })
+            .collect();
+        let st = self.st.borrow();
+        let ended: Vec<EndedTask> = results
+            .iter()
+            .zip(&hashes)
+            .map(|(r, (t, hash))| {
+                let (start_time, end_time) = st.times.get(t).copied().unwrap_or_default();
+                EndedTask {
+                    task: &self.graph.tasks[*t],
+                    status: r.status,
+                    code: r.code,
+                    hash: hash.as_deref(),
+                    start_time,
+                    end_time,
+                    terminal_output: outputs.get(r.task_id.as_str()).copied(),
+                }
+            })
+            .collect();
+        life_cycles.end_tasks(&ended, group_id, now_ms());
+    }
+
+    pub(super) async fn post_run_steps(
+        self: &Rc<Self>,
+        results: &[TaskResult],
+        should_cache: bool,
+        group_id: usize,
+    ) -> anyhow::Result<()> {
+        self.post_run_steps_after(results, None, should_cache, false, group_id)
+            .await
+    }
+
+    /// `exited`: a planned task whose output the host prints first.
+    /// `replayed`: the results are cache hits, whose output it prints first.
+    pub(super) async fn post_run_steps_after(
+        self: &Rc<Self>,
+        results: &[TaskResult],
+        exited: Option<&str>,
+        should_cache: bool,
+        replayed: bool,
+        group_id: usize,
+    ) -> anyhow::Result<()> {
+        let ended_at = now_ms();
+        {
+            let mut st = self.st();
+            for r in results {
+                let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                st.times.entry(t).or_default().1.get_or_insert(ended_at);
+            }
+        }
+        let stop = self.stop_requested();
+        let to_cache = if should_cache && !stop {
+            self.results_to_cache(results)
+        } else {
+            vec![]
+        };
+        // Printed as the task exits, as TaskOrchestrator does, not after its cache write
+        let print_first = exited.filter(|_| !to_cache.is_empty());
+        let print = async {
+            let Some(id) = print_first else {
+                return Ok(());
+            };
+            let result = results.iter().find(|r| r.task_id == id);
+            self.calls()
+                .print_planned_output(result.expect("the exited task's result"))
+                .await
+        };
+        let (printed, cached) = futures::join!(print, self.cache_results(&to_cache));
+        printed?;
+        let cached = cached?;
+        let exited = exited.filter(|_| print_first.is_none());
+
+        let record: Vec<RecordedOutputs> = {
+            let mut st = self.st();
+            let mut record = vec![];
+            for r in results {
+                let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                let files = st.output_files.remove(&t);
+                if st.daemon
+                    && !stop
+                    && self.statics[t].has_outputs
+                    && r.status != TaskStatus::LocalCacheKeptExisting
+                {
+                    record.push(RecordedOutputs {
+                        task_id: r.task_id.clone(),
+                        files,
+                    });
+                }
+            }
+            record
+        };
+        let mut end = self.results_to_report(results.iter());
+        // `results` already carries the output
+        for r in &mut end {
+            r.terminal_output = None;
+        }
+        let ending: Vec<TaskIdx> = end
+            .iter()
+            .map(|r| self.graph.idx(&r.task_id).expect("result of a graph task"))
+            .collect();
+        self.st().ending.extend(ending.iter().copied());
+        let with_display: Vec<_> = results.iter().map(|r| (r.clone(), None)).collect();
+        let statuses = self.status_updates(&with_display);
+        let posted = self
+            .calls()
+            .post_run_steps(&PostRun {
+                results,
+                exited,
+                replayed,
+                ended_at,
+                cached: &cached,
+                record: &record,
+                end: &end,
+                statuses: &statuses,
+                group_id,
+            })
+            .await;
+        if posted.is_ok() {
+            self.end_life_cycle_tasks(&end, results, group_id);
+        }
+        let completed = match posted {
+            Ok(()) => self.complete_tasks(with_display, group_id, true).await,
+            Err(e) => Err(e),
+        };
+        {
+            let mut st = self.st();
+            for t in &ending {
+                st.ending.remove(t);
+            }
+        }
+        completed?;
+        self.clean_up_unneeded_continuous_tasks();
+        self.schedule_next_tasks_and_release_threads().await
+    }
+
+    pub(super) async fn schedule_next_tasks_and_release_threads(&self) -> anyhow::Result<()> {
+        if !self.stop_requested() {
+            self.schedule_next_tasks().await?;
+        }
+        self.release_threads();
+        Ok(())
+    }
+
+    pub(super) fn record_completed(&self, idx: TaskIdx, status: TaskStatus) {
+        let mut st = self.st();
+        if st.completed.insert(idx, status).is_none() {
+            st.completed_order.push(idx);
+        }
+    }
+
+    pub(super) async fn complete(
+        self: &Rc<Self>,
+        results: &[TaskResult],
+        group_id: usize,
+    ) -> anyhow::Result<()> {
+        let with_display: Vec<(TaskResult, Option<DisplayStatus>)> =
+            results.iter().map(|r| (r.clone(), None)).collect();
+        self.complete_with_display(with_display, group_id).await
+    }
+
+    pub(super) async fn complete_with_display(
+        self: &Rc<Self>,
+        results: Vec<(TaskResult, Option<DisplayStatus>)>,
+        group_id: usize,
+    ) -> anyhow::Result<()> {
+        self.complete_tasks(results, group_id, false).await?;
+        self.clean_up_unneeded_continuous_tasks();
+        Ok(())
+    }
+
+    /// Results `endTasks` reports: not yet completed and not skipped
+    pub(super) fn results_to_report<'a>(
+        &self,
+        results: impl Iterator<Item = &'a TaskResult>,
+    ) -> Vec<TaskResult> {
+        results
+            .filter(|r| {
+                let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                !self.is_completed(t) && r.status != TaskStatus::Skipped
+            })
+            .map(|r| TaskResult {
+                code: r.status.code(),
+                ..r.clone()
+            })
+            .collect()
+    }
+
+    /// `endTasks` first, then the schedule, then statuses, then skipping the
+    /// dependents of what failed. `reported`: `postRunSteps` already ended `results`.
+    /// The TUI statuses `complete_tasks` sets: one per task not yet completed
+    pub(super) fn status_updates(
+        &self,
+        results: &[(TaskResult, Option<DisplayStatus>)],
+    ) -> Vec<StatusUpdate> {
+        if !self.config.tui_enabled {
+            return vec![];
+        }
+        let mut seen = HashSet::new();
+        results
+            .iter()
+            .filter(|(r, _)| {
+                let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                !self.is_completed(t) && seen.insert(t)
+            })
+            .map(|(r, display)| StatusUpdate {
+                task_id: r.task_id.clone(),
+                status: r.status,
+                display: *display,
+            })
+            .collect()
+    }
+
+    /// `reported`: the caller already ended these and set their statuses
+    pub(super) async fn complete_tasks(
+        self: &Rc<Self>,
+        mut results: Vec<(TaskResult, Option<DisplayStatus>)>,
+        group_id: usize,
+        mut reported: bool,
+    ) -> anyhow::Result<()> {
+        loop {
+            if !std::mem::take(&mut reported) {
+                let statuses = self.status_updates(&results);
+                let to_report = self.results_to_report(results.iter().map(|(r, _)| r));
+                if !to_report.is_empty() {
+                    self.calls()
+                        .end_tasks(&to_report, &statuses, group_id)
+                        .await?;
+                    self.end_life_cycle_tasks(&to_report, &to_report, group_id);
+                } else if !statuses.is_empty() {
+                    self.calls().set_task_statuses(&statuses).await?;
+                }
+            }
+
+            let idxs: Vec<TaskIdx> = results
+                .iter()
+                .map(|(r, _)| self.graph.idx(&r.task_id).expect("result of a graph task"))
+                .collect();
+            self.schedule.borrow_mut().complete(&idxs);
+
+            let mut skip: Vec<(TaskResult, Option<DisplayStatus>)> = vec![];
+            for ((result, _), &t) in results.iter().zip(&idxs) {
+                if self.is_completed(t) {
+                    continue;
+                }
+                self.record_completed(t, result.status);
+                self.release_task_invocation(t);
+                if result.status.is_failure_like() {
+                    if self.config.bail {
+                        // Only the tasks already running finish
+                        self.st().bailed = true;
+                        self.abort_all_readiness();
+                    } else {
+                        for &dependent in &self.graph.reverse_deps[t] {
+                            let st = self.st.borrow();
+                            // A running task's own exit sets its status
+                            if st.running_discrete.contains_key(&dependent)
+                                || st.ending.contains(&dependent)
+                                || st.running_continuous.contains_key(&dependent)
+                            {
+                                continue;
+                            }
+                            drop(st);
+                            skip.push((
+                                TaskResult {
+                                    task_id: self.id(dependent),
+                                    status: TaskStatus::Skipped,
+                                    code: 1,
+                                    terminal_output: None,
+                                },
+                                None,
+                            ));
+                        }
+                    }
+                }
+            }
+            if skip.is_empty() {
+                return Ok(());
+            }
+            results = skip;
+        }
+    }
+
+    pub(super) fn close_group(&self) -> usize {
+        let mut st = self.st();
+        for i in 0..self.config.parallel {
+            if !st.groups.get(i).copied().unwrap_or(false) {
+                set_group(&mut st.groups, i, true);
+                return i;
+            }
+        }
+        // Cache hits can resolve while every slot runs a worker; their ids
+        // start past the continuous range
+        let mut i = st.overflow_group_start;
+        loop {
+            if !st.groups.get(i).copied().unwrap_or(false) {
+                set_group(&mut st.groups, i, true);
+                return i;
+            }
+            i += 1;
+        }
+    }
+
+    pub(super) fn open_group(&self, id: usize) {
+        set_group(&mut self.st().groups, id, false);
+    }
+}
