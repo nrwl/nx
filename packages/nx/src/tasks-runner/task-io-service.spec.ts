@@ -1,3 +1,4 @@
+import type { Task } from '../config/task-graph';
 import { getTaskIOService, TaskPidUpdate } from './task-io-service';
 import {
   hasTaskInputSubscribers,
@@ -19,17 +20,56 @@ describe('registerTaskProcessStart', () => {
   });
 
   it('notifies PID subscribers unless the task opted out of ultracache', () => {
-    registerTaskProcessStart('proj:disabled', 200, true);
-    registerTaskProcessStart('proj:tracked', 201, false);
+    registerTaskProcessStart(
+      { id: 'proj:disabled', ultracache: { mode: 'off' } },
+      200
+    );
+    registerTaskProcessStart({ id: 'proj:tracked' }, 201);
 
     expect(updates).toEqual([{ taskId: 'proj:tracked', pid: 201 }]);
+  });
+
+  // Every mode but `off` records, so an on-only gate would pass the no-mode
+  // case and still suppress `warn` and `error`.
+  it.each(['on', 'warn', 'error'] as const)(
+    'notifies PID subscribers for mode %s',
+    (mode) => {
+      registerTaskProcessStart(
+        { id: `proj:${mode}`, ultracache: { mode } },
+        300
+      );
+
+      expect(updates).toEqual([{ taskId: `proj:${mode}`, pid: 300 }]);
+    }
+  );
+
+  it('notifies PID subscribers for an ultracache configuration with no mode', () => {
+    const task: Pick<Task, 'id' | 'ultracache'> = {
+      id: 'proj:ignores-only',
+      ultracache: { ignoreReads: ['tmp/**'] },
+    };
+    registerTaskProcessStart(task, 300);
+
+    expect(updates).toEqual([{ taskId: 'proj:ignores-only', pid: 300 }]);
+  });
+
+  it('notifies PID subscribers for a mode it does not know', () => {
+    registerTaskProcessStart(
+      { id: 'proj:unknown', ultracache: { mode: 'later' as never } },
+      300
+    );
+
+    expect(updates).toEqual([{ taskId: 'proj:unknown', pid: 300 }]);
   });
 
   // The decision travels with the call, so one run's opt-out cannot leak into
   // another task that reuses the id.
   it('decides per call rather than remembering a task id', () => {
-    registerTaskProcessStart('proj:same', 400, true);
-    registerTaskProcessStart('proj:same', 401, false);
+    registerTaskProcessStart(
+      { id: 'proj:same', ultracache: { mode: 'off' } },
+      400
+    );
+    registerTaskProcessStart({ id: 'proj:same' }, 401);
 
     expect(updates).toEqual([{ taskId: 'proj:same', pid: 401 }]);
   });

@@ -205,16 +205,37 @@ pub fn has_task_input_subscribers() -> bool {
     SUBSCRIBERS.with(|s| !s.borrow().inputs.is_empty())
 }
 
+/// The parts of a `Task` `registerTaskProcessStart` reads
+#[napi(object)]
+pub struct StartedTask {
+    pub id: String,
+    pub ultracache: Option<StartedTaskUltracache>,
+}
+
+/// A string, not `UltracacheMode`, so an unknown mode records as JS did
+#[napi(object)]
+pub struct StartedTaskUltracache {
+    pub mode: Option<String>,
+}
+
 /// Tells the pid subscribers, unless the task's `ultracache.mode` is `off`, and
 /// registers the process for metrics either way: the opt-out covers reporting,
 /// not the cleanup and orphan reaping metrics drive
 #[napi]
-pub fn register_task_process_start(env: Env, task_id: String, pid: u32, ultracache_off: bool) {
+pub fn register_task_process_start(env: Env, task: StartedTask, pid: u32) {
     #[cfg(not(target_arch = "wasm32"))]
     crate::native::metrics::collector::process_metrics()
-        .register_task_process(task_id.clone(), pid as i32);
-    if !ultracache_off {
-        notify(&env, |s| &s.pids, TaskPidUpdate { task_id, pid });
+        .register_task_process(task.id.clone(), pid as i32);
+    let off = task.ultracache.and_then(|u| u.mode).as_deref() == Some("off");
+    if !off {
+        notify(
+            &env,
+            |s| &s.pids,
+            TaskPidUpdate {
+                task_id: task.id,
+                pid,
+            },
+        );
     }
 }
 
