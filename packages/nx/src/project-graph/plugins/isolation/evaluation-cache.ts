@@ -1207,21 +1207,23 @@ export class CreateNodesCache extends HookCache<
 
 /**
  * The file map as the plugin is given it: each file's project, hash and cached
- * dependencies, which it can use without opening the file.
+ * dependencies, which it can use without opening the file, including projects
+ * listed with no files.
  */
 function fileMapContentHash({
   projectFileMap,
   nonProjectFiles,
 }: FileMap): string {
-  const entry = (project: string, { file, hash, deps }: FileData) =>
-    `${project}\0${file}\0${hash}\0${deps ? JSON.stringify(deps) : ''}`;
-  const files = nonProjectFiles.map((data) => entry('', data));
-  for (const project of Object.keys(projectFileMap).sort()) {
-    for (const data of projectFileMap[project]) {
-      files.push(entry(project, data));
-    }
-  }
-  return hashArray(files);
+  const entries = (files: FileData[]) =>
+    files.map(({ file, hash, deps }) => [file, hash, deps ?? null]);
+  return hashArray([
+    JSON.stringify([
+      entries(nonProjectFiles),
+      Object.keys(projectFileMap)
+        .sort()
+        .map((project) => [project, entries(projectFileMap[project])]),
+    ]),
+  ]);
 }
 
 /**
