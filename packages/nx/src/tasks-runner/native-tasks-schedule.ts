@@ -5,7 +5,6 @@ import {
   TasksSchedule as RustTasksSchedule,
   type ScheduleFacts,
   type ScheduledBatch,
-  type OrchestratorTaskGraph,
   TaskReadiness,
 } from '../native';
 import { reverse } from '../project-graph/operators';
@@ -20,18 +19,13 @@ import type { Batch, TasksScheduleHooks } from './tasks-schedule';
 import { pruneTask } from './prune-task-graph';
 import { getExecutorForTask, getExecutorNameForTask } from './utils';
 
-export function toOrchestratorTaskGraph(
-  taskGraph: TaskGraph
-): OrchestratorTaskGraph {
-  const ids = Object.keys(taskGraph.tasks);
-  return {
-    tasks: ids.map((id) => pruneTask(taskGraph.tasks[id])),
-    roots: taskGraph.roots,
-    dependencies: ids.map((id) => taskGraph.dependencies[id] ?? []),
-    continuousDependencies: ids.map(
-      (id) => taskGraph.continuousDependencies[id] ?? []
-    ),
-  };
+/** `taskGraph` without the run results the orchestrator does not read */
+export function toOrchestratorTaskGraph(taskGraph: TaskGraph): TaskGraph {
+  const tasks: Record<string, Task> = {};
+  for (const id in taskGraph.tasks) {
+    tasks[id] = pruneTask(taskGraph.tasks[id]);
+  }
+  return { ...taskGraph, tasks };
 }
 
 export function toBatch(
@@ -148,7 +142,7 @@ export class NativeTasksSchedule {
     this.schedule = new RustTasksSchedule(
       orchestratorGraph,
       probedProducers,
-      orchestratorGraph.tasks.map((t) =>
+      Object.values(orchestratorGraph.tasks).map((t) =>
         readScheduleFacts(projectGraph, projects, taskGraph.tasks[t.id])
       )
     );

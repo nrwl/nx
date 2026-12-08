@@ -11,8 +11,9 @@ use crate::native::tasks::running_tasks_service::TaskReadiness;
 use crate::native::tasks::types::TaskGraphEdge;
 
 use super::core::{StaticOracle, TaskStatic};
-use super::graph::{IndexedTaskGraph, OrchestratorTaskGraph, TaskIdx};
+use super::graph::{IndexedTaskGraph, TaskIdx};
 use super::schedule;
+use crate::native::tasks::types::TaskGraph;
 
 /// What `TaskStatic` tells the schedule about a task
 #[napi(object)]
@@ -95,7 +96,7 @@ pub struct TasksSchedule {
 impl TasksSchedule {
     #[napi(constructor)]
     pub fn new(
-        graph: OrchestratorTaskGraph,
+        graph: TaskGraph,
         probed_producers: HashMap<String, Vec<String>>,
         facts: Vec<ScheduleFacts>,
     ) -> anyhow::Result<Self> {

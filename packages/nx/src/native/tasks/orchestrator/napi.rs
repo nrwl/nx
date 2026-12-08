@@ -26,7 +26,7 @@ use super::core::{
     self, BatchGraph, EstimatesSource, LivePids, Orchestrator, OrchestratorConfig, ProcessEnv,
     ReadyWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskRows, kill_live_pids,
 };
-use super::graph::{IndexedTaskGraph, OrchestratorTaskGraph};
+use super::graph::IndexedTaskGraph;
 use super::hashing::{NativeHasher, TaskHashing};
 use super::host::{Host, OrchestratorTaskResult};
 use super::schedule_napi::ScheduledBatch;
@@ -355,7 +355,7 @@ impl TaskOrchestrator {
     #[napi(constructor)]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        graph: OrchestratorTaskGraph,
+        graph: TaskGraph,
         statics: Vec<TaskStatic>,
         options: OrchestratorOptions,
         #[napi(ts_arg_type = "ExternalObject<NxDbConnection> | null")] db: Option<

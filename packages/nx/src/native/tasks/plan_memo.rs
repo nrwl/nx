@@ -284,7 +284,7 @@ mod tests {
         let memo = PlanMemo::default();
         plan_all(&memo, &graph());
         let mut narrowed = graph();
-        narrowed.tasks.remove("other:build");
+        narrowed.tasks.shift_remove("other:build");
         assert!(plan_all(&memo, &narrowed).is_empty());
     }
 
@@ -294,7 +294,7 @@ mod tests {
         let memo = PlanMemo::default();
         plan_all(&memo, &graph());
         let mut without_test = graph();
-        without_test.tasks.remove("app:test");
+        without_test.tasks.shift_remove("app:test");
         without_test.dependencies.remove("app:test");
         plan_all(&memo, &without_test);
         assert_eq!(plan_all(&memo, &graph()), ["app:test"]);

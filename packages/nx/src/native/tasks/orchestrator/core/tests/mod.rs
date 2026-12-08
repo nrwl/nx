@@ -9,8 +9,8 @@ use futures::future::LocalBoxFuture;
 use futures::{FutureExt, TryFutureExt};
 use serde_json::{Value, json};
 
+use super::super::graph::IndexedTaskGraph;
 use super::super::graph::TaskIdx;
-use super::super::graph::{IndexedTaskGraph, OrchestratorTaskGraph};
 use super::super::hashing::{PartialHash, TaskHashing};
 use super::super::host::{BatchEnd, BatchFork, Host, TaskResult, TaskStatus};
 use super::super::ready_when;
@@ -905,9 +905,8 @@ fn orchestrator(
             .collect();
         edges(&deps)
     };
-    let graph = IndexedTaskGraph::new(OrchestratorTaskGraph {
-        tasks: ids
-            .iter()
+    let graph = IndexedTaskGraph::from_parts(
+        ids.iter()
             .map(|id| Task {
                 id: id.to_string(),
                 target: TaskTarget {
@@ -923,14 +922,14 @@ fn orchestrator(
                 ..Default::default()
             })
             .collect(),
-        roots: tasks
+        tasks
             .iter()
             .filter(|(_, deps)| deps.is_empty())
             .map(|(id, _)| id.to_string())
             .collect(),
-        dependencies: tasks.iter().map(|(_, deps)| split(deps, false)).collect(),
-        continuous_dependencies: tasks.iter().map(|(_, deps)| split(deps, true)).collect(),
-    })
+        tasks.iter().map(|(_, deps)| split(deps, false)).collect(),
+        tasks.iter().map(|(_, deps)| split(deps, true)).collect(),
+    )
     .unwrap();
     let forked = |id: &str| host.fork_messages.contains_key(id) || id.starts_with("fork");
     let statics = ids
