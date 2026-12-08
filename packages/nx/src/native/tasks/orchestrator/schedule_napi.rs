@@ -10,13 +10,46 @@ use napi::bindgen_prelude::*;
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 use crate::native::tasks::types::TaskGraphEdge;
 
-use super::graph::{IndexedTaskGraph, OrchestratorTask, OrchestratorTaskGraph, TaskIdx};
-use super::schedule::{self, ScheduleOracle};
+use super::core::{StaticOracle, TaskStatic};
+use super::graph::{IndexedTaskGraph, OrchestratorTaskGraph, TaskIdx};
+use super::schedule;
 
+/// What `TaskStatic` tells the schedule about a task
 #[napi(object)]
-pub struct BatchExecutorInfo {
+pub struct ScheduleFacts {
+    pub executor_name: Option<String>,
+    pub executor_name_error: Option<String>,
     pub has_batch_implementation: bool,
     pub prefer_batch: bool,
+    pub batch_info_error: Option<String>,
+    pub has_ready_when_config: bool,
+}
+
+impl From<ScheduleFacts> for TaskStatic {
+    fn from(f: ScheduleFacts) -> Self {
+        TaskStatic {
+            executor_name: match f.executor_name_error {
+                Some(e) => Err(e),
+                None => Ok(f.executor_name),
+            },
+            batch_info: match f.batch_info_error {
+                Some(e) => Err(e),
+                None => Ok((f.has_batch_implementation, f.prefer_batch)),
+            },
+            has_ready_when_config: f.has_ready_when_config,
+            has_outputs: false,
+            overrides_hash: String::new(),
+            hash: None,
+            command_hash: None,
+            env_owner_target: None,
+            stream_output: false,
+            run_commands_options: None,
+            fork_message: None,
+            direct_output: false,
+            ultracache_off: false,
+            ready_when: None,
+        }
+    }
 }
 
 #[napi(object)]
@@ -51,58 +84,10 @@ pub(super) fn to_native_batch(
     }
 }
 
-struct JsOracle<'a> {
-    executor_name: Function<'a, String, Option<String>>,
-    batch_executor_info: Function<'a, String, BatchExecutorInfo>,
-    has_ready_when_config: Function<'a, String, bool>,
-    readiness_elsewhere: Function<'a, String, Option<TaskReadiness>>,
-    on_readiness_hold: Function<'a, String, ()>,
-}
-
-impl<'a> JsOracle<'a> {
-    fn from_object(oracle: &Object<'a>) -> Result<Self> {
-        Ok(Self {
-            executor_name: oracle.get_named_property("executorName")?,
-            batch_executor_info: oracle.get_named_property("batchExecutorInfo")?,
-            has_ready_when_config: oracle.get_named_property("hasReadyWhenConfig")?,
-            readiness_elsewhere: oracle.get_named_property("readinessElsewhere")?,
-            on_readiness_hold: oracle.get_named_property("onReadinessHold")?,
-        })
-    }
-}
-
-impl ScheduleOracle for JsOracle<'_> {
-    fn executor_name(&mut self, task: &OrchestratorTask) -> anyhow::Result<Option<String>> {
-        Ok(self.executor_name.call(task.id.clone())?)
-    }
-
-    fn batch_executor_info(
-        &mut self,
-        task: &OrchestratorTask,
-    ) -> anyhow::Result<schedule::BatchExecutorInfo> {
-        let info = self.batch_executor_info.call(task.id.clone())?;
-        Ok(schedule::BatchExecutorInfo {
-            has_batch_implementation: info.has_batch_implementation,
-            prefer_batch: info.prefer_batch,
-        })
-    }
-
-    fn has_ready_when_config(&mut self, task: &OrchestratorTask) -> anyhow::Result<bool> {
-        Ok(self.has_ready_when_config.call(task.id.clone())?)
-    }
-
-    fn readiness_elsewhere(&mut self, producer_id: &str) -> anyhow::Result<Option<TaskReadiness>> {
-        Ok(self.readiness_elsewhere.call(producer_id.to_string())?)
-    }
-
-    fn on_readiness_hold(&mut self, producer_id: &str) -> anyhow::Result<()> {
-        Ok(self.on_readiness_hold.call(producer_id.to_string())?)
-    }
-}
-
 #[napi]
 pub struct TasksSchedule {
     schedule: schedule::TasksSchedule,
+    statics: Vec<TaskStatic>,
 }
 
 #[napi]
@@ -111,10 +96,16 @@ impl TasksSchedule {
     pub fn new(
         graph: OrchestratorTaskGraph,
         probed_producers: HashMap<String, Vec<String>>,
+        facts: Vec<ScheduleFacts>,
     ) -> anyhow::Result<Self> {
         let graph = Arc::new(IndexedTaskGraph::new(graph)?);
+        anyhow::ensure!(
+            facts.len() == graph.len(),
+            "Schedule facts are not aligned with the task graph"
+        );
         Ok(Self {
             schedule: schedule::TasksSchedule::new(graph, probed_producers),
+            statics: facts.into_iter().map(TaskStatic::from).collect(),
         })
     }
 
@@ -128,11 +119,22 @@ impl TasksSchedule {
             .init(estimated_task_timings, project_dependencies);
     }
 
-    #[napi(
-        ts_args_type = "batchMode: BatchMode, oracle: { executorName(taskId: string): string | null; batchExecutorInfo(taskId: string): BatchExecutorInfo; hasReadyWhenConfig(taskId: string): boolean; readinessElsewhere(producerId: string): TaskReadiness | null; onReadinessHold(producerId: string): void }"
-    )]
-    pub fn schedule_next_tasks(&mut self, batch_mode: BatchMode, oracle: Object) -> Result<()> {
-        let mut oracle = JsOracle::from_object(&oracle)?;
+    /// The producers it held tasks back on, in order
+    #[napi]
+    pub fn schedule_next_tasks(
+        &mut self,
+        batch_mode: BatchMode,
+        readiness_elsewhere: HashMap<String, TaskReadiness>,
+    ) -> Result<Vec<String>> {
+        let graph = Arc::clone(self.schedule.graph());
+        let readiness = |id: &str| readiness_elsewhere.get(id).copied();
+        let mut holds = vec![];
+        let mut oracle = StaticOracle {
+            graph: &graph,
+            statics: &self.statics,
+            readiness_elsewhere: &readiness,
+            holds: &mut holds,
+        };
         self.schedule
             .schedule_next_tasks(
                 schedule::BatchMode {
@@ -142,7 +144,8 @@ impl TasksSchedule {
                 },
                 &mut oracle,
             )
-            .map_err(|e| Error::from_reason(e.to_string()))
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+        Ok(holds)
     }
 
     #[napi]

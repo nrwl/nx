@@ -3,7 +3,7 @@ import type { ProjectGraph } from '../config/project-graph';
 import type { ProjectConfiguration } from '../config/workspace-json-project-json';
 import {
   TasksSchedule as RustTasksSchedule,
-  type BatchExecutorInfo,
+  type ScheduleFacts,
   type ScheduledBatch,
   type OrchestratorTaskGraph,
   TaskReadiness,
@@ -64,34 +64,38 @@ export function toBatch(
   return { id: batch.id, executorName: batch.executorName, taskGraph };
 }
 
-/** What the Rust schedule asks while it schedules, answered as `TasksSchedule` would. */
-export function createScheduleOracle(
+export function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** What the Rust schedule asks about each task, answered as `TasksSchedule` would */
+function readScheduleFacts(
   projectGraph: ProjectGraph,
   projects: Record<string, ProjectConfiguration>,
-  taskGraph: TaskGraph,
-  hooks: TasksScheduleHooks
-) {
-  return {
-    executorName: (taskId: string) =>
-      getExecutorNameForTask(taskGraph.tasks[taskId], projectGraph) ?? null,
-    batchExecutorInfo: (taskId: string): BatchExecutorInfo => {
-      const { batchImplementationFactory, preferBatch } = getExecutorForTask(
-        taskGraph.tasks[taskId],
-        projects
-      );
-      return {
-        hasBatchImplementation: !!batchImplementationFactory,
-        preferBatch: !!preferBatch,
-      };
-    },
-    hasReadyWhenConfig: (taskId: string) =>
-      getReadyWhenConfig(taskGraph.tasks[taskId], projectGraph) != null,
-    readinessElsewhere: (producerId: string): TaskReadiness | null =>
-      hooks.readinessElsewhere?.(producerId) ?? null,
-    onReadinessHold: (producerId: string) => {
-      hooks.onReadinessHold?.(producerId);
-    },
+  task: Task
+): ScheduleFacts {
+  const facts: ScheduleFacts = {
+    hasBatchImplementation: false,
+    preferBatch: false,
+    hasReadyWhenConfig: getReadyWhenConfig(task, projectGraph) != null,
   };
+  try {
+    facts.executorName =
+      getExecutorNameForTask(task, projectGraph) ?? undefined;
+  } catch (e) {
+    facts.executorNameError = errorMessage(e);
+  }
+  try {
+    const { batchImplementationFactory, preferBatch } = getExecutorForTask(
+      task,
+      projects
+    );
+    facts.hasBatchImplementation = !!batchImplementationFactory;
+    facts.preferBatch = !!preferBatch;
+  } catch (e) {
+    facts.batchInfoError = errorMessage(e);
+  }
+  return facts;
 }
 
 export function readBatchMode(options: DefaultTasksRunnerOptions) {
@@ -141,7 +145,7 @@ export function readProjectDependencies(
  */
 export class NativeTasksSchedule {
   private schedule: RustTasksSchedule;
-  private oracle: ReturnType<typeof createScheduleOracle>;
+  private producersElsewhere: string[];
 
   constructor(
     private readonly projectGraph: ProjectGraph,
@@ -149,18 +153,20 @@ export class NativeTasksSchedule {
     private readonly taskGraph: TaskGraph,
     private readonly options: DefaultTasksRunnerOptions,
     fullTaskGraph: TaskGraph = taskGraph,
-    hooks: TasksScheduleHooks = {}
+    private readonly hooks: TasksScheduleHooks = {}
   ) {
+    const orchestratorGraph = toOrchestratorTaskGraph(taskGraph);
+    const probedProducers = getReadyDependencies(fullTaskGraph, projectGraph);
     this.schedule = new RustTasksSchedule(
-      toOrchestratorTaskGraph(taskGraph),
-      getReadyDependencies(fullTaskGraph, projectGraph)
+      orchestratorGraph,
+      probedProducers,
+      orchestratorGraph.tasks.map((t) =>
+        readScheduleFacts(projectGraph, projects, taskGraph.tasks[t.id])
+      )
     );
-    this.oracle = createScheduleOracle(
-      projectGraph,
-      projects,
-      taskGraph,
-      hooks
-    );
+    this.producersElsewhere = [
+      ...new Set(Object.values(probedProducers).flat()),
+    ].filter((id) => !taskGraph.tasks[id]);
   }
 
   async init() {
@@ -170,7 +176,16 @@ export class NativeTasksSchedule {
   }
 
   async scheduleNextTasks() {
-    this.schedule.scheduleNextTasks(readBatchMode(this.options), this.oracle);
+    const readiness: Record<string, TaskReadiness> = {};
+    for (const id of this.producersElsewhere) {
+      const r = this.hooks.readinessElsewhere?.(id);
+      if (r != null) readiness[id] = r;
+    }
+    const holds = this.schedule.scheduleNextTasks(
+      readBatchMode(this.options),
+      readiness
+    );
+    for (const id of holds) this.hooks.onReadinessHold?.(id);
   }
 
   markContinuousTaskStarted(taskId: string) {
