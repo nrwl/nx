@@ -16,7 +16,7 @@ packages/jest/src/schematics/**/files/**/*.json
 packages/gradle/project-graph/build/**/*.*
 packages/nx/src/plugins/js/lock-file/__fixtures__/**/*.*
 packages/nx/src/native/**/fixtures/*corpus.json
-crates/**/fixtures/*corpus.json
+packages/nx/crates/**/fixtures/*corpus.json
 packages/**/schematics/**/files/**/*.html
 packages/**/generators/**/files/**/*.html
 packages/nx/src/native/**/*.rs
