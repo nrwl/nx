@@ -91,9 +91,10 @@ export interface AnalysisSuccessResult {
   variantFingerprints?: Record<string, Record<string, string>>;
   /**
    * Project roots whose targets were derived from C# sources rather than from
-   * project files alone — i.e. projects that produced atomized test targets.
+   * project files alone: projects that opted into splitting and ran discovery,
+   * whether or not it produced targets.
    *
-   * Absent (not empty) when nothing atomized, both so that output from an older
+   * Absent (not empty) when no project ran discovery, both so that output from an older
    * analyzer still parses and so the common case is trivially detectable.
    */
   atomizedRoots?: string[];
@@ -141,7 +142,7 @@ export interface DotNetAnalyzerOptions {
 /**
  * A cached analysis plus the hash of the C# sources it was derived from.
  *
- * `sourceHash` is null whenever nothing atomized, which is both the common case
+ * `sourceHash` is null whenever no project ran discovery, which is both the common case
  * and the cheap one: no glob hashing is performed on write or on read.
  */
 interface CachedAnalysis {
@@ -251,14 +252,14 @@ function rootGlob(root: string, pattern: string): string {
 }
 
 /**
- * Hash the C# sources of every project that produced atomized targets.
+ * Hash the C# sources of every project that ran test discovery.
  *
  * Atomized targets are derived from the test classes and methods declared in a
  * project's sources, but `calculateProjectFilesHash` only covers project files.
  * Without this, adding or removing a test would leave the cached analysis in
  * place and the new test would silently never get a target.
  *
- * Returns null when nothing atomized, which skips the work entirely — the point
+ * Returns null when no project ran discovery, which skips the work entirely — the point
  * being that a workspace which never opts in pays nothing for this.
  *
  * All roots go into a single glob group on purpose. The underlying native

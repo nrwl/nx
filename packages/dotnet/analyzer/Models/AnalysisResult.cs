@@ -39,7 +39,8 @@ public record AnalysisResult
 
     /// <summary>
     /// Project roots whose targets were derived from C# sources rather than from
-    /// project files alone (i.e. projects that produced atomized test targets).
+    /// project files alone: projects that opted into splitting and ran discovery,
+    /// whether or not it produced targets.
     /// </summary>
     /// <remarks>
     /// The plugin's analyzer cache is keyed on the hash of project files, which
