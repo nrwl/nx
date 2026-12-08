@@ -3,7 +3,7 @@ import { RustTerminalOutputLifeCycle } from './rust-terminal-output-life-cycle';
 
 vi.mock('../../native', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  NativeTerminalOutput: class {
+  TerminalOutput: class {
     startCommand() {}
     endCommand() {}
   },

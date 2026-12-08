@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use super::{EndedTask, LifeCycle, NativeCommandEnd, NativeLifeCycleWrite, iso_string, truthy};
+use super::{CommandEnd, EndedTask, LifeCycle, LifeCycleWrite, iso_string, truthy};
 use crate::native::tasks::js_value::{JsObject, JsValue};
 use crate::native::tasks::orchestrator::graph::OrchestratorTask as Task;
 use crate::native::tasks::orchestrator::host::TaskStatus;
@@ -126,12 +126,12 @@ impl LifeCycle for RunInformation {
         }
     }
 
-    fn end_command(&mut self, now: f64, out: &mut NativeCommandEnd) -> Result<(), String> {
+    fn end_command(&mut self, now: f64, out: &mut CommandEnd) -> Result<(), String> {
         let json = self.json(iso_string(now)).stringify_pretty();
         if let Err(e) = std::fs::write(&self.path, json)
             && self.verbose
         {
-            out.writes.push(NativeLifeCycleWrite {
+            out.writes.push(LifeCycleWrite {
                 text: format!("Error: {e}, open '{}'\n", self.path.display()),
                 stderr: true,
             });
@@ -211,7 +211,7 @@ pub(super) mod tests {
             0,
             5_500.0,
         );
-        let mut out = NativeCommandEnd::default();
+        let mut out = CommandEnd::default();
         info.end_command(6_000.0, &mut out).unwrap();
 
         assert!(out.writes.is_empty());
@@ -275,7 +275,7 @@ pub(super) mod tests {
     #[test]
     fn prints_a_failed_write_only_when_verbose() {
         let missing = PathBuf::from("/nx-no-such-dir/run.json");
-        let mut out = NativeCommandEnd::default();
+        let mut out = CommandEnd::default();
         RunInformation::new("nx".into(), missing.clone(), false)
             .end_command(0.0, &mut out)
             .unwrap();

@@ -11,7 +11,7 @@ use super::terminal::{self, Out, parse_status};
 
 #[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
-pub struct NativeTerminalTask {
+pub struct TerminalTask {
     pub id: String,
     pub project: String,
     pub continuous: bool,
@@ -21,10 +21,10 @@ pub struct NativeTerminalTask {
 
 #[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
-pub struct NativeTerminalOutputOptions {
+pub struct TerminalOutputOptions {
     /// `runOne`, `runMany`, `summary` or `invokeRunner`
     pub style: String,
-    pub tasks: Vec<NativeTerminalTask>,
+    pub tasks: Vec<TerminalTask>,
     pub project_names: Vec<String>,
     pub initiating_project: Option<String>,
     /// run-many's `With additional flags:` lines, formatted
@@ -38,7 +38,7 @@ pub struct NativeTerminalOutputOptions {
 
 #[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
-pub struct NativeTerminalResult {
+pub struct TerminalResult {
     pub task_id: String,
     pub status: String,
     pub has_output: bool,
@@ -61,9 +61,9 @@ struct Ended {
 }
 
 #[napi]
-pub struct NativeTerminalOutput {
+pub struct TerminalOutput {
     style: Style,
-    tasks: Vec<NativeTerminalTask>,
+    tasks: Vec<TerminalTask>,
     index: HashMap<String, usize>,
     project_names: Vec<String>,
     initiating_project: Option<String>,
@@ -87,9 +87,9 @@ fn plural(count: usize, one: &str, many: &str) -> String {
 }
 
 #[napi]
-impl NativeTerminalOutput {
+impl TerminalOutput {
     #[napi(constructor)]
-    pub fn new(options: NativeTerminalOutputOptions) -> napi::Result<Self> {
+    pub fn new(options: TerminalOutputOptions) -> napi::Result<Self> {
         let style = match options.style.as_str() {
             "runOne" => Style::RunOne,
             "runMany" => Style::RunMany,
@@ -145,7 +145,7 @@ impl NativeTerminalOutput {
     }
 
     #[napi]
-    pub fn end_tasks(&mut self, results: Vec<NativeTerminalResult>) {
+    pub fn end_tasks(&mut self, results: Vec<TerminalResult>) {
         for r in results {
             let Some(&task) = self.index.get(&r.task_id) else {
                 continue;
@@ -198,13 +198,13 @@ impl NativeTerminalOutput {
     }
 }
 
-impl NativeTerminalOutput {
+impl TerminalOutput {
     fn dash(&self, out: &Out, text: &str) -> String {
         format!("{} {text}", out.paint("dim", "-"))
     }
 
     fn write_task(&mut self, out: &mut Out, task: usize, status: TaskStatus, output: &str) {
-        let NativeTerminalTask {
+        let TerminalTask {
             command, project, ..
         } = &self.tasks[task];
         match self.style {
@@ -486,12 +486,12 @@ mod tests {
     use super::super::terminal::{EOL, Piece};
     use super::*;
 
-    fn output(style: &str, ids: &[&str]) -> NativeTerminalOutput {
-        NativeTerminalOutput::new(NativeTerminalOutputOptions {
+    fn output(style: &str, ids: &[&str]) -> TerminalOutput {
+        TerminalOutput::new(TerminalOutputOptions {
             style: style.into(),
             tasks: ids
                 .iter()
-                .map(|id| NativeTerminalTask {
+                .map(|id| TerminalTask {
                     id: id.to_string(),
                     project: id.split(':').next().unwrap().to_string(),
                     continuous: false,
@@ -508,11 +508,11 @@ mod tests {
         .unwrap()
     }
 
-    fn ended(output: &mut NativeTerminalOutput, results: &[(&str, &str)]) {
+    fn ended(output: &mut TerminalOutput, results: &[(&str, &str)]) {
         output.end_tasks(
             results
                 .iter()
-                .map(|(id, status)| NativeTerminalResult {
+                .map(|(id, status)| TerminalResult {
                     task_id: id.to_string(),
                     status: status.to_string(),
                     has_output: true,
@@ -536,13 +536,13 @@ mod tests {
 
     #[test]
     fn prints_run_one_s_initiating_task_whose_project_has_a_colon() {
-        let task = |id: &str, project: &str| NativeTerminalTask {
+        let task = |id: &str, project: &str| TerminalTask {
             id: id.into(),
             project: project.into(),
             continuous: false,
             command: format!("run {id}"),
         };
-        let mut one = NativeTerminalOutput::new(NativeTerminalOutputOptions {
+        let mut one = TerminalOutput::new(TerminalOutputOptions {
             style: "runOne".into(),
             tasks: vec![
                 task("@s:app:build", "@s:app"),
