@@ -36,20 +36,6 @@ fn is_line_terminator(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
 
-fn is_js_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\x0B' | '\x0C' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
-    )
-}
-
 /// Where dotenv reads and writes variables
 pub trait EnvVars {
     fn var(&self, key: &str) -> Option<&str>;
@@ -121,7 +107,7 @@ pub fn parse(src: &str) -> JsObject {
         let value = caps
             .get_group(2)
             .map_or("", |span| &lines[span.range()])
-            .trim_matches(is_js_space);
+            .trim_matches(nx_js_value::is_js_whitespace);
         let maybe_quote = value.chars().next();
         let mut value = strip_quotes(value);
         if maybe_quote == Some('"') {
