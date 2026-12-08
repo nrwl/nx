@@ -2079,16 +2079,20 @@ impl App {
     }
 
     /// The spacebar pane follows the selection, so a filter that matches no
-    /// tasks leaves nothing to draw. Drop the pane until a selection returns.
+    /// tasks leaves nothing to draw. Drop the pane while that filter is active.
+    /// A run waiting for its next task also has no selection, but keeps the pane.
     fn sync_spacebar_pane_arrangement(&mut self) {
         if !self.spacebar_mode {
             return;
         }
 
-        let arrangement = if self.selection_manager.lock().get_selection().is_some() {
-            PaneArrangement::Single
-        } else {
+        let filtering = !self.core.state().lock().get_filter_text().is_empty();
+        let filtered_to_nothing =
+            filtering && self.selection_manager.lock().get_total_task_count() == 0;
+        let arrangement = if filtered_to_nothing {
             PaneArrangement::None
+        } else {
+            PaneArrangement::Single
         };
         if self.layout_manager.get_pane_arrangement() != arrangement {
             self.layout_manager.set_pane_arrangement(arrangement);
@@ -4410,6 +4414,11 @@ mod tests {
         app.sync_spacebar_pane_arrangement();
         assert_eq!(app.layout_areas.as_ref().unwrap().terminal_panes.len(), 1);
 
+        // Between tasks the selection is empty, but the pane stays.
+        app.selection_manager.lock().await_next_allocation();
+        app.sync_spacebar_pane_arrangement();
+        assert_eq!(app.layout_areas.as_ref().unwrap().terminal_panes.len(), 1);
+
         tasks_list(&mut app).enter_filter_mode();
         tasks_list(&mut app).add_filter_char('z');
         app.sync_spacebar_pane_arrangement();
@@ -4418,7 +4427,6 @@ mod tests {
         assert_eq!(layout.task_list.unwrap().width, 200);
 
         tasks_list(&mut app).clear_filter();
-        app.selection_manager.lock().select_task("app1:build");
         app.sync_spacebar_pane_arrangement();
         assert_eq!(app.layout_areas.as_ref().unwrap().terminal_panes.len(), 1);
     }
