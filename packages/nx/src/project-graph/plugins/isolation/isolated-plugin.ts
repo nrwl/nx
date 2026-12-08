@@ -661,6 +661,10 @@ export class IsolatedPlugin implements LoadedNxPlugin {
 
     if (loadResult.hasCreateMetadata) {
       const metadataCache = new CreateMetadataCache(...cacheArgs);
+      // Earlier graph hooks can leave state in the worker that createMetadata
+      // reads, and a metadata entry records none of their reads.
+      const cacheMetadata =
+        !loadResult.createNodesPattern && !loadResult.hasCreateDependencies;
       (
         this as { createMetadata: IsolatedPlugin['createMetadata'] }
       ).createMetadata = wrap(
@@ -675,20 +679,24 @@ export class IsolatedPlugin implements LoadedNxPlugin {
                 context: ctx,
                 ...trace,
               }),
-            (result, call, startedNs, bypassed) =>
-              metadataCache.store(
-                graph,
-                ctx,
-                result.metadata,
-                call,
-                startedNs,
-                bypassed
-              )
+            cacheMetadata
+              ? (result, call, startedNs, bypassed) =>
+                  metadataCache.store(
+                    graph,
+                    ctx,
+                    result.metadata,
+                    call,
+                    startedNs,
+                    bypassed
+                  )
+              : null
           );
           return result.metadata;
         },
         () => ({}),
-        (graph, ctx) => this.lookup(() => metadataCache.lookup(graph, ctx))
+        cacheMetadata
+          ? (graph, ctx) => this.lookup(() => metadataCache.lookup(graph, ctx))
+          : undefined
       );
     }
 

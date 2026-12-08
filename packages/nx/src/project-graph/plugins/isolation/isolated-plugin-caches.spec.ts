@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   loadStore: vi.fn(),
   evaluationStore: vi.fn(),
   forget: vi.fn(),
+  metadataLookup: vi.fn(),
+  metadataStore: vi.fn(),
 }));
 
 vi.mock('./read-tracing', async (importOriginal) => ({
@@ -66,6 +68,14 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
       store = mocks.evaluationStore;
       forget = mocks.forget;
     },
+    CreateMetadataCache: class {
+      canCarryForward() {
+        return true;
+      }
+      lookup = mocks.metadataLookup;
+      store = mocks.metadataStore;
+      forget = mocks.forget;
+    },
   };
 });
 
@@ -83,7 +93,7 @@ vi.mock('../resolve-plugin', () => ({
 
 const noEnv = { names: [], all: false };
 
-async function loadPlugin(): Promise<IsolatedPlugin> {
+async function loadPlugin(hooks: object = {}): Promise<IsolatedPlugin> {
   vi.spyOn(IsolatedPlugin.prototype as any, 'shutdown').mockReturnValue(
     undefined
   );
@@ -99,6 +109,7 @@ async function loadPlugin(): Promise<IsolatedPlugin> {
       name: 'test-plugin',
       createNodesPattern: '**/config.js',
       envReads: noEnv,
+      ...hooks,
     };
   });
   return IsolatedPlugin.load('test-plugin', '/root');
@@ -201,6 +212,51 @@ describe('IsolatedPlugin caches', () => {
       ).rejects.toThrow('boom');
 
       expect(mocks.forget).toHaveBeenCalled();
+    });
+  });
+
+  describe('a createMetadata call', () => {
+    const call = async (plugin: IsolatedPlugin) => {
+      vi.spyOn(plugin as any, 'sendRequest').mockResolvedValue({
+        success: true,
+        metadata: {},
+        envReads: noEnv,
+      });
+      return plugin.createMetadata!(
+        { nodes: {}, dependencies: {} } as any,
+        {
+          nxJsonConfiguration: {},
+          workspaceRoot: '/root',
+        } as any
+      );
+    };
+
+    it('is cached for a plugin with no other graph hooks', async () => {
+      const plugin = await loadPlugin({
+        createNodesPattern: undefined,
+        hasCreateMetadata: true,
+      });
+      mocks.metadataLookup.mockResolvedValue(null);
+      mocks.metadataStore.mockResolvedValue(true);
+
+      await call(plugin);
+
+      expect(mocks.metadataLookup).toHaveBeenCalled();
+      expect(mocks.metadataStore).toHaveBeenCalled();
+    });
+
+    it('is not cached for a plugin whose earlier graph hooks can leave it state', async () => {
+      const plugin = await loadPlugin({
+        hasCreateDependencies: true,
+        hasCreateMetadata: true,
+      });
+      // A graph build enters the phase at its first hook.
+      (plugin as any).lifecycle.enterHook('createNodes');
+
+      await call(plugin);
+
+      expect(mocks.metadataLookup).not.toHaveBeenCalled();
+      expect(mocks.metadataStore).not.toHaveBeenCalled();
     });
   });
 });
