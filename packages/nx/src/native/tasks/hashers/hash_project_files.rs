@@ -175,7 +175,7 @@ mod tests {
         // `@`, `+` and `,` are ordinary characters in a path. A directory
         // named with one used to expand on the disk road and match nothing on
         // the file map road, because the two disagreed on what a pattern is.
-        let files = [
+        let mut files = vec![
             "libs/x/src/a.ts",
             "libs/x/src/nested/b.ts",
             "libs/x/src/@types/c.d.ts",
@@ -183,10 +183,13 @@ mod tests {
             "libs/x/src/co,ma/e.ts",
             "libs/x/src/bra]cket/f.ts",
             "libs/x/src/paren)/g.ts",
-            "libs/x/src/pi|pe/h.ts",
             "libs/x/other.ts",
         ];
-        for file in files {
+        // Windows forbids `|` in a file name.
+        if cfg!(unix) {
+            files.push("libs/x/src/pi|pe/h.ts");
+        }
+        for file in &files {
             temp.child(file).write_str(file).unwrap();
         }
         let mut file_map = HashMap::new();
@@ -201,7 +204,7 @@ mod tests {
                 .collect::<Vec<_>>(),
         );
 
-        let groups: &[&[&str]] = &[
+        let mut groups: Vec<&[&str]> = vec![
             &["libs/x/src"],
             &["libs/x/src/"],
             &["libs/x/src/**/*"],
@@ -211,11 +214,13 @@ mod tests {
             &["libs/x/src/co,ma"],
             &["libs/x/src/bra]cket"],
             &["libs/x/src/paren)"],
-            &["libs/x/src/pi|pe"],
             // A negation naming a directory has to drop the same files.
             &["libs/x/src", "!libs/x/src/@types"],
             &["libs/x/src", "!libs/x/src/nested"],
         ];
+        if cfg!(unix) {
+            groups.push(&["libs/x/src/pi|pe"]);
+        }
         for group in groups {
             let entries: Vec<String> = group.iter().map(|g| (*g).to_string()).collect();
             let tracked = collect_project_file_paths("x", &entries, &file_map).unwrap();

@@ -117,9 +117,11 @@ impl RunningTasksService {
                         .collect::<Vec<_>>()
                         .join(" ");
 
+                    // Windows reports the cwd with a trailing separator, so
+                    // the paths are compared rather than their strings.
                     if let Some(cwd_path) = process_info.cwd() {
-                        let cwd_str = cwd_path.to_normalized_string();
-                        Ok(cmd_str == db_process_command && cwd_str == db_process_cwd)
+                        Ok(cmd_str == db_process_command
+                            && cwd_path == std::path::Path::new(&db_process_cwd))
                     } else {
                         Ok(cmd_str == db_process_command)
                     }
