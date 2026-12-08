@@ -544,7 +544,7 @@ export declare class TaskOrchestrator {
 
 export declare class TasksSchedule {
   constructor(graph: TaskGraph, projectGraph: ExternalObject<ProjectGraph>, probedProducers: Record<string, Array<string>>, facts: Array<ScheduleFacts>)
-  init(estimatedTaskTimings: Record<string, number>, projectDependencies: Record<string, number>): void
+  init(estimatedTaskTimings: Record<string, number>): void
   /** The producers it held tasks back on, in order */
   scheduleNextTasks(batchMode: BatchMode, readinessElsewhere: Record<string, TaskReadiness>): Array<string>
   markContinuousTaskStarted(taskId: string): void

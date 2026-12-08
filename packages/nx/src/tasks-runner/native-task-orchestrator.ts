@@ -64,7 +64,6 @@ import {
 } from './life-cycle';
 import {
   errorMessage,
-  readProjectDependencies,
   toBatch,
   toOrchestratorTaskGraph,
 } from './native-tasks-schedule';
@@ -896,14 +895,8 @@ export class NativeTaskOrchestrator {
 
   private readonly handlers = {
     init: async () => {
-      // Rust reads the estimated timings from task history itself
-      const projectDependencies = readProjectDependencies(
-        this.projectGraph,
-        this.taskGraph
-      );
       await this.cache.init();
       return {
-        projectDependencies,
         remoteCache: this.cache.remoteCacheKind(),
         daemon: !!this.daemon?.enabled(),
       };

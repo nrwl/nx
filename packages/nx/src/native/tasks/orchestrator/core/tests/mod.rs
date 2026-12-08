@@ -735,7 +735,6 @@ impl Host for FakeHost {
             };
             Ok(match kind {
                 "init" => json!({
-                    "projectDependencies": {},
                     "remoteCache": match (&self.remote_hits, &self.http) {
                         (Some(_), _) => json!("js"),
                         (None, Some(_)) => json!("http"),
