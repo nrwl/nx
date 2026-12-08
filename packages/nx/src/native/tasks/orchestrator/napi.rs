@@ -31,10 +31,10 @@ use super::hashing::{NativeHasher, TaskHashing};
 use super::host::{Host, OrchestratorTaskResult};
 use super::schedule_napi::ScheduledBatch;
 use super::terminal::{self, Entry};
-use crate::native::tasks::js_value::JsValue;
 use crate::native::tasks::running_tasks_service::RunningTasksService;
 use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::tasks::types::TaskTarget;
+use nx_js_value::JsValue;
 use std::time::Duration;
 
 #[napi(object)]

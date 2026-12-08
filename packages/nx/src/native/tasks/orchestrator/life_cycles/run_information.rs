@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use super::{CommandEnd, EndedTask, LifeCycle, LifeCycleWrite, iso_string, truthy};
-use crate::native::tasks::js_value::{JsObject, JsValue};
 use crate::native::tasks::orchestrator::graph::OrchestratorTask as Task;
 use crate::native::tasks::orchestrator::host::TaskStatus;
+use nx_js_value::{JsObject, JsValue};
 
 struct Recorded {
     task_id: String,

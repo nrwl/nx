@@ -2,7 +2,7 @@
 //! `{name.path}`, with `??` fallbacks such as `{options.port ?? env.PORT ?? 4200}`.
 //! A [`Scope`] says which names are tokens and what they read.
 
-use crate::native::tasks::js_value::is_js_whitespace;
+use nx_js_value::is_js_whitespace;
 
 pub(super) enum Node {
     Text(String),

@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 
 use super::{JsError, PlanError};
-use crate::native::tasks::js_value::OBJECT_PROTOTYPE;
-use crate::native::tasks::js_value::{JsObject, JsValue, is_js_whitespace, string_to_number};
+use nx_js_value::OBJECT_PROTOTYPE;
+use nx_js_value::{JsObject, JsValue, is_js_whitespace, string_to_number};
 
 type Object = JsObject<JsValue>;
 

@@ -12,6 +12,9 @@ opt-level = "z"
 strip = "none"
 
 [dependencies]
+nx_dotenv = { path = "../../crates/dotenv" }
+nx_js_value = { path = "../../crates/js_value" }
+nx_json_schema = { path = "../../crates/json_schema" }
 tokio = { version = "1.44.0", features = [
   "sync",
   "macros",
@@ -49,7 +52,6 @@ napi-derive = '3.7.2'
 nom = '7.1.3'
 regex-automata = "0.4"
 regex = "1.9.1"
-regress = { version = "0.12", features = ["utf16"] }
 rayon = "1.7.0"
 rkyv = { version = "0.7", features = ["validation"] }
 swc_common = "26.0.0"
@@ -70,7 +72,6 @@ uuid = { version = "1.0", features = ["v4"] }
 tui-term = { version = "0.3.4", default-features = false }
 walkdir = '2.3.3'
 sha2 = "0.10"
-ryu = "1.0.22"
 xxhash-rust = { version = '0.8.5', features = ['xxh3', 'xxh64'] }
 vt100-ctt = { git = "https://github.com/JamesHenry/vt100-rust", rev = "b15dc3b0f7db94167a9c584f1d403899c0cc871d", default-features = false }
 serde = "1.0.219"

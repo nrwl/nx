@@ -14,10 +14,8 @@ use std::time::SystemTime;
 use regex_automata::meta::Regex;
 use regex_automata::{Anchored, Input};
 
-use crate::native::tasks::js_value;
-
 /// String keys in a JS object's order
-pub type JsObject = js_value::JsObject<String>;
+pub type JsObject = nx_js_value::JsObject<String>;
 
 /// JS's `\s`
 const JS_SPACE: &str = r"[\t\n\x0B\x0C\r \xA0\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]";

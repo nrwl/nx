@@ -1,5 +1,5 @@
 use super::*;
-use crate::native::tasks::js_value::OBJECT_PROTOTYPE;
+use nx_js_value::OBJECT_PROTOTYPE;
 
 fn entries(obj: &JsObject) -> Vec<(String, String)> {
     obj.entries().map(|(k, v)| (k, v.to_string())).collect()
@@ -258,13 +258,8 @@ fn fails_on_an_env_file_as_node_does() {
 /// `parity-corpora.spec.ts` keeps in step with JS, or `DOTENV_CORPUS`
 #[test]
 fn matches_the_npm_packages_on_a_corpus() {
-    let path = std::env::var("DOTENV_CORPUS").unwrap_or_else(|_| {
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/native/dotenv/fixtures/corpus.json"
-        )
-        .into()
-    });
+    let path = std::env::var("DOTENV_CORPUS")
+        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/corpus.json").into());
     let corpus: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let base: HashMap<String, String> = serde_json::from_value(corpus["base"].clone()).unwrap();

@@ -22,7 +22,6 @@ use super::{
 };
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
 use crate::native::db::initialize::initialize_db;
-use crate::native::tasks::js_value::JsValue;
 use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::task_io::{TaskInputInfo, TaskPidUpdate};
@@ -30,6 +29,7 @@ use crate::native::tasks::types::{TaskGraphEdge, TaskTarget};
 use crate::native::workspace::outputs_tracking::OutputFile;
 use napi::Either;
 use napi::bindgen_prelude::External;
+use nx_js_value::JsValue;
 
 /// Holds `hits` by hash, `(code, terminal output)`, and records each write
 #[derive(Default)]
