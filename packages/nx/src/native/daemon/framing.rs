@@ -11,14 +11,23 @@ pub const DEFAULT_MAX_MESSAGE_SIZE: u64 = 2 * 1024 * 1024 * 1024;
 
 /// What `NX_MAX_MESSAGE_SIZE` allows: a byte count, or 0 for no limit.
 pub fn max_message_size() -> u64 {
-    match std::env::var("NX_MAX_MESSAGE_SIZE") {
-        Ok(configured) if !configured.is_empty() => configured.parse().unwrap_or_else(|_| {
+    parse_max_message_size(std::env::var("NX_MAX_MESSAGE_SIZE").ok().as_deref())
+}
+
+/// Reads the limit as `getMaxMessageSize` does with `Number()`, so `1e6` and
+/// ` 100 ` mean the same on both sides of the socket.
+fn parse_max_message_size(configured: Option<&str>) -> u64 {
+    let Some(configured) = configured.filter(|c| !c.is_empty()) else {
+        return DEFAULT_MAX_MESSAGE_SIZE;
+    };
+    match configured.trim().parse::<f64>() {
+        Ok(bytes) if bytes.is_finite() && bytes >= 0.0 => bytes as u64,
+        _ => {
             tracing::warn!(
                 "NX_MAX_MESSAGE_SIZE must be a non-negative number of bytes, but was {configured:?}. Using the default of {DEFAULT_MAX_MESSAGE_SIZE}."
             );
             DEFAULT_MAX_MESSAGE_SIZE
-        }),
-        _ => DEFAULT_MAX_MESSAGE_SIZE,
+        }
     }
 }
 
@@ -103,6 +112,23 @@ pub fn is_json(payload: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn reads_the_size_limit_as_the_ts_client_does() {
+        assert_eq!(parse_max_message_size(None), DEFAULT_MAX_MESSAGE_SIZE);
+        assert_eq!(parse_max_message_size(Some("")), DEFAULT_MAX_MESSAGE_SIZE);
+        assert_eq!(parse_max_message_size(Some("1048576")), 1_048_576);
+        assert_eq!(parse_max_message_size(Some("1e6")), 1_000_000);
+        assert_eq!(parse_max_message_size(Some(" 100 ")), 100);
+        assert_eq!(parse_max_message_size(Some("0")), 0);
+        for invalid in ["-1", "ten", "Infinity", "NaN"] {
+            assert_eq!(
+                parse_max_message_size(Some(invalid)),
+                DEFAULT_MAX_MESSAGE_SIZE
+            );
+        }
+    }
+
     use super::*;
 
     async fn read(bytes: &[u8], max: u64) -> Result<Option<Vec<u8>>> {

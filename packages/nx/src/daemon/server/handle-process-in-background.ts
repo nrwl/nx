@@ -1,4 +1,3 @@
-import type { DaemonRequestOf } from '../generated/daemon-messages';
 import { serverLogger } from '../logger';
 import { getNxRequirePaths } from '../../utils/installation-directory';
 import { serializeResult } from '../socket-utils';
