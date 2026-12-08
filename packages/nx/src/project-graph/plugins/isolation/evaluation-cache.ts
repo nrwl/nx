@@ -55,8 +55,9 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
 /**
  * Reuses an isolated plugin's last result for each graph hook while nothing it
  * depended on has changed, so the plugin is not called and its worker is not
- * started. Each hook keeps its own few most recent entries, so returning to an
- * earlier state hits again. What a result depended on:
+ * started. Each hook keeps an entry for each of its few most recent keys, so
+ * returning to an earlier key (for example a different nx.json or environment)
+ * can hit again. What a result depended on:
  *
  * - the plugin's identity and options, `nx.json`, the `NX_*` environment and
  *   the variables the worker read, or the whole environment once it enumerated
@@ -737,9 +738,14 @@ export class LoadResultCache<T> {
 
 const MAX_ENTRIES = 4;
 
+/** What `randomUUID` names a stored result, so no other path is read. */
+const RESULT_ID = /^[0-9a-f-]{36}$/;
+
 /**
  * One stored entry in a hook's index. Its result lives in a file of its own,
- * written under a fresh id for that entry and read only when the entry holds.
+ * written under a fresh id for that entry. Lookups read it once the entry
+ * holds, and a dependencies store reads the newest one to carry forward the
+ * files it processed.
  */
 interface HookEntry extends Fingerprints {
   key: string;
@@ -1016,7 +1022,7 @@ class HookCache<T, Extra extends object = object> {
 
   /** The stored result for an entry, or `undefined` when it cannot be read. */
   protected readResult(entry: HookEntry): T | undefined {
-    if (!entry.resultId) return undefined;
+    if (!RESULT_ID.test(entry.resultId ?? '')) return undefined;
     try {
       return readJsonFile<{ result: T }>(this.resultPath(entry.resultId))
         .result;
@@ -1027,7 +1033,8 @@ class HookCache<T, Extra extends object = object> {
 
   /**
    * Removes this hook's result files that `keep` does not name, including
-   * ones a store cut short or another process left behind.
+   * ones a store cut short or another process left behind. A result another
+   * process has written but not yet indexed goes too, which costs it a miss.
    */
   private sweepResults(keep: Set<string>): void {
     let files: string[];
@@ -1405,7 +1412,15 @@ export class CreateDependenciesCache extends HookCache<
   ): Promise<boolean> {
     const previous = bypassedPluginCaches ? null : this.readEntry();
     // Carried forward like inputs: a plugin cache may have skipped the fields
-    // and the files it processed.
+    // and the files it processed. An entry whose result is gone has nothing to
+    // carry the files from, so this call is not stored.
+    const carried = previous ? this.readResult(previous) : null;
+    if (previous && !carried) {
+      logger.verbose(
+        `[plugin-evaluation-cache] not caching ${this.plugin}: the result it would carry forward could not be read`
+      );
+      return false;
+    }
     const fields = [
       ...new Set([...(previous?.contextFields ?? []), ...contextFields]),
     ];
@@ -1421,7 +1436,7 @@ export class CreateDependenciesCache extends HookCache<
     // A pair for a file missing from the file map fails every lookup while the
     // file stays missing, so it is dropped.
     const processed = new Map(
-      ((previous && this.readResult(previous)?.processed) ?? []).filter(
+      (carried?.processed ?? []).filter(
         ([file]) => fileMapHash(context, file) !== undefined
       )
     );
