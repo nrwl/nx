@@ -11,6 +11,11 @@ on:
         description: "PR Number - If set, a real release will be created for the branch associated with the given PR number. If blank, a dry-run of the currently selected branch will be performed."
         required: false
         type: number
+      allow_release_script_changes:
+        description: "PR releases only - Run the PR's own copies of the release scripts when they differ from master, instead of cancelling."
+        required: false
+        type: boolean
+        default: false
   release:
     types: [ published ]
 
@@ -113,6 +118,8 @@ jobs:
 
       - name: (PR Release Only) Ensure that release scripts have not changed in the PR being released
         if: ${{ steps.script.outputs.ref != '' }}
+        env:
+          ALLOW_RELEASE_SCRIPT_CHANGES: ${{ github.event.inputs.allow_release_script_changes }}
         run: |
           # List of files that must not change in PR releases
           FILES_TO_CHECK=(
@@ -122,8 +129,14 @@ jobs:
 
           for FILE in "${FILES_TO_CHECK[@]}"; do
             if ! cmp -s "latest-master-checkout/$FILE" "pr-branch-checkout/$FILE"; then
+              if [ "$ALLOW_RELEASE_SCRIPT_CHANGES" = "true" ]; then
+                echo "::warning::$FILE differs from latest master, and allow_release_script_changes is set, so the PR's copy is used."
+                git diff --no-index "latest-master-checkout/$FILE" "pr-branch-checkout/$FILE" || true
+                continue
+              fi
               echo "🛑 Error: The file $FILE is different on the ${{ steps.script.outputs.ref }} branch on ${{ steps.script.outputs.repo }} vs latest master on nrwl/nx, cancelling workflow."
               echo "If you did not modify the file, then you likely just need to rebase/merge latest master."
+              echo "If the PR changes it on purpose, rerun with allow_release_script_changes ticked."
               exit 1
             else
               echo "✅ The file $FILE is identical between the ${{ steps.script.outputs.ref }} branch on ${{ steps.script.outputs.repo }} and latest master on nrwl/nx."
