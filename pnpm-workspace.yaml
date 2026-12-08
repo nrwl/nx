@@ -73,6 +73,26 @@ overrides:
   '@nx/webpack@24.0.0-rc.1>mini-css-extract-plugin': 2.10.2
   '@nx/js@24.0.0-rc.1>source-map-support': 0.5.21
   karma-source-map-support@1.4.0>source-map-support: 0.5.21
+# Under pnpm's global virtual store, TypeScript only finds React types that are linked beside the package.
+packageExtensions:
+  '@headlessui/react':
+    peerDependencies:
+      '@types/react': '*'
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+  '@heroicons/react':
+    peerDependencies:
+      '@types/react': '*'
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+  '@nx/graph':
+    peerDependencies:
+      '@types/react': '*'
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
 onlyBuiltDependencies:
   - '@nestjs/core'
   - 'nx'
