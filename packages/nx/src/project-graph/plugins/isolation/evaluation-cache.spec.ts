@@ -1610,6 +1610,32 @@ describe('CreateDependenciesCache', () => {
       toProcess: Array<{ file: string; hash: string }>
     ) => ({ ...contextWith(files, toProcess), workspaceRoot: dir });
 
+    it('should miss when a file to process moves to another project', async () => {
+      const a = write('a/index.ts', 'import "b";');
+      const under = (projectFileMap: object) => ({
+        ...contextOf([a.data], [a.data]),
+        filesToProcess: { projectFileMap, nonProjectFiles: [] },
+      });
+      await cache.store(
+        under({ a: [a.data] }),
+        dependencies,
+        reads([input, a.path]),
+        later(),
+        true,
+        ['filesToProcess']
+      );
+
+      expect(await cache.lookup(under({ a: [a.data] }))).toEqual(dependencies);
+      expect(await cache.lookup(under({ b: [a.data] }))).toBeNull();
+      expect(await cache.lookup(under({ a: [a.data], b: [] }))).toBeNull();
+      expect(
+        await cache.lookup({
+          ...under({}),
+          filesToProcess: { projectFileMap: {}, nonProjectFiles: [a.data] },
+        })
+      ).toBeNull();
+    });
+
     it('should key them by their hashes rather than watch them', async () => {
       const a = write('a/index.ts', 'import "b";');
       const context = contextOf([a.data], [a.data]);
@@ -2067,6 +2093,9 @@ describe('portable entries', () => {
   it('should store workspace paths relative to the workspace', async () => {
     root.current = dir;
     writeFileSync(join(dir, 'config.js'), 'one');
+    const cacheDir = join(dataDir, 'plugin-evaluations');
+    mkdirSync(cacheDir, { recursive: true });
+    const before = new Set(readdirSync(cacheDir));
     const name = `plugin-${Math.random()}`;
     await new CreateNodesCache(name, 0, 'plugin').store(
       ['config.js'],
@@ -2076,11 +2105,15 @@ describe('portable entries', () => {
       later(),
       true
     );
-    const stored = readdirSync(join(dataDir, 'plugin-evaluations'))
-      .filter((f) => f.endsWith('.json'))
-      .map((f) => readFileSync(join(dataDir, 'plugin-evaluations', f), 'utf8'))
-      .find((f) => f.includes('"config.js"'));
-    expect(stored).toBeDefined();
+
+    // The index is the new file without a result id in its name.
+    const [index] = readdirSync(cacheDir).filter(
+      (f) => !before.has(f) && f.endsWith('.json') && !f.includes('-')
+    );
+    const stored = readFileSync(join(cacheDir, index), 'utf8');
+    expect(JSON.parse(stored).entries[0].inputs.map(([path]) => path)).toEqual([
+      'config.js',
+    ]);
     expect(stored).not.toContain(dir);
   });
 

@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   forget: vi.fn(),
   metadataLookup: vi.fn(),
   metadataStore: vi.fn(),
+  depsLookup: vi.fn(),
+  depsStore: vi.fn(),
 }));
 
 vi.mock('./read-tracing', async (importOriginal) => ({
@@ -66,6 +68,17 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
         return null;
       }
       store = mocks.evaluationStore;
+      forget = mocks.forget;
+    },
+    CreateDependenciesCache: class {
+      canCarryForward() {
+        return true;
+      }
+      hasEntry() {
+        return false;
+      }
+      lookup = mocks.depsLookup;
+      store = mocks.depsStore;
       forget = mocks.forget;
     },
     CreateMetadataCache: class {
@@ -212,6 +225,54 @@ describe('IsolatedPlugin caches', () => {
       ).rejects.toThrow('boom');
 
       expect(mocks.forget).toHaveBeenCalled();
+    });
+  });
+
+  describe('a createDependencies call', () => {
+    const call = async (plugin: IsolatedPlugin) => {
+      const sendRequest = vi.spyOn(plugin as any, 'sendRequest');
+      sendRequest.mockResolvedValue({
+        success: true,
+        dependencies: [],
+        envReads: noEnv,
+      });
+      await plugin.createDependencies!({
+        nxJsonConfiguration: {},
+        workspaceRoot: '/root',
+      } as any);
+      return sendRequest;
+    };
+
+    it('is cached for a plugin without createMetadata', async () => {
+      const plugin = await loadPlugin({
+        createNodesPattern: undefined,
+        hasCreateDependencies: true,
+      });
+      mocks.depsLookup.mockResolvedValue(null);
+      mocks.depsStore.mockResolvedValue(true);
+
+      await call(plugin);
+
+      expect(mocks.depsLookup).toHaveBeenCalled();
+      expect(mocks.depsStore).toHaveBeenCalled();
+    });
+
+    it('runs the plugin when createMetadata can read the state it leaves', async () => {
+      const plugin = await loadPlugin({
+        createNodesPattern: undefined,
+        hasCreateDependencies: true,
+        hasCreateMetadata: true,
+      });
+      mocks.depsLookup.mockResolvedValue([]);
+
+      const sendRequest = await call(plugin);
+
+      expect(mocks.depsLookup).not.toHaveBeenCalled();
+      expect(mocks.depsStore).not.toHaveBeenCalled();
+      expect(sendRequest).toHaveBeenCalledWith(
+        'createDependencies',
+        expect.anything()
+      );
     });
   });
 
