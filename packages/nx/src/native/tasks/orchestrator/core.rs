@@ -20,6 +20,7 @@ use crate::native::cache::http_remote_cache::HttpRemoteCache;
 use crate::native::hasher::hash_array;
 use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
+use crate::native::tasks::task_io::TaskInputInfo;
 use crate::native::tasks::types::TaskTarget;
 use crate::native::workspace::outputs_tracking::OutputFile;
 
@@ -94,6 +95,8 @@ pub struct TaskStatic {
     /// `!pipeOutputCapture`: under `NX_NATIVE_COMMAND_RUNNER=false`, its fork
     /// writes its own output
     pub direct_output: bool,
+    /// Its target's `ultracache.mode` is `off`, so no one hears its pid
+    pub ultracache_off: bool,
     /// What `getReadyWhenInputs` reads, when JSON carries it exactly
     pub ready_when: Option<Arc<ReadyWhenInputs>>,
 }
@@ -622,6 +625,19 @@ impl Orchestrator {
         idxs.iter().map(|&i| self.id(i)).collect()
     }
 
+    /// The pid half of `registerTaskProcessStart`
+    async fn task_process_started(&self, id: &str, pid: u32) -> anyhow::Result<()> {
+        if self.config.notify_task_pids
+            && self
+                .graph
+                .idx(id)
+                .is_some_and(|t| !self.statics[t].ultracache_off)
+        {
+            self.calls().task_process_started(id, pid).await?;
+        }
+        Ok(())
+    }
+
     pub fn task_idx(&self, id: &str) -> anyhow::Result<TaskIdx> {
         self.graph
             .idx(id)
@@ -1101,6 +1117,7 @@ impl Orchestrator {
             hashing.hash(ids, envs, collect_inputs)
         })
         .await?;
+        let mut inputs = vec![];
         let hashed = to_hash
             .iter()
             .map(|&t| {
@@ -1109,17 +1126,25 @@ impl Orchestrator {
                     .remove(id)
                     .ok_or_else(|| anyhow!("The native hasher returned no hash for {id}"))?;
                 let command = self.statics[t].command_hash.clone().unwrap_or_default();
+                if let Some(task_inputs) = hash.inputs {
+                    inputs.push(TaskInputInfo {
+                        task_id: id.to_string(),
+                        inputs: task_inputs,
+                    });
+                }
                 Ok(HashedTask {
                     task_id: id.to_string(),
                     // `createHashDetails`
                     value: hash_array(vec![Some(hash.value), Some(command.clone())]),
                     command,
                     details: hash.details,
-                    inputs: hash.inputs,
                 })
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
         self.calls().set_task_hashes(&hashed).await?;
+        for info in inputs {
+            self.host.task_inputs(info).await?;
+        }
         let mut st = self.st();
         for (&t, hashed) in to_hash.iter().zip(hashed) {
             st.hashes[t] = Some(hashed.value);

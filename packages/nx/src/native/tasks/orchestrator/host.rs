@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::graph::OrchestratorTask;
 use super::terminal::{Entry, LogLevel};
+use crate::native::tasks::task_io::{TaskInputInfo, TaskPidUpdate};
 use crate::native::workspace::outputs_tracking::OutputFile;
 
 /// A task's hash after `processTask`, or why processing it failed
@@ -28,6 +29,13 @@ pub trait Host {
 
     /// Queues text for the terminal, in order with everything else written
     fn terminal(&self, entry: Entry<'_>);
+
+    /// Resolves once `task_io`'s pid subscribers have heard it
+    fn task_process_started(&self, update: TaskPidUpdate)
+    -> LocalBoxFuture<'_, anyhow::Result<()>>;
+
+    /// Resolves once `task_io`'s input subscribers have heard it
+    fn task_inputs(&self, info: TaskInputInfo) -> LocalBoxFuture<'_, anyhow::Result<()>>;
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -122,7 +130,6 @@ pub struct HashedTask {
     pub command: String,
     /// `hashDetails.nodes`
     pub details: Value,
-    pub inputs: Option<Value>,
 }
 
 /// A result written to the local cache, for JS to finish: the outputs notice,
@@ -491,13 +498,14 @@ impl HostCalls<'_> {
         self.call_unit("exitProcess", json!({ "code": code })).await
     }
 
-    /// Tells `TaskIOService`'s pid subscribers about a spawned task
+    /// Tells `task_io`'s pid subscribers about a spawned task
     pub async fn task_process_started(&self, task_id: &str, pid: u32) -> anyhow::Result<()> {
-        self.call_unit(
-            "taskProcessStarted",
-            json!({ "taskId": task_id, "pid": pid }),
-        )
-        .await
+        self.0
+            .task_process_started(TaskPidUpdate {
+                task_id: task_id.to_string(),
+                pid,
+            })
+            .await
     }
 
     /// Prints the invocation loop and exits the process
