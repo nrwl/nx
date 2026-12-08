@@ -3,7 +3,6 @@
 //! file counts as changed whenever it is in the diff. Each is read at both
 //! revisions only when some instruction asks about it.
 
-use ignore::gitignore::Gitignore;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
@@ -18,7 +17,7 @@ use crate::native::tasks::types::JsonFileSetInput;
 use crate::native::utils::command::create_command;
 use crate::native::utils::json_diff::{MODIFIED, Ordered, json_changes, parse_ordered};
 use crate::native::utils::path::normalize_js_path;
-use crate::native::walker::create_walker;
+use crate::native::workspace::types::ProjectFiles;
 
 const ROOT_TSCONFIG_FILES: [&str; 2] = ["tsconfig.base.json", "tsconfig.json"];
 
@@ -39,8 +38,12 @@ pub(crate) struct ChangedContents<'a> {
     selective: bool,
     json: OnceCache<Option<Vec<Vec<String>>>>,
     ts_config: OnceLock<TsConfigTouch>,
-    /// Per folder, the names of the files directly in it, by kind.
-    folders: OnceCache<HashMap<String, HashSet<String>>>,
+    /// Each project's files in Nx's file map, the lists the folder-state
+    /// hash reads. Unset when the caller has none, and then any change
+    /// counts as moving its folder's state.
+    project_files: Option<&'a ProjectFiles>,
+    /// Per project, per folder, the names of the files directly in it, by kind.
+    folders: OnceCache<HashMap<String, HashMap<String, HashSet<String>>>>,
     changed: OnceLock<HashSet<String>>,
 }
 
@@ -67,6 +70,7 @@ impl Default for ChangedContents<'_> {
             selective: false,
             json: OnceCache::new(),
             ts_config: OnceLock::new(),
+            project_files: None,
             folders: OnceCache::new(),
             changed: OnceLock::new(),
         }
@@ -79,6 +83,7 @@ impl<'a> ChangedContents<'a> {
         workspace_root: &'a str,
         revisions: Option<&'a FileRevisions>,
         changed_files: &'a [String],
+        project_files: Option<&'a ProjectFiles>,
         selective: bool,
     ) -> Self {
         Self {
@@ -91,6 +96,7 @@ impl<'a> ChangedContents<'a> {
             selective,
             json: OnceCache::new(),
             ts_config: OnceLock::new(),
+            project_files,
             folders: OnceCache::new(),
             changed: OnceLock::new(),
         }
@@ -101,12 +107,30 @@ impl<'a> ChangedContents<'a> {
     /// its kind in the folder changed: the kind may be new. A deleted one when
     /// no file of its kind is left. An edit to the only file of its kind
     /// counts too, since the diff does not say whether the file is new.
-    pub(crate) fn moves_folder_state(&self, file: &str) -> bool {
-        let (folder, name) = file.rsplit_once('/').unwrap_or(("", file));
-        let Ok(folder_kinds) = self.folders.get_or_try_init(folder.to_string(), || {
-            Ok::<_, Infallible>(self.files.kinds_in(folder))
+    /// Folders are read from `owner`'s files in the file map, as the hash
+    /// reads them, never from disk.
+    pub(crate) fn moves_folder_state(&self, owner: &str, file: &str) -> bool {
+        let Some(project_files) = self.project_files else {
+            return true;
+        };
+        let Ok(folders) = self.folders.get_or_try_init(owner.to_string(), || {
+            let mut folders: HashMap<String, HashMap<String, HashSet<String>>> = HashMap::new();
+            for data in project_files.get(owner).into_iter().flatten() {
+                let (folder, name) = data.file.rsplit_once('/').unwrap_or(("", &data.file));
+                folders
+                    .entry(folder.to_string())
+                    .or_default()
+                    .entry(file_kind(name).to_string())
+                    .or_default()
+                    .insert(name.to_string());
+            }
+            Ok::<_, Infallible>(folders)
         });
-        let Some(names) = folder_kinds.get(file_kind(name)) else {
+        let (folder, name) = file.rsplit_once('/').unwrap_or(("", file));
+        let Some(names) = folders
+            .get(folder)
+            .and_then(|kinds| kinds.get(file_kind(name)))
+        else {
             return true;
         };
         if !names.contains(name) {
@@ -205,46 +229,6 @@ impl<'a> ChangedContents<'a> {
 }
 
 impl Revisions<'_> {
-    /// The files directly in `folder` that Nx's file map holds, by kind: the
-    /// walk that builds the file map, from the workspace's ignore files.
-    fn kinds_in(&self, folder: &str) -> HashMap<String, HashSet<String>> {
-        let directory = self.workspace_root.join(folder);
-        let mut walker = create_walker(&directory, true);
-        walker.max_depth(Some(1));
-        // The walk reads the folder's own `.nxignore`, not those of the folders
-        // above it, which the file map's walk from the root applies.
-        let mut above = vec![self.workspace_root.to_path_buf()];
-        if let Some((parents, _)) = folder.rsplit_once('/') {
-            for part in parents.split('/') {
-                let next = above.last().unwrap().join(part);
-                above.push(next);
-            }
-        }
-        let nx_ignores: Vec<Gitignore> = above
-            .iter()
-            .map(|dir| Gitignore::new(dir.join(".nxignore")).0)
-            .collect();
-        let mut kinds: HashMap<String, HashSet<String>> = HashMap::new();
-        for entry in walker.build().flatten() {
-            if entry.depth() != 1
-                || !entry.file_type().is_some_and(|t| t.is_file())
-                || nx_ignores.iter().any(|ignore| {
-                    ignore
-                        .matched_path_or_any_parents(entry.path(), false)
-                        .is_ignore()
-                })
-            {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            kinds
-                .entry(file_kind(&name).to_string())
-                .or_default()
-                .insert(name);
-        }
-        kinds
-    }
-
     /// Both versions of `file`, or `None` when there is no diff to read or a
     /// version is missing.
     fn both(&self, file: &str) -> Option<(Vec<u8>, Vec<u8>)> {
@@ -564,7 +548,7 @@ mod tests {
             head: head.map(String::from),
         };
         let graph = graph_of_roots(&[]);
-        ChangedContents::new(&graph, root, Some(&revisions), &[], false)
+        ChangedContents::new(&graph, root, Some(&revisions), &[], None, false)
             .json_file_changed("package.json", &version_only())
     }
 

@@ -96,9 +96,9 @@ impl<'a> ChangedFiles<'a> {
     }
 
     /// Indices of the files under `root` (`.` for the workspace) that the
-    /// project owning `root` owns. None when no project owns `root`, matching
-    /// the hasher, which gives such a folder an empty state.
-    fn in_folder(&self, root: &str) -> Vec<usize> {
+    /// project owning `root` owns, with that owner. None when no project owns
+    /// `root`, matching the hasher, which gives such a folder an empty state.
+    fn in_folder(&self, root: &str) -> Vec<(&'a str, usize)> {
         let prefix = match root {
             "." => String::new(),
             root => format!("{root}/"),
@@ -109,7 +109,7 @@ impl<'a> ChangedFiles<'a> {
                 .candidates(Some(owner))
                 .iter()
                 .filter(under)
-                .copied()
+                .map(|&i| (owner, i))
                 .collect(),
             None => Vec::new(),
         }
@@ -496,7 +496,8 @@ fn instruction_matches_detail(
             let moved: Vec<usize> = changed
                 .in_folder(root)
                 .into_iter()
-                .filter(|&i| contents.moves_folder_state(&changed.files[i]))
+                .filter(|&(owner, i)| contents.moves_folder_state(owner, &changed.files[i]))
+                .map(|(_, i)| i)
                 .take(if detail { usize::MAX } else { 1 })
                 .collect();
             Ok(of_files(
@@ -525,6 +526,8 @@ mod tests {
     use super::*;
     use crate::native::tasks::types::InstructionPool;
     use crate::native::test_utils::{graph_of_roots as graph, hash_plans, strings};
+    use crate::native::types::FileData;
+    use crate::native::workspace::types::ProjectFiles;
     use std::sync::Arc;
 
     /// The tasks with any input match: what selection treats as touched.
@@ -655,36 +658,43 @@ mod tests {
     #[test]
     fn the_folder_state_is_touched_only_by_a_change_that_can_move_it() {
         let g = graph(&[("a", "libs/a"), ("nested", "libs/a/nested")]);
-        let dir = assert_fs::TempDir::new().unwrap();
-        for file in [
-            "libs/a/project.json",
-            "libs/a/eslint.config.mjs",
-            "libs/a/src/a.ts",
-            "libs/a/src/b.ts",
-            "libs/a/new/c.ts",
-            "libs/a/new/d.ts",
-            "libs/a/lib/out.js",
-            "libs/a/lib/new.js",
-            "libs/a/gen/out.mjs",
-            "libs/a/gen/new.mjs",
-            "libs/a/nested/x.ts",
-        ] {
-            let path = dir.path().join(file);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, "").unwrap();
-        }
-        std::fs::write(dir.path().join(".nxignore"), "libs/a/lib/out.js\n").unwrap();
-        std::fs::write(dir.path().join("libs/a/.nxignore"), "gen/out.mjs\n").unwrap();
-        let root = dir.path().to_str().unwrap();
+        // The file map: `libs/a/lib/out.js` and `libs/a/gen/out.mjs` are
+        // ignored, so they are not in it.
+        let files = |paths: &[&str]| -> Vec<FileData> {
+            paths
+                .iter()
+                .map(|file| FileData {
+                    file: file.to_string(),
+                    hash: String::new(),
+                })
+                .collect()
+        };
+        let project_files: ProjectFiles = HashMap::from([
+            (
+                "a".to_string(),
+                files(&[
+                    "libs/a/project.json",
+                    "libs/a/eslint.config.mjs",
+                    "libs/a/src/a.ts",
+                    "libs/a/src/b.ts",
+                    "libs/a/new/c.ts",
+                    "libs/a/new/d.ts",
+                    "libs/a/lib/new.js",
+                    "libs/a/gen/new.mjs",
+                ]),
+            ),
+            ("nested".to_string(), files(&["libs/a/nested/x.ts"])),
+        ]);
         let p = plans(
             "a:build",
             vec![HashInstruction::FolderState("libs/a".into())],
         );
-        let touched = |changed: &[&str]| {
+        let touched_with = |changed: &[&str], files: Option<&ProjectFiles>| {
             let changed = strings(changed);
-            let contents = ChangedContents::new(&g, root, None, &changed, false);
+            let contents = ChangedContents::new(&g, "", None, &changed, files, false);
             sorted(touched_tasks(&g, &p, &changed, &[], &no_externals(), &contents).unwrap())
         };
+        let touched = |changed: &[&str]| touched_with(changed, Some(&project_files));
 
         // The only file of its kind in its folder: the kind may be new.
         assert_eq!(touched(&["libs/a/eslint.config.mjs"]), vec!["a:build"]);
@@ -704,6 +714,8 @@ mod tests {
         // Nested projects and other folders have their own state.
         assert!(touched(&["libs/a/nested/x.ts"]).is_empty());
         assert!(touched(&["README.md"]).is_empty());
+        // Without a file map, any change in the folder's project counts.
+        assert_eq!(touched_with(&["libs/a/src/a.ts"], None), vec!["a:build"]);
     }
 
     #[test]

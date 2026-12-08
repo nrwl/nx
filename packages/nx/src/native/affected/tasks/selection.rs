@@ -15,6 +15,7 @@ use super::touched::{ChangedExternals, InputMatches, TaskInputMatches, compute_i
 use crate::native::glob::build_glob_set;
 use crate::native::project_graph::types::ProjectGraph;
 use crate::native::tasks::types::{HashPlans, TaskGraph};
+use crate::native::workspace::types::ProjectFiles;
 
 #[napi(object)]
 pub struct AffectedTasksOptions {
@@ -87,12 +88,18 @@ pub fn affected_tasks(
     task_graph: TaskGraph,
     changed_files: Vec<String>,
     options: AffectedTasksOptions,
+    // Each project's files in the file map the hash reads, for the
+    // folder-state check. Unset when the caller has none: any change then
+    // counts as moving a folder's state.
+    #[napi(ts_arg_type = "ExternalObject<Record<string, Array<FileData>>> | undefined | null")]
+    project_files: Option<&External<Arc<ProjectFiles>>>,
 ) -> Result<AffectedTaskSelection> {
     Ok(compute_affected_task_selection(
         project_graph,
         hash_plans,
         &task_graph,
         &changed_files,
+        project_files.map(|files| files.as_ref().as_ref()),
         &options,
     )?)
 }
@@ -102,6 +109,7 @@ pub(crate) fn compute_affected_task_selection(
     hash_plans: &HashPlans,
     task_graph: &TaskGraph,
     changed_files: &[String],
+    project_files: Option<&ProjectFiles>,
     options: &AffectedTasksOptions,
 ) -> anyhow::Result<AffectedTaskSelection> {
     let start = Instant::now();
@@ -118,6 +126,7 @@ pub(crate) fn compute_affected_task_selection(
         &options.workspace_root,
         options.revisions.as_ref(),
         changed_files,
+        project_files,
         options.selectively_hash_ts_config,
     );
     let input_matches = compute_input_matches(
@@ -440,6 +449,7 @@ mod tests {
                 &plans,
                 &tasks(),
                 &strings(changed),
+                None,
                 &options(&[]),
             )
             .unwrap()
@@ -473,6 +483,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["packages/nx/package.json"]),
+            None,
             &options(&[]),
         )
         .unwrap();
@@ -495,6 +506,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["libs/removed/project.json"]),
+            None,
             &options,
         )
         .unwrap();
@@ -509,8 +521,9 @@ mod tests {
         let p = hash_plans(&[("a:build", vec![]), ("b:build", vec![])]);
         let tg = task_graph(&[("a:build", &[]), ("b:build", &[])], &[]);
         let deleted = "packages/nx/does-not-exist/project.json";
-        let s = compute_affected_task_selection(&g, &p, &tg, &strings(&[deleted]), &options(&[]))
-            .unwrap();
+        let s =
+            compute_affected_task_selection(&g, &p, &tg, &strings(&[deleted]), None, &options(&[]))
+                .unwrap();
         assert_eq!(s.affected, strings(&["a:build", "b:build"]));
     }
 
@@ -519,9 +532,15 @@ mod tests {
         let g = graph(&[("a", "libs/a")]);
         let p = hash_plans(&[("a:build", vec![])]);
         let tg = task_graph(&[("a:build", &[])], &[]);
-        let s =
-            compute_affected_task_selection(&g, &p, &tg, &[], &options(&["a:build", "gone:build"]))
-                .unwrap();
+        let s = compute_affected_task_selection(
+            &g,
+            &p,
+            &tg,
+            &[],
+            None,
+            &options(&["a:build", "gone:build"]),
+        )
+        .unwrap();
         assert_eq!(s.affected, strings(&["a:build"]));
     }
 
@@ -559,6 +578,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["libs/ui/src/index.ts"]),
+            None,
             &options(&[]),
         )
         .unwrap();
@@ -603,9 +623,15 @@ mod tests {
             ],
             &[("b:build", &["a:build"]), ("c:build", &["b:build"])],
         );
-        let s =
-            compute_affected_task_selection(&g, &p, &tg, &strings(&["libs/a/x.ts"]), &options(&[]))
-                .unwrap();
+        let s = compute_affected_task_selection(
+            &g,
+            &p,
+            &tg,
+            &strings(&["libs/a/x.ts"]),
+            None,
+            &options(&[]),
+        )
+        .unwrap();
         assert_eq!(s.affected, strings(&["a:build", "b:build", "c:build"]));
     }
 
@@ -658,6 +684,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["libs/lib/src/x.ts"]),
+            None,
             &options(&[]),
         )
         .unwrap();
@@ -715,6 +742,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["libs/ui/src/x.ts"]),
+            None,
             &options(&[]),
         )
         .unwrap();
@@ -781,6 +809,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["libs/lib/src/x.ts"]),
+            None,
             &options(&[]),
         )
         .unwrap();
@@ -838,6 +867,7 @@ mod tests {
                 &p,
                 &tg,
                 &strings(&["libs/lib/src/x.ts"]),
+                None,
                 &options(&[]),
             )
             .unwrap()
@@ -860,6 +890,7 @@ mod tests {
             p,
             tg,
             &strings(&["x.txt"]),
+            None,
             options,
         )
         .unwrap()
@@ -1037,6 +1068,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["x.txt"]),
+            None,
             &options,
         )
         .unwrap()
@@ -1059,10 +1091,11 @@ mod tests {
         let p = hash_plans(&[("a:build", vec![])]);
         let tg = task_graph(&[("a:build", &[])], &[]);
         let deleted = "packages/nx/does-not-exist/project.json";
-        let e = compute_affected_task_selection(&g, &p, &tg, &strings(&[deleted]), &options(&[]))
-            .unwrap()
-            .explanation
-            .unwrap();
+        let e =
+            compute_affected_task_selection(&g, &p, &tg, &strings(&[deleted]), None, &options(&[]))
+                .unwrap()
+                .explanation
+                .unwrap();
         assert_eq!(e.deleted_project_configs, strings(&[deleted]));
     }
 
@@ -1081,6 +1114,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["packages/nx/package.json"]),
+            None,
             &options(&[]),
         )
         .unwrap()
@@ -1107,6 +1141,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["x.txt"]),
+            None,
             &options,
         )
         .unwrap();
@@ -1128,6 +1163,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["x.txt"]),
+            None,
             &options,
         )
         .unwrap()

@@ -5,6 +5,8 @@ import { TaskGraph } from '../../config/task-graph';
 import {
   affectedTasks as nativeAffectedTasks,
   type AffectedTaskExplanation,
+  type ExternalObject,
+  type FileData,
   type FileRevisions,
   type UltracacheConfigurations,
 } from '../../native';
@@ -31,6 +33,7 @@ import {
   createProjectGraphAsync,
   readProjectsConfigurationFromProjectGraph,
 } from '../project-graph';
+import { getFileMap } from '../build-project-graph';
 import {
   calculateFileChanges,
   FileChange,
@@ -213,6 +216,7 @@ export async function computeAffectedTasks(
       touchedFiles: opts.touchedFiles,
       packageJson: opts.packageJson,
       ultracacheConfigurations,
+      projectFiles: getFileMap().rustReferences?.projectFiles,
     }
   );
   return {
@@ -261,10 +265,13 @@ async function matchAffectedTasks(
     ),
     packageJson,
     ultracacheConfigurations,
+    projectFiles,
   }: {
     touchedFiles?: FileChange[];
     packageJson?: any;
     ultracacheConfigurations?: UltracacheConfigurations;
+    /** Each project's files in the file map the hash reads, for the folder-state check. */
+    projectFiles?: ExternalObject<Record<string, FileData[]>>;
   } = {}
 ): Promise<{
   affectedTaskIds: Set<string>;
@@ -362,7 +369,8 @@ async function matchAffectedTasks(
     plans,
     taskGraph,
     request.changedFiles,
-    options
+    options,
+    projectFiles
   );
   // The run builds from the owning projects, so only their requested tasks
   // take the CLI overrides there; every other task is a dependency.
