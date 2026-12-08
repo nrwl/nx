@@ -15,6 +15,10 @@
     "withDeps": {
       "type": "boolean",
       "description": "Whether to install the browsers' system packages before the browsers. Defaults to true on Linux in CI, and to false otherwise. The default skips them when the user can't run apt-get as root without a password, or when Playwright's dry run succeeds without checking which are missing, as it always does before 1.60. When the dry run finds them all installed, true skips them too."
+    },
+    "onlyShell": {
+      "type": "boolean",
+      "description": "Whether to install only the Chromium headless shell, as `playwright install --only-shell` does, for tests that run Chromium headless. Needs Playwright 1.49 or later."
     }
   }
 }

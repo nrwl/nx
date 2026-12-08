@@ -77,12 +77,14 @@ When the jobs or machines match rows with different values, set it to `{ "withDe
 
 When the install commands name browsers, also list those names. For example, `playwright install --with-deps chromium webkit` becomes `{ "browsers": ["chromium", "webkit"] }`. When jobs name different browsers, list all of them. When a job names none, leave `browsers` out.
 
+When every install command uses `--only-shell`, also set `"onlyShell": true`. For example, `playwright install --only-shell chromium` becomes `{ "withDeps": false, "browsers": ["chromium"], "onlyShell": true }`. When only some of them use it, leave `onlyShell` out.
+
 Keep `false` in every other case, including these:
 
 - CI runs Playwright targets, and at least one of the jobs or machines has no install you can find.
 - The image tag has another version than the installed `@playwright/test`.
 - An install command names `chrome`, `msedge` or another Chrome or Edge channel.
-- An install command uses a flag other than `--with-deps`.
+- An install command uses a flag other than `--with-deps` or `--only-shell`.
 - You can't read the browser names from the files, for example because they come from a variable that is set elsewhere.
 
 ## Step 3: turn the task on

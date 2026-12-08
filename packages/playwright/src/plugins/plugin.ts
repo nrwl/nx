@@ -116,6 +116,11 @@ interface InstallBrowsersOptions {
    * skips them too.
    */
   withDeps?: boolean;
+  /**
+   * Whether to install only the Chromium headless shell, as
+   * `playwright install --only-shell` does. Needs Playwright 1.49 or later.
+   */
+  onlyShell?: boolean;
 }
 
 interface NormalizedInstallBrowsersOptions extends InstallBrowsersOptions {
@@ -832,6 +837,7 @@ function buildInstallBrowsersTargets({
   targetName,
   browsers,
   withDeps,
+  onlyShell,
 }: NormalizedInstallBrowsersOptions): Record<string, TargetConfiguration> {
   return {
     [targetName]: {
@@ -840,6 +846,7 @@ function buildInstallBrowsersTargets({
       options: {
         ...(browsers === undefined ? {} : { browsers }),
         ...(withDeps === undefined ? {} : { withDeps }),
+        ...(onlyShell === undefined ? {} : { onlyShell }),
       },
       metadata: {
         technologies: ['playwright'],

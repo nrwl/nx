@@ -4388,12 +4388,13 @@ module.exports = {};`,
       }
     });
 
-    it('uses the configured target name, browsers and withDeps', async () => {
+    it('uses the configured target name, browsers, withDeps and onlyShell', async () => {
       const [a, , root] = await inferProjects({
         installBrowsers: {
           targetName: 'install-browsers',
           browsers: ['chromium', 'msedge'],
           withDeps: false,
+          onlyShell: true,
         },
       });
 
@@ -4402,6 +4403,7 @@ module.exports = {};`,
       expect(targets['install-browsers'].options).toEqual({
         browsers: ['chromium', 'msedge'],
         withDeps: false,
+        onlyShell: true,
       });
       expect(a['apps/a-e2e'].targets['e2e'].dependsOn).toEqual([
         { projects: ['directory:.'], target: 'install-browsers' },
