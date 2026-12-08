@@ -20,9 +20,12 @@ import { output } from '../src/utils/output';
 import {
   getNxInstallationPath,
   getNxRequirePaths,
+  resolveNxBinFrom,
 } from '../src/utils/installation-directory';
-import { major } from 'semver';
+// Not the semver index: it loads 40 more modules, and `nx --version` runs this.
+import major = require('semver/functions/major');
 import { stripIndents } from '../src/utils/strip-indents';
+import { loadWorkspaceEnv } from './workspace-env';
 import { execSync } from 'child_process';
 import { createRequire } from 'module';
 import { extname, join } from 'path';
@@ -36,6 +39,10 @@ import '../src/utils/perf-logging';
 
 const isTsExt = extname(__filename).endsWith('.ts');
 const pathToPkgJson = isTsExt ? '../package.json' : '../../package.json';
+
+declare global {
+  var GLOBAL_NX_VERSION: string | null | undefined;
+}
 
 async function main() {
   // Tab-completion fast path. Bare env-var read so nothing runs before
@@ -77,22 +84,7 @@ async function main() {
   // --version doesn't need any env / daemon / analytics state — skip dotenv
   // loading (and the heavy modules it would pull in).
   if (workspace && process.argv[2] !== '--version') {
-    const { workspaceDataDirectoryForWorkspace } =
-      await import('../src/utils/cache-directory.js');
-    process.report.reportOnFatalError = true;
-    process.report.directory = workspaceDataDirectoryForWorkspace(
-      workspace.dir
-    );
-
-    const { loadRootEnvFiles } = await import('../src/utils/dotenv.js');
-    performance.mark('loading dotenv files:start');
-    loadRootEnvFiles(workspace.dir);
-    performance.mark('loading dotenv files:end');
-    performance.measure(
-      'loading dotenv files',
-      'loading dotenv files:start',
-      'loading dotenv files:end'
-    );
+    await loadWorkspaceEnv(workspace.dir);
   }
 
   // new is a special case because there is no local workspace to load
@@ -124,15 +116,10 @@ async function main() {
       (Symbol as any).observable = Symbol('observable polyfill');
 
     // Make sure that a local copy of Nx exists in workspace
-    let localNx: string;
-    try {
-      localNx = workspace && resolveNx(workspace);
-    } catch {
-      localNx = null;
-    }
+    const localNx = workspace && tryResolveNx(workspace);
 
     const isLocalInstall =
-      localNx === resolveNx(null) || localNx === __filename;
+      !!localNx && (localNx === tryResolveNx(null) || localNx === __filename);
     const { LOCAL_NX_VERSION, GLOBAL_NX_VERSION } = determineNxVersions(
       localNx,
       workspace,
@@ -188,7 +175,7 @@ async function main() {
   }
 }
 
-function handleNoWorkspace(globalNxVersion?: string) {
+function handleNoWorkspace(globalNxVersion: string | null) {
   output.log({
     title: `The current directory isn't part of an Nx workspace.`,
     bodyLines: [
@@ -210,8 +197,8 @@ function handleNoWorkspace(globalNxVersion?: string) {
 }
 
 function handleNxVersionCommand(
-  LOCAL_NX_VERSION: string,
-  GLOBAL_NX_VERSION: string
+  LOCAL_NX_VERSION: string | null,
+  GLOBAL_NX_VERSION: string | null
 ) {
   console.log(stripIndents`Nx Version:
       - Local: ${LOCAL_NX_VERSION ? 'v' + LOCAL_NX_VERSION : 'Not found'}
@@ -220,13 +207,12 @@ function handleNxVersionCommand(
 }
 
 function determineNxVersions(
-  localNx: string,
-  workspace: WorkspaceTypeAndRoot,
+  localNx: string | null,
+  workspace: WorkspaceTypeAndRoot | null,
   isLocalInstall: boolean
 ) {
-  const LOCAL_NX_VERSION: string | null = localNx
-    ? getLocalNxVersion(workspace)
-    : null;
+  const LOCAL_NX_VERSION: string | null =
+    localNx && workspace ? getLocalNxVersion(workspace) : null;
   const GLOBAL_NX_VERSION: string | null = isLocalInstall
     ? null
     : require(pathToPkgJson).version;
@@ -240,20 +226,24 @@ function resolveNx(workspace: WorkspaceTypeAndRoot | null) {
   const globalsRoot = join(__dirname, '../../../../');
   const root = workspace ? workspace.dir : globalsRoot;
 
-  // Use createRequire to resolve from outside the nx package,
-  // avoiding self-referencing caused by the exports field
   // prefer Nx installed in .nx/installation
   try {
     const installPath = getNxInstallationPath(root);
     if (existsSync(installPath)) {
-      const installRequire = createRequire(join(installPath, 'package.json'));
-      return installRequire.resolve('nx/bin/nx.js');
+      return resolveNxBinFrom(installPath, root);
     }
   } catch {}
 
   // check for root install
-  const rootRequire = createRequire(join(root, 'package.json'));
-  return rootRequire.resolve('nx/bin/nx.js');
+  return resolveNxBinFrom(root);
+}
+
+function tryResolveNx(workspace: WorkspaceTypeAndRoot | null): string | null {
+  try {
+    return resolveNx(workspace);
+  } catch {
+    return null;
+  }
 }
 
 function isNxCloudCommand(command: string): boolean {
@@ -301,8 +291,8 @@ function handleMissingLocalInstallation(detectedWorkspaceRoot: string | null) {
  * Warns if out of date by 1 major version or more.
  */
 function warnIfUsingOutdatedGlobalInstall(
-  globalNxVersion: string,
-  localNxVersion?: string
+  globalNxVersion: string | null,
+  localNxVersion?: string | null
 ) {
   // Skip when Nx is recursively invoking itself.
   if (process.env.NX_CLI_SET) {
@@ -333,8 +323,8 @@ function warnIfUsingOutdatedGlobalInstall(
 }
 
 function checkOutdatedGlobalInstallation(
-  globalNxVersion?: string,
-  localNxVersion?: string
+  globalNxVersion: string | null,
+  localNxVersion?: string | null
 ) {
   // We aren't running a global install, so we can't know if its outdated.
   if (!globalNxVersion) {
@@ -373,7 +363,7 @@ function getLocalNxVersion(workspace: WorkspaceTypeAndRoot): string | null {
   return null;
 }
 
-function _getLatestVersionOfNx(): string {
+function _getLatestVersionOfNx(): string | null {
   try {
     return execSync('npm view nx@latest version', {
       windowsHide: true,
@@ -393,8 +383,8 @@ function _getLatestVersionOfNx(): string {
   }
 }
 
-const getLatestVersionOfNx = ((fn: () => string) => {
-  let cache: string = null;
+const getLatestVersionOfNx = ((fn: () => string | null) => {
+  let cache: string | null = null;
   return () => cache || (cache = fn());
 })(_getLatestVersionOfNx);
 

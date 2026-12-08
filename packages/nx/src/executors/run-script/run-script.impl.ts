@@ -6,7 +6,9 @@ import {
   createPseudoTerminal,
   PseudoTerminal,
 } from '../../tasks-runner/pseudo-terminal';
+import { hasExited, whenStdioClosed } from '../../utils/child-process';
 import { getPackageManagerCommand } from '../../utils/package-manager';
+import { wrapArgIntoQuotesIfNeeded } from '../../utils/shell-quoting';
 
 export interface RunScriptOptions {
   script: string;
@@ -19,7 +21,13 @@ export default async function (
 ) {
   const pm = getPackageManagerCommand();
   try {
-    let command = pm.run(options.script, options.__unparsed__.join(' '));
+    if (!context.projectName) {
+      throw new Error('run-script requires a project');
+    }
+    let command = pm.run(
+      options.script,
+      options.__unparsed__.map(wrapArgIntoQuotesIfNeeded).join(' ')
+    );
     let cwd = path.join(
       context.root,
       context.projectsConfigurations.projects[context.projectName].root
@@ -49,7 +57,7 @@ export default async function (
 function nodeProcess(
   command: string,
   cwd: string,
-  env: Record<string, string>
+  env: NodeJS.ProcessEnv
 ): Promise<void> {
   return new Promise<void>((res, rej) => {
     let cp = spawn(command, [], {
@@ -59,6 +67,8 @@ function nodeProcess(
       windowsHide: true,
     });
 
+    const stdioClosed = whenStdioClosed(cp);
+
     // Forward stdout/stderr to parent process
     cp.stdout.pipe(process.stdout);
     cp.stderr.pipe(process.stderr);
@@ -67,7 +77,9 @@ function nodeProcess(
       rej(error);
     });
 
-    cp.on('exit', (code) => {
+    cp.on('exit', async (code) => {
+      // The last stdout and stderr chunks can still be unread at 'exit'.
+      await stdioClosed;
       if (code === 0) {
         res();
       } else {
@@ -76,9 +88,13 @@ function nodeProcess(
     });
 
     const exitHandler = (signal: NodeJS.Signals) => {
-      if (cp && cp.pid && !cp.killed) {
+      // An exited child's pid is free for reuse, and its exit code decides
+      // the result, also when the kill is what made it exit.
+      if (cp && cp.pid && !cp.killed && !hasExited(cp)) {
         killProcessTreeGraceful(cp.pid, signal).finally(() => {
-          res();
+          if (!hasExited(cp)) {
+            res();
+          }
         });
       }
     };
@@ -92,7 +108,7 @@ function nodeProcess(
 async function ptyProcess(
   command: string,
   cwd: string,
-  env: Record<string, string>
+  env: NodeJS.ProcessEnv
 ) {
   const terminal = createPseudoTerminal();
   await terminal.init();

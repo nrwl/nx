@@ -22,6 +22,9 @@ export async function addReleaseConfigForTsSolution(
   projectConfiguration: ProjectConfiguration
 ): Promise<void> {
   const nxJson = readNxJson(tree);
+  if (!nxJson) {
+    throw new Error('Cannot find nx.json');
+  }
 
   const addPreVersionCommand = () => {
     const pmc = getPackageManagerCommand();
@@ -29,7 +32,7 @@ export async function addReleaseConfigForTsSolution(
     nxJson.release = {
       ...nxJson.release,
       version: {
-        preVersionCommand: `${pmc.dlx} nx run-many -t build`,
+        preVersionCommand: `${pmc.exec} nx run-many -t build`,
         ...nxJson.release?.version,
       },
     };

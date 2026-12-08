@@ -1,9 +1,12 @@
 import { ProjectGraph, ProjectGraphProjectNode } from '../config/project-graph';
 import {
-  getDependencyConfigs,
+  expandDependencyConfigSyntaxSugar,
+  getDependsOnEntries,
   getOutputs,
+  type NormalizedTargetDependencyConfig,
   interpolate,
   createTaskId,
+  normalizeDependencyConfigDefinition,
   removeTasksFromTaskGraph,
 } from './utils';
 import {
@@ -55,14 +58,14 @@ export class ProcessTasks {
   processTasks(
     projectNames: string[],
     targets: string[],
-    configuration: string,
+    configuration: string | undefined,
     overrides: Record<string, unknown>,
     excludeTaskDependencies: boolean
   ): string[] {
     for (const projectName of projectNames) {
       for (const target of targets) {
         const project = this.projectGraph.nodes[projectName];
-        if (targets.length === 1 || project.data.targets[target]) {
+        if (targets.length === 1 || project.data.targets?.[target]) {
           const resolvedConfiguration = this.resolveConfiguration(
             project,
             target,
@@ -124,7 +127,7 @@ export class ProcessTasks {
   processTask(
     task: Task,
     projectUsedToDeriveDependencies: string,
-    configuration: string,
+    configuration: string | undefined,
     overrides: Record<string, unknown>
   ): void {
     const seenKey = `${task.id}-${projectUsedToDeriveDependencies}`;
@@ -133,88 +136,119 @@ export class ProcessTasks {
     }
     this.seen.add(seenKey);
 
-    const dependencyConfigs = getDependencyConfigs(
+    const dependsOn = getDependsOnEntries(
       { project: task.target.project, target: task.target.target },
       this.extraTargetDependencies,
-      this.projectGraph,
-      this.allTargetNames
+      this.projectGraph
     );
-    for (const dependencyConfig of dependencyConfigs) {
-      const taskOverrides = createTaskOverrides(
-        dependencyConfig,
-        overrides,
-        task,
-        this.projectGraph
+    for (const entry of dependsOn) {
+      const expandedEntry = expandDependencyConfigSyntaxSugar(
+        entry,
+        this.projectGraph,
+        task.target.project
       );
-      if (dependencyConfig.projects) {
-        this.processTasksForMultipleProjects(
+      const dependencyConfigs = normalizeDependencyConfigDefinition(
+        expandedEntry,
+        task.target.project,
+        this.projectGraph,
+        this.allTargetNames
+      );
+      let matchedTask = false;
+      for (const dependencyConfig of dependencyConfigs) {
+        const taskOverrides = createTaskOverrides(
           dependencyConfig,
-          configuration,
+          overrides,
           task,
-          taskOverrides,
-          overrides
+          this.projectGraph
         );
-      } else if (dependencyConfig.dependencies) {
-        this.processTasksForDependencies(
-          projectUsedToDeriveDependencies,
-          dependencyConfig,
-          configuration,
-          task,
-          taskOverrides,
-          overrides
-        );
-      } else {
-        this.processTasksForSingleProject(
-          task,
-          task.target.project,
-          dependencyConfig,
-          configuration,
-          taskOverrides,
-          overrides
-        );
+        if (dependencyConfig.projects) {
+          matchedTask =
+            this.processTasksForMultipleProjects(
+              dependencyConfig,
+              configuration,
+              task,
+              taskOverrides,
+              overrides
+            ) || matchedTask;
+        } else if (dependencyConfig.dependencies) {
+          this.processTasksForDependencies(
+            projectUsedToDeriveDependencies,
+            dependencyConfig,
+            configuration,
+            task,
+            taskOverrides,
+            overrides
+          );
+        } else {
+          this.processTasksForSingleProject(
+            task,
+            task.target.project,
+            dependencyConfig,
+            configuration,
+            taskOverrides,
+            overrides
+          );
+        }
+      }
+
+      // The parser fills in the current project for strings like "build:prod".
+      const namesProjects =
+        typeof entry === 'string'
+          ? !!expandedEntry.projects &&
+            entry.startsWith(`${expandedEntry.projects[0]}:`)
+          : entry.projects !== undefined;
+      const misconfigured = namesProjects
+        ? !matchedTask
+        : !expandedEntry.dependencies &&
+          expandedEntry.target.includes(':') &&
+          !dependencyConfigs.some((c) =>
+            this.allTargetNames.includes(c.target)
+          );
+      if (misconfigured) {
+        output.warn({
+          title: `\`dependsOn\` is misconfigured for ${task.target.project}:${task.target.target}`,
+          bodyLines: [
+            `${typeof entry === 'string' ? `"${entry}"` : JSON.stringify(entry)} does not match any task.`,
+          ],
+        });
       }
     }
   }
 
   private processTasksForMultipleProjects(
-    dependencyConfig: TargetDependencyConfig,
-    configuration: string,
+    dependencyConfig: NormalizedTargetDependencyConfig,
+    configuration: string | undefined,
     task: Task,
     taskOverrides:
       | Record<string, unknown>
       | { __overrides_unparsed__: string[] },
     overrides: Record<string, unknown>
-  ) {
-    if (dependencyConfig.projects.length === 0) {
-      output.warn({
-        title: `\`dependsOn\` is misconfigured for ${task.target.project}:${task.target.target}`,
-        bodyLines: [
-          `Project patterns "${dependencyConfig.projects}" does not match any projects.`,
-        ],
-      });
-    }
+  ): boolean {
+    let matchedTask = false;
     for (const projectName of dependencyConfig.projects) {
-      this.processTasksForSingleProject(
-        task,
-        projectName,
-        dependencyConfig,
-        configuration,
-        taskOverrides,
-        overrides
-      );
+      matchedTask =
+        this.processTasksForSingleProject(
+          task,
+          projectName,
+          dependencyConfig,
+          configuration,
+          taskOverrides,
+          overrides
+        ) || matchedTask;
     }
+    return matchedTask;
   }
 
   private processTasksForSingleProject(
     task: Task,
     projectName: string,
     dependencyConfig: TargetDependencyConfig,
-    configuration: string,
+    configuration: string | undefined,
     taskOverrides:
       | Record<string, unknown>
       | { __overrides_unparsed__: string[] },
     overrides: Record<string, unknown>
-  ) {
+  ): boolean {
     const selfProject = this.projectGraph.nodes[
       projectName
     ] as ProjectGraphProjectNode;
@@ -256,13 +290,15 @@ export class ProcessTasks {
           this.dependencies[task.id].push({ id: selfTaskId });
         }
       }
+      return true;
     }
+    return false;
   }
 
   private processTasksForDependencies(
     projectUsedToDeriveDependencies: string,
     dependencyConfig: TargetDependencyConfig,
-    configuration: string,
+    configuration: string | undefined,
     task: Task,
     taskOverrides:
       | Record<string, unknown>
@@ -300,13 +336,13 @@ export class ProcessTasks {
         );
 
         const depTargetConfiguration =
-          this.projectGraph.nodes[depProject.name].data.targets[
+          this.projectGraph.nodes[depProject.name].data.targets?.[
             dependencyConfig.target
           ];
 
         if (task.id !== depTargetId) {
           this.recordEdge(task, depTargetId, taskOverrides);
-          if (depTargetConfiguration.continuous) {
+          if (depTargetConfiguration?.continuous) {
             this.addContinuousEdge(task, depTargetId, dependencyConfig);
           } else {
             this.dependencies[task.id].push({ id: depTargetId });
@@ -393,13 +429,14 @@ export class ProcessTasks {
     resolvedConfiguration: string | undefined,
     overrides: Record<string, unknown>
   ): Task {
-    if (!project.data.targets[target]) {
+    const targetConfiguration = project.data.targets?.[target];
+    if (!targetConfiguration) {
       throw new Error(
         `Cannot find configuration for task ${project.name}:${target}`
       );
     }
 
-    if (!project.data.targets[target].executor) {
+    if (!targetConfiguration.executor) {
       throw new Error(
         `Target "${project.name}:${target}" does not have an executor configured`
       );
@@ -427,10 +464,10 @@ export class ProcessTasks {
         qualifiedTarget,
         interpolatedOverrides
       ),
-      cache: project.data.targets[target].cache ?? false,
-      parallelism: project.data.targets[target].parallelism ?? true,
-      continuous: project.data.targets[target].continuous ?? false,
-      ultracache: project.data.targets[target].ultracache,
+      cache: targetConfiguration.cache ?? false,
+      parallelism: targetConfiguration.parallelism ?? true,
+      continuous: targetConfiguration.continuous ?? false,
+      ultracache: targetConfiguration.ultracache,
     };
   }
 
@@ -442,13 +479,11 @@ export class ProcessTasks {
     const defaultConfiguration =
       project.data.targets?.[target]?.defaultConfiguration;
     configuration ??= defaultConfiguration;
-    const resolved = projectHasTargetAndConfiguration(
-      project,
-      target,
-      configuration
-    )
-      ? configuration
-      : defaultConfiguration;
+    const resolved =
+      configuration !== undefined &&
+      projectHasTargetAndConfiguration(project, target, configuration)
+        ? configuration
+        : defaultConfiguration;
     // `createTaskId` drops an empty configuration, so the target must too.
     return resolved || undefined;
   }
@@ -564,12 +599,12 @@ function buildTaskGraph(
   };
 }
 
-function interpolateOverrides<T = any>(
-  args: T,
+function interpolateOverrides(
+  args: Record<string, unknown>,
   projectName: string,
   project: any
-): T {
-  const interpolatedArgs: T = { ...args };
+): Record<string, unknown> {
+  const interpolatedArgs: Record<string, unknown> = { ...args };
   Object.entries(interpolatedArgs).forEach(([name, value]) => {
     interpolatedArgs[name] =
       typeof value === 'string'
@@ -654,7 +689,7 @@ export function filterDummyTasks(dependencies: {
 export function getNonDummyDeps(
   currentEdge: TaskGraphEdge,
   dependencies: { [k: string]: TaskGraphEdge[] },
-  cycles?: Set<string>,
+  cycles?: Set<string> | null,
   seen: Set<string> = new Set()
 ): TaskGraphEdge[] {
   const currentTask = currentEdge.id;

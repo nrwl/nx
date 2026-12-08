@@ -42,6 +42,7 @@ export { findMatchingProjects } from './utils/find-matching-projects';
 export {
   createTargetDefaultsResults,
   readTargetDefaultsForTarget,
+  resolveApplicableTargetDefaults,
 } from './project-graph/utils/project-configuration/target-defaults';
 // Only the tree-bound checkers and their type cross the boundary. The
 // primitives they are built from carry preconditions a caller can violate - a
@@ -62,7 +63,10 @@ export {
   confirmationPrompt,
   type Choice as PromptChoice,
 } from './utils/prompt-helpers';
-export { combineOptionsForExecutor } from './utils/params';
+export {
+  combineOptionsForExecutor,
+  validateOptsAgainstSchema,
+} from './utils/params';
 export { sortObjectByKeys } from './utils/object-sort';
 export { stripIndent } from './utils/logger';
 export {
@@ -92,6 +96,38 @@ export {
   isTsEsmNamedExportLinkageError,
   requireWithTsconfigFallback,
 } from './plugins/js/utils/register';
+export {
+  getTypescriptBackend,
+  requireClassicTypescript,
+  unhandledTypescriptBackend,
+  useTemporaryTypescript,
+  withTypescriptApi,
+} from './plugins/js/utils/typescript-backend';
+export type { ApiTypescriptBackend } from './plugins/js/utils/typescript-backend';
+export {
+  addSyntheticLeadingComment,
+  getSyntaxErrors,
+  getTypescriptAst,
+  hasParseErrors,
+  printList,
+  printNode,
+  printNodeUpdate,
+  withSourceFileChecker,
+} from './plugins/js/utils/typescript-ast';
+export type {
+  SourceFileChecker,
+  SourceFileSymbol,
+  TypescriptAst,
+} from './plugins/js/utils/typescript-ast';
+export {
+  createTsModuleResolver,
+  parseTsConfigContent,
+  readTsConfig,
+  readTsConfigWithoutFiles,
+  transpileTypescript,
+} from './plugins/js/utils/typescript';
+export * as tsEnums from './plugins/js/utils/typescript-enums';
+export type { TsConfigHost } from './plugins/js/utils/typescript';
 export { interpolate } from './tasks-runner/utils';
 export {
   getEnvFilesForTask,
@@ -120,6 +156,17 @@ export {
 export { readYamlFile } from './utils/fileutils';
 export { globalSpinner } from './utils/spinner';
 export { signalToCode } from './utils/exit-codes';
+export { handleErrors } from './utils/handle-errors';
+export { computeJsonLineNumbers } from './utils/json';
+export {
+  checkCircularPath,
+  circularPathHasPair,
+  expandIgnoredCircularDependencies,
+  findFilesInCircularPath,
+  findFilesWithDynamicImports,
+  getPath,
+  pathExists,
+} from './project-graph/utils/project-graph-paths';
 export { handleImport } from './utils/handle-import';
 export { PluginCache, safeWriteFileCache } from './utils/plugin-cache-utils';
 export { emitPluginWorkerLog } from './project-graph/plugins/isolation/worker-streaming';
@@ -179,16 +226,22 @@ export {
   interpolateArgsIntoCommand,
   normalizeArgs as normalizeRunCommandsArgs,
 } from './executors/run-commands/run-commands.impl';
-export { FsTree } from './generators/tree';
+export { FsTree, flushChanges } from './generators/tree';
 export { getRelativeProjectJsonSchemaPath } from './generators/utils/project-configuration';
 export { hashFile } from './hasher/file-hasher';
 export { filterUsingGlobPatterns, getTargetInputs } from './hasher/task-hasher';
 export type { JsonInput } from './native';
 export {
+  FileLock,
+  IS_WASM,
   isAiAgent,
   killProcessTreeGraceful,
+  matchGlobPaths,
+  matchPluginFiles,
   readShebangHeaders,
+  unmatchedProjectPatterns,
 } from './native';
+export { transformProjectGraphForProjectMatching } from './native/transform-objects';
 export { killChildOnHostExit } from './utils/kill-child-on-host-exit';
 export { connectToNxCloud } from './nx-cloud/generators/connect-to-nx-cloud/connect-to-nx-cloud';
 export type { NxCloudOnBoardingStatus } from './nx-cloud/models/onboarding-status';
@@ -200,8 +253,10 @@ export { createNxCloudOnboardingURL } from './nx-cloud/utilities/url-shorten';
 export {
   createLockFile,
   generatePrunedDeployOutput,
-  getLockFileName,
+  hasTextBunLockfile,
 } from './plugins/js/lock-file/lock-file';
+export { getLockFileName } from './plugins/js/lock-file/lock-file-paths';
+export { readLockFileSnapshot } from './plugins/js/lock-file/lock-file-snapshot';
 export {
   createPackageJson,
   findProjectsNpmDependencies,
@@ -236,16 +291,21 @@ export {
   readPackageJson,
 } from './project-graph/file-utils';
 export type { FileMapCache } from './project-graph/nx-deps-cache';
-export { readFileMapCache } from './project-graph/nx-deps-cache';
+export {
+  readFileMapCache,
+  readSourceMapsCache,
+} from './project-graph/nx-deps-cache';
+export { findClosestMatches } from './utils/string-similarity';
 export { isNpmProject } from './project-graph/operators';
 export {
   buildProjectGraphAndSourceMapsWithoutDaemon,
   createProjectGraphAndSourceMapsAsync,
   handleProjectGraphError,
-  preventRecursionInGraphConstruction,
   readCachedProjectConfiguration,
 } from './project-graph/project-graph';
+export { preventRecursionInGraphConstruction } from './project-graph/prevent-recursion';
 export type { ProjectRootMappings } from './project-graph/utils/find-project-for-path';
+export { createFileMapUsingProjectGraph } from './project-graph/file-map-utils';
 export type { BatchResults } from './tasks-runner/batch/batch-messages';
 export type { CachedResult, TaskWithCachedResult } from './tasks-runner/cache';
 export { Cache } from './tasks-runner/cache';
@@ -295,9 +355,12 @@ export {
   isRelativePath,
   readFileIfExisting,
 } from './utils/fileutils';
-export { getLatestCommitSha } from './utils/git-utils';
+export { getLatestCommitSha, getVcsRemoteInfo } from './utils/git-utils';
 export { combineGlobPatterns, isGlobPattern } from './utils/globs';
-export { getNxRequirePaths } from './utils/installation-directory';
+export {
+  getNxRequirePaths,
+  resolveInstalledPackage,
+} from './utils/installation-directory';
 export { NX_PREFIX } from './utils/logger';
 export type {
   CLIErrorMessageConfig,
@@ -307,6 +370,18 @@ export type {
 } from './utils/output';
 export { orange } from './utils/output';
 export { getNxCloudUrl, isNxCloudUsed } from './utils/nx-cloud-utils';
+export {
+  homeDirIsDistinctFromSharedTmp,
+  NX_HOME_TMP_DIR,
+  NX_TMP_DIR,
+  NX_USER_TMP_DIR,
+} from './utils/nx-tmp-dir';
+export {
+  describeRefusal,
+  ensureOwnedPrivateDir,
+  ensureSafeSharedRoot,
+  isSafeAncestry,
+} from './utils/owned-private-dir';
 export type {
   PackageJson,
   PackageJsonDependencySection,
@@ -316,6 +391,7 @@ export {
   dropEmptyPeerDependencySections,
   movePeerDependencyToDependencies,
   relocatePrunedLocalPathSpec,
+  resolveWorkspaceModuleDependency,
   warnUnshippableLocalPathSpec,
 } from './plugins/js/lock-file/pruned-output';
 export type { PackageManagerCommands } from './utils/package-manager';
@@ -326,7 +402,7 @@ export { deriveGroupNameFromTarget } from './utils/plugins/atomizer-utils';
 export { findInstalledPlugins } from './utils/plugins/installed-plugins';
 export {
   findAllProjectNodeDependencies,
-  getSourceDirOfDependentProjects,
+  getProjectSourceRoot,
 } from './utils/project-graph-utils';
 export { quoteShellArg } from './utils/shell-quoting';
 export type { SyncGeneratorResult } from './utils/sync-generators';
@@ -341,3 +417,4 @@ export {
 export { setWorkspaceRoot, workspaceRootInner } from './utils/workspace-root';
 export { safeExecFileSync, safeSpawn } from './utils/safe-spawn';
 export { resolveStartupHost } from './tasks-runner/readiness/startup-host';
+export type { ProjectMetadata } from './config/workspace-json-project-json';

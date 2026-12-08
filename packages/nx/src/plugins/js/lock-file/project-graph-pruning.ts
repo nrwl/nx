@@ -1,4 +1,4 @@
-import { gte, satisfies } from 'semver';
+import { rcompare, satisfies, valid } from 'semver';
 import {
   ProjectGraph,
   ProjectGraphExternalNode,
@@ -16,6 +16,24 @@ import {
   uncontainLocalPathSpec,
 } from './pruned-output';
 
+export function getExternalNodes(
+  graph: Pick<ProjectGraph, 'externalNodes'>
+): Record<string, ProjectGraphExternalNode> {
+  if (!graph.externalNodes) {
+    throw new Error('The project graph has no external nodes.');
+  }
+  return graph.externalNodes;
+}
+
+/**
+ * The version a lockfile locks `packageName@range` to, when the package
+ * manager locks a range to one version for the whole workspace.
+ */
+export type LockedVersionResolver = (
+  packageName: string,
+  range: string
+) => string | undefined;
+
 /**
  * Prune project graph's external nodes and their dependencies
  * based on the pruned package.json
@@ -24,7 +42,8 @@ export function pruneProjectGraph(
   graph: ProjectGraph,
   prunedPackageJson: PackageJson,
   workspaceRootPath: string = workspaceRoot,
-  packageManager?: PackageManager
+  packageManager?: PackageManager,
+  resolveLockedVersion?: LockedVersionResolver
 ): ProjectGraph {
   const builder = new ProjectGraphBuilder();
   const workspacePackages = getWorkspacePackagesFromGraph(graph);
@@ -33,7 +52,8 @@ export function pruneProjectGraph(
     graph,
     workspacePackages,
     workspaceRootPath,
-    packageManager
+    packageManager,
+    resolveLockedVersion
   );
 
   addNodesAndDependencies(
@@ -71,7 +91,8 @@ function normalizeDependencies(
   graph: ProjectGraph,
   workspacePackages: Map<string, ProjectGraphProjectNode>,
   workspaceRootPath: string,
-  packageManager?: PackageManager
+  packageManager?: PackageManager,
+  resolveLockedVersion?: LockedVersionResolver
 ): {
   combinedDependencies: Record<string, string>;
   localPathNodes: ProjectGraphExternalNode[];
@@ -94,7 +115,7 @@ function normalizeDependencies(
   const manager = getCatalogManager(workspaceRootPath);
   Object.entries(combinedDependencies).forEach(
     ([packageName, versionRange]) => {
-      let resolvedVersionRange = versionRange;
+      let resolvedVersionRange: string | null = versionRange;
       if (manager?.isCatalogReference(versionRange)) {
         resolvedVersionRange = manager.resolveCatalogReference(
           workspaceRootPath,
@@ -108,24 +129,32 @@ function normalizeDependencies(
         }
       }
 
-      if (graph.externalNodes[`npm:${packageName}@${resolvedVersionRange}`]) {
+      const externalNodes = getExternalNodes(graph);
+      if (externalNodes[`npm:${packageName}@${resolvedVersionRange}`]) {
         combinedDependencies[packageName] = resolvedVersionRange;
         return;
       }
       if (
-        graph.externalNodes[`npm:${packageName}`] &&
-        graph.externalNodes[`npm:${packageName}`].data.version ===
+        externalNodes[`npm:${packageName}`] &&
+        externalNodes[`npm:${packageName}`].data.version ===
           resolvedVersionRange
       ) {
         combinedDependencies[packageName] = resolvedVersionRange;
         return;
       }
       // otherwise we need to find the correct version
-      const node = findNodeMatchingVersion(
-        graph,
+      const lockedVersion = resolveLockedVersion?.(
         packageName,
         resolvedVersionRange
       );
+      const node =
+        (lockedVersion &&
+          Object.values(externalNodes).find(
+            (n) =>
+              n.data.packageName === packageName &&
+              n.data.version === lockedVersion
+          )) ||
+        findNodeMatchingVersion(graph, packageName, resolvedVersionRange);
       // A file:/link: local-path dependency (e.g. a vendored tarball) records a
       // path where a version would go, so the version-based lookups above never
       // match it; findLocalPathNode matches it on that path instead (pnpm-only,
@@ -173,6 +202,16 @@ export function isLocalPathSpecifier(versionExpr: string): boolean {
 }
 
 /**
+ * The pnpm parser gives the bare `npm:<name>` to an outside `link:` when no
+ * registry version holds it. Such a node says nothing about which registry
+ * version a project resolves, so lookups that fall back to registry versions
+ * skip it.
+ */
+export function isLinkNode(node: ProjectGraphExternalNode): boolean {
+  return node.data.version.startsWith('link:');
+}
+
+/**
  * The external node for a `file:`/`link:` local-path dependency.
  *
  * The target path is what identifies one: an aliased dependency (`"alias":
@@ -192,7 +231,7 @@ export function findLocalPathNode(
   packageName: string,
   versionExpr: string
 ): ProjectGraphExternalNode | undefined {
-  const localPathNodes = Object.values(graph.externalNodes).filter((node) =>
+  const localPathNodes = Object.values(getExternalNodes(graph)).filter((node) =>
     isLocalPathSpecifier(node.data.version)
   );
   // Only the manifest side is read back from its shipped location; the lock
@@ -224,26 +263,44 @@ export function findNodeMatchingVersion(
   packageName: string,
   versionExpr: string
 ) {
-  if (versionExpr === '*') {
-    return graph.externalNodes[`npm:${packageName}`];
+  const externalNodes = getExternalNodes(graph);
+  const bareNode = externalNodes[`npm:${packageName}`];
+  if (versionExpr === '*' && bareNode && !isLinkNode(bareNode)) {
+    return bareNode;
   }
-  const nodes = Object.values(graph.externalNodes)
+  const nodes = Object.values(externalNodes)
     .filter((n) => n.data.packageName === packageName)
-    .sort((a, b) => (gte(b.data.version, a.data.version) ? 1 : -1));
+    .sort(compareVersionsDescending);
 
-  if (versionExpr === 'latest') {
-    return nodes.sort((a, b) => +gte(b.data.version, a.data.version))[0];
+  // A package with several versions can have no bare registry node, for
+  // example when the pnpm root importer does not declare it. An outside
+  // `link:` can then hold the bare name; it sorts last, so any registry
+  // version wins over it. A stable version wins over a prerelease, which
+  // `*` does not match.
+  if (versionExpr === '*' || versionExpr === 'latest') {
+    return nodes.find((n) => satisfies(n.data.version, '*')) ?? nodes[0];
   }
   if (
-    graph.externalNodes[`npm:${packageName}`] &&
-    satisfies(
-      graph.externalNodes[`npm:${packageName}`].data.version,
-      versionExpr
-    )
+    externalNodes[`npm:${packageName}`] &&
+    satisfies(externalNodes[`npm:${packageName}`].data.version, versionExpr)
   ) {
-    return graph.externalNodes[`npm:${packageName}`];
+    return externalNodes[`npm:${packageName}`];
   }
   return nodes.find((n) => satisfies(n.data.version, versionExpr));
+}
+
+// Local-path and other non-semver versions, such as file:vendor/foo.tgz,
+// sort after every semver version.
+function compareVersionsDescending(
+  a: ProjectGraphExternalNode,
+  b: ProjectGraphExternalNode
+): number {
+  const aIsSemver = valid(a.data.version) !== null;
+  const bIsSemver = valid(b.data.version) !== null;
+  if (aIsSemver && bIsSemver) {
+    return rcompare(a.data.version, b.data.version);
+  }
+  return Number(bIsSemver) - Number(aIsSemver);
 }
 
 export function addNodesAndDependencies(
@@ -253,9 +310,9 @@ export function addNodesAndDependencies(
   builder: ProjectGraphBuilder
 ) {
   Object.entries(packageJsonDeps).forEach(([name, version]) => {
+    const externalNodes = getExternalNodes(graph);
     const node =
-      graph.externalNodes[`npm:${name}@${version}`] ||
-      graph.externalNodes[`npm:${name}`];
+      externalNodes[`npm:${name}@${version}`] || externalNodes[`npm:${name}`];
     if (node) {
       traverseNode(graph, builder, node);
     } else if (workspacePackages.has(name)) {
@@ -273,12 +330,12 @@ function traverseNode(
   builder: ProjectGraphBuilder,
   node: ProjectGraphExternalNode
 ) {
-  if (builder.graph.externalNodes[node.name]) {
+  if (getExternalNodes(builder.graph)[node.name]) {
     return;
   }
   builder.addExternalNode(node);
   graph.dependencies[node.name]?.forEach((dep) => {
-    const depNode = graph.externalNodes[dep.target];
+    const depNode = getExternalNodes(graph)[dep.target];
     traverseNode(graph, builder, depNode);
     builder.addStaticDependency(node.name, dep.target);
   });
@@ -293,7 +350,7 @@ function traverseWorkspaceNode(
   if (visited.has(node.name)) return;
   visited.add(node.name);
   graph.dependencies[node.name]?.forEach((dep) => {
-    const externalDepNode = graph.externalNodes[dep.target];
+    const externalDepNode = getExternalNodes(graph)[dep.target];
     if (externalDepNode) {
       traverseNode(graph, builder, externalDepNode);
       return;
@@ -313,12 +370,13 @@ export function rehoistNodes(
   const packagesToRehoist = new Map<string, ProjectGraphExternalNode[]>();
 
   // find all packages that need to be rehoisted
-  Object.values(graph.externalNodes).forEach((node) => {
+  Object.values(getExternalNodes(graph)).forEach((node) => {
+    const builderExternalNodes = getExternalNodes(builder.graph);
     if (
       node.name === `npm:${node.data.packageName}` &&
-      !builder.graph.externalNodes[node.name]
+      !builderExternalNodes[node.name]
     ) {
-      const nestedNodes = Object.values(builder.graph.externalNodes).filter(
+      const nestedNodes = Object.values(builderExternalNodes).filter(
         (n) => n.data.packageName === node.data.packageName
       );
       if (nestedNodes.length > 0) {
@@ -349,7 +407,7 @@ export function rehoistNodes(
           builder,
           invertedGraph
         );
-        if (distance < minDistance) {
+        if (distance !== undefined && distance < minDistance) {
           minDistance = distance;
           closest = node;
         }
@@ -407,12 +465,12 @@ function pathLengthToIncoming(
   packageJsonDeps: Record<string, string>,
   builder: ProjectGraphBuilder,
   invertedGraph: ProjectGraph
-): number {
+): number | undefined {
   const visited = new Set<string>([node.name]);
   const queue: Array<[ProjectGraphExternalNode, number]> = [[node, 0]];
 
-  while (queue.length > 0) {
-    const [current, distance] = queue.shift();
+  for (let entry = queue.shift(); entry !== undefined; entry = queue.shift()) {
+    const [current, distance] = entry;
 
     if (packageJsonDeps[current.data.packageName] === current.data.version) {
       return distance;
@@ -421,7 +479,7 @@ function pathLengthToIncoming(
     for (let { target } of invertedGraph.dependencies[current.name] || []) {
       if (!visited.has(target)) {
         visited.add(target);
-        queue.push([builder.graph.externalNodes[target], distance + 1]);
+        queue.push([getExternalNodes(builder.graph)[target], distance + 1]);
       }
     }
   }

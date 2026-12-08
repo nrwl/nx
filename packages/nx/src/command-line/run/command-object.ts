@@ -1,12 +1,17 @@
-import { CommandModule, showHelp } from 'yargs';
+import { Argv, CommandModule, showHelp } from 'yargs';
 import { handleErrors } from '../../utils/handle-errors';
 import { handleImport } from '../../utils/handle-import';
+import { linkToNxDevAndExamples } from '../yargs-utils/documentation';
 import {
   withBatch,
   withOverrides,
   withRunOneOptions,
   withTuiOptions,
 } from '../yargs-utils/shared-options';
+
+function withRunOneCommandOptions(yargs: Argv) {
+  return withTuiOptions(withRunOneOptions(withBatch(yargs)));
+}
 
 export const yargsRunCommand: CommandModule = {
   command: 'run [project][:target][:configuration] [_..]',
@@ -17,8 +22,14 @@ export const yargsRunCommand: CommandModule = {
     (e.g., nx serve myapp --configuration=production)
 
     You can skip the use of Nx cache by using the --skip-nx-cache option.`,
-  builder: (yargs) => withTuiOptions(withRunOneOptions(withBatch(yargs))),
+  builder: (yargs) =>
+    linkToNxDevAndExamples(withRunOneCommandOptions(yargs), 'run'),
   handler: async (args) => {
+    // `run` forwards --help to the executor, and without a target there is none.
+    if (args.help && !args['project:target:configuration'] && !args.target) {
+      showHelp();
+      process.exit(0);
+    }
     const exitCode = await handleErrors(
       (args.verbose as boolean) ?? process.env.NX_VERBOSE_LOGGING === 'true',
       async () => {
@@ -38,6 +49,7 @@ export const yargsNxInfixCommand: CommandModule = {
   ...yargsRunCommand,
   command: '$0 <target> [project] [_..]',
   describe: 'Run a target for a project.',
+  builder: withRunOneCommandOptions,
   handler: async (args) => {
     const exitCode = await handleErrors(
       (args.verbose as boolean) ?? process.env.NX_VERBOSE_LOGGING === 'true',

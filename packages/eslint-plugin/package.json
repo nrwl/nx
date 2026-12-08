@@ -88,22 +88,33 @@
     }
   },
   "peerDependencies": {
+    "@eslint/js": "^9.0.0 || ^10.0.0",
     "@typescript-eslint/parser": "^8.0.0",
-    "eslint-config-prettier": "catalog:eslint"
+    "eslint": "^9.0.0 || ^10.0.0",
+    "eslint-config-prettier": "catalog:eslint",
+    "typescript": "^5.8.0 || ^6.0.0",
+    "typescript-eslint": "^8.0.0"
   },
   "peerDependenciesMeta": {
+    "@eslint/js": {
+      "optional": true
+    },
     "@typescript-eslint/parser": {
       "optional": true
     },
     "eslint-config-prettier": {
+      "optional": true
+    },
+    "typescript": {
+      "optional": true
+    },
+    "typescript-eslint": {
       "optional": true
     }
   },
   "dependencies": {
     "@nx/devkit": "workspace:*",
     "@nx/js": "workspace:*",
-    "@phenomnomnominal/tsquery": "catalog:typescript",
-    "@typescript-eslint/type-utils": "catalog:eslint",
     "@typescript-eslint/utils": "catalog:eslint",
     "confusing-browser-globals": "^1.0.9",
     "globals": "^17.0.0",

@@ -2,6 +2,7 @@ import { lstatSync } from 'node:fs';
 import { basename, delimiter } from 'node:path';
 import { hashObject } from '../../hasher/file-hasher';
 import { isOwnedRealDirectory } from '../../utils/owned-private-dir';
+import { readPerfLoggingMode } from '../../utils/perf-logging-mode';
 
 const DAEMON_ENV_REQUIRED_SETTINGS = {
   NX_PROJECT_GLOB_CACHE: 'false',
@@ -53,6 +54,19 @@ const DAEMON_ENV_VARS_EXCLUSIONS = new Set([
   // to the next client's connection. Pinned at daemon spawn instead; see
   // getDaemonSpawnEnv.
   'NX_MAX_MESSAGE_SIZE',
+  // Read when the daemon resolves its cache directories at startup. Pinned at
+  // spawn instead, so one client's opt-out never reaches later clients.
+  'NX_ALLOW_INSECURE_DIRECTORIES',
+  // Analytics dimension only. Differs between a run launched through a
+  // package manager and one launched from the bin. Pinned at spawn instead.
+  'NX_ANALYTICS_PACKAGE_MANAGER_VERSION',
+  // Identifies the repository and cannot affect the graph. Pinned at spawn
+  // instead, so the daemon and its plugin workers do not derive it again.
+  'NX_WORKSPACE_REPO_KEY',
+  // The daemon records the mode it started in and a client on the other mode
+  // replaces it, so reflecting a client's value would only contradict that
+  // record. Pinned at spawn instead.
+  'NX_NATIVE_EXPERIMENT',
 
   // Nx UI/logging vars (don't affect graph structure)
   'NX_TUI',
@@ -76,15 +90,31 @@ const DAEMON_ENV_VARS_EXCLUSIONS = new Set([
   'SUPERSET_AGENT_ID',
   'GEMINI_CLI',
   'COPILOT_CLI',
+  'GROK_SESSION_ID',
   'AI_AGENT',
 
   // Set per session or per release alongside the detection vars above, so they
   // churn the daemon's environment across sessions of the same agent. Named
   // rather than prefix-matched: COPILOT_HOME and COPILOT_GITHUB_TOKEN share the
-  // prefix and are kept on purpose, and CLAUDE_PID is not under CLAUDE_CODE_.
+  // prefix and are kept on purpose, CLAUDE_PID is not under CLAUDE_CODE_, and
+  // an AGY_ prefix could collide with unrelated user vars.
   'COPILOT_AGENT_SESSION_ID',
   'COPILOT_CLI_BINARY_VERSION',
   'CLAUDE_PID',
+  'AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP',
+
+  // Grok Build sets these per turn, session or process. Named rather than
+  // prefix-matched: user config can read GROK_ vars, and isSandbox() reads
+  // CURSOR_SANDBOX.
+  'GROK_HOST_SERVER_REMOTE_SETTINGS_FILE',
+  'GROK_PERMISSION_CLI_RULES',
+  'CURSOR_CONVERSATION_ID',
+  'CURSOR_REQUEST_ID',
+  'CURSOR_PRIVATE_INFERENCE_CONFIG',
+  '__CURSOR_SANDBOX_ENV_RESTORE',
+
+  // Editors / IDEs
+  'NX_CONSOLE',
 
   // Shell mechanics
   '_',
@@ -166,6 +196,18 @@ const DAEMON_ENV_VARS_EXCLUSIONS = new Set([
   // macOS internals
   '__CF_USER_TEXT_ENCODING',
   '__CFBundleIdentifier',
+
+  // Set by git per invocation when Nx runs from a hook. Exact entries rather
+  // than a GIT_ prefix, which would also swallow GIT_DIR.
+  'GIT_INDEX_FILE',
+  'GIT_PREFIX',
+  'GIT_REFLOG_ACTION',
+  'GIT_AUTHOR_NAME',
+  'GIT_AUTHOR_EMAIL',
+  'GIT_AUTHOR_DATE',
+  'GIT_COMMITTER_NAME',
+  'GIT_COMMITTER_EMAIL',
+  'GIT_COMMITTER_DATE',
 ]);
 
 /**
@@ -187,6 +229,8 @@ const DAEMON_ENV_PREFIX_EXCLUSIONS = [
   // Package managers (process-scoped)
   'npm_',
   'pnpm_',
+  'PNPM_',
+  'COREPACK_',
 
   // Nx Cloud runner/agent vars (per-worker values like NX_CLOUD_WORKER_ID
   // and NX_CLOUD_EXECUTION_ID diverge between distributed-execution workers
@@ -200,9 +244,10 @@ const DAEMON_ENV_PREFIX_EXCLUSIONS = [
   'JETBRAINS_',
   'ELECTRON_',
 
-  // AI agent harnesses (per-session ids; the bare CLAUDECODE/CLAUDE_CODE
-  // detection vars are excluded above)
+  // AI agent harnesses (per-session ids and runtime vars; the bare
+  // CLAUDECODE/CLAUDE_CODE detection vars are excluded above)
   'CLAUDE_CODE_',
+  'ANTIGRAVITY_',
 
   // Shell prompts / integrations (per-command and per-session state)
   'ATUIN_',
@@ -268,7 +313,7 @@ function isExcludedEnvVar(key: string): boolean {
  * typically does not).
  */
 export function hashDaemonClientEnv(): string {
-  const env: Record<string, string> = {};
+  const env: NodeJS.ProcessEnv = {};
   for (const key in process.env) {
     if (
       !isExcludedEnvVar(key) &&
@@ -329,9 +374,15 @@ export function getDaemonClientEnvGeneration(): number {
  *   the pin, a root without markers under an ancestor that has them
  *   resolves to the ancestor and the daemon publishes its socket under the
  *   wrong workspace.
- * - NX_MAX_MESSAGE_SIZE: excluded from reflection (see above), so the value
- *   here holds for the daemon's whole lifetime. Changing it therefore needs a
- *   daemon restart (`nx reset`).
+ * - NX_MAX_MESSAGE_SIZE and NX_ALLOW_INSECURE_DIRECTORIES: excluded from
+ *   reflection (see above), so the value here holds for the daemon's whole
+ *   lifetime. Changing either therefore needs a daemon restart (`nx reset`).
+ * - NX_ANALYTICS_PACKAGE_MANAGER_VERSION: without it, the daemon resolves
+ *   the version itself at startup, which can spawn the package manager.
+ * - TMPDIR: without it, os.tmpdir() in the daemon and every process it
+ *   starts falls back to the shared /tmp instead of the user's own.
+ * - NX_PERF_LOGGING, when it names a report directory: the daemon defaults to
+ *   `true`, which logs and writes no report.
  */
 export function getDaemonSpawnEnv() {
   const env = withoutBerryBinFoldersOnPath(getDaemonEnv());
@@ -343,6 +394,27 @@ export function getDaemonSpawnEnv() {
   }
   if (process.env.NX_MAX_MESSAGE_SIZE !== undefined) {
     env.NX_MAX_MESSAGE_SIZE = process.env.NX_MAX_MESSAGE_SIZE;
+  }
+  if (process.env.TMPDIR !== undefined) {
+    env.TMPDIR = process.env.TMPDIR;
+  }
+  if (process.env.NX_ALLOW_INSECURE_DIRECTORIES !== undefined) {
+    env.NX_ALLOW_INSECURE_DIRECTORIES =
+      process.env.NX_ALLOW_INSECURE_DIRECTORIES;
+  }
+  if (process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION !== undefined) {
+    env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION =
+      process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION;
+  }
+  if (process.env.NX_WORKSPACE_REPO_KEY !== undefined) {
+    env.NX_WORKSPACE_REPO_KEY = process.env.NX_WORKSPACE_REPO_KEY;
+  }
+  if (process.env.NX_NATIVE_EXPERIMENT !== undefined) {
+    env.NX_NATIVE_EXPERIMENT = process.env.NX_NATIVE_EXPERIMENT;
+  }
+  const { reportDir } = readPerfLoggingMode();
+  if (reportDir) {
+    env.NX_PERF_LOGGING = reportDir;
   }
   return env;
 }
@@ -415,44 +487,61 @@ export function applyDaemonEnvFromClient(newEnv: NodeJS.ProcessEnv): string[] {
 
 const BERRY_BIN_FOLDER_GRAPH_IDENTITY = '<YARN_BERRY_BIN_FOLDER>';
 
+// The `node_modules/.bin` folders npm and pnpm prepend to PATH, and the
+// `node-gyp-bin` folder that follows them.
+const PACKAGE_MANAGER_PATH_ENTRY =
+  /(^|\/)(node_modules\/\.bin|node-gyp-bin)\/?$/;
+// pnpm's bin shims export a NODE_PATH that points into its virtual store.
+const PNPM_SHIM_NODE_PATH_ENTRY = /(^|\/)node_modules\/\.pnpm\//;
+
 /**
- * Yarn Berry creates a fresh BERRY_BIN_FOLDER for every invocation and puts it
- * first on PATH. Plugin workers, and the daemon's own PATH when it runs plugins
- * itself, get its wrappers only while a connected client carries it. Its random name is not
- * project-graph identity: two invocations whose environments differ only by it
- * would compute the same graph. Strips the folder from PATH and pins the var to a sentinel so such
- * environments compare equal. Returns a copy; never mutates runtime env.
+ * Drops what the launcher added to the env (npm and pnpm bin folders on PATH,
+ * NODE, pnpm's shim NODE_PATH, Yarn Berry's per-invocation bin folder), so
+ * clients that differ only by it compare equal. BERRY_BIN_FOLDER is pinned to
+ * a sentinel instead, which keeps a Yarn launch distinct from a direct one.
+ * Returns a copy; never mutates runtime env.
  */
 export function normalizeDaemonEnvironmentForGraph(
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform
 ): NodeJS.ProcessEnv {
   const normalized = { ...env };
-  const berryBinFolder = normalized.BERRY_BIN_FOLDER;
-  if (!berryBinFolder) {
-    return normalized;
-  }
-
-  const pathKey = Object.keys(normalized).find(
-    (key) => key.toUpperCase() === 'PATH'
-  );
-  if (pathKey && normalized[pathKey]) {
-    const pathDelimiter = platform === 'win32' ? ';' : ':';
-    const canonicalize = (value: string) => {
-      const withPlatformSeparators =
-        platform === 'win32' ? value.replaceAll('/', '\\') : value;
-      return platform === 'win32'
-        ? withPlatformSeparators.toLowerCase()
-        : withPlatformSeparators;
-    };
-    const canonicalBerryBinFolder = canonicalize(berryBinFolder);
-    normalized[pathKey] = normalized[pathKey]
+  const pathDelimiter = platform === 'win32' ? ';' : ':';
+  const canonicalize = (value: string) =>
+    platform === 'win32' ? value.replaceAll('\\', '/').toLowerCase() : value;
+  const withoutEntries = (
+    key: string | undefined,
+    isLauncherEntry: (canonicalEntry: string) => boolean
+  ) => {
+    if (!key || !normalized[key]) {
+      return;
+    }
+    const kept = normalized[key]
       .split(pathDelimiter)
-      .filter((entry) => canonicalize(entry) !== canonicalBerryBinFolder)
-      .join(pathDelimiter);
-  }
+      .filter((entry) => !isLauncherEntry(canonicalize(entry)));
+    if (kept.length > 0) {
+      normalized[key] = kept.join(pathDelimiter);
+    } else {
+      delete normalized[key];
+    }
+  };
 
-  normalized.BERRY_BIN_FOLDER = BERRY_BIN_FOLDER_GRAPH_IDENTITY;
+  const berryBinFolder = normalized.BERRY_BIN_FOLDER;
+  const canonicalBerryBinFolder = berryBinFolder
+    ? canonicalize(berryBinFolder)
+    : undefined;
+  withoutEntries(
+    Object.keys(normalized).find((key) => key.toUpperCase() === 'PATH'),
+    (entry) =>
+      entry === canonicalBerryBinFolder ||
+      PACKAGE_MANAGER_PATH_ENTRY.test(entry)
+  );
+  withoutEntries('NODE_PATH', (entry) => PNPM_SHIM_NODE_PATH_ENTRY.test(entry));
+  delete normalized.NODE;
+
+  if (berryBinFolder) {
+    normalized.BERRY_BIN_FOLDER = BERRY_BIN_FOLDER_GRAPH_IDENTITY;
+  }
   return normalized;
 }
 

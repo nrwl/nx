@@ -1,4 +1,5 @@
 import {
+  type NxJsonConfiguration,
   PackageManager,
   readJson,
   readNxJson,
@@ -304,6 +305,131 @@ describe('CI Workflow generator', () => {
     });
   });
 
+  describe('playwright install step', () => {
+    const installStep = 'playwright install --with-deps';
+
+    function setUpPlaywright(
+      plugins: NxJsonConfiguration['plugins'],
+      installedVersion: string | null = '1.60.0'
+    ) {
+      updateJson(tree, 'package.json', (json) => {
+        json.devDependencies = {
+          ...json.devDependencies,
+          '@nx/playwright': 'latest',
+          '@playwright/test': '^1.37.0',
+        };
+        return json;
+      });
+      updateNxJson(tree, { ...readNxJson(tree), plugins });
+      if (installedVersion) {
+        writeJson(tree, 'node_modules/@playwright/test/package.json', {
+          version: installedVersion,
+        });
+      }
+    }
+
+    it.each([
+      ['azure', 'azure-pipelines.yml'],
+      ['bitbucket-pipelines', 'bitbucket-pipelines.yml'],
+      ['circleci', '.circleci/config.yml'],
+      ['github', '.github/workflows/ci.yml'],
+      ['gitlab', '.gitlab-ci.yml'],
+    ] as const)(
+      'should be in the %s config only when the plugin does not infer the install',
+      async (ci, file) => {
+        setUpPlaywright([]);
+        await ciWorkflowGenerator(tree, { ci, name: 'CI' });
+        const withStep = tree.read(file, 'utf-8');
+
+        setUpPlaywright(['@nx/playwright/plugin']);
+        await ciWorkflowGenerator(tree, { ci, name: 'CI' });
+
+        expect(tree.read(file, 'utf-8')).toEqual(
+          withStep
+            .split('\n')
+            .filter((line) => !line.includes(installStep))
+            .join('\n')
+        );
+        expect(withStep).toContain(installStep);
+      }
+    );
+
+    it.each<[string, NxJsonConfiguration['plugins'], (string | null)?]>([
+      [
+        'one registration turns the install off',
+        [
+          { plugin: '@nx/playwright/plugin', include: ['apps/a-e2e/**'] },
+          {
+            plugin: '@nx/playwright/plugin',
+            exclude: ['apps/a-e2e/**'],
+            options: { installBrowsers: false },
+          },
+        ],
+      ],
+      [
+        'one registration skips the system packages',
+        [
+          { plugin: '@nx/playwright/plugin', include: ['apps/a-e2e/**'] },
+          {
+            plugin: '@nx/playwright/plugin',
+            exclude: ['apps/a-e2e/**'],
+            options: { installBrowsers: { withDeps: false } },
+          },
+        ],
+      ],
+      [
+        'the plugin has no browsers to install',
+        [
+          {
+            plugin: '@nx/playwright/plugin',
+            options: { installBrowsers: { browsers: [] } },
+          },
+        ],
+      ],
+      [
+        'the installed Playwright cannot tell which system packages are missing',
+        ['@nx/playwright/plugin'],
+        '1.59.1',
+      ],
+      [
+        'the installed Playwright version is unknown',
+        ['@nx/playwright/plugin'],
+        null,
+      ],
+    ])('should stay when %s', async (_, plugins, installedVersion) => {
+      setUpPlaywright(plugins, installedVersion);
+
+      await ciWorkflowGenerator(tree, { ci: 'github', name: 'CI' });
+
+      expect(tree.read('.github/workflows/ci.yml', 'utf-8')).toContain(
+        installStep
+      );
+    });
+  });
+
+  it('should run the bitbucket pipelines branch step on the git default branch', async () => {
+    const gitConfigEnv = {
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'init.defaultBranch',
+      GIT_CONFIG_VALUE_0: 'master',
+    };
+    Object.assign(process.env, gitConfigEnv);
+    try {
+      await ciWorkflowGenerator(tree, {
+        ci: 'bitbucket-pipelines',
+        name: 'CI',
+      });
+    } finally {
+      for (const key of Object.keys(gitConfigEnv)) {
+        delete process.env[key];
+      }
+    }
+
+    const pipelines = tree.read('bitbucket-pipelines.yml', 'utf-8');
+    expect(pipelines).toContain('  branches:\n    master:\n');
+    expect(pipelines).not.toContain('    main:\n');
+  });
+
   it('should add workflow files to namedInputs.sharedGlobals', async () => {
     await ciWorkflowGenerator(tree, { ci: 'azure', name: 'CI' });
     await ciWorkflowGenerator(tree, { ci: 'bitbucket-pipelines', name: 'CI' });
@@ -350,20 +476,22 @@ describe('CI Workflow generator', () => {
     ]);
   });
 
-  describe('.nx/ci-config.yaml', () => {
-    it('should generate a ci-config with build as the default stop-after target', async () => {
+  describe('.nx/pipelines/ci.yaml', () => {
+    it('should generate a ci.yaml with build as the default stop-after target', async () => {
       await ciWorkflowGenerator(tree, { ci: 'github', name: 'CI' });
 
-      expect(tree.read('.nx/ci-config.yaml', 'utf-8')).toMatchInlineSnapshot(`
-        "# Nx Cloud reads this file to configure your CI Pipeline Executions.
-        # Uncomment the "nx start-nx-agents" line in your CI workflow to distribute tasks across agents.
-        # Learn how to start Nx Agents at https://nx.dev/ci/reference/nx-cloud-cli#nx-cloud-start-nx-agents
-        # Learn how to configure this file at https://nx.dev/ci/reference/nx-cloud/ci-config
-        dte:
-          distribute-on: 3 linux-medium-js
-        lifecycle:
-          stop-after:
-            - build
+      expect(tree.exists('.nx/ci-config.yaml')).toBe(false);
+
+      expect(tree.read('.nx/pipelines/ci.yaml', 'utf-8'))
+        .toMatchInlineSnapshot(`
+        "# Nx Cloud reads this file to configure your CI pipeline.
+        # Uncomment the "nx-cloud start-workers" line in your CI workflow to distribute tasks across workers.
+        # Learn how to configure this file at https://nx.dev/docs/reference/nx-cloud/ci-config
+        worker-templates:
+          default:
+            workers: 3 linux-medium-js
+            stop-after:
+              - build
         "
       `);
     });
@@ -379,35 +507,127 @@ describe('CI Workflow generator', () => {
 
       await ciWorkflowGenerator(tree, { ci: 'github', name: 'CI' });
 
-      expect(tree.read('.nx/ci-config.yaml', 'utf-8')).toMatchInlineSnapshot(`
-        "# Nx Cloud reads this file to configure your CI Pipeline Executions.
-        # Uncomment the "nx start-nx-agents" line in your CI workflow to distribute tasks across agents.
-        # Learn how to start Nx Agents at https://nx.dev/ci/reference/nx-cloud-cli#nx-cloud-start-nx-agents
-        # Learn how to configure this file at https://nx.dev/ci/reference/nx-cloud/ci-config
-        dte:
-          distribute-on: 3 linux-medium-js
-        lifecycle:
-          stop-after:
-            - e2e-ci
+      expect(tree.read('.nx/pipelines/ci.yaml', 'utf-8'))
+        .toMatchInlineSnapshot(`
+        "# Nx Cloud reads this file to configure your CI pipeline.
+        # Uncomment the "nx-cloud start-workers" line in your CI workflow to distribute tasks across workers.
+        # Learn how to configure this file at https://nx.dev/docs/reference/nx-cloud/ci-config
+        worker-templates:
+          default:
+            workers: 3 linux-medium-js
+            stop-after:
+              - e2e-ci
         "
       `);
     });
 
-    it('should generate the same ci-config regardless of the CI provider', async () => {
+    it('should generate the same ci.yaml regardless of the CI provider', async () => {
       await ciWorkflowGenerator(tree, { ci: 'gitlab', name: 'CI' });
 
-      expect(tree.read('.nx/ci-config.yaml', 'utf-8')).toMatchInlineSnapshot(`
-        "# Nx Cloud reads this file to configure your CI Pipeline Executions.
-        # Uncomment the "nx start-nx-agents" line in your CI workflow to distribute tasks across agents.
-        # Learn how to start Nx Agents at https://nx.dev/ci/reference/nx-cloud-cli#nx-cloud-start-nx-agents
-        # Learn how to configure this file at https://nx.dev/ci/reference/nx-cloud/ci-config
-        dte:
-          distribute-on: 3 linux-medium-js
-        lifecycle:
-          stop-after:
-            - build
+      expect(tree.read('.nx/pipelines/ci.yaml', 'utf-8'))
+        .toMatchInlineSnapshot(`
+        "# Nx Cloud reads this file to configure your CI pipeline.
+        # Uncomment the "nx-cloud start-workers" line in your CI workflow to distribute tasks across workers.
+        # Learn how to configure this file at https://nx.dev/docs/reference/nx-cloud/ci-config
+        worker-templates:
+          default:
+            workers: 3 linux-medium-js
+            stop-after:
+              - build
         "
       `);
+    });
+  });
+
+  describe('nx-cloud', () => {
+    it('should generate a Nx Cloud CI pipeline without a provider workflow', async () => {
+      await ciWorkflowGenerator(tree, { ci: 'nx-cloud', name: 'CI' });
+
+      expect(tree.exists('.github/workflows/ci.yml')).toBe(false);
+      expect(tree.read('.nx/pipelines/ci.yaml', 'utf-8'))
+        .toMatchInlineSnapshot(`
+          "# yaml-language-server: $schema=https://cloud.nx.app/nx-cloud/static/schemas/workflow.schema.json
+          # Nx Cloud CI runs this pipeline. It is in private beta, see https://nx.dev/docs/features/ci-features#run-ci-on-nx-cloud
+          # Learn how to configure this file at https://nx.dev/docs/reference/nx-cloud/ci-config
+          name: CI
+
+          on:
+            pull-requests:
+              event: PR
+            main-pushes:
+              event: PUSH
+              branches: [main]
+
+          worker-templates:
+            default:
+              workers: 3 linux-medium-js
+              stop-after:
+                - build
+
+          jobs:
+            main:
+              runs-on: linux-medium-js
+              workers: default
+              steps:
+                - run: npx nx affected -t lint test build
+          "
+        `);
+      expect(readJson(tree, 'nx.json').namedInputs.sharedGlobals).toEqual([
+        '{workspaceRoot}/.nx/pipelines/ci.yaml',
+      ]);
+    });
+
+    it('should run e2e-ci when e2e is present', async () => {
+      updateJson(tree, 'package.json', (json) => {
+        json.devDependencies = {
+          ...json.devDependencies,
+          '@nx/playwright': 'latest',
+        };
+        return json;
+      });
+
+      await ciWorkflowGenerator(tree, { ci: 'nx-cloud', name: 'CI' });
+
+      expect(tree.read('.nx/pipelines/ci.yaml', 'utf-8'))
+        .toMatchInlineSnapshot(`
+          "# yaml-language-server: $schema=https://cloud.nx.app/nx-cloud/static/schemas/workflow.schema.json
+          # Nx Cloud CI runs this pipeline. It is in private beta, see https://nx.dev/docs/features/ci-features#run-ci-on-nx-cloud
+          # Learn how to configure this file at https://nx.dev/docs/reference/nx-cloud/ci-config
+          name: CI
+
+          on:
+            pull-requests:
+              event: PR
+            main-pushes:
+              event: PUSH
+              branches: [main]
+
+          worker-templates:
+            default:
+              workers: 3 linux-medium-js
+              stop-after:
+                - e2e-ci
+
+          jobs:
+            main:
+              runs-on: linux-medium-js
+              workers: default
+              steps:
+                - run: npx nx affected -t lint test build e2e-ci
+          "
+        `);
+    });
+
+    it('should use nx run-many when useRunMany is true', async () => {
+      await ciWorkflowGenerator(tree, {
+        ci: 'nx-cloud',
+        name: 'CI',
+        useRunMany: true,
+      });
+
+      const content = tree.read('.nx/pipelines/ci.yaml', 'utf-8');
+      expect(content).toContain('- run: npx nx run-many -t lint test build');
+      expect(content).not.toContain('nx affected');
     });
   });
 
@@ -449,7 +669,7 @@ describe('CI Workflow generator', () => {
 
       const workflow = tree.read('.github/workflows/ci.yml', 'utf-8');
       expect(workflow).toContain(
-        '# Configure Nx Agents and task distribution in .nx/ci-config.yaml'
+        '# Configure workers and task distribution in .nx/pipelines/ci.yaml'
       );
       expect(workflow).toMatchInlineSnapshot(`
         "name: CI
@@ -475,10 +695,10 @@ describe('CI Workflow generator', () => {
 
               # This enables task distribution via Nx Cloud
               # Run this command as early as possible, before dependencies are installed
-              # Configure Nx Agents and task distribution in .nx/ci-config.yaml
-              # Learn more at https://nx.dev/ci/reference/nx-cloud-cli#nx-cloud-start-nx-agents
+              # Configure workers and task distribution in .nx/pipelines/ci.yaml
+              # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
               # Connect your workspace by running "nx connect" and uncomment this line to enable task distribution
-              # - run: npx nx start-nx-agents
+              # - run: npx nx-cloud start-workers
 
               # Cache node_modules
               - uses: actions/setup-node@v6
@@ -492,11 +712,16 @@ describe('CI Workflow generator', () => {
               # Prepend any command with "nx record --" to record its logs to Nx Cloud
               # - run: npx nx record -- echo Hello World
               - run: npx nx affected -t lint test build typecheck
-              # Nx Cloud recommends fixes for failures to help you get CI green faster. Learn more: https://nx.dev/ci/features/self-healing-ci
-              - run: npx nx fix-ci
-                if: always()
         "
       `);
+    });
+
+    it('should generate nx-cloud config with typecheck task', async () => {
+      await ciWorkflowGenerator(tree, { ci: 'nx-cloud', name: 'CI' });
+
+      expect(tree.read('.nx/pipelines/ci.yaml', 'utf-8')).toContain(
+        '- run: npx nx affected -t lint test build typecheck'
+      );
     });
 
     it('should generate circleci config with typecheck task', async () => {
@@ -517,10 +742,10 @@ describe('CI Workflow generator', () => {
 
               # This enables task distribution via Nx Cloud
               # Run this command as early as possible, before dependencies are installed
-              # Configure Nx Agents and task distribution in .nx/ci-config.yaml
-              # Learn more at https://nx.dev/ci/reference/nx-cloud-cli#nx-cloud-start-nx-agents
+              # Configure workers and task distribution in .nx/pipelines/ci.yaml
+              # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
               # Connect your workspace by running "nx connect" and uncomment this line to enable task distribution
-              # - run: npx nx start-nx-agents
+              # - run: npx nx-cloud start-workers
 
               - run: npm ci
               - nx/set-shas:
@@ -530,10 +755,6 @@ describe('CI Workflow generator', () => {
               # - run: npx nx record -- echo Hello World
               - run:
                   command: npx nx affected -t lint test build typecheck
-              # Nx Cloud recommends fixes for failures to help you get CI green faster. Learn more: https://nx.dev/ci/features/self-healing-ci
-              - run:
-                  command: npx nx fix-ci
-                  when: always
 
         workflows:
           version: 2
@@ -595,10 +816,10 @@ describe('CI Workflow generator', () => {
 
               # This enables task distribution via Nx Cloud
               # Run this command as early as possible, before dependencies are installed
-              # Configure Nx Agents and task distribution in .nx/ci-config.yaml
-              # Learn more at https://nx.dev/ci/reference/nx-cloud-cli#nx-cloud-start-nx-agents
+              # Configure workers and task distribution in .nx/pipelines/ci.yaml
+              # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
               # Connect your workspace by running "nx connect" and uncomment this line to enable task distribution
-              # - script: npx nx start-nx-agents
+              # - script: npx nx-cloud start-workers
 
               - script: npm ci
               - script: git branch --track main origin/main
@@ -607,9 +828,6 @@ describe('CI Workflow generator', () => {
               # Prepend any command with "nx record --" to record its logs to Nx Cloud
               # - script: npx nx record -- echo Hello World
               - script: npx nx affected --base=$(BASE_SHA) --head=$(HEAD_SHA) -t lint test build typecheck
-              # Nx Cloud recommends fixes for failures to help you get CI green faster. Learn more: https://nx.dev/ci/features/self-healing-ci
-              - script: npx nx fix-ci
-                condition: always()
         "
       `);
     });
@@ -622,56 +840,52 @@ describe('CI Workflow generator', () => {
 
       expect(tree.read('bitbucket-pipelines.yml', 'utf-8'))
         .toMatchInlineSnapshot(`
-        "image: node:24
+          "image: node:24
 
-        clone:
-          depth: full
+          clone:
+            depth: full
 
-        pipelines:
-          pull-requests:
-            '**':
-              - step:
-                  name: 'Build and test affected apps on Pull Requests'
-                  script:
-                    - export NX_BRANCH=$BITBUCKET_PR_ID
+          pipelines:
+            pull-requests:
+              '**':
+                - step:
+                    name: 'Build and test affected apps on Pull Requests'
+                    script:
+                      - export NX_BRANCH=$BITBUCKET_PR_ID
 
-                    # This enables task distribution via Nx Cloud
-                    # Run this command as early as possible, before dependencies are installed
-                    # Configure Nx Agents and task distribution in .nx/ci-config.yaml
-                    # Learn more at https://nx.dev/ci/reference/nx-cloud-cli#nx-cloud-start-nx-agents
-                    # Connect your workspace by running "nx connect" and uncomment this line to enable task distribution
-                    # - npx nx start-nx-agents
+                      # This enables task distribution via Nx Cloud
+                      # Run this command as early as possible, before dependencies are installed
+                      # Configure workers and task distribution in .nx/pipelines/ci.yaml
+                      # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
+                      # Connect your workspace by running "nx connect" and uncomment this line to enable task distribution
+                      # - npx nx-cloud start-workers
 
-                    - npm ci
+                      - npm ci
 
-                    # Prepend any command with "nx record --" to record its logs to Nx Cloud
-                    # npx nx record -- echo Hello World
-                    - npx nx affected --base=origin/main -t lint test build typecheck
-                    # Nx Cloud recommends fixes for failures to help you get CI green faster. Learn more: https://nx.dev/ci/features/self-healing-ci
+                      # Prepend any command with "nx record --" to record its logs to Nx Cloud
+                      # npx nx record -- echo Hello World
+                      - npx nx affected --base=origin/main -t lint test build typecheck
 
-                  after-script:
-                    - npx nx fix-ci
+            branches:
+              main:
+                - step:
+                    name: 'Build and test affected apps on "main" branch changes'
+                    script:
+                      - export NX_BRANCH=$BITBUCKET_BRANCH
+                      # This enables task distribution via Nx Cloud
+                      # Run this command as early as possible, before dependencies are installed
+                      # Configure workers and task distribution in .nx/pipelines/ci.yaml
+                      # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
+                      # Connect your workspace by running "nx connect" and uncomment this
+                      # - npx nx-cloud start-workers
 
-          branches:
-            main:
-              - step:
-                  name: 'Build and test affected apps on "main" branch changes'
-                  script:
-                    - export NX_BRANCH=$BITBUCKET_BRANCH
-                    # This enables task distribution via Nx Cloud
-                    # Run this command as early as possible, before dependencies are installed
-                    # Configure Nx Agents and task distribution in .nx/ci-config.yaml
-                    # Learn more at https://nx.dev/ci/reference/nx-cloud-cli#nx-cloud-start-nx-agents
-                    # Connect your workspace by running "nx connect" and uncomment this
-                    # - npx nx start-nx-agents
+                      - npm ci
 
-                    - npm ci
-
-                    # Prepend any command with "nx record --" to record its logs to Nx Cloud
-                    # - npx nx record -- echo Hello World
-                    - npx nx affected -t lint test build typecheck --base=HEAD~1
-        "
-      `);
+                      # Prepend any command with "nx record --" to record its logs to Nx Cloud
+                      # - npx nx record -- echo Hello World
+                      - npx nx affected -t lint test build typecheck --base=HEAD~1
+          "
+        `);
     });
 
     it('should generate gitlab config with typecheck task', async () => {
@@ -692,10 +906,10 @@ describe('CI Workflow generator', () => {
           script:
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
-            # Configure Nx Agents and task distribution in .nx/ci-config.yaml
-            # Learn more at https://nx.dev/ci/reference/nx-cloud-cli#nx-cloud-start-nx-agents
+            # Configure workers and task distribution in .nx/pipelines/ci.yaml
+            # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
             # Connect your workspace by running "nx connect" and uncomment this line to enable task distribution
-            # - npx nx start-nx-agents
+            # - npx nx-cloud start-workers
 
             - npm ci
             - export NX_HEAD=$CI_COMMIT_SHA
@@ -704,10 +918,6 @@ describe('CI Workflow generator', () => {
             # Prepend any command with "nx record --" to record its logs to Nx Cloud
             # - npx nx record -- echo Hello World
             - npx nx affected -t lint test build typecheck
-            # Nx Cloud recommends fixes for failures to help you get CI green faster. Learn more: https://nx.dev/ci/features/self-healing-ci
-
-          after_script:
-            - npx nx fix-ci
         "
       `);
     });

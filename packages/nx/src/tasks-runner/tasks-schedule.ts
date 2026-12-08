@@ -24,8 +24,8 @@ export interface Batch {
 }
 
 export interface TasksScheduleHooks {
-  // Readiness of a producer outside this schedule's task graph (an Nx Cloud
-  // agent worker runs one task with a flat graph): null when it has no row
+  // Readiness of a producer outside this schedule's task graph (on an Nx Cloud
+  // agent, one from another call): null when it has no row
   readinessElsewhere?: (producerId: string) => TaskReadiness | null;
   onReadinessHold?: (producerId: string) => void;
 }
@@ -44,7 +44,7 @@ export class TasksSchedule {
   private pendingStart = new Set<string>();
   private completedTasks = new Set<string>();
   private readiness = new Map<string, 'ready' | 'failed'>();
-  // Read from the full graph: an agent worker's own graph has no edges
+  // Read from the full graph: an agent's own graph lacks edges outside its call
   private probedProducers = getReadyDependencies(
     this.fullTaskGraph,
     this.projectGraph
@@ -122,8 +122,21 @@ export class TasksSchedule {
     this.scheduledTasks = this.scheduledTasks.filter(
       (id) => !removedSet.has(id)
     );
-    for (const [key, deps] of Object.entries(this.reverseTaskDeps)) {
-      this.reverseTaskDeps[key] = deps.filter((d) => !removedSet.has(d));
+    // A task is only listed as a dependent of its own dependencies, so those
+    // are the only entries that can change; rewriting every entry per
+    // completion was quadratic in the task count.
+    for (const taskId of taskIds) {
+      for (const dep of [
+        ...(this.taskGraph.dependencies[taskId] ?? []),
+        ...(this.taskGraph.continuousDependencies[taskId] ?? []),
+      ]) {
+        const dependents = this.reverseTaskDeps[dep.id];
+        if (dependents?.length) {
+          this.reverseTaskDeps[dep.id] = dependents.filter(
+            (d) => !removedSet.has(d)
+          );
+        }
+      }
     }
     this.notScheduledTaskGraph = removeTasksFromTaskGraph(
       this.notScheduledTaskGraph,
@@ -143,7 +156,7 @@ export class TasksSchedule {
       return null;
     }
     if (!filter) {
-      return this.taskGraph.tasks[this.scheduledTasks.shift()];
+      return this.taskGraph.tasks[this.scheduledTasks.shift()!];
     }
     const idx = this.scheduledTasks.findIndex((id) =>
       filter(this.taskGraph.tasks[id])
@@ -155,10 +168,8 @@ export class TasksSchedule {
     return this.taskGraph.tasks[taskId];
   }
 
-  public nextBatch(): Batch {
-    return this.scheduledBatches.length > 0
-      ? this.scheduledBatches.shift()
-      : null;
+  public nextBatch(): Batch | null {
+    return this.scheduledBatches.shift() ?? null;
   }
 
   public getIncompleteTasks(): Task[] {
@@ -255,6 +266,11 @@ export class TasksSchedule {
     for (const root of this.notScheduledTaskGraph.roots) {
       const rootTask = this.notScheduledTaskGraph.tasks[root];
       const executorName = getExecutorNameForTask(rootTask, this.projectGraph);
+      if (!executorName) {
+        throw new Error(
+          `Target "${rootTask.target.project}:${rootTask.target.target}" does not have an executor configured`
+        );
+      }
       await this.processTaskForBatches(
         batchMap,
         rootTask,

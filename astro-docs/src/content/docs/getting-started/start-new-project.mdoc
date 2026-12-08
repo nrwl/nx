@@ -10,8 +10,8 @@ filter: 'type:Guides'
 {% llm_copy_prompt title="Let an AI agent set it up for you" %}
 Help me create a new Nx workspace.
 
-1. Run `npx create-nx-workspace@latest` from the directory the workspace should live in, and walk me through the prompts (workspace name, starter template).
-2. If I already know the stack I want, skip the prompts with `--template=<name>`. The full list of templates is at [/docs/templates](/docs/templates), and each template page shows the exact command.
+1. Ask me for the workspace name and the stack I want, then pick a template from [/docs/templates](/docs/templates). Each template page shows the exact command.
+2. Run `npx create-nx-workspace@latest <name> --template=<template>` yourself from the directory the workspace should live in, passing any other answers as flags (see `--help`). Do not hand the command back to me.
 3. `cd` into the new directory. Run `npx nx run-many -t build` to confirm the workspace works, then `npx nx graph` to show me the project graph.
 
 Do not add plugins or projects I did not ask for. Summarize what was generated before moving on.
@@ -32,7 +32,7 @@ The command prompts for a **workspace name**, which becomes the root directory, 
 
 ## Pick a starter template
 
-Pick a starter from the prompt, or browse the [template gallery](/docs/templates) for the full set - TanStack Start, Next.js, NestJS, Express, Astro Starlight, React Module Federation, Remotion, and more.
+Pick a starter from the prompt, or browse the [template gallery](/docs/templates) for the full set: TanStack Start, Next.js, NestJS, Express, Astro Starlight, React Module Federation, Remotion, and more.
 
 Every template is a working monorepo. Projects are wired together, caching is on, and the task pipeline is configured.
 

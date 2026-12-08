@@ -5,6 +5,7 @@ import {
   Tree,
   joinPathFragments,
 } from '@nx/devkit';
+import { getResolvedPackageVersion } from '@nx/devkit/internal';
 import { LinterType } from '@nx/js';
 import {
   addExtendsToLintConfig,
@@ -22,6 +23,7 @@ import {
   eslintPluginVueVersion,
   vueEslintConfigPrettierVersion,
   vueEslintConfigTypescriptVersion,
+  vueEslintParserVersion,
 } from './versions';
 import { addLintingToProject } from '@nx/js/internal';
 
@@ -64,7 +66,7 @@ export async function addLinting(
         host,
         options.projectRoot,
         [
-          'plugin:vue/vue3-essential',
+          getVueEssentialConfig(host),
           'eslint:recommended',
           '@vue/eslint-config-typescript',
           '@vue/eslint-config-prettier/skip-formatting',
@@ -75,10 +77,12 @@ export async function addLinting(
 
     editEslintConfigFiles(host, options.projectRoot);
 
-    const devDependencies = {
+    const devDependencies: Record<string, string> = {
       '@vue/eslint-config-prettier': vueEslintConfigPrettierVersion,
       '@vue/eslint-config-typescript': vueEslintConfigTypescriptVersion,
       'eslint-plugin-vue': eslintPluginVueVersion,
+      // eslint-plugin-vue v10 takes its parser as a peer dependency.
+      'vue-eslint-parser': vueEslintParserVersion,
     };
     if (
       isEslintConfigSupported(host, options.projectRoot) &&
@@ -101,6 +105,18 @@ export async function addLinting(
   }
 
   return runTasksInSerial(...tasks);
+}
+
+// On eslint-plugin-vue 9, `essential` is the Vue 2 config; 10 renamed `vue3-essential` to `essential`.
+function getVueEssentialConfig(tree: Tree): string {
+  const version = getResolvedPackageVersion(
+    tree,
+    'eslint-plugin-vue',
+    eslintPluginVueVersion
+  );
+  return version && Number(version.split('.')[0]) < 10
+    ? 'plugin:vue/vue3-essential'
+    : 'plugin:vue/essential';
 }
 
 function editEslintConfigFiles(tree: Tree, projectRoot: string) {
@@ -131,19 +147,17 @@ function editEslintConfigFiles(tree: Tree, projectRoot: string) {
         'flat/recommended',
         { moduleName: 'vue', moduleImportPath: 'eslint-plugin-vue' }
       );
-      // This allows .vue files to be parsed
-      addOverrideToLintConfig(
-        tree,
-        projectRoot,
-        {
-          files: ['**/*.vue'],
-          languageOptions: {
-            parserOptions: {
-              parser: '@typescript-eslint/parser',
-            },
+      // languageOptions is not present on eslintrc override, but it is for flat config
+      const vueParserOverride = {
+        files: ['**/*.vue'],
+        languageOptions: {
+          parserOptions: {
+            parser: '@typescript-eslint/parser',
           },
-        } as unknown // languageOptions is not present on eslintrc override, but it is for flat config
-      );
+        },
+      };
+      // This allows .vue files to be parsed
+      addOverrideToLintConfig(tree, projectRoot, vueParserOverride);
       // Add an empty rules object to users know how to add/override rules
       addOverrideToLintConfig(tree, projectRoot, {
         files: ['*.ts', '*.tsx', '*.js', '*.jsx', '*.vue'],
@@ -154,7 +168,7 @@ function editEslintConfigFiles(tree: Tree, projectRoot: string) {
         lintConfigHasOverride(
           tree,
           projectRoot,
-          (o) => o.parserOptions && !hasVueFiles(o),
+          (o) => !!o.parserOptions && !hasVueFiles(o),
           true
         )
       ) {
@@ -187,7 +201,7 @@ function editEslintConfigFiles(tree: Tree, projectRoot: string) {
     lintConfigHasOverride(
       tree,
       '',
-      (o) => o.rules?.['@nx/enforce-module-boundaries'] && !hasVueFiles(o),
+      (o) => !!o.rules?.['@nx/enforce-module-boundaries'] && !hasVueFiles(o),
       true
     )
   ) {

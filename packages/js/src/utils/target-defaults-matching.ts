@@ -75,9 +75,12 @@ export function compatibleDefaultsEntries(
  */
 export function lastMatchingInputsSupplier(
   ref: MatchedTargetRef,
-  selectedKey: string,
+  selectedKey: string | null,
   entries: TargetDefaultArrayEntry[]
 ): TargetDefaultArrayEntry | undefined {
+  if (selectedKey === null) {
+    return undefined;
+  }
   return [...entries].reverse().find(
     (entry) =>
       entry.inputs !== undefined &&
@@ -100,6 +103,19 @@ export function namedFilesets(
 ): ReadonlySet<string> {
   return new Set(
     (inputs ?? []).filter((input): input is string => typeof input === 'string')
+  );
+}
+
+export function hasRuntimeInput(
+  inputs: TargetConfiguration['inputs'],
+  input: { runtime: string }
+): boolean {
+  return (inputs ?? []).some(
+    (existing) =>
+      typeof existing === 'object' &&
+      existing !== null &&
+      'runtime' in existing &&
+      existing.runtime === input.runtime
   );
 }
 

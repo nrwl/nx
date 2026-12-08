@@ -1,6 +1,6 @@
 use crate::native::tasks::hashers::{
-    ProjectFileIndicesCache, Source, WorkspaceFileIndex, collect_ignored_file_paths,
-    collect_json_input_files, collect_project_file_paths_cached, collect_workspace_file_paths,
+    ProjectFileIndicesCache, Source, WorkspaceFileIndex, collect_json_input_files,
+    collect_project_file_paths_cached, collect_workspace_file_paths, expand_globs,
     resolve_task_output_files,
 };
 use crate::native::tasks::task_hasher::{HashInputs, HashInputsBuilder};
@@ -17,8 +17,9 @@ pub struct HashPlanInspector {
     all_workspace_files: Arc<Vec<FileData>>,
     project_file_map: Arc<HashMap<String, Vec<FileData>>>,
     workspace_root: String,
-    // Paths the workspace context tracks, so disk-backed groups resolve the
-    // same way here as in the hasher. Built on first use.
+    // The workspace files indexed by path, so workspace filesets and
+    // disk-backed groups resolve the same way here as in the hasher. Built on
+    // first use.
     tracked: WorkspaceFileIndex,
 }
 
@@ -53,7 +54,12 @@ impl HashPlanInspector {
         let results: Vec<(&String, Vec<String>)> = hash_plans
             .plans
             .iter()
-            .flat_map(|(task_id, ids)| ids.iter().map(move |id| (task_id, *id)))
+            .flat_map(|(task_id, ids)| {
+                ids.ids()
+                    .into_owned()
+                    .into_iter()
+                    .map(move |id| (task_id, id))
+            })
             .par_bridge()
             .map(|(task_id, id)| {
                 let instruction_ref = pool.get(id);
@@ -103,7 +109,12 @@ impl HashPlanInspector {
         let results: Vec<(&String, HashInputsBuilder)> = hash_plans
             .plans
             .iter()
-            .flat_map(|(task_id, ids)| ids.iter().map(move |id| (task_id, *id)))
+            .flat_map(|(task_id, ids)| {
+                ids.ids()
+                    .into_owned()
+                    .into_iter()
+                    .map(move |id| (task_id, id))
+            })
             .par_bridge()
             .map(|(task_id, id)| {
                 let instruction_ref = pool.get(id);
@@ -138,8 +149,7 @@ impl HashPlanInspector {
     ) -> anyhow::Result<HashInputsBuilder> {
         match instruction {
             HashInstruction::WorkspaceFileSet(workspace_file_set) => {
-                let files =
-                    collect_workspace_file_paths(workspace_file_set, &self.all_workspace_files)?;
+                let files = collect_workspace_file_paths(workspace_file_set, &self.tracked)?;
                 Ok(HashInputsBuilder {
                     files: files.into_iter().collect(),
                     ..Default::default()
@@ -151,6 +161,7 @@ impl HashPlanInspector {
                     file_sets,
                     &self.project_file_map,
                     project_file_indices_cache,
+                    None,
                 )?;
                 Ok(HashInputsBuilder {
                     files: files.into_iter().collect(),
@@ -160,17 +171,18 @@ impl HashPlanInspector {
             HashInstruction::IgnoredFileSet {
                 globs,
                 project_roots,
+                ..
             } => {
                 let workspace_root = std::path::Path::new(&self.workspace_root);
-                let files = collect_ignored_file_paths(
-                    workspace_root,
+                let files = expand_globs(
                     globs,
                     project_roots,
                     &Source::fileset_reading_disk(
                         &|path| self.tracked.tracks(path),
                         workspace_root,
                     ),
-                )?;
+                )?
+                .files;
                 Ok(HashInputsBuilder {
                     files: files.into_iter().collect(),
                     ..Default::default()

@@ -1,9 +1,9 @@
 //! The files under the directories the hasher registers, whether tracked or
 //! not, with their content hashes. A watching context keeps the members
 //! current from its events (see `WorkspaceContext`); a walk seeds a prefix
-//! and is the fallback wherever the watch does not reach. With no watch, a
-//! prefix is walked again every time it is registered, once per up-front
-//! batch, so the listing is what a walk at that moment would say.
+//! and is the fallback wherever the watch does not reach. With no watch,
+//! every listing is a fresh walk and none is kept, so it is what a walk at
+//! that moment would say.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,9 @@ use parking_lot::RwLock;
 use tracing::{debug, trace};
 
 use crate::native::hasher::hash_file_path;
-use crate::native::walker::{PathPredicate, read_directory, seed_walk};
+use crate::native::tasks::hashers::DiskListing;
+use crate::native::walker::{DiskWalkIgnores, PathPredicate, read_directory, seed_walk};
+use crate::native::workspace::files_hashing::GatheredHashes;
 
 /// Whether the watch delivers events for a workspace-relative directory.
 pub(crate) type DeliversUnder = Arc<dyn Fn(&str) -> bool + Send + Sync>;
@@ -46,6 +48,11 @@ pub struct IgnoredIndex {
     listed: RwLock<BTreeSet<String>>,
     /// Every file under a listed directory, sorted, workspace-relative.
     members: RwLock<BTreeSet<String>>,
+    /// Bumped whenever a file joins or leaves `members`.
+    membership: AtomicU64,
+    /// `members` as one list with its glob matches, and the `membership` it
+    /// was taken at.
+    member_listing: parking_lot::Mutex<Option<(u64, Arc<DiskListing>)>>,
     /// Content by path, under a tracked directory, or anywhere when nothing
     /// watches.
     contents: DashMap<String, Content>,
@@ -56,6 +63,10 @@ pub struct IgnoredIndex {
     /// Bumped by every change the watch reports under a prefix, so a seed or
     /// a read can tell whether something moved while it ran.
     generation: AtomicU64,
+    /// The walk's skip rules, so an event never lists what a walk leaves out.
+    walk_ignores: OnceLock<Option<DiskWalkIgnores>>,
+    /// The hashes the workspace files were gathered with.
+    gathered: RwLock<Arc<GatheredHashes>>,
     /// Test seam: makes every walk fail to settle, which is otherwise only
     /// reachable by racing the disk against the walk.
     #[cfg(test)]
@@ -135,6 +146,25 @@ fn under(path: &str, dir: &str) -> bool {
         || (path.len() > dir.len() && path.starts_with(dir) && path.as_bytes()[dir.len()] == b'/')
 }
 
+/// The members that are `dir` or sit under it, sorted. A sibling like
+/// `dir-e2e` sorts between `dir` and `dir/`, so the range starts at `dir/`.
+fn members_under(members: &BTreeSet<String>, dir: &str) -> Vec<String> {
+    if dir.is_empty() {
+        return members.iter().cloned().collect();
+    }
+    let prefix = format!("{dir}/");
+    members
+        .get(dir)
+        .into_iter()
+        .chain(
+            members
+                .range(prefix.clone()..)
+                .take_while(|path| path.starts_with(&prefix)),
+        )
+        .cloned()
+        .collect()
+}
+
 /// Whether `set` holds `path` or one of its ancestors: one lookup per level.
 /// `Path::ancestors` ends a relative path at `""`, which is the workspace
 /// root and an ancestor of everything, so the root needs no case of its own.
@@ -152,14 +182,31 @@ impl IgnoredIndex {
             tracked: RwLock::new(BTreeSet::new()),
             listed: RwLock::new(BTreeSet::new()),
             members: RwLock::new(BTreeSet::new()),
+            membership: AtomicU64::new(0),
+            member_listing: parking_lot::Mutex::new(None),
             contents: DashMap::new(),
             watch,
             announced_whole_workspace: std::sync::atomic::AtomicBool::new(false),
             canonical_root: OnceLock::new(),
             generation: AtomicU64::new(0),
+            walk_ignores: OnceLock::new(),
+            gathered: RwLock::default(),
             #[cfg(test)]
             never_settles: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    pub(crate) fn has_watch(&self) -> bool {
+        self.watch.is_some()
+    }
+
+    pub(crate) fn set_gathered(&self, gathered: GatheredHashes) {
+        *self.gathered.write() = Arc::new(gathered);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn gathered_len(&self) -> usize {
+        self.gathered.read().len()
     }
 
     /// Whether a directory that has been walked holds `path`. Only then is
@@ -179,6 +226,25 @@ impl IgnoredIndex {
         self.canonical_root
             .get_or_init(|| dunce::canonicalize(workspace_root).ok())
             .as_deref()
+    }
+
+    fn resolves_in_place(
+        &self,
+        workspace_root: &Path,
+        dir: &str,
+        memo: Option<&DashMap<String, bool>>,
+    ) -> bool {
+        if let Some(hit) = memo.and_then(|memo| memo.get(dir).map(|hit| *hit)) {
+            return hit;
+        }
+        let resolved = self.canonical_root(workspace_root).is_some_and(|root| {
+            dunce::canonicalize(workspace_root.join(dir))
+                .is_ok_and(|resolved| resolved == root.join(dir))
+        });
+        if let Some(memo) = memo {
+            memo.insert(dir.to_owned(), resolved);
+        }
+        resolved
     }
 
     /// Whether `dir` resolves outside the workspace. Resolved, not walked: a
@@ -278,27 +344,68 @@ impl IgnoredIndex {
         false
     }
 
-    /// The files under `dir`, sorted, when a tracked directory holds it. The
-    /// first ask walks; after that the watch keeps the answer current. `None`
-    /// when nothing tracks `dir`, or the walk could not settle.
+    /// The files under `dir`, sorted, when a tracked directory holds it.
+    /// Unwatched, every ask walks; watched, the first ask walks and the watch
+    /// keeps the answer current. `None` when nothing tracks `dir`, or the walk
+    /// could not settle.
     pub(crate) fn list(&self, workspace_root: &Path, dir: &str) -> Option<Vec<String>> {
         if !self.is_tracked(dir) {
             return None;
         }
-        // Without a watch nothing keeps a listing current, so every ask walks.
-        if (self.watch.is_none() || !self.is_listed(dir))
-            && !self.walk_into_listing(workspace_root, dir)
-        {
+        if self.watch.is_none() {
+            // Nothing keeps an unwatched listing current, so every ask walks,
+            // and none is adopted: concurrent asks would rewrite each other's members.
+            if self.leaves_the_workspace(workspace_root, dir) {
+                return None;
+            }
+            let mut files = seed_walk(workspace_root, dir)?;
+            files.sort_unstable();
+            files.dedup();
+            return Some(files);
+        }
+        if !self.is_listed(dir) && !self.walk_into_listing(workspace_root, dir) {
             return None;
         }
+        Some(members_under(&self.members.read(), dir))
+    }
+
+    /// Whether a listing may answer for `dir`: something tracks it, and either
+    /// nothing watches (every listing is a fresh walk) or the watch reports
+    /// everything under it where it stands.
+    pub(crate) fn can_list(
+        &self,
+        workspace_root: &Path,
+        dir: &str,
+        in_place: Option<&DashMap<String, bool>>,
+    ) -> bool {
+        self.is_tracked(dir)
+            && self.watch.as_ref().is_none_or(|watch| {
+                // A listed ancestor can have skipped this explicit root,
+                // including a directory reached through a symlink.
+                !watch.may_miss_under(dir) && self.resolves_in_place(workspace_root, dir, in_place)
+            })
+    }
+
+    /// Walks `dir` into a listing unless a walk already holds it. False when
+    /// the walk could not settle.
+    pub(crate) fn ensure_listed(&self, workspace_root: &Path, dir: &str) -> bool {
+        self.is_listed(dir) || self.walk_into_listing(workspace_root, dir)
+    }
+
+    /// Every listed file as one sorted list with the glob matches found in
+    /// it. The same list is handed out until a file joins or leaves.
+    pub(crate) fn member_listing(&self) -> Arc<DiskListing> {
         let members = self.members.read();
-        Some(
-            members
-                .range(dir.to_string()..)
-                .take_while(|path| under(path, dir))
-                .cloned()
-                .collect(),
-        )
+        let membership = self.membership.load(Ordering::Acquire);
+        let mut kept = self.member_listing.lock();
+        if let Some((at, listing)) = kept.as_ref()
+            && *at == membership
+        {
+            return Arc::clone(listing);
+        }
+        let listing = Arc::new(DiskListing::kept(members.iter().cloned().collect()));
+        *kept = Some((membership, Arc::clone(&listing)));
+        listing
     }
 
     /// The files under `dir` that `accept` admits, workspace-relative and in
@@ -317,7 +424,21 @@ impl IgnoredIndex {
         accept: PathPredicate,
         skip: &[String],
     ) -> Option<Vec<String>> {
-        if cached && self.is_tracked(dir) {
+        self.files_under_in(workspace_root, dir, cached, accept, skip, None)
+    }
+
+    /// `files_under`, remembering each `dir`'s resolve check in `in_place`,
+    /// which must not outlive one hash call.
+    pub(crate) fn files_under_in(
+        &self,
+        workspace_root: &Path,
+        dir: &str,
+        cached: bool,
+        accept: PathPredicate,
+        skip: &[String],
+        in_place: Option<&DashMap<String, bool>>,
+    ) -> Option<Vec<String>> {
+        if cached && self.can_list(workspace_root, dir, in_place) {
             // A listing that cannot settle, because the disk kept moving
             // under the walk, must not read as an empty directory: fall
             // through and read it the way an untracked one is read.
@@ -331,9 +452,9 @@ impl IgnoredIndex {
 
     /// A reported write or creation. Under a listed prefix a file becomes a
     /// member and a directory is re-listed from a walk, since its files may
-    /// have arrived without events of their own. A path that is gone, a
-    /// linked directory, or a linked file whose target is outside the
-    /// workspace is not a member, as a walk would not list it. Any kept hash
+    /// have arrived without events of their own. A path that is gone, one the
+    /// walk skips, a linked directory, or a linked file whose target is outside
+    /// the workspace is not a member, as a walk would not list it. Any kept hash
     /// for the path stops being trusted.
     pub(crate) fn note_written(&self, workspace_root: &Path, path: &str) {
         if !self.is_tracked(path) {
@@ -344,7 +465,7 @@ impl IgnoredIndex {
         if let Some(mut content) = self.contents.get_mut(path) {
             content.trusted = false;
         }
-        let listed = self.is_listed(path);
+        let listed = self.is_listed(path) && !self.walk_skips(workspace_root, path);
         let full_path = workspace_root.join(path);
         let Ok(link) = std::fs::symlink_metadata(&full_path) else {
             self.forget(path);
@@ -370,9 +491,27 @@ impl IgnoredIndex {
             self.forget(path);
             return;
         }
-        if listed {
-            self.members.write().insert(path.to_string());
+        // Under its own path, so the delete event for it finds it.
+        if listed && self.members.write().insert(path.to_string()) {
+            self.membership.fetch_add(1, Ordering::AcqRel);
         }
+    }
+
+    /// Whether the walk of the listed directory holding `path` skips it or a
+    /// directory between them, such as `.nx/workspace-data` under the root.
+    fn walk_skips(&self, workspace_root: &Path, path: &str) -> bool {
+        let Some(ignores) = self
+            .walk_ignores
+            .get_or_init(|| DiskWalkIgnores::new().ok())
+        else {
+            return false;
+        };
+        let listed = self.listed.read();
+        Path::new(path)
+            .ancestors()
+            .map_while(|level| level.to_str())
+            .take_while(|level| !listed.contains(*level))
+            .any(|level| ignores.skips(&workspace_root.join(level)))
     }
 
     /// Reported deletions applied together. A kept but unlisted directory
@@ -442,14 +581,13 @@ impl IgnoredIndex {
     /// a kept but unlisted directory.
     fn remove(&self, path: &str) -> bool {
         let mut members = self.members.write();
-        let gone: Vec<String> = members
-            .range(path.to_string()..)
-            .take_while(|p| under(p, path))
-            .cloned()
-            .collect();
+        let gone = members_under(&members, path);
         for p in &gone {
             members.remove(p);
             self.contents.remove(p);
+        }
+        if !gone.is_empty() {
+            self.membership.fetch_add(1, Ordering::AcqRel);
         }
         drop(members);
         self.contents.remove(path).is_some() || !gone.is_empty()
@@ -459,19 +597,21 @@ impl IgnoredIndex {
     /// what is no longer there. A file the seed saw again is left as it
     /// was: its stamp still decides whether the hash stands.
     fn replace_under(&self, members: &mut BTreeSet<String>, dir: &str, seeded: Vec<String>) {
-        let before: Vec<String> = members
-            .range(dir.to_string()..)
-            .take_while(|p| under(p, dir))
-            .cloned()
-            .collect();
+        let before = members_under(members, dir);
         let fresh: BTreeSet<String> = seeded.into_iter().collect();
+        let mut changed = false;
         for path in &before {
             if !fresh.contains(path) {
                 members.remove(path);
                 self.contents.remove(path);
+                changed = true;
             }
         }
+        let count = members.len();
         members.extend(fresh);
+        if changed || members.len() != count {
+            self.membership.fetch_add(1, Ordering::AcqRel);
+        }
     }
 
     /// The hash a trusted entry holds, with no look at the disk.
@@ -516,7 +656,11 @@ impl IgnoredIndex {
             && self.is_listed(path)
             && self.members.read().contains(path)
             && std::fs::symlink_metadata(&full_path).is_ok_and(|m| !m.file_type().is_symlink());
-        let stamp = stamp.or_else(|| std::fs::metadata(&full_path).ok().map(|m| stamp_of(&m)));
+        let metadata = stamp
+            .is_none()
+            .then(|| std::fs::metadata(&full_path).ok())
+            .flatten();
+        let stamp = stamp.or_else(|| metadata.as_ref().map(stamp_of));
         let keep = self.watch.is_none() || self.is_tracked(path);
         let unmoved = || self.generation.load(Ordering::Acquire) == generation;
         if let Some(stamp) = stamp
@@ -527,6 +671,12 @@ impl IgnoredIndex {
             trace!("content hash held for {path}");
             content.trusted = may_trust && unmoved();
             return Some(content.hash.clone());
+        }
+        // Once a task has run, callers stop trusting the file map and send
+        // tracked files here; those no task touched still match their gather.
+        if let Some(hash) = metadata.and_then(|m| self.gathered.read().hash(path, &m)) {
+            trace!("gathered hash held for {path}");
+            return Some(hash);
         }
         // Taken before the read: a same-size write between the read and a
         // later stamp is then inside the entry's own second, and too fresh.
@@ -549,6 +699,17 @@ impl IgnoredIndex {
         Some(hash)
     }
 
+    /// The files under `roots`, found in one walk for one hash call. Each
+    /// path in `tracked` is kept even if the walk does not find it.
+    pub(crate) fn listing(
+        &self,
+        workspace_root: &Path,
+        roots: hashbrown::HashSet<&str>,
+        tracked: hashbrown::HashSet<&str>,
+    ) -> anyhow::Result<Arc<DiskListing>> {
+        Ok(Arc::new(DiskListing::walk(workspace_root, roots, tracked)?))
+    }
+
     #[cfg(test)]
     pub(crate) fn remembered(&self, path: &str) -> bool {
         self.contents.contains_key(path)
@@ -560,8 +721,6 @@ impl IgnoredIndex {
 /// owns the watch.
 pub(crate) type CatchUp = Arc<dyn Fn() + Send + Sync>;
 
-/// The hasher's handle on an index: lists only after catching up with the
-/// watch behind it.
 #[napi]
 pub struct IgnoredIndexReader {
     index: Arc<IgnoredIndex>,
@@ -583,31 +742,20 @@ impl IgnoredIndexReader {
         &self.index
     }
 
-    /// Applies what the watch delivered, for a caller about to read `index`
-    /// many times in a row. See `files_under`.
+    /// Applies what the watch delivered, so the reads of `index` that follow
+    /// never predate a reported write. It locks the files and may hash on the
+    /// rayon pool, so call it before a parallel section, never from a pool job.
     pub(crate) fn catch_up(&self) {
+        debug_assert!(
+            rayon::current_thread_index().is_none(),
+            "catching up from a rayon pool job can deadlock"
+        );
         (self.catch_up)();
     }
 
     /// See `IgnoredIndex::track`.
     pub(crate) fn track(&self, workspace_root: &Path, dir: &str) -> bool {
         self.index.track(workspace_root, dir)
-    }
-
-    /// The files under `dir` that `accept` admits, once the index has applied
-    /// what the watch delivered, so an answer never predates a reported write.
-    /// See `IgnoredIndex::files_under`.
-    pub(crate) fn files_under(
-        &self,
-        workspace_root: &Path,
-        dir: &str,
-        cached: bool,
-        accept: PathPredicate,
-        skip: &[String],
-    ) -> Option<Vec<String>> {
-        (self.catch_up)();
-        self.index
-            .files_under(workspace_root, dir, cached, accept, skip)
     }
 }
 
@@ -639,7 +787,9 @@ mod tests {
     }
 
     fn set_modified(file: &Path, time: SystemTime) {
-        std::fs::File::open(file)
+        std::fs::File::options()
+            .write(true)
+            .open(file)
             .unwrap()
             .set_modified(time)
             .unwrap();
@@ -682,6 +832,68 @@ mod tests {
     }
 
     #[test]
+    fn a_sibling_whose_name_extends_a_directory_does_not_hide_it() {
+        let temp = workspace();
+        for file in ["dist/gen+1/z.js", "dist/gen-e2e/x.js", "dist/gen.old/y.js"] {
+            temp.child(file).write_str(file).unwrap();
+        }
+        let index = watched();
+        assert!(index.track(temp.path(), "dist"));
+        index.list(temp.path(), "dist").unwrap();
+        assert_eq!(
+            index.list(temp.path(), "dist/gen").unwrap(),
+            vec!["dist/gen/a.js", "dist/gen/nested/b.js"]
+        );
+        let files = |cached| {
+            let mut found = index
+                .files_under(temp.path(), "dist/gen", cached, &|_| true, &[])
+                .unwrap();
+            found.sort();
+            found
+        };
+        assert_eq!(files(true), files(false));
+
+        std::fs::remove_file(temp.path().join("dist/gen/nested/b.js")).unwrap();
+        index.note_written(temp.path(), "dist/gen");
+        assert_eq!(
+            index.list(temp.path(), "dist/gen").unwrap(),
+            vec!["dist/gen/a.js"]
+        );
+
+        std::fs::remove_dir_all(temp.path().join("dist/gen")).unwrap();
+        index.note_deleted_all(&["dist/gen"]);
+        assert_eq!(
+            index.list(temp.path(), "dist").unwrap(),
+            vec![
+                "dist/gen+1/z.js",
+                "dist/gen-e2e/x.js",
+                "dist/gen.old/y.js",
+                "dist/other/c.js"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unwatched_sibling_whose_name_extends_a_directory_does_not_hide_it() {
+        let temp = workspace();
+        temp.child("dist/gen-e2e/x.js").write_str("x").unwrap();
+        let index = IgnoredIndex::new(None);
+        assert!(index.track(temp.path(), "dist"));
+        index
+            .files_under(temp.path(), "dist", true, &|_| true, &[])
+            .unwrap();
+        let files = |cached| {
+            let mut found = index
+                .files_under(temp.path(), "dist/gen", cached, &|_| true, &[])
+                .unwrap();
+            found.sort();
+            found
+        };
+        assert_eq!(files(true), files(false));
+        assert_eq!(files(true), vec!["dist/gen/a.js", "dist/gen/nested/b.js"]);
+    }
+
+    #[test]
     fn a_prefix_the_watch_does_not_reach_is_refused() {
         let temp = workspace();
         temp.child("node_modules/dep/index.js")
@@ -690,6 +902,14 @@ mod tests {
         let index = watched();
         assert!(!index.track(temp.path(), "node_modules/dep"));
         assert!(index.list(temp.path(), "node_modules/dep").is_none());
+        assert!(index.track(temp.path(), ""));
+        assert!(index.list(temp.path(), "").is_some());
+        assert_eq!(
+            index
+                .files_under(temp.path(), "node_modules/dep", true, &|_| true, &[])
+                .unwrap(),
+            ["node_modules/dep/index.js"]
+        );
         // Without a watch there is no gate: the seed stands for the run.
         let unwatched = IgnoredIndex::new(None);
         assert!(unwatched.track(temp.path(), "node_modules/dep"));
@@ -742,6 +962,29 @@ mod tests {
         // Outside every prefix, events are not the index's business.
         index.note_written(temp.path(), "src/other.ts");
         assert!(index.list(temp.path(), "src").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_odd_name_from_an_event_is_a_member_under_its_own_path_until_deleted() {
+        let temp = workspace();
+        let index = watched();
+        index.track(temp.path(), "dist/other");
+        temp.child(r"dist/other/x\seeded.js")
+            .write_str("x")
+            .unwrap();
+        let listed = || index.list(temp.path(), "dist/other").unwrap();
+        // A walk lists it lossily, with `\` read as `/`.
+        assert_eq!(listed(), ["dist/other/c.js", "dist/other/x/seeded.js"]);
+        let raw = r"dist/other/y\event.js";
+        temp.child(raw).write_str("y").unwrap();
+        index.note_written(temp.path(), raw);
+        assert_eq!(listed(), ["dist/other/c.js", "dist/other/x/seeded.js", raw]);
+        let membership = index.membership.load(Ordering::Acquire);
+        std::fs::remove_file(temp.path().join(raw)).unwrap();
+        index.note_deleted_all(&[raw]);
+        assert_eq!(listed(), ["dist/other/c.js", "dist/other/x/seeded.js"]);
+        assert!(index.membership.load(Ordering::Acquire) > membership);
     }
 
     // A walk that cannot settle used to leave the caller with nothing, which
@@ -941,6 +1184,60 @@ mod tests {
         );
     }
 
+    /// A gather that read `path` as it is on disk now, hashing it as `hash`.
+    fn gathered(temp: &TempDir, path: &str, hash: &str, gathered_at: i64) -> GatheredHashes {
+        use crate::native::workspace::files_archive::{NxFileHashed, NxFileHashes};
+        let metadata = std::fs::metadata(temp.path().join(path)).unwrap();
+        let key = crate::native::utils::get_metadata_key(&metadata);
+        let hashes: NxFileHashes = [(path.to_string(), NxFileHashed(hash.to_string(), key))]
+            .into_iter()
+            .collect();
+        GatheredHashes::from_hashes(&hashes.with_gathered_at(gathered_at))
+    }
+
+    #[test]
+    fn after_a_task_an_unchanged_file_takes_its_gathered_hash() {
+        let temp = workspace();
+        let index = IgnoredIndex::new(None);
+        let file = temp.path().join("src/index.ts");
+        age(&file);
+        // Not the content's hash, so a read would show.
+        let now = crate::native::utils::gather_stamp();
+        index.set_gathered(gathered(&temp, "src/index.ts", "42", now));
+        let after_a_task = || {
+            index.hash_file(
+                temp.path(),
+                "src/index.ts",
+                None,
+                RunStage::ATaskMayHaveWritten,
+            )
+        };
+        assert_eq!(after_a_task().as_deref(), Some("42"));
+
+        temp.child("src/index.ts").write_str("rewritten").unwrap();
+        age(&file);
+        assert_eq!(after_a_task(), hash_file_path(&file));
+    }
+
+    #[test]
+    fn a_file_last_written_once_the_gather_began_is_read() {
+        let temp = workspace();
+        let index = IgnoredIndex::new(None);
+        let file = temp.path().join("src/index.ts");
+        age(&file);
+        let written = crate::native::utils::get_mod_time(&std::fs::metadata(&file).unwrap());
+        index.set_gathered(gathered(&temp, "src/index.ts", "42", written));
+        assert_eq!(
+            index.hash_file(
+                temp.path(),
+                "src/index.ts",
+                None,
+                RunStage::ATaskMayHaveWritten
+            ),
+            hash_file_path(&file)
+        );
+    }
+
     #[test]
     fn content_outside_every_prefix_is_kept_only_when_nothing_watches() {
         let temp = workspace();
@@ -1043,6 +1340,31 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn one_call_remembers_whether_each_directory_resolves_in_place() {
+        let temp = workspace();
+        let elsewhere = TempDir::new().unwrap();
+        elsewhere.child("shared/out.js").write_str("one").unwrap();
+        std::os::unix::fs::symlink(
+            elsewhere.path().join("shared"),
+            temp.path().join("dist/cache"),
+        )
+        .unwrap();
+        let index = watched();
+        assert!(index.track(temp.path(), "dist"));
+        let in_place = DashMap::new();
+        for dir in ["dist", "dist/cache", "dist"] {
+            index
+                .files_under_in(temp.path(), dir, true, &|_| true, &[], Some(&in_place))
+                .unwrap();
+        }
+        let remembered = |dir: &str| in_place.get(dir).map(|hit| *hit);
+        assert_eq!(in_place.len(), 2);
+        assert_eq!(remembered("dist"), Some(true));
+        assert_eq!(remembered("dist/cache"), Some(false));
+    }
+
     /// A tracked ancestor must not adopt a directory that would be refused on
     /// its own. Reached through `dist`, a `dist/cache` linked out of the
     /// workspace would otherwise be walked into, its outside files listed, and
@@ -1063,6 +1385,13 @@ mod tests {
         assert!(index.track(temp.path(), "dist"));
         assert!(!index.track(temp.path(), "dist/cache"));
         assert!(index.list(temp.path(), "dist/cache").is_none());
+        assert!(index.list(temp.path(), "dist").is_some());
+        assert_eq!(
+            index
+                .files_under(temp.path(), "dist/cache", true, &|_| true, &[])
+                .unwrap(),
+            ["dist/cache/out.js"]
+        );
         index.hash_file(temp.path(), "dist/cache/out.js", None, RunStage::NothingRan);
         assert!(index.trusted_hash("dist/cache/out.js").is_none());
     }
@@ -1206,6 +1535,51 @@ mod tests {
         // A narrower directory is absorbed rather than listed on its own.
         assert!(index.track(temp.path(), "dist/gen"));
         assert_eq!(index.tracked.read().len(), 1);
+    }
+
+    #[test]
+    fn a_reported_path_a_walk_skips_does_not_join_a_listing() {
+        let temp = workspace();
+        let skipped = [
+            ".nx/workspace-data/d/server-process.json",
+            "node_modules/m/x.js",
+        ];
+        for path in skipped {
+            temp.child(path).write_str("{}").unwrap();
+        }
+        let index = watched_with(Arc::new(|_: &str| true));
+        assert!(index.track(temp.path(), ""));
+        let walked = index.list(temp.path(), "").unwrap();
+
+        for path in skipped {
+            index.note_written(temp.path(), path);
+        }
+        index.note_written(temp.path(), ".nx/workspace-data/d");
+        assert_eq!(index.list(temp.path(), "").unwrap(), walked);
+    }
+
+    #[test]
+    fn unwatched_listings_share_no_members_between_asks() {
+        let temp = workspace();
+        let inner = "node_modules/foo/x.js";
+        temp.child(inner).write_str("x").unwrap();
+        let index = IgnoredIndex::new(None);
+        assert!(index.track(temp.path(), ""));
+        assert_eq!(
+            index.list(temp.path(), "node_modules/foo"),
+            Some(vec![inner.to_string()])
+        );
+        index
+            .hash_file(temp.path(), inner, None, RunStage::NothingRan)
+            .unwrap();
+
+        let outer = index.list(temp.path(), "").unwrap();
+        assert!(!outer.contains(&inner.to_string()));
+        assert!(
+            index.remembered(inner),
+            "a walk of the root must not forget what an inner ask hashed"
+        );
+        assert!(index.members.read().is_empty());
     }
 
     #[test]

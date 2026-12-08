@@ -1,6 +1,7 @@
 import {
   checkFilesExist,
   cleanupProject,
+  configureTargetOptions,
   getSelectedPackageManager,
   getPackageManagerCommand,
   killPorts,
@@ -19,11 +20,12 @@ import {
 import { execSync } from 'child_process';
 import * as http from 'http';
 
-let originalEnvPort;
+let originalEnvPort: string | undefined;
 
 describe('Node Applications', () => {
   const pm = getSelectedPackageManager();
   let workspaceName: string;
+  let restoreServerPort: (() => void) | undefined;
 
   beforeAll(() => {
     originalEnvPort = process.env.PORT;
@@ -37,9 +39,11 @@ describe('Node Applications', () => {
       ],
       preset: 'ts',
     });
+    restoreServerPort = configureTargetOptions(['@nx/js:node'], { port: 0 });
   });
 
   afterAll(() => {
+    restoreServerPort?.();
     process.env.PORT = originalEnvPort;
     cleanupProject();
   });
@@ -140,7 +144,7 @@ describe('Node Applications', () => {
     } catch (err) {
       console.log(
         'Error during cleanup (may be expected, especially ECONNRESET):',
-        err.message
+        err instanceof Error ? err.message : String(err)
       );
     }
   }, 300_000);
@@ -167,6 +171,7 @@ describe('Node Applications', () => {
         ),
 
       {
+        timeout: 60_000,
         env: {
           NX_DAEMON: 'true',
         },
@@ -182,7 +187,7 @@ describe('Node Applications', () => {
     } catch (err) {
       console.log(
         'Error during cleanup (may be expected, especially ECONNRESET):',
-        err.message
+        err instanceof Error ? err.message : String(err)
       );
     }
   }, 300_000);
@@ -239,7 +244,7 @@ describe('Node Applications', () => {
     } catch (err) {
       console.log(
         'Error during cleanup (may be expected, especially ECONNRESET):',
-        err.message
+        err instanceof Error ? err.message : String(err)
       );
     }
   }, 300_000);
@@ -289,6 +294,7 @@ describe('Node Applications', () => {
         ),
 
       {
+        timeout: 60_000,
         env: {
           NX_DAEMON: 'true',
         },
@@ -304,7 +310,7 @@ describe('Node Applications', () => {
     } catch (err) {
       console.log(
         'Error during cleanup (may be expected, especially ECONNRESET):',
-        err.message
+        err instanceof Error ? err.message : String(err)
       );
     }
   }, 300_000);
@@ -334,7 +340,7 @@ describe('Node Applications', () => {
   }, 300_000);
 });
 
-function getData(port, path = '/api'): Promise<any> {
+function getData(port: number, path = '/api'): Promise<any> {
   return new Promise((resolve) => {
     http.get(`http://localhost:${port}${path}`, (res) => {
       expect(res.statusCode).toEqual(200);

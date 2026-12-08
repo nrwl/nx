@@ -3,13 +3,13 @@ import {
   processTargetOutputs,
   toProjectRelativePath,
   AggregatedLog,
+  tsquery,
 } from '@nx/devkit/internal';
-import { ast, query } from '@phenomnomnominal/tsquery';
 import {
   addConfigValuesToConfigFile,
   ensureViteConfigPathIsRelative,
-  getConfigFilePath,
   getStorybookPropMappings,
+  requireConfigFilePath,
 } from './utils';
 
 type StorybookConfigValues = { docsMode?: boolean; staticDir?: string };
@@ -65,7 +65,7 @@ export function buildPostTargetTransformer(migrationLogs: AggregatedLog) {
           configuration.configDir !==
             toProjectRelativePath(defaultConfigDir, projectDetails.root)
         ) {
-          const configFilePath = getConfigFilePath(
+          const configFilePath = requireConfigFilePath(
             tree,
             joinPathFragments(projectDetails.root, configuration.configDir)
           );
@@ -97,7 +97,10 @@ export function buildPostTargetTransformer(migrationLogs: AggregatedLog) {
 
       if (
         'defaultConfiguration' in target &&
-        !target.configurations[target.defaultConfiguration]
+        !(
+          target.defaultConfiguration &&
+          target.configurations?.[target.defaultConfiguration]
+        )
       ) {
         delete target.defaultConfiguration;
       }
@@ -117,12 +120,12 @@ export function buildPostTargetTransformer(migrationLogs: AggregatedLog) {
 
     addConfigValuesToConfigFile(
       tree,
-      getConfigFilePath(tree, defaultConfigDir),
+      requireConfigFilePath(tree, defaultConfigDir),
       configValues
     );
     ensureViteConfigPathIsRelative(
       tree,
-      getConfigFilePath(tree, defaultConfigDir),
+      requireConfigFilePath(tree, defaultConfigDir),
       projectDetails.projectName,
       projectDetails.root,
       '@nx/storybook:build',
@@ -189,17 +192,17 @@ function moveDocsModeToConfigFile(
   projectName: string,
   migrationLogs: AggregatedLog
 ) {
-  const configFilePath = getConfigFilePath(tree, configDir);
-  const configFileContents = tree.read(configFilePath, 'utf-8');
+  const configFilePath = requireConfigFilePath(tree, configDir);
+  const configFileContents = tree.read(configFilePath, 'utf-8') ?? '';
 
-  const sourceFile = ast(configFileContents);
+  const sourceFile = tsquery.ast(configFileContents);
   const CONFIG_OBJECT_SELECTOR =
     'VariableDeclaration:has(Identifier[name=config]) ObjectLiteralExpression';
   const DOCS_MODE_SELECTOR =
     'PropertyAssignment:has(Identifier[name=docs]) PropertyAssignment:has(Identifier[name=docsMode])';
   const DOCS_SELECTOR = 'PropertyAssignment:has(Identifier[name=docs])';
 
-  const configNodes = query(sourceFile, CONFIG_OBJECT_SELECTOR);
+  const configNodes = tsquery.query(sourceFile, CONFIG_OBJECT_SELECTOR);
 
   if (configNodes.length === 0) {
     // Invalid config file
@@ -212,7 +215,7 @@ function moveDocsModeToConfigFile(
   }
 
   const configNode = configNodes[0];
-  const hasDocsMode = query(configNode, DOCS_MODE_SELECTOR).length > 0;
+  const hasDocsMode = tsquery.query(configNode, DOCS_MODE_SELECTOR).length > 0;
   if (hasDocsMode) {
     return;
   }
@@ -220,7 +223,7 @@ function moveDocsModeToConfigFile(
   let startPosition = configNode.getStart() + 1;
   let needsDocObject = true;
 
-  const docsNodes = query(configNode, DOCS_SELECTOR);
+  const docsNodes = tsquery.query(configNode, DOCS_SELECTOR);
   if (docsNodes.length > 0) {
     needsDocObject = false;
     startPosition = docsNodes[0].getStart() + 1;
@@ -245,16 +248,16 @@ function moveStaticDirToConfigFile(
   projectName: string,
   migrationLogs: AggregatedLog
 ) {
-  const configFilePath = getConfigFilePath(tree, configDir);
-  const configFileContents = tree.read(configFilePath, 'utf-8');
+  const configFilePath = requireConfigFilePath(tree, configDir);
+  const configFileContents = tree.read(configFilePath, 'utf-8') ?? '';
 
-  const sourceFile = ast(configFileContents);
+  const sourceFile = tsquery.ast(configFileContents);
   const CONFIG_OBJECT_SELECTOR =
     'VariableDeclaration:has(Identifier[name=config]) ObjectLiteralExpression';
   const STATIC_DIRS_SELECTOR =
     'PropertyAssignment:has(Identifier[name=staticDirs])';
 
-  const configNodes = query(sourceFile, CONFIG_OBJECT_SELECTOR);
+  const configNodes = tsquery.query(sourceFile, CONFIG_OBJECT_SELECTOR);
 
   if (configNodes.length === 0) {
     // Invalid config file
@@ -267,7 +270,8 @@ function moveStaticDirToConfigFile(
   }
 
   const configNode = configNodes[0];
-  const hasStaticDir = query(configNode, STATIC_DIRS_SELECTOR).length > 0;
+  const hasStaticDir =
+    tsquery.query(configNode, STATIC_DIRS_SELECTOR).length > 0;
   if (hasStaticDir) {
     return;
   }

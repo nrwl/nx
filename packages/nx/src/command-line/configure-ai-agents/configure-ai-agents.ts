@@ -1,7 +1,6 @@
 import { multiselectPrompt } from '../../utils/prompt-helpers';
 import { existsSync, readFileSync } from 'node:fs';
 import { relative } from 'node:path';
-import * as pc from 'picocolors';
 import { claudeMcpJsonPath } from '../../ai/constants';
 import { detectAiAgent } from '../../ai/detect-ai-agent';
 import {
@@ -10,6 +9,7 @@ import {
   agentDisplayMap,
   AgentConfiguration,
   configureAgents,
+  filterSupportedAgents,
   getAgentConfigurations,
   supportedAgents,
 } from '../../ai/utils';
@@ -60,7 +60,7 @@ export async function configureAiAgentsHandler(
     // If we can't check, proceed with download
   }
 
-  let cleanup: () => void | undefined;
+  let cleanup: (() => void) | undefined;
   try {
     const version = await resolveVersionWithProvenance('nx', 'latest');
     const packageInstallResults = installPackageToTmp(
@@ -96,42 +96,14 @@ export async function configureAiAgentsHandlerImpl(
 ): Promise<void> {
   const normalizedOptions = normalizeOptions(options);
 
-  const {
-    nonConfiguredAgents,
-    partiallyConfiguredAgents,
-    fullyConfiguredAgents,
-    disabledAgents,
-  } = await getAgentConfigurations(normalizedOptions.agents, workspaceRoot);
+  const { nonConfiguredAgents, fullyConfiguredAgents } =
+    await getAgentConfigurations(normalizedOptions.agents, workspaceRoot);
 
-  if (disabledAgents.length > 0) {
-    const commandNames = disabledAgents.map((a) => {
-      if (a.name === 'cursor') return '"cursor"';
-      if (a.name === 'copilot') return '"code"/"code-insiders"';
-      return a;
-    });
-
-    const title =
-      commandNames.length === 1
-        ? `${commandNames[0]} command not available.`
-        : `CLI commands ${commandNames
-            .map((c) => `${c}`)
-            .join('/')} not available.`;
-
-    output.log({
-      title,
-      bodyLines: [
-        pc.dim(
-          'To manually configure the Nx MCP in your editor, install Nx Console (https://nx.dev/getting-started/editor-setup)'
-        ),
-      ],
-    });
-  }
-
-  if (
-    normalizedOptions.agents.filter(
-      (agentName) => !disabledAgents.find((a) => a.name === agentName)
-    ).length === 0
-  ) {
+  if (normalizedOptions.agents.length === 0) {
+    // Only agents Nx no longer sets up were selected; normalizeOptions warned.
+    if (options.agents?.length) {
+      return;
+    }
     output.error({
       title: 'Please select at least one AI agent to configure.',
     });
@@ -168,10 +140,9 @@ export async function configureAiAgentsHandlerImpl(
           title: 'The following AI agents are out of date:',
           bodyLines: [
             ...outOfDateAgents.map((a) => {
-              const rulesPath = a.rulesPath;
-              const displayPath = rulesPath.startsWith(workspaceRoot)
-                ? relative(workspaceRoot, rulesPath)
-                : rulesPath;
+              const displayPath = a.configPath.startsWith(workspaceRoot)
+                ? relative(workspaceRoot, a.configPath)
+                : a.configPath;
               return `- ${a.displayName} (${displayPath})`;
             }),
             '',
@@ -180,13 +151,9 @@ export async function configureAiAgentsHandlerImpl(
         });
         process.exit(1);
       }
-      // error on any partial, outdated or non-configured agent
+      // error on any outdated or non-configured agent
     } else if (normalizedOptions.check === 'all') {
-      if (
-        partiallyConfiguredAgents.length === 0 &&
-        outOfDateAgents.length === 0 &&
-        nonConfiguredAgents.length === 0
-      ) {
+      if (outOfDateAgents.length === 0 && nonConfiguredAgents.length === 0) {
         output.success({
           title: `All ${
             !usingAllAgents ? 'selected' : 'supported'
@@ -198,11 +165,9 @@ export async function configureAiAgentsHandlerImpl(
 
       output.error({
         title: 'The following agents are not fully configured or up to date:',
-        bodyLines: [
-          ...partiallyConfiguredAgents,
-          ...outOfDateAgents,
-          ...nonConfiguredAgents,
-        ].map((a) => getAgentChoiceForPrompt(a).label),
+        bodyLines: [...outOfDateAgents, ...nonConfiguredAgents].map(
+          (a) => getAgentChoiceForPrompt(a).label
+        ),
       });
       process.exit(1);
     }
@@ -210,7 +175,7 @@ export async function configureAiAgentsHandlerImpl(
 
   // Automatic mode (no explicit --agents): update outdated agents and report
   // non-configured ones. When an AI agent is detected, also configure the
-  // detected agent itself (even if non-configured or partial).
+  // detected agent itself (even if non-configured).
   const detectedAgent = detectAiAgent();
   const agentsExplicitlyPassed = options.agents !== undefined;
   const isAutoMode =
@@ -218,17 +183,12 @@ export async function configureAiAgentsHandlerImpl(
 
   if (isAutoMode) {
     const agentsToConfig: Agent[] = [];
-    const allConfigs = [
-      ...nonConfiguredAgents,
-      ...partiallyConfiguredAgents,
-      ...fullyConfiguredAgents,
-    ];
+    const allConfigs = [...nonConfiguredAgents, ...fullyConfiguredAgents];
 
     // When an AI agent is detected, configure it if it needs it
     if (detectedAgent) {
       const detectedNeedsConfig =
         nonConfiguredAgents.some((a) => a.name === detectedAgent) ||
-        partiallyConfiguredAgents.some((a) => a.name === detectedAgent) ||
         fullyConfiguredAgents.some(
           (a) => a.name === detectedAgent && a.outdated
         );
@@ -280,7 +240,7 @@ export async function configureAiAgentsHandlerImpl(
         } else {
           output.error({
             title: 'Error details:',
-            bodyLines: [e.message],
+            bodyLines: [e instanceof Error ? e.message : String(e)],
           });
         }
         process.exit(1);
@@ -310,13 +270,7 @@ export async function configureAiAgentsHandlerImpl(
   const allAgentChoices: AgentPromptChoice[] = [];
   const preselectedAgents: Agent[] = [];
 
-  // Partially configured agents first (highest priority)
-  partiallyConfiguredAgents.forEach((a) => {
-    allAgentChoices.push(getAgentChoiceForPrompt(a));
-    preselectedAgents.push(a.name);
-  });
-
-  // Outdated agents second
+  // Outdated agents first
   for (const a of fullyConfiguredAgents) {
     if (a.outdated) {
       allAgentChoices.push(getAgentChoiceForPrompt(a));
@@ -370,11 +324,7 @@ export async function configureAiAgentsHandlerImpl(
     await configureAgents(selectedAgents, workspaceRoot, false);
 
     // Combine all agent configurations for display
-    const allAgentConfigs = [
-      ...nonConfiguredAgents,
-      ...partiallyConfiguredAgents,
-      ...fullyConfiguredAgents,
-    ];
+    const allAgentConfigs = [...nonConfiguredAgents, ...fullyConfiguredAgents];
     const configuredOrUpdatedAgents = allAgentConfigs.filter(
       (a) =>
         selectedAgents.includes(a.name) ||
@@ -402,7 +352,7 @@ export async function configureAiAgentsHandlerImpl(
     } else {
       output.error({
         title: 'Error details:',
-        bodyLines: [e.message],
+        bodyLines: [e instanceof Error ? e.message : String(e)],
       });
     }
     process.exit(1);
@@ -420,12 +370,9 @@ type AgentPromptChoice = {
  * Describes the end state per agent type.
  */
 function getAgentFooterDescription(agent: AgentConfiguration): string {
-  // Extract filename from rulesPath
-  const rulesFile = agent.rulesPath.split('/').pop() || 'AGENTS.md';
-
   switch (agent.name) {
     case 'claude': {
-      let description = `Installs Nx plugin (MCP + skills + agents). Updates ${rulesFile}.`;
+      let description = `Enables the Nx plugin (MCP + skills) for this workspace and installs it for your user.`;
       // Check if .mcp.json exists with nx-mcp - if so, mention cleanup
       const mcpJsonPath = claudeMcpJsonPath(workspaceRoot);
       if (existsSync(mcpJsonPath)) {
@@ -443,14 +390,10 @@ function getAgentFooterDescription(agent: AgentConfiguration): string {
       }
       return description;
     }
-    case 'cursor':
-    case 'copilot':
-      return `Installs Nx Console (MCP). Adds skills and agents. Updates ${rulesFile}.`;
-    case 'gemini':
     case 'opencode':
-      return `Configures MCP server. Adds skills and agents. Updates ${rulesFile}.`;
+      return `Enables the Nx plugin (MCP + skills) for this workspace. OpenCode downloads it.`;
     case 'codex':
-      return `Configures MCP server. Adds skills. Updates ${rulesFile}.`;
+      return `Enables the Nx plugin (MCP + skills) for this workspace and installs it for your user.`;
     default:
       return '';
   }
@@ -461,32 +404,20 @@ function getAgentFooterDescription(agent: AgentConfiguration): string {
  * Used in the post-configuration output.
  */
 function getAgentConfiguredDescription(agent: AgentConfiguration): string {
-  // Extract filename from rulesPath
-  const rulesFile = agent.rulesPath.split('/').pop() || 'AGENTS.md';
-
   switch (agent.name) {
     case 'claude':
-      return `Nx plugin (MCP + skills + agents) + ${rulesFile}`;
-    case 'cursor':
-    case 'copilot':
-      return `Nx Console (MCP) + skills + ${rulesFile}`;
-    case 'gemini':
-    case 'opencode':
-      return `MCP + skills + ${rulesFile}`;
     case 'codex':
-      return `MCP + skills + ${rulesFile}`;
+    case 'opencode':
+      return `Nx plugin (MCP + skills)`;
     default:
       return '';
   }
 }
 
 function getAgentChoiceForPrompt(agent: AgentConfiguration): AgentPromptChoice {
-  const partiallyConfigured = agent.mcp !== agent.rules;
-  const needsUpdate = partiallyConfigured || agent.outdated;
-
   return {
     value: agent.name,
-    label: needsUpdate
+    label: agent.outdated
       ? `${agent.displayName} (update available)`
       : agent.displayName,
     hint: getAgentFooterDescription(agent),
@@ -502,9 +433,9 @@ type NormalizedAiAgentSetupOptions = Omit<
 function normalizeOptions(
   options: ConfigureAiAgentsOptions
 ): NormalizedAiAgentSetupOptions {
-  const agents = (options.agents ?? supportedAgents).filter((a) =>
-    supportedAgents.includes(a as Agent)
-  ) as Agent[];
+  const agents = options.agents
+    ? filterSupportedAgents(options.agents)
+    : [...supportedAgents];
   // it used to be just --check which was implicitly 'outdated'
   const check = (options.check === true ? 'outdated' : options.check) ?? false;
   return {

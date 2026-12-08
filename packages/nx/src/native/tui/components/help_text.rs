@@ -20,9 +20,8 @@ pub enum HelpTextContext {
     Pane {
         can_be_interactive: bool,
         is_interactive: bool,
-        /// Whether the pane shows terminal output. When false (a not-yet-started
-        /// task's dependency view) the output-only hints (search, copy) are
-        /// dropped.
+        /// Whether the pane shows terminal output. When false (a pending or
+        /// skipped task's dependency view) the search hint is dropped.
         has_output: bool,
     },
 }
@@ -210,11 +209,9 @@ impl HelpText {
                 ..
             } => vec![],
             HelpTextContext::Pane { has_output, .. } => {
-                let mut items = vec![item("scroll: ", "↑ ↓")];
-                // search and copy only act on terminal output; a not-yet-started
-                // task's dependency view has none, so drop them there.
+                let mut items = vec![item("scroll: ", "↑ ↓"), item("copy: ", "c")];
+                // Search only acts on terminal output, which a dependency view lacks
                 if has_output {
-                    items.push(item("copy: ", "c"));
                     items.push(item("search: ", "/"));
                 }
                 items.push(item("full screen: ", "<enter>"));

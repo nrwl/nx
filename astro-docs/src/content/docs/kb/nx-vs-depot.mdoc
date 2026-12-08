@@ -25,17 +25,17 @@ Depot and Nx aren't the same kind of product:
 - **Depot makes the machine faster.** Better CPUs, colocated caches, and quick container builds, behind a one-line runner swap.
 - **Nx sits above the machine and decides what runs.** It prunes unaffected tasks, replays cached results across CI and developer laptops, and distributes the rest.
 
-Depot Cache doesn't even support Nx, and for a monorepo raw machine speed matters far less than the work Nx removes before it runs.
+For a monorepo, raw machine speed matters far less than the work Nx removes before it runs.
 
-| Topic                                                             | Nx Cloud                                                 | Depot                                                     |
-| ----------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------- |
-| [Model](#model)                                                   | Task-graph platform on top of your existing CI           | Faster runners, container builds, and a CI engine         |
-| [Remote caching](#remote-caching)                                 | Nx Cloud caches Nx tasks across developers and CI        | Depot Cache supports Turborepo, Bazel, Gradle, but not Nx |
-| [Cache security](#cache-security)                                 | Enforced branch-scoped isolation against cache poisoning | Shared namespace, isolation left to your cache keys       |
-| [Affected detection](#affected-detection)                         | `nx affected` prunes tasks before anything runs          | Not available                                             |
-| [Distribution](#distribution)                                     | Task-level distribution with dynamic balancing           | Job-level scheduling, sharding is manual                  |
-| [Test splitting and flaky tests](#test-splitting-and-flaky-tests) | Atomizer, flaky detection, self-healing CI               | Not available                                             |
-| [Observability](#observability)                                   | Task-level cache and utilization analytics               | Job and machine metrics, log search                       |
+| Topic                                                             | Nx Cloud                                                 | Depot                                               |
+| ----------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------- |
+| [Model](#model)                                                   | Task-graph platform on top of your existing CI           | Faster runners, container builds, and a CI engine   |
+| [Remote caching](#remote-caching)                                 | Nx Cloud caches Nx tasks across developers and CI        | Depot Cache supports Nx, Turborepo, Bazel, Gradle   |
+| [Cache security](#cache-security)                                 | Enforced branch-scoped isolation against cache poisoning | Shared namespace, isolation left to your cache keys |
+| [Affected detection](#affected-detection)                         | `nx affected` prunes tasks before anything runs          | Not available                                       |
+| [Distribution](#distribution)                                     | Task-level distribution with dynamic balancing           | Job-level scheduling, sharding is manual            |
+| [Test splitting and flaky tests](#test-splitting-and-flaky-tests) | Atomizer, flaky detection, self-healing CI               | Not available                                       |
+| [Observability](#observability)                                   | Task-level cache and utilization analytics               | Job and machine metrics, log search                 |
 
 ## Model
 
@@ -45,7 +45,7 @@ What Depot doesn't see is your workspace. Every job still runs whatever your pip
 
 ## Remote caching
 
-Depot Cache is a remote cache backend for Turborepo, Bazel, Gradle, sccache, and Pants. Nx is not a supported tool. For Nx workspaces, Depot's docs point to filesystem caching paired with generic CI cache actions.
+Depot Cache is a remote cache backend for Turborepo, Bazel, Gradle, sccache, and Pants, and it implements the Nx self-hosted remote cache protocol, so it can also serve as an Nx remote cache ([Depot's Nx guide](https://depot.dev/docs/cache/integrations/nx)).
 
 [Nx Cloud remote caching](/docs/features/ci-features/remote-cache) is built for Nx tasks: every developer machine and CI run shares one cache, plugins derive correct inputs and outputs from your tool configuration, and replayed tasks restore terminal output and artifacts exactly.
 
@@ -90,6 +90,6 @@ Nx runs on your existing CI without switching providers, and Workers run on size
 ## Resources
 
 {% cards cols=2 %}
-{% card title="Nx Cloud CI features" description="Remote caching, distribution, splitting, and self-healing CI" url="/docs/features/ci-features" /%}
+{% card title="CI features in Nx Cloud" description="Remote caching, distribution, splitting, and self-healing CI" url="/docs/features/ci-features" /%}
 {% card title="Connect your CI" description="Add Nx Cloud to an existing pipeline" url="/docs/getting-started/setup-ci" /%}
 {% /cards %}

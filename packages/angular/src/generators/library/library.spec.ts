@@ -3,7 +3,6 @@ import '@nx/devkit/internal-testing-utils/mock-project-graph';
 import {
   getProjects,
   NxJsonConfiguration,
-  parseJson,
   ProjectGraph,
   readJson,
   readNxJson,
@@ -11,13 +10,18 @@ import {
   Tree,
   updateJson,
   updateNxJson,
+  writeJson,
 } from '@nx/devkit';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { backwardCompatibleVersions } from '../../utils/backward-compatible-versions';
 import { createApp } from '../../utils/nx-devkit/testing';
 import { UnitTestRunner } from '../../utils/test-runners';
-import { angularDevkitVersion, angularVersion } from '../../utils/versions';
+import {
+  angularDevkitVersion,
+  angularVersion,
+  lessVersion,
+} from '../../utils/versions';
 import { generateTestApplication, generateTestLibrary } from '../utils/testing';
 import { Schema } from './schema';
 
@@ -28,6 +32,34 @@ vi.mock('@nx/devkit', async () => {
     createProjectGraphAsync: vi.fn().mockImplementation(() => projectGraph),
   };
 });
+
+function readTargets(tree: Tree, projectName: string) {
+  const { targets } = readProjectConfiguration(tree, projectName);
+  if (!targets) {
+    throw new Error(`Project "${projectName}" has no targets.`);
+  }
+  return targets;
+}
+
+function readGenerators(tree: Tree) {
+  const { generators } = readJson<NxJsonConfiguration>(tree, 'nx.json');
+  if (!generators) {
+    throw new Error('nx.json has no generators.');
+  }
+  return generators;
+}
+
+type CheckedJson = {
+  compilerOptions: { paths: Record<string, string[]>; outDir: string };
+  dest: string;
+  targets: { build: { outputs: string[] } };
+};
+
+type JsonValueCheck = {
+  path: string;
+  lookupFn: (json: CheckedJson) => unknown;
+  expectedValue: unknown;
+};
 
 describe('lib', () => {
   let tree: Tree;
@@ -45,6 +77,14 @@ describe('lib', () => {
       standalone: false,
       ...opts,
     });
+  }
+
+  // Buildable libraries use ng-packagr below Angular 22.3.
+  function setAngularCoreVersion(version: string) {
+    updateJson(tree, 'package.json', (json) => ({
+      ...json,
+      dependencies: { ...json.dependencies, '@angular/core': version },
+    }));
   }
 
   beforeEach(() => {
@@ -67,7 +107,7 @@ describe('lib', () => {
   });
 
   describe('pnpm 11 build scripts', () => {
-    it('should record the decisions ng-packagr pulls in for a buildable library', async () => {
+    it('should record the decisions @angular/build pulls in for a buildable library', async () => {
       await withPnpm(tree, '11.2.2', () =>
         runLibraryGeneratorWithOpts({
           buildable: true,
@@ -151,7 +191,7 @@ describe('lib', () => {
     });
 
     const project = readProjectConfiguration(tree, 'my-lib');
-    expect(project.targets.test).toStrictEqual({
+    expect(project.targets?.test).toStrictEqual({
       executor: '@nx/angular:unit-test',
       options: {
         watch: false,
@@ -177,6 +217,8 @@ describe('lib', () => {
 
   describe('not nested', () => {
     it('should update ng-package.json', async () => {
+      setAngularCoreVersion('~22.2.0');
+
       // ACT
       await runLibraryGeneratorWithOpts({
         publishable: true,
@@ -190,6 +232,8 @@ describe('lib', () => {
     });
 
     it('should update ng-package.json $schema to the correct folder', async () => {
+      setAngularCoreVersion('~22.2.0');
+
       // ACT
       await runLibraryGeneratorWithOpts({
         publishable: true,
@@ -216,6 +260,8 @@ describe('lib', () => {
     });
 
     it('should update package.json when publishable', async () => {
+      setAngularCoreVersion('~22.2.0');
+
       // ACT
       await runLibraryGeneratorWithOpts({
         publishable: true,
@@ -233,6 +279,8 @@ describe('lib', () => {
     });
 
     it('should update package.json when buildable', async () => {
+      setAngularCoreVersion('~22.2.0');
+
       // ACT
       await runLibraryGeneratorWithOpts({ buildable: true });
 
@@ -247,6 +295,166 @@ describe('lib', () => {
       expect(libPackageJson.private).toBe(true);
     });
 
+    it('should build a buildable library with the library builder', async () => {
+      await runLibraryGeneratorWithOpts({
+        directory: 'my-dir/my-lib',
+        buildable: true,
+      });
+
+      expect(readTargets(tree, 'my-lib').build).toStrictEqual({
+        executor: '@nx/angular:library',
+        outputs: ['{options.outputPath}'],
+        options: {
+          tsConfig: 'my-dir/my-lib/tsconfig.lib.json',
+          outputPath: 'dist/my-dir/my-lib',
+          compilationMode: 'full',
+        },
+        configurations: {
+          production: {},
+          development: { compilationMode: 'full', declarationMap: true },
+        },
+        defaultConfiguration: 'production',
+      });
+      const libPackageJson = readJson(tree, 'my-dir/my-lib/package.json');
+      expect(libPackageJson.private).toBe(true);
+      expect(libPackageJson.exports).toStrictEqual({ '.': './src/index.ts' });
+      expect(
+        readJson(tree, 'my-dir/my-lib/tsconfig.lib.json').compilerOptions
+          .declarationMap
+      ).toBeUndefined();
+      expect(tree.exists('my-dir/my-lib/ng-package.json')).toBe(false);
+      expect(tree.exists('my-dir/my-lib/tsconfig.lib.prod.json')).toBe(false);
+      const { devDependencies } = readJson(tree, 'package.json');
+      expect(devDependencies['@angular/build']).toBe(angularDevkitVersion);
+      expect(devDependencies['ng-packagr']).toBeUndefined();
+      expect(devDependencies['postcss']).toBeUndefined();
+      expect(devDependencies['autoprefixer']).toBeUndefined();
+      expect(devDependencies['less']).toBeUndefined();
+    });
+
+    it('should build a publishable library with the library builder in partial compilation mode', async () => {
+      await runLibraryGeneratorWithOpts({
+        publishable: true,
+        importPath: '@myorg/lib',
+      });
+
+      const { build } = readTargets(tree, 'my-lib');
+      expect(build.executor).toBe('@nx/angular:library');
+      expect(build.options).toStrictEqual({
+        tsConfig: 'my-lib/tsconfig.lib.json',
+        outputPath: 'dist/my-lib',
+        compilationMode: 'partial',
+      });
+      const libPackageJson = readJson(tree, 'my-lib/package.json');
+      expect(libPackageJson.private).toBeUndefined();
+      expect(libPackageJson.exports).toStrictEqual({ '.': './src/index.ts' });
+    });
+
+    it.each([
+      {
+        scenario: '@angular/build is declared below 22.3',
+        devDependencies: { '@angular/build': '22.2.3' },
+      },
+      {
+        scenario:
+          'the declared @angular/build range allows versions below 22.3',
+        devDependencies: { '@angular/build': '^22.3.0 || ~22.2.3' },
+        installedAngularBuild: '22.2.3',
+      },
+      {
+        scenario:
+          'it would add @angular/build below 22.3, even with 22.3 installed',
+        devDependencies: { '@angular-devkit/build-angular': '22.2.3' },
+        installedAngularBuild: '22.3.0',
+      },
+    ])(
+      'should build a buildable library with ng-packagr when $scenario',
+      async ({ devDependencies, installedAngularBuild }) => {
+        updateJson(tree, 'package.json', (json) => ({
+          ...json,
+          devDependencies: { ...json.devDependencies, ...devDependencies },
+        }));
+        if (installedAngularBuild) {
+          writeJson(tree, 'node_modules/@angular/build/package.json', {
+            name: '@angular/build',
+            version: installedAngularBuild,
+          });
+        }
+
+        await runLibraryGeneratorWithOpts({ buildable: true });
+
+        expect(readTargets(tree, 'my-lib').build.executor).toBe(
+          '@nx/angular:ng-packagr-lite'
+        );
+      }
+    );
+
+    it.each([
+      {
+        scenario: '@angular/build is not declared',
+        angularBuild: undefined,
+        executor: '@nx/angular:ng-packagr-lite',
+      },
+      {
+        scenario: '@angular/build 22.3 is declared',
+        angularBuild: '~22.3.0',
+        executor: '@nx/angular:library',
+      },
+    ])(
+      'should use $executor with --skipPackageJson when $scenario',
+      async ({ angularBuild, executor }) => {
+        if (angularBuild) {
+          updateJson(tree, 'package.json', (json) => ({
+            ...json,
+            devDependencies: {
+              ...json.devDependencies,
+              '@angular/build': angularBuild,
+            },
+          }));
+        }
+
+        await runLibraryGeneratorWithOpts({
+          buildable: true,
+          skipPackageJson: true,
+        });
+
+        expect(readTargets(tree, 'my-lib').build.executor).toBe(executor);
+      }
+    );
+
+    it('should build a buildable library with the library builder when the installed @angular/build satisfies its declared range', async () => {
+      updateJson(tree, 'package.json', (json) => ({
+        ...json,
+        devDependencies: {
+          ...json.devDependencies,
+          '@angular/build': '^22.0.0',
+        },
+      }));
+      writeJson(tree, 'node_modules/@angular/build/package.json', {
+        name: '@angular/build',
+        version: '22.3.0',
+      });
+
+      await runLibraryGeneratorWithOpts({ buildable: true });
+
+      expect(readTargets(tree, 'my-lib').build.executor).toBe(
+        '@nx/angular:library'
+      );
+    });
+
+    it('should add less for a library builder library styled with it', async () => {
+      await withPnpm(tree, '11.2.2', () =>
+        runLibraryGeneratorWithOpts({ buildable: true, style: 'less' })
+      );
+
+      expect(readJson(tree, 'package.json').devDependencies['less']).toBe(
+        lessVersion
+      );
+      expect(tree.read('pnpm-workspace.yaml', 'utf-8')).toMatch(
+        /['"]?less['"]?: false/
+      );
+    });
+
     it('should create project configuration', async () => {
       // ACT
       await runLibraryGeneratorWithOpts({
@@ -257,11 +465,11 @@ describe('lib', () => {
       // ASSERT
       const json = readProjectConfiguration(tree, 'my-lib');
       expect(json.root).toEqual('my-lib');
-      expect(json.targets.build).toBeDefined();
+      expect(json.targets?.build).toBeDefined();
       // The test target comes from the inferred `@nx/jest/plugin`.
-      expect(json.targets.test).toBeUndefined();
+      expect(readTargets(tree, 'my-lib').test).toBeUndefined();
       expect(
-        readNxJson(tree).plugins.map((p) =>
+        readNxJson(tree)?.plugins?.map((p) =>
           typeof p === 'string' ? p : p.plugin
         )
       ).toContain('@nx/jest/plugin');
@@ -290,9 +498,7 @@ describe('lib', () => {
       });
 
       // ASSERT
-      expect(
-        readProjectConfiguration(tree, 'my-lib').targets.build
-      ).not.toBeDefined();
+      expect(readTargets(tree, 'my-lib').build).not.toBeDefined();
     });
 
     it('should have a "build" target when a library is buildable', async () => {
@@ -304,7 +510,7 @@ describe('lib', () => {
 
       // ASSERT
       expect(
-        readProjectConfiguration(tree, 'my-lib').targets.build
+        readProjectConfiguration(tree, 'my-lib').targets?.build
       ).toBeDefined();
     });
 
@@ -444,6 +650,29 @@ describe('lib', () => {
       expect(tsconfigJson.extends).toEqual('./tsconfig.json');
     });
 
+    it('should not override tsconfig.spec.json with legacy commonjs/node10 module settings', async () => {
+      // ACT
+      await runLibraryGeneratorWithOpts();
+
+      // ASSERT
+      const { compilerOptions: libCompilerOptions } = readJson(
+        tree,
+        'my-lib/tsconfig.json'
+      );
+      expect(libCompilerOptions.module).toEqual('preserve');
+      expect(libCompilerOptions.moduleResolution).toEqual('bundler');
+
+      // tsconfig.spec.json extends tsconfig.json, so it should not repeat
+      // matching values, and it should never fall back to the legacy
+      // commonjs/node10 pair (https://github.com/nrwl/nx/issues/34653)
+      const { compilerOptions: specCompilerOptions } = readJson(
+        tree,
+        'my-lib/tsconfig.spec.json'
+      );
+      expect(specCompilerOptions.module).toBeUndefined();
+      expect(specCompilerOptions.moduleResolution).toBeUndefined();
+    });
+
     describe('when creating the tsconfig.lib.json', () => {
       it('should extend the local tsconfig.json', async () => {
         // ACT
@@ -521,7 +750,7 @@ describe('lib', () => {
     });
 
     it('should generate the module file respecting the "typeSeparator" generator default', async () => {
-      const nxJson = readNxJson(tree);
+      const nxJson = readJson<NxJsonConfiguration>(tree, 'nx.json');
       nxJson.generators = {
         ...nxJson.generators,
         '@nx/angular:module': {
@@ -621,6 +850,8 @@ describe('lib', () => {
     });
 
     it('should update ng-package.json', async () => {
+      setAngularCoreVersion('~22.2.0');
+
       // ACT
       await runLibraryGeneratorWithOpts({
         directory: 'my-dir/my-lib',
@@ -699,11 +930,16 @@ describe('lib', () => {
     });
 
     it('should generate files with correct output paths', async () => {
-      const hasJsonValue = ({ path, expectedValue, lookupFn }) => {
-        const content = readJson(tree, path);
+      const hasJsonValue = ({
+        path,
+        expectedValue,
+        lookupFn,
+      }: JsonValueCheck) => {
+        const content = readJson<CheckedJson>(tree, path);
 
         expect(lookupFn(content)).toEqual(expectedValue);
       };
+      setAngularCoreVersion('~22.2.0');
       await runLibraryGeneratorWithOpts({
         directory: 'my-dir/my-lib',
         publishable: true,
@@ -728,28 +964,30 @@ describe('lib', () => {
       expect(tree.exists('my-dir/my-lib/eslint.config.mjs')).toBeTruthy();
 
       // Make sure these have properties
-      [
-        {
-          path: 'tsconfig.base.json',
-          lookupFn: (json) => json.compilerOptions.paths['@myorg/lib'],
-          expectedValue: ['./my-dir/my-lib/src/index.ts'],
-        },
-        {
-          path: 'my-dir/my-lib/ng-package.json',
-          lookupFn: (json) => json.dest,
-          expectedValue: '../../dist/my-dir/my-lib',
-        },
-        {
-          path: 'my-dir/my-lib/project.json',
-          lookupFn: (json) => json.targets.build.outputs,
-          expectedValue: ['{workspaceRoot}/dist/{projectRoot}'],
-        },
-        {
-          path: 'my-dir/my-lib/tsconfig.lib.json',
-          lookupFn: (json) => json.compilerOptions.outDir,
-          expectedValue: '../../dist/out-tsc',
-        },
-      ].forEach(hasJsonValue);
+      (
+        [
+          {
+            path: 'tsconfig.base.json',
+            lookupFn: (json) => json.compilerOptions.paths['@myorg/lib'],
+            expectedValue: ['./my-dir/my-lib/src/index.ts'],
+          },
+          {
+            path: 'my-dir/my-lib/ng-package.json',
+            lookupFn: (json) => json.dest,
+            expectedValue: '../../dist/my-dir/my-lib',
+          },
+          {
+            path: 'my-dir/my-lib/project.json',
+            lookupFn: (json) => json.targets.build.outputs,
+            expectedValue: ['{workspaceRoot}/dist/{projectRoot}'],
+          },
+          {
+            path: 'my-dir/my-lib/tsconfig.lib.json',
+            lookupFn: (json) => json.compilerOptions.outDir,
+            expectedValue: '../../dist/out-tsc',
+          },
+        ] satisfies JsonValueCheck[]
+      ).forEach(hasJsonValue);
     });
   });
 
@@ -806,11 +1044,13 @@ describe('lib', () => {
           skipFormat: false,
         });
 
-        const moduleContents = tree
-          .read('myapp/src/app/app-module.ts')
-          .toString();
-        const tsConfigLibJson = parseJson(
-          tree.read('my-dir/my-lib/tsconfig.lib.json').toString()
+        const moduleContents = tree.read(
+          'myapp/src/app/app-module.ts',
+          'utf-8'
+        );
+        const tsConfigLibJson = readJson(
+          tree,
+          'my-dir/my-lib/tsconfig.lib.json'
         );
 
         await runLibraryGeneratorWithOpts({
@@ -822,11 +1062,13 @@ describe('lib', () => {
           skipFormat: false,
         });
 
-        const moduleContents2 = tree
-          .read('myapp/src/app/app-module.ts')
-          .toString();
-        const tsConfigLibJson2 = parseJson(
-          tree.read('my-dir/my-lib2/tsconfig.lib.json').toString()
+        const moduleContents2 = tree.read(
+          'myapp/src/app/app-module.ts',
+          'utf-8'
+        );
+        const tsConfigLibJson2 = readJson(
+          tree,
+          'my-dir/my-lib2/tsconfig.lib.json'
         );
 
         await runLibraryGeneratorWithOpts({
@@ -838,11 +1080,13 @@ describe('lib', () => {
           skipFormat: false,
         });
 
-        const moduleContents3 = tree
-          .read('myapp/src/app/app-module.ts')
-          .toString();
-        const tsConfigLibJson3 = parseJson(
-          tree.read('my-dir/my-lib3/tsconfig.lib.json').toString()
+        const moduleContents3 = tree.read(
+          'myapp/src/app/app-module.ts',
+          'utf-8'
+        );
+        const tsConfigLibJson3 = readJson(
+          tree,
+          'my-dir/my-lib3/tsconfig.lib.json'
         );
 
         // ASSERT
@@ -926,9 +1170,10 @@ describe('lib', () => {
         });
 
         // ASSERT
-        const moduleContents = tree
-          .read('myapp/src/app/app-module.ts')
-          .toString();
+        const moduleContents = tree.read(
+          'myapp/src/app/app-module.ts',
+          'utf-8'
+        );
 
         expect(moduleContents).toMatchSnapshot();
       });
@@ -952,20 +1197,20 @@ describe('lib', () => {
           tree.exists('my-dir/my-lib/src/lib/my-lib-module.ts')
         ).toBeTruthy();
         expect(
-          tree.read('my-dir/my-lib/src/lib/my-lib-module.ts').toString()
+          tree.read('my-dir/my-lib/src/lib/my-lib-module.ts', 'utf-8')
         ).toContain('RouterModule');
         expect(
-          tree.read('my-dir/my-lib/src/lib/lib.routes.ts').toString()
+          tree.read('my-dir/my-lib/src/lib/lib.routes.ts', 'utf-8')
         ).toContain('const myLibRoutes: Route[] = ');
 
         expect(
           tree.exists('my-dir/my-lib2/src/lib/my-lib2-module.ts')
         ).toBeTruthy();
         expect(
-          tree.read('my-dir/my-lib2/src/lib/my-lib2-module.ts').toString()
+          tree.read('my-dir/my-lib2/src/lib/my-lib2-module.ts', 'utf-8')
         ).toContain('RouterModule');
         expect(
-          tree.read('my-dir/my-lib2/src/lib/lib.routes.ts').toString()
+          tree.read('my-dir/my-lib2/src/lib/lib.routes.ts', 'utf-8')
         ).toContain('const myLib2Routes: Route[] = ');
       });
 
@@ -981,9 +1226,10 @@ describe('lib', () => {
           parent: 'myapp/src/app/app-module.ts',
         });
 
-        const moduleContents = tree
-          .read('myapp/src/app/app-module.ts')
-          .toString();
+        const moduleContents = tree.read(
+          'myapp/src/app/app-module.ts',
+          'utf-8'
+        );
 
         await runLibraryGeneratorWithOpts({
           name: 'my-lib2',
@@ -992,9 +1238,10 @@ describe('lib', () => {
           parent: 'myapp/src/app/app-module.ts',
         });
 
-        const moduleContents2 = tree
-          .read('myapp/src/app/app-module.ts')
-          .toString();
+        const moduleContents2 = tree.read(
+          'myapp/src/app/app-module.ts',
+          'utf-8'
+        );
 
         await runLibraryGeneratorWithOpts({
           name: 'my-lib3',
@@ -1003,9 +1250,10 @@ describe('lib', () => {
           parent: 'myapp/src/app/app-module.ts',
         });
 
-        const moduleContents3 = tree
-          .read('myapp/src/app/app-module.ts')
-          .toString();
+        const moduleContents3 = tree.read(
+          'myapp/src/app/app-module.ts',
+          'utf-8'
+        );
 
         // ASSERT
         expect(moduleContents).toContain('MyLibModule');
@@ -1067,9 +1315,10 @@ describe('lib', () => {
         });
 
         // ASSERT
-        const moduleContents = tree
-          .read('myapp/src/app/app-module.ts')
-          .toString();
+        const moduleContents = tree.read(
+          'myapp/src/app/app-module.ts',
+          'utf-8'
+        );
 
         expect(moduleContents).toContain('RouterModule.forRoot(routes)');
         expect(moduleContents).toContain(
@@ -1158,7 +1407,7 @@ describe('lib', () => {
         tree,
         'my-lib/tsconfig.json'
       );
-      const { generators } = readJson<NxJsonConfiguration>(tree, 'nx.json');
+      const generators = readGenerators(tree);
 
       // check that the TypeScript compiler options have been updated
       expect(compilerOptions.strict).toBe(true);
@@ -1188,7 +1437,7 @@ describe('lib', () => {
       // check to see if the workspace configuration has been updated to turn off
       // strict mode by default in future libraries
       const { generators } = readJson<NxJsonConfiguration>(tree, 'nx.json');
-      expect(generators['@nx/angular:library'].strict).toBe(false);
+      expect(generators?.['@nx/angular:library'].strict).toBe(false);
     });
   });
 
@@ -1470,7 +1719,7 @@ describe('lib', () => {
           "import nx from "@nx/eslint-plugin";
           import baseConfig from "../eslint.config.mjs";
 
-          export default [
+          const eslintConfig = [
               ...nx.configs["flat/angular"],
               ...nx.configs["flat/angular-template"],
               ...baseConfig,
@@ -1523,6 +1772,8 @@ describe('lib', () => {
                   rules: {}
               }
           ];
+
+          export default eslintConfig;
           "
         `);
       });
@@ -1534,9 +1785,7 @@ describe('lib', () => {
         await runLibraryGeneratorWithOpts({ linter: 'none' });
 
         // ASSERT
-        expect(
-          readProjectConfiguration(tree, 'my-lib').targets.lint
-        ).toBeUndefined();
+        expect(readTargets(tree, 'my-lib').lint).toBeUndefined();
       });
     });
   });
@@ -1570,7 +1819,7 @@ describe('lib', () => {
     });
 
     it('should generate a library with a standalone component respecting the "type" option in the component generator defaults', async () => {
-      const nxJson = readNxJson(tree);
+      const nxJson = readJson<NxJsonConfiguration>(tree, 'nx.json');
       nxJson.generators = {
         ...nxJson.generators,
         '@nx/angular:component': {

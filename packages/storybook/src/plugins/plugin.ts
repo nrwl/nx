@@ -6,6 +6,7 @@ import {
   workspaceDataDirectory,
   hashObject,
   getReadyCheckReadyWhen,
+  tsquery,
 } from '@nx/devkit/internal';
 import {
   AggregateCreateNodesError,
@@ -23,9 +24,11 @@ import { dirname, join } from 'path';
 import { existsSync, readdirSync, readFileSync } from 'fs';
 import { getLockFileName } from '@nx/js';
 import type { StorybookConfig } from 'storybook/internal/types';
-import { query } from '@phenomnomnominal/tsquery';
 import { addBuildAndWatchDepsTargets } from '@nx/js/internal';
-import { findStorybookAndBuildTargetsAndCompiler } from '../utils/utilities';
+import {
+  findStorybookAndBuildTargetsAndCompiler,
+  storybookFilePatterns,
+} from '../utils/utilities';
 import { getStartStorybookReadyWhen } from '../utils/dev-server-ready-check';
 
 export interface StorybookPluginOptions {
@@ -38,8 +41,18 @@ export interface StorybookPluginOptions {
 }
 
 type StorybookTargets = Record<string, TargetConfiguration>;
+type StorybookInputs = NonNullable<TargetConfiguration['inputs']>;
 
 const storybookConfigGlob = '**/.storybook/main.{js,ts,mjs,mts,cjs,cts}';
+
+// `production` usually excludes these files. Its `!{projectRoot}/` exclusions
+// don't filter `{workspaceRoot}/` filesets, so these keep the files hashed.
+const storybookFileInputs = Object.values(storybookFilePatterns).map(
+  (pattern) => `{workspaceRoot}/{projectRoot}/${pattern}`
+);
+// `^production` drops dependencies' stories too, which a host Storybook loads
+// from the projects it depends on.
+const dependencyStoriesInput = `^{projectRoot}/${storybookFilePatterns.stories}`;
 
 // Vite-builder frameworks we infer the addon target for. The addon itself only
 // checks that the resolved builder is Vite, so this list is conservative rather
@@ -81,7 +94,10 @@ export const createNodes: CreateNodes<StorybookPluginOptions> = [
 
       const projectHashes = await calculateHashesForCreateNodes(
         entries.map((e) => e.projectRoot),
-        normalizedOptions,
+        {
+          ...normalizedOptions,
+          namedInputs: context.nxJsonConfiguration.namedInputs ?? {},
+        },
         context,
         entries.map(() => [lockFileName])
       );
@@ -183,9 +199,9 @@ async function createNodesInternal(
 async function buildStorybookTargets(
   configFilePath: string,
   projectRoot: string,
-  options: StorybookPluginOptions,
+  options: Required<StorybookPluginOptions>,
   context: CreateNodesContext,
-  projectName: string,
+  projectName: string | undefined,
   angularBuildTarget: string | undefined,
   pmc: ReturnType<typeof getPackageManagerCommand>
 ) {
@@ -285,23 +301,28 @@ function storybookInputs(
   namedInputs: { [inputName: string]: any[] },
   frameworkIsAngular: boolean,
   hasTestRunner: boolean
-): TargetConfiguration['inputs'] {
+): StorybookInputs {
   return [
     ...('production' in namedInputs
-      ? ['production', '^production']
+      ? [
+          'production',
+          ...storybookFileInputs,
+          '^production',
+          dependencyStoriesInput,
+        ]
       : ['default', '^default']),
     {
       externalDependencies: [
         'storybook',
         frameworkIsAngular ? '@storybook/angular' : undefined,
         hasTestRunner ? '@storybook/test-runner' : undefined,
-      ].filter(Boolean),
+      ].filter((dependency): dependency is string => !!dependency),
     },
   ];
 }
 
 function buildTarget(
-  inputs: TargetConfiguration['inputs'],
+  inputs: StorybookInputs,
   outputs: string[],
   projectRoot: string,
   frameworkIsAngular: boolean,
@@ -341,7 +362,7 @@ function serveTarget(
   frameworkIsAngular: boolean,
   browserTarget: string,
   configFilePath: string,
-  inputs: TargetConfiguration['inputs']
+  inputs: StorybookInputs
 ) {
   if (frameworkIsAngular) {
     return {
@@ -404,9 +425,9 @@ function vitestTestTarget(projectRoot: string) {
 }
 
 function serveStaticTarget(
-  options: StorybookPluginOptions,
+  options: Required<StorybookPluginOptions>,
   projectRoot: string,
-  inputs: TargetConfiguration['inputs']
+  inputs: StorybookInputs
 ) {
   const targetConfig: TargetConfiguration = {
     dependsOn: [`${options.buildStorybookTargetName}`],
@@ -429,7 +450,7 @@ async function getStorybookFramework(
 ): Promise<string | undefined> {
   const resolvedPath = join(context.workspaceRoot, configFilePath);
   const mainTsJs = readFileSync(resolvedPath, 'utf-8');
-  const importDeclarations = query(
+  const importDeclarations = tsquery.query(
     mainTsJs,
     'ImportDeclaration:has(ImportSpecifier:has([text="StorybookConfig"]))'
   )?.[0];
@@ -438,7 +459,7 @@ async function getStorybookFramework(
     return parseFrameworkName(mainTsJs);
   }
 
-  const storybookConfigImportPackage = query(
+  const storybookConfigImportPackage = tsquery.query(
     importDeclarations,
     'StringLiteral'
   )?.[0];
@@ -453,7 +474,7 @@ async function getStorybookFramework(
 }
 
 function parseFrameworkName(mainTsJs: string) {
-  const frameworkPropertyAssignment = query(
+  const frameworkPropertyAssignment = tsquery.query(
     mainTsJs,
     `PropertyAssignment:has(Identifier:has([text="framework"]))`
   )?.[0];
@@ -462,7 +483,7 @@ function parseFrameworkName(mainTsJs: string) {
     return undefined;
   }
 
-  const propertyAssignments = query(
+  const propertyAssignments = tsquery.query(
     frameworkPropertyAssignment,
     `PropertyAssignment:has(Identifier:has([text="name"]))`
   );
@@ -472,7 +493,7 @@ function parseFrameworkName(mainTsJs: string) {
   });
 
   if (!namePropertyAssignment) {
-    const storybookConfigImportPackage = query(
+    const storybookConfigImportPackage = tsquery.query(
       frameworkPropertyAssignment,
       'StringLiteral'
     )?.[0];
@@ -480,7 +501,7 @@ function parseFrameworkName(mainTsJs: string) {
   }
 
   return stringLiteralValue(
-    query(namePropertyAssignment, `StringLiteral`)?.[0]
+    tsquery.query(namePropertyAssignment, `StringLiteral`)?.[0]
   );
 }
 
@@ -495,6 +516,9 @@ async function getStorybookFullyResolvedFramework(
 ): Promise<string> {
   const resolvedPath = join(context.workspaceRoot, configFilePath);
   const { framework } = await loadConfigFile<StorybookConfig>(resolvedPath);
+  if (!framework) {
+    throw new Error(`No Storybook framework is set in ${configFilePath}.`);
+  }
 
   return typeof framework === 'string' ? framework : framework.name;
 }
@@ -551,7 +575,7 @@ async function filterStorybookConfigs(
 }
 
 function normalizeOptions(
-  options: StorybookPluginOptions
+  options: StorybookPluginOptions = {}
 ): Required<StorybookPluginOptions> {
   return {
     buildStorybookTargetName:
@@ -572,9 +596,9 @@ function getProjectMetadata(
 ): { projectName: string | undefined; angularBuildTarget: string | undefined } {
   const packageJsonPath = join(workspaceRoot, projectRoot, 'package.json');
   const projectJsonPath = join(workspaceRoot, projectRoot, 'project.json');
-  let projectJsonName: string;
+  let projectJsonName: string | undefined;
   let projectJsonTargets: Record<string, TargetConfiguration> = {};
-  let packageJsonName: string;
+  let packageJsonName: string | undefined;
   let packageJsonTargets: Record<string, TargetConfiguration> = {};
   if (existsSync(projectJsonPath)) {
     const projectJson = parseJson(readFileSync(projectJsonPath, 'utf-8'));

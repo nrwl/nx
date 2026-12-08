@@ -110,6 +110,11 @@ to = "/docs/guides/nx-cloud/bring-your-own-compute"
 from = "/docs/guides/nx-cloud/source-control-integration/github"
 to = "/docs/kb/github-integration"
 
+# DOC-802: .nx/ci-config.yaml deprecated, migration guide replaced
+[[redirects]]
+from = "/docs/kb/migrate-to-ci-config"
+to = "/docs/kb/migrate-from-ci-config"
+
 # DOC-549: decisions overview renamed to monorepo-vs-polyrepo
 [[redirects]]
 from = "/docs/concepts/decisions/overview"
@@ -1308,6 +1313,10 @@ from = "/docs/features/ci-features/npm-read-through-cache"
 to = "/docs/kb/npm-read-through-cache"
 
 [[redirects]]
+from = "/docs/kb/npm-proxy-cache-setup-for-nx-agents"
+to = "/docs/kb/npm-read-through-cache"
+
+[[redirects]]
 from = "/docs/guides/nx-cloud/optimize-your-ttg"
 to = "/docs/kb/optimize-your-ttg"
 
@@ -1416,6 +1425,19 @@ to = "/docs/enterprise/single-tenant/overview"
 [[redirects]]
 from = "/docs/platform-features/enterprise/conformance-reference"
 to = "/docs/reference/conformance/overview"
+
+# Conformance and owners left Enterprise when they became free (Nx 24.1).
+[[redirects]]
+from = "/docs/enterprise/conformance"
+to = "/docs/features/conformance"
+
+[[redirects]]
+from = "/docs/enterprise/owners"
+to = "/docs/features/owners"
+
+[[redirects]]
+from = "/docs/core-features/enterprise/conformance-reference"
+to = "/docs/core-features/code-organization/conformance"
 
 [[redirects]]
 from = "/docs/kb/setup-ci"

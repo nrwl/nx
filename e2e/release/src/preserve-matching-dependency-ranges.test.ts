@@ -12,7 +12,12 @@ import {
 } from '@nx/e2e-utils';
 import { execSync } from 'node:child_process';
 import { join } from 'node:path';
-import { setupWorkspaces } from './utils';
+import {
+  type GitBaseline,
+  recordGitBaseline,
+  restoreGitBaseline,
+  setupWorkspaces,
+} from './utils';
 
 expect.addSnapshotSerializer({
   serialize(str: string) {
@@ -61,10 +66,8 @@ describe('nx release preserve matching dependency ranges', () => {
     e2eRegistryUrl = execSync('npm config get registry').toString().trim();
   });
 
-  afterEach(() => cleanupProject());
-
   /**
-   * Initialize each test with a fresh workspace
+   * Initialize a fresh workspace
    */
   const initializeProject = async () => {
     newProject({
@@ -118,9 +121,31 @@ describe('nx release preserve matching dependency ranges', () => {
     return { workspacePath: tmpProjPath(), pkg1, pkg2, pkg3 };
   };
 
+  let workspace: Awaited<ReturnType<typeof initializeProject>>;
+  let baseline: GitBaseline;
+
+  beforeAll(async () => {
+    workspace = await initializeProject();
+    await runCommandAsync(
+      `git config user.email "test@users.noreply.github.com"`
+    );
+    await runCommandAsync(`git config user.name "Test"`);
+    await runCommandAsync(`git add .`);
+    await runCommandAsync(`git commit -m "chore: initial commit"`);
+    baseline = recordGitBaseline();
+  }, 200_000);
+
+  beforeEach(() => {
+    restoreGitBaseline(baseline);
+    // workaround for NXC-143
+    runCLI('reset --only-daemon');
+  });
+
+  afterAll(() => cleanupProject());
+
   describe('when preserveMatchingDependencyRanges is set to false', () => {
     it('should update all dependency ranges', async () => {
-      const { workspacePath } = await initializeProject();
+      const { workspacePath } = workspace;
 
       updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
         nxJson.release = {
@@ -188,7 +213,7 @@ describe('nx release preserve matching dependency ranges', () => {
 
   describe('when preserveMatchingDependencyRanges is set to true', () => {
     it('should preserve dependency ranges when new version satisfies them', async () => {
-      const { workspacePath, pkg1, pkg3 } = await initializeProject();
+      const { workspacePath, pkg1, pkg3 } = workspace;
       updateJson(join(pkg1, 'package.json'), (packageJson) => {
         packageJson.dependencies[`@proj/${pkg3}`] = '^1.0.0';
         return packageJson;
@@ -239,7 +264,7 @@ describe('nx release preserve matching dependency ranges', () => {
 
   describe('when preserveMatchingDependencyRanges is set to specific dependency types', () => {
     it('should only preserve ranges for specified dependency types', async () => {
-      const { workspacePath } = await initializeProject();
+      const { workspacePath } = workspace;
 
       updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
         nxJson.release = {
@@ -299,7 +324,7 @@ describe('nx release preserve matching dependency ranges', () => {
     });
 
     it('should handle empty array (no preservation)', async () => {
-      const { workspacePath } = await initializeProject();
+      const { workspacePath } = workspace;
 
       updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
         nxJson.release = {
@@ -368,7 +393,7 @@ describe('nx release preserve matching dependency ranges', () => {
 
   describe('with patch versions', () => {
     it('should preserve ranges when patch version satisfies them', async () => {
-      const { workspacePath } = await initializeProject();
+      const { workspacePath } = workspace;
 
       updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
         nxJson.release = {
@@ -416,7 +441,7 @@ describe('nx release preserve matching dependency ranges', () => {
 
   describe('with exact version dependencies', () => {
     it('should always update exact version dependencies', async () => {
-      const { workspacePath, pkg1, pkg2 } = await initializeProject();
+      const { workspacePath, pkg1, pkg2 } = workspace;
 
       // Add exact version dependency
       updateJson(join(pkg1, 'package.json'), (packageJson) => {
@@ -477,7 +502,7 @@ describe('nx release preserve matching dependency ranges', () => {
 
   describe('with wildcard ranges', () => {
     it('should preserve wildcard ranges', async () => {
-      const { workspacePath, pkg1, pkg2, pkg3 } = await initializeProject();
+      const { workspacePath, pkg1, pkg2, pkg3 } = workspace;
 
       // Add wildcard dependency
       updateJson(join(pkg1, 'package.json'), (packageJson) => {

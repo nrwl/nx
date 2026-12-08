@@ -122,11 +122,16 @@
         "command": "node ./scripts/cleanup-tsconfig-files.js dist/packages/{projectName}"
       }
     },
-    "build": {
-      "dependsOn": ["^build", "typecheck", "build-base"],
-      "inputs": ["production", "^production"],
-      "cache": true
-    },
+    "build": [
+      {
+        "filter": {
+          "projects": ["*", "!MsbuildAnalyzer*"]
+        },
+        "dependsOn": ["^build", "typecheck", "build-base"],
+        "inputs": ["production", "^production"],
+        "cache": true
+      }
+    ],
     "@nx/esbuild:esbuild": {
       "cache": true,
       "dependsOn": ["^build", "typecheck", "build-base"],
@@ -136,11 +141,15 @@
         {
           "json": "{workspaceRoot}/tsconfig.json",
           "fields": ["extends", "files", "include"]
+        },
+        {
+          "dependentTasksOutputFiles": "**/*",
+          "transitive": true
         }
       ]
     },
     "build-native": {
-      "inputs": ["native"],
+      "inputs": ["native", { "env": "CARGO_PROFILE_RELEASE_LTO" }],
       "cache": true
     },
     "build-base": {
@@ -159,6 +168,9 @@
     },
     "test": [
       {
+        "filter": {
+          "projects": ["*", "!MsbuildAnalyzer*"]
+        },
         "dependsOn": ["test-native", "build-native", "^build-native"],
         "inputs": [
           "...",
@@ -212,10 +224,16 @@
     "e2e-local": {
       "cache": true,
       "inputs": ["e2eInputs", "^production"],
+      "outputs": ["{projectRoot}/dist/recordings"],
       "dependsOn": [
+        "...",
         "@nx/nx-source:populate-local-registry-storage",
         "@nx/nx-source:populate-e2e-base-workspace",
-        "@nx/nx-source:local-registry-e2e"
+        {
+          "projects": ["@nx/nx-source"],
+          "target": "local-registry-e2e",
+          "waitFor": "ready"
+        }
       ]
     },
     "e2e-ci": {
@@ -224,10 +242,15 @@
     "e2e-macos-local": {
       "cache": true,
       "inputs": ["e2eInputs", "^production"],
+      "outputs": ["{projectRoot}/dist/recordings"],
       "dependsOn": [
         "@nx/nx-source:populate-local-registry-storage",
         "@nx/nx-source:populate-e2e-base-workspace",
-        "@nx/nx-source:local-registry-e2e"
+        {
+          "projects": ["@nx/nx-source"],
+          "target": "local-registry-e2e",
+          "waitFor": "ready"
+        }
       ]
     },
     "e2e-macos-ci": {
@@ -236,9 +259,14 @@
     "e2e-ci--**/**": {
       "inputs": ["...", "e2eInputs", "^production"],
       "dependsOn": [
+        "...",
         "@nx/nx-source:populate-local-registry-storage",
         "@nx/nx-source:populate-e2e-base-workspace",
-        "@nx/nx-source:local-registry-e2e"
+        {
+          "projects": ["@nx/nx-source"],
+          "target": "local-registry-e2e",
+          "waitFor": "ready"
+        }
       ],
       "options": {
         "args": ["--forceExit"]
@@ -249,7 +277,11 @@
       "dependsOn": [
         "@nx/nx-source:populate-local-registry-storage",
         "@nx/nx-source:populate-e2e-base-workspace",
-        "@nx/nx-source:local-registry-e2e"
+        {
+          "projects": ["@nx/nx-source"],
+          "target": "local-registry-e2e",
+          "waitFor": "ready"
+        }
       ]
     },
     "e2e-base": {
@@ -263,6 +295,11 @@
     },
     "copy-docs": {
       "cache": true
+    },
+    "mvn:test-ci": {
+      "options": {
+        "goals": ["surefire:test@default-test"]
+      }
     }
   },
   "plugins": [
@@ -343,6 +380,14 @@
       }
     },
     {
+      "plugin": "./tools/workspace-plugin/src/plugins/e2e-browser-install-plugin.ts",
+      "exclude": ["e2e/detox/**/*", "e2e/react-native/**/*", "e2e/expo/**/*"]
+    },
+    {
+      "plugin": "./tools/workspace-plugin/src/plugins/e2e-recording-outputs-plugin.ts",
+      "exclude": ["e2e/detox/**/*", "e2e/react-native/**/*", "e2e/expo/**/*"]
+    },
+    {
       "plugin": "@nx/jest/plugin",
       "include": ["e2e/detox/**/*", "e2e/react-native/**/*", "e2e/expo/**/*"],
       "options": {
@@ -369,15 +414,7 @@
     },
     {
       "plugin": "@nx/dotnet",
-      "exclude": ["examples/**/*"],
-      "options": {
-        "build": {
-          "targetName": "build:dotnet"
-        },
-        "test": {
-          "targetName": "test-native"
-        }
-      }
+      "exclude": ["examples/**/*"]
     },
     {
       "plugin": "@nx/storybook/plugin",
@@ -412,7 +449,7 @@
   "nxCloudId": "62d013ea0852fe0a2df74438",
   "nxCloudUrl": "https://staging.nx.app",
   "parallel": 1,
-  "bust": 3245,
+  "bust": 3262,
   "defaultBase": "master",
   "sync": {
     "applyChanges": true
@@ -534,6 +571,8 @@
         "options": {
           "ignore": [
             "NX_ANALYTICS_SESSION_ID",
+            "NX_ANALYTICS_PACKAGE_MANAGER_VERSION",
+            "NX_WORKSPACE_REPO_KEY",
             "NX_FORKED_TASK_EXECUTOR",
             "NX_RUN_COMMANDS_DIRECTLY",
             "NX_DAEMON_PROCESS",
@@ -549,6 +588,7 @@
             "NX_PROJECT_GRAPH_CACHE_DIRECTORY",
             "NX_CONSOLE",
             "NX_DEBUG_TELEMETRY",
+            "NX_NATIVE_EXPERIMENT",
             "NX_TUI_INLINE_MODE",
             "NX_TUI_SKIP_CAPABILITY_CHECK",
             "NX_SKIP_CHECK_REMOTE",
@@ -571,6 +611,7 @@
             "NX_CNW_FLOW_VARIANT",
             "NX_CYPRESS_COMPONENT_TEST",
             "NX_CYPRESS_TARGET_CONFIGURATION",
+            "NX_E2E_PORT_POOL",
             "NX_E2E_PRESET_VERSION",
             "NX_FILE_TO_RUN",
             "NX_GENERATED_TSCONFIG_PATH",

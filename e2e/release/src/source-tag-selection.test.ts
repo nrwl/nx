@@ -1,13 +1,18 @@
-import { NxJsonConfiguration } from '@nx/devkit';
 import {
   normalizePerformanceReport,
   cleanupProject,
   newProject,
   runCLI,
   runCommandAsync,
+  tmpProjPath,
   uniq,
-  updateJson,
 } from '@nx/e2e-utils';
+import { updateNxJson } from './update-nx-json';
+import {
+  type GitBaseline,
+  recordGitBaseline,
+  restoreGitBaseline,
+} from './utils';
 
 expect.addSnapshotSerializer({
   serialize(str: string) {
@@ -43,10 +48,10 @@ expect.addSnapshotSerializer({
 
 describe('nx release source tag selection', () => {
   let pkg1: string;
+  let baseline: GitBaseline;
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     newProject({
-      keepBackup: true,
       packages: ['@nx/js'],
     });
 
@@ -55,13 +60,16 @@ describe('nx release source tag selection', () => {
 
     await runCommandAsync(`git add .`);
     await runCommandAsync(`git commit -m "chore: initial commit"`);
-  });
+    baseline = recordGitBaseline();
+  }, 180_000);
 
-  afterEach(() => cleanupProject());
+  beforeEach(() => restoreGitBaseline(baseline));
+
+  afterAll(() => cleanupProject());
 
   describe('when releaseTag.strictPreid is undefined', () => {
     beforeEach(() => {
-      updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
+      updateNxJson(tmpProjPath('nx.json'), (nxJson) => {
         nxJson.release = {
           releaseTag: { pattern: 'v{version}' },
           version: {
@@ -109,7 +117,7 @@ describe('nx release source tag selection', () => {
 
   describe('when releaseTag.strictPreid is false', () => {
     beforeEach(() => {
-      updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
+      updateNxJson(tmpProjPath('nx.json'), (nxJson) => {
         nxJson.release = {
           releaseTag: { pattern: 'v{version}', strictPreid: false },
           version: {
@@ -157,7 +165,7 @@ describe('nx release source tag selection', () => {
 
   describe('when releaseTag.strictPreid is true', () => {
     beforeEach(() => {
-      updateJson<NxJsonConfiguration>('nx.json', (nxJson) => {
+      updateNxJson(tmpProjPath('nx.json'), (nxJson) => {
         nxJson.release = {
           releaseTag: { pattern: 'v{version}', strictPreid: true },
           version: {

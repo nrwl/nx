@@ -59,6 +59,22 @@ public static class ProjectUtilities
         return msbuildProjectName;
     }
 
+    public static List<string>? GetNxTags(IEnumerable<ProjectInstance> projects)
+    {
+        var tags = new SortedSet<string>(StringComparer.Ordinal);
+
+        foreach (var project in projects)
+        {
+            tags.UnionWith(
+                project
+                    .GetItems("NxTag")
+                    .Select(item => item.EvaluatedInclude.Trim())
+                    .Where(tag => tag.Length > 0));
+        }
+
+        return tags.Count > 0 ? tags.ToList() : null;
+    }
+
     /// <summary>
     /// Directory.Build.props/.targets are auto-imported by Microsoft.Common.props/.targets, walking
     /// up from the project to the first ancestor that defines them. Directory.Build.rsp is read by
@@ -307,5 +323,35 @@ public static class ProjectUtilities
         return packageRefs.Any(p =>
             p.Include.Equals(TestSdkPackage, StringComparison.OrdinalIgnoreCase) ||
             p.Include.StartsWith(TestingPlatformPackagePrefix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static string? InferProjectType(
+        IEnumerable<EvaluatedProperties> evaluatedProperties,
+        bool isTestProject)
+    {
+        string? inferredType = null;
+        foreach (var properties in evaluatedProperties)
+        {
+            var currentType = properties.IsExecutable
+                ? "application"
+                : string.Equals(properties.OutputType, "Library", StringComparison.OrdinalIgnoreCase)
+                    ? "library"
+                    : null;
+
+            if (currentType is null
+                || (currentType == "application"
+                    && (isTestProject || IsTestProject(properties, Array.Empty<PackageReference>()))))
+            {
+                return null;
+            }
+
+            if (inferredType is not null && inferredType != currentType)
+            {
+                return null;
+            }
+            inferredType = currentType;
+        }
+
+        return inferredType;
     }
 }

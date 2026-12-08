@@ -136,7 +136,8 @@ Nx supports the latest version of TypeScript. TypeScript itself only officially 
 
 | Nx Version     | TypeScript Version |
 | -------------- | ------------------ |
-| 23.x (current) | >= 5.8.0 < 7.1.0   |
+| 24.x (current) | >= 5.8.0 < 7.1.0   |
+| 23.x           | >= 5.8.0 < 7.1.0   |
 | 22.x           | >= 5.4.2 < 5.10.0  |
 | 21.x           | >= 5.4.2 < 5.10.0  |
 | 20.x           | ~5.4.2             |
@@ -392,7 +393,7 @@ Configure `@nx/js/typescript` in the `plugins` array in `nx.json`:
 
 | Option                 | Description                                                                   | Default             |
 | ---------------------- | ----------------------------------------------------------------------------- | ------------------- |
-| `compiler`             | Compiler used by the typecheck and build tasks: `tsc` or `tsgo`.              | `tsc`               |
+| `compiler`             | Compiler used by the typecheck and build tasks: `tsc`, `tsgo`, or `tsrs`.     | `tsc`               |
 | `typecheck`            | Enables typecheck inference; set to `false` to disable it.                    | enabled             |
 | `typecheck.targetName` | Name of the cached typecheck task.                                            | `typecheck`         |
 | `typecheck.configName` | The tsconfig file used for typechecking.                                      | `tsconfig.json`     |
@@ -403,6 +404,8 @@ Configure `@nx/js/typescript` in the `plugins` array in `nx.json`:
 | `build.watchDepsName`  | Name of the task for watching and rebuilding dependencies.                    | `watch-deps`        |
 | `build.skipBuildCheck` | Allows build inference without package exports that point to compiled output. | `false`             |
 | `verboseOutput`        | Adds TypeScript's `--verbose` flag to the underlying commands.                | `false`             |
+
+To use the Rust compiler, install `tsrs` as a dev dependency and set `compiler` to `tsrs` in the `@nx/js/typescript` plugin options.
 
 The `typecheck` and `build` tasks are cached. In a TypeScript solution setup, their inputs and outputs come from your TypeScript configuration, and they depend on the corresponding tasks in dependency projects. Outside one, `typecheck` uses the `production` named input, or `default` if there's no `production`.
 

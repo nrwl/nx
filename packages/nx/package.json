@@ -80,19 +80,23 @@
     "undici": "^7.30.1",
     "tslib": "catalog:typescript",
     "which": "catalog:",
-    "yaml": "^2.8.3",
+    "yaml": "catalog:",
     "yargs": "catalog:",
     "yargs-parser": "catalog:"
   },
   "peerDependencies": {
     "@swc-node/register": "catalog:swc",
-    "@swc/core": "catalog:swc"
+    "@swc/core": "catalog:swc",
+    "typescript": "^5.8.0 || ^6.0.0"
   },
   "peerDependenciesMeta": {
     "@swc-node/register": {
       "optional": true
     },
     "@swc/core": {
+      "optional": true
+    },
+    "typescript": {
       "optional": true
     }
   },
@@ -151,6 +155,8 @@
       "@nx/web",
       "@nx/webpack",
       "@nx/docker",
+      "@nx/conformance",
+      "@nx/owners",
       "create-nx-workspace",
       {
         "package": "nx-cloud",

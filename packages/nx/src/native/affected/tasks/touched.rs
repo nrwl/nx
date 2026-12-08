@@ -10,9 +10,9 @@ use super::changed_contents::ChangedContents;
 use super::dependent_outputs::is_path_prefix;
 use super::plan_ids::referenced_ids;
 use crate::native::affected::project_paths::ProjectRoots;
-use crate::native::glob::{build_glob_set, fileset_patterns, normalize_glob, partition_glob};
+use crate::native::glob::{build_glob_set, normalize_glob, partition_glob};
 use crate::native::project_graph::types::{ExternalNode, ProjectGraph};
-use crate::native::tasks::hashers::{ScopedMatcher, globs_from_workspace_globs};
+use crate::native::tasks::hashers::{FileSet, ScopedMatcher, globs_from_workspace_globs};
 use crate::native::tasks::types::{HashInstruction, HashPlans, JsonFileSetInput};
 use crate::native::utils::path::normalize_js_path;
 
@@ -111,7 +111,7 @@ fn under_literal_prefix(
     changed: &ChangedFiles,
     candidates: &[usize],
 ) -> Vec<usize> {
-    if candidates.is_empty() {
+    if globs.is_empty() || candidates.is_empty() {
         return Vec::new();
     }
     let prefixes: Vec<String> = globs
@@ -119,7 +119,7 @@ fn under_literal_prefix(
         .filter(|glob| !glob.starts_with('!'))
         .map(|glob| partition_glob(&normalize_glob(glob)).0)
         .collect();
-    if prefixes.iter().any(String::is_empty) {
+    if prefixes.is_empty() || prefixes.iter().any(String::is_empty) {
         return candidates.to_vec();
     }
     candidates
@@ -301,7 +301,11 @@ pub(crate) fn compute_input_matches(
         .plans
         .par_iter()
         .filter_map(|(task_id, plan)| {
-            let mut indexes: Vec<u32> = plan.iter().filter_map(|&id| slot[id as usize]).collect();
+            let mut indexes: Vec<u32> = plan
+                .ids()
+                .iter()
+                .filter_map(|&id| slot[id as usize])
+                .collect();
             if indexes.is_empty() {
                 return None;
             }
@@ -317,7 +321,7 @@ pub(crate) fn compute_input_matches(
 /// the package that moved. `TaskOutput` never matches;
 /// `affected_through_output_reads` carries it instead.
 ///
-/// The whole glob set decides the match, so negations still exclude; the
+/// The whole fileset decides the match, so negations still exclude; the
 /// individual positives are then tested only to name the one responsible.
 fn instruction_matches_detail(
     instruction: &HashInstruction,
@@ -353,12 +357,12 @@ fn instruction_matches_detail(
         if candidates.is_empty() {
             return Ok(vec![]);
         }
-        let full = build_glob_set(&fileset_patterns(globs))?;
+        let full = FileSet::parse(globs)?;
         let scoped = ScopedMatcher::new(globs, project_roots)?;
         // Scoped before `find`, so a nested-project match can't hide a later one.
         let matches = |i: usize| {
             let file = &changed.files[i];
-            full.is_match(file) && scoped.as_ref().is_none_or(|s| s.admits(file))
+            full.matches(file) && scoped.as_ref().is_none_or(|s| s.admits(file))
         };
         if !detail {
             return Ok(candidates
@@ -384,10 +388,7 @@ fn instruction_matches_detail(
         } else {
             declared
                 .iter()
-                .map(|glob| {
-                    build_glob_set(&fileset_patterns(std::slice::from_ref(*glob)))
-                        .map(|set| (*glob, set))
-                })
+                .map(|glob| FileSet::parse(std::slice::from_ref(*glob)).map(|set| (*glob, set)))
                 .collect::<anyhow::Result<Vec<_>>>()?
         };
 
@@ -400,7 +401,7 @@ fn instruction_matches_detail(
                     [only] => Some((*only).clone()),
                     _ => positives
                         .iter()
-                        .find(|(_, set)| set.is_match(&changed.files[i]))
+                        .find(|(_, set)| set.matches(&changed.files[i]))
                         .map(|(glob, _)| (*glob).clone()),
                 },
             })
@@ -417,6 +418,7 @@ fn instruction_matches_detail(
         HashInstruction::IgnoredFileSet {
             globs,
             project_roots,
+            ..
         } => {
             let globs: Vec<String> = globs.iter().map(|glob| normalize_glob(glob)).collect();
             collect(&globs, None, project_roots).map(of_files)
@@ -897,8 +899,9 @@ mod tests {
     fn a_disk_backed_fileset_skips_a_project_nested_below_where_it_reads() {
         let g = graph(&[("a", "libs/a")]);
         let instruction = HashInstruction::IgnoredFileSet {
-            globs: strings(&["libs/a/**/*"]),
+            globs: ["libs/a/**/*"].map(Into::into).into(),
             project_roots: strings(&["libs/a", "libs/a/nested"]),
+            from_ultracache: false,
         };
         assert_eq!(
             touched_for(&g, vec![instruction.clone()], &["libs/a/build/out.js"]),
@@ -923,6 +926,65 @@ mod tests {
             "{workspaceRoot}/config/**",
             "!{workspaceRoot}/config/local.json",
         ]));
+        assert_eq!(
+            touched_for(&g, vec![instruction.clone()], &["config/app.json"]),
+            vec!["a:build"]
+        );
+        assert!(touched_for(&g, vec![instruction], &["config/local.json"]).is_empty());
+    }
+
+    #[test]
+    fn a_project_fileset_of_only_negations_matches_every_other_file() {
+        let g = graph(&[("a", "libs/a")]);
+        let instruction = HashInstruction::ProjectFileSet(
+            "a".into(),
+            strings(&["!libs/a/**/*.spec.ts", "!libs/a/**/*.md"]),
+        );
+        assert_eq!(
+            touched_for(&g, vec![instruction.clone()], &["libs/a/src/index.ts"]),
+            vec!["a:build"]
+        );
+        assert!(
+            touched_for(&g, vec![instruction.clone()], &["libs/a/src/index.spec.ts"]).is_empty()
+        );
+        assert!(touched_for(&g, vec![instruction.clone()], &["libs/b/src/index.ts"]).is_empty());
+        assert_eq!(
+            touched_for(
+                &g,
+                vec![instruction],
+                &["libs/b/src/index.ts", "libs/a/src/index.ts"]
+            ),
+            vec!["a:build"]
+        );
+        let everything = HashInstruction::ProjectFileSet("a".into(), strings(&["!libs/a/**"]));
+        assert!(touched_for(&g, vec![everything], &["libs/a/src/index.ts"]).is_empty());
+    }
+
+    #[test]
+    fn a_workspace_input_with_no_workspace_root_entry_matches_nothing() {
+        let g = graph(&[("a", "libs/a")]);
+        assert!(
+            touched_for(
+                &g,
+                vec![HashInstruction::WorkspaceFileSet(strings(&["config/**"]))],
+                &["other/x.ts"]
+            )
+            .is_empty()
+        );
+        let json = HashInstruction::JsonFileSet(Box::new(JsonFileSetInput {
+            project_name: None,
+            json_path: "package.json".into(),
+            fields: None,
+            exclude_fields: None,
+        }));
+        assert!(touched_for(&g, vec![json], &["package.json"]).is_empty());
+    }
+
+    #[test]
+    fn a_workspace_fileset_of_only_negations_matches_every_other_file() {
+        let g = graph(&[("a", "libs/a")]);
+        let instruction =
+            HashInstruction::WorkspaceFileSet(strings(&["!{workspaceRoot}/config/local.json"]));
         assert_eq!(
             touched_for(&g, vec![instruction.clone()], &["config/app.json"]),
             vec!["a:build"]
@@ -988,12 +1050,13 @@ mod tests {
         let id = pool.intern(HashInstruction::WorkspaceFileSet(strings(&[
             "{workspaceRoot}/x.txt",
         ])));
+        let plan = crate::native::tasks::plan::Plan::from_ids([id], &pool);
         let p = HashPlans {
             pool,
             plans: HashMap::from([
-                ("z:build".to_string(), vec![id]),
-                ("a:build".to_string(), vec![id]),
-                ("m:build".to_string(), vec![id]),
+                ("z:build".to_string(), plan.clone()),
+                ("a:build".to_string(), plan.clone()),
+                ("m:build".to_string(), plan),
             ]),
             deferred: Default::default(),
         };

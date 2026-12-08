@@ -207,14 +207,14 @@ describe('native task hasher', () => {
             "env:TESTENV": "11441948532827618368",
             "parent:ProjectConfiguration": "3608670998275221195",
             "parent:TsConfig": "2264969541778889434",
-            "parent:libs/parent/**/*": "17059468255294227635",
+            "parent:libs/parent/**/*": "12053697516354756636",
             "runtime:echo runtime123": "29846575039086708",
             "tagged:ProjectConfiguration": "8596726088057301092",
             "tagged:TsConfig": "2264969541778889434",
-            "tagged:libs/tagged/**/*": "14666997081331501901",
+            "tagged:libs/tagged/**/*": "8894441051812264949",
             "unrelated:ProjectConfiguration": "11133337791644294114",
             "unrelated:TsConfig": "2264969541778889434",
-            "unrelated:libs/unrelated/**/*": "4127219831408253695",
+            "unrelated:libs/unrelated/**/*": "6998197541437585441",
             "workspace:[{workspaceRoot}/nx.json,{workspaceRoot}/.gitignore,{workspaceRoot}/.nxignore]": "6993407921919898285",
           },
           "inputs": {
@@ -242,7 +242,7 @@ describe('native task hasher', () => {
               "echo runtime123",
             ],
           },
-          "value": "15987635381237972716",
+          "value": "13286369276835628636",
         },
       ]
     `);
@@ -446,11 +446,11 @@ describe('native task hasher', () => {
           "AllExternalDependencies": "3244421341483603138",
           "child:ProjectConfiguration": "710102491746666394",
           "child:TsConfig": "2264969541778889434",
-          "child:libs/child/**/*": "3347149359534435991",
+          "child:libs/child/**/*": "5167164992590065965",
           "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
           "parent:ProjectConfiguration": "8031122597231773116",
           "parent:TsConfig": "2264969541778889434",
-          "parent:libs/parent/**/*": "17059468255294227635",
+          "parent:libs/parent/**/*": "12053697516354756636",
           "workspace:[{workspaceRoot}/nx.json,{workspaceRoot}/.gitignore,{workspaceRoot}/.nxignore]": "6993407921919898285",
         },
         "inputs": {
@@ -475,9 +475,80 @@ describe('native task hasher', () => {
           ],
           "runtime": [],
         },
-        "value": "10262178246623018030",
+        "value": "5387763204766577186",
       }
     `);
+  });
+
+  it("should hash the externalDependencies a dependency's named input declares", async () => {
+    const workspaceFiles = await retrieveWorkspaceFiles(tempFs.tempDir, {
+      'libs/parent': 'parent',
+      'libs/child': 'child',
+    });
+    const hashParentBuild = async (externalHash: string) => {
+      const builder = new ProjectGraphBuilder(
+        undefined,
+        workspaceFiles.fileMap.projectFileMap
+      );
+      builder.addNode({
+        name: 'parent',
+        type: 'lib',
+        data: {
+          root: 'libs/parent',
+          targets: {
+            build: {
+              executor: 'nx:run-commands',
+              inputs: [{ externalDependencies: [] }, '^externals'],
+            },
+          },
+        },
+      });
+      builder.addNode({
+        name: 'child',
+        type: 'lib',
+        data: {
+          root: 'libs/child',
+          namedInputs: {
+            externals: [{ externalDependencies: ['probe-pkg'] }],
+          },
+          targets: { build: { executor: 'nx:run-commands' } },
+        },
+      });
+      // No project has an edge to the package, so only the declaration names it.
+      builder.addExternalNode({
+        name: 'npm:probe-pkg',
+        type: 'npm',
+        data: {
+          packageName: 'probe-pkg',
+          version: '1.0.0',
+          hash: externalHash,
+        },
+      });
+      builder.addStaticDependency('parent', 'child', 'libs/parent/filea.ts');
+
+      const projectGraph = builder.getUpdatedProjectGraph();
+      const taskGraph = createTaskGraph(
+        projectGraph,
+        { build: ['^build'] },
+        ['parent'],
+        ['build'],
+        undefined,
+        {}
+      );
+      return new NativeTaskHasherImpl(
+        tempFs.tempDir,
+        { ...nxJson, namedInputs: { ...nxJson.namedInputs, externals: [] } },
+        projectGraph,
+        workspaceFiles.rustReferences,
+        { selectivelyHashTsConfig: false }
+      ).hashTask(taskGraph.tasks['parent:build'], taskGraph, {});
+    };
+
+    const before = await hashParentBuild('one');
+    const after = await hashParentBuild('two');
+
+    expect(before.inputs.external).toEqual(['npm:probe-pkg']);
+    expect(after.value).not.toEqual(before.value);
   });
 
   it('should plan non-default filesets', async () => {
@@ -548,9 +619,9 @@ describe('native task hasher', () => {
           "AllExternalDependencies": "3244421341483603138",
           "child:ProjectConfiguration": "13051054958929525761",
           "child:TsConfig": "2264969541778889434",
-          "child:libs/child/**/*": "3347149359534435991",
+          "child:libs/child/**/*": "5167164992590065965",
           "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
-          "parent:!libs/parent/**/*.spec.ts": "8911122541468969799",
+          "parent:!libs/parent/**/*.spec.ts": "11782769833748652470",
           "parent:ProjectConfiguration": "3608670998275221195",
           "parent:TsConfig": "2264969541778889434",
           "workspace:[{workspaceRoot}/nx.json,{workspaceRoot}/.gitignore,{workspaceRoot}/.nxignore]": "9567402949680805009",
@@ -576,7 +647,7 @@ describe('native task hasher', () => {
           ],
           "runtime": [],
         },
-        "value": "14320402761058545796",
+        "value": "16657679345715211881",
       }
     `);
   });
@@ -899,7 +970,7 @@ describe('native task hasher', () => {
           "details": {
             "AllExternalDependencies": "3244421341483603138",
             "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
-            "parent:!libs/parent/**/*.spec.ts": "8911122541468969799",
+            "parent:!libs/parent/**/*.spec.ts": "11782769833748652470",
             "parent:ProjectConfiguration": "16402137858974842465",
             "parent:TsConfig": "2264969541778889434",
             "workspace:[{workspaceRoot}/nx.json,{workspaceRoot}/.gitignore,{workspaceRoot}/.nxignore]": "9567402949680805009",
@@ -921,7 +992,7 @@ describe('native task hasher', () => {
             ],
             "runtime": [],
           },
-          "value": "2453961902871518313",
+          "value": "3967088438866191768",
         },
         {
           "details": {
@@ -929,7 +1000,7 @@ describe('native task hasher', () => {
             "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
             "parent:ProjectConfiguration": "16402137858974842465",
             "parent:TsConfig": "2264969541778889434",
-            "parent:libs/parent/**/*": "17059468255294227635",
+            "parent:libs/parent/**/*": "12053697516354756636",
             "workspace:[{workspaceRoot}/nx.json,{workspaceRoot}/.gitignore,{workspaceRoot}/.nxignore]": "9567402949680805009",
           },
           "inputs": {
@@ -950,7 +1021,7 @@ describe('native task hasher', () => {
             ],
             "runtime": [],
           },
-          "value": "5894031627295207190",
+          "value": "13457118618363514120",
         },
       ]
     `);
@@ -1037,14 +1108,14 @@ describe('native task hasher', () => {
         {
           "details": {
             "AllExternalDependencies": "3244421341483603138",
-            "child:!libs/child/**/*.spec.ts": "6212660753359890679",
+            "child:!libs/child/**/*.spec.ts": "7559499693271769829",
             "child:ProjectConfiguration": "10085593111011845427",
             "child:TsConfig": "2264969541778889434",
             "env:MY_TEST_HASH_ENV": "17357374746554314488",
             "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
             "parent:ProjectConfiguration": "14398811678394411425",
             "parent:TsConfig": "2264969541778889434",
-            "parent:libs/parent/**/*": "17059468255294227635",
+            "parent:libs/parent/**/*": "12053697516354756636",
             "workspace:[{workspaceRoot}/global1]": "11580065831422255455",
             "workspace:[{workspaceRoot}/global2]": "6389465682922235219",
             "workspace:[{workspaceRoot}/nx.json,{workspaceRoot}/.gitignore,{workspaceRoot}/.nxignore]": "1359893257201181462",
@@ -1073,7 +1144,7 @@ describe('native task hasher', () => {
             ],
             "runtime": [],
           },
-          "value": "12394084267697729491",
+          "value": "5855384170887053733",
         },
       ]
     `);
@@ -1125,7 +1196,7 @@ describe('native task hasher', () => {
           "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
           "parent:ProjectConfiguration": "3608670998275221195",
           "parent:TsConfig": "8661678577354855152",
-          "parent:libs/parent/**/*": "17059468255294227635",
+          "parent:libs/parent/**/*": "12053697516354756636",
           "workspace:[{workspaceRoot}/nx.json,{workspaceRoot}/.gitignore,{workspaceRoot}/.nxignore]": "6993407921919898285",
         },
         "inputs": {
@@ -1146,7 +1217,7 @@ describe('native task hasher', () => {
           ],
           "runtime": [],
         },
-        "value": "16657264716563422624",
+        "value": "11250679046301075497",
       }
     `);
   });
@@ -1218,11 +1289,11 @@ describe('native task hasher', () => {
           "AllExternalDependencies": "3244421341483603138",
           "child:ProjectConfiguration": "13748859057138736105",
           "child:TsConfig": "2264969541778889434",
-          "child:libs/child/**/*": "3347149359534435991",
+          "child:libs/child/**/*": "5167164992590065965",
           "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
           "parent:ProjectConfiguration": "3608670998275221195",
           "parent:TsConfig": "2264969541778889434",
-          "parent:libs/parent/**/*": "17059468255294227635",
+          "parent:libs/parent/**/*": "12053697516354756636",
           "workspace:[{workspaceRoot}/nx.json,{workspaceRoot}/.gitignore,{workspaceRoot}/.nxignore]": "6993407921919898285",
         },
         "inputs": {
@@ -1247,7 +1318,7 @@ describe('native task hasher', () => {
           ],
           "runtime": [],
         },
-        "value": "1325637283470296766",
+        "value": "6962506333035064873",
       }
     `);
 
@@ -1263,11 +1334,11 @@ describe('native task hasher', () => {
           "AllExternalDependencies": "3244421341483603138",
           "child:ProjectConfiguration": "13748859057138736105",
           "child:TsConfig": "2264969541778889434",
-          "child:libs/child/**/*": "3347149359534435991",
+          "child:libs/child/**/*": "5167164992590065965",
           "env:NX_CLOUD_ENCRYPTION_KEY": "3244421341483603138",
           "parent:ProjectConfiguration": "3608670998275221195",
           "parent:TsConfig": "2264969541778889434",
-          "parent:libs/parent/**/*": "17059468255294227635",
+          "parent:libs/parent/**/*": "12053697516354756636",
           "workspace:[{workspaceRoot}/nx.json,{workspaceRoot}/.gitignore,{workspaceRoot}/.nxignore]": "6993407921919898285",
         },
         "inputs": {
@@ -1292,7 +1363,7 @@ describe('native task hasher', () => {
           ],
           "runtime": [],
         },
-        "value": "1325637283470296766",
+        "value": "6962506333035064873",
       }
     `);
   });
@@ -1416,7 +1487,9 @@ describe('native task hasher', () => {
 
   // parent:compile -> child:compile (no outputs); app:serve reads app:build's
   // outputs and serves e2e:e2e, so those two wait for the up-front batch.
-  async function upfrontFixture() {
+  // `includeUnstableFiles` reads the disk, for tests that write files after the
+  // file map is built.
+  async function upfrontFixture({ includeUnstableFiles = false } = {}) {
     await tempFs.createFiles({
       'apps/app/project.json': JSON.stringify({ name: 'app' }),
       'apps/app/main.ts': 'app',
@@ -1507,6 +1580,9 @@ describe('native task hasher', () => {
       workspaceFiles.rustReferences,
       { selectivelyHashTsConfig: false }
     );
+    for (const task of Object.values(taskGraph.tasks)) {
+      task.ultracache = { includeUnstableFiles };
+    }
     return { taskGraph, impl };
   }
 
@@ -1601,7 +1677,9 @@ describe('native task hasher', () => {
   // rather than by reading the planner: two entries differing in one read
   // must hash differently, with the digest identical.
   it('moves a task hash by a changed read while the entry digest holds', async () => {
-    const { taskGraph, impl } = await upfrontFixture();
+    const { taskGraph, impl } = await upfrontFixture({
+      includeUnstableFiles: true,
+    });
     await tempFs.createFiles({
       'libs/child/one.txt': 'one',
       'libs/child/two.txt': 'two',
@@ -1654,7 +1732,9 @@ describe('native task hasher', () => {
   });
 
   it('applies an Ultracache exclusion to the group of the positive it trims', async () => {
-    const { taskGraph, impl } = await upfrontFixture();
+    const { taskGraph, impl } = await upfrontFixture({
+      includeUnstableFiles: true,
+    });
     await tempFs.createFiles({
       'libs/child/doc.md': 'child',
       'libs/parent/doc.md': 'parent',
@@ -1730,18 +1810,20 @@ describe('native task hasher', () => {
     // Braces split only across projects; an exclusion trimming nothing is dropped.
     expect(
       Object.keys(hash.details)
-        .filter((key) => key.startsWith('files:['))
+        .filter((key) => key.includes('libs/'))
         .sort()
     ).toEqual([
-      'files:[libs/child/**/*.{ts,js},libs/child/x.json,!libs/child/gen/**]',
-      'files:[libs/parent/x.json]',
+      'child:libs/child/**/*.{ts,js},libs/child/x.json,!libs/child/gen/**',
+      'parent:libs/parent/x.json',
     ]);
   });
 
   it.each(['libs/child/[(]group[)]/page.md', 'libs/child/\\(group\\)/page.md'])(
     'hashes an Ultracache read of a parenthesized directory (%s)',
     async (input) => {
-      const { taskGraph, impl } = await upfrontFixture();
+      const { taskGraph, impl } = await upfrontFixture({
+        includeUnstableFiles: true,
+      });
       await tempFs.createFiles({
         'libs/child/(group)/page.md': 'paren',
         'libs/child/xgroupx/page.md': 'lookalike',
@@ -1782,7 +1864,9 @@ describe('native task hasher', () => {
     ['\\[id\\].md', '[id].md'],
     ['\\{a,b\\}.md', '{a,b}.md'],
   ])('hashes an Ultracache read of a root-level %s', async (input, file) => {
-    const { taskGraph, impl } = await upfrontFixture();
+    const { taskGraph, impl } = await upfrontFixture({
+      includeUnstableFiles: true,
+    });
     await tempFs.createFiles({ [file]: 'root' });
     const commit = 'head'.padEnd(40, '0');
     const configurationDb = connectToNxDb(
@@ -1807,8 +1891,57 @@ describe('native task hasher', () => {
     expect(hash.inputs.files).toContain(file);
   });
 
+  it('hashes only the tracked files an Ultracache configuration matches when the target excludes unstable files', async () => {
+    await tempFs.createFiles({
+      '.gitignore': 'libs/child/dist/\n',
+      'libs/child/src/kept.ts': 'tracked',
+    });
+    const hashWith = async (includeUnstableFiles: boolean) => {
+      const { taskGraph, impl } = await upfrontFixture({
+        includeUnstableFiles,
+      });
+      // Written by another task as a side effect; nothing declares it.
+      await tempFs.createFiles({ 'libs/child/dist/kept.d.ts': 'emitted' });
+      const commit = 'head'.padEnd(40, '0');
+      const db = connectToNxDb(
+        join(tempFs.tempDir, `ultracache-tracked-db-${includeUnstableFiles}`),
+        'ultracache'
+      );
+      new UltracacheConfigurationStore(db).import({
+        requestedCommit: commit,
+        configurationsJson: JSON.stringify({
+          'child:compile': {
+            commit,
+            inputs: ['libs/child/**/*.ts'],
+            outputs: [],
+          },
+        }),
+      });
+      const hashed = await impl.hashTask(
+        taskGraph.tasks['child:compile'],
+        taskGraph,
+        {},
+        tempFs.tempDir,
+        true,
+        new UltracacheConfigurationStore(db).get(commit)
+      );
+      closeDbConnection(db);
+      return hashed.inputs.files.filter(
+        (f) => f.endsWith('/kept.ts') || f.endsWith('/kept.d.ts')
+      );
+    };
+
+    expect(await hashWith(false)).toEqual(['libs/child/src/kept.ts']);
+    expect(await hashWith(true)).toEqual([
+      'libs/child/dist/kept.d.ts',
+      'libs/child/src/kept.ts',
+    ]);
+  });
+
   it('hashes a task from its Ultracache configuration instead of its declared fileset', async () => {
-    const { taskGraph, impl } = await upfrontFixture();
+    const { taskGraph, impl } = await upfrontFixture({
+      includeUnstableFiles: true,
+    });
     await tempFs.createFiles({ 'libs/child/observed.txt': 'observed' });
     const commit = 'head'.padEnd(40, '0');
     const configurationDb = connectToNxDb(
@@ -1872,7 +2005,9 @@ describe('native task hasher', () => {
   });
 
   it('keeps hashing from its own version after the commit is re-imported', async () => {
-    const { taskGraph, impl } = await upfrontFixture();
+    const { taskGraph, impl } = await upfrontFixture({
+      includeUnstableFiles: true,
+    });
     await tempFs.createFiles({
       'libs/child/one.txt': 'one',
       'libs/child/two.txt': 'two',
@@ -1909,7 +2044,9 @@ describe('native task hasher', () => {
   });
 
   it('moves a task hash by a lockfile-only edit when its configuration read the lockfile', async () => {
-    const { taskGraph, impl } = await upfrontFixture();
+    const { taskGraph, impl } = await upfrontFixture({
+      includeUnstableFiles: true,
+    });
     await tempFs.createFiles({ 'package-lock.json': '{"lodash":"4.17.20"}' });
     const commit = 'head'.padEnd(40, '0');
     const configurationDb = connectToNxDb(
@@ -2243,6 +2380,69 @@ describe('native task hasher', () => {
       'gen:compile'
     ].value;
     expect(again).toEqual(upfront);
+  });
+
+  it('hashes a project root up front as from disk when a sibling extends its name', async () => {
+    await tempFs.createFiles({
+      'libs/gen/project.json': JSON.stringify({ name: 'gen' }),
+      'libs/gen/src/a.ts': 'a',
+      'libs/gen/src/nested/b.ts': 'b',
+      'libs/gen-e2e/x.yaml': 'x',
+    });
+    const workspaceFiles = await retrieveWorkspaceFiles(tempFs.tempDir, {
+      'libs/gen': 'gen',
+    });
+    const builder = new ProjectGraphBuilder(
+      undefined,
+      workspaceFiles.fileMap.projectFileMap
+    );
+    builder.addNode({
+      name: 'gen',
+      type: 'lib',
+      data: {
+        root: 'libs/gen',
+        targets: {
+          compile: {
+            executor: 'nx:run-commands',
+            inputs: [
+              {
+                fileset: '{workspaceRoot}/libs/**/*.yaml',
+                includeIgnored: true,
+              },
+              { fileset: '{projectRoot}/**/*', includeIgnored: true },
+            ],
+          },
+        },
+      },
+    });
+    const projectGraph = builder.getUpdatedProjectGraph();
+    const taskGraph = createTaskGraph(
+      projectGraph,
+      {},
+      ['gen'],
+      ['compile'],
+      undefined,
+      {}
+    );
+    const tasks = Object.values(taskGraph.tasks);
+    const envs = Object.fromEntries(tasks.map((t) => [t.id, {}]));
+    const impl = new NativeTaskHasherImpl(
+      tempFs.tempDir,
+      nxJson,
+      projectGraph,
+      workspaceFiles.rustReferences,
+      { selectivelyHashTsConfig: false }
+    );
+    const expectUpfrontToMatchDisk = async () => {
+      const upfront = (await impl.hashTasksUpfront(tasks, taskGraph, envs))[
+        'gen:compile'
+      ].value;
+      const [fromDisk] = await impl.hashTasks(tasks, taskGraph, envs);
+      expect(upfront).toEqual(fromDisk.value);
+    };
+    await expectUpfrontToMatchDisk();
+    // Answered from the first pass's listing, which now holds the sibling.
+    await expectUpfrontToMatchDisk();
   });
 
   it('hashes both disk-backed groups when a large group lists the same first globs as another', async () => {

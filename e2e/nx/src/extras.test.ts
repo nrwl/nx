@@ -2,6 +2,7 @@ import { parseJson } from '@nx/devkit';
 import {
   checkFilesExist,
   cleanupProject,
+  ensureDefined,
   isNotWindows,
   newProject,
   readFile,
@@ -312,14 +313,13 @@ describe('Extra Nx Misc Tests', () => {
         return config;
       });
 
-      try {
-        runCLI(`run ${mylib}:error`);
-        fail('Should error if process errors');
-      } catch (e) {
-        expect(e.stderr.toString()).toContain(
-          'command "exit 1" exited with non-zero status code'
-        );
-      }
+      expect(() => runCLI(`run ${mylib}:error`)).toThrow(
+        expect.objectContaining({
+          stderr: expect.stringContaining(
+            'command "exit 1" exited with non-zero status code'
+          ),
+        })
+      );
     });
 
     it('should fail and skip dependents when a command cannot start', () => {
@@ -510,8 +510,11 @@ NX_USERNAME=$FIRSTNAME $LASTNAME`
       Record<string, string[]>
     > =>
       parseJson(
-        readFile('static/environment.js').match(
-          /window\.expandedTaskInputsResponse\s*=\s*(.*?);/
+        ensureDefined(
+          readFile('static/environment.js').match(
+            /window\.expandedTaskInputsResponse\s*=\s*(.*?);/
+          ),
+          'expandedTaskInputsResponse in environment.js'
         )[1]
       );
 

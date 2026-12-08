@@ -68,17 +68,69 @@ describe('file watcher registration readiness', () => {
     );
   }
 
+  function rejectRegistration(index: number, message: string) {
+    const { socket, registrationId } = registrations[index];
+    writeMessage(
+      socket,
+      serialize(
+        { type: 'FILE_WATCHER_REGISTRATION_FAILED', registrationId, message },
+        'json'
+      )
+    );
+  }
+
+  it('rejects a registration the daemon refuses with its message', async () => {
+    const registration = client.registerFileWatcher(
+      { watchProjects: 'all', includeFiles: ['./'] },
+      vi.fn()
+    );
+    await vi.waitFor(() => expect(registrations).toHaveLength(1));
+    rejectRegistration(0, 'Invalid --includeFiles pattern "./"');
+    await expect(registration).rejects.toThrow(
+      'Invalid --includeFiles pattern'
+    );
+    expect((client as any).fileWatcherRegistrations.size).toBe(0);
+    expect((client as any).fileWatcherCallbacks.size).toBe(0);
+    expect((client as any).fileWatcherConfigs.size).toBe(0);
+  });
+
+  it('keeps other watchers on the connection when one registration fails', async () => {
+    const firstCallback = vi.fn();
+    const first = client.registerFileWatcher(
+      { watchProjects: ['first'] },
+      firstCallback
+    );
+    await vi.waitFor(() => expect(registrations).toHaveLength(1));
+    acknowledge(0);
+    await first;
+
+    const second = client.registerFileWatcher(
+      { watchProjects: ['second'] },
+      vi.fn()
+    );
+    await vi.waitFor(() => expect(registrations).toHaveLength(2));
+    rejectRegistration(1, 'bad glob');
+    await expect(second).rejects.toThrow('bad glob');
+
+    expect(firstCallback).not.toHaveBeenCalled();
+    expect((client as any).fileWatcherCallbacks.size).toBe(1);
+    const changes = { changedProjects: ['first'], changedFiles: [] };
+    writeMessage(registrations[0].socket, serialize(changes, 'json'));
+    await vi.waitFor(() =>
+      expect(firstCallback).toHaveBeenCalledWith(null, changes)
+    );
+  });
+
   it('rejects a pending registration when the daemon disconnects', async () => {
     const registration = client.registerFileWatcher(
       { watchProjects: 'all' },
       vi.fn()
     );
-    const rejected = expect(registration).rejects.toThrow(
-      'Daemon disconnected before watcher registration completed'
-    );
     await vi.waitFor(() => expect(registrations).toHaveLength(1));
     registrations[0].socket.destroy();
-    await rejected;
+    await expect(registration).rejects.toThrow(
+      'Daemon disconnected before watcher registration completed'
+    );
     expect((client as any).fileWatcherRegistrations.size).toBe(0);
     expect((client as any).fileWatcherCallbacks.size).toBe(0);
     expect((client as any).fileWatcherConfigs.size).toBe(0);
@@ -89,12 +141,9 @@ describe('file watcher registration readiness', () => {
       { watchProjects: 'all' },
       vi.fn()
     );
-    const rejected = expect(registration).rejects.toThrow(
-      'Daemon client reset'
-    );
     await vi.waitFor(() => expect(registrations).toHaveLength(1));
     client.reset();
-    await rejected;
+    await expect(registration).rejects.toThrow('Daemon client reset');
     expect((client as any).fileWatcherRegistrations.size).toBe(0);
   });
 
@@ -105,6 +154,7 @@ describe('file watcher registration readiness', () => {
         { watchProjects: 'all' },
         vi.fn()
       );
+      // oxlint-disable-next-line jest/valid-expect -- the timeout rejects inside advanceTimersByTimeAsync, which yields, so the handler must attach first
       const rejected = expect(registration).rejects.toThrow(
         'Timed out waiting for daemon watcher registration'
       );
@@ -153,13 +203,12 @@ describe('file watcher registration readiness', () => {
       { watchProjects: ['second'] },
       vi.fn()
     );
-    const rejected = expect(second).rejects.toThrow(
-      'Daemon disconnected before watcher registration completed'
-    );
     await vi.waitFor(() => expect(registrations).toHaveLength(3));
     unregisterFirst();
     registrations[2].socket.destroy();
-    await rejected;
+    await expect(second).rejects.toThrow(
+      'Daemon disconnected before watcher registration completed'
+    );
     expect((client as any).fileWatcherRegistrations.size).toBe(0);
   });
 

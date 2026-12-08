@@ -244,7 +244,10 @@ describe('TaskOrchestrator', () => {
 
       expect(orchestrator.runBatch).not.toHaveBeenCalled();
       expect(orchestrator.postRunSteps).not.toHaveBeenCalled();
-      expect(results).toEqual([]);
+      expect(results.map((r) => [r.task.id, r.status]).sort()).toEqual([
+        ['consumer:build', 'skipped'],
+        ['dep:build', 'skipped'],
+      ]);
     });
 
     it('should not re-hash tasks whose deps were all cache hits', async () => {
@@ -334,6 +337,7 @@ describe('TaskOrchestrator', () => {
         uncacheableCache?: false | undefined;
         failed?: string[];
         bail?: boolean;
+        skipDependents?: boolean;
       }
     ) {
       const tasks = Object.fromEntries(
@@ -388,6 +392,23 @@ describe('TaskOrchestrator', () => {
           }
         );
       }
+      if (opts.skipDependents) {
+        // What completeTasks does to a failed task's dependents.
+        const postRunSteps = orchestrator.postRunSteps;
+        orchestrator.postRunSteps = vi.fn(
+          async (results: TaskResult[], ...rest) => {
+            await postRunSteps(results, ...rest);
+            for (const { task, status } of results) {
+              if (status !== 'failure') continue;
+              for (const [id, ids] of Object.entries(deps)) {
+                if (ids.includes(task.id)) {
+                  orchestrator.completedTasks.set(id, 'skipped');
+                }
+              }
+            }
+          }
+        );
+      }
 
       const results: TaskResult[] = await orchestrator.applyFromCacheOrRunBatch(
         true,
@@ -420,6 +441,7 @@ describe('TaskOrchestrator', () => {
           .sort(([a], [b]) => a - b)
           .map(([, step]) => step),
         resultIds: results.map((r) => r.task.id),
+        statuses: Object.fromEntries(results.map((r) => [r.task.id, r.status])),
       };
     }
 
@@ -491,6 +513,24 @@ describe('TaskOrchestrator', () => {
 
       expect(lookups).toEqual([['dep:install']]);
       expect(runs).toEqual([['dep:install']]);
+    });
+
+    it('should return a result for a held-back task skipped by its failed dependency', async () => {
+      const { runs, statuses } = await runBatch(
+        { 'dep:install': [], 'reader:build': ['dep:install'] },
+        {
+          deferred: ['reader:build'],
+          uncacheable: ['dep:install'],
+          failed: ['dep:install'],
+          skipDependents: true,
+        }
+      );
+
+      expect(runs).toEqual([['dep:install']]);
+      expect(statuses).toEqual({
+        'dep:install': 'failure',
+        'reader:build': 'skipped',
+      });
     });
 
     it('should run a deferred task behind both a cache miss and a non-cacheable task in the first wave', async () => {
@@ -2015,6 +2055,50 @@ describe('TaskOrchestrator', () => {
     });
   });
 
+  describe('forked executors', () => {
+    const forkTask = {
+      id: 'app:build',
+      target: { project: 'app', target: 'build' },
+    } as Task;
+    const agentTaskGraph = {
+      tasks: { 'app:build': forkTask },
+    } as unknown as TaskGraph;
+    const fullTaskGraph = {
+      tasks: { 'app:build': forkTask, 'lib:build': {} },
+    } as unknown as TaskGraph;
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it.each([
+      ['forkProcess', 'true'],
+      ['forkProcessLegacy', 'false'],
+    ])(
+      'should hand %s the full task graph, not the subset this process schedules',
+      async (forkMethod, nativeCommandRunner) => {
+        vi.stubEnv('NX_NATIVE_COMMAND_RUNNER', nativeCommandRunner);
+        const orchestrator: any = Object.create(TaskOrchestrator.prototype);
+        orchestrator.taskGraph = agentTaskGraph;
+        orchestrator.fullTaskGraph = fullTaskGraph;
+        orchestrator.forkedProcessTaskRunner = { [forkMethod]: vi.fn() };
+
+        await orchestrator.runTaskInForkedProcess(
+          forkTask,
+          {},
+          false,
+          '',
+          false
+        );
+
+        expect(
+          orchestrator.forkedProcessTaskRunner[forkMethod].mock.calls[0][1]
+            .taskGraph
+        ).toBe(fullTaskGraph);
+      }
+    );
+  });
+
   describe('process listener lifecycle', () => {
     it('should remove on dispose() every process listener registered by setupSignalHandlers', async () => {
       const orchestrator: any = Object.create(TaskOrchestrator.prototype);
@@ -2266,6 +2350,7 @@ describe('TaskOrchestrator', () => {
       orchestrator.readiness = new Map();
       orchestrator.readinessFailures = new Map();
       orchestrator.readinessFailureReasons = new Map();
+      orchestrator.readinessProbes = new Set();
       orchestrator.readyUrls = new Map();
       orchestrator.waitingLogged = new Set();
       const outputPath = join(mkdtempSync(join(tmpdir(), 'readiness-')), 'out');
@@ -3055,6 +3140,34 @@ describe('TaskOrchestrator', () => {
       emit('listening');
       await expect(waiting).resolves.toBeUndefined();
     });
+
+    it.skipIf(process.platform === 'win32')(
+      'finishes cleanup only after a running command probe is killed',
+      async () => {
+        const pidFile = join(mkdtempSync(join(tmpdir(), 'readiness-')), 'pid');
+        const { orchestrator, serve, runningTask } = createOrchestrator({
+          readyWhen: { command: `echo $$ > "${pidFile}"; sleep 30` },
+        });
+        orchestrator.startReadinessProbe(
+          serve,
+          orchestrator.getReadyWhen(serve, { PATH: process.env.PATH }),
+          runningTask
+        );
+        let pid = 0;
+        await vi.waitFor(() => {
+          pid = Number(readFileSync(pidFile, 'utf8'));
+          expect(pid).toBeGreaterThan(0);
+        });
+        orchestrator.runningContinuousTasks = new Map();
+        orchestrator.runningDiscreteTasks = new Map();
+        orchestrator.runningRunCommandsTasks = new Map();
+        orchestrator.discreteTaskExitHandled = new Map();
+        orchestrator.forkedProcessTaskRunner = { cleanup: async () => {} };
+
+        await orchestrator.cleanup();
+        expect(() => process.kill(pid, 0)).toThrow('ESRCH');
+      }
+    );
 
     it('skips a task from runTaskDirectly when the row says the producer failed elsewhere', async () => {
       const { orchestrator, e2e } = createOrchestrator({
@@ -3896,6 +4009,32 @@ describe('TaskOrchestrator', () => {
         );
       }
     );
+
+    it('shows a dropped run-commands option in the TUI task output', async () => {
+      const { orchestrator, task } = createOrchestrator();
+      await useRealExecutorSchema();
+      orchestrator.tuiEnabled = true;
+      orchestrator.options.lifeCycle.registerRunningTask = vi.fn();
+      const build = orchestrator.projects.app.targets.build;
+      build.options = { command: 'echo hi', lintFilePatterns: ['a.ts'] };
+
+      const runningTask = await orchestrator.runTask(
+        task,
+        false,
+        process.env,
+        orchestrator.cache.temporaryOutputPath(),
+        false
+      );
+      await runningTask.getResults();
+
+      expect(
+        orchestrator.options.lifeCycle.appendTaskOutput.mock.calls
+      ).toContainEqual([
+        task.id,
+        expect.stringContaining('"lintFilePatterns" was not forwarded'),
+        false,
+      ]);
+    });
 
     it('prints a failure of the post-run steps once', async () => {
       const { orchestrator, task } = createOrchestrator();

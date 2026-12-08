@@ -11,6 +11,7 @@ import {
   writeJson,
 } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
+import { cypressVersion, nxVersion } from '../../utils/versions';
 import cypressE2EConfigurationGenerator from './configuration';
 import { cypressInitGenerator } from '../init/init';
 
@@ -542,20 +543,21 @@ export default defineConfig({
 
     expect(tree.read('libs/my-lib/cypress.config.ts', 'utf-8'))
       .toMatchInlineSnapshot(`
-      "import { nxE2EPreset } from '@nx/cypress/plugins/cypress-preset';
-      import { defineConfig } from 'cypress';
-      import { nxComponentTestingPreset } from '@nx/angular/plugins/component-testing';
-      export default defineConfig({
-        component: nxComponentTestingPreset(__filename),
-        e2e: {
-          ...nxE2EPreset(import.meta.url, {
-            cypressDir: 'src',
-          }),
-          baseUrl: 'http://localhost:4200',
-        },
-      });
-      "
-    `);
+        "import { nxE2EPreset } from '@nx/cypress/plugins/cypress-preset';
+        import { defineConfig } from 'cypress';
+        import { nxComponentTestingPreset } from '@nx/angular/plugins/component-testing';
+
+        export default defineConfig({
+          component: nxComponentTestingPreset(__filename),
+          e2e: {
+            ...nxE2EPreset(import.meta.url, {
+              cypressDir: 'src',
+            }),
+            baseUrl: 'http://localhost:4200',
+          },
+        });
+        "
+      `);
     // these files are only added when there isn't already a cypress config
     expect(
       tree.exists('libs/my-lib/cypress/fixtures/example.json')
@@ -712,6 +714,23 @@ export default defineConfig({
 
     const tsconfig = readJson(tree, 'apps/my-app/tsconfig.json');
     expect(tsconfig.compilerOptions.moduleResolution).toEqual('bundler');
+  });
+
+  it('should add @nx/cypress when cypress is already declared', async () => {
+    updateJson(tree, 'package.json', (json) => {
+      json.devDependencies = {
+        ...json.devDependencies,
+        cypress: cypressVersion,
+      };
+      return json;
+    });
+    addProject(tree, { name: 'my-app', type: 'apps' });
+
+    await cypressE2EConfigurationGenerator(tree, { project: 'my-app' });
+
+    expect(readJson(tree, 'package.json').devDependencies['@nx/cypress']).toBe(
+      nxVersion
+    );
   });
 
   describe('TS Solution Setup', () => {

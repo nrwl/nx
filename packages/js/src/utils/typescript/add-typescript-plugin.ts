@@ -41,7 +41,7 @@ export async function addTypescriptPlugin(
         },
       ],
     },
-    updatePackageScripts
+    updatePackageScripts ?? false
   );
 }
 
@@ -88,12 +88,15 @@ export async function ensureTypescriptPlugin(
       '@nx/js/typescript',
       createNodesV2,
       { typecheck: TYPECHECK_OPTIONS },
-      updatePackageScripts
+      updatePackageScripts ?? false
     );
   }
   if (frameworkPlugin) {
     const updated = readNxJson(tree);
-    if (moveTypescriptPluginBefore(updated.plugins, frameworkPlugin)) {
+    if (
+      updated?.plugins &&
+      moveTypescriptPluginBefore(updated.plugins, frameworkPlugin)
+    ) {
       updateNxJson(tree, updated);
     }
   }
@@ -102,7 +105,7 @@ export async function ensureTypescriptPlugin(
 /**
  * Registers `@nx/js/typescript`, with only its typecheck target, in a
  * workspace where `frameworkPlugin` no longer infers `typecheck`. Reuses the
- * framework plugin's `typecheckTargetName` and a `tsgo` compiler, and skips
+ * framework plugin's `typecheckTargetName` and its `tsgo` or `tsrs` compiler, and skips
  * workspaces where `@nx/js/typescript` already infers it or where
  * `typecheckTargetName` is `false`. With
  * `removeTypecheckTargetName`, the option is also dropped from the framework
@@ -153,7 +156,10 @@ export function registerTypescriptPluginForTypecheck(
       plugin: '@nx/js/typescript',
       options: {
         typecheck: { targetName },
-        ...(typecheckOptions.compiler === 'tsgo' ? { compiler: 'tsgo' } : {}),
+        ...(typecheckOptions?.compiler === 'tsgo' ||
+        typecheckOptions?.compiler === 'tsrs'
+          ? { compiler: typecheckOptions?.compiler }
+          : {}),
       },
     });
     moveTypescriptPluginBefore(nxJson.plugins, frameworkPlugin);

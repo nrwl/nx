@@ -13,8 +13,10 @@ import {
   PluginCache,
   getFilesInDirectoryUsingContext,
   applyTestFileDirectives,
+  quoteShellArg,
 } from '@nx/devkit/internal';
 import {
+  escapeGlob,
   AggregateCreateNodesError,
   createNodesFromFiles,
   type CreateNodesContext,
@@ -48,6 +50,12 @@ import {
   type ProbeEnv,
   type ResolvedWebServer,
 } from './webserver-readiness';
+import { createRequire } from 'node:module';
+
+// Node passes a stand-in require, without a cache, require.extensions or
+// Module._load, when an ESM loader hook supplies this module's source, as
+// Yarn PnP does.
+if (!require.cache) require = createRequire(__filename);
 
 export interface PlaywrightPluginOptions {
   targetName?: string;
@@ -82,6 +90,36 @@ export interface PlaywrightPluginOptions {
    * the only behavior in Nx 25. This option will be removed in Nx 25.
    */
   waitForServerReady?: boolean;
+  /**
+   * Whether to infer a target on the workspace root that installs the browsers,
+   * which the `e2e` targets and the atomized CI targets depend on. Defaults to
+   * true. Set it to `false` to not infer the target, or to an object to
+   * configure it.
+   */
+  installBrowsers?: boolean | InstallBrowsersOptions;
+}
+
+interface InstallBrowsersOptions {
+  /** Defaults to `playwright-install`. */
+  targetName?: string;
+  /**
+   * The browsers to install, as `playwright install` names them. Defaults to
+   * Playwright's default browsers. An empty list infers no target.
+   */
+  browsers?: string[];
+  /**
+   * Whether to install the browsers' system packages before the browsers.
+   * Defaults to true on Linux in CI, and to false otherwise. The default skips
+   * them when the user can't run apt-get as root without a password, or when
+   * Playwright's dry run succeeds without checking which are missing, as it
+   * always does before 1.60. When the dry run finds them all installed, true
+   * skips them too.
+   */
+  withDeps?: boolean;
+}
+
+interface NormalizedInstallBrowsersOptions extends InstallBrowsersOptions {
+  targetName: string;
 }
 
 interface NormalizedOptions {
@@ -91,6 +129,7 @@ interface NormalizedOptions {
   webServerTimeout?: number;
   waitForWebServer: boolean;
   waitForServerReady: boolean;
+  installBrowsers: NormalizedInstallBrowsersOptions | false;
 }
 
 type PlaywrightTargets = Pick<ProjectConfiguration, 'targets' | 'metadata'>;
@@ -196,6 +235,24 @@ export const createNodes: CreateNodes<PlaywrightPluginOptions> = [
         } else {
           throw e;
         }
+      }
+
+      if (normalizedOptions.installBrowsers && results.length > 0) {
+        results = [
+          ...results,
+          [
+            results[0][0],
+            {
+              projects: {
+                '.': {
+                  targets: buildInstallBrowsersTargets(
+                    normalizedOptions.installBrowsers
+                  ),
+                },
+              },
+            },
+          ],
+        ];
       }
 
       const allErrors = [...preErrors, ...nodeErrors];
@@ -342,7 +399,7 @@ async function buildPlaywrightTargets(
   const namedInputs = getNamedInputs(projectRoot, context);
 
   const tsconfigJsonInputs = externalTsconfigInputs.map((file) => ({
-    json: `{workspaceRoot}/${file}`,
+    json: `{workspaceRoot}/${escapeGlob(file)}`,
     fields: ['compilerOptions', 'extends', 'files', 'include'],
   }));
 
@@ -478,6 +535,7 @@ async function buildPlaywrightTargets(
       projectRoot
     ),
   };
+  dependOnInstallTarget(targets[options.targetName], options.installBrowsers);
 
   if (e2eReadyTargetName) {
     targets[e2eReadyTargetName] = buildWaitForWebserverTarget(
@@ -499,7 +557,7 @@ async function buildPlaywrightTargets(
     // report files
     const ciReporterOutputs = reporterOutputs.map<ReporterOutput>(
       ([reporter, output]) =>
-        reporter === 'blob' && output.endsWith('.zip')
+        reporter === 'blob' && output?.endsWith('.zip')
           ? [reporter, dirname(output)]
           : [reporter, output]
     );
@@ -533,8 +591,8 @@ async function buildPlaywrightTargets(
     );
 
     const groupName = 'E2E (CI)';
-    metadata = { targetGroups: { [groupName]: [] } };
-    const ciTargetGroup = metadata.targetGroups[groupName];
+    const ciTargetGroup: string[] = [];
+    metadata = { targetGroups: { [groupName]: ciTargetGroup } };
 
     const testDir = configTestDir
       ? joinPathFragments(projectRoot, configTestDir)
@@ -578,43 +636,44 @@ async function buildPlaywrightTargets(
 
       const targetName = `${options.ciTargetName}--${relativeSpecFilePath}`;
       ciTargetGroup.push(targetName);
-      targets[targetName] = {
-        ...applyTestFileDirectives(
-          ciBaseTargetConfig,
-          context.workspaceRoot,
-          testFile,
-          { ignoreServerInputs: true }
-        ),
-        options: {
-          ...ciBaseTargetConfig.options,
-          env: getAtomizedTaskEnvVars(reporterOutputs, outputSubfolder),
-        },
-        outputs: getAtomizedTaskOutputs(
-          testOutput,
-          reporterOutputs,
-          context.workspaceRoot,
-          projectRoot,
-          outputSubfolder
-        ),
-        command: `${
-          baseTargetConfig.command
-        } ${relativeSpecFilePath} --output=${joinPathFragments(
-          testOutput,
-          outputSubfolder
-        )}`,
-        metadata: {
-          technologies: ['playwright'],
-          description: `Runs Playwright Tests in ${relativeSpecFilePath} in CI`,
-          help: {
-            command: `${pmc.exec} playwright test --help`,
-            example: {
-              options: {
-                workers: 1,
+      targets[targetName] = applyTestFileDirectives(
+        {
+          ...ciBaseTargetConfig,
+          options: {
+            ...ciBaseTargetConfig.options,
+            env: getAtomizedTaskEnvVars(reporterOutputs, outputSubfolder),
+          },
+          outputs: getAtomizedTaskOutputs(
+            testOutput,
+            reporterOutputs,
+            context.workspaceRoot,
+            projectRoot,
+            outputSubfolder
+          ),
+          command: `${baseTargetConfig.command} ${quoteShellArg(
+            relativeSpecFilePath
+          )} --output=${quoteShellArg(
+            joinPathFragments(testOutput, outputSubfolder)
+          )}`,
+          metadata: {
+            technologies: ['playwright'],
+            description: `Runs Playwright Tests in ${relativeSpecFilePath} in CI`,
+            help: {
+              command: `${pmc.exec} playwright test --help`,
+              example: {
+                options: {
+                  workers: 1,
+                },
               },
             },
           },
         },
-      };
+        context.workspaceRoot,
+        testFile,
+        { ignoreServerInputs: true }
+      );
+      // After the directives, which mark dependencies naming projects as servers
+      dependOnInstallTarget(targets[targetName], options.installBrowsers);
 
       dependsOn.push({
         target: targetName,
@@ -687,7 +746,7 @@ async function buildPlaywrightTargets(
 async function getAllTestFiles(opts: {
   context: CreateNodesContext;
   path: string;
-  testMatch: PlaywrightTestConfig['testMatch'];
+  testMatch: NonNullable<PlaywrightTestConfig['testMatch']>;
   testIgnore: PlaywrightTestConfig['testIgnore'];
 }) {
   const files = await getFilesInDirectoryUsingContext(
@@ -713,7 +772,9 @@ function materializeTestPattern(
   return Array.isArray(pattern) ? Array.from(pattern, clone) : clone(pattern);
 }
 
-function createMatcher(pattern: string | RegExp | Array<string | RegExp>) {
+function createMatcher(
+  pattern: string | RegExp | Array<string | RegExp>
+): (path: string) => boolean {
   if (Array.isArray(pattern)) {
     const matchers = pattern.map((p) => createMatcher(p));
     return (path: string) => matchers.some((m) => m(path));
@@ -724,13 +785,19 @@ function createMatcher(pattern: string | RegExp | Array<string | RegExp>) {
       try {
         return minimatch(path, pattern);
       } catch (e) {
-        throw new Error(`Error matching ${path} with ${pattern}: ${e.message}`);
+        throw new Error(
+          `Error matching ${path} with ${pattern}: ${
+            e instanceof Error ? e.message : String(e)
+          }`
+        );
       }
     };
   }
 }
 
-function normalizeOptions(options: PlaywrightPluginOptions): NormalizedOptions {
+function normalizeOptions(
+  options: PlaywrightPluginOptions | undefined
+): NormalizedOptions {
   const ciTargetName = options?.ciTargetName ?? 'e2e-ci';
 
   return {
@@ -740,7 +807,59 @@ function normalizeOptions(options: PlaywrightPluginOptions): NormalizedOptions {
     mergeReportsTargetName: `${ciTargetName}--merge-reports`,
     waitForWebServer: options?.waitForWebServer ?? false,
     waitForServerReady: options?.waitForServerReady !== false,
+    installBrowsers: normalizeInstallBrowsersOptions(options?.installBrowsers),
   };
+}
+
+function normalizeInstallBrowsersOptions(
+  option: PlaywrightPluginOptions['installBrowsers']
+): NormalizedInstallBrowsersOptions | false {
+  if (option === false) {
+    return false;
+  }
+  const configured =
+    typeof option === 'object' && option !== null ? option : {};
+  if (configured.browsers?.length === 0) {
+    return false;
+  }
+  return {
+    ...configured,
+    targetName: configured.targetName ?? 'playwright-install',
+  };
+}
+
+function buildInstallBrowsersTargets({
+  targetName,
+  browsers,
+  withDeps,
+}: NormalizedInstallBrowsersOptions): Record<string, TargetConfiguration> {
+  return {
+    [targetName]: {
+      executor: '@nx/playwright:install-browsers',
+      cache: false,
+      options: {
+        ...(browsers === undefined ? {} : { browsers }),
+        ...(withDeps === undefined ? {} : { withDeps }),
+      },
+      metadata: {
+        technologies: ['playwright'],
+        description: 'Installs the browsers the Playwright tests use.',
+      },
+    },
+  };
+}
+
+function dependOnInstallTarget(
+  targetConfig: TargetConfiguration,
+  installBrowsers: NormalizedOptions['installBrowsers']
+): void {
+  if (installBrowsers) {
+    targetConfig.dependsOn = [
+      ...(targetConfig.dependsOn ?? []),
+      // Nx names the root project later, so only its directory is known here
+      { projects: ['directory:.'], target: installBrowsers.targetName },
+    ];
+  }
 }
 
 function getTestOutput(playwrightConfig: PlaywrightTestConfig): string {
@@ -1223,10 +1342,12 @@ function getDependsOn(
   const projectsPerTask = new Map<string, string[]>();
 
   for (const { project, target } of tasks) {
-    if (!projectsPerTask.has(target)) {
-      projectsPerTask.set(target, []);
+    const projects = projectsPerTask.get(target);
+    if (projects) {
+      projects.push(project);
+    } else {
+      projectsPerTask.set(target, [project]);
     }
-    projectsPerTask.get(target).push(project);
   }
 
   return Array.from(projectsPerTask.entries()).map(([target, projects]) => ({
