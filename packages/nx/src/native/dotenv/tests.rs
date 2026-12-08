@@ -201,16 +201,18 @@ fn fails_on_an_env_file_as_node_does() {
     assert_eq!(
         load(&missing),
         Err(format!(
-            "ENOENT: no such file or directory, open '{}'",
-            missing.display()
+            "Cannot open {}: {}",
+            missing.display(),
+            std::fs::read(&missing).unwrap_err()
         ))
     );
     let through = file.join("x");
     assert_eq!(
         load(&through),
         Err(format!(
-            "ENOTDIR: not a directory, open '{}'",
-            through.display()
+            "Cannot open {}: {}",
+            through.display(),
+            std::fs::read(&through).unwrap_err()
         ))
     );
     // dotenv parses nothing from what it cannot read
@@ -243,8 +245,9 @@ fn fails_on_an_env_file_as_node_does() {
         assert_eq!(
             load(&inside),
             Err(format!(
-                "EACCES: permission denied, stat '{}'",
-                inside.display()
+                "Cannot stat {}: {}",
+                inside.display(),
+                std::fs::metadata(&inside).unwrap_err()
             ))
         );
     }

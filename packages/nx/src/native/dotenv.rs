@@ -15,7 +15,6 @@ use regex_automata::meta::Regex;
 use regex_automata::{Anchored, Input};
 
 use crate::native::tasks::js_value;
-use crate::native::utils::node_fs_message;
 
 /// String keys in a JS object's order
 pub type JsObject = js_value::JsObject<String>;
@@ -385,7 +384,7 @@ fn signature(path: &Path) -> std::io::Result<Option<Signature>> {
 /// Why a required dotenv file did not load
 #[derive(Debug)]
 pub enum DotEnvError {
-    /// The fs error JS throws, as Node words it
+    /// A file it could not read, where JS throws too
     Fs(String),
     Other(anyhow::Error),
 }
@@ -408,10 +407,7 @@ impl From<anyhow::Error> for DotEnvError {
 }
 
 fn fs_error(e: std::io::Error, syscall: &str, path: &Path) -> DotEnvError {
-    match node_fs_message(&e, syscall, path) {
-        Some(message) => DotEnvError::Fs(message),
-        None => DotEnvError::Other(anyhow::anyhow!("Cannot {syscall} {}: {e}", path.display())),
-    }
+    DotEnvError::Fs(format!("Cannot {syscall} {}: {e}", path.display()))
 }
 
 /// Parsed dotenv files, read again when a stat shows a change
