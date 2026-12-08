@@ -358,7 +358,8 @@ async function runAnalyzer(
 
 /**
  * Get project analysis results for the given project files.
- * Results are cached based on the content hash of all project files.
+ * Results are cached on the content of the glob-matched files, the analyzer binary,
+ * the options and, with variants on, every workspace path.
  * This should be called by createNodes to populate the cache.
  */
 export async function analyzeProjects(
