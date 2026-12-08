@@ -1,4 +1,8 @@
+use std::collections::HashMap;
+use std::path::Path;
+
 use super::*;
+use crate::files::apply;
 use nx_js_value::OBJECT_PROTOTYPE;
 
 fn entries(obj: &JsObject) -> Vec<(String, String)> {
