@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const dataDir = vi.hoisted(() => {
   const { mkdtempSync, realpathSync } = require('node:fs');
@@ -1446,39 +1446,97 @@ describe('CreateDependenciesCache', () => {
   });
 
   describe('files it was asked to process', () => {
-    const processing = (fields: string[]) => {
-      const processed = join(dir, 'a', 'index.ts');
-      mkdirSync(join(dir, 'a'), { recursive: true });
-      writeFileSync(processed, 'import "b";');
-      const context = {
-        ...contextWith([file('a/index.ts')], [file('a/index.ts')]),
-        workspaceRoot: dir,
-      };
-      const store = () =>
-        cache.store(
-          context,
-          dependencies,
-          reads([input, processed]),
-          later(),
-          true,
-          fields
-        );
-      return { processed, context, store };
+    const write = (name: string, content: string) => {
+      const path = join(dir, name);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, content);
+      return { path, data: { file: name, hash: hashFile(path)! } };
     };
+    const contextOf = (
+      files: Array<{ file: string; hash: string }>,
+      toProcess: Array<{ file: string; hash: string }>
+    ) => ({ ...contextWith(files, toProcess), workspaceRoot: dir });
 
     it('should key them by their hashes rather than watch them', async () => {
-      const { processed, context, store } = processing(['filesToProcess']);
-      await store();
+      const a = write('a/index.ts', 'import "b";');
+      const context = contextOf([a.data], [a.data]);
+      await cache.store(
+        context,
+        dependencies,
+        reads([input, a.path]),
+        later(),
+        true,
+        ['filesToProcess']
+      );
 
-      writeFileSync(processed, 'import "c";');
+      writeFileSync(a.path, 'import "c";');
       expect(await cache.lookup(context)).toEqual(dependencies);
     });
 
     it('should watch them when the plugin never read which files to process', async () => {
-      const { processed, context, store } = processing(['projects']);
-      await store();
+      const a = write('a/index.ts', 'import "b";');
+      const context = contextOf([a.data], [a.data]);
+      await cache.store(
+        context,
+        dependencies,
+        reads([input, a.path]),
+        later(),
+        true,
+        ['projects']
+      );
 
-      writeFileSync(processed, 'import "c";');
+      writeFileSync(a.path, 'import "c";');
+      expect(await cache.lookup(context)).toBeNull();
+    });
+
+    it('should miss when a file an earlier call processed changes', async () => {
+      const a = write('a/index.ts', 'import "b";');
+      const b = write('b/index.ts', 'import "c";');
+      await cache.store(
+        contextOf([a.data, b.data], [a.data, b.data]),
+        dependencies,
+        reads([input, a.path, b.path]),
+        later(),
+        true,
+        ['filesToProcess']
+      );
+      writeFileSync(a.path, 'import "d";');
+      const editedA = { file: 'a/index.ts', hash: hashFile(a.path)! };
+      // The plugin kept what it parsed from b, so this call reads only a.
+      await cache.store(
+        contextOf([editedA, b.data], [editedA]),
+        dependencies,
+        reads([a.path]),
+        later(),
+        false,
+        ['filesToProcess']
+      );
+
+      writeFileSync(b.path, 'import "e";');
+      const editedB = { file: 'b/index.ts', hash: hashFile(b.path)! };
+      expect(
+        await cache.lookup(contextOf([editedA, editedB], [editedA]))
+      ).toBeNull();
+      expect(
+        await cache.lookup(contextOf([editedA, b.data], [editedA]))
+      ).toEqual(dependencies);
+    });
+
+    it('should not store when a file changed after Nx hashed it', async () => {
+      const a = write('a/index.ts', 'import "b";');
+      const context = contextOf([a.data], [a.data]);
+      writeFileSync(a.path, 'import "c";');
+
+      expect(
+        await cache.store(
+          context,
+          dependencies,
+          reads([input, a.path]),
+          later(),
+          true,
+          ['filesToProcess']
+        )
+      ).toBe(false);
       expect(await cache.lookup(context)).toBeNull();
     });
   });
