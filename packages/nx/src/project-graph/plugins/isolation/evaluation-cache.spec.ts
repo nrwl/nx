@@ -1311,6 +1311,29 @@ describe('CreateNodesCache stamp', () => {
     expect(cache.stamp).toBe(stored);
   });
 
+  it('should stamp entries for different matched files differently', async () => {
+    await cache.store(
+      ['a/config.js'],
+      context,
+      [],
+      reads([input]),
+      later(),
+      true
+    );
+    const one = cache.stamp;
+    await cache.store(
+      ['a/config.js', 'b/config.js'],
+      context,
+      [],
+      reads([input]),
+      later(),
+      true
+    );
+
+    expect(cache.stamp).toEqual(expect.any(String));
+    expect(cache.stamp).not.toBe(one);
+  });
+
   it('should keep the stamp when a hit takes on new stats', async () => {
     await cache.store(
       ['a/config.js'],
@@ -1383,20 +1406,36 @@ describe('CreateDependenciesCache', () => {
     expect(await cache.lookup(context)).toBeNull();
   });
 
-  it('should keep reusing dependencies when a file it did not read changes', async () => {
+  it('should keep reusing dependencies when a file changes that it never saw', async () => {
     await cache.store(
       contextWith([file('a/index.ts'), file('a/README.md')]),
       dependencies,
       reads([input]),
       later(),
       true,
-      ['fileMap', 'filesToProcess']
+      ['filesToProcess']
     );
     expect(
       await cache.lookup(
         contextWith([file('a/index.ts'), file('a/README.md', '2')])
       )
     ).toEqual(dependencies);
+  });
+
+  it('should miss when the file map gives a file a new hash', async () => {
+    await cache.store(
+      contextWith([file('a/index.ts'), file('a/README.md')]),
+      dependencies,
+      reads([input]),
+      later(),
+      true,
+      ['fileMap']
+    );
+    expect(
+      await cache.lookup(
+        contextWith([file('a/index.ts'), file('a/README.md', '2')])
+      )
+    ).toBeNull();
   });
 
   it('should miss when a project gains a file', async () => {
@@ -1755,6 +1794,51 @@ describe('portable entries', () => {
 
     writeFileSync(join(copy, 'a', 'config.js'), 'two');
     expect(await cache.lookup(['a/config.js'], context)).toBeNull();
+  });
+
+  it('should miss in a copy of the workspace when the result names its root', async () => {
+    const original = join(dir, 'original');
+    mkdirSync(join(original, 'a'), { recursive: true });
+    writeFileSync(join(original, 'a', 'config.js'), 'one');
+    root.current = original;
+    const name = `plugin-${Math.random()}`;
+    const results = [
+      [
+        'plugin',
+        'a/config.js',
+        {
+          projects: {
+            a: {
+              targets: { build: { options: { cwd: join(original, 'a') } } },
+            },
+          },
+        },
+      ],
+    ] as any;
+    await new CreateNodesCache(name, 0, 'plugin').store(
+      ['a/config.js'],
+      context,
+      results,
+      reads([join(original, 'a', 'config.js')]),
+      later(),
+      true
+    );
+    expect(
+      await new CreateNodesCache(name, 0, 'plugin').lookup(
+        ['a/config.js'],
+        context
+      )
+    ).toEqual(results);
+
+    const copy = join(dir, 'copy');
+    cpSync(original, copy, { recursive: true });
+    root.current = copy;
+    expect(
+      await new CreateNodesCache(name, 0, 'plugin').lookup(
+        ['a/config.js'],
+        context
+      )
+    ).toBeNull();
   });
 
   it('should check probed paths in a copy of the workspace', async () => {
