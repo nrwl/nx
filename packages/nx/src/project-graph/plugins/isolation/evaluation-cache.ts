@@ -659,6 +659,20 @@ function fingerprintTrace(
  * has changed, so a plugin whose hooks are all answered from cache never starts
  * a worker. Plugin caches are left out: they do not shape that answer.
  */
+/**
+ * Saves the new stats a hit took on. A hit is valid without them, so a failed
+ * write only costs the next lookup the portable check again.
+ */
+function saveRestatted(path: string, data: object, plugin: string): void {
+  try {
+    writeJsonFile(path, data);
+  } catch (e) {
+    logger.verbose(
+      `[plugin-evaluation-cache] ${plugin}: could not save new stats to ${path}: ${e}`
+    );
+  }
+}
+
 export class LoadResultCache<T> {
   private readonly cachePath: string;
   private readonly identity: string[];
@@ -692,7 +706,7 @@ export class LoadResultCache<T> {
     const inputs = unchanged(this.identity[3], entry);
     if (!inputs) return null;
     if (restatted(entry.inputs, inputs)) {
-      writeJsonFile(this.cachePath, { ...entry, inputs });
+      saveRestatted(this.cachePath, { ...entry, inputs }, this.identity[3]);
     }
     return entry.result;
   }
@@ -872,7 +886,7 @@ class HookCache<T, Extra extends object = object> {
       if (inputs && (await accept(entry, log))) {
         if (restatted(entry.inputs, inputs)) {
           entries[i] = { ...entry, inputs };
-          writeJsonFile(this.cachePath, { entries });
+          saveRestatted(this.cachePath, { entries }, this.plugin);
         }
         return entries[i];
       }
