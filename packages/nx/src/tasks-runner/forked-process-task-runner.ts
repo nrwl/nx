@@ -259,7 +259,7 @@ export class ForkedProcessTaskRunner {
     // Register forked process for metrics collection
     const pid = p.getPid();
     if (pid) {
-      registerTaskProcessStart(task.id, pid, task.ultracache?.mode === 'off');
+      registerTaskProcessStart(task, pid);
     }
 
     p.send({
@@ -320,11 +320,7 @@ export class ForkedProcessTaskRunner {
 
       // Register forked process for metrics collection
       if (p.pid) {
-        registerTaskProcessStart(
-          task.id,
-          p.pid,
-          task.ultracache?.mode === 'off'
-        );
+        registerTaskProcessStart(task, p.pid);
       }
 
       // Send message to run the executor
@@ -391,11 +387,7 @@ export class ForkedProcessTaskRunner {
 
       // Register forked process for metrics collection
       if (p.pid) {
-        registerTaskProcessStart(
-          task.id,
-          p.pid,
-          task.ultracache?.mode === 'off'
-        );
+        registerTaskProcessStart(task, p.pid);
       }
 
       const cp = new NodeChildProcessWithDirectOutput(p, temporaryOutputPath);
