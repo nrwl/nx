@@ -5,7 +5,6 @@ import {
   AcyclicGraph,
   assertTaskGraphDoesNotContainInvalidTargets,
   findCycle,
-  findCycles,
   makeAcyclic,
   stronglyConnectedComponents,
   validateNoAtomizedTasks,
@@ -176,65 +175,6 @@ describe('task graph utils', () => {
         expect(graph.addEdge(from, to)).toBe(added);
         if (added) kept[from].push(to);
       }
-    });
-  });
-
-  describe('findCycles', () => {
-    it('should return all cycles', () => {
-      expect(
-        findCycles({
-          dependencies: {
-            a: ['b', 'c'],
-            b: ['d'],
-            c: ['e'],
-            d: [],
-            e: ['q', 'a'],
-            q: [],
-          },
-        })
-      ).toEqual(new Set(['a', 'c', 'e']));
-
-      expect(
-        findCycles({
-          dependencies: {
-            a: ['b', 'c'],
-            b: ['d'],
-            c: ['a'],
-            d: [],
-            e: ['f'],
-            f: ['q'],
-            q: ['e'],
-          },
-        })
-      ).toEqual(new Set(['a', 'c', 'e', 'f', 'q']));
-      expect(
-        findCycles({
-          dependencies: {
-            a: ['b', 'c'],
-            b: ['d'],
-            c: ['f'],
-            d: ['a'],
-            e: [],
-            f: ['q'],
-            q: ['c'],
-          },
-        })
-      ).toEqual(new Set(['a', 'b', 'd', 'c', 'f', 'q']));
-    });
-
-    it('should return null when no cycle', () => {
-      expect(
-        findCycles({
-          dependencies: {
-            a: ['b', 'c'],
-            b: ['d'],
-            c: ['e'],
-            d: [],
-            e: ['q'],
-            q: [],
-          },
-        })
-      ).toEqual(null);
     });
   });
 

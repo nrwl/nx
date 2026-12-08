@@ -11,7 +11,6 @@ import {
   createTaskGraph,
   createTaskGraphWithDependencyOverrides,
   filterDummyTasks,
-  getNonDummyDeps,
   filterTaskGraphToSelection,
 } from './create-task-graph';
 import { pruneToSelectedTasks } from './utils';
@@ -5048,101 +5047,6 @@ describe('filterDummyTasks', () => {
       'app10:build': [{ id: 'app21:build' }],
       'app21:build': [],
     });
-  });
-});
-
-describe('getNonDummyDeps', () => {
-  it('should return the non dummy dependencies', () => {
-    const dependencies = {
-      'app1:compile': [{ id: 'app2:__nx_dummy_task__' }],
-      'app2:__nx_dummy_task__': [{ id: 'app3:__nx_dummy_task__' }],
-      'app3:__nx_dummy_task__': [{ id: 'app4:__nx_dummy_task__' }],
-      'app4:__nx_dummy_task__': [{ id: 'app5:build' }],
-      'app5:build': [],
-    };
-    expect(
-      getNonDummyDeps(
-        { id: 'app2:__nx_dummy_task__' },
-        dependencies,
-        new Set(['app1:compile'])
-      )
-    ).toEqual([{ id: 'app5:build' }]);
-  });
-
-  it('should return the non dummy dependencies through a cycle of dummy tasks', () => {
-    const dependencies = {
-      'app1:compile': [{ id: 'app2:__nx_dummy_task__' }],
-      'app2:__nx_dummy_task__': [
-        { id: 'app3:__nx_dummy_task__' },
-        { id: 'app8:precompile' },
-        { id: 'app5:build' },
-      ],
-      'app3:__nx_dummy_task__': [
-        { id: 'app2:__nx_dummy_task__' },
-        { id: 'app4:precompile' },
-      ],
-      'app4:precompile': [{ id: 'app5:build' }],
-      'app5:build': [{ id: 'app6:__nx_dummy_task__' }],
-      'app6:__nx_dummy_task__': [
-        { id: 'app7:__nx_dummy_task__' },
-        { id: 'app1:compile' },
-      ],
-      'app7:__nx_dummy_task__': [{ id: 'app8:precompile' }],
-      'app8:precompile': [],
-    };
-    expect(
-      getNonDummyDeps({ id: 'app2:__nx_dummy_task__' }, dependencies)
-    ).toEqual([
-      { id: 'app4:precompile' },
-      { id: 'app8:precompile' },
-      { id: 'app5:build' },
-    ]);
-    expect(
-      getNonDummyDeps({ id: 'app3:__nx_dummy_task__' }, dependencies)
-    ).toEqual([
-      { id: 'app8:precompile' },
-      { id: 'app5:build' },
-      { id: 'app4:precompile' },
-    ]);
-    expect(
-      getNonDummyDeps({ id: 'app6:__nx_dummy_task__' }, dependencies)
-    ).toEqual([{ id: 'app8:precompile' }, { id: 'app1:compile' }]);
-  });
-
-  it('should handle a long list of dependencies without cycle', () => {
-    const dependencies = {
-      'app1:compile': [{ id: 'app2:__nx_dummy_task__' }],
-      'app2:__nx_dummy_task__': [{ id: 'app3:__nx_dummy_task__' }],
-      'app3:__nx_dummy_task__': [{ id: 'app4:precompile' }],
-      'app4:precompile': [{ id: 'app5:build' }],
-      'app5:build': [{ id: 'app6:__nx_dummy_task__' }],
-      'app6:__nx_dummy_task__': [{ id: 'app7:__nx_dummy_task__' }],
-      'app7:__nx_dummy_task__': [{ id: 'app8:precompile' }],
-      'app8:precompile': [
-        { id: 'app9:__nx_dummy_task__' },
-        { id: 'app10:build' },
-      ],
-      'app9:__nx_dummy_task__': [{ id: 'app10:__nx_dummy_task__' }],
-      'app10:__nx_dummy_task__': [{ id: 'app11:__nx_dummy_task__' }],
-      'app10:build': [{ id: 'app11:__nx_dummy_task__' }],
-      'app11:__nx_dummy_task__': [{ id: 'app12:__nx_dummy_task__' }],
-      'app12:__nx_dummy_task__': [{ id: 'app13:__nx_dummy_task__' }],
-      'app13:__nx_dummy_task__': [{ id: 'app14:__nx_dummy_task__' }],
-      'app14:__nx_dummy_task__': [{ id: 'app15:__nx_dummy_task__' }],
-      'app15:__nx_dummy_task__': [{ id: 'app16:__nx_dummy_task__' }],
-      'app16:__nx_dummy_task__': [{ id: 'app17:__nx_dummy_task__' }],
-      'app17:__nx_dummy_task__': [{ id: 'app18:__nx_dummy_task__' }],
-      'app18:__nx_dummy_task__': [{ id: 'app19:__nx_dummy_task__' }],
-      'app19:__nx_dummy_task__': [{ id: 'app20:__nx_dummy_task__' }],
-      'app20:__nx_dummy_task__': [{ id: 'app21:build' }],
-      'app21:build': [],
-    };
-    expect(
-      getNonDummyDeps({ id: 'app2:__nx_dummy_task__' }, dependencies)
-    ).toEqual([{ id: 'app4:precompile' }]);
-    expect(
-      getNonDummyDeps({ id: 'app9:__nx_dummy_task__' }, dependencies)
-    ).toEqual([{ id: 'app21:build' }]);
   });
 });
 

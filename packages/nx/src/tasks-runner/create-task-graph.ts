@@ -654,13 +654,11 @@ function mergeEdges(edges: TaskGraphEdge[]): TaskGraphEdge[] {
   return [...byId.values()];
 }
 
-type Dependencies = { [k: string]: TaskGraphEdge[] };
-
 /**
  * Filters the dummy tasks out of each dependencies map in place. Cycles are
  * broken across all the maps together, as the task graph cycle check walks them.
  */
-export function filterDummyTasks(...graphs: Dependencies[]) {
+export function filterDummyTasks(...graphs: TaskGraph['dependencies'][]) {
   dropEdgesClosingCycles(
     graphs.map((dependencies) => ({
       dependencies,
@@ -672,7 +670,7 @@ export function filterDummyTasks(...graphs: Dependencies[]) {
 /**
  * @returns the original dependency ids of each task that depended on a dummy task.
  */
-function resolveDummyTasks(dependencies: Dependencies) {
+function resolveDummyTasks(dependencies: TaskGraph['dependencies']) {
   const direct = new Map<string, Set<string>>();
   for (const [key, deps] of Object.entries(dependencies)) {
     if (key.endsWith(DUMMY_TASK_TARGET)) continue;
@@ -699,11 +697,11 @@ function resolveDummyTasks(dependencies: Dependencies) {
  */
 function dropEdgesClosingCycles(
   graphs: {
-    dependencies: Dependencies;
+    dependencies: TaskGraph['dependencies'];
     direct: Map<string, Set<string>>;
   }[]
 ) {
-  const union: Dependencies = {};
+  const union: TaskGraph['dependencies'] = {};
   for (const { dependencies } of graphs) {
     for (const [from, edges] of Object.entries(dependencies)) {
       (union[from] ??= []).push(...edges);
@@ -756,11 +754,11 @@ function dropEdgesClosingCycles(
 }
 
 /**
- * @returns the non dummy tasks behind `currentEdge`, following dummy tasks until it reaches them
+ * @returns the edges to non dummy tasks behind `currentEdge`, following dummy tasks until it reaches them
  */
-export function getNonDummyDeps(
+function getNonDummyDeps(
   currentEdge: TaskGraphEdge,
-  dependencies: { [k: string]: TaskGraphEdge[] },
+  dependencies: TaskGraph['dependencies'],
   seen: Set<string> = new Set()
 ): TaskGraphEdge[] {
   const found: TaskGraphEdge[] = [];
