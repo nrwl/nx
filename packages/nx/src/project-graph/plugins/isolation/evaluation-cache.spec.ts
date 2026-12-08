@@ -1297,6 +1297,58 @@ describe('CreateNodesCache', () => {
   });
 });
 
+describe('stored results', () => {
+  const context = { nxJsonConfiguration: {}, workspaceRoot: '/ws' };
+  const later = () => BigInt(Date.now() + 60_000) * 1_000_000n;
+  const cacheDir = join(dataDir, 'plugin-evaluations');
+  let dir: string;
+  let input: string;
+  let cache: CreateNodesCache;
+  let before: Set<string>;
+  const added = () => readdirSync(cacheDir).filter((f) => !before.has(f));
+  const store = (nxJsonConfiguration: object = {}) =>
+    cache.store(
+      ['a/config.js'],
+      { ...context, nxJsonConfiguration },
+      [],
+      reads([input]),
+      later(),
+      true
+    );
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'stored-results-'));
+    input = join(dir, 'input.txt');
+    writeFileSync(input, 'a');
+    mkdirSync(cacheDir, { recursive: true });
+    before = new Set(readdirSync(cacheDir));
+    cache = new CreateNodesCache(`plugin-${Math.random()}`, 0, 'plugin');
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('should keep a result file for each entry it keeps', async () => {
+    for (const run of [1, 2, 3, 4, 5]) await store({ run });
+
+    expect(added()).toHaveLength(1 + 4);
+  });
+
+  it('should miss when the result file of an entry is gone', async () => {
+    await store();
+    for (const file of added().filter((f) => f.includes('-'))) {
+      rmSync(join(cacheDir, file));
+    }
+
+    expect(await cache.lookup(['a/config.js'], context)).toBeNull();
+  });
+
+  it('should remove the result files when it forgets its entries', async () => {
+    await store();
+    cache.forget();
+
+    expect(added()).toEqual([]);
+  });
+});
+
 describe('CreateNodesCache stamp', () => {
   const context = { nxJsonConfiguration: {}, workspaceRoot: '/ws' };
   const later = () => BigInt(Date.now() + 60_000) * 1_000_000n;
