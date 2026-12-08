@@ -10,7 +10,7 @@ topics:
 ---
 
 Every Nx Cloud CI job and every worker runs in the image its launch template sets under [`image`](/docs/kb/launch-templates#launch-templatestemplate-nameimage).
-The `ubuntu24.04-node24.22-v2` and `ubuntu26.04-node24.22-v1` images include common command-line tools such as `jq`, `yq`, `gh`, and `zip`.
+The `ubuntu24.04-node24.22-v3` and `ubuntu26.04-node24.22-v2` images include common command-line tools such as `jq`, `yq`, `gh`, and `zip`.
 
 {% aside type="caution" title="Pre-built templates use an older image" %}
 The pre-built launch templates, such as `linux-medium-js`, use `ubuntu22.04-node24.14-v1`, which was built before these command-line tools were added. Commands such as `jq` aren't in it.
@@ -20,7 +20,7 @@ To get them, [switch your launch template to a newer image](#switch-a-launch-tem
 ## Image contents
 
 Both images contain the same tools.
-`ubuntu24.04-node24.22-v2` is built on Ubuntu 24.04 and `ubuntu26.04-node24.22-v1` on Ubuntu 26.04.
+`ubuntu24.04-node24.22-v3` is built on Ubuntu 24.04 and `ubuntu26.04-node24.22-v2` on Ubuntu 26.04.
 Versions are listed where the image pins one.
 Every other package comes from the apt repository of that Ubuntu release, so its version follows the release.
 
@@ -79,6 +79,7 @@ Docker-in-Docker runs on a [dedicated compute cluster](/docs/kb/dedicated-comput
 ## Install other tools
 
 The `workflows` user has passwordless `sudo`, so a step can install any Ubuntu package with `sudo apt-get install`.
+The images set debconf to noninteractive, so a package that asks configuration questions during install, such as `tzdata`, installs with its defaults instead of waiting for input.
 
 Put setup steps in `init-steps`, either the job's own `init-steps` or those of every launch template the job and its workers use.
 By default, workers run a job's inline `init-steps` too.
@@ -90,7 +91,7 @@ A tool installed in a job step exists only on the main job's machine, and tasks 
 launch-templates:
   linux-medium-tools:
     resource-class: 'docker_linux_amd64/medium'
-    image: 'ubuntu24.04-node24.22-v2'
+    image: 'ubuntu24.04-node24.22-v3'
     init-steps:
       - name: Checkout
         uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml'
@@ -118,7 +119,7 @@ The `if-present` steps look for their files, so put them after checkout:
 launch-templates:
   linux-medium-jvm-rust:
     resource-class: 'docker_linux_amd64/medium'
-    image: 'ubuntu24.04-node24.22-v2'
+    image: 'ubuntu24.04-node24.22-v3'
     init-steps:
       - name: Checkout
         uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml'
@@ -144,7 +145,7 @@ Install them with `install-mise` or one of the `if-present` steps.
 
 ## Switch a launch template to a new image
 
-Set `image` in your launch template to `ubuntu24.04-node24.22-v2` or `ubuntu26.04-node24.22-v1`.
+Set `image` in your launch template to `ubuntu24.04-node24.22-v3` or `ubuntu26.04-node24.22-v2`.
 Pick the image for the Ubuntu release your steps need.
 
 To keep a pre-built template's name and steps, copy it from the [pre-built templates](https://github.com/nrwl/nx-cloud-workflows/blob/main/launch-templates/linux.yaml) into `.nx/pipelines/ci.yaml` and change `image`.
@@ -155,7 +156,7 @@ A template defined in `ci.yaml` is used instead of a pre-built template with the
 launch-templates:
   linux-medium-js:
     resource-class: 'docker_linux_amd64/medium'
-    image: 'ubuntu24.04-node24.22-v2'
+    image: 'ubuntu24.04-node24.22-v3'
     init-steps:
       - name: Checkout
         uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml'
@@ -172,7 +173,7 @@ Set `image` on the job, and its workers start from the same image and run the sa
 jobs:
   main:
     resource-class: 'docker_linux_amd64/medium'
-    image: 'ubuntu24.04-node24.22-v2'
+    image: 'ubuntu24.04-node24.22-v3'
     init-steps:
       - name: Checkout
         uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml'
