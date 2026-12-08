@@ -230,12 +230,12 @@ pub struct TaskStatusEntry {
 type Job = Box<dyn FnOnce(Rc<Orchestrator>) -> LocalBoxFuture<'static, ()> + Send>;
 
 #[napi]
-pub struct NativeTaskOrchestrator {
+pub struct TaskOrchestrator {
     jobs: Option<mpsc::UnboundedSender<Job>>,
     live_pids: LivePids,
 }
 
-impl NativeTaskOrchestrator {
+impl TaskOrchestrator {
     /// Queues the job now, on the JS thread, so jobs run in the order JS
     /// calls them; the promise resolves with its result
     fn run_job<'env, T: ToNapiValue + Send + 'static>(
@@ -274,7 +274,7 @@ impl NativeTaskOrchestrator {
     }
 }
 
-impl NativeTaskOrchestrator {
+impl TaskOrchestrator {
     /// For calls JS makes synchronously. Only for jobs that never call the
     /// host: the JS thread is blocked until the job finishes.
     fn run_job_blocking<T: Send + 'static>(
@@ -313,7 +313,7 @@ fn to_batch_graph(o: &Orchestrator, batch: ScheduledBatch) -> anyhow::Result<Bat
 }
 
 #[napi]
-impl NativeTaskOrchestrator {
+impl TaskOrchestrator {
     #[napi(constructor)]
     #[allow(clippy::too_many_arguments)]
     pub fn new(

@@ -23,7 +23,7 @@ import {
   AppLifeCycle,
   IS_WASM,
   nativeExperimentEnabled,
-  NativeTaskOrchestrator as RustTaskOrchestrator,
+  TaskOrchestrator as RustTaskOrchestrator,
   type TaskStatic,
   type OrchestratorTaskResult,
   type OutputFile,
