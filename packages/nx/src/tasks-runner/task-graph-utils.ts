@@ -16,7 +16,8 @@ function _findCycle(
   },
   id: string,
   visited: { [taskId: string]: boolean },
-  path: string[]
+  path: string[],
+  onPath: Set<string>
 ): string[] | null {
   if (visited[id]) return null;
   visited[id] = true;
@@ -25,8 +26,12 @@ function _findCycle(
     ...graph.dependencies[id],
     ...(graph.continuousDependencies?.[id] ?? []),
   ].map(edgeId)) {
-    if (path.includes(d)) return [...path, d];
-    const cycle = _findCycle(graph, d, visited, [...path, d]);
+    if (onPath.has(d)) return [...path, d];
+    path.push(d);
+    onPath.add(d);
+    const cycle = _findCycle(graph, d, visited, path, onPath);
+    path.pop();
+    onPath.delete(d);
     if (cycle) return cycle;
   }
   return null;
@@ -46,7 +51,7 @@ export function findCycle(graph: {
   }
 
   for (const t of Object.keys(graph.dependencies)) {
-    const cycle = _findCycle(graph, t, visited, [t]);
+    const cycle = _findCycle(graph, t, visited, [t], new Set([t]));
     if (cycle) return cycle;
   }
 
@@ -68,13 +73,204 @@ export function findCycles(graph: {
   }
 
   for (const t of Object.keys(graph.dependencies)) {
-    const cycle = _findCycle(graph, t, visited, [t]);
+    const cycle = _findCycle(graph, t, visited, [t], new Set([t]));
     if (cycle) {
       cycle.forEach((t) => cycles.add(t));
     }
   }
 
   return cycles.size ? cycles : null;
+}
+
+/**
+ * Tarjan's algorithm, iterative so deep graphs don't overflow the stack.
+ * @returns the index of each node's strongly connected component.
+ */
+export function stronglyConnectedComponents(
+  dependencies: Record<string, Edge[]>
+): Map<string, number> {
+  const index = new Map<string, number>();
+  const ids: string[] = [];
+  const low: number[] = [];
+  const onStack: boolean[] = [];
+  const stack: number[] = [];
+  const component = new Map<string, number>();
+  let nextComponent = 0;
+
+  const visit = (id: string) => {
+    const i = ids.length;
+    index.set(id, i);
+    ids.push(id);
+    low.push(i);
+    onStack.push(true);
+    stack.push(i);
+    return { i, edges: dependencies[id] ?? [], next: 0 };
+  };
+
+  for (const start of Object.keys(dependencies)) {
+    if (index.has(start)) continue;
+    const frames = [visit(start)];
+    while (frames.length) {
+      const frame = frames[frames.length - 1];
+      if (frame.next < frame.edges.length) {
+        const id = edgeId(frame.edges[frame.next++]);
+        const j = index.get(id);
+        if (j === undefined) {
+          frames.push(visit(id));
+        } else if (onStack[j]) {
+          low[frame.i] = Math.min(low[frame.i], j);
+        }
+        continue;
+      }
+      frames.pop();
+      if (frames.length) {
+        const parent = frames[frames.length - 1].i;
+        low[parent] = Math.min(low[parent], low[frame.i]);
+      }
+      if (low[frame.i] === frame.i) {
+        let member: number;
+        do {
+          member = stack.pop()!;
+          onStack[member] = false;
+          component.set(ids[member], nextComponent);
+        } while (member !== frame.i);
+        nextComponent++;
+      }
+    }
+  }
+  return component;
+}
+
+/**
+ * A graph that refuses any edge closing a cycle, kept in a dynamic topological
+ * order (Pearce and Kelly) so each check only searches between the two ends.
+ * Cycles in the initial edges are condensed: they only block edges among their
+ * own members.
+ */
+export class AcyclicGraph {
+  private readonly component: Map<string, number>;
+  /** Each component's place in the order; an edge's source comes first. */
+  private readonly position: number[] = [];
+  private readonly out: Set<number>[] = [];
+  private readonly into: number[][] = [];
+  /** For each component, one it is known to reach. Edges are never removed, so this stays true. */
+  private readonly reaches: number[] = [];
+  /** The component each one was found from, in the last forward search. */
+  private readonly via: number[] = [];
+
+  /**
+   * @param nodes not in `dependencies` are placed after them in this order, so
+   * edges later added from earlier nodes start out pointing forward.
+   */
+  constructor(dependencies: Record<string, Edge[]>, nodes: string[] = []) {
+    this.component = stronglyConnectedComponents(dependencies);
+    const count = new Set(this.component.values()).size;
+    for (let c = 0; c < count; c++) {
+      // Tarjan numbers a component after every component it depends on.
+      this.place(count - 1 - c);
+    }
+    for (const [from, edges] of Object.entries(dependencies)) {
+      for (const edge of edges) {
+        this.link(this.node(from), this.node(edgeId(edge)));
+      }
+    }
+    for (const id of nodes) this.node(id);
+  }
+
+  /**
+   * Adds `from -> to` unless `to` already reaches `from`.
+   * @returns whether the edge was added.
+   */
+  addEdge(from: string, to: string): boolean {
+    const u = this.node(from);
+    const v = this.node(to);
+    if (u === v || this.out[v].has(u)) return false;
+    if (this.position[u] > this.position[v]) {
+      const forward = this.descendantsBefore(v, u);
+      if (!forward) return false;
+      this.reorder(this.ancestorsAfter(u, v), forward);
+    }
+    this.link(u, v);
+    return true;
+  }
+
+  private node(id: string): number {
+    let c = this.component.get(id);
+    if (c === undefined) {
+      c = this.position.length;
+      this.component.set(id, c);
+      this.place(c);
+    }
+    return c;
+  }
+
+  private place(position: number) {
+    this.position.push(position);
+    this.out.push(new Set());
+    this.into.push([]);
+    this.reaches.push(-1);
+    this.via.push(-1);
+  }
+
+  private link(u: number, v: number) {
+    if (u === v || this.out[u].has(v)) return;
+    this.out[u].add(v);
+    this.into[v].push(u);
+  }
+
+  /**
+   * @returns the components `start` reaches that are placed before `target`,
+   * or undefined if `start` reaches `target`.
+   */
+  private descendantsBefore(
+    start: number,
+    target: number
+  ): number[] | undefined {
+    const { out, position, reaches, via } = this;
+    const found = [start];
+    const seen = new Set(found);
+    for (let i = 0; i < found.length; i++) {
+      const c = found[i];
+      if (reaches[c] === target || out[c].has(target)) {
+        for (let r = c; r !== start; r = via[r]) reaches[r] = target;
+        reaches[start] = target;
+        return undefined;
+      }
+      for (const next of out[c]) {
+        if (position[next] < position[target] && !seen.has(next)) {
+          seen.add(next);
+          via[next] = c;
+          found.push(next);
+        }
+      }
+    }
+    return found;
+  }
+
+  /** @returns the components reaching `start` that are placed after `bound`. */
+  private ancestorsAfter(start: number, bound: number): number[] {
+    const { into, position } = this;
+    const found = [start];
+    const seen = new Set(found);
+    for (let i = 0; i < found.length; i++) {
+      for (const next of into[found[i]]) {
+        if (position[next] > position[bound] && !seen.has(next)) {
+          seen.add(next);
+          found.push(next);
+        }
+      }
+    }
+    return found;
+  }
+
+  /** Moves `backward` ahead of `forward`, reusing the places they held. */
+  private reorder(backward: number[], forward: number[]) {
+    const byPosition = (a: number, b: number) =>
+      this.position[a] - this.position[b];
+    const moved = [...backward.sort(byPosition), ...forward.sort(byPosition)];
+    const places = moved.map((c) => this.position[c]).sort((a, b) => a - b);
+    moved.forEach((c, i) => (this.position[c] = places[i]));
+  }
 }
 
 function _makeAcyclic(
