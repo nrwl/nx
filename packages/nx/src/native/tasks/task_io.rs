@@ -123,54 +123,75 @@ fn notify<T: ToNapiValue + Clone>(
     }
 }
 
-#[napi]
-pub fn subscribe_to_task_pids(
-    env: Env,
-    #[napi(ts_arg_type = "(update: TaskPidUpdate) => void")] callback: Function<TaskPidUpdate, ()>,
-) -> Result<()> {
-    subscribe(&env, |s| {
-        #[cfg(not(target_arch = "wasm32"))]
-        s.threaded.pids.write().unwrap().push(Arc::new(
-            callback
-                .build_threadsafe_function()
-                .weak::<true>()
-                .build()?,
-        ));
-        s.pids.push(callback.create_ref()?);
-        Ok(())
-    })
-}
+/// What Nx Cloud's client reads from `nx/src/tasks-runner/task-io-service`
+#[napi(js_name = "TaskIOService")]
+pub struct TaskIoService {}
 
 #[napi]
-pub fn subscribe_to_task_inputs(
-    env: Env,
-    #[napi(ts_arg_type = "(info: TaskInputInfo) => void")] callback: Function<TaskInputInfo, ()>,
-) -> Result<()> {
-    subscribe(&env, |s| {
-        #[cfg(not(target_arch = "wasm32"))]
-        s.threaded.inputs.write().unwrap().push(Arc::new(
-            callback
-                .build_threadsafe_function()
-                .weak::<true>()
-                .build()?,
-        ));
-        s.inputs.push(callback.create_ref()?);
-        Ok(())
-    })
+impl TaskIoService {
+    #[napi]
+    pub fn subscribe_to_task_pids(
+        &self,
+        env: Env,
+        #[napi(ts_arg_type = "(update: TaskPidUpdate) => void")] callback: Function<
+            TaskPidUpdate,
+            (),
+        >,
+    ) -> Result<()> {
+        subscribe(&env, |s| {
+            #[cfg(not(target_arch = "wasm32"))]
+            s.threaded.pids.write().unwrap().push(Arc::new(
+                callback
+                    .build_threadsafe_function()
+                    .weak::<true>()
+                    .build()?,
+            ));
+            s.pids.push(callback.create_ref()?);
+            Ok(())
+        })
+    }
+
+    #[napi]
+    pub fn subscribe_to_task_inputs(
+        &self,
+        env: Env,
+        #[napi(ts_arg_type = "(info: TaskInputInfo) => void")] callback: Function<
+            TaskInputInfo,
+            (),
+        >,
+    ) -> Result<()> {
+        subscribe(&env, |s| {
+            #[cfg(not(target_arch = "wasm32"))]
+            s.threaded.inputs.write().unwrap().push(Arc::new(
+                callback
+                    .build_threadsafe_function()
+                    .weak::<true>()
+                    .build()?,
+            ));
+            s.inputs.push(callback.create_ref()?);
+            Ok(())
+        })
+    }
+
+    #[napi]
+    pub fn subscribe_to_task_outputs(
+        &self,
+        env: Env,
+        #[napi(ts_arg_type = "(update: TaskOutputsUpdate) => void")] callback: Function<
+            TaskOutputsUpdate,
+            (),
+        >,
+    ) -> Result<()> {
+        subscribe(&env, |s| {
+            s.outputs.push(callback.create_ref()?);
+            Ok(())
+        })
+    }
 }
 
-#[napi]
-pub fn subscribe_to_task_outputs(
-    env: Env,
-    #[napi(ts_arg_type = "(update: TaskOutputsUpdate) => void")] callback: Function<
-        TaskOutputsUpdate,
-        (),
-    >,
-) -> Result<()> {
-    subscribe(&env, |s| {
-        s.outputs.push(callback.create_ref()?);
-        Ok(())
-    })
+#[napi(js_name = "getTaskIOService")]
+pub fn get_task_io_service() -> TaskIoService {
+    TaskIoService {}
 }
 
 #[napi]
@@ -184,9 +205,17 @@ pub fn has_task_input_subscribers() -> bool {
     SUBSCRIBERS.with(|s| !s.borrow().inputs.is_empty())
 }
 
+/// Tells the pid subscribers, unless the task's `ultracache.mode` is `off`, and
+/// registers the process for metrics either way: the opt-out covers reporting,
+/// not the cleanup and orphan reaping metrics drive
 #[napi]
-pub fn notify_task_pid(env: Env, task_id: String, pid: u32) {
-    notify(&env, |s| &s.pids, TaskPidUpdate { task_id, pid });
+pub fn register_task_process_start(env: Env, task_id: String, pid: u32, ultracache_off: bool) {
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::native::metrics::collector::process_metrics()
+        .register_task_process(task_id.clone(), pid as i32);
+    if !ultracache_off {
+        notify(&env, |s| &s.pids, TaskPidUpdate { task_id, pid });
+    }
 }
 
 #[napi]

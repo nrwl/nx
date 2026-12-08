@@ -97,7 +97,6 @@ import {
   forkMessage,
   runCommandsOptionsJson,
 } from './native-task-json';
-import { getProcessMetricsService } from './process-metrics-service';
 import {
   getProcessRunningTasksService,
   getThreadPoolSize,
@@ -387,9 +386,7 @@ export class NativeTaskOrchestrator {
       nativeHashing?.planner ?? null,
       nativeHashing ? nativeTaskGraph(fullTaskGraph) : null,
       (call) => this.host(call),
-      forkedTaskExecutor
-        ? null
-        : getProcessMetricsService().taskProcessRegistrar(),
+      !forkedTaskExecutor,
       this.tui,
       rustLifeCyclesOf(this.options.lifeCycle)
     );

@@ -249,7 +249,7 @@ export declare class NativeLifeCycles {
 }
 
 export declare class NativeTaskOrchestrator {
-  constructor(graph: OrchestratorTaskGraph, statics: Array<NativeOrchestratorTaskStatic>, options: NativeOrchestratorOptions, db: ExternalObject<NxDbConnection> | null, historyDb: ExternalObject<NxDbConnection> | null, cache: NxCache, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, taskProcesses?: ExternalObject<TaskProcessRegistrar> | null, tui?: AppLifeCycle | undefined | null, lifeCycles?: NativeLifeCycles | undefined | null)
+  constructor(graph: OrchestratorTaskGraph, statics: Array<NativeOrchestratorTaskStatic>, options: NativeOrchestratorOptions, db: ExternalObject<NxDbConnection> | null, historyDb: ExternalObject<NxDbConnection> | null, cache: NxCache, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, registerTaskProcesses: boolean, tui?: AppLifeCycle | undefined | null, lifeCycles?: NativeLifeCycles | undefined | null)
   init(): Promise<undefined>
   /** `run()`: init, the loops until done or stopped, then cleanup */
   run(discrete: number, continuous: number): Promise<Array<NativeTaskStatusEntry>>
@@ -396,47 +396,6 @@ export declare class NxTaskHistory {
 }
 
 /**
- * High-performance metrics collector for Nx tasks
- * Thread-safe and designed for minimal overhead
- */
-export declare class ProcessMetricsCollector {
-  /** Create a new ProcessMetricsCollector with default configuration */
-  constructor()
-  /**
-   * Start metrics collection
-   * Idempotent - safe to call multiple times
-   */
-  startCollection(): void
-  /**
-   * Stop metrics collection
-   * Returns true if collection was stopped, false if not running
-   */
-  stopCollection(): boolean
-  /**
-   * Get system information (CPU cores and total memory)
-   * This is separate from the collection interval and meant to be called imperatively
-   */
-  getSystemInfo(): SystemInfo
-  /** Register the main CLI process for metrics collection */
-  registerMainCliProcess(pid: number): void
-  /** Register a subprocess of the main CLI for metrics collection */
-  registerMainCliSubprocess(pid: number, alias?: string | undefined | null): void
-  /** Register the daemon process for metrics collection */
-  registerDaemonProcess(pid: number): void
-  /**
-   * Register a process for a specific task
-   * Automatically creates the task if it doesn't exist
-   */
-  registerTaskProcess(taskId: string, pid: number): void
-  /** Registers task processes from another thread, as `registerTaskProcess` does */
-  taskProcessRegistrar(): ExternalObject<TaskProcessRegistrar>
-  /** Register a batch with multiple tasks sharing a worker */
-  registerBatch(batchId: string, taskIds: Array<string>, pid: number): void
-  /** Subscribe to push-based metrics notifications from TypeScript */
-  subscribe(callback: (err: Error | null, event: MetricsUpdate) => void): void
-}
-
-/**
  * Retries a probe until it passes, the timeout elapses or `cancel` is called.
  * A failing attempt is never an error.
  */
@@ -557,6 +516,14 @@ export declare class TaskInvocationTracker {
   /** Clean up stale invocations older than 1 day (handles PID recycling). */
   cleanupStale(): void
 }
+
+/** What Nx Cloud's client reads from `nx/src/tasks-runner/task-io-service` */
+export declare class TaskIOService {
+  subscribeToTaskPids(callback: (update: TaskPidUpdate) => void): void
+  subscribeToTaskInputs(callback: (info: TaskInputInfo) => void): void
+  subscribeToTaskOutputs(callback: (update: TaskOutputsUpdate) => void): void
+}
+export type TaskIoService = TaskIOService
 
 /**
  * One pinned version of a commit's configurations. Reads and caches only the
@@ -1279,6 +1246,11 @@ export declare function getMainWorktreeRoot(workspaceRoot: string): string | nul
  */
 export declare function getNativeTimings(): string | null
 
+/** CPU cores and total memory, as the collector sees them */
+export declare function getProcessMetricsSystemInfo(): SystemInfo
+
+export declare function getTaskIOService(): TaskIOService
+
 export declare function getTransformableOutputs(outputs: Array<string>): Array<string>
 
 /**
@@ -1902,8 +1874,6 @@ export declare function notifyTaskInputs(taskId: string, inputs: HashInputs): vo
 
 export declare function notifyTaskOutputs(taskId: string, outputs: Array<string>): void
 
-export declare function notifyTaskPid(taskId: string, pid: number): void
-
 /** Stripped version of the NxJson interface for use in rust */
 export interface NxJson {
   namedInputs?: Record<string, Array<InputsInput | string | FileSetInput | RuntimeInput | EnvironmentInput | ExternalDependenciesInput | DepsOutputsInput | WorkingDirectoryInput | JsonInput>>
@@ -2070,6 +2040,23 @@ export interface RegisteredSyncGenerators {
   globalGenerators: Array<string>
   taskGenerators: Array<string>
 }
+/** A batch whose tasks share one worker */
+export declare function registerBatch(batchId: string, taskIds: Array<string>, pid: number): void
+
+export declare function registerDaemonProcess(pid: number): void
+
+/** A subprocess of the CLI, such as a plugin worker */
+export declare function registerMainCliSubprocess(pid: number, alias?: string | undefined | null): void
+
+/** Creates the task if it is new */
+export declare function registerTaskProcess(taskId: string, pid: number): void
+
+/**
+ * Tells the pid subscribers, unless the task's `ultracache.mode` is `off`, and
+ * registers the process for metrics either way: the opt-out covers reporting,
+ * not the cleanup and orphan reaping metrics drive
+ */
+export declare function registerTaskProcessStart(taskId: string, pid: number, ultracacheOff: boolean): void
 
 export declare function remove(src: string): void
 
@@ -2191,11 +2178,13 @@ export interface SocketDirDetails {
   refusalDetails?: string
 }
 
-export declare function subscribeToTaskInputs(callback: (info: TaskInputInfo) => void): void
+/** Idempotent */
+export declare function startProcessMetricsCollection(): void
 
-export declare function subscribeToTaskOutputs(callback: (update: TaskOutputsUpdate) => void): void
+/** Returns false if collection was not running */
+export declare function stopProcessMetricsCollection(): boolean
 
-export declare function subscribeToTaskPids(callback: (update: TaskPidUpdate) => void): void
+export declare function subscribeToProcessMetrics(callback: (err: Error | null, event: MetricsUpdate) => void): void
 
 export declare const enum SupportedEditor {
   VSCode = 0,
