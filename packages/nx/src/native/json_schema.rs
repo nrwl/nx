@@ -1,10 +1,38 @@
-//! `setDefaults` and `validateOptsAgainstSchema`
+//! Nx's JSON schema checks for executor options: `setDefaults` and
+//! `validateOptsAgainstSchema`, from `packages/nx/src/utils/params.ts`
 
-use super::js_regex;
-use super::*;
-use crate::native::tasks::js_value::number_to_string;
+use crate::native::tasks::js_value::{
+    JsObject, JsValue, OBJECT_PROTOTYPE, assign, field, includes, is, number_to_string,
+    strict_equals,
+};
 
-pub(super) fn set_defaults(
+mod js_regex;
+
+type Object = JsObject<JsValue>;
+
+pub(crate) enum Fail {
+    Thrown(String),
+    Unmirrored(String),
+}
+
+pub(crate) type Check<T = ()> = Result<T, Fail>;
+
+pub(crate) fn thrown<T>(message: String) -> Check<T> {
+    Err(Fail::Thrown(message))
+}
+
+pub(crate) fn unmirrored<T>(reason: impl Into<String>) -> Check<T> {
+    Err(Fail::Unmirrored(reason.into()))
+}
+
+pub(crate) fn normalized_primitive_type(ty: Option<&JsValue>) -> Option<&str> {
+    match ty?.as_str()? {
+        "integer" => Some("number"),
+        ty => Some(ty),
+    }
+}
+
+pub(crate) fn set_defaults(
     opts: &mut Object,
     properties: &Object,
     definitions: Option<&JsValue>,
@@ -173,7 +201,7 @@ fn errors_list(errors: &[String]) -> String {
         .join("\n")
 }
 
-pub(super) fn validate_object(
+pub(crate) fn validate_object(
     opts: &Object,
     schema: &JsValue,
     definitions: Option<&JsValue>,

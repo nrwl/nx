@@ -1,5 +1,5 @@
 use super::*;
-use crate::native::tasks::executor_options::OBJECT_PROTOTYPE;
+use crate::native::tasks::js_value::OBJECT_PROTOTYPE;
 
 fn entries(obj: &JsObject) -> Vec<(String, String)> {
     obj.entries().map(|(k, v)| (k, v.to_string())).collect()

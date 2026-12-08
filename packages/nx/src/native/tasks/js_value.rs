@@ -581,3 +581,52 @@ mod tests {
         assert_eq!(value.template(), "1,a,,true,2,[object Object]");
     }
 }
+
+/// Names JS objects inherit, which its lookups find even when unset
+pub(crate) const OBJECT_PROTOTYPE: [&str; 12] = [
+    "constructor",
+    "__defineGetter__",
+    "__defineSetter__",
+    "hasOwnProperty",
+    "__lookupGetter__",
+    "__lookupSetter__",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toString",
+    "valueOf",
+    "__proto__",
+    "toLocaleString",
+];
+
+pub(crate) fn field<'a>(value: &'a JsValue, key: &str) -> Option<&'a JsValue> {
+    value.as_object()?.get(key)
+}
+
+pub(crate) fn is(value: Option<&JsValue>, s: &str) -> bool {
+    value.and_then(JsValue::as_str) == Some(s)
+}
+
+/// `a === b`
+pub(crate) fn strict_equals(a: &JsValue, b: &JsValue) -> bool {
+    match (a, b) {
+        (JsValue::Null, JsValue::Null) => true,
+        (JsValue::Bool(a), JsValue::Bool(b)) => a == b,
+        (JsValue::Number(a), JsValue::Number(b)) => a == b,
+        (JsValue::String(a), JsValue::String(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// `Array.prototype.includes`
+pub(crate) fn includes(items: &[JsValue], value: &JsValue) -> bool {
+    items.iter().any(|item| match (item, value) {
+        (JsValue::Number(a), JsValue::Number(b)) if a.is_nan() && b.is_nan() => true,
+        (item, value) => strict_equals(item, value),
+    })
+}
+
+pub(crate) fn assign(target: &mut JsObject<JsValue>, source: &JsObject<JsValue>) {
+    for (key, value) in source.entries() {
+        target.set(&key, value.clone());
+    }
+}
