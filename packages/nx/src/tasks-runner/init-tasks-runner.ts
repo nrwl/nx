@@ -10,8 +10,10 @@ import { RustTerminalOutputLifeCycle } from './life-cycles/rust-terminal-output-
 import { loadRootEnvFiles } from '../utils/dotenv';
 import { CompositeLifeCycle, LifeCycle, TaskResult } from './life-cycle';
 import { TaskOrchestrator } from './task-orchestrator';
-import { NativeTaskOrchestrator } from './native-task-orchestrator';
-import { nativeExperimentEnabled } from '../utils/native-experiment';
+import {
+  NativeTaskOrchestrator,
+  nativeOrchestratorEnabled,
+} from './native-task-orchestrator';
 import { createTaskHasher } from '../hasher/create-task-hasher';
 import {
   getTaskDetails,
@@ -36,7 +38,7 @@ async function createOrchestrator(
   loadRootEnvFiles();
   fullTaskGraph = withEdgeObjects(fullTaskGraph);
 
-  const invokeRunnerTerminalLifecycle = nativeExperimentEnabled()
+  const invokeRunnerTerminalLifecycle = nativeOrchestratorEnabled()
     ? new RustTerminalOutputLifeCycle('invokeRunner', tasks)
     : new InvokeRunnerTerminalOutputLifeCycle(tasks);
   const taskResultsLifecycle = new TaskResultsLifeCycle();
@@ -99,7 +101,7 @@ async function createOrchestrator(
       )
     : undefined;
 
-  const Orchestrator = nativeExperimentEnabled()
+  const Orchestrator = nativeOrchestratorEnabled()
     ? NativeTaskOrchestrator
     : TaskOrchestrator;
   return new Orchestrator(
