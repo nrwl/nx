@@ -1,0 +1,92 @@
+---
+title: 'Run Nx Cloud CI on a schedule'
+description: 'Run Nx Cloud CI jobs on a cron schedule with a SCHEDULE trigger, on the latest commit of the default branch.'
+sidebar:
+  label: Scheduled runs
+filter: 'type:Guides'
+topics:
+  - 'Continuous integration'
+  - 'Nx Cloud'
+---
+
+A `SCHEDULE` trigger starts [Nx Cloud CI](/docs/features/ci-features#run-ci-on-nx-cloud) at the times a cron expression gives, such as a nightly build of the default branch.
+
+## Set up
+
+1. Add a file with a `SCHEDULE` trigger to `.nx/pipelines` (or `.nx/workflows`).
+   Keeping schedules in their own file makes their runs easy to find.
+
+   ```yaml
+   # .nx/pipelines/nightly.yaml
+   name: Nightly
+
+   on:
+     nightly:
+       event: SCHEDULE
+       cron: '17 3 * * *'
+
+   jobs:
+     main:
+       runs-on: linux-medium-js
+       steps:
+         - run: npx nx run-many -t lint test build
+   ```
+
+   `cron` is a standard 5-field cron expression, evaluated in UTC.
+   It's required on a `SCHEDULE` trigger and not allowed on any other.
+   A `SCHEDULE` trigger takes no `branches`, `tags`, `paths`, or `types` filters.
+
+1. Merge the file into the default branch.
+   Nx Cloud reads schedules from the default branch on each push to it, merges included.
+
+## Rules for a schedule
+
+A repository can have at most 20 schedules, and each one can run at most once every 10 minutes.
+Nx Cloud reports each of these errors as a failed `<file> / configuration` check on the commit:
+
+- An invalid cron expression.
+- A cron expression that never runs.
+- A cron expression that runs more often than every 10 minutes.
+- More than 20 schedules in one file.
+
+A file with a configuration error starts nothing on that push and keeps the schedules it had.
+The schedules of the other files still update.
+
+When the files together declare more than 20 schedules, the file whose schedules take the count over 20 fails its configuration check.
+So does every later file with schedules.
+Those files start nothing on that push, and the stored schedules stay as they were.
+
+## When schedules change
+
+Only the default branch counts.
+A schedule you add, change, or remove on another branch or in a pull request does nothing until it reaches the default branch.
+
+- Schedule triggers that were already on the default branch are picked up on the next push to it.
+- A push whose commit skips CI, for example with `[skip ci]`, doesn't update schedules. The next push does.
+- A changed cron takes effect from its next slot.
+- An unchanged cron keeps its next run time across pushes.
+
+## What a scheduled run does
+
+A scheduled run uses the latest commit on the default branch when the schedule fires, and the file as it is in that commit.
+If the trigger is gone from that commit, nothing runs.
+If its cron changed, nothing runs now, and the new cron applies from its next slot.
+
+The run goes through the same path as any other Nx Cloud CI run:
+
+- It shows in the Nx Cloud **Pipelines** list with a **Scheduled** badge next to its file.
+- It posts its GitHub checks on that commit.
+- In steps, `nxcloud.event_name` is `schedule` and the ref is the default branch.
+
+To run a step only on a schedule, use `if: nxcloud.event_name == 'schedule'`.
+For every trigger filter, see [`on`](/docs/reference/nx-cloud/ci-config#on).
+
+## Timing
+
+Scheduled runs are best effort.
+A run starts at or after its slot, not exactly on it, and under heavy load across workspaces it can start late.
+Each slot runs at most once.
+If Nx Cloud is unavailable across several slots, only the most recent missed slot runs.
+GitHub Actions documents the same behavior for its [`schedule` event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
+
+Schedule off the top of the hour, for example at minute `17`.
