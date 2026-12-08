@@ -16,7 +16,9 @@ use futures::future::{LocalBoxFuture, Shared, join_all};
 use futures::{FutureExt, StreamExt, TryStreamExt};
 use tokio::sync::Notify;
 
-use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult, NxCache};
+use crate::native::cache::cache::{
+    CacheRestore, CachedOutputs, CachedResult, NxCache, TerminalOutputRecord,
+};
 use crate::native::cache::http_remote_cache::HttpRemoteCache;
 use crate::native::hasher::hash_array;
 use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
@@ -199,6 +201,8 @@ struct State {
     next_worker_id: u64,
     groups: Vec<bool>,
     overflow_group_start: usize,
+    /// Tasks whose terminal output file this run wrote
+    persisted_outputs: HashSet<TaskIdx>,
     /// When the loops started and finished, for JS's `task-execution` measure
     execution: (Option<Instant>, Option<Instant>),
     bailed: bool,
@@ -939,7 +943,7 @@ impl Orchestrator {
             return Ok(());
         }
         let id = self.id(task);
-        self.calls().forget_persisted_output(&id).await?;
+        self.st().persisted_outputs.remove(&task);
         self.calls()
             .print_task_terminal_output(&id, TaskStatus::Failure, message)
             .await?;

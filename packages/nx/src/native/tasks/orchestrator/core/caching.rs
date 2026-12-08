@@ -27,6 +27,22 @@ pub trait LocalCache: Send + Sync {
     ) -> anyhow::Result<CachedOutputs>;
     /// Prunes old cache records and batch logs as a run ends
     fn finish_run(&self) -> anyhow::Result<()>;
+    /// Rows for terminal output files written without a cache entry, by size
+    fn record_terminal_outputs(&self, records: Vec<(String, u64)>) -> anyhow::Result<()>;
+    fn write_terminal_output(&self, hash: &str, output: &str) -> std::io::Result<()> {
+        std::fs::write(self.task_outputs_path(hash), output)
+    }
+    fn append_terminal_output(&self, hash: &str, text: &str) -> std::io::Result<()> {
+        use std::io::Write;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(self.task_outputs_path(hash))?
+            .write_all(text.as_bytes())
+    }
+    fn terminal_output_size(&self, hash: &str) -> std::io::Result<u64> {
+        Ok(std::fs::metadata(self.task_outputs_path(hash))?.len())
+    }
 }
 
 impl LocalCache for NxCache {
@@ -63,6 +79,19 @@ impl LocalCache for NxCache {
         code: i16,
     ) -> anyhow::Result<CachedOutputs> {
         NxCache::put(self, hash, terminal_output, outputs, code)
+    }
+
+    fn record_terminal_outputs(&self, records: Vec<(String, u64)>) -> anyhow::Result<()> {
+        NxCache::record_terminal_outputs(
+            self,
+            records
+                .into_iter()
+                .map(|(hash, size)| TerminalOutputRecord {
+                    hash,
+                    size: size as i64,
+                })
+                .collect(),
+        )
     }
 
     fn finish_run(&self) -> anyhow::Result<()> {

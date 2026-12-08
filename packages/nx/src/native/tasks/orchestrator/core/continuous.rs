@@ -550,6 +550,8 @@ impl Orchestrator {
         };
         // A `readyWhen` match ends the run with commands still running
         let commands_left = handle.commands_left();
+        // Read before the drain below drops its watch
+        let js_handle = handle.has_js_handle();
         let handled: anyhow::Result<()> = async {
             // Each failure is logged, so its exit is still handled
             if let Err(e) = warned {
@@ -585,14 +587,16 @@ impl Orchestrator {
             }
             let failure = self.readiness_failure_reason(task);
             if let Err(e) = self
-                .calls()
-                .continuous_task_output(&id, code, &output, failure.as_deref(), printed, written)
+                .keep_continuous_output(task, code, &output, failure, printed, written)
                 .await
             {
                 let _ = self
                     .calls()
                     .log_error(&format!("Failed to keep the output of {id}: {e:#}"))
                     .await;
+            }
+            if js_handle {
+                let _ = self.calls().continuous_exit(&id, code, &output).await;
             }
             self.handle_continuous_task_exit(task, code).await
         }
@@ -604,6 +608,63 @@ impl Orchestrator {
                 .log_error(&format!("Failed to handle the exit of {id}: {e:#}"))
                 .await;
         }
+    }
+
+    /// As `runTask` does when a continuous task exits: prints output that was
+    /// not streamed and leaves it at the terminal output path, with why it
+    /// failed its check
+    async fn keep_continuous_output(
+        &self,
+        task: TaskIdx,
+        code: i32,
+        output: &str,
+        readiness_failure: Option<String>,
+        print: bool,
+        written_by_child: bool,
+    ) -> anyhow::Result<()> {
+        if print {
+            let status = if code == 0 {
+                TaskStatus::Success
+            } else {
+                TaskStatus::Failure
+            };
+            self.calls()
+                .print_planned_output(&TaskResult {
+                    task_id: self.id(task),
+                    status,
+                    code,
+                    terminal_output: Some(output.to_string()),
+                })
+                .await?;
+        }
+        let Some(hash) = self.hash(task) else {
+            return Ok(());
+        };
+        let cache = Arc::clone(&self.cache);
+        let output = output.to_string();
+        super::blocking(move || {
+            // A fork that writes its own output leaves its file
+            if !written_by_child {
+                cache.write_terminal_output(&hash, &output)?;
+            }
+            let kept = || -> std::io::Result<()> {
+                if let Some(reason) = readiness_failure {
+                    cache.append_terminal_output(&hash, &format!("\n{reason}\n"))?;
+                }
+                let size = cache.terminal_output_size(&hash)?;
+                cache
+                    .record_terminal_outputs(vec![(hash, size)])
+                    .map_err(std::io::Error::other)
+            };
+            // As JS's exit handler, which could not throw here
+            let _ = kept();
+            anyhow::Ok(())
+        })
+        .await?;
+        if !written_by_child {
+            self.st().persisted_outputs.insert(task);
+        }
+        Ok(())
     }
 
     /// Commands left past the exit, as `ParallelRunningTasks` leaves them: a

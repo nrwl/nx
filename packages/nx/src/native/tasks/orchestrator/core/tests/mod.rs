@@ -45,6 +45,10 @@ struct FakeCache {
     applying: AtomicUsize,
     most_applying: AtomicUsize,
     finished_runs: AtomicUsize,
+    /// Terminal output files by hash, without a `directory`
+    kept: Mutex<HashMap<String, String>>,
+    keep_delay: Duration,
+    recorded: Mutex<Vec<(String, u64)>>,
 }
 
 mod batch;
@@ -132,6 +136,48 @@ impl LocalCache for FakeCache {
         self.finished_runs.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
+
+    fn record_terminal_outputs(&self, records: Vec<(String, u64)>) -> anyhow::Result<()> {
+        self.recorded.lock().unwrap().extend(records);
+        Ok(())
+    }
+
+    fn write_terminal_output(&self, hash: &str, output: &str) -> std::io::Result<()> {
+        std::thread::sleep(self.keep_delay);
+        if let Some(events) = &self.events {
+            events.lock().unwrap().push(format!("keep {hash}"));
+        }
+        if self.directory.is_some() {
+            return std::fs::write(self.task_outputs_path(hash), output);
+        }
+        self.kept.lock().unwrap().insert(hash.into(), output.into());
+        Ok(())
+    }
+
+    fn append_terminal_output(&self, hash: &str, text: &str) -> std::io::Result<()> {
+        if self.directory.is_some() {
+            let path = self.task_outputs_path(hash);
+            let kept = std::fs::read_to_string(&path).unwrap_or_default();
+            return std::fs::write(path, kept + text);
+        }
+        self.kept
+            .lock()
+            .unwrap()
+            .entry(hash.into())
+            .or_default()
+            .push_str(text);
+        Ok(())
+    }
+
+    fn terminal_output_size(&self, hash: &str) -> std::io::Result<u64> {
+        if self.directory.is_some() {
+            return Ok(std::fs::metadata(self.task_outputs_path(hash))?.len());
+        }
+        let kept = self.kept.lock().unwrap();
+        kept.get(hash)
+            .map(|o| o.len() as u64)
+            .ok_or_else(|| std::io::ErrorKind::NotFound.into())
+    }
 }
 
 type ChunkHook = Rc<RefCell<Option<Box<dyn Fn()>>>>;
@@ -142,6 +188,8 @@ type ChunkHook = Rc<RefCell<Option<Box<dyn Fn()>>>>;
 #[derive(Default)]
 struct FakeHost {
     log: RefCell<Vec<String>>,
+    /// The orchestrator's cache: set as it is built, unless a test set it
+    cache: RefCell<Option<Arc<FakeCache>>>,
     post_run_delay: Duration,
     /// The remote cache's entries by task id, `(code, terminal output)`
     remote_hits: Option<HashMap<String, (i32, String)>>,
@@ -159,7 +207,6 @@ struct FakeHost {
     calls: RefCell<Vec<(String, Value)>>,
     /// What `startBatch` answers
     batch_start: Value,
-    continuous_output_delay: Duration,
     /// How long each `continuousOutput` takes
     chunk_delay: Duration,
     /// Given to the orchestrator
@@ -619,14 +666,20 @@ impl Host for FakeHost {
             self.calls
                 .borrow_mut()
                 .push((kind.to_string(), payload.clone()));
+            // A handle's exit comes on its output's channel
+            let logged = if kind == "continuousOutput" && payload.get("exit").is_some() {
+                "continuousExit"
+            } else {
+                kind
+            };
             self.log
                 .borrow_mut()
-                .push(format!("{kind} {}", ids.join(",")));
+                .push(format!("{logged} {}", ids.join(",")));
             if let Some(events) = &self.events {
                 events
                     .lock()
                     .unwrap()
-                    .push(format!("{kind} {}", ids.join(",")));
+                    .push(format!("{logged} {}", ids.join(",")));
             }
             if let Some((_, delay)) = self.slow_calls.iter().find(|(k, _)| *k == kind) {
                 tokio::time::sleep(*delay).await;
@@ -702,13 +755,6 @@ impl Host for FakeHost {
                     tokio::time::sleep(self.chunk_delay).await;
                     Value::Null
                 }
-                "continuousTaskOutput" => {
-                    tokio::time::sleep(self.continuous_output_delay).await;
-                    self.log
-                        .borrow_mut()
-                        .push(format!("continuousTaskOutput-done {}", ids.join(",")));
-                    Value::Null
-                }
                 "postRunSteps" => {
                     self.post_runs.borrow_mut().push(payload.clone());
                     tokio::time::sleep(self.post_run_delay).await;
@@ -775,6 +821,9 @@ struct FakeRows(Rc<FakeHost>);
 impl FakeRows {
     fn log(&self, kind: &str, id: &str) -> anyhow::Result<()> {
         self.0.log.borrow_mut().push(format!("{kind} {id}"));
+        if let Some(events) = &self.0.events {
+            events.lock().unwrap().push(format!("{kind} {id}"));
+        }
         Ok(())
     }
 }
@@ -921,6 +970,7 @@ fn orchestrator(
         .hashing
         .clone()
         .map(|hashing| hashing as Arc<dyn TaskHashing>);
+    let cache = Arc::clone(host.cache.borrow_mut().get_or_insert(cache));
     let host = Rc::new(host);
     let mut config = OrchestratorConfig {
         parallel,
@@ -1157,7 +1207,32 @@ fn calls_of(host: &FakeHost, kind: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Runs `serve-unchecked`, needed by `app`, until the run ends or fails
+/// The exits JS handles heard: `{ taskId, code, terminalOutput }`
+fn handle_exits(host: &FakeHost) -> Vec<Value> {
+    calls_of(host, "continuousOutput")
+        .into_iter()
+        .filter_map(|c| {
+            let exit = c.get("exit")?;
+            Some(json!({
+                "taskId": c["taskId"],
+                "code": exit["code"],
+                "terminalOutput": exit["terminalOutput"],
+            }))
+        })
+        .collect()
+}
+
+/// The terminal output a task's run left in the cache
+fn kept(host: &FakeHost, id: &str) -> Option<String> {
+    let cache = host.cache.borrow().clone().expect("a built orchestrator");
+    let hash = format!("h-{id}");
+    if cache.directory.is_some() {
+        return std::fs::read_to_string(cache.task_outputs_path(&hash)).ok();
+    }
+    cache.kept.lock().unwrap().get(&hash).cloned()
+}
+
+/// Runs `serve-ready-on-start`, needed by `app`, until the run ends or fails
 fn run_ready_on_start_server(host: FakeHost) -> (Rc<FakeHost>, anyhow::Result<()>) {
     let (host, o) = orchestrator(
         host,
@@ -1444,6 +1519,7 @@ fn run_handled_server(
 fn output_chunks(host: &FakeHost) -> Vec<(String, bool)> {
     calls_of(host, "continuousOutput")
         .iter()
+        .filter(|c| c.get("exit").is_none())
         .map(|c| {
             assert_eq!(c["taskId"], "serve");
             (

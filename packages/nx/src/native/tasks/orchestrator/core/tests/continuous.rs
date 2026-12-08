@@ -4,55 +4,55 @@ use super::*;
 
 #[test]
 fn a_continuous_dependency_runs_here_until_nothing_needs_it() {
+    let events = Arc::new(Mutex::new(vec![]));
+    let cache = Arc::new(FakeCache {
+        events: Some(Arc::clone(&events)),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        events: Some(Arc::clone(&events)),
+        ..Default::default()
+    };
     let host = run_on(
-        FakeHost::default(),
-        Arc::default(),
+        host,
+        Arc::clone(&cache),
         false,
         false,
         &[("serve", NONE), ("app", &["~serve"]), ("slowest", NONE)],
         2,
         false,
     );
-    let log = host.log.borrow().clone();
+    let events = events.lock().unwrap().clone();
     // Not at the end of the run: `slowest` still runs
     assert!(
-        position(&log, "continuousTaskOutput serve") < position(&log, "postRunSteps slowest"),
-        "{log:#?}"
+        position(&events, "keep h-serve") < position(&events, "postRunSteps slowest"),
+        "{events:#?}"
     );
-    let [output] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
-    assert_eq!(output["taskId"], "serve");
+    let output = kept(&host, "serve").unwrap();
     assert!(
-        output["terminalOutput"]
-            .as_str()
-            .unwrap()
-            .starts_with("> echo serving; sleep 30\r\n\r\nserving\n"),
-        "{output}"
+        output.starts_with("> echo serving; sleep 30\r\n\r\nserving\n"),
+        "{output:?}"
     );
-    assert_eq!(output["code"], 143);
     let results = post_run_results(&host);
     assert_eq!(results["app"].0["code"], 0);
 }
 
 #[test]
 fn the_end_of_a_run_waits_for_a_killed_server_to_leave_its_output() {
-    let host = FakeHost {
-        continuous_output_delay: Duration::from_millis(300),
+    let cache = Arc::new(FakeCache {
+        keep_delay: Duration::from_millis(300),
         ..Default::default()
-    };
+    });
     let host = run_on(
-        host,
-        Arc::default(),
+        FakeHost::default(),
+        cache,
         false,
         false,
         &[("serve", NONE), ("app", NONE)],
         2,
         false,
     );
-    let log = host.log.borrow().clone();
-    assert!(
-        log.contains(&"continuousTaskOutput-done serve".to_string()),
-        "{log:#?}"
-    );
+    assert!(kept(&host, "serve").is_some());
 }
 
 #[test]
@@ -109,8 +109,7 @@ fn a_planned_server_whose_start_then_fails_is_killed() {
     });
     assert!(result.is_err());
     assert!(started.elapsed() < Duration::from_secs(3));
-    let [output] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
-    assert_eq!(output["code"], 143);
+    assert!(kept(&host, "serve-ready-on-start").is_some());
     // Released by its run, as it ends
     let log = host.log.borrow().clone();
     assert!(
@@ -240,8 +239,7 @@ fn a_signal_reaches_the_server_here() {
             );
         },
     );
-    let [output] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
-    let output = output["terminalOutput"].as_str().unwrap();
+    let output = kept(&host, "serve").unwrap();
     assert!(output.contains(&format!("\n{path} serve\n")), "{output:?}");
     assert_eq!(
         calls_of(&host, "setTaskReadiness"),
@@ -805,7 +803,7 @@ fn a_handle_reads_a_server_s_output_from_its_start_until_it_exits() {
         .rposition(|l| l == "continuousOutput serve")
         .unwrap();
     assert!(
-        last_output < position(&log, "continuousTaskOutput serve"),
+        last_output < position(&log, "continuousExit serve"),
         "{log:#?}"
     );
 }
@@ -875,20 +873,23 @@ fn a_caller_of_start_continuous_task_gets_a_server_run_here() {
         o.kill_continuous_task(serve, None).await;
         o.continuous_task_exit_handled(serve).await;
     });
-    let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
+    let [exit] = handle_exits(&host).try_into().unwrap();
     assert_eq!(exit["code"], 143);
 }
 
 #[test]
 fn a_handle_kills_its_server_with_the_signal_it_gives() {
     let workspace = tempfile::tempdir().unwrap();
-    let mut host = planned_server(
+    let host = planned_server(
         workspace.path(),
         json!({ "logMatches": ["serving"] }),
-        SERVING,
+        r#"{ "command": "trap 'kill $p; echo got INT; exit 130' INT; echo serving; sleep 30 & p=$!; wait" }"#,
     );
     // So its exit is handled well after its process ends
-    host.slow_calls = vec![("continuousTaskOutput", Duration::from_millis(300))];
+    *host.cache.borrow_mut() = Some(Arc::new(FakeCache {
+        keep_delay: Duration::from_millis(300),
+        ..Default::default()
+    }));
     let host = run_initiating_server(host, false, async |host, o| {
         logged(host, "publishReadiness serve").await;
         let serve = o.task_idx("serve").unwrap();
@@ -897,8 +898,8 @@ fn a_handle_kills_its_server_with_the_signal_it_gives() {
         o.continuous_task_exit_handled(serve).await;
         position(&host.log.borrow(), "endTasks serve");
     });
-    let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
-    assert_eq!(exit["code"], 130);
+    let output = kept(&host, "serve").unwrap();
+    assert!(output.contains("got INT"), "{output:?}");
 }
 
 #[test]
@@ -916,7 +917,7 @@ fn a_kill_between_commands_ends_with_the_code_of_its_signal() {
         o.kill_continuous_task(serve, Some(&Either::A("SIGINT".into())))
             .await;
     });
-    let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
+    let [exit] = handle_exits(&host).try_into().unwrap();
     assert_eq!(exit["code"], 130);
 }
 
@@ -934,9 +935,9 @@ fn a_handle_keeps_what_a_run_commands_ready_when_leaves_running() {
         &options,
     );
     run_handled_server(host, async move |host, o, serve| {
-        logged(host, "continuousTaskOutput serve").await;
+        logged(host, "continuousExit serve").await;
         // Its run ended at the match
-        assert_eq!(calls_of(host, "continuousTaskOutput")[0]["code"], 0);
+        assert_eq!(handle_exits(host)[0]["code"], 0);
         // Its handle still hears it
         let later = || output_chunks(host).iter().any(|(c, _)| c.contains("later"));
         for _ in 0..50 {
@@ -978,7 +979,7 @@ fn a_handle_hears_what_a_ready_when_leaves_until_its_pipes_close() {
     let host = run_handled_server(host, async |host, o, serve| {
         // Nothing subscribed as the handle was returned
         o.want_continuous_output(serve, false);
-        logged(host, "continuousTaskOutput serve").await;
+        logged(host, "continuousExit serve").await;
         // Something subscribes after the exit
         o.want_continuous_output(serve, true);
         let exit = o.continuous_task_exit_handled(serve);
@@ -987,7 +988,7 @@ fn a_handle_hears_what_a_ready_when_leaves_until_its_pipes_close() {
             .expect("its commands never ended");
         assert!(!o.st.borrow().spawned.contains_key(&serve));
     });
-    let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
+    let [exit] = handle_exits(&host).try_into().unwrap();
     assert_eq!(exit["code"], 0);
     let chunks = output_chunks(&host);
     assert!(
@@ -1016,11 +1017,12 @@ fn a_handle_hears_what_a_ready_when_matched_before_its_exit_and_the_rest_after()
     let calls = host.calls.borrow();
     let exit = calls
         .iter()
-        .position(|(kind, _)| kind == "continuousTaskOutput")
+        .position(|(kind, payload)| kind == "continuousOutput" && payload.get("exit").is_some())
         .unwrap();
     let chunk = |text: &str| {
         calls.iter().position(|(kind, payload)| {
-            kind == "continuousOutput" && payload["output"].as_str().unwrap().contains(text)
+            kind == "continuousOutput"
+                && payload["output"].as_str().is_some_and(|o| o.contains(text))
         })
     };
     assert!(chunk("serving").unwrap() < exit, "{calls:#?}");
@@ -1033,13 +1035,13 @@ fn servers_with_no_commands_or_a_plan_that_throws_stay_here() {
     let options = r#"{ "commands": [] }"#;
     let host = planned_server(workspace.path(), json!({ "logMatches": ["a"] }), options);
     let host = run_handled_server(host, async |_, _, _| {});
-    let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
+    let [exit] = handle_exits(&host).try_into().unwrap();
     assert_eq!(exit["code"], 0);
 
     let options = r#"{ "commands": ["echo a"], "parallel": false, "readyWhen": "a" }"#;
     let host = planned_server(workspace.path(), json!({ "logMatches": ["a"] }), options);
     let host = run_handled_server(host, async |_, _, _| {});
-    let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
+    let [exit] = handle_exits(&host).try_into().unwrap();
     assert_eq!(exit["code"], 1);
     assert!(output_chunks(&host).is_empty());
 }
@@ -1059,7 +1061,7 @@ fn a_handle_s_kill_waits_for_what_a_ready_when_leaves_to_close() {
         &options,
     );
     let host = run_handled_server(host, async move |host, o, serve| {
-        logged(host, "continuousTaskOutput serve").await;
+        logged(host, "continuousExit serve").await;
         let close = tokio::task::spawn_local(async move {
             tokio::time::sleep(Duration::from_millis(300)).await;
             std::fs::write(&closed, "").unwrap();
@@ -1134,7 +1136,7 @@ fn a_server_s_check_reads_its_env_file_only_as_js_builds_it() {
         &options,
     );
     let host = run_handled_server(host, async |_, _, _| {});
-    let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
+    let [exit] = handle_exits(&host).try_into().unwrap();
     assert_eq!(exit["code"], 1);
     assert!(exit["terminalOutput"].as_str().unwrap().contains(&enoent));
     // One that reads it fails the server before it starts, as `env()` throws
@@ -1356,8 +1358,14 @@ fn a_log_check_here_times_out_on_a_match_only_in_the_command_header() {
     let failure = ready_when::timeout_message("serve", 300, "logMatches \"serving\"");
     assert_eq!(errors_logged(&host), [failure.as_str()]);
     // Kept with its output
-    let [exit] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
-    assert_eq!(exit["readinessFailure"], failure);
+    let output = kept(&host, "serve").unwrap();
+    assert!(output.ends_with(&format!("\n{failure}\n")), "{output:?}");
+    let cache = host.cache.borrow().clone().unwrap();
+    let recorded = cache.recorded.lock().unwrap().clone();
+    assert!(
+        recorded.contains(&("h-serve".to_string(), output.len() as u64)),
+        "{recorded:?}"
+    );
 }
 
 #[test]
@@ -1613,8 +1621,7 @@ fn a_stop_kills_a_planned_server_still_starting() {
             .await
             .expect("its run ends");
     });
-    let [output] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
-    assert_eq!(output["code"], 143);
+    assert!(kept(&host, "serve-ready-on-start").is_some());
 }
 
 #[test]
@@ -1650,37 +1657,41 @@ fn a_server_planned_while_the_run_stops_never_starts() {
     });
     // A server it started would hold the runtime's end for its 30s
     assert!(started.elapsed() < Duration::from_secs(3));
-    for output in calls_of(&host, "continuousTaskOutput") {
-        assert_eq!(output["terminalOutput"], "", "{output}");
+    if let Some(output) = kept(&host, "serve-streamed") {
+        assert_eq!(output, "");
     }
 }
 
 #[test]
 fn a_continuous_task_that_exits_while_needed_fails() {
+    let events = Arc::new(Mutex::new(vec![]));
+    let cache = Arc::new(FakeCache {
+        events: Some(Arc::clone(&events)),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        events: Some(Arc::clone(&events)),
+        ..Default::default()
+    };
     let host = run_on(
-        FakeHost::default(),
-        Arc::default(),
+        host,
+        cache,
         false,
         false,
         &[("serve-crash", NONE), ("slow", &["~serve-crash"])],
         1,
         false,
     );
-    let [output] = calls_of(&host, "continuousTaskOutput").try_into().unwrap();
-    assert_eq!(output["code"], 3);
-    let log = host.log.borrow().clone();
-    // Its row goes first, so a failed output call cannot strand it
+    let events = events.lock().unwrap().clone();
+    // Its row goes first, so a failed write cannot strand it
     assert!(
-        position(&log, "releaseRow serve-crash")
-            < position(&log, "continuousTaskOutput serve-crash"),
-        "{log:#?}"
+        position(&events, "releaseRow serve-crash") < position(&events, "keep h-serve-crash"),
+        "{events:#?}"
     );
+    let output = kept(&host, "serve-crash").unwrap();
     assert!(
-        output["terminalOutput"]
-            .as_str()
-            .unwrap()
-            .starts_with("> echo up; exit 3\r\n\r\nup\n"),
-        "{output}"
+        output.starts_with("> echo up; exit 3\r\n\r\nup\n"),
+        "{output:?}"
     );
     let errors = calls_of(&host, "log");
     assert!(
@@ -1717,4 +1728,29 @@ fn nx_stays_when_a_pty_fork_a_signal_ended_runs_in_the_tui() {
         post_run_results(&host)["fork-pty-interrupted"].0["code"],
         130
     );
+}
+
+#[test]
+fn a_handle_hears_its_exit_even_when_its_output_cannot_be_kept() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["serving"] }),
+        r#"{ "command": "echo serving" }"#,
+    );
+    // No `terminalOutputs` directory to write into
+    *host.cache.borrow_mut() = Some(Arc::new(FakeCache {
+        directory: Some(workspace.path().join("missing").to_string_lossy().into()),
+        ..Default::default()
+    }));
+    let host = run_handled_server(host, async |_, _, _| {});
+    let errors = errors_logged(&host);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.starts_with("Failed to keep the output of serve")),
+        "{errors:?}"
+    );
+    let [exit] = handle_exits(&host).try_into().unwrap();
+    assert_eq!(exit["code"], 0);
 }
