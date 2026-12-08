@@ -49,6 +49,7 @@ napi-derive = '3.7.2'
 nom = '7.1.3'
 regex-automata = "0.4"
 regex = "1.9.1"
+regress = { version = "0.12", features = ["utf16"] }
 rayon = "1.7.0"
 rkyv = { version = "0.7", features = ["validation"] }
 swc_common = "26.0.0"
