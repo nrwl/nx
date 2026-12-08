@@ -234,6 +234,9 @@ configuration.
 Framework build and publish targets accept extra `--verbosity`, `-v`, and `--nologo` arguments.
 If your settings change anything else, such as MSBuild properties, `env`, or the command, the
 plugin skips those framework targets with a warning and keeps your settings on the base target.
+Framework test targets take your test arguments, such as filters and loggers, but they set their
+own `--framework`, `--configuration`, and `--results-directory`.
+If your test arguments set one of those, the plugin skips the framework test targets the same way.
 It also removes every target that runs a skipped one.
 For example, a skipped `build:net8.0:release` takes `test:net8.0:release` and `publish:net8.0`
 with it, because they run with `--no-build`.

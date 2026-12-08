@@ -211,7 +211,7 @@ export function mergeUserTargetConfigurations(
         try {
           mergedTargets[name] = variant.command?.includes('{args.nxArgs}')
             ? mergeVariantTarget(userSpecifiedConfig, variant, name)
-            : mergeArgsVariantTarget(userSpecifiedConfig, variant);
+            : mergeArgsVariantTarget(userSpecifiedConfig, variant, name);
         } catch (e) {
           logger.warn(
             `${(e as Error).message} Skipping '${name}' on ${node.root}.`
@@ -403,15 +403,51 @@ function variantDependsOn(
   ];
 }
 
+const optionAliases: Record<string, string> = {
+  '--framework': '-f',
+  '--configuration': '-c',
+};
+
+/**
+ * The value-taking options a variant passes itself, with their short aliases. A second
+ * value for one of them either fails the command or contradicts the pinned build.
+ */
+function ownedOptions(args: unknown): string[] {
+  if (!Array.isArray(args)) return [];
+  return args.flatMap((arg, index) =>
+    typeof arg === 'string' &&
+    arg.startsWith('--') &&
+    typeof args[index + 1] === 'string' &&
+    !args[index + 1].startsWith('-')
+      ? [arg, ...(optionAliases[arg] ? [optionAliases[arg]] : [])]
+      : []
+  );
+}
+
 /**
  * Layers the base target's user config onto a variant whose arguments are plain
  * `options.args`, keeping those arguments and its outputs.
  */
 function mergeArgsVariantTarget(
   user: Partial<TargetConfiguration>,
-  variant: TargetConfiguration
+  variant: TargetConfiguration,
+  name: string
 ): TargetConfiguration {
   const { base, options, configuration } = userConfigForVariant(user, variant);
+  const userArgs = [
+    argsText(options?.args, name),
+    argsText(configuration?.args, name),
+  ];
+  const overridden = ownedOptions(variant.options?.args).filter((option) =>
+    userArgs.some((args) =>
+      new RegExp(`(?:^|\\s)${option}(?=[\\s=:]|$)`).test(args)
+    )
+  );
+  if (overridden.length > 0) {
+    throw new Error(
+      `Cannot pass ${overridden.join(', ')} to .NET variant '${name}', which sets it for its own framework and configuration. Set tfmVariants: false to keep a custom value.`
+    );
+  }
   const merged = mergeTargetConfigurations(base, variant);
   return {
     ...merged,
@@ -421,11 +457,7 @@ function mergeArgsVariantTarget(
     options: {
       ...merged.options,
       ...configuration,
-      args: [
-        ...(variant.options?.args ?? []),
-        argsText(options?.args, variant.command ?? ''),
-        argsText(configuration?.args, variant.command ?? ''),
-      ].filter(Boolean),
+      args: [...(variant.options?.args ?? []), ...userArgs].filter(Boolean),
     },
     metadata: { ...user.metadata, ...variant.metadata },
   };

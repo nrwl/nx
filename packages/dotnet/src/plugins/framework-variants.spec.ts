@@ -381,6 +381,56 @@ describe('TFM variant integration with Nx', () => {
     ).toEqual(['app:build:net10.0:release', 'app:lint']);
   });
 
+  it.each([
+    { options: { args: ['--logger', 'trx', '--results-directory', 'custom'] } },
+    { options: { args: '--results-directory=custom' } },
+    { options: { args: ['--framework', 'net8.0'] } },
+    { options: { args: '-f net8.0' } },
+    { options: { args: ['-c', 'Debug'] } },
+    { configurations: { release: { args: ['--configuration', 'Debug'] } } },
+  ])(
+    'skips test leaves whose own framework, configuration or results directory the user args repeat: %j',
+    (test) => {
+      const node = project();
+      node.targets!['test:net10.0:release'] = {
+        executor: 'nx:run-commands',
+        command: 'dotnet test',
+        options: {
+          cwd: '{projectRoot}',
+          args: [
+            '--no-build',
+            '--no-restore',
+            '--framework',
+            'net10.0',
+            '--configuration',
+            'Release',
+            '--results-directory',
+            './TestResults/net10.0/release',
+          ],
+        },
+        dependsOn: ['build:net10.0:release'],
+        metadata: {
+          variantOf: 'test',
+          targetFramework: 'net10.0',
+          configuration: 'release',
+        },
+      };
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+      try {
+        const result = mergeUserTargetConfigurations(node, { test });
+        expect(result.targets!['test:net10.0:release']).toBeUndefined();
+        expect(result.targets!.test).toBeDefined();
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringMatching(
+            /Cannot pass .* to \.NET variant 'test:net10\.0:release'/
+          )
+        );
+      } finally {
+        warn.mockRestore();
+      }
+    }
+  );
+
   it('removes disabled variants and keeps independent target groups', () => {
     const result = mergeUserTargetConfigurations(project(), { build: false });
     expect(Object.keys(result.targets!)).toEqual(['test']);
