@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use super::plan_commands::read_env;
-use crate::native::tasks::orchestrator::graph::OrchestratorTask;
 use crate::native::tasks::orchestrator::graph::TaskIdx;
+use crate::native::tasks::types::Task;
 use nx_dotenv::{DotEnvFiles, EnvVars, ROOT_DOT_ENV_FILES, Signature};
 
 /// The host's `process.env` when the run started
@@ -70,7 +70,7 @@ pub struct OutputPath<'a> {
 /// `getEnvVariablesForTask`: the env a task's process gets
 pub fn child_env(
     env: &TaskEnv,
-    task: &OrchestratorTask,
+    task: &Task,
     hash: Option<&str>,
     workspace_root: &str,
     skip_nx_cache: bool,
@@ -108,12 +108,15 @@ pub fn child_env(
             },
         ),
     );
-    set("NX_TASK_TARGET_PROJECT", Some(task.project.clone()));
-    set("NX_TASK_TARGET_TARGET", Some(task.target.clone()));
-    set("NX_TASK_TARGET_CONFIGURATION", task.configuration.clone());
+    set("NX_TASK_TARGET_PROJECT", Some(task.target.project.clone()));
+    set("NX_TASK_TARGET_TARGET", Some(task.target.target.clone()));
+    set(
+        "NX_TASK_TARGET_CONFIGURATION",
+        task.target.configuration.clone(),
+    );
     set("NX_TASK_HASH", hash.map(str::to_string));
-    set("LERNA_PACKAGE_NAME", Some(task.project.clone()));
-    if task.target == "test" {
+    set("LERNA_PACKAGE_NAME", Some(task.target.project.clone()));
+    if task.target.target == "test" {
         set("NX_TERMINAL_CAPTURE_STDERR", Some("true".into()));
     }
     set("NX_TUI", Some("false".into()));
@@ -174,15 +177,15 @@ pub struct DotEnvTarget {
 
 impl DotEnvTarget {
     /// `owner` is the target that owns an atomized task's env, and its own
-    pub fn new(task: &OrchestratorTask, owner: Option<&(String, Option<String>)>) -> Self {
+    pub fn new(task: &Task, owner: Option<&(String, Option<String>)>) -> Self {
         let (target, non_atomized_target) = owner
             .cloned()
-            .unwrap_or_else(|| (task.target.clone(), None));
+            .unwrap_or_else(|| (task.target.target.clone(), None));
         Self {
             project_root: task.project_root.clone(),
             target,
             non_atomized_target,
-            configuration: task.configuration.clone(),
+            configuration: task.target.configuration.clone(),
         }
     }
 }
@@ -329,6 +332,7 @@ impl TaskEnvs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::tasks::types::TaskTarget;
 
     fn target(
         project_root: Option<&str>,
@@ -466,16 +470,19 @@ mod tests {
         let env = envs(dir.path(), &vars)
             .task_env(&target(None, None, None))
             .unwrap();
-        let task = OrchestratorTask {
+        let task = Task {
             id: "p:test".into(),
-            project: "p".into(),
-            target: "test".into(),
-            configuration: None,
+            target: TaskTarget {
+                project: "p".into(),
+                target: "test".into(),
+                configuration: None,
+            },
             project_root: None,
-            continuous: false,
-            parallelism: true,
+            continuous: Some(false),
+            parallelism: Some(true),
             cache: true,
             outputs: vec![],
+            ..Default::default()
         };
         let mut want: HashMap<String, String> = [
             ("KEEP", "k"),

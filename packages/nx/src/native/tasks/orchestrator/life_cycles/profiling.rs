@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use super::{CommandEnd, EndedTask, LifeCycle, LifeCycleWrite, truthy};
-use crate::native::tasks::orchestrator::graph::OrchestratorTask as Task;
+use crate::native::tasks::types::Task;
 use nx_js_value::{JsObject, JsValue};
 
 pub(super) struct Profiling {
@@ -73,15 +73,15 @@ impl LifeCycle for Profiling {
             // is there even when unset
             let cat = format!(
                 "{},{},{}",
-                task.project,
-                task.target,
-                task.configuration.as_deref().unwrap_or_default()
+                task.target.project,
+                task.target.target,
+                task.target.configuration.as_deref().unwrap_or_default()
             );
             let mut target_json = vec![
-                ("project", string(&task.project)),
-                ("target", string(&task.target)),
+                ("project", string(&task.target.project)),
+                ("target", string(&task.target.target)),
             ];
-            if let Some(configuration) = &task.configuration {
+            if let Some(configuration) = &task.target.configuration {
                 target_json.push(("configuration", string(configuration)));
             }
             let mut target_object = JsObject::default();
@@ -136,7 +136,7 @@ mod tests {
         let file = dir.path().join("nested/profile.json");
         let mut profiling = Profiling::new(file.clone());
         let mut a = task("a:build");
-        a.configuration = Some("prod".into());
+        a.target.configuration = Some("prod".into());
         let b = task("b:test");
         profiling.start_tasks(&[&a, &b], 1, 1_000.0);
         profiling.end_tasks(

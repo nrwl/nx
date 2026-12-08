@@ -10,7 +10,7 @@ use futures::{FutureExt, TryFutureExt};
 use serde_json::{Value, json};
 
 use super::super::graph::TaskIdx;
-use super::super::graph::{IndexedTaskGraph, OrchestratorTask, OrchestratorTaskGraph};
+use super::super::graph::{IndexedTaskGraph, OrchestratorTaskGraph};
 use super::super::hashing::{PartialHash, TaskHashing};
 use super::super::host::{BatchEnd, BatchFork, Host, TaskResult, TaskStatus};
 use super::super::ready_when;
@@ -25,6 +25,7 @@ use crate::native::db::initialize::initialize_db;
 use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::task_io::{TaskInputInfo, TaskPidUpdate};
+use crate::native::tasks::types::Task;
 use crate::native::tasks::types::{TaskGraphEdge, TaskTarget};
 use crate::native::workspace::outputs_tracking::OutputFile;
 use napi::Either;
@@ -907,16 +908,19 @@ fn orchestrator(
     let graph = IndexedTaskGraph::new(OrchestratorTaskGraph {
         tasks: ids
             .iter()
-            .map(|id| OrchestratorTask {
+            .map(|id| Task {
                 id: id.to_string(),
-                project: id.to_string(),
-                target: "t".into(),
-                configuration: None,
+                target: TaskTarget {
+                    project: id.to_string(),
+                    target: "t".into(),
+                    configuration: None,
+                },
                 project_root: None,
-                continuous: id.starts_with("serve"),
-                parallelism: true,
+                continuous: Some(id.starts_with("serve")),
+                parallelism: Some(true),
                 cache: cacheable,
                 outputs: vec![],
+                ..Default::default()
             })
             .collect(),
         roots: tasks

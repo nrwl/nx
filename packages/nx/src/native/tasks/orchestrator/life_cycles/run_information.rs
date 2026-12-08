@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use super::{CommandEnd, EndedTask, LifeCycle, LifeCycleWrite, iso_string, truthy};
-use crate::native::tasks::orchestrator::graph::OrchestratorTask as Task;
 use crate::native::tasks::orchestrator::host::TaskStatus;
+use crate::native::tasks::types::Task;
 use nx_js_value::{JsObject, JsValue};
 
 struct Recorded {
@@ -117,8 +117,8 @@ impl LifeCycle for RunInformation {
             timing.1 = Some(iso_string(truthy(r.end_time).unwrap_or(now)));
             self.results.push(Recorded {
                 task_id: r.task.id.clone(),
-                target: r.task.target.clone(),
-                project: r.task.project.clone(),
+                target: r.task.target.target.clone(),
+                project: r.task.target.project.clone(),
                 hash: r.hash.map(str::to_string),
                 status: r.status,
                 code: r.code,
@@ -143,19 +143,23 @@ impl LifeCycle for RunInformation {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::native::tasks::types::TaskTarget;
 
     pub(crate) fn task(id: &str) -> Task {
         let (project, target) = id.split_once(':').unwrap();
         Task {
             id: id.into(),
-            project: project.into(),
-            target: target.into(),
-            configuration: None,
+            target: TaskTarget {
+                project: project.into(),
+                target: target.into(),
+                configuration: None,
+            },
             project_root: None,
-            continuous: false,
-            parallelism: true,
+            continuous: Some(false),
+            parallelism: Some(true),
             cache: true,
             outputs: vec![],
+            ..Default::default()
         }
     }
 

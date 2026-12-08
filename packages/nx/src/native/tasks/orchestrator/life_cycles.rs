@@ -18,8 +18,8 @@ use napi_derive::napi;
 use super::graph::IndexedTaskGraph;
 use super::host::TaskStatus;
 use crate::native::db::connection::NxDbConnection;
-use crate::native::tasks::orchestrator::graph::OrchestratorTask as Task;
 use crate::native::tasks::task_history::NxTaskHistory;
+use crate::native::tasks::types::Task;
 pub use performance::{PerformanceEnv, PerformanceSummary, TaskDurationRow};
 
 /// A task's result, with the times its JS `Task` carries when `endTasks` runs

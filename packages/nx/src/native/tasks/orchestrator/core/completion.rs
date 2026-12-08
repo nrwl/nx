@@ -25,8 +25,7 @@ impl Orchestrator {
             }
         }
         if let Some(life_cycles) = &self.config.life_cycles {
-            let started: Vec<&OrchestratorTask> =
-                tasks.iter().map(|&t| &self.graph.tasks[t]).collect();
+            let started: Vec<&Task> = tasks.iter().map(|&t| &self.graph.tasks[t]).collect();
             life_cycles.start_tasks(&started, group_id, now);
         }
         now

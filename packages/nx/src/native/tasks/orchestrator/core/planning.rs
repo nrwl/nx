@@ -52,7 +52,7 @@ impl Orchestrator {
         // `forkProcess`'s pty choice, with `runTaskInForkedProcess`'
         // `disablePseudoTerminal`
         let pty = self.config.pty_supported
-            && (tui || (self.config.initiating_project.is_some() && !t.continuous))
+            && (tui || (self.config.initiating_project.is_some() && !t.is_continuous()))
             && (tui || (stream_output && self.prefixed_project(task).is_none()));
         let printed = match pty || stream_output {
             true => match printable_command(t, json) {
@@ -111,7 +111,7 @@ impl Orchestrator {
         (self.statics[task].stream_output
             && self.config.process_env.is("NX_PREFIX_OUTPUT", "true")
             && !self.config.tui_enabled)
-            .then(|| self.graph.tasks[task].project.clone())
+            .then(|| self.graph.tasks[task].target.project.clone())
     }
 
     /// `forkTaskGraph`, asked once

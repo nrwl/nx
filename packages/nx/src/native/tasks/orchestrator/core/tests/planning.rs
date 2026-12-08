@@ -245,16 +245,19 @@ fn a_fork_gets_a_pty_where_forks_on_pseudo_terminal_gives_one() {
 
 #[test]
 fn prints_the_command_as_get_printable_command_args_for_task_does() {
-    let task = |target: &str, configuration: Option<&str>| OrchestratorTask {
+    let task = |target: &str, configuration: Option<&str>| Task {
         id: String::new(),
-        project: "p".into(),
-        target: target.into(),
-        configuration: configuration.map(Into::into),
+        target: TaskTarget {
+            project: "p".into(),
+            target: target.into(),
+            configuration: configuration.map(Into::into),
+        },
         project_root: None,
-        continuous: false,
-        parallelism: true,
+        continuous: Some(false),
+        parallelism: Some(true),
         cache: false,
         outputs: vec![],
+        ..Default::default()
     };
     let json = r#"{"overrides":{"__overrides_unparsed__":["--a=1","b c"]}}"#;
     assert_eq!(
