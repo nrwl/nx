@@ -133,9 +133,9 @@ pub struct NativeOrchestratorTaskStatic {
 
 #[napi(object)]
 pub struct NativeOrchestratorOptions {
-    /// Something in JS listens for task pids; see `TaskIOService`
+    /// Something in JS listens for task pids, in `task_io`
     pub notify_task_pids: bool,
-    /// Something in JS listens for task hash inputs; see `TaskIOService`
+    /// Something in JS listens for task hash inputs, in `task_io`
     pub collect_task_inputs: bool,
     pub workspace_root: String,
     /// `process.execPath`

@@ -12,13 +12,13 @@ import {
   NxWorkspaceFilesExternals,
   TaskHasher,
   taskGraphReference,
+  hasTaskInputSubscribers,
 } from '../native';
 import type { IgnoredIndexReader } from '../native';
 import { transformProjectGraphForRust } from '../native/transform-objects';
 import type { TaskPlanningContext } from './task-planning-context';
 import { getRootTsConfigPath } from '../plugins/js/utils/typescript';
 import { pruneTaskGraph } from '../tasks-runner/prune-task-graph';
-import { getTaskIOService } from '../tasks-runner/task-io-service';
 import { readJsonFile } from '../utils/fileutils';
 import { ultracacheEligibilityOptions } from '../ultracache/overrides';
 import { PartialHash, TaskHasherImpl } from './task-hasher';
@@ -113,8 +113,7 @@ export class NativeTaskHasherImpl implements TaskHasherImpl {
     ultracacheConfigurations?: UltracacheConfigurations
   ): Promise<PartialHash[]> {
     const envs = perTaskEnvs as Record<string, Record<string, string>>;
-    const shouldCollectInputs =
-      collectInputs ?? getTaskIOService().hasTaskInputSubscribers();
+    const shouldCollectInputs = collectInputs ?? hasTaskInputSubscribers();
     const resolvedCwd = cwd ?? process.cwd();
     const hashes: Record<string, PartialHash> = {};
     let unplanned = tasks.map((t) => t.id);
@@ -187,8 +186,7 @@ export class NativeTaskHasherImpl implements TaskHasherImpl {
       taskIds: new Set(tasks.map((t) => t.id)),
       plans,
     };
-    const shouldCollectInputs =
-      collectInputs ?? getTaskIOService().hasTaskInputSubscribers();
+    const shouldCollectInputs = collectInputs ?? hasTaskInputSubscribers();
     return this.hasher.hashPlansUpfront(
       plans,
       perTaskEnvs as Record<string, Record<string, string>>,

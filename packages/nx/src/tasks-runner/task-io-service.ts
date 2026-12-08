@@ -1,86 +1,21 @@
 import type { Task } from '../config/task-graph';
 import {
-  hasTaskInputSubscribers,
-  hasTaskPidSubscribers,
-  notifyTaskInputs,
-  notifyTaskOutputs,
   notifyTaskPid,
   subscribeToTaskInputs,
   subscribeToTaskOutputs,
   subscribeToTaskPids,
-  type HashInputs,
-  type TaskInputInfo,
-  type TaskOutputsUpdate,
-  type TaskPidUpdate,
 } from '../native';
 import { getProcessMetricsService } from './process-metrics-service';
 
-export type { TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate };
+export type {
+  TaskInputInfo,
+  TaskOutputsUpdate,
+  TaskPidUpdate,
+} from '../native';
 
-export type TaskPidCallback = (update: TaskPidUpdate) => void;
-export type TaskInputCallback = (taskInputInfo: TaskInputInfo) => void;
-export type TaskOutputsCallback = (update: TaskOutputsUpdate) => void;
-
-// The native orchestrator fails a task whose subscriber throws or returns a value
-const silenced =
-  <T>(callback: (value: T) => void) =>
-  (value: T): void => {
-    try {
-      callback(value);
-    } catch {}
-  };
-
-/**
- * Each task's pid, hash inputs and outputs, for whoever subscribes (Nx Cloud).
- * The subscribers live in Rust, where the native orchestrator's thread reaches
- * them too; a notify from JS reaches them before it returns.
- */
-class TaskIOService {
-  subscribeToTaskPids(callback: TaskPidCallback): void {
-    subscribeToTaskPids(silenced(callback));
-  }
-
-  hasTaskPidSubscribers(): boolean {
-    return hasTaskPidSubscribers();
-  }
-
-  /** Lets the hasher skip collecting inputs nobody reads */
-  hasTaskInputSubscribers(): boolean {
-    return hasTaskInputSubscribers();
-  }
-
-  subscribeToTaskInputs(callback: TaskInputCallback): void {
-    subscribeToTaskInputs(silenced(callback));
-  }
-
-  subscribeToTaskOutputs(callback: TaskOutputsCallback): void {
-    subscribeToTaskOutputs(silenced(callback));
-  }
-
-  notifyTaskInputs(taskId: string, inputs: HashInputs): void {
-    notifyTaskInputs(taskId, inputs);
-  }
-
-  notifyTaskOutputs(taskId: string, outputs: string[]): void {
-    notifyTaskOutputs(taskId, outputs);
-  }
-
-  notifyPidUpdate({ taskId, pid }: TaskPidUpdate): void {
-    notifyTaskPid(taskId, pid);
-  }
-}
-
-// Singleton
-let instance: TaskIOService | null = null;
-
-/**
- * Get or create the singleton TaskIOService instance.
- */
-export function getTaskIOService(): TaskIOService {
-  if (!instance) {
-    instance = new TaskIOService();
-  }
-  return instance;
+/** Nx Cloud's client requires this module by path; the subscribers live in Rust */
+export function getTaskIOService() {
+  return { subscribeToTaskPids, subscribeToTaskInputs, subscribeToTaskOutputs };
 }
 
 /**
@@ -101,7 +36,7 @@ export function registerTaskProcessStart(
   pid: number
 ): void {
   if (task.ultracache?.mode !== 'off') {
-    getTaskIOService().notifyPidUpdate({ taskId: task.id, pid });
+    notifyTaskPid(task.id, pid);
   }
   getProcessMetricsService().registerTaskProcess(task.id, pid);
 }

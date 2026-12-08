@@ -33,6 +33,8 @@ import {
   type TaskOutputs,
   flushTerminal,
   silenceTerminal,
+  hasTaskPidSubscribers,
+  hasTaskInputSubscribers,
 } from '../native';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import type { NxArgs } from '../utils/command-line-utils';
@@ -95,7 +97,6 @@ import {
   forkMessage,
   runCommandsOptionsJson,
 } from './native-task-json';
-import { getTaskIOService } from './task-io-service';
 import { getProcessMetricsService } from './process-metrics-service';
 import {
   getProcessRunningTasksService,
@@ -345,9 +346,8 @@ export class NativeTaskOrchestrator {
       graph,
       statics,
       {
-        notifyTaskPids:
-          !forkedTaskExecutor && getTaskIOService().hasTaskPidSubscribers(),
-        collectTaskInputs: getTaskIOService().hasTaskInputSubscribers(),
+        notifyTaskPids: !forkedTaskExecutor && hasTaskPidSubscribers(),
+        collectTaskInputs: hasTaskInputSubscribers(),
         workspaceRoot,
         execPath: process.execPath,
         forkArgv: forkedNodeArgv(this.forkedProcessTaskRunner.cliPath),
