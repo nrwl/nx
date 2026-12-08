@@ -170,6 +170,7 @@ pub struct CachedTask {
 #[serde(rename_all = "camelCase")]
 pub struct RecordedOutputs {
     pub task_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<OutputFile>>,
 }
 
@@ -608,5 +609,21 @@ impl HostCalls<'_> {
             level: LogLevel::Error,
         });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RecordedOutputs;
+
+    // The daemon's napi `TaskOutputs` rejects `files: null`
+    #[test]
+    fn recorded_outputs_omit_missing_files() {
+        let json = serde_json::to_value(RecordedOutputs {
+            task_id: "a:build".into(),
+            files: None,
+        })
+        .unwrap();
+        assert_eq!(json, serde_json::json!({ "taskId": "a:build" }));
     }
 }
