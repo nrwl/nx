@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use super::{EndedTask, LifeCycle, NativeCommandEnd, NativeTaskCounts};
+use super::{CommandEnd, EndedTask, LifeCycle, TaskCounts};
 
 #[derive(Default)]
 pub(super) struct Telemetry {
@@ -23,8 +23,8 @@ impl LifeCycle for Telemetry {
         }
     }
 
-    fn end_command(&mut self, _now: f64, out: &mut NativeCommandEnd) -> Result<(), String> {
-        out.telemetry = Some(NativeTaskCounts {
+    fn end_command(&mut self, _now: f64, out: &mut CommandEnd) -> Result<(), String> {
+        out.telemetry = Some(TaskCounts {
             task_count: self.task_count,
             cached_task_count: self.cached_task_count,
             project_count: self.projects.len() as u32,
@@ -62,7 +62,7 @@ mod tests {
             0.0,
         );
         telemetry.end_tasks(&[ended(&b, TaskStatus::RemoteCache)], 0, 0.0);
-        let mut out = NativeCommandEnd::default();
+        let mut out = CommandEnd::default();
         telemetry.end_command(0.0, &mut out).unwrap();
         let counts = out.telemetry.unwrap();
         assert_eq!(

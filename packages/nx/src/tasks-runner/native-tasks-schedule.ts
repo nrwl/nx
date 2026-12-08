@@ -2,9 +2,9 @@ import type { Task, TaskGraph } from '../config/task-graph';
 import type { ProjectGraph } from '../config/project-graph';
 import type { ProjectConfiguration } from '../config/workspace-json-project-json';
 import {
-  NativeTasksSchedule as RustTasksSchedule,
-  type NativeBatchExecutorInfo,
-  type NativeScheduledBatch,
+  TasksSchedule as RustTasksSchedule,
+  type BatchExecutorInfo,
+  type ScheduledBatch,
   type OrchestratorTaskGraph,
   TaskReadiness,
 } from '../native';
@@ -47,7 +47,7 @@ export function toOrchestratorTaskGraph(
 }
 
 export function toBatch(
-  batch: NativeScheduledBatch,
+  batch: ScheduledBatch,
   tasks: Record<string, Task>
 ): Batch {
   const taskGraph: TaskGraph = {
@@ -74,7 +74,7 @@ export function createScheduleOracle(
   return {
     executorName: (taskId: string) =>
       getExecutorNameForTask(taskGraph.tasks[taskId], projectGraph) ?? null,
-    batchExecutorInfo: (taskId: string): NativeBatchExecutorInfo => {
+    batchExecutorInfo: (taskId: string): BatchExecutorInfo => {
       const { batchImplementationFactory, preferBatch } = getExecutorForTask(
         taskGraph.tasks[taskId],
         projects

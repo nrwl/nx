@@ -145,10 +145,10 @@ fn rust_probes_a_server_and_records_its_readiness() {
 
 #[test]
 fn a_waited_server_s_failed_check_reaches_the_task_results_with_its_reason() {
-    use super::super::super::life_cycles::{NativeLifeCycles, NativeLifeCyclesOptions};
+    use super::super::super::life_cycles::{LifeCycles, LifeCyclesOptions};
     let dir = tempfile::tempdir().unwrap();
-    let life_cycles = NativeLifeCycles::new(
-        NativeLifeCyclesOptions {
+    let life_cycles = LifeCycles::new(
+        LifeCyclesOptions {
             run_information_path: dir.path().join("run.json").to_string_lossy().into(),
             command: "nx run serve".into(),
             verbose: false,

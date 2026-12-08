@@ -3,7 +3,7 @@ import { readNxJson } from '../../config/nx-json';
 import { Task, TaskGraph } from '../../config/task-graph';
 import {
   flushTerminal,
-  NativeTuiSummary,
+  TuiSummary,
   TaskStatus as NativeTaskStatus,
 } from '../../native';
 import { isNxCloudUsed } from '../../utils/nx-cloud-utils';
@@ -38,7 +38,7 @@ export function getRustTuiTerminalSummaryLifeCycle({
 }) {
   const targets = args.targets;
   const runOne = !!initiatingProject && targets?.length === 1;
-  const native = new NativeTuiSummary({
+  const native = new TuiSummary({
     taskCount: tasks.length,
     runOne,
     initiatingProject: initiatingProject ?? undefined,

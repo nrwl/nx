@@ -24,12 +24,12 @@ import {
   IS_WASM,
   nativeExperimentEnabled,
   NativeTaskOrchestrator as RustTaskOrchestrator,
-  type NativeOrchestratorTaskStatic,
-  type NativeTaskResult,
+  type TaskStatic,
+  type OrchestratorTaskResult,
   type OutputFile,
   TaskStatus as NativeTaskStatus,
   parseTaskStatus,
-  type NativeProducerWait,
+  type ProducerWait,
   TaskReadiness,
   type TaskOutputs,
   flushTerminal,
@@ -323,7 +323,7 @@ export class NativeTaskOrchestrator {
       const producerIds = getReadyProducerIds(task, fullTaskGraph);
       if (producerIds.length > 0) readyProducers[task.id] = producerIds;
     }
-    const producerWaits: Record<string, NativeProducerWait> = {};
+    const producerWaits: Record<string, ProducerWait> = {};
     const readyUrlProducers: string[] = [];
     for (const producerId of new Set(Object.values(readyProducers).flat())) {
       producerWaits[producerId] = this.readProducerWait(producerId);
@@ -400,11 +400,8 @@ export class NativeTaskOrchestrator {
 
   // What the schedule asks about a task, read once; a lookup that throws is
   // reported where the schedule asks, as `TasksSchedule` does
-  private readTaskStatic(
-    task: Task,
-    hashesInRust: boolean
-  ): NativeOrchestratorTaskStatic {
-    const result: NativeOrchestratorTaskStatic = {
+  private readTaskStatic(task: Task, hashesInRust: boolean): TaskStatic {
+    const result: TaskStatic = {
       hasBatchImplementation: false,
       preferBatch: false,
       hasReadyWhenConfig: getReadyWhenConfig(task, this.projectGraph) != null,
@@ -502,7 +499,7 @@ export class NativeTaskOrchestrator {
   }
 
   // Only the process that runs a producer knows the env its probe reads
-  private readProducerWait(producerId: string): NativeProducerWait {
+  private readProducerWait(producerId: string): ProducerWait {
     const producer = this.fullTaskGraph.tasks[producerId];
     try {
       const wait = getReadyWhenWait(
@@ -711,7 +708,7 @@ export class NativeTaskOrchestrator {
     this.releaseTerminal();
   }
 
-  private toTaskResult(r: NativeTaskResult): TaskResult {
+  private toTaskResult(r: OrchestratorTaskResult): TaskResult {
     return {
       task: this.taskGraph.tasks[r.taskId],
       status: r.status as TaskStatus,
@@ -971,7 +968,7 @@ export class NativeTaskOrchestrator {
     taskId,
     code,
     terminalOutput,
-  }: Pick<NativeTaskResult, 'taskId' | 'code' | 'terminalOutput'>) {
+  }: Pick<OrchestratorTaskResult, 'taskId' | 'code' | 'terminalOutput'>) {
     // A plan streams exactly when its task does, whichever side planned it
     const task = this.task(taskId);
     if (!this.streamsOutput(task)) {
@@ -993,7 +990,7 @@ export class NativeTaskOrchestrator {
     );
   }
 
-  private printCacheHits(results: NativeTaskResult[]) {
+  private printCacheHits(results: OrchestratorTaskResult[]) {
     for (const r of results) {
       this.options.lifeCycle.printTaskTerminalOutput?.(
         this.task(r.taskId),
@@ -1005,7 +1002,7 @@ export class NativeTaskOrchestrator {
 
   // Leaves each run task's output at its terminal output path, once
   private persistTerminalOutputs(
-    results: NativeTaskResult[],
+    results: OrchestratorTaskResult[],
     writtenByCache: Set<string>
   ) {
     const toRecord: { hash: string; size: number }[] = [];
@@ -1223,11 +1220,19 @@ export class NativeTaskOrchestrator {
       return check.length > 0 ? this.outputsMatch(check) : null;
     },
 
-    printPlannedOutput: async ({ result }: { result: NativeTaskResult }) => {
+    printPlannedOutput: async ({
+      result,
+    }: {
+      result: OrchestratorTaskResult;
+    }) => {
       this.printPlannedTaskOutput(result);
     },
 
-    printCacheHits: async ({ results }: { results: NativeTaskResult[] }) => {
+    printCacheHits: async ({
+      results,
+    }: {
+      results: OrchestratorTaskResult[];
+    }) => {
       this.printCacheHits(results);
     },
 
@@ -1252,7 +1257,7 @@ export class NativeTaskOrchestrator {
       statuses,
       groupId,
     }: {
-      results: NativeTaskResult[];
+      results: OrchestratorTaskResult[];
       statuses: NativeStatusUpdate[];
       groupId: number;
     }) => {
@@ -1325,7 +1330,7 @@ export class NativeTaskOrchestrator {
       statuses,
       groupId,
     }: {
-      results: NativeTaskResult[];
+      results: OrchestratorTaskResult[];
       exited: string | null;
       replayed: boolean;
       endedAt: number;
@@ -1335,7 +1340,7 @@ export class NativeTaskOrchestrator {
         upload: boolean;
       })[];
       record: { taskId: string; files?: OutputFile[] }[];
-      end: NativeTaskResult[];
+      end: OrchestratorTaskResult[];
       statuses: NativeStatusUpdate[];
       groupId: number;
     }) => {

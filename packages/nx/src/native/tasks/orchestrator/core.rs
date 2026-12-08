@@ -162,7 +162,7 @@ pub struct OrchestratorConfig {
     /// The TUI, for pty tasks spawned here
     pub tui: Option<crate::native::tui::lifecycle::AppLifeCycle>,
     /// The Rust life cycles, which JS's composite holds as `RustLifeCycles`
-    pub life_cycles: Option<super::life_cycles::LifeCycles>,
+    pub life_cycles: Option<super::life_cycles::LifeCycleSet>,
     /// `process.execPath`
     pub exec_path: String,
     /// `forkedNodeArgv(cli)`, which forked executors run: the relay follows
@@ -703,12 +703,9 @@ impl Orchestrator {
             .map(BatchGraph::from_scheduled)
     }
 
-    pub fn to_native_batch(
-        &self,
-        batch: &BatchGraph,
-    ) -> super::schedule_napi::NativeScheduledBatch {
+    pub fn to_native_batch(&self, batch: &BatchGraph) -> super::schedule_napi::ScheduledBatch {
         let ids = |idxs: &[TaskIdx]| idxs.iter().map(|&i| self.id(i)).collect();
-        super::schedule_napi::NativeScheduledBatch {
+        super::schedule_napi::ScheduledBatch {
             id: batch.id.clone(),
             executor_name: batch.executor_name.clone(),
             task_ids: ids(&batch.tasks),

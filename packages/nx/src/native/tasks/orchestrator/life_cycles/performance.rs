@@ -28,7 +28,7 @@ struct Timing {
 /// What JS knows of the run's environment, which the summary reads
 #[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
-pub struct NativePerformanceEnv {
+pub struct PerformanceEnv {
     /// The `hash*` measures JS made, as absolute `[start, end]` epoch ms
     pub hash_windows: Vec<Vec<f64>>,
     pub skip_nx_cache: bool,
@@ -42,20 +42,20 @@ pub struct NativePerformanceEnv {
 #[napi(object)]
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
-pub struct NativeTaskDurationRow {
+pub struct TaskDurationRow {
     pub id: String,
     pub duration: f64,
 }
 
-/// `PerformanceSummary`
+/// JS's `PerformanceSummary`, from `performance-analysis.ts`
 #[napi(object)]
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
-pub struct NativePerformanceSummary {
+pub struct PerformanceSummary {
     pub run_duration: f64,
     pub critical_path_duration: f64,
     pub critical_path_task_count: u32,
-    pub critical_path_top: Vec<NativeTaskDurationRow>,
+    pub critical_path_top: Vec<TaskDurationRow>,
     pub failed_tasks: Vec<String>,
     pub overhead: f64,
     pub recoverable_by_parallel: f64,
@@ -116,7 +116,7 @@ impl Performance {
             .unwrap_or(false)
     }
 
-    pub(super) fn summary(&self, env: &NativePerformanceEnv) -> Option<NativePerformanceSummary> {
+    pub(super) fn summary(&self, env: &PerformanceEnv) -> Option<PerformanceSummary> {
         let empty = IndexedTaskGraph::default();
         let graph = self.graph.as_deref().unwrap_or(&empty);
         Analysis { perf: self, graph }.summary(env)
@@ -381,8 +381,8 @@ impl<'a> Analysis<'a> {
         path: &[&str],
         durations: &HashMap<&str, f64>,
         critical_path_duration: f64,
-    ) -> Vec<NativeTaskDurationRow> {
-        let mut rows: Vec<NativeTaskDurationRow> = path
+    ) -> Vec<TaskDurationRow> {
+        let mut rows: Vec<TaskDurationRow> = path
             .iter()
             .filter(|id| {
                 !self
@@ -391,7 +391,7 @@ impl<'a> Analysis<'a> {
                     .get(**id)
                     .is_some_and(|s| s.is_cache_hit())
             })
-            .map(|id| NativeTaskDurationRow {
+            .map(|id| TaskDurationRow {
                 id: id.to_string(),
                 duration: durations.get(id).copied().unwrap_or(0.0),
             })
@@ -420,7 +420,7 @@ impl<'a> Analysis<'a> {
         rows.into_iter().map(|(id, _)| id.to_string()).collect()
     }
 
-    fn summary(&self, env: &NativePerformanceEnv) -> Option<NativePerformanceSummary> {
+    fn summary(&self, env: &PerformanceEnv) -> Option<PerformanceSummary> {
         let timed = self.timed();
         if timed.is_empty() {
             return None;
@@ -475,7 +475,7 @@ impl<'a> Analysis<'a> {
         let coordinator_dominated = coordinator_overhead >= MEANINGFUL_OVERHEAD
             && coordinator_overhead > 3.0 * critical_path_duration;
 
-        Some(NativePerformanceSummary {
+        Some(PerformanceSummary {
             run_duration,
             critical_path_duration,
             critical_path_task_count: path.len() as u32,
@@ -683,11 +683,11 @@ mod tests {
         continuous_dependencies: BTreeMap<String, Vec<Edge>>,
         parallel: usize,
         events: Vec<Event>,
-        env: NativePerformanceEnv,
-        summary: Option<NativePerformanceSummary>,
+        env: PerformanceEnv,
+        summary: Option<PerformanceSummary>,
     }
 
-    fn replay(case: &Case) -> Option<NativePerformanceSummary> {
+    fn replay(case: &Case) -> Option<PerformanceSummary> {
         let tasks: Vec<OrchestratorTask> = case
             .tasks
             .iter()
@@ -791,8 +791,8 @@ mod tests {
         }
     }
 
-    fn env() -> NativePerformanceEnv {
-        NativePerformanceEnv {
+    fn env() -> PerformanceEnv {
+        PerformanceEnv {
             hash_windows: vec![],
             skip_nx_cache: false,
             remote_cache_enabled: false,
@@ -900,7 +900,7 @@ mod tests {
         let perf = run_chain(&graph, 10_000.0, 1000.0);
         // Hashing right up to the first task: overhead is exactly 3x the path
         let dominated = |from: f64| {
-            let env = NativePerformanceEnv {
+            let env = PerformanceEnv {
                 hash_windows: vec![vec![from, 10_000.0]],
                 ..env()
             };
@@ -938,7 +938,7 @@ mod tests {
         perf.start_run(&graph, 1);
         perf.hashed(500.0, 900.0);
         perf.end_tasks(&[ended(&graph.tasks[0], 1000.0, 3000.0)], 0, 0.0);
-        let env = NativePerformanceEnv {
+        let env = PerformanceEnv {
             hash_windows: vec![vec![800.0, 950.0]],
             ..env()
         };

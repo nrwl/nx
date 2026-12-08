@@ -55,7 +55,7 @@ vi.mock('../../native', async (importOriginal) => {
               : (...args: unknown[]) => {
                   native.calls.push({ cls, op, args });
                   // run-many with no projects is done once it starts
-                  if (cls === 'NativeDynamicOutput' && op === 'startCommand') {
+                  if (cls === 'DynamicOutput' && op === 'startCommand') {
                     return !this.opts.runOne && this.opts.projectCount === 0;
                   }
                 },
@@ -64,9 +64,9 @@ vi.mock('../../native', async (importOriginal) => {
     };
   return {
     ...(await importOriginal<object>()),
-    NativeTerminalOutput: recorder('NativeTerminalOutput'),
-    NativeDynamicOutput: recorder('NativeDynamicOutput'),
-    NativeTuiSummary: recorder('NativeTuiSummary'),
+    TerminalOutput: recorder('TerminalOutput'),
+    DynamicOutput: recorder('DynamicOutput'),
+    TuiSummary: recorder('TuiSummary'),
     flushTerminal: () => {},
   };
 });
