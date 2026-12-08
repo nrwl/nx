@@ -120,7 +120,6 @@ interface LoadNxCloudClientOptions {
   customProxyConfigPath?: string;
   /** Verify the installed bundle even within the 30 minutes after the last verification. */
   forceRevalidate?: boolean;
-  useSystemCa?: boolean;
 }
 
 export async function verifyOrUpdateNxCloudClient(

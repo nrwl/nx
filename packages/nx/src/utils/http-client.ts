@@ -9,12 +9,6 @@ export interface HttpRequestConfig {
   timeout?: number;
   responseType?: 'json' | 'stream';
   signal?: AbortSignal;
-  /**
-   * Trust the operating system's CA certificates for this request, in addition
-   * to Node's default ones (including NODE_EXTRA_CA_CERTS). Requires
-   * `tls.getCACertificates()` (Node.js 22.15.0+ or 23.10.0+).
-   */
-  useSystemCa?: boolean;
 }
 
 export interface HttpResponse<T = any> {
@@ -72,7 +66,7 @@ export async function httpRequest<T = any>(
   config: HttpRequestConfig = {}
 ): Promise<HttpResponse<T>> {
   const fullUrl = buildFullUrl(url, config);
-  const { fetchImpl, dispatcher } = resolveFetch(config.useSystemCa);
+  const { fetchImpl, dispatcher } = resolveFetch();
 
   // Lowercase keys so differently-cased duplicates override instead of
   // sending both values
@@ -236,48 +230,29 @@ function guardStreamStall(source: Readable, timeout?: number): Readable {
   return out;
 }
 
-type GetCACertificates = (type: 'default' | 'system') => string[];
+let defaultAndSystemCa: string[] | null | undefined;
 
-function getCACertificatesApi(): GetCACertificates | undefined {
-  const api = require('tls').getCACertificates;
-  return typeof api === 'function' ? api : undefined;
-}
-
-export function isSystemCaSupported(): boolean {
-  return getCACertificatesApi() !== undefined;
-}
-
-export function getSystemCaUnsupportedMessage(): string {
-  return `Trusting system CA certificates requires Node.js 22.15.0+ or 23.10.0+ (current: ${process.version}). Upgrade Node.js, or start Nx with NODE_EXTRA_CA_CERTS pointing to a PEM file containing the required CA certificates.`;
-}
-
-let defaultAndSystemCa: string[] | undefined;
-
-function getDefaultAndSystemCa(): string[] {
-  if (!defaultAndSystemCa) {
-    const getCACertificates = getCACertificatesApi();
-    if (!getCACertificates) {
-      throw new Error(getSystemCaUnsupportedMessage());
+// Null when tls.getCACertificates is missing (Node < 22.15.0 / 23.10.0) or the
+// OS trusts nothing Node does not already
+function getDefaultAndSystemCa(): string[] | null {
+  if (defaultAndSystemCa === undefined) {
+    const { getCACertificates } = require('tls');
+    if (typeof getCACertificates !== 'function') {
+      defaultAndSystemCa = null;
+    } else {
+      const defaults: string[] = getCACertificates('default');
+      // A custom `ca` replaces Node's defaults rather than extending them
+      const merged = new Set([...defaults, ...getCACertificates('system')]);
+      defaultAndSystemCa = merged.size > defaults.length ? [...merged] : null;
     }
-    // A custom `ca` replaces Node's defaults rather than extending them
-    defaultAndSystemCa = [
-      ...new Set([
-        ...getCACertificates('default'),
-        ...getCACertificates('system'),
-      ]),
-    ];
   }
   return defaultAndSystemCa;
 }
 
+let caAgent: any;
 let envProxyAgent: any;
-let systemCaAgent: any;
-let systemCaEnvProxyAgent: any;
 
-function resolveFetch(useSystemCa = false): {
-  fetchImpl: typeof fetch;
-  dispatcher?: any;
-} {
+function resolveFetch(): { fetchImpl: typeof fetch; dispatcher?: any } {
   // Native fetch ignores HTTP(S)_PROXY env vars, which axios honored; route
   // through undici's EnvHttpProxyAgent (also handles NO_PROXY) when they are set
   const allProxy = process.env.all_proxy || process.env.ALL_PROXY;
@@ -286,29 +261,25 @@ function resolveFetch(useSystemCa = false): {
   const httpsProxy =
     process.env.https_proxy || process.env.HTTPS_PROXY || allProxy;
   const useProxy = !!(httpProxy || httpsProxy);
-  if (!useProxy && !useSystemCa) {
+  const ca = getDefaultAndSystemCa();
+  if (!useProxy && !ca) {
     return { fetchImpl: fetch };
   }
-  // System CAs are scoped to dedicated dispatchers rather than set globally,
-  // so requests without the option keep using default trust
-  const tls = useSystemCa ? { ca: getDefaultAndSystemCa() } : undefined;
+  // System CAs are scoped to these dispatchers rather than set process-wide
+  const tls = ca ? { ca } : undefined;
   const undici = require('undici');
   if (!useProxy) {
-    systemCaAgent ??= new undici.Agent({ connect: tls });
-    return { fetchImpl: undici.fetch, dispatcher: systemCaAgent };
-  }
-  if (!useSystemCa) {
-    envProxyAgent ??= new undici.EnvHttpProxyAgent({ httpProxy, httpsProxy });
-    return { fetchImpl: undici.fetch, dispatcher: envProxyAgent };
+    caAgent ??= new undici.Agent({ connect: tls });
+    return { fetchImpl: undici.fetch, dispatcher: caAgent };
   }
   // `connect` covers NO_PROXY hosts, `requestTls` origins tunneled through the
   // proxy and `proxyTls` an HTTPS proxy itself
-  systemCaEnvProxyAgent ??= new undici.EnvHttpProxyAgent({
+  envProxyAgent ??= new undici.EnvHttpProxyAgent({
     httpProxy,
     httpsProxy,
     connect: tls,
     requestTls: tls,
     proxyTls: tls,
   });
-  return { fetchImpl: undici.fetch, dispatcher: systemCaEnvProxyAgent };
+  return { fetchImpl: undici.fetch, dispatcher: envProxyAgent };
 }

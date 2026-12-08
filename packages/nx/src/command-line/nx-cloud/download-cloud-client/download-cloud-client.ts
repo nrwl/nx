@@ -15,11 +15,7 @@ export function downloadCloudClientHandler(
   return handleErrors(args.verbose ?? false, async () => {
     // Try to get cloud options from nx.json if available, otherwise
     // fall back to defaults (env vars / https://cloud.nx.app).
-    let options: {
-      url?: string;
-      customProxyConfigPath?: string;
-      useSystemCa?: boolean;
-    } = {};
+    let options: { url?: string; customProxyConfigPath?: string } = {};
     try {
       const nxJson = readNxJson();
       if (isNxCloudUsed(nxJson)) {
