@@ -200,6 +200,8 @@ export function mergeUserTargetConfigurations(
       mergedTargets[actualTargetName] ?? mergedTargets[defaultTargetName];
 
     const hasUserConfig = Object.keys(userSpecifiedConfig).length > 0;
+    const isAggregate = generatedTarget?.executor === 'nx:noop';
+    const skipped = new Set<string>();
 
     if (hasUserConfig) {
       for (const [name, variant] of Object.entries(mergedTargets)) {
@@ -215,14 +217,31 @@ export function mergeUserTargetConfigurations(
             : mergeArgsVariantTarget(userSpecifiedConfig, variant);
         } catch (e) {
           logger.warn(
-            `${(e as Error).message} Skipping '${name}' on ${node.root}; '${actualTargetName}' still applies your configuration.`
+            `${(e as Error).message} Skipping '${name}' on ${node.root}${isAggregate ? '.' : `; '${actualTargetName}' still applies your configuration.`}`
           );
           removeTarget(mergedTargets, name);
+          skipped.add(name);
         }
       }
     }
 
     if (!generatedTarget) {
+      continue;
+    }
+
+    // An aggregate missing any of its variants would succeed without doing that work.
+    const droppedFromAggregate = isAggregate
+      ? (generatedTarget.dependsOn ?? []).filter(
+          (dependency) =>
+            typeof dependency === 'string' && skipped.has(dependency)
+        )
+      : [];
+    if (droppedFromAggregate.length > 0) {
+      logger.warn(
+        `Removing '${actualTargetName}' on ${node.root} because it runs ${droppedFromAggregate.join(', ')}, which your configuration cannot apply to. Set tfmVariants: false to run '${actualTargetName}' as a single command with your configuration.`
+      );
+      removeTarget(mergedTargets, defaultTargetName);
+      removeTarget(mergedTargets, actualTargetName);
       continue;
     }
 

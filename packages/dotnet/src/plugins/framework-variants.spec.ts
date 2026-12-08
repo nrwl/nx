@@ -10,7 +10,10 @@ import {
   interpolateArgsIntoCommand,
   normalizeRunCommandsArgs,
 } from '@nx/devkit/internal';
-import { mergeUserTargetConfigurations } from './create-nodes';
+import {
+  DotNetPluginOptions,
+  mergeUserTargetConfigurations,
+} from './create-nodes';
 
 const leafName = (tfm: string, configuration: string) =>
   configuration === 'debug' ? `build:${tfm}` : `build:${tfm}:${configuration}`;
@@ -364,6 +367,115 @@ describe('TFM variant integration with Nx', () => {
     expect(result.metadata!.targetGroups).toEqual({
       Build: [],
       Test: ['test'],
+    });
+  });
+
+  describe('publish aggregate', () => {
+    const publishName = (tfm: string, configuration: string) =>
+      configuration === 'release'
+        ? `publish:${tfm}`
+        : `publish:${tfm}:${configuration}`;
+
+    function withPublish(): ProjectConfiguration {
+      const node = project();
+      for (const tfm of ['net10.0', 'netstandard2.1']) {
+        for (const configuration of ['debug', 'release']) {
+          node.targets![publishName(tfm, configuration)] = {
+            executor: 'nx:run-commands',
+            command: 'dotnet publish {args.nxArgs}',
+            options: {
+              cwd: '{projectRoot}',
+              forwardAllArgs: false,
+              nxArgs: `--no-build --framework ${tfm} --configuration ${configuration}`,
+              nxOutputs: {
+                output0: `Debug/app/bin/${configuration}/${tfm}/publish`,
+              },
+            },
+            outputs: ['{options.nxOutputs.output0}'],
+            dependsOn: [leafName(tfm, configuration)],
+            cache: true,
+            metadata: {
+              variantOf: 'publish',
+              targetFramework: tfm,
+              configuration,
+            },
+          };
+        }
+      }
+      node.targets!.publish = {
+        executor: 'nx:noop',
+        cache: false,
+        dependsOn: ['publish:net10.0', 'publish:netstandard2.1'],
+        outputs: [],
+      };
+      return node;
+    }
+
+    function merge(publish: DotNetPluginOptions['publish']) {
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+      try {
+        const result = mergeUserTargetConfigurations(withPublish(), {
+          publish,
+        });
+        return {
+          result,
+          warnings: warn.mock.calls.map(([text]) => String(text)),
+        };
+      } finally {
+        warn.mockRestore();
+      }
+    }
+
+    it('keeps the aggregate when every framework publish accepts the user config', () => {
+      const { result, warnings } = merge({
+        options: { args: ['--verbosity', 'minimal'] },
+      });
+
+      expect(warnings).toEqual([]);
+      expect(result.targets!.publish.dependsOn).toEqual([
+        'publish:net10.0',
+        'publish:netstandard2.1',
+      ]);
+      expect(result.targets!['publish:net10.0'].options.nxArgs).toContain(
+        '--verbosity minimal'
+      );
+    });
+
+    it('removes the aggregate instead of leaving it empty when the user config rejects its framework publishes', () => {
+      const { result, warnings } = merge({
+        options: { args: ['--framework', 'net10.0'] },
+      });
+
+      expect(result.targets!.publish).toBeUndefined();
+      expect(result.targets!['publish:net10.0']).toBeUndefined();
+      expect(warnings).toContainEqual(
+        expect.stringMatching(
+          /Removing 'publish' on Debug\/app.*tfmVariants: false/
+        )
+      );
+      expect(warnings.join('\n')).not.toMatch(/still applies/);
+    });
+
+    it('removes a renamed aggregate under both names', () => {
+      const { result } = merge({
+        targetName: 'dist',
+        options: { args: ['--self-contained'] },
+      });
+
+      expect(result.targets!.publish).toBeUndefined();
+      expect(result.targets!.dist).toBeUndefined();
+    });
+
+    it('keeps the aggregate when only framework publishes it does not run are rejected', () => {
+      const { result } = merge({
+        configurations: { debug: { args: ['-p:PublishSingleFile=true'] } },
+      });
+
+      expect(result.targets!['publish:net10.0:debug']).toBeUndefined();
+      expect(result.targets!.publish.dependsOn).toEqual([
+        'publish:net10.0',
+        'publish:netstandard2.1',
+      ]);
     });
   });
 
