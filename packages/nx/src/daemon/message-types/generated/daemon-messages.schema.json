@@ -179,16 +179,10 @@
           "cwd": {
             "type": "string"
           },
-          "perTaskEnvs": {
-            "additionalProperties": {
-              "additionalProperties": {
-                "type": "string"
-              },
-              "type": "object"
-            },
-            "type": "object"
-          },
           "runnerOptions": true,
+          "taskEnvs": {
+            "$ref": "#/$defs/SharedTaskEnvs"
+          },
           "taskGraph": true,
           "tasks": true,
           "ultracacheConfigurationsVersion": {
@@ -204,10 +198,37 @@
         },
         "required": [
           "runnerOptions",
-          "perTaskEnvs",
+          "taskEnvs",
           "tasks",
           "taskGraph",
           "cwd"
+        ],
+        "type": "object"
+      },
+      "SharedTaskEnvs": {
+        "description": "The env of every task, with each distinct env held once.",
+        "properties": {
+          "envIndexByTask": {
+            "additionalProperties": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "envs": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "envs",
+          "envIndexByTask"
         ],
         "type": "object"
       },
