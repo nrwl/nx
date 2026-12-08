@@ -154,20 +154,25 @@ impl Orchestrator {
         self.st().ending.extend(ending.iter().copied());
         let with_display: Vec<_> = results.iter().map(|r| (r.clone(), None)).collect();
         let statuses = self.status_updates(&with_display);
-        let posted = self
-            .calls()
-            .post_run_steps(&PostRun {
-                results,
-                exited,
-                replayed,
-                ended_at,
-                cached: &cached,
-                record: &record,
-                end: &end,
-                statuses: &statuses,
-                group_id,
-            })
-            .await;
+        let posted = self.persist_terminal_outputs(results, &cached).await;
+        let posted = match posted {
+            Ok(()) => {
+                self.calls()
+                    .post_run_steps(&PostRun {
+                        results,
+                        exited,
+                        replayed,
+                        ended_at,
+                        cached: &cached,
+                        record: &record,
+                        end: &end,
+                        statuses: &statuses,
+                        group_id,
+                    })
+                    .await
+            }
+            Err(e) => Err(e),
+        };
         if posted.is_ok() {
             self.end_life_cycle_tasks(&end, results, group_id);
         }
@@ -184,6 +189,48 @@ impl Orchestrator {
         completed?;
         self.clean_up_unneeded_continuous_tasks();
         self.schedule_next_tasks_and_release_threads().await
+    }
+
+    /// Leaves each run task's output at its terminal output path, written
+    /// once, and records its size
+    async fn persist_terminal_outputs(
+        &self,
+        results: &[TaskResult],
+        cached: &[CachedTask],
+    ) -> anyhow::Result<()> {
+        let mut writes = vec![];
+        let mut records = vec![];
+        {
+            let mut st = self.st();
+            for r in results {
+                let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                // A task that failed before it was hashed has no path to write to
+                let (Some(output), Some(hash)) = (&r.terminal_output, st.hashes[t].clone()) else {
+                    continue;
+                };
+                if r.status == TaskStatus::Skipped
+                    || r.status.is_cache_hit()
+                    || cached.iter().any(|c| c.task_id == r.task_id)
+                {
+                    continue;
+                }
+                if st.persisted_outputs.insert(t) {
+                    writes.push((hash.clone(), output.clone()));
+                }
+                records.push((hash, output.len() as u64));
+            }
+        }
+        if records.is_empty() {
+            return Ok(());
+        }
+        let cache = Arc::clone(&self.cache);
+        blocking(move || {
+            for (hash, output) in writes {
+                cache.write_terminal_output(&hash, &output)?;
+            }
+            cache.record_terminal_outputs(records)
+        })
+        .await
     }
 
     pub(super) async fn schedule_next_tasks_and_release_threads(&self) -> anyhow::Result<()> {

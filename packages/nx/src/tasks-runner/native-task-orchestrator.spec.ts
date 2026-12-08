@@ -1,5 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync } from 'fs';
-import { tmpdir } from 'os';
+import { readFileSync } from 'fs';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { join } from 'path';
 import type { ProjectGraph } from '../config/project-graph';
@@ -145,12 +144,7 @@ describe('NativeTaskOrchestrator', () => {
       handle.onOutput((chunk: unknown) => output.push(chunk));
       handle.onExit((code: number) => exits.push(code));
 
-      orchestrator.continuousTaskOutput({
-        taskId: 'app:serve',
-        code: 0,
-        terminalOutput: 'serving',
-        print: false,
-      });
+      orchestrator.nativeRunningTasks.get('app:serve').exited(0, 'serving');
       orchestrator.nativeRunningTasks.get('app:serve').output('later', false);
       commandsGone!();
       await nextTurn();
@@ -667,166 +661,6 @@ describe('NativeTaskOrchestrator ready signal socket', () => {
     });
     expect(orchestratorFor({ signal: true }).readySignalSocket()).toEqual({
       readySignalSocketError: 'The socket path is too long',
-    });
-  });
-});
-
-describe('NativeTaskOrchestrator continuous tasks', () => {
-  afterEach(() => vi.clearAllMocks());
-
-  const task = {
-    id: 'app:serve',
-    target: { project: 'app', target: 'serve' },
-    overrides: {},
-    hash: 'h1',
-  };
-  const orchestratorFor = (fields: Record<string, unknown>) =>
-    orchestratorWith({
-      taskGraph: { tasks: { [task.id]: task } },
-      nativeRunningTasks: new Map(),
-      tasksWithPersistedOutput: new Set(),
-      ...fields,
-    });
-
-  describe('continuousTaskOutput', () => {
-    const outputFor = (
-      streamed: boolean,
-      hashed: boolean
-    ): {
-      orchestrator: any;
-      printed: unknown[][];
-      recorded: string[];
-      file: string;
-    } => {
-      const file = join(mkdtempSync(join(tmpdir(), 'nx-output-')), 'out');
-      const printed: unknown[][] = [];
-      const recorded: string[] = [];
-      const orchestrator = orchestratorFor({
-        taskGraph: {
-          tasks: {
-            [task.id]: { ...task, hash: hashed ? task.hash : undefined },
-          },
-        },
-        streamsOutput: () => streamed,
-        cache: { temporaryOutputPath: () => file },
-        options: {
-          lifeCycle: {
-            printTaskTerminalOutput: (...args: unknown[]) => printed.push(args),
-          },
-        },
-        recordContinuousTerminalOutput: ({ id }: { id: string }) =>
-          recorded.push(id),
-      });
-      return { orchestrator, printed, recorded, file };
-    };
-    const keep = (orchestrator: any) =>
-      orchestrator.continuousTaskOutput({
-        taskId: task.id,
-        code: 143,
-        terminalOutput: 'serving\n',
-        print: true,
-      });
-
-    it('should print output it did not stream, keep it and record it', () => {
-      const { orchestrator, printed, recorded, file } = outputFor(false, true);
-
-      keep(orchestrator);
-
-      expect(printed).toEqual([
-        [expect.objectContaining({ id: task.id }), 'failure', 'serving\n'],
-      ]);
-      expect(readFileSync(file, 'utf8')).toBe('serving\n');
-      expect(orchestrator.tasksWithPersistedOutput.has(task.id)).toBe(true);
-      expect(recorded).toEqual([task.id]);
-    });
-
-    it("should keep a noop's output without printing it", () => {
-      const { orchestrator, printed, recorded, file } = outputFor(false, true);
-
-      orchestrator.continuousTaskOutput({
-        taskId: task.id,
-        code: 0,
-        terminalOutput: '',
-        print: false,
-      });
-
-      expect(printed).toEqual([]);
-      expect(readFileSync(file, 'utf8')).toBe('');
-      expect(recorded).toEqual([task.id]);
-    });
-
-    it('should leave the file of a fork that writes its own output', () => {
-      const { orchestrator, file } = outputFor(false, true);
-
-      orchestrator.continuousTaskOutput({
-        taskId: task.id,
-        code: 3,
-        terminalOutput: '',
-        print: false,
-        writtenByChild: true,
-      });
-
-      expect(existsSync(file)).toBe(false);
-    });
-
-    describe('with why the server failed its check', () => {
-      const keptWith = (fields: Record<string, unknown>) => {
-        const file = join(mkdtempSync(join(tmpdir(), 'nx-output-')), 'out');
-        const recordTerminalOutputs = vi.fn();
-        const orchestrator = orchestratorFor({
-          streamsOutput: () => true,
-          cache: { temporaryOutputPath: () => file, recordTerminalOutputs },
-          options: { lifeCycle: {} },
-          ...fields,
-        });
-        return { orchestrator, file, recordTerminalOutputs };
-      };
-
-      it('should keep it after the output of a server Rust ran', () => {
-        const { orchestrator, file, recordTerminalOutputs } = keptWith({});
-
-        orchestrator.continuousTaskOutput({
-          taskId: task.id,
-          code: 1,
-          terminalOutput: 'serving\n',
-          readinessFailure: 'Not ready.',
-        });
-
-        expect(readFileSync(file, 'utf8')).toBe('serving\n\nNot ready.\n');
-        expect(recordTerminalOutputs).toHaveBeenCalledWith([
-          { hash: task.hash, size: 20 },
-        ]);
-      });
-    });
-
-    it('should settle its handle even when keeping its output fails', async () => {
-      const handle = new NativeRunningTask(vi.fn(), vi.fn());
-      handle.returned();
-      const orchestrator = orchestratorFor({
-        nativeRunningTasks: new Map([[task.id, handle]]),
-        streamsOutput: () => true,
-        cache: {
-          temporaryOutputPath: () =>
-            join(mkdtempSync(join(tmpdir(), 'nx-none-')), 'missing', 'out'),
-        },
-        options: { lifeCycle: {} },
-      });
-
-      expect(() => keep(orchestrator)).toThrow();
-      expect(await handle.getResults()).toEqual({
-        code: 143,
-        terminalOutput: 'serving\n',
-      });
-    });
-
-    it('should not print streamed output again, nor keep it for a task with no hash', () => {
-      const { orchestrator, printed, file } = outputFor(true, false);
-
-      keep(orchestrator);
-
-      expect(printed).toEqual([]);
-      expect(() => readFileSync(file)).toThrow();
-      expect(orchestrator.tasksWithPersistedOutput.size).toBe(0);
     });
   });
 });

@@ -486,7 +486,6 @@ impl HostCalls<'_> {
             .await
     }
 
-    /// `removeOldCacheRecords` and `sweepBatchOutputs`, after a run that was not stopped
     /// The pruned full task graph's JSON, which a fork's message carries
     pub async fn fork_task_graph(&self) -> anyhow::Result<String> {
         self.call("forkTaskGraph", json!({})).await
@@ -536,10 +535,6 @@ impl HostCalls<'_> {
 
     /// A worker's failure written as the task's output, as
     /// `handleDiscreteWorkerFailure` reports it
-    pub async fn forget_persisted_output(&self, task_id: &str) -> anyhow::Result<()> {
-        self.call_unit("forgetPersistedOutput", json!({ "taskId": task_id }))
-            .await
-    }
 
     pub async fn register_running_batch(
         &self,
@@ -674,27 +669,18 @@ impl HostCalls<'_> {
         .await
     }
 
-    /// What `runTask` does when a continuous task it started exits: prints
-    /// output that was not streamed and leaves it at the terminal output path,
-    /// with why it failed its check
-    pub async fn continuous_task_output(
+    /// A JS handle's exit, after its output
+    pub async fn continuous_exit(
         &self,
         task_id: &str,
         code: i32,
         terminal_output: &str,
-        readiness_failure: Option<&str>,
-        print: bool,
-        written_by_child: bool,
     ) -> anyhow::Result<()> {
         self.call_unit(
-            "continuousTaskOutput",
+            "continuousOutput",
             json!({
                 "taskId": task_id,
-                "code": code,
-                "terminalOutput": terminal_output,
-                "readinessFailure": readiness_failure,
-                "print": print,
-                "writtenByChild": written_by_child,
+                "exit": { "code": code, "terminalOutput": terminal_output },
             }),
         )
         .await

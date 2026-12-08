@@ -31,6 +31,8 @@ fn local_cache_hits_are_replayed_without_a_host_lookup() {
     // b missed, ran, and was written back from here
     assert_eq!(results["b"].0["status"], "success");
     assert_eq!(*cache.puts.lock().unwrap(), ["h-b"]);
+    // The hit's file is the cache's, and the write left b's
+    assert!(cache.kept.lock().unwrap().is_empty());
     let b_post_run = host
         .post_runs
         .borrow()
@@ -329,4 +331,16 @@ fn a_finished_run_prunes_the_cache_and_a_stopped_one_does_not() {
             usize::from(!stop)
         );
     }
+}
+
+#[test]
+fn a_run_task_s_output_is_left_at_its_path_and_recorded() {
+    let (host, result) = run_one("a");
+    let output = output_of(&result).to_string();
+    assert_eq!(kept(&host, "a"), Some(output.clone()));
+    let cache = host.cache.borrow().clone().unwrap();
+    assert_eq!(
+        *cache.recorded.lock().unwrap(),
+        [("h-a".to_string(), output.len() as u64)]
+    );
 }

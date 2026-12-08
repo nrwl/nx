@@ -1,4 +1,3 @@
-import { appendFileSync, statSync, writeFileSync } from 'fs';
 import { join, relative } from 'path';
 import * as pc from 'picocolors';
 import { defaultMaxListeners } from 'events';
@@ -280,7 +279,6 @@ export class NativeTaskOrchestrator {
   );
   private readonly native: RustTaskOrchestrator;
 
-  private tasksWithPersistedOutput = new Set<string>();
   // Servers Rust runs for callers of `startContinuousTask`, until they exit
   private nativeRunningTasks = new Map<string, NativeRunningTask>();
   private readonly runningTasksService = getProcessRunningTasksService();
@@ -820,57 +818,6 @@ export class NativeTaskOrchestrator {
     this.options.captureStderr
   );
 
-  // What `runTask` does when a continuous task Rust ran exits
-  private continuousTaskOutput({
-    taskId,
-    code,
-    terminalOutput,
-    readinessFailure,
-    print,
-    writtenByChild,
-  }: {
-    taskId: string;
-    code: number;
-    terminalOutput: string;
-    readinessFailure?: string | null;
-    print: boolean;
-    writtenByChild: boolean;
-  }) {
-    try {
-      const task = this.task(taskId);
-      if (print) {
-        this.printPlannedTaskOutput({ taskId, code, terminalOutput });
-      }
-      // As the runner of a fork that writes its own output leaves its file
-      if (task.hash && !writtenByChild) {
-        writeFileSync(this.cache.temporaryOutputPath(task), terminalOutput);
-        this.tasksWithPersistedOutput.add(taskId);
-      }
-      this.recordContinuousTerminalOutput(task, readinessFailure);
-    } finally {
-      // As a JS handle's caller hears its exit after JS handled it
-      this.nativeRunningTasks.get(taskId)?.exited(code, terminalOutput);
-    }
-  }
-
-  private recordContinuousTerminalOutput(
-    task: Task,
-    readinessFailure?: string | null
-  ) {
-    if (!task.hash) return;
-    try {
-      const outputPath = this.cache.temporaryOutputPath(task);
-      // The runner's exit handler wrote the child's transcript alone
-      if (readinessFailure) {
-        appendFileSync(outputPath, `\n${readinessFailure}\n`);
-      }
-      const { size } = statSync(outputPath);
-      this.cache.recordTerminalOutputs([{ hash: task.hash, size }]);
-    } catch {
-      // Exit handler: a throw here would be an unhandled rejection
-    }
-  }
-
   // Rust claimed the row; a release only removes this process's claim
   private releaseRow(taskId: string) {
     this.runningTasksService?.removeRunningTask(taskId);
@@ -1004,41 +951,6 @@ export class NativeTaskOrchestrator {
         r.status as TaskStatus,
         r.terminalOutput ?? ''
       );
-    }
-  }
-
-  // Leaves each run task's output at its terminal output path, once
-  private persistTerminalOutputs(
-    results: OrchestratorTaskResult[],
-    writtenByCache: Set<string>
-  ) {
-    const toRecord: { hash: string; size: number }[] = [];
-    for (const { taskId, status, terminalOutput } of results) {
-      const task = this.task(taskId);
-      if (
-        terminalOutput === undefined ||
-        terminalOutput === null ||
-        // A task that failed before it was hashed has no path to write to
-        !task.hash ||
-        status === 'skipped' ||
-        status === 'local-cache' ||
-        status === 'local-cache-kept-existing' ||
-        status === 'remote-cache' ||
-        writtenByCache.has(taskId)
-      ) {
-        continue;
-      }
-      if (!this.tasksWithPersistedOutput.has(taskId)) {
-        this.tasksWithPersistedOutput.add(taskId);
-        writeFileSync(this.cache.temporaryOutputPath(task), terminalOutput);
-      }
-      toRecord.push({
-        hash: task.hash,
-        size: Buffer.byteLength(terminalOutput),
-      });
-    }
-    if (toRecord.length > 0) {
-      this.cache.recordTerminalOutputs(toRecord);
     }
   }
 
@@ -1350,10 +1262,6 @@ export class NativeTaskOrchestrator {
         // Batches report their own timing
         this.task(taskId).endTime ??= endedAt;
       }
-      this.persistTerminalOutputs(
-        results,
-        new Set(cached.map(({ taskId }) => taskId))
-      );
       if (cached.length > 0) {
         const outputs = new Map(
           results.map((r) => [r.taskId, r.terminalOutput])
@@ -1390,10 +1298,6 @@ export class NativeTaskOrchestrator {
     },
 
     forkTaskGraph: async () => this.fullTaskGraphJson(),
-
-    forgetPersistedOutput: async ({ taskId }: { taskId: string }) => {
-      this.tasksWithPersistedOutput.delete(taskId);
-    },
 
     registerRunningBatch: async ({
       batchId,
@@ -1493,22 +1397,20 @@ export class NativeTaskOrchestrator {
       taskId,
       output,
       isCommandHeader,
+      exit,
     }: {
       taskId: string;
-      output: string;
-      isCommandHeader: boolean;
+      output?: string;
+      isCommandHeader?: boolean;
+      exit?: { code: number; terminalOutput: string };
     }) => {
-      this.nativeRunningTasks.get(taskId)?.output(output, isCommandHeader);
+      const handle = this.nativeRunningTasks.get(taskId);
+      if (exit) {
+        handle?.exited(exit.code, exit.terminalOutput);
+      } else {
+        handle?.output(output!, isCommandHeader!);
+      }
     },
-
-    continuousTaskOutput: async (args: {
-      taskId: string;
-      code: number;
-      terminalOutput: string;
-      readinessFailure: string | null;
-      print: boolean;
-      writtenByChild: boolean;
-    }) => this.continuousTaskOutput(args),
 
     setEndTime: async ({
       taskId,
