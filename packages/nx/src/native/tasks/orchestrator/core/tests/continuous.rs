@@ -512,8 +512,9 @@ fn a_server_whose_check_reads_an_env_it_cannot_build_fails_before_its_wait() {
     assert_eq!(
         printed["terminalOutput"],
         format!(
-            "ENOENT: no such file or directory, open '{}'",
-            missing.display()
+            "Cannot open {}: {}",
+            missing.display(),
+            std::fs::read(&missing).unwrap_err()
         )
     );
 }
@@ -1122,8 +1123,9 @@ fn a_server_s_check_reads_its_env_file_only_as_js_builds_it() {
         missing.display()
     );
     let enoent = format!(
-        "ENOENT: no such file or directory, open '{}'",
-        missing.display()
+        "Cannot open {}: {}",
+        missing.display(),
+        std::fs::read(&missing).unwrap_err()
     );
     // A check that reads no env leaves the error to the run
     let host = planned_server(

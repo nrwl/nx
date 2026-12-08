@@ -8,7 +8,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
-use std::path::Path;
 use std::process::ExitStatus;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -30,7 +29,6 @@ use crate::native::pseudo_terminal::pseudo_terminal::{
 use crate::native::pseudo_terminal::utf8_carry::Utf8Carry;
 use crate::native::tasks::orchestrator::terminal;
 use crate::native::tasks::readiness::LogMatcher;
-use crate::native::utils::node_fs_message;
 
 use super::super::graph::TaskIdx;
 use super::super::host::RunOutcome;
@@ -880,8 +878,7 @@ impl Orchestrator {
                 })
             }
             Err(e) => {
-                let error = node_fs_message(&e, "open", Path::new(path))
-                    .unwrap_or_else(|| format!("Cannot open {path}: {e}"));
+                let error = format!("Cannot open {path}: {e}");
                 let signal = signal.map_or("null", signal_name);
                 let unable = format!(
                     "Unable to print terminal output for Task \"{id}\".\nTask failed with Exit Code {code} and Signal \"{signal}\".\n\nReceived error message:\n{error}"
