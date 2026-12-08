@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -360,6 +361,18 @@ describe('LoadResultCache', () => {
 
     writeFileSync(pluginFile, 'module.exports = { changed: true }');
     expect(cache.lookup()).toBeNull();
+  });
+
+  it('should miss under another workspace root', () => {
+    cache.store(result, reads([pluginFile]), later());
+    expect(cache.lookup()).toEqual(result);
+
+    root.current = '/another-workspace';
+    try {
+      expect(cache.lookup()).toBeNull();
+    } finally {
+      root.current = '/nonexistent-workspace';
+    }
   });
 
   it('should miss when a path probed while loading appears', () => {
@@ -1972,7 +1985,16 @@ describe('portable entries', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('should hit in a copy of the workspace, by content', async () => {
+  // Puts the workspace back at the same path, as restoring it on another
+  // machine does, so every file has new stats.
+  const restore = (path: string) => {
+    const backup = `${path}-backup`;
+    renameSync(path, backup);
+    cpSync(backup, path, { recursive: true });
+    rmSync(backup, { recursive: true, force: true });
+  };
+
+  it('should hit where the workspace is restored, by content', async () => {
     const original = join(dir, 'original');
     mkdirSync(join(original, 'a'), { recursive: true });
     writeFileSync(join(original, 'a', 'config.js'), 'one');
@@ -1987,35 +2009,24 @@ describe('portable entries', () => {
       true
     );
 
-    const copy = join(dir, 'copy');
-    cpSync(original, copy, { recursive: true });
-    utimesSync(join(copy, 'a', 'config.js'), new Date(0), new Date(0));
-    root.current = copy;
+    restore(original);
+    utimesSync(join(original, 'a', 'config.js'), new Date(0), new Date(0));
     const cache = new CreateNodesCache(name, 0, 'plugin');
     expect(await cache.lookup(['a/config.js'], context)).toEqual([]);
 
-    writeFileSync(join(copy, 'a', 'config.js'), 'two');
+    writeFileSync(join(original, 'a', 'config.js'), 'two');
     expect(await cache.lookup(['a/config.js'], context)).toBeNull();
   });
 
-  it('should miss in a copy of the workspace when the result names its root', async () => {
+  it('should miss in a copy of the workspace under another root', async () => {
     const original = join(dir, 'original');
     mkdirSync(join(original, 'a'), { recursive: true });
     writeFileSync(join(original, 'a', 'config.js'), 'one');
     root.current = original;
     const name = `plugin-${Math.random()}`;
+    // A name taken from the root's directory, which the result cannot show.
     const results = [
-      [
-        'plugin',
-        'a/config.js',
-        {
-          projects: {
-            a: {
-              targets: { build: { options: { cwd: join(original, 'a') } } },
-            },
-          },
-        },
-      ],
+      ['plugin', 'a/config.js', { projects: { a: { name: 'original' } } }],
     ] as any;
     await new CreateNodesCache(name, 0, 'plugin').store(
       ['a/config.js'],
@@ -2043,7 +2054,7 @@ describe('portable entries', () => {
     ).toBeNull();
   });
 
-  it('should check probed paths in a copy of the workspace', async () => {
+  it('should check probed paths where the workspace is restored', async () => {
     const original = join(dir, 'original');
     mkdirSync(original, { recursive: true });
     writeFileSync(join(original, 'config.js'), 'one');
@@ -2058,13 +2069,11 @@ describe('portable entries', () => {
       true
     );
 
-    const copy = join(dir, 'copy');
-    cpSync(original, copy, { recursive: true });
-    root.current = copy;
+    restore(original);
     const cache = new CreateNodesCache(name, 0, 'plugin');
     expect(await cache.lookup(['config.js'], context)).toEqual([]);
 
-    writeFileSync(join(copy, 'FLAG'), '');
+    writeFileSync(join(original, 'FLAG'), '');
     expect(await cache.lookup(['config.js'], context)).toBeNull();
   });
 
