@@ -1,11 +1,12 @@
 use super::*;
 
 /// Answers the schedule from what the host reported up front
-pub(super) struct StaticOracle<'a> {
-    pub(super) graph: &'a IndexedTaskGraph,
-    pub(super) statics: &'a [TaskStatic],
-    pub(super) rows: Option<&'a dyn TaskRows>,
-    pub(super) holds: &'a mut Vec<String>,
+pub struct StaticOracle<'a> {
+    pub graph: &'a IndexedTaskGraph,
+    pub statics: &'a [TaskStatic],
+    /// Readiness of a producer outside the task graph
+    pub readiness_elsewhere: &'a dyn Fn(&str) -> Option<TaskReadiness>,
+    pub holds: &'a mut Vec<String>,
 }
 
 impl StaticOracle<'_> {
@@ -36,9 +37,7 @@ impl ScheduleOracle for StaticOracle<'_> {
     }
 
     fn readiness_elsewhere(&mut self, producer_id: &str) -> anyhow::Result<Option<TaskReadiness>> {
-        Ok(self
-            .rows
-            .and_then(|rows| rows.readiness(producer_id).ok().flatten()))
+        Ok((self.readiness_elsewhere)(producer_id))
     }
 
     fn on_readiness_hold(&mut self, producer_id: &str) -> anyhow::Result<()> {
