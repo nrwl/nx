@@ -14,8 +14,67 @@ const SEED = 1;
 const EXEC_PATH = '/node/bin/node';
 const WIN32_EXEC_PATH = 'C:\\node\\node.exe';
 
+/**
+ * What `runCommands` would run without `usePty`, from its own helpers:
+ * `runCommands` is not built to return a plan. Undefined with `usePty`, or
+ * with neither `command` nor `commands` set.
+ */
+function planPlainCommands(rc, options, taskId, root, baseEnv, warn) {
+  if (options.usePty) return undefined;
+  const commands =
+    options.command !== undefined ? [options.command] : options.commands;
+  if (!commands) return undefined;
+  const cwd = rc.calculateCwd(options.cwd, { root });
+  let env;
+  const childEnv = () =>
+    (env ??= rc.processEnv(
+      options.color,
+      cwd,
+      options.env ?? {},
+      options.envFile,
+      baseEnv
+    ));
+  const warnings = [];
+  const normalized = rc.normalizeOptions(options, childEnv, taskId, (m) =>
+    warnings.push(m)
+  );
+  rc.checkParallelOnlyOptions(normalized);
+  const styles = normalized.commands.map(
+    ({ prefix, prefixColor, color, bgColor }) => ({
+      // Run-commands tests it for truth; the schema's enums reject empty colors
+      prefix: prefix || undefined,
+      prefixColor,
+      color,
+      bgColor,
+    })
+  );
+  warnings.forEach((m) => warn(m));
+  const plainEnv = {};
+  // `runCommands` builds no env for no commands
+  const builtEnv = normalized.commands.length > 0 ? childEnv() : {};
+  for (const [key, value] of Object.entries(builtEnv)) {
+    if (value !== undefined) plainEnv[key] = String(value);
+  }
+  return {
+    commands: normalized.commands.map((c) => c.command),
+    // Colors are off: `RunningNodeProcess` dims the `> `
+    headers: normalized.commands.map((c) => '> ' + c.command + '\r\n\r\n'),
+    cwd,
+    env: plainEnv,
+    // `normalizeOptions` sets it for a lone `command`
+    parallel: !!normalized.parallel,
+    tty: options.tty,
+    styles,
+    readyWhen: normalized.readyWhenStatus.map((s) => s.stringToMatch),
+  };
+}
+
+/**
+ * `runCommands` holds `normalizeOptions` and `checkParallelOnlyOptions` from
+ * run-commands.impl, and `calculateCwd` and `processEnv` from running-tasks.
+ */
 function generate(
-  { combineOptionsForExecutor, schema, planPlainCommands },
+  { combineOptionsForExecutor, schema, runCommands },
   count = COUNT,
   seed0 = SEED,
   win32 = false
@@ -249,6 +308,7 @@ function generate(
       );
       const warnings = [];
       const p = planPlainCommands(
+        runCommands,
         { ...combined, usePty: false, streamOutput: false },
         'proj:t',
         root ?? defaultRoot,
@@ -434,8 +494,12 @@ if (require.main === module) {
   const { normalizeExecutorSchema } = require(
     `${dist}/command-line/run/executor-utils.js`
   );
-  const impl = `${dist}/executors/run-commands/run-commands.impl.js`;
-  let { planPlainCommands } = require(impl);
+  const dir = `${dist}/executors/run-commands`;
+  const loadRunCommands = () => ({
+    ...require(`${dir}/run-commands.impl.js`),
+    ...require(`${dir}/running-tasks.js`),
+  });
+  let runCommands = loadRunCommands();
   const args = process.argv.slice(2);
   const win32 = args[0] === 'win32';
   if (win32) {
@@ -457,7 +521,7 @@ if (require.main === module) {
       )
         delete require.cache[key];
     }
-    ({ planPlainCommands } = require(impl));
+    runCommands = loadRunCommands();
     Object.defineProperty(process, 'platform', { value: 'win32' });
   }
   const schema = normalizeExecutorSchema(
@@ -465,7 +529,7 @@ if (require.main === module) {
   );
   const [count, seed] = args.map(Number);
   const { cases, ...rest } = generate(
-    { combineOptionsForExecutor, schema, planPlainCommands },
+    { combineOptionsForExecutor, schema, runCommands },
     count || undefined,
     seed || undefined,
     win32

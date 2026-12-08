@@ -1,5 +1,5 @@
-//! run-commands' `planPlainCommands`, for input its port reads exactly. Other
-//! input, such as an option named after a JS prototype member, fails the task.
+//! What run-commands runs without `usePty` (`planPlainCommands` in
+//! `fixtures/gen-corpus.js`), for input its port reads exactly. Other input, such as an option named after a JS prototype member, fails the task.
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;

@@ -4,9 +4,14 @@ import * as dotenv from 'dotenv';
 import { expand } from 'dotenv-expand';
 import { normalizeExecutorSchema } from '../../command-line/run/executor-utils';
 import {
+  checkParallelOnlyOptions,
   normalizeArgs,
-  planPlainCommands,
+  normalizeOptions,
 } from '../../executors/run-commands/run-commands.impl';
+import {
+  calculateCwd,
+  processEnv,
+} from '../../executors/run-commands/running-tasks';
 import { logger } from '../../utils/logger';
 import { combineOptionsForExecutor } from '../../utils/params';
 
@@ -47,13 +52,22 @@ describe('the corpora Rust replays', () => {
 
   // The corpus holds posix paths and PATH, which Node reads differently on Windows
   it.skipIf(process.platform === 'win32')(
-    'hold what planPlainCommands returns',
+    'hold what run-commands plans',
     () => {
       const {
         generate,
       } = require('./orchestrator/core/plan_commands/fixtures/gen-corpus.js');
       expect(
-        generate({ combineOptionsForExecutor, schema, planPlainCommands })
+        generate({
+          combineOptionsForExecutor,
+          schema,
+          runCommands: {
+            normalizeOptions,
+            checkParallelOnlyOptions,
+            calculateCwd,
+            processEnv,
+          },
+        })
       ).toEqual(corpus('orchestrator/core/plan_commands'));
     }
   );
