@@ -12,7 +12,9 @@ fn a_finished_task_frees_its_slot_before_its_post_run_steps_settle() {
 
 #[test]
 fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
-    use super::super::super::life_cycles::{LifeCycles, LifeCyclesOptions, tests::iso};
+    use crate::native::tasks::orchestrator::life_cycles::{
+        LifeCycles, LifeCyclesOptions, tests::iso,
+    };
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("run.json");
     let profile = dir.path().join("profile.json");
@@ -130,15 +132,17 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
     assert!(thread_names > 0, "{profile:#}");
 
     let summary = life_cycles
-        .performance_summary(super::super::super::life_cycles::PerformanceEnv {
-            hash_windows: vec![],
-            skip_nx_cache: false,
-            remote_cache_enabled: false,
-            cloud_opted_out: false,
-            is_ci: false,
-            distributing: false,
-            cores: 4.0,
-        })
+        .performance_summary(
+            crate::native::tasks::orchestrator::life_cycles::PerformanceEnv {
+                hash_windows: vec![],
+                skip_nx_cache: false,
+                remote_cache_enabled: false,
+                cloud_opted_out: false,
+                is_ci: false,
+                distributing: false,
+                cores: 4.0,
+            },
+        )
         .expect("a summary, from each task's start and end");
     assert_eq!(summary.parallel, 3.0);
     assert_eq!(summary.cache_hits, 1);
@@ -195,7 +199,7 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
 
 #[test]
 fn the_rust_life_cycles_hear_the_run_start() {
-    let (life_cycles, heard) = super::super::super::life_cycles::tests::hearing();
+    let (life_cycles, heard) = crate::native::tasks::orchestrator::life_cycles::tests::hearing();
     run_on(
         FakeHost {
             life_cycles: Some(life_cycles),
@@ -214,7 +218,7 @@ fn the_rust_life_cycles_hear_the_run_start() {
 
 #[test]
 fn the_rust_life_cycles_hear_a_batch_s_tasks_and_their_hashing() {
-    let (life_cycles, heard) = super::super::super::life_cycles::tests::hearing();
+    let (life_cycles, heard) = crate::native::tasks::orchestrator::life_cycles::tests::hearing();
     let host = FakeHost {
         life_cycles: Some(life_cycles),
         batch_worker: Some(batch_worker(
