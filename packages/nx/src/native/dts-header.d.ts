@@ -29,10 +29,6 @@ interface DaemonProjectGraph {
   readonly __brand: unique symbol;
 }
 
-interface TaskProcessRegistrar {
-  readonly __brand: unique symbol;
-}
-
 /**
  * @deprecated Use `expandFilesInputUsingContext` from
  * `nx/src/utils/workspace-context` instead. This will be removed in Nx 25.

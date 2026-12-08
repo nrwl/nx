@@ -4,7 +4,7 @@ import type { Readable } from 'stream';
 import { env as appendLocalEnv } from 'npm-run-path';
 import { isAbsolute, join } from 'path';
 import { ExecutorContext } from '../../config/misc-interfaces';
-import { IS_WASM, LogMatcher } from '../../native';
+import { IS_WASM, LogMatcher, registerTaskProcessStart } from '../../native';
 import {
   createPseudoTerminal,
   PseudoTerminal,
@@ -21,7 +21,6 @@ import {
 } from '../../tasks-runner/task-env';
 import { readEnv } from '../../tasks-runner/tokens';
 import type { Task } from '../../config/task-graph';
-import { registerTaskProcessStart } from '../../tasks-runner/task-io-service';
 import { hasExited, whenStdioClosed } from '../../utils/child-process';
 import { signalToCode } from '../../utils/exit-codes';
 import { output as cliOutput } from '../../utils/output';
@@ -463,7 +462,7 @@ export class SeriallyRunningTasks implements RunningTask {
       // Skip registration if we're in a forked executor - the fork wrapper already registered
       const pid = pseudoTtyProcess.getPid();
       if (pid && !process.env.NX_FORKED_TASK_EXECUTOR) {
-        registerTaskProcessStart(task, pid);
+        registerTaskProcessStart(task.id, pid, task.ultracache?.mode === 'off');
       }
 
       return pseudoTtyProcess;
@@ -588,7 +587,11 @@ class RunningNodeProcess implements RunningTask {
     // Register process for metrics collection
     // Skip registration if we're in a forked executor - the fork wrapper already registered
     if (this.childProcess.pid && !process.env.NX_FORKED_TASK_EXECUTOR) {
-      registerTaskProcessStart(this.task, this.childProcess.pid);
+      registerTaskProcessStart(
+        this.task.id,
+        this.childProcess.pid,
+        this.task.ultracache?.mode === 'off'
+      );
     }
 
     this.addListeners(commandConfig);
@@ -783,7 +786,7 @@ export async function runSingleCommandWithPseudoTerminal(
   // Skip registration if we're in a forked executor - the fork wrapper already registered
   const pid = pseudoTtyProcess.getPid();
   if (pid && !process.env.NX_FORKED_TASK_EXECUTOR) {
-    registerTaskProcessStart(task, pid);
+    registerTaskProcessStart(task.id, pid, task.ultracache?.mode === 'off');
   }
 
   registerProcessListener(pseudoTtyProcess, pseudoTerminal);

@@ -9,6 +9,7 @@ import { pruneTaskGraph } from './prune-task-graph';
 import { stripIndents } from '../utils/strip-indents';
 import { BatchMessageType } from './batch/batch-messages';
 import { DefaultTasksRunnerOptions } from './default-tasks-runner';
+import { registerTaskProcessStart } from '../native';
 import { getProcessMetricsService } from './process-metrics-service';
 import {
   createPseudoTerminal as createPseudoTerminalWithShutdown,
@@ -21,7 +22,6 @@ import {
   NodeChildProcessWithNonDirectOutput,
 } from './running-tasks/node-child-process';
 import { RunningTask } from './running-tasks/running-task';
-import { registerTaskProcessStart } from './task-io-service';
 import { Batch } from './tasks-schedule';
 import { getCliPath, getPrintableCommandArgsForTask } from './utils';
 
@@ -259,7 +259,7 @@ export class ForkedProcessTaskRunner {
     // Register forked process for metrics collection
     const pid = p.getPid();
     if (pid) {
-      registerTaskProcessStart(task, pid);
+      registerTaskProcessStart(task.id, pid, task.ultracache?.mode === 'off');
     }
 
     p.send({
@@ -320,7 +320,11 @@ export class ForkedProcessTaskRunner {
 
       // Register forked process for metrics collection
       if (p.pid) {
-        registerTaskProcessStart(task, p.pid);
+        registerTaskProcessStart(
+          task.id,
+          p.pid,
+          task.ultracache?.mode === 'off'
+        );
       }
 
       // Send message to run the executor
@@ -387,7 +391,11 @@ export class ForkedProcessTaskRunner {
 
       // Register forked process for metrics collection
       if (p.pid) {
-        registerTaskProcessStart(task, p.pid);
+        registerTaskProcessStart(
+          task.id,
+          p.pid,
+          task.ultracache?.mode === 'off'
+        );
       }
 
       const cp = new NodeChildProcessWithDirectOutput(p, temporaryOutputPath);

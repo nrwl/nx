@@ -1,4 +1,4 @@
-use crate::native::metrics::collector::TaskProcessRegistrar;
+use crate::native::metrics::collector::process_metrics;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -354,9 +354,8 @@ impl NativeTaskOrchestrator {
             &External<TaskGraph>,
         >,
         #[napi(ts_arg_type = "(call: HostCall) => Promise<any>")] host: HostFn,
-        #[napi(ts_arg_type = "ExternalObject<TaskProcessRegistrar> | null")] task_processes: Option<
-            &External<TaskProcessRegistrar>,
-        >,
+        // Off in a forked executor, whose parent registers its processes
+        register_task_processes: bool,
         tui: Option<&crate::native::tui::lifecycle::AppLifeCycle>,
         life_cycles: Option<&crate::native::tasks::orchestrator::life_cycles::NativeLifeCycles>,
     ) -> Result<Self> {
@@ -404,7 +403,8 @@ impl NativeTaskOrchestrator {
             })
             .collect();
         let config = OrchestratorConfig {
-            task_processes: task_processes.map(|r| (**r).clone()),
+            task_processes: register_task_processes
+                .then(|| process_metrics().task_process_registrar()),
             notify_task_pids: options.notify_task_pids,
             parallel: options.parallel as usize,
             bail: options.bail,
