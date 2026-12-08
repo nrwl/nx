@@ -288,7 +288,9 @@ public class AnalyzerSmokeTests : IDisposable
         var targets = project.GetProperty("targets").EnumerateObject().ToDictionary(p => p.Name, p => p.Value);
 
         Assert.Equal(new[] { "{projectRoot}/bin", "{projectRoot}/obj" }, Outputs(targets, "build"));
-        Assert.Equal("""{"technologies":["dotnet","C#"]}""", project.GetProperty("metadata").GetRawText());
+        var metadata = project.GetProperty("metadata");
+        Assert.Equal("""["dotnet","C#"]""", metadata.GetProperty("technologies").GetRawText());
+        Assert.False(metadata.TryGetProperty("targetGroups", out _));
     }
 
     [Fact]
