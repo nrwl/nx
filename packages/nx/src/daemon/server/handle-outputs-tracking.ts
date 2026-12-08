@@ -1,4 +1,3 @@
-import type { DaemonRequestOf } from '../generated/daemon-messages';
 import {
   outputsHashesMatchBatch,
   recordOutputsHashBatch,
