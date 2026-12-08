@@ -464,7 +464,7 @@ export class SeriallyRunningTasks implements RunningTask {
       // Skip registration if we're in a forked executor - the fork wrapper already registered
       const pid = pseudoTtyProcess.getPid();
       if (pid && !process.env.NX_FORKED_TASK_EXECUTOR) {
-        registerTaskProcessStart(task.id, pid, task.ultracache?.mode === 'off');
+        registerTaskProcessStart(task, pid);
       }
 
       return pseudoTtyProcess;
@@ -589,11 +589,7 @@ class RunningNodeProcess implements RunningTask {
     // Register process for metrics collection
     // Skip registration if we're in a forked executor - the fork wrapper already registered
     if (this.childProcess.pid && !process.env.NX_FORKED_TASK_EXECUTOR) {
-      registerTaskProcessStart(
-        this.task.id,
-        this.childProcess.pid,
-        this.task.ultracache?.mode === 'off'
-      );
+      registerTaskProcessStart(this.task, this.childProcess.pid);
     }
 
     this.addListeners(commandConfig);
@@ -788,7 +784,7 @@ export async function runSingleCommandWithPseudoTerminal(
   // Skip registration if we're in a forked executor - the fork wrapper already registered
   const pid = pseudoTtyProcess.getPid();
   if (pid && !process.env.NX_FORKED_TASK_EXECUTOR) {
-    registerTaskProcessStart(task.id, pid, task.ultracache?.mode === 'off');
+    registerTaskProcessStart(task, pid);
   }
 
   registerProcessListener(pseudoTtyProcess, pseudoTerminal);

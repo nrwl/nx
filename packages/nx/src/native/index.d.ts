@@ -2056,7 +2056,7 @@ export declare function registerTaskProcess(taskId: string, pid: number): void
  * registers the process for metrics either way: the opt-out covers reporting,
  * not the cleanup and orphan reaping metrics drive
  */
-export declare function registerTaskProcessStart(taskId: string, pid: number, ultracacheOff: boolean): void
+export declare function registerTaskProcessStart(task: StartedTask, pid: number): void
 
 export declare function remove(src: string): void
 
@@ -2176,6 +2176,17 @@ export interface SocketDirDetails {
   remedies: Array<string>
   /** Every refusal as one sentence, for `--verbose`. */
   refusalDetails?: string
+}
+
+/** The parts of a `Task` `registerTaskProcessStart` reads */
+export interface StartedTask {
+  id: string
+  ultracache?: StartedTaskUltracache
+}
+
+/** A string, not `UltracacheMode`, so an unknown mode records as JS did */
+export interface StartedTaskUltracache {
+  mode?: string
 }
 
 /** Idempotent */
