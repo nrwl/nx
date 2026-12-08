@@ -1,0 +1,1402 @@
+//! Hashing in Rust, run-commands plans, legacy forks and task envs
+
+use super::*;
+
+#[test]
+fn tasks_without_a_custom_hasher_hash_in_rust() {
+    let cache = Arc::new(FakeCache::default());
+    let hashing = Arc::new(FakeHashing::default());
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::write(workspace.path().join(".env"), "ROOT=r").unwrap();
+    std::fs::write(workspace.path().join(".env.t"), "C=$A").unwrap();
+    let host = FakeHost {
+        hashing: Some(Arc::clone(&hashing)),
+        workspace: Some(workspace.path().into()),
+        process_env: vars(&[("A", "1"), ("ROOT", "r"), ("NX_LOAD_DOT_ENV_FILES", "true")]),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::clone(&cache),
+        true,
+        false,
+        &[("unhashed", NONE), ("custom", NONE)],
+        2,
+        false,
+    );
+    let log = host.log.borrow();
+    assert!(!log.iter().any(|call| call.starts_with("taskEnvs")));
+    position(&log, "setTaskHashes unhashed");
+    position(&log, "hashTasks custom");
+
+    // `createHashDetails`: the command hash folds into the planned hash
+    let value = crate::native::hasher::hash_array(vec![
+        Some("p-unhashed".to_string()),
+        Some("cmd-unhashed".to_string()),
+    ]);
+    assert_eq!(
+        *host.set_hashes.borrow(),
+        [json!({
+            "taskId": "unhashed",
+            "value": value,
+            "command": "cmd-unhashed",
+            "details": { "node": "v" },
+        })]
+    );
+    // The root `.env` is unloaded, then loaded again as one of the task's
+    assert_eq!(
+        hashing.envs.lock().unwrap()["unhashed"],
+        vars(&[
+            ("A", "1"),
+            ("C", "1"),
+            ("ROOT", "r"),
+            ("NX_LOAD_DOT_ENV_FILES", "true")
+        ])
+    );
+    let mut puts = cache.puts.lock().unwrap().clone();
+    puts.sort();
+    let mut expected = vec!["js-custom".to_string(), value];
+    expected.sort();
+    assert_eq!(puts, expected);
+}
+
+#[test]
+fn rust_plans_the_run_commands_tasks_it_reads_exactly_and_fails_the_rest() {
+    let workspace = tempfile::tempdir().unwrap();
+    let input = |unparsed: &str| {
+        format!(
+            r#"{{ "overrides": {{ "__overrides_unparsed__": {unparsed} }},
+                 "options": {{ "command": "echo $NX_TASK_TARGET_PROJECT {{args.x}}" }} }}"#
+        )
+    };
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        process_env: vars(&[("PATH", "/usr/bin:/bin")]),
+        run_commands_options: HashMap::from([
+            ("b".to_string(), input(r#"["--x=1"]"#)),
+            // yargs reads this key off a JS object
+            ("c".to_string(), input(r#"["--constructor"]"#)),
+        ]),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE), ("b", NONE), ("c", NONE)],
+        1,
+        false,
+    );
+    let log = host.log.take();
+    assert!(
+        started(&log, "b") < position(&log, "postRunSteps b"),
+        "{log:#?}"
+    );
+    let results = post_run_results(&host);
+    let (failed, _) = &results["c"];
+    assert_eq!(failed["status"], "failure");
+    let output = failed["terminalOutput"].as_str().unwrap();
+    assert!(
+        output.contains(&cannot_run_message(
+            "c",
+            "JS looks 'constructor' up on objects' prototypes"
+        )),
+        "{output:?}"
+    );
+    let (result, _) = &results["b"];
+    assert_eq!(result["status"], "success");
+    assert!(
+        result["terminalOutput"]
+            .as_str()
+            .unwrap()
+            .ends_with("echo $NX_TASK_TARGET_PROJECT 1\r\n\r\nb 1\n"),
+        "{result}"
+    );
+}
+
+#[test]
+fn rust_plans_a_run_commands_task_it_dispatches_without_a_plan() {
+    // Whatever the command runner
+    for process_env in [vars(&[]), vars(&[("NX_NATIVE_COMMAND_RUNNER", "false")])] {
+        let workspace = tempfile::tempdir().unwrap();
+        let host = FakeHost {
+            workspace: Some(workspace.path().into()),
+            process_env,
+            run_commands_options: HashMap::from([(
+                "a".to_string(),
+                r#"{ "overrides": {}, "options": { "command": "echo a" } }"#.to_string(),
+            )]),
+            ..Default::default()
+        };
+        let host = run_on(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+        let log = host.log.take();
+        position(&log, "startTasks a");
+        let (result, _) = &post_run_results(&host)["a"];
+        assert_eq!(result["status"], "success");
+    }
+}
+
+#[test]
+fn rust_runs_a_run_commands_task_with_no_commands() {
+    let workspace = tempfile::tempdir().unwrap();
+    let options = |o: &str| format!(r#"{{ "overrides": {{}}, "options": {o} }}"#);
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        run_commands_options: HashMap::from([
+            ("a".to_string(), options(r#"{ "commands": [] }"#)),
+            // Its env, with the file it cannot read, is never built
+            (
+                "b".to_string(),
+                options(
+                    r#"{ "commands": [], "parallel": true, "readyWhen": ["up"],
+                         "envFile": "missing.env" }"#,
+                ),
+            ),
+        ]),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE), ("b", NONE)],
+        2,
+        false,
+    );
+    host.log.take();
+    let results = post_run_results(&host);
+    for id in ["a", "b"] {
+        let result = &results[id].0;
+        assert_eq!(
+            (&result["code"], &result["terminalOutput"]),
+            (&json!(0), &json!("")),
+            "{result}"
+        );
+    }
+}
+
+#[test]
+fn a_noop_task_starts_and_prints_nothing() {
+    let run = |id: &str| {
+        let host = run_on(
+            FakeHost::default(),
+            Arc::default(),
+            true,
+            false,
+            &[(id, NONE)],
+            1,
+            false,
+        );
+        host.log.take();
+        host
+    };
+    let host = run("noop");
+    assert!(calls_of(&host, "printPlannedOutput").is_empty());
+    let [post_run] = host.post_runs.take().try_into().unwrap();
+    assert_eq!(post_run["exited"], Value::Null);
+    let result = &post_run["results"][0];
+    assert_eq!(
+        (&result["code"], &result["terminalOutput"]),
+        (&json!(0), &json!(""))
+    );
+    // Its exit stops the run, as a server's does
+    let host = run("serve-noop");
+    assert_eq!(
+        calls_of(&host, "continuousTaskOutput"),
+        [json!({
+            "taskId": "serve-noop", "code": 0, "terminalOutput": "",
+            "readinessFailure": null, "print": false, "writtenByChild": false
+        })]
+    );
+}
+
+#[test]
+fn a_fork_gets_a_pty_where_forks_on_pseudo_terminal_gives_one() {
+    let pty = |c: &mut OrchestratorConfig| c.pty_supported = true;
+    let initiated = |c: &mut OrchestratorConfig| {
+        c.pty_supported = true;
+        c.initiating_project = Some("streamed".into());
+    };
+    let tui = |c: &mut OrchestratorConfig| {
+        c.pty_supported = true;
+        c.tui_enabled = true;
+    };
+    let logged = Some("run streamed:t --a".to_string());
+    // `disablePseudoTerminal` without an initiating project
+    let (plan, printed) = planned_fork("streamed", &[], pty);
+    assert!(!plan.pty && plan.stream_output && plan.command_label.is_none());
+    assert_eq!(printed, logged);
+    let (plan, printed) = planned_fork("streamed", &[], initiated);
+    assert!(plan.pty);
+    assert_eq!(plan.command_label.as_deref(), Some("nx run streamed:t --a"));
+    assert_eq!(printed, None);
+    // Prefixed lines need pipes
+    let (plan, printed) = planned_fork("streamed", &[("NX_PREFIX_OUTPUT", "true")], initiated);
+    assert!(!plan.pty);
+    assert_eq!(plan.prefix.as_deref(), Some("streamed"));
+    assert_eq!(printed, logged);
+    // The TUI shows every task on a pty, and streams none
+    let (plan, printed) = planned_fork("a", &[("NX_PREFIX_OUTPUT", "true")], tui);
+    assert!(plan.pty && !plan.stream_output && plan.prefix.is_none());
+    assert_eq!(plan.command_label.as_deref(), Some("nx run a:t --a"));
+    assert_eq!(printed, None);
+    let (plan, printed) = planned_fork("a", &[], |c| c.tui_enabled = true);
+    assert!(!plan.pty && plan.command_label.is_none() && printed.is_none());
+    let (plan, printed) = planned_fork("a", &[], initiated);
+    assert!(!plan.pty && plan.command_label.is_none() && printed.is_none());
+}
+
+#[test]
+fn prints_the_command_as_get_printable_command_args_for_task_does() {
+    let task = |target: &str, configuration: Option<&str>| OrchestratorTask {
+        id: String::new(),
+        project: "p".into(),
+        target: target.into(),
+        configuration: configuration.map(Into::into),
+        project_root: None,
+        continuous: false,
+        parallelism: true,
+        cache: false,
+        outputs: vec![],
+    };
+    let json = r#"{"overrides":{"__overrides_unparsed__":["--a=1","b c"]}}"#;
+    assert_eq!(
+        super::super::printable_command(&task("a:b", Some("prod")), json).as_deref(),
+        Some(r#"run p:"a:b":prod --a=1 b c"#)
+    );
+    assert_eq!(
+        super::super::printable_command(&task("t", Some("")), json).as_deref(),
+        Some("run p:t --a=1 b c")
+    );
+    // JS spreads what it finds, or throws
+    for (unparsed, printed) in [
+        (r#""""#, "run p:t"),
+        (r#""ab""#, "run p:t a b"),
+        (
+            r#"[1, null, true, [2, null], {}]"#,
+            "run p:t 1  true 2, [object Object]",
+        ),
+    ] {
+        let json = format!(r#"{{"overrides":{{"__overrides_unparsed__":{unparsed}}}}}"#);
+        assert_eq!(
+            super::super::printable_command(&task("t", None), &json).as_deref(),
+            Some(printed),
+            "{json}"
+        );
+    }
+    for json in [
+        r#"{"overrides":{}}"#,
+        r#"{"overrides":{"__overrides_unparsed__":1}}"#,
+    ] {
+        assert_eq!(
+            super::super::printable_command(&task("t", None), json),
+            None,
+            "{json}"
+        );
+    }
+    assert_eq!(
+        super::super::logged_command("run p:t --a", true),
+        "\n\x1b[2m> \x1b[22m\x1b[2mnx run\x1b[22m p:t --a\n\n"
+    );
+    assert_eq!(
+        super::super::logged_command("run p:t --a", false),
+        "\n> nx run p:t --a\n\n"
+    );
+}
+
+#[test]
+fn rust_logs_run_commands_warnings_after_the_command() {
+    let warning = |id: &str| {
+        format!(
+            "Option \"obj\" was not forwarded to the command for {id} because its value is an object or array. Use \"args\" to pass extra values to the command."
+        )
+    };
+    let options = r#"{ "overrides": { "__overrides_unparsed__": [] }, "options": { "command": "echo hi", "obj": { "x": 1 } } }"#;
+    for id in ["streamed", "quiet", "serve-streamed-here"] {
+        let workspace = tempfile::tempdir().unwrap();
+        let host = FakeHost {
+            workspace: Some(workspace.path().into()),
+            process_env: vars(&[("PATH", "/usr/bin:/bin")]),
+            run_commands_options: HashMap::from([(id.to_string(), options.to_string())]),
+            ..Default::default()
+        };
+        let host = run_on(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
+        let calls: Vec<(String, Value)> = host.calls.borrow().clone();
+        let printed: Vec<Value> = calls
+            .iter()
+            .filter(|(k, p)| k == "log" || (k == "writeTaskOutput" && p["chunk"] != "hi\n"))
+            .map(|(_, p)| p.get("chunk").cloned().unwrap_or_else(|| p.clone()))
+            .collect();
+        let logged = json!({ "message": warning(id), "error": false, "warning": true });
+        let want = match id {
+            "quiet" => vec![logged],
+            _ => vec![
+                json!(format!("\n> nx run {id}:t\n\n")),
+                logged,
+                json!("> echo hi\r\n\r\n"),
+            ],
+        };
+        assert_eq!(printed, want, "{id}");
+    }
+}
+
+#[test]
+fn a_run_commands_task_fails_with_what_js_throws() {
+    let ready_when = "ERROR: Bad executor config for run-commands - \"readyWhen\" can only be used when \"parallel=true\".";
+    let schema = "Property 'parallel' does not match the schema. 'yes' should be a 'boolean'.";
+    let cases = [
+        // `runCommands` throws after the command and `normalizeOptions`' warning
+        (
+            r#"{ "commands": ["a"], "readyWhen": "up", "parallel": false, "obj": {} }"#,
+            ready_when,
+            format!("Error: {ready_when}"),
+        ),
+        // A `SchemaError` has no stack, and comes before the command
+        (
+            r#"{ "command": "echo", "parallel": "yes" }"#,
+            schema,
+            schema.to_string(),
+        ),
+    ];
+    for (options, message, output) in cases {
+        for id in ["streamed", "quiet", "serve-streamed-here"] {
+            let workspace = tempfile::tempdir().unwrap();
+            let input = format!(
+                r#"{{ "overrides": {{ "__overrides_unparsed__": [] }}, "options": {options} }}"#
+            );
+            let host = FakeHost {
+                workspace: Some(workspace.path().into()),
+                process_env: vars(&[("PATH", "/usr/bin:/bin")]),
+                run_commands_options: HashMap::from([(id.to_string(), input)]),
+                ..Default::default()
+            };
+            let host = run_on(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
+            let calls: Vec<(String, Value)> = host.calls.borrow().clone();
+            let printed: Vec<Value> = calls
+                .iter()
+                .filter(|(k, _)| k == "log" || k == "writeTaskOutput")
+                .map(|(_, p)| p.get("chunk").cloned().unwrap_or_else(|| p.clone()))
+                .collect();
+            let mut want = vec![];
+            if message == ready_when {
+                if id != "quiet" {
+                    want.push(json!(format!("\n> nx run {id}:t\n\n")));
+                }
+                want.push(json!({
+                    "message": format!("Option \"obj\" was not forwarded to the command for {id} because its value is an object or array. Use \"args\" to pass extra values to the command."),
+                    "error": false,
+                    "warning": true
+                }));
+            }
+            want.push(json!({ "message": message, "error": true }));
+            assert_eq!(printed, want, "{id}");
+            assert!(calls_of(&host, "printPlannedOutput").is_empty());
+            if id == "serve-streamed-here" {
+                assert_eq!(
+                    calls_of(&host, "continuousTaskOutput"),
+                    [json!({
+                        "taskId": id, "code": 1, "terminalOutput": output,
+                        "readinessFailure": null, "print": false, "writtenByChild": false
+                    })]
+                );
+            } else {
+                // As a noop's, its exit prints nothing
+                let [post_run] = host.post_runs.take().try_into().unwrap();
+                assert_eq!(post_run["exited"], Value::Null, "{id}");
+                let result = &post_run["results"][0];
+                assert_eq!(
+                    (&result["code"], &result["terminalOutput"]),
+                    (&json!(1), &json!(output)),
+                    "{id}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_run_commands_task_reports_a_missing_env_file_as_its_run_does() {
+    for parallel in [false, true] {
+        for id in ["streamed", "quiet", "serve-streamed-here"] {
+            let workspace = tempfile::tempdir().unwrap();
+            let missing = workspace.path().join("missing.env");
+            let options = json!({
+                "overrides": { "__overrides_unparsed__": [] },
+                "options": { "commands": ["echo a", "echo b"], "parallel": parallel, "envFile": missing }
+            });
+            let host = FakeHost {
+                workspace: Some(workspace.path().into()),
+                process_env: vars(&[("PATH", "/usr/bin:/bin")]),
+                run_commands_options: HashMap::from([(id.to_string(), options.to_string())]),
+                ..Default::default()
+            };
+            let host = run_on(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
+            let calls: Vec<(String, Value)> = host.calls.borrow().clone();
+            let message = format!(
+                "ENOENT: no such file or directory, open '{}'",
+                missing.display()
+            );
+            let mut want = vec![];
+            if id != "quiet" {
+                want.push(json!({ "chunk": format!("\n> nx run {id}:t\n\n"), "stderr": false }));
+            }
+            // Parallel commands build it in `runCommands`' `try`, serial ones in their run
+            let (output, printed) = if parallel {
+                let thrown = format!("ERROR: Something went wrong in run-commands - {message}");
+                want.push(json!({ "message": thrown, "error": true }));
+                (format!("Error: {thrown}"), false)
+            } else {
+                if id != "quiet" {
+                    want.push(json!({ "chunk": message, "stderr": true }));
+                }
+                (message.clone(), true)
+            };
+            let printed_calls: Vec<Value> = calls
+                .iter()
+                .filter(|(k, _)| k == "log" || k == "writeTaskOutput")
+                .map(|(_, p)| p.clone())
+                .collect();
+            assert_eq!(printed_calls, want, "{id} {parallel}");
+            if id == "serve-streamed-here" {
+                assert_eq!(
+                    calls_of(&host, "continuousTaskOutput"),
+                    [json!({
+                        "taskId": id, "code": 1, "terminalOutput": output,
+                        "readinessFailure": null, "print": printed, "writtenByChild": false
+                    })]
+                );
+            } else {
+                let [post_run] = host.post_runs.take().try_into().unwrap();
+                let exited = if printed { json!(id) } else { Value::Null };
+                assert_eq!(post_run["exited"], exited, "{id} {parallel}");
+                let result = &post_run["results"][0];
+                assert_eq!(
+                    (&result["code"], &result["terminalOutput"]),
+                    (&json!(1), &json!(output)),
+                    "{id} {parallel}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_missing_env_file_keeps_the_warnings_and_prefix_of_its_run() {
+    let printed = |parallel: bool, env: &[(&str, &str)]| {
+        let workspace = tempfile::tempdir().unwrap();
+        let missing = workspace.path().join("missing.env");
+        let options = json!({
+            "overrides": { "__overrides_unparsed__": [] },
+            "options": {
+                "commands": ["echo a", "echo b"], "parallel": parallel,
+                "envFile": missing, "obj": {}
+            }
+        });
+        let mut process_env = vec![("PATH", "/usr/bin:/bin")];
+        process_env.extend(env);
+        let host = FakeHost {
+            workspace: Some(workspace.path().into()),
+            process_env: vars(&process_env),
+            run_commands_options: HashMap::from([("streamed".into(), options.to_string())]),
+            ..Default::default()
+        };
+        let host = run_on(
+            host,
+            Arc::default(),
+            false,
+            false,
+            &[("streamed", NONE)],
+            1,
+            false,
+        );
+        let message = format!(
+            "ENOENT: no such file or directory, open '{}'",
+            missing.display()
+        );
+        let calls: Vec<Value> = host
+            .calls
+            .borrow()
+            .iter()
+            .filter(|(k, _)| k == "log" || k == "writeTaskOutput")
+            .map(|(_, p)| p.clone())
+            .collect();
+        (calls, message)
+    };
+    // `runCommands` warns before its `try` builds the env
+    let (calls, message) = printed(true, &[]);
+    let warned = calls.iter().position(|c| c.to_string().contains("obj"));
+    let thrown = calls
+        .iter()
+        .position(|c| c["message"].as_str().is_some_and(|m| m.ends_with(&message)));
+    assert!(warned.is_some() && warned < thrown, "{calls:#?}");
+    // `SeriallyRunningTasks` writes it through its prefixer
+    let (calls, message) = printed(false, &[("NX_PREFIX_OUTPUT", "true")]);
+    assert!(
+        calls.contains(&json!({ "chunk": format!("streamed: {message}\n"), "stderr": false })),
+        "{calls:#?}"
+    );
+}
+
+#[test]
+fn run_commands_throws_an_env_error_only_where_its_try_builds_the_env() {
+    let (_, o) = configured(|c| c.pty_supported = true);
+    let serve = o.task_idx("serve").unwrap();
+    let thrown = |commands: usize, parallel: bool, is_last_task: bool| {
+        let plan = TaskPlan::Commands(super::super::CommandsPlan {
+            commands: vec!["true".into(); commands],
+            headers: vec![String::new(); commands],
+            cwd: String::new(),
+            env: HashMap::new(),
+            stream_output: false,
+            parallel,
+            tty: None,
+            styles: Vec::new(),
+            ready_when: Vec::new(),
+            prefix: None,
+            warnings: Vec::new(),
+            env_error: Some("E".into()),
+        });
+        matches!(
+            o.throw_env_error(serve, plan, is_last_task),
+            TaskPlan::Thrown { .. }
+        )
+    };
+    // A lone pty command
+    assert!(thrown(1, false, true));
+    assert!(!thrown(2, false, true));
+    assert!(!thrown(1, false, false));
+    // Parallel commands
+    assert!(thrown(2, true, true));
+    assert!(thrown(1, true, false));
+}
+
+#[test]
+fn a_verbose_run_logs_the_env_error_before_run_commands_wraps_it() {
+    let workspace = tempfile::tempdir().unwrap();
+    let missing = workspace.path().join("missing.env");
+    let options = json!({
+        "overrides": { "__overrides_unparsed__": [] },
+        "options": { "commands": ["echo a", "echo b"], "envFile": missing }
+    });
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        process_env: vars(&[("PATH", "/usr/bin:/bin"), ("NX_VERBOSE_LOGGING", "true")]),
+        run_commands_options: HashMap::from([("quiet".to_string(), options.to_string())]),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("quiet", NONE)],
+        1,
+        false,
+    );
+    let message = format!(
+        "ENOENT: no such file or directory, open '{}'",
+        missing.display()
+    );
+    assert_eq!(
+        calls_of(&host, "log"),
+        [
+            json!({ "message": format!("Error: {message}"), "error": true }),
+            json!({
+                "message": format!("Error: ERROR: Something went wrong in run-commands - {message}"),
+                "error": true
+            }),
+        ]
+    );
+}
+
+#[test]
+fn a_streamed_run_commands_task_logs_its_command_after_start_tasks() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        process_env: vars(&[("PATH", "/usr/bin:/bin")]),
+        run_commands_options: HashMap::from([(
+            "streamed".to_string(),
+            r#"{ "overrides": { "__overrides_unparsed__": ["--x"] }, "options": { "command": "echo hi" } }"#
+                .to_string(),
+        )]),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("streamed", NONE)],
+        1,
+        false,
+    );
+    let calls: Vec<(String, Value)> = host.calls.borrow().clone();
+    let started = calls.iter().position(|(k, _)| k == "startTasks").unwrap();
+    let written: Vec<(usize, &Value)> = calls
+        .iter()
+        .enumerate()
+        .filter(|(_, (k, _))| k == "writeTaskOutput")
+        .map(|(i, (_, payload))| (i, payload))
+        .collect();
+    assert!(written[0].0 > started, "{calls:#?}");
+    assert_eq!(
+        written
+            .iter()
+            .map(|(_, w)| w["chunk"].clone())
+            .collect::<Vec<_>>(),
+        [
+            json!("\n> nx run streamed:t --x\n\n"),
+            // run-commands' own header, and the args it forwards
+            json!("> echo hi --x\r\n\r\n"),
+            json!("hi --x\n"),
+        ]
+    );
+    assert_eq!(post_run_results(&host)["streamed"].0["status"], "success");
+}
+
+#[test]
+fn plans_tasks_under_a_tui_js_holds_and_drops_what_its_panes_would_get() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        process_env: vars(&[("PATH", "/usr/bin:/bin")]),
+        run_commands_options: HashMap::from([(
+            "a".to_string(),
+            r#"{ "overrides": { "__overrides_unparsed__": [] }, "options": { "command": "echo a", "obj": { "x": 1 } } }"#
+                .to_string(),
+        )]),
+        ..Default::default()
+    };
+    let (host, mut o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+    // No `AppLifeCycle` came with the TUI. JS's pane calls then reach no life
+    // cycle that takes them
+    Rc::get_mut(&mut o).unwrap().config.tui_enabled = true;
+    block_on(async {
+        o.init().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 0))
+            .await
+            .expect("the run finishes")
+            .unwrap();
+    });
+    // Its warning went to the TUI's pane in JS
+    assert_eq!(calls_of(&host, "log"), Vec::<Value>::new());
+    let [post_run] = host.post_runs.take().try_into().unwrap();
+    let result = &post_run["results"][0];
+    assert_eq!(
+        (&result["code"], &result["terminalOutput"]),
+        (&json!(0), &json!("> echo a\r\n\r\na\n"))
+    );
+}
+
+#[test]
+fn a_legacy_fork_with_pipes_runs_as_any_other_fork_does() {
+    let host = FakeHost {
+        process_env: legacy_runner(),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("fork", NONE)],
+        1,
+        false,
+    );
+    let result = &post_run_results(&host)["fork"].0;
+    assert_eq!(result["code"], 3);
+    let output = result["terminalOutput"].as_str().unwrap();
+    assert!(
+        output.contains("out\r\n\n") && output.contains("err\n"),
+        "{output:?}"
+    );
+    assert_eq!(host.post_runs.borrow()[0]["exited"], "fork");
+    // Only the legacy runner gives a fork a file to write
+    let dir = tempfile::tempdir().unwrap();
+    let tasks = [("fork-direct", NONE)];
+    let host = run_on(
+        FakeHost::default(),
+        cache_in(&dir),
+        false,
+        false,
+        &tasks,
+        1,
+        false,
+    );
+    assert_eq!(host.post_runs.borrow()[0]["exited"], "fork-direct");
+}
+
+#[test]
+fn a_legacy_fork_without_pipes_writes_its_own_output_which_nx_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = FakeHost {
+        process_env: legacy_runner(),
+        ..Default::default()
+    };
+    let tasks = [
+        ("fork-direct", NONE),
+        ("fork-direct-streamed", NONE),
+        ("fork-direct-ok", NONE),
+    ];
+    let host = run_on(host, cache_in(&dir), false, false, &tasks, 3, false);
+    let results = post_run_results(&host);
+    let quiet = "own stream= capture=true\n";
+    let streamed = "own stream=true capture=true\n";
+    assert_eq!(
+        (
+            &results["fork-direct"].0["code"],
+            &results["fork-direct"].0["terminalOutput"]
+        ),
+        (&json!(3), &json!(quiet))
+    );
+    assert_eq!(
+        results["fork-direct-streamed"].0["terminalOutput"],
+        streamed
+    );
+    // Printed as it exits, as the host prints none of them
+    let mut printed = calls_of(&host, "printTaskTerminalOutput");
+    printed.sort_by_key(|p| p["taskId"].to_string());
+    assert_eq!(
+        printed,
+        [
+            json!({ "taskId": "fork-direct", "status": "failure", "terminalOutput": quiet }),
+            json!({ "taskId": "fork-direct-ok", "status": "success", "terminalOutput": quiet }),
+        ]
+    );
+    assert!(
+        host.post_runs
+            .borrow()
+            .iter()
+            .all(|p| p["exited"].is_null())
+    );
+    assert_eq!(calls_of(&host, "sendToParent").len(), 3);
+    let written = calls_of(&host, "writeTaskOutput");
+    assert!(
+        written
+            .iter()
+            .any(|w| w.to_string().contains("run fork-direct-streamed:t")),
+        "{written:?}"
+    );
+    // It streamed to Nx's own stdout, not through Nx
+    assert!(
+        !written
+            .iter()
+            .any(|w| w.to_string().contains("direct-marker")),
+        "{written:?}"
+    );
+}
+
+#[test]
+fn a_legacy_fork_names_its_output_file_as_the_cache_does() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("terminalOutputs")).unwrap();
+    // A trailing slash, which `getTaskOutputsPath`'s join drops
+    let cache = Arc::new(FakeCache {
+        directory: Some(format!("{}/", dir.path().display())),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        process_env: legacy_runner(),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        cache,
+        false,
+        false,
+        &[("fork-direct", NONE)],
+        1,
+        false,
+    );
+    let result = &post_run_results(&host)["fork-direct"].0;
+    assert_eq!(result["terminalOutput"], "own stream= capture=true\n");
+}
+
+#[test]
+fn a_legacy_fork_that_cannot_start_prints_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = FakeHost {
+        process_env: legacy_runner(),
+        ..Default::default()
+    };
+    let tasks = [("fork-direct-missing", NONE)];
+    let host = run_on(host, cache_in(&dir), false, false, &tasks, 1, false);
+    let [printed] = calls_of(&host, "printTaskTerminalOutput")
+        .try_into()
+        .unwrap();
+    let output = printed["terminalOutput"].as_str().unwrap();
+    assert!(
+        output.starts_with("Error: spawn /nonexistent/node"),
+        "{output:?}"
+    );
+    assert_eq!(post_run_results(&host)["fork-direct-missing"].0["code"], 1);
+
+    // Streamed, the error goes out as the task's output, and is not printed
+    let host = FakeHost {
+        process_env: legacy_runner(),
+        ..Default::default()
+    };
+    let tasks = [("fork-direct-streamed-missing", NONE)];
+    let dir = tempfile::tempdir().unwrap();
+    let host = run_on(host, cache_in(&dir), false, false, &tasks, 1, false);
+    assert!(calls_of(&host, "printTaskTerminalOutput").is_empty());
+    let written = calls_of(&host, "writeTaskOutput");
+    assert!(
+        written
+            .iter()
+            .any(|w| w.to_string().contains("Error: spawn /nonexistent/node")),
+        "{written:?}"
+    );
+}
+
+#[test]
+fn a_legacy_fork_whose_output_file_cannot_be_read_fails_as_js_has_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = FakeHost {
+        process_env: legacy_runner(),
+        ..Default::default()
+    };
+    let tasks = [
+        ("fork-direct-unwritten", NONE),
+        ("fork-direct-killed", NONE),
+    ];
+    let host = run_on(host, cache_in(&dir), false, false, &tasks, 2, false);
+    let results = post_run_results(&host);
+    let mut logged = calls_of(&host, "log");
+    logged.sort_by_key(|l| l.to_string());
+    let mut expected = vec![];
+    for (id, code, signal) in [
+        ("fork-direct-killed", 143, "SIGTERM"),
+        ("fork-direct-unwritten", 3, "null"),
+    ] {
+        let path = dir.path().join("terminalOutputs").join(format!("h-{id}"));
+        let error = format!(
+            "ENOENT: no such file or directory, open '{}'",
+            path.display()
+        );
+        let (result, _) = &results[id];
+        assert_eq!(
+            (&result["code"], &result["terminalOutput"]),
+            (&json!(1), &json!(error))
+        );
+        expected.push(json!({
+            "message": format!(
+                "Unable to print terminal output for Task \"{id}\".\nTask failed with Exit Code {code} and Signal \"{signal}\".\n\nReceived error message:\n{error}"
+            ),
+            "error": false,
+        }));
+    }
+    assert_eq!(logged, expected);
+    assert!(calls_of(&host, "printTaskTerminalOutput").is_empty());
+}
+
+#[test]
+fn a_fork_rust_cannot_plan_fails_with_why() {
+    let cannot = |reason: &str| cannot_run_message("a", reason);
+    let cases = [
+        (
+            Some(r#"{"target":"x"}"#),
+            vec!["forkTaskGraph"],
+            "forkTaskGraph failed".to_string(),
+        ),
+        (
+            None,
+            vec![],
+            cannot("JSON cannot carry its overrides to a forked process"),
+        ),
+    ];
+    for (message, failing_calls, why) in cases {
+        let executor = Ok(Some("@nx/fake:exec".to_string()));
+        let workspace = tempfile::tempdir().unwrap();
+        let host = FakeHost {
+            workspace: Some(workspace.path().into()),
+            executor_names: HashMap::from([("a".into(), executor)]),
+            fork_messages: message
+                .map(|m| HashMap::from([("a".into(), m.into())]))
+                .unwrap_or_default(),
+            failing_calls,
+            ..Default::default()
+        };
+        let host = run_on(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+        host.log.take();
+        let (result, _) = &post_run_results(&host)["a"];
+        assert_eq!(result["status"], "failure", "{why}");
+        let output = result["terminalOutput"].as_str().unwrap();
+        assert!(output.contains(&why), "{output:?}");
+    }
+}
+
+#[test]
+fn a_legacy_forked_server_checks_readiness_in_the_env_it_starts_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = "serve-direct";
+    let inputs = json!({
+        "overrides": {}, "configuration": "", "options": {},
+        "readyWhen": { "url": "{env.FORCE_COLOR}" }, "runCommands": false, "schema": 0,
+        "projectRoot": "", "projectName": id, "relativeCwd": "",
+    });
+    let schema: JsValue = serde_json::from_str(r#"{ "properties": {} }"#).unwrap();
+    let inputs = ReadyWhenInputs::parse(&inputs.to_string(), &[Some(Arc::new(schema))]).unwrap();
+    let host = FakeHost {
+        process_env: legacy_runner(),
+        fork_messages: HashMap::from([(id.into(), fork_message(id))]),
+        fork_argv: fork_argv(&[id]),
+        ready_when_inputs: HashMap::from([(id.into(), Arc::new(inputs))]),
+        ..Default::default()
+    };
+    let tasks = [(id, NONE), ("slow", &["~serve-direct"][..])];
+    let host = run_on(host, cache_in(&dir), false, false, &tasks, 1, false);
+    // A fork that writes its own output gets no `FORCE_COLOR`
+    let warning = unchecked_warning(
+        "Task \"serve-direct\" has an invalid \"readyWhen\": \"{env.FORCE_COLOR}\" has no value.",
+    );
+    let errors = errors_logged(&host);
+    assert!(errors.contains(&warning), "{errors:#?}");
+}
+
+#[test]
+fn a_legacy_forked_server_starts_here_and_hands_on_the_output_it_wrote() {
+    let dir = tempfile::tempdir().unwrap();
+    let servers = ["serve-direct", "serve-direct-unwritten"];
+    let host = FakeHost {
+        process_env: legacy_runner(),
+        fork_messages: servers.map(|id| (id.into(), fork_message(id))).into(),
+        fork_argv: fork_argv(&servers),
+        ..Default::default()
+    };
+    let tasks = [
+        (servers[0], NONE),
+        (servers[1], NONE),
+        ("slow", &["~serve-direct", "~serve-direct-unwritten"][..]),
+    ];
+    let host = run_on(host, cache_in(&dir), false, false, &tasks, 2, false);
+    let mut outputs = calls_of(&host, "continuousTaskOutput");
+    outputs.sort_by_key(|o| o["taskId"].to_string());
+    let output = |id: &str, terminal_output: &str| {
+        json!({
+            "taskId": id, "code": 3, "terminalOutput": terminal_output,
+            "readinessFailure": null, "print": false, "writtenByChild": true
+        })
+    };
+    let quiet = "own stream= capture=true\n";
+    assert_eq!(outputs, [output(servers[0], quiet), output(servers[1], "")]);
+    assert_eq!(
+        calls_of(&host, "printTaskTerminalOutput"),
+        [json!({ "taskId": servers[0], "status": "failure", "terminalOutput": quiet })]
+    );
+    let unable = calls_of(&host, "log");
+    assert!(
+        unable.iter().any(|l| l["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Unable to print terminal output for Task \"serve-direct-unwritten\".\nTask failed with Exit Code 3 and Signal \"null\".")),
+        "{unable:?}"
+    );
+}
+
+#[test]
+fn a_task_whose_dotenv_vault_rust_cannot_decrypt_fails_before_it_starts() {
+    for id in ["a", "fork"] {
+        let workspace = tempfile::tempdir().unwrap();
+        std::fs::write(workspace.path().join(".env"), "A=1").unwrap();
+        std::fs::write(workspace.path().join(".env.vault"), "").unwrap();
+        let host = FakeHost {
+            workspace: Some(workspace.path().into()),
+            process_env: vars(&[("PATH", "/usr/bin:/bin"), ("DOTENV_KEY", "k")]),
+            ..Default::default()
+        };
+        let (host, mut o) =
+            orchestrator(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
+        Rc::get_mut(&mut o).unwrap().config.notify_task_pids = true;
+        block_on(async {
+            o.init().await.unwrap();
+            o.run_loops(1, 0).await.unwrap();
+        });
+        let log = host.log.borrow().clone();
+        assert!(
+            !log.iter().any(|l| l.starts_with("taskProcessStarted")),
+            "{log:#?}"
+        );
+        let (result, _) = &post_run_results(&host)[id];
+        assert_eq!(result["status"], "failure");
+        let output = result["terminalOutput"].as_str().unwrap();
+        assert!(
+            output.contains("does not decrypt dotenv vaults"),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn a_task_whose_input_rust_cannot_read_fails_with_why() {
+    let unparsed = r#"{"run":1,"overrides":{"__overrides_unparsed__":5}}"#;
+    type Set = fn(&mut TaskStatic, &str);
+    let cases: [(&str, Set, &str); 3] = [
+        (
+            "a",
+            |s, _| s.run_commands_options = None,
+            "JSON cannot carry its options exactly",
+        ),
+        (
+            "a",
+            |s, _| s.run_commands_options = Some(r#"{ "overrides": {}, "options": 5 }"#.into()),
+            "JS spreads options that are not an object",
+        ),
+        // The overrides it prints
+        (
+            "fork-streamed",
+            |s, m| s.fork_message = Some(m.into()),
+            super::super::UNPARSED_NOT_SPREAD,
+        ),
+    ];
+    for (id, set, reason) in cases {
+        let workspace = tempfile::tempdir().unwrap();
+        let host = FakeHost {
+            workspace: Some(workspace.path().into()),
+            ..Default::default()
+        };
+        let (host, mut o) =
+            orchestrator(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
+        set(&mut Rc::get_mut(&mut o).unwrap().statics[0], unparsed);
+        block_on(async {
+            o.init().await.unwrap();
+            o.run_loops(1, 0).await.unwrap();
+        });
+        let (result, _) = &post_run_results(&host)[id];
+        assert_eq!(result["status"], "failure", "{id}");
+        let output = result["terminalOutput"].as_str().unwrap();
+        assert!(
+            output.contains(&cannot_run_message(id, reason)),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn a_server_whose_ready_when_rust_cannot_read_fails_with_why() {
+    let reason = "Rust cannot read what its readyWhen reads exactly";
+    let cannot_run = cannot_run_message("serve", reason);
+    let executor_error = "Unable to resolve @nx/gone:serve.".to_string();
+    for (rows, batch_info, printed) in [
+        (false, Ok((false, false)), &cannot_run),
+        (true, Ok((false, false)), &cannot_run),
+        // `getReadyWhenInputs` throws as it reads the executor's schema
+        (false, Err(executor_error.clone()), &executor_error),
+        (true, Err(executor_error.clone()), &executor_error),
+    ] {
+        let rows = rows.then(|| Box::new(ServeElsewhere) as Box<dyn TaskRows>);
+        let workspace = tempfile::tempdir().unwrap();
+        let host = FakeHost {
+            rows: RefCell::new(rows),
+            ..planned_server(workspace.path(), json!({ "port": 0 }), SERVING)
+        };
+        let (host, mut o) = orchestrator(
+            host,
+            Arc::default(),
+            false,
+            false,
+            &[("serve", NONE), ("slowest", &["~serve"])],
+            1,
+            false,
+        );
+        let serve = &mut Rc::get_mut(&mut o).unwrap().statics[0];
+        serve.ready_when = None;
+        serve.batch_info = batch_info;
+        block_on(async {
+            o.init().await.unwrap();
+            o.run_loops(1, 1).await.unwrap();
+            o.request_stop();
+            o.cleanup().await.unwrap();
+        });
+        let [output] = calls_of(&host, "printTaskTerminalOutput")
+            .try_into()
+            .unwrap();
+        assert_eq!(&output["terminalOutput"], printed);
+        // Its waiter is skipped, which no lifecycle call reports
+        let log = host.log.borrow().clone();
+        assert!(!log.iter().any(|l| l.ends_with(" slowest")), "{log:#?}");
+        let slowest = o.task_idx("slowest").unwrap();
+        assert!(
+            matches!(o.st().completed.get(&slowest), Some(TaskStatus::Skipped)),
+            "{:?}",
+            o.st().completed
+        );
+    }
+}
+
+#[test]
+fn a_run_commands_task_forks_when_it_may_not_run_directly() {
+    let host = FakeHost {
+        process_env: vars(&[
+            ("PATH", "/usr/bin:/bin"),
+            ("NX_RUN_COMMANDS_DIRECTLY", "false"),
+        ]),
+        executor_names: HashMap::from([("a".into(), Ok(Some("nx:run-commands".into())))]),
+        fork_messages: HashMap::from([("a".into(), fork_message("a"))]),
+        fork_argv: fork_argv(&["a"]),
+        ..Default::default()
+    };
+    let host = run_on(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+    let result = &post_run_results(&host)["a"].0;
+    assert_eq!(result["code"], 3);
+    assert!(
+        result["terminalOutput"]
+            .as_str()
+            .unwrap()
+            .contains("out\r\n\n"),
+        "{result}"
+    );
+}
+
+#[test]
+fn rust_plans_forks_with_the_task_graph_it_asks_for_once() {
+    let workspace = tempfile::tempdir().unwrap();
+    let script = r#"
+        read -r line <&3
+        [ "$line" = '{"target":"x","taskGraph":{"g":1}}' ] || exit 9
+        [ "$NX_FORKED_TASK_EXECUTOR" = true ] || exit 8
+        echo "forked $NX_TASK_TARGET_PROJECT"
+    "#;
+    let message = r#"{"target":"x"}"#.to_string();
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        fork_messages: HashMap::from([("a".into(), message.clone()), ("b".into(), message)]),
+        fork_argv: ["/bin/sh", "-c", script].map(String::from).to_vec(),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE), ("b", NONE)],
+        1,
+        false,
+    );
+    let log = host.log.take();
+    assert_eq!(
+        log.iter()
+            .filter(|l| l.starts_with("forkTaskGraph"))
+            .count(),
+        1,
+        "{log:#?}"
+    );
+    let results = post_run_results(&host);
+    for id in ["a", "b"] {
+        let (result, _) = &results[id];
+        assert_eq!(result["status"], "success", "{result}");
+        assert_eq!(
+            result["terminalOutput"],
+            format!("forked {id}\n"),
+            "{log:#?} {results:#?}"
+        );
+    }
+}
+
+#[test]
+fn an_atomized_task_loads_its_target_groups_env_files() {
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::write(workspace.path().join(".env.e2e-ci"), "GROUP=g").unwrap();
+    std::fs::write(workspace.path().join(".env.t"), "OWN=t").unwrap();
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        process_env: vars(&[("NX_LOAD_DOT_ENV_FILES", "true")]),
+        hashing: Some(Arc::default()),
+        env_owner_targets: HashMap::from([(
+            "unhashed".to_string(),
+            ("e2e-ci--a".to_string(), Some("e2e-ci".to_string())),
+        )]),
+        ..Default::default()
+    };
+    let hashing = host.hashing.clone().unwrap();
+    run_on(
+        host,
+        Arc::default(),
+        true,
+        false,
+        &[("unhashed", NONE)],
+        1,
+        false,
+    );
+    assert_eq!(
+        hashing.envs.lock().unwrap()["unhashed"],
+        vars(&[("GROUP", "g"), ("NX_LOAD_DOT_ENV_FILES", "true")])
+    );
+}
+
+#[test]
+fn a_task_whose_env_never_settles_fails() {
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::write(workspace.path().join(".env.t"), "AMP=$SET").unwrap();
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        process_env: vars(&[("SET", "$&"), ("NX_LOAD_DOT_ENV_FILES", "true")]),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        true,
+        false,
+        &[("app", NONE)],
+        1,
+        false,
+    );
+    // As `handleDiscreteWorkerFailure` fails a task whose `processTask` threw
+    let (result, _) = &post_run_results(&host)["app"];
+    assert_eq!(result["status"], "failure");
+    assert_eq!(
+        result["terminalOutput"],
+        "Expanding AMP from its dotenv files never ends"
+    );
+}
+
+#[test]
+fn a_task_whose_env_never_settles_is_never_processed_in_js() {
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::write(workspace.path().join(".env.e2e-ci"), "AMP=$SET").unwrap();
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        process_env: vars(&[("SET", "$&"), ("NX_LOAD_DOT_ENV_FILES", "true")]),
+        env_owner_targets: HashMap::from([(
+            "b".to_string(),
+            ("e2e-ci--a".to_string(), Some("e2e-ci".to_string())),
+        )]),
+        ..Default::default()
+    };
+    let (host, o) = orchestrator(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE), ("b", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        // As the continuous loop does, before any hash
+        o.process_tasks(&[0, 1]);
+        o.processed(0).await.unwrap();
+        assert_eq!(
+            o.processed(1).await.unwrap_err().to_string(),
+            "Expanding AMP from its dotenv files never ends"
+        );
+    });
+    // JS's `processTask` would expand it forever
+    assert_eq!(*host.log.borrow(), ["init ", "processTasks a"]);
+}
+
+#[test]
+fn a_batch_task_whose_env_never_settles_fails_the_run_before_the_batch_starts() {
+    for do_not_skip_cache in [true, false] {
+        let workspace = tempfile::tempdir().unwrap();
+        std::fs::write(workspace.path().join(".env.e2e-ci"), "AMP=$SET").unwrap();
+        let host = FakeHost {
+            workspace: Some(workspace.path().into()),
+            process_env: vars(&[("SET", "$&"), ("NX_LOAD_DOT_ENV_FILES", "true")]),
+            hashing: Some(Arc::default()),
+            env_owner_targets: HashMap::from([(
+                "unhashed-bad".to_string(),
+                ("e2e-ci--a".to_string(), Some("e2e-ci".to_string())),
+            )]),
+            ..Default::default()
+        };
+        let (host, o) = orchestrator(
+            host,
+            Arc::default(),
+            true,
+            false,
+            &[("unhashed", NONE), ("unhashed-bad", NONE)],
+            1,
+            false,
+        );
+        let result = block_on(async {
+            o.init().await.unwrap();
+            o.apply_from_cache_or_run_batch(do_not_skip_cache, batch_of(&[0, 1]), 0)
+                .await
+        });
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "Expanding AMP from its dotenv files never ends"
+        );
+        assert!(calls_of(&host, "startBatch").is_empty());
+    }
+}
+
+#[test]
+fn a_task_hashed_in_rust_whose_env_never_settles_fails_the_run() {
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::write(workspace.path().join(".env.e2e-ci"), "AMP=$SET").unwrap();
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        process_env: vars(&[("SET", "$&"), ("NX_LOAD_DOT_ENV_FILES", "true")]),
+        hashing: Some(Arc::default()),
+        env_owner_targets: HashMap::from([(
+            "unhashed-bad".to_string(),
+            ("e2e-ci--a".to_string(), Some("e2e-ci".to_string())),
+        )]),
+        ..Default::default()
+    };
+    let (host, o) = orchestrator(
+        host,
+        Arc::default(),
+        true,
+        false,
+        &[("unhashed", NONE), ("unhashed-bad", NONE)],
+        1,
+        false,
+    );
+    let result = block_on(async {
+        o.init().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 0))
+            .await
+            .expect("the run finishes")
+    });
+    // As `getTaskSpecificEnv` throws out of JS's coordinator loop
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Expanding AMP from its dotenv files never ends"
+    );
+    // JS's `processTask` would expand it forever
+    let log = host.log.borrow();
+    assert!(
+        !log.iter().any(|l| l.starts_with("processTasks")),
+        "{log:#?}"
+    );
+}
+
+#[test]
+fn a_hashed_task_hashes_in_rust_again_only_when_asked_to() {
+    let host = FakeHost {
+        hashing: Some(Arc::default()),
+        ..Default::default()
+    };
+    let (host, o) = orchestrator(
+        host,
+        Arc::default(),
+        true,
+        false,
+        &[("unhashed", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        o.hash_tasks(&[0], false).await.unwrap();
+        o.hash_tasks(&[0], false).await.unwrap();
+        // As after a batch, once its dependencies' outputs are on disk
+        o.hash_tasks(&[0], true).await.unwrap();
+    });
+    let hashed = host
+        .log
+        .borrow()
+        .iter()
+        .filter(|c| c.starts_with("setTaskHashes"))
+        .count();
+    assert_eq!(hashed, 2);
+    assert!(!host.log.borrow().iter().any(|c| c.starts_with("hashTasks")));
+}
