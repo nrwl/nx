@@ -67,7 +67,7 @@ public class TestClassScannerTests
     }
 
     [Fact]
-    public void GlobalNamespace_ProducesUnqualifiedIdAndWildcardFilter()
+    public void GlobalNamespace_ProducesUnqualifiedIdAndFilter()
     {
         var unit = Assert.Single(Scan(SplitBy.Class,
             "[TestClass] public class LoginTests { [TestMethod] public void T() { } }"));
@@ -111,14 +111,16 @@ public class TestClassScannerTests
     [Fact]
     public void ClassWithoutTestClassAttribute_IsIgnored()
     {
-        Assert.Empty(Scan(SplitBy.Class, "namespace Acme; public class LoginHelpers { }"));
+        Assert.Empty(Scan(SplitBy.Class,
+            "namespace Acme; public class LoginHelpers { [TestMethod] public void T() { } }"));
     }
 
     [Fact]
     public void ClassNamedLikeAnAttributeMatch_IsNotConfused()
     {
         // "TestClassRunner" must not match the "TestClass" attribute name.
-        Assert.Empty(Scan(SplitBy.Class, "namespace Acme; [TestClassRunner] public class LoginTests { }"));
+        Assert.Empty(Scan(SplitBy.Class,
+            "namespace Acme; [TestClassRunner] public class LoginTests { [TestMethod] public void T() { } }"));
     }
 
     // --- Exclusions ---------------------------------------------------------
@@ -130,19 +132,28 @@ public class TestClassScannerTests
             ["Acme.Outer"],
             Ids(SplitBy.Class,
                 "namespace Acme; [TestClass] public class Outer " +
-                "{ [TestMethod] public void T() { } [TestClass] public class Inner { } }"));
+                "{ [TestMethod] public void T() { } " +
+                "[TestClass] public class Inner { [TestMethod] public void T() { } } }"));
     }
 
     [Fact]
     public void AbstractTestClass_IsNotAtomized()
     {
-        Assert.Empty(Scan(SplitBy.Class, "namespace Acme; [TestClass] public abstract class BaseTests { }"));
+        var result = Discover(SplitBy.Class,
+            "namespace Acme; [TestClass] public abstract class BaseTests { [TestMethod] public void T() { } }");
+
+        Assert.Empty(result.Units);
+        Assert.Equal(0, result.SkippedUnrunnable);
     }
 
     [Fact]
     public void GenericTestClass_IsNotAtomized()
     {
-        Assert.Empty(Scan(SplitBy.Class, "namespace Acme; [TestClass] public class Tests<T> { }"));
+        var result = Discover(SplitBy.Class,
+            "namespace Acme; [TestClass] public class Tests<T> { [TestMethod] public void M() { } }");
+
+        Assert.Empty(result.Units);
+        Assert.Equal(1, result.SkippedGeneric);
     }
 
     [Fact]
@@ -281,6 +292,68 @@ public class TestClassScannerTests
             "namespace Acme; [TestClass] public partial class LoginTests { [TestMethod] public void T() { } }"));
 
         Assert.Equal("Acme.LoginTests", unit.Id);
+    }
+
+    // C# merges attributes and modifiers across partial declarations, so a
+    // half that omits [TestClass] or `public` is still part of a test class.
+
+    [Theory]
+    [InlineData(SplitBy.Class, "Acme.LoginTests")]
+    [InlineData(SplitBy.Method, "Acme.LoginTests.T")]
+    public void PartialClass_TestClassAttributeOnOneHalf_TestsOnTheOther(SplitBy splitBy, string id)
+    {
+        var result = Discover(splitBy,
+            "namespace Acme; [TestClass] public partial class LoginTests { }",
+            "namespace Acme; public partial class LoginTests { [TestMethod] public void T() { } }");
+
+        Assert.Equal([id], result.Units.Select(unit => unit.Id));
+        Assert.Equal(0, result.SkippedUnrunnable);
+        Assert.Equal(0, result.SkippedNoOwnMethod);
+    }
+
+    [Fact]
+    public void PartialClass_PublicOnTheOtherHalf_IsAtomized()
+    {
+        var result = Discover(SplitBy.Class,
+            "namespace Acme; [TestClass] partial class LoginTests { [TestMethod] public void T() { } }",
+            "namespace Acme; public partial class LoginTests { }");
+
+        Assert.Equal(["Acme.LoginTests"], result.Units.Select(unit => unit.Id));
+        Assert.Equal(0, result.SkippedUnrunnable);
+    }
+
+    [Fact]
+    public void PartialClass_IgnoreOnEitherHalf_ExcludesTheClass()
+    {
+        var result = Discover(SplitBy.Class,
+            "namespace Acme; [TestClass] public partial class LoginTests { [TestMethod] public void T() { } }",
+            "namespace Acme; [Ignore] public partial class LoginTests { }");
+
+        Assert.Empty(result.Units);
+        Assert.Equal(1, result.SkippedUnrunnable);
+    }
+
+    [Fact]
+    public void PartialClass_WithNoRunnableHalf_IsCountedOnce()
+    {
+        var result = Discover(SplitBy.Method,
+            "namespace Acme; [TestClass] public partial class LoginTests { }",
+            "namespace Acme; public partial class LoginTests { }");
+
+        Assert.Empty(result.Units);
+        Assert.Equal(1, result.SkippedNoOwnMethod);
+    }
+
+    [Fact]
+    public void OverloadedTestMethods_ShareOneMethodUnit()
+    {
+        var unit = Assert.Single(Scan(SplitBy.Method,
+            "namespace Acme; [TestClass] public class LoginTests { " +
+            "[TestMethod] public void T() { } " +
+            "[DataTestMethod, DoNotParallelize] public void T(int x) { } }"));
+
+        Assert.Equal("Acme.LoginTests.T", unit.Id);
+        Assert.True(unit.DoNotParallelize);
     }
 
     // --- Same name in different namespaces ----------------------------------
