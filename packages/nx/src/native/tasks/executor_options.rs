@@ -3,12 +3,12 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use super::js_value::{
+use super::orchestrator::core::{JsError, PlanError};
+use nx_js_value::{
     JsObject, JsValue, OBJECT_PROTOTYPE, array_index, assign, field, includes, is, strict_equals,
     string_to_number,
 };
-use super::orchestrator::core::{JsError, PlanError};
-use crate::native::json_schema::{self, Check, Fail, normalized_primitive_type, unmirrored};
+use nx_json_schema::{Check, Fail, normalized_primitive_type, unmirrored};
 
 pub(crate) type Object = JsObject<JsValue>;
 
@@ -152,8 +152,8 @@ fn combine(
         relative_cwd,
     )?;
     warn_deprecations(&combined, properties, warnings);
-    json_schema::set_defaults(&mut combined, properties, definitions)?;
-    json_schema::validate_object(&combined, schema, definitions, 0)?;
+    nx_json_schema::set_defaults(&mut combined, properties, definitions)?;
+    nx_json_schema::validate_object(&combined, schema, definitions, 0)?;
     apply_verbosity(&mut combined, schema, properties, verbose);
     Ok(combined)
 }

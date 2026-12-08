@@ -21,9 +21,9 @@ use std::fmt;
 use serde_json::{Map, Value};
 
 use super::tokens::{Scope, TokenError, parse_tokens, render_tokens};
-use crate::native::tasks::js_value::number_to_string;
 use crate::native::tasks::readiness::ReadinessProbeConfig;
 use crate::native::tui::utils::format_duration;
+use nx_js_value::number_to_string;
 use read::{read_env, read_path};
 pub use startup_host::resolve_startup_host;
 

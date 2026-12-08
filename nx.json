@@ -149,7 +149,7 @@
       ]
     },
     "build-native": {
-      "inputs": ["native", { "env": "CARGO_PROFILE_RELEASE_LTO" }],
+      "inputs": ["native", "^native", { "env": "CARGO_PROFILE_RELEASE_LTO" }],
       "cache": true
     },
     "build-base": {
@@ -159,9 +159,12 @@
     "test-native": {
       "inputs": [
         "native",
+        "^native",
         "{projectRoot}/**/*.snap",
-        "{projectRoot}/src/native/**/fixtures/**/*"
+        "{projectRoot}/src/native/**/fixtures/**/*",
+        "{projectRoot}/fixtures/**/*"
       ],
+      "dependsOn": ["^test-native"],
       "executor": "@monodon/rust:test",
       "options": {},
       "cache": true

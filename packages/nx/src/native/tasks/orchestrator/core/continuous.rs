@@ -15,9 +15,9 @@ use tokio_util::sync::CancellationToken;
 use crate::native::tasks::executor_options::{
     CombineError, ExecutorOptions, combine_options_for_executor,
 };
-use crate::native::tasks::js_value::JsValue;
 use crate::native::tasks::readiness::ReadinessProbe;
 use crate::native::tasks::running_tasks_service::TaskReadiness;
+use nx_js_value::JsValue;
 
 use super::super::graph::TaskIdx;
 use super::super::host::{DisplayStatus, TaskResult, TaskStatus};
