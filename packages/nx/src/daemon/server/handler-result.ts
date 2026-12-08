@@ -1,7 +1,7 @@
 import type {
   DaemonRequestType,
   DaemonResponseOf,
-} from '../message-types/generated/daemon-messages';
+} from '../generated/daemon-messages';
 
 declare const serializedJson: unique symbol;
 

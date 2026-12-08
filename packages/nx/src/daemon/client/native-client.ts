@@ -16,7 +16,6 @@ import {
   type NativeDaemonSubscriptionEvent,
 } from '../../native';
 import { join } from 'path';
-import type { DaemonMessage } from '../message-types/daemon-message';
 import type {
   DaemonEnvelope,
   DaemonRequestOf,
@@ -24,7 +23,7 @@ import type {
   DaemonResponseOf,
   FileWatcherChanges,
   FileWatcherConfig,
-} from '../message-types/generated/daemon-messages';
+} from '../generated/daemon-messages';
 import { sandboxSocketHint } from '../sandbox-socket-hint';
 import {
   DAEMON_DIR_FOR_CURRENT_WORKSPACE,

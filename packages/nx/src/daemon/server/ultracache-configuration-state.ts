@@ -1,6 +1,6 @@
 import type { UltracacheConfigurations } from '../../native';
 import { getUltracacheConfigurationStore } from '../../ultracache/store';
-import type { UltracacheConfigurationVersion } from '../message-types/generated/daemon-messages';
+import type { UltracacheConfigurationVersion } from '../generated/daemon-messages';
 
 // One handle at a time: entries read for a request serve the next one while
 // the version holds, and another version replaces it, so nothing accumulates

@@ -3,12 +3,13 @@ import { performance } from 'perf_hooks';
 import { serializeResult } from '../socket-utils';
 import { serverLogger } from '../logger';
 import { getCachedSerializedProjectGraphPromise } from './project-graph-incremental-recomputation';
-import type { RequestResult, Serialized } from './handler-result';
-import type { DaemonResponseOf } from '../message-types/generated/daemon-messages';
+import type { HandlerResult, Serialized } from './handler-result';
+import type { DaemonResponseOf } from '../generated/daemon-messages';
+import type { RequestProjectGraphResponse } from '../generated/message-types/request-project-graph';
 
 export async function handleRequestProjectGraph(
   socket: Socket
-): Promise<RequestResult<'REQUEST_PROJECT_GRAPH'>> {
+): Promise<HandlerResult<RequestProjectGraphResponse>> {
   try {
     performance.mark('server-connection');
     serverLogger.requestLog('Client Request for Project Graph Received');

@@ -12,13 +12,13 @@ import {
 import { getUltracacheConfigurationsForVersion } from './ultracache-configuration-state';
 import { planningContextFor } from './planning-context';
 import { getCachedSerializedProjectGraphPromise } from './project-graph-incremental-recomputation';
-import type { RequestResult } from './handler-result';
-import type { SelectAffectedTasksResponse } from '../message-types/generated/daemon-messages';
+import type { HandlerResult } from './handler-result';
+import type { SelectAffectedTasksResponse } from '../generated/message-types/select-affected-tasks';
 
 export async function handleSelectAffectedTasks(
   request: AffectedTasksRequest,
   socket: Socket
-): Promise<RequestResult<'SELECT_AFFECTED_TASKS'>> {
+): Promise<HandlerResult<SelectAffectedTasksResponse>> {
   const { error, projectGraph } =
     await getCachedSerializedProjectGraphPromise(socket);
   if (error) {

@@ -1,12 +1,13 @@
 import { Server } from 'net';
 import { handleServerProcessTermination } from './shutdown-utils';
 import { openSockets } from './server';
-import { EMPTY_RESPONSE, type RequestResult } from './handler-result';
+import { EMPTY_RESPONSE, type HandlerResult } from './handler-result';
+import type { RequestShutdownResponse } from '../generated/message-types/request-shutdown';
 
 export async function handleRequestShutdown(
   server: Server,
   numberOfConnections: number
-): Promise<RequestResult<'REQUEST_SHUTDOWN'>> {
+): Promise<HandlerResult<RequestShutdownResponse>> {
   // 1 connection is the client asking to shut down
   if (numberOfConnections > 1) {
     return {

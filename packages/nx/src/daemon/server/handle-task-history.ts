@@ -1,10 +1,13 @@
 import { getTaskHistory } from '../../utils/task-history';
 import type { TaskRun, TaskTarget } from '../../native';
-import { EMPTY_RESPONSE, type RequestResult } from './handler-result';
+import { EMPTY_RESPONSE, type HandlerResult } from './handler-result';
+import type { GetEstimatedTaskTimingsResponse } from '../generated/message-types/get-estimated-task-timings';
+import type { GetFlakyTasksResponse } from '../generated/message-types/get-flaky-tasks';
+import type { RecordTaskRunsResponse } from '../generated/message-types/record-task-runs';
 
 export async function handleRecordTaskRuns(
   taskRuns: TaskRun[]
-): Promise<RequestResult<'RECORD_TASK_RUNS'>> {
+): Promise<HandlerResult<RecordTaskRunsResponse>> {
   const taskHistory = getTaskHistory();
   if (!taskHistory) {
     throw new Error('Task history is not available');
@@ -18,7 +21,7 @@ export async function handleRecordTaskRuns(
 
 export async function handleGetFlakyTasks(
   hashes: string[]
-): Promise<RequestResult<'GET_FLAKY_TASKS'>> {
+): Promise<HandlerResult<GetFlakyTasksResponse>> {
   const taskHistory = getTaskHistory();
   if (!taskHistory) {
     throw new Error('Task history is not available');
@@ -32,7 +35,7 @@ export async function handleGetFlakyTasks(
 
 export async function handleGetEstimatedTaskTimings(
   targets: TaskTarget[]
-): Promise<RequestResult<'GET_ESTIMATED_TASK_TIMINGS'>> {
+): Promise<HandlerResult<GetEstimatedTaskTimingsResponse>> {
   const taskHistory = getTaskHistory();
   if (!taskHistory) {
     throw new Error('Task history is not available');

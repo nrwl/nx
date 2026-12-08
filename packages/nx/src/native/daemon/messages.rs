@@ -1,6 +1,7 @@
 //! The daemon protocol's messages. These definitions are the source for the TS
-//! types in `daemon/message-types/generated/`; the
-//! `generated_files_are_current` test writes them.
+//! types in `daemon/generated/`: the shared `daemon-messages.ts` and one file
+//! per request type under `message-types/`. The `generated_files_are_current`
+//! test checks them, and regenerates them under `NX_UPDATE_GENERATED_TYPES=true`.
 //!
 //! Fields that carry a TS domain object (a project graph, a task graph, a
 //! plugin context) stay JSON here and are named by their TS type.
@@ -23,8 +24,8 @@ pub enum DaemonRequest {
     RequestProjectGraph,
     RequestShutdown,
     ForceShutdown,
-    HashTasks(HashTasksRequest),
-    HashTasksUpfront(HashTasksRequest),
+    HashTasks(HashTasksPayload),
+    HashTasksUpfront(HashTasksPayload),
     ProcessInBackground {
         require_path: String,
         #[ts(type = "any")]
@@ -126,7 +127,7 @@ pub enum DaemonRequest {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct HashTasksRequest {
+pub struct HashTasksPayload {
     #[ts(type = "any")]
     pub runner_options: Value,
     pub task_envs: SharedTaskEnvs,
@@ -404,41 +405,41 @@ mod tests {
     use strum::VariantNames;
     use ts_rs::{Config, TS};
 
-    const GENERATED_DIR: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/src/daemon/message-types/generated"
-    );
+    const GENERATED_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/daemon/generated");
+    const REQUESTS_DIR: &str = "message-types";
     const FIXTURE: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/src/daemon/message-types/__fixtures__/daemon-messages.json"
     );
     const UPDATE_VAR: &str = "NX_UPDATE_GENERATED_TYPES";
 
-    const HEADER: &str = "\
+    const NOTICE: &str = "\
 // Generated from packages/nx/src/native/daemon/messages.rs. Do not edit.
 // Regenerate: NX_UPDATE_GENERATED_TYPES=true cargo test -p nx daemon::messages
+";
 
-import type { TaskGraph, Task } from '../../../config/task-graph';
-import type { FileData, ProjectGraph } from '../../../config/project-graph';
-import type { Hash } from '../../../hasher/task-hasher';
+    const IMPORTS: &str = "
+import type { TaskGraph, Task } from '../../config/task-graph';
+import type { FileData, ProjectGraph } from '../../config/project-graph';
+import type { Hash } from '../../hasher/task-hasher';
 import type {
   NxWorkspaceFiles,
   PluginGlobs,
   TaskOutputs,
   TaskRun,
   TaskTarget,
-} from '../../../native';
-import type { AffectedTasksRequest } from '../../../project-graph/affected/affected-tasks';
-import type { InternedExplanation } from '../../../project-graph/affected/affected-reasons';
-import type { NxPluginCapabilities } from '../../../project-graph/plugins/nx-plugin-capabilities';
-import type { PreTasksExecutionContext } from '../../../project-graph/plugins';
-import type { MaybeStubbedPostTasksExecutionContext } from '../../../project-graph/plugins/task-results-stub';
-import type { ConfigurationSourceMaps } from '../../../project-graph/utils/project-configuration/source-maps';
-import type { TaskSelection } from '../../../tasks-runner/run-command';
+} from '../../native';
+import type { AffectedTasksRequest } from '../../project-graph/affected/affected-tasks';
+import type { InternedExplanation } from '../../project-graph/affected/affected-reasons';
+import type { NxPluginCapabilities } from '../../project-graph/plugins/nx-plugin-capabilities';
+import type { PreTasksExecutionContext } from '../../project-graph/plugins';
+import type { MaybeStubbedPostTasksExecutionContext } from '../../project-graph/plugins/task-results-stub';
+import type { ConfigurationSourceMaps } from '../../project-graph/utils/project-configuration/source-maps';
+import type { TaskSelection } from '../../tasks-runner/run-command';
 import type {
   FlushSyncGeneratorChangesResult,
   SyncGeneratorRunResult,
-} from '../../../utils/sync-generators';
+} from '../../utils/sync-generators';
 ";
 
     const FOOTER: &str = "
@@ -454,46 +455,119 @@ export type DaemonRequestOf<T extends DaemonRequestType> = Extract<
 export type DaemonResponseOf<T extends DaemonRequestType> = DaemonResponses[T];
 ";
 
-    fn render_typescript() -> String {
+    /// The shared file, and the names it declares.
+    fn render_typescript() -> (String, BTreeSet<String>) {
         let config = Config::default();
-        let declarations = [
-            DaemonRequest::decl(&config),
-            HashTasksRequest::decl(&config),
-            SharedTaskEnvs::decl(&config),
-            UltracacheConfigurationVersion::decl(&config),
-            FileWatcherConfig::decl(&config),
-            WatchProjects::decl(&config),
-            AllProjects::decl(&config),
-            DaemonPush::decl(&config),
-            EmitLogLevel::decl(&config),
-            FileWatcherChanges::decl(&config),
-            ChangedFile::decl(&config),
-            ChangeType::decl(&config),
-            NxConsoleStatusResponse::decl(&config),
-            SetNxConsolePreferenceAndInstallResponse::decl(&config),
-            AgentStatusInfo::decl(&config),
-            ConfigureAiAgentsStatusResponse::decl(&config),
-            RegisteredSyncGenerators::decl(&config),
-            SelectAffectedTasksResponse::decl(&config),
-            ResetConfigureAiAgentsStatusResponse::decl(&config),
-            DaemonResponses::decl(&config),
-            DaemonEnvelope::decl(&config),
+        macro_rules! declared {
+            ($($t:ty),* $(,)?) => {
+                [$((<$t as TS>::ident(&config), <$t as TS>::decl(&config))),*]
+            };
+        }
+        let declarations = declared![
+            DaemonRequest,
+            HashTasksPayload,
+            SharedTaskEnvs,
+            UltracacheConfigurationVersion,
+            FileWatcherConfig,
+            WatchProjects,
+            AllProjects,
+            DaemonPush,
+            EmitLogLevel,
+            FileWatcherChanges,
+            ChangedFile,
+            ChangeType,
+            NxConsoleStatusResponse,
+            SetNxConsolePreferenceAndInstallResponse,
+            AgentStatusInfo,
+            ConfigureAiAgentsStatusResponse,
+            RegisteredSyncGenerators,
+            SelectAffectedTasksResponse,
+            ResetConfigureAiAgentsStatusResponse,
+            DaemonResponses,
+            DaemonEnvelope,
         ];
-        let mut out = String::from(HEADER);
-        for declaration in declarations {
-            out.push('\n');
-            out.push_str("export ");
+        let mut out = format!("{NOTICE}{IMPORTS}");
+        let mut names = BTreeSet::new();
+        for (name, declaration) in declarations {
+            out.push_str("\nexport ");
             out.push_str(&declaration);
             out.push('\n');
+            names.insert(name);
         }
         out.push_str(FOOTER);
-        out
+        (out, names)
+    }
+
+    fn pascal_case(request_type: &str) -> String {
+        request_type
+            .split('_')
+            .map(|word| {
+                let lower = word.to_lowercase();
+                let mut chars = lower.chars();
+                chars
+                    .next()
+                    .map(|first| first.to_uppercase().chain(chars).collect::<String>())
+                    .unwrap_or_default()
+            })
+            .collect()
+    }
+
+    fn request_file_name(request_type: &str) -> String {
+        format!("{}.ts", request_type.to_lowercase().replace('_', "-"))
+    }
+
+    /// One request type's constant, types and guard. A response the shared
+    /// file already declares under the same name is re-exported.
+    fn render_request_file(request_type: &str, shared: &BTreeSet<String>) -> String {
+        let name = pascal_case(request_type);
+        let request = format!("{name}Request");
+        let response = format!("{name}Response");
+        assert!(
+            !shared.contains(&request),
+            "{request} is declared in daemon-messages.ts and would be shadowed"
+        );
+        let reexported = shared.contains(&response);
+        let imports = if reexported {
+            format!(
+                "import type {{ DaemonRequestOf }} from '../daemon-messages';\n\n\
+                 export type {{ {response} }} from '../daemon-messages';\n"
+            )
+        } else {
+            "import type {\n  DaemonRequestOf,\n  DaemonResponseOf,\n} from '../daemon-messages';\n"
+                .to_string()
+        };
+        let response_alias = if reexported {
+            String::new()
+        } else {
+            format!("\nexport type {response} = DaemonResponseOf<typeof {request_type}>;\n")
+        };
+        format!(
+            "{NOTICE}
+{imports}
+export const {request_type} = '{request_type}' as const;
+
+export type {request} = DaemonRequestOf<typeof {request_type}>;
+{response_alias}
+export function is{request}(message: unknown): message is {request} {{
+  return (
+    typeof message === 'object' &&
+    message !== null &&
+    'type' in message &&
+    message.type === {request_type}
+  );
+}}
+"
+        )
+    }
+
+    fn updating() -> bool {
+        std::env::var(UPDATE_VAR).is_ok_and(|v| v == "true")
     }
 
     fn check_or_update(file: &str, rendered: String) {
         let path = std::path::Path::new(GENERATED_DIR).join(file);
-        if std::env::var(UPDATE_VAR).is_ok_and(|v| v == "true") {
-            std::fs::create_dir_all(GENERATED_DIR).unwrap();
+        if updating() {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, rendered).unwrap();
             return;
         }
@@ -507,7 +581,35 @@ export type DaemonResponseOf<T extends DaemonRequestType> = DaemonResponses[T];
 
     #[test]
     fn generated_files_are_current() {
-        check_or_update("daemon-messages.ts", render_typescript());
+        let (shared, names) = render_typescript();
+        check_or_update("daemon-messages.ts", shared);
+
+        let mut expected = BTreeSet::new();
+        for request_type in DaemonRequest::VARIANTS {
+            let file = request_file_name(request_type);
+            check_or_update(
+                &format!("{REQUESTS_DIR}/{file}"),
+                render_request_file(request_type, &names),
+            );
+            expected.insert(file);
+        }
+
+        let dir = std::path::Path::new(GENERATED_DIR).join(REQUESTS_DIR);
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let file = path.file_name().unwrap().to_string_lossy().to_string();
+            if expected.contains(&file) {
+                continue;
+            }
+            if updating() {
+                std::fs::remove_file(&path).unwrap();
+            } else {
+                panic!(
+                    "{} has no request type. Run {UPDATE_VAR}=true cargo test -p nx daemon::messages",
+                    path.display()
+                );
+            }
+        }
     }
 
     fn fixture() -> Vec<Value> {

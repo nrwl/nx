@@ -1,6 +1,6 @@
-import type { DaemonPush } from './generated/daemon-messages';
+import type { DaemonPush } from '../generated/daemon-messages';
 
-export type { EmitLogLevel } from './generated/daemon-messages';
+export type { EmitLogLevel } from '../generated/daemon-messages';
 
 export const UPDATE_PROGRESS_MESSAGE = 'UPDATE_PROGRESS_MESSAGE' as const;
 
