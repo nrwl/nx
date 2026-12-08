@@ -350,3 +350,25 @@ fn estimates_come_from_task_history_not_the_host() {
         &HashMap::from([("app:build:prod".to_string(), 42.0)])
     );
 }
+
+#[test]
+fn a_run_times_its_loops_for_the_task_execution_measure() {
+    let (_, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        assert!(o.execution_times().is_none());
+        o.run_loops(1, 0).await.unwrap();
+        assert!(o.execution_times().is_none());
+        o.finish().await.unwrap();
+    });
+    let (since_start, since_end) = o.execution_times().unwrap();
+    assert!(since_start >= since_end && since_end >= 0.0);
+}
