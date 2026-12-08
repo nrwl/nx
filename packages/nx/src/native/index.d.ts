@@ -188,12 +188,12 @@ export declare class NxCache {
   getTaskOutputsPath(hash: string): string
   getCacheSize(): number
   /**
-   * Restores `outputs`. Returns each file written, stamped as it is now,
-   * when those are all the output files the workspace now holds: every
-   * output a path, and each one that exists replaced from the cache. A
-   * glob or a negation can leave other matching files in place.
+   * Restores `outputs`. `files` lists each file written when those are all
+   * the output files the workspace now holds: every output a path, and each
+   * one that exists replaced from the cache. A glob or a negation can leave
+   * other matching files in place.
    */
-  copyFilesFromCache(cachedResult: CachedResult, outputs: Array<string>): Array<OutputFile> | null
+  copyFilesFromCache(cachedResult: CachedResult, outputs: Array<string>): RestoredOutputs
   removeOldCacheRecords(): void
   checkCacheFsInSync(): boolean
 }
@@ -1284,6 +1284,20 @@ export declare function resolveNxConsoleSocketPath(workspaceRoot: string, env?: 
  * sitting in the shared system temp dir, which cannot be locked down.
  */
 export declare function resolvePluginSocketPath(workspaceRoot: string, id: string, env?: Record<string, string> | undefined | null): SocketDirDetails
+
+/** What `copy_files_from_cache` restored. */
+export interface RestoredOutputs {
+  /**
+   * The entry was evicted before or while it was read, so the workspace
+   * may hold none or only part of its outputs.
+   */
+  evicted: boolean
+  /**
+   * Each file written, stamped as it is now, when those are all the output
+   * files the workspace now holds.
+   */
+  files?: Array<OutputFile>
+}
 
 export declare function restoreTerminal(): void
 

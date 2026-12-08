@@ -1,5 +1,6 @@
 use std::fs::{
-    create_dir_all, metadata, read_dir, read_to_string, remove_file, symlink_metadata, write,
+    create_dir_all, metadata, read_dir, read_to_string, remove_file, rename, symlink_metadata,
+    write,
 };
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -190,6 +191,17 @@ pub struct CachedResult {
     pub terminal_output: Option<String>,
     pub outputs_path: String,
     pub size: Option<i64>,
+}
+
+/// What `copy_files_from_cache` restored.
+#[napi(object)]
+pub struct RestoredOutputs {
+    /// The entry was evicted before or while it was read, so the workspace
+    /// may hold none or only part of its outputs.
+    pub evicted: bool,
+    /// Each file written, stamped as it is now, when those are all the output
+    /// files the workspace now holds.
+    pub files: Option<Vec<OutputFile>>,
 }
 
 #[napi]
@@ -520,8 +532,11 @@ impl NxCache {
                 remove_items(&[self.cache_path.join(&hash)])?;
                 return Ok(None);
             }
-            if result.code == 0 {
-                size += try_and_retry(|| self.restore(result.clone(), outputs.clone()))?.0;
+            if result.code == 0
+                && let Some((restored, _)) =
+                    try_and_retry(|| self.restore(result.clone(), outputs.clone()))?
+            {
+                size += restored;
             }
         }
         write(self.get_task_outputs_path(hash.clone()), &terminal_output)?;
@@ -700,44 +715,68 @@ impl NxCache {
             // without the terminal output file would strand that file with
             // nothing left to point the GC at it.
             for hash in &evicted {
-                remove_items(&[
-                    self.cache_path.join(hash),
-                    self.get_task_outputs_path_internal(hash),
-                ])?;
+                self.remove_entry_files(hash)?;
             }
         }
         Ok(())
     }
 
-    /// Restores `outputs`. Returns each file written, stamped as it is now,
-    /// when those are all the output files the workspace now holds: every
-    /// output a path, and each one that exists replaced from the cache. A
-    /// glob or a negation can leave other matching files in place.
+    /// Restores `outputs`. `files` lists each file written when those are all
+    /// the output files the workspace now holds: every output a path, and each
+    /// one that exists replaced from the cache. A glob or a negation can leave
+    /// other matching files in place.
     #[napi]
     pub fn copy_files_from_cache(
         &self,
         cached_result: CachedResult,
         outputs: Vec<String>,
-    ) -> anyhow::Result<Option<Vec<OutputFile>>> {
-        Ok(self.restore(cached_result, outputs)?.1)
+    ) -> anyhow::Result<RestoredOutputs> {
+        Ok(match self.restore(cached_result, outputs)? {
+            Some((_, files)) => RestoredOutputs {
+                evicted: false,
+                files,
+            },
+            None => RestoredOutputs {
+                evicted: true,
+                files: None,
+            },
+        })
     }
 
-    /// The bytes restored, and the files written when they are all of them.
+    /// The bytes restored and the files written when they are all of them,
+    /// or `None` when the entry was evicted before the copy finished.
     fn restore(
         &self,
         cached_result: CachedResult,
         outputs: Vec<String>,
-    ) -> anyhow::Result<(i64, Option<Vec<OutputFile>>)> {
+    ) -> anyhow::Result<Option<(i64, Option<Vec<OutputFile>>)>> {
         let restore_start = crate::native::profiler::start();
         let outputs_path = Path::new(&cached_result.outputs_path);
+        let restored = self.restore_from(outputs_path, outputs);
+        crate::native::profiler::record("cache::copy_files_from_cache", restore_start);
+        // Eviction renames an entry away before deleting it, so one still in
+        // place after the copy was not being deleted during it.
+        if !outputs_path.is_dir() {
+            debug!(
+                "Cache entry {:?} was evicted while it was restored",
+                outputs_path
+            );
+            return Ok(None);
+        }
+        restored.map(Some)
+    }
 
+    fn restore_from(
+        &self,
+        outputs_path: &Path,
+        outputs: Vec<String>,
+    ) -> anyhow::Result<(i64, Option<Vec<OutputFile>>)> {
         let outputs = normalize_outputs(&self.workspace_root, outputs)?;
         let literal = all_literal(&outputs);
         let expanded_outputs = _expand_outputs(outputs_path, outputs.clone())?;
         ensure_negated_outputs_kept(&self.workspace_root, &outputs, &expanded_outputs)?;
 
         if expanded_outputs.is_empty() {
-            crate::native::profiler::record("cache::copy_files_from_cache", restore_start);
             // Nothing was copied, so the workspace may still hold output files
             // this call never looked at. `None` keeps the caller globbing.
             return Ok((0, None));
@@ -768,8 +807,24 @@ impl NxCache {
             present.sort();
             restored == present
         };
-        crate::native::profiler::record("cache::copy_files_from_cache", restore_start);
         Ok((size, exact.then_some(files)))
+    }
+
+    /// Deletes `hash`'s artifacts and terminal output. The artifact directory
+    /// is renamed away first, so a restore cannot read it half-deleted unless
+    /// the rename fails and it is deleted in place.
+    fn remove_entry_files(&self, hash: &str) -> anyhow::Result<()> {
+        let dir = self.cache_path.join(hash);
+        let doomed = self
+            .cache_path
+            .join(format!("{hash}.evicted-{}", std::process::id()));
+        let dir = if rename(&dir, &doomed).is_ok() {
+            doomed
+        } else {
+            dir
+        };
+        remove_items(&[dir, self.get_task_outputs_path_internal(hash)])?;
+        Ok(())
     }
 
     #[napi]
@@ -781,19 +836,13 @@ impl NxCache {
             .prepare(
                 "DELETE FROM cache_outputs WHERE accessed_at < datetime('now', '-7 days') RETURNING hash",
             )?
-            .query_map(params![], |row| {
-                let hash: String = row.get(0)?;
-
-                Ok(vec![
-                    self.cache_path.join(&hash),
-                    self.get_task_outputs_path_internal(&hash),
-                ])
-            })?
+            .query_map(params![], |row| row.get::<_, String>(0))?
             .filter_map(anyhow::Result::ok)
-            .flatten()
             .collect::<Vec<_>>();
 
-        remove_items(&outdated_cache)?;
+        for hash in &outdated_cache {
+            self.remove_entry_files(hash)?;
+        }
 
         // Whatever the headroom says, since other processes sharing the cache
         // write without moving it.
@@ -1311,8 +1360,12 @@ mod test {
                 remove_file(cache.workspace_root.join(file)).unwrap();
             }
             let restored = cache.copy_files_from_cache(hit, outputs.clone()).unwrap();
+            assert!(!restored.evicted);
             assert_eq!(
-                (size, restored.map(|restored_files| restored_files.len())),
+                (
+                    size,
+                    restored.files.map(|restored_files| restored_files.len())
+                ),
                 (
                     Some(LOG_SIZE + (files.len() * built.len()) as i64),
                     Some(files.len())
@@ -1435,6 +1488,48 @@ mod test {
         assert!(cache.get_task_outputs_path_internal("1").is_file());
         assert!(cache.get_task_outputs_path_internal("2").is_file());
         assert_eq!(cache.get_cache_size().unwrap(), stored_size + LOG_SIZE);
+    }
+
+    #[test]
+    fn restore_reports_an_entry_evicted_before_it_is_read() {
+        let temp = TempDir::new().unwrap();
+        let mut cache = cache_in(&temp);
+        put_output(&mut cache, "1");
+        let hit = cache.get("1".to_string()).unwrap().unwrap();
+        remove_file(cache.workspace_root.join("dist/1/main.js")).unwrap();
+        cache.remove_entry_files("1").unwrap();
+
+        let restored = cache
+            .copy_files_from_cache(hit, vec!["dist/1".to_string()])
+            .unwrap();
+
+        assert!(restored.evicted);
+        assert!(restored.files.is_none());
+        assert!(!cache.workspace_root.join("dist/1/main.js").exists());
+    }
+
+    #[test]
+    fn eviction_leaves_nothing_of_the_entry_behind() {
+        let temp = TempDir::new().unwrap();
+        let mut cache = cache_in(&temp);
+        put_output(&mut cache, "1");
+        put_output(&mut cache, "2");
+        let renamed = |hash: &str| {
+            cache
+                .cache_path
+                .join(format!("{hash}.evicted-{}", std::process::id()))
+        };
+        // Left by an eviction killed partway, so "2" cannot be renamed there.
+        create_dir_all(renamed("2").join("dist")).unwrap();
+
+        cache.remove_entry_files("1").unwrap();
+        cache.remove_entry_files("2").unwrap();
+
+        for hash in ["1", "2"] {
+            assert!(!cache.cache_path.join(hash).exists());
+            assert!(!cache.get_task_outputs_path_internal(hash).exists());
+        }
+        assert!(!renamed("1").exists());
     }
 
     #[cfg(unix)]

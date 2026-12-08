@@ -1,6 +1,6 @@
 import { defaultMaxListeners } from 'events';
 import type { OutputStyle } from '../command-line/yargs-utils/shared-options';
-import { appendFileSync, existsSync, statSync, writeFileSync } from 'fs';
+import { appendFileSync, statSync, writeFileSync } from 'fs';
 import { relative } from 'path';
 import { performance } from 'perf_hooks';
 import * as pc from 'picocolors';
@@ -782,35 +782,17 @@ export class TaskOrchestrator {
     await Promise.all(
       cacheHits.map(async ({ task, cachedResult }) => {
         if (shouldCopyMap.get(task.hash)) {
-          const localEntryMissing = () =>
-            !cachedResult.remote &&
-            typeof cachedResult.outputsPath === 'string' &&
-            !existsSync(cachedResult.outputsPath);
-          const markAsMiss = () => {
+          const restored = await this.cache.copyFilesFromCache(
+            task.hash,
+            cachedResult,
+            task.outputs
+          );
+          if (!restored) return;
+          if (restored.evicted) {
             vanishedCacheEntries.add(task.id);
             this.cacheMissedHashes.add(task.hash);
-            this.copiedOutputFiles.delete(task.id);
-          };
-
-          if (localEntryMissing()) {
-            markAsMiss();
-            return;
-          }
-
-          try {
-            const files = await this.cache.copyFilesFromCache(
-              task.hash,
-              cachedResult,
-              task.outputs
-            );
-            if (localEntryMissing()) {
-              markAsMiss();
-              return;
-            }
-            if (files) this.copiedOutputFiles.set(task.id, files);
-          } catch (error) {
-            if (!localEntryMissing()) throw error;
-            markAsMiss();
+          } else if (restored.files) {
+            this.copiedOutputFiles.set(task.id, restored.files);
           }
         }
       })
