@@ -431,6 +431,42 @@ describe('TFM variant integration with Nx', () => {
     }
   );
 
+  it.each([
+    { command: 'dotnet test --settings integration.runsettings' },
+    { options: { command: 'dotnet test --settings integration.runsettings' } },
+    { configurations: { release: { commands: ['dotnet test', 'echo done'] } } },
+    { executor: 'nx:noop' },
+  ])(
+    'skips test leaves instead of dropping a custom test command: %j',
+    (test) => {
+      const node = project();
+      node.targets!['test:net10.0:release'] = {
+        executor: 'nx:run-commands',
+        command: 'dotnet test',
+        options: { cwd: '{projectRoot}', args: ['--framework', 'net10.0'] },
+        dependsOn: ['build:net10.0:release'],
+        metadata: {
+          variantOf: 'test',
+          targetFramework: 'net10.0',
+          configuration: 'release',
+        },
+      };
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+      try {
+        const result = mergeUserTargetConfigurations(node, { test });
+        expect(result.targets!['test:net10.0:release']).toBeUndefined();
+        expect(result.targets!.test).toBeDefined();
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringMatching(
+            /Cannot replace the command or executor of \.NET variant 'test:net10\.0:release'/
+          )
+        );
+      } finally {
+        warn.mockRestore();
+      }
+    }
+  );
+
   it('removes disabled variants and keeps independent target groups', () => {
     const result = mergeUserTargetConfigurations(project(), { build: false });
     expect(Object.keys(result.targets!)).toEqual(['test']);

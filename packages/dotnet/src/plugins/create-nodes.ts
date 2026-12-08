@@ -434,6 +434,19 @@ function mergeArgsVariantTarget(
   name: string
 ): TargetConfiguration {
   const { base, options, configuration } = userConfigForVariant(user, variant);
+  const replacesCommand =
+    (user.command !== undefined && user.command !== variant.command) ||
+    (user.executor !== undefined && user.executor !== 'nx:run-commands') ||
+    [options, configuration].some(
+      (values) =>
+        (values?.command !== undefined && values.command !== variant.command) ||
+        values?.commands !== undefined
+    );
+  if (replacesCommand) {
+    throw new Error(
+      `Cannot replace the command or executor of .NET variant '${name}'. Set tfmVariants: false to use a custom command.`
+    );
+  }
   const userArgs = [
     argsText(options?.args, name),
     argsText(configuration?.args, name),
