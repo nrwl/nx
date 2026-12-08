@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use super::plan_commands::read_env;
-use crate::native::tasks::dotenv::{DotEnvFiles, EnvVars, ROOT_DOT_ENV_FILES, Signature};
+use crate::native::dotenv::{DotEnvFiles, EnvVars, ROOT_DOT_ENV_FILES, Signature};
 use crate::native::tasks::orchestrator::graph::OrchestratorTask;
 
 /// The host's `process.env` when the run started

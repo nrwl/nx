@@ -2,7 +2,7 @@
 // generate(js) with the defaults; parity-corpora.spec.ts checks JS still gives
 // it. node gen-corpus.js > corpus.json. For a larger one: node gen-corpus.js
 // COUNT SEED > big.json, then DOTENV_CORPUS=big.json cargo test -p nx --lib
-// tasks::dotenv. Some seeds at 1000 cases run dotenv-expand out of memory.
+// dotenv. Some seeds at 1000 cases run dotenv-expand out of memory.
 const COUNT = 250;
 const SEED = 1;
 
@@ -118,7 +118,7 @@ function generate({ dotenv, expand }, count = COUNT, seed0 = SEED) {
 module.exports = { generate };
 
 if (require.main === module) {
-  const nx = require('path').resolve(__dirname, '../../../../..');
+  const nx = require('path').resolve(__dirname, '../../../..');
   const dotenv = require(require.resolve('dotenv', { paths: [nx] }));
   const { expand } = require(require.resolve('dotenv-expand', { paths: [nx] }));
   const [count, seed] = process.argv.slice(2).map(Number);

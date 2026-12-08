@@ -258,7 +258,7 @@ fn matches_the_npm_packages_on_a_corpus() {
     let path = std::env::var("DOTENV_CORPUS").unwrap_or_else(|_| {
         concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/src/native/tasks/dotenv/fixtures/corpus.json"
+            "/src/native/dotenv/fixtures/corpus.json"
         )
         .into()
     });
