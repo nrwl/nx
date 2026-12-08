@@ -27,9 +27,10 @@ fn read(daemon_dir: &Path) -> Option<DaemonProcessJson> {
     serde_json::from_slice(&contents).ok()
 }
 
-/// The recorded daemon's socket. A daemon on another nx version, or started
-/// on the other side of `NX_NATIVE_EXPERIMENT`, is a version mismatch. The
-/// mode is passed in rather than read here: this runs on tokio threads, where
+/// The recorded daemon's socket, refusing a daemon on another nx version or
+/// on the other side of `NX_NATIVE_EXPERIMENT`, as `daemon/cache.ts` does. A
+/// record from before the flag has no mode and ran without it. The mode is
+/// passed in rather than read here: this runs on tokio threads, where
 /// `getenv` can race a JS `process.env` write.
 pub fn socket_path(
     daemon_dir: &Path,
@@ -46,13 +47,12 @@ pub fn socket_path(
         );
         return Err(DaemonClientError::VersionMismatch);
     }
-    if process.native_experiment != Some(native_experiment) {
+    let daemon_native_experiment = process.native_experiment.unwrap_or(false);
+    if daemon_native_experiment != native_experiment {
         tracing::debug!(
-            "[Cache] NX_NATIVE_EXPERIMENT mismatch: daemon={:?}, client={}",
-            process.native_experiment,
-            native_experiment
+            "[Cache] NX_NATIVE_EXPERIMENT mismatch: daemon={daemon_native_experiment}, client={native_experiment}"
         );
-        return Err(DaemonClientError::VersionMismatch);
+        return Err(DaemonClientError::ModeMismatch);
     }
     match process.socket_path {
         Some(path) if !path.is_empty() => Ok(PathBuf::from(path)),
@@ -142,19 +142,48 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_daemon_on_another_version_or_mode() {
+    fn refuses_a_daemon_on_another_version() {
         let temp = TempDir::new().unwrap();
-        let mode = false;
-        for (version, experiment) in [("2.0.0", mode), ("1.0.0", !mode)] {
+        record(
+            temp.path(),
+            json!({ "socketPath": "/s/d.sock", "nxVersion": "2.0.0", "nativeExperiment": false }),
+        );
+        assert!(matches!(
+            socket_path(temp.path(), "1.0.0", false),
+            Err(DaemonClientError::VersionMismatch)
+        ));
+    }
+
+    #[test]
+    fn refuses_a_daemon_on_the_other_mode() {
+        let temp = TempDir::new().unwrap();
+        for (daemon, client) in [(true, false), (false, true)] {
             record(
                 temp.path(),
-                json!({ "socketPath": "/s/d.sock", "nxVersion": version, "nativeExperiment": experiment }),
+                json!({ "socketPath": "/s/d.sock", "nxVersion": "1.0.0", "nativeExperiment": daemon }),
             );
             assert!(matches!(
-                socket_path(temp.path(), "1.0.0", false),
-                Err(DaemonClientError::VersionMismatch)
+                socket_path(temp.path(), "1.0.0", client),
+                Err(DaemonClientError::ModeMismatch)
             ));
         }
+    }
+
+    #[test]
+    fn reads_a_record_without_a_mode_as_running_without_the_flag() {
+        let temp = TempDir::new().unwrap();
+        record(
+            temp.path(),
+            json!({ "socketPath": "/s/d.sock", "nxVersion": "1.0.0" }),
+        );
+        assert_eq!(
+            socket_path(temp.path(), "1.0.0", false).unwrap(),
+            PathBuf::from("/s/d.sock")
+        );
+        assert!(matches!(
+            socket_path(temp.path(), "1.0.0", true),
+            Err(DaemonClientError::ModeMismatch)
+        ));
     }
 
     #[test]

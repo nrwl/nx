@@ -331,7 +331,9 @@ impl DaemonClient {
                 Err(error @ DaemonClientError::Connect { .. }) => Some(error),
                 Err(error) => return Err(error),
             },
-            Err(DaemonClientError::VersionMismatch | DaemonClientError::NotRunning) => None,
+            Err(error) if error.is_mismatch() || matches!(error, DaemonClientError::NotRunning) => {
+                None
+            }
             Err(error) => return Err(error),
         };
         let (connection, pid) = self.start_daemon(probe_refusal).await?;
@@ -346,12 +348,12 @@ impl DaemonClient {
         )
     }
 
-    /// Whether a daemon on this version answers. A daemon on another version
-    /// is an error, as in `isServerAvailable`.
+    /// Whether a daemon on this version and mode answers. A daemon on another
+    /// version or mode is an error, as in `isServerAvailable`.
     pub async fn is_server_available(&self) -> Result<bool> {
         match self.socket_path() {
             Ok(path) => Ok(Connection::open(&path).await.is_ok()),
-            Err(DaemonClientError::VersionMismatch) => Err(DaemonClientError::VersionMismatch),
+            Err(error) if error.is_mismatch() => Err(error),
             Err(_) => Ok(false),
         }
     }
@@ -429,8 +431,8 @@ impl DaemonClient {
             }
             let path = match self.socket_path() {
                 Ok(path) => path,
-                Err(DaemonClientError::VersionMismatch) if !ignore_version_mismatch => {
-                    return Err(DaemonClientError::VersionMismatch);
+                Err(error) if error.is_mismatch() && !ignore_version_mismatch => {
+                    return Err(error);
                 }
                 Err(_) => continue,
             };

@@ -7,10 +7,10 @@ import type { DelayedSpinner } from '../../utils/delayed-spinner';
 import { isSandbox } from '../../utils/is-sandbox';
 import { output } from '../../utils/output';
 import { getPluginResolveConditionNodeArgs } from '../../plugins/js/utils/typescript';
-import { nativeExperimentEnabled } from '../../utils/native-experiment';
 import { nxVersion } from '../../utils/versions';
 import { workspaceRoot } from '../../utils/workspace-root';
 import {
+  nativeExperimentEnabled,
   NativeDaemonClient as NativeBinding,
   type NativeDaemonLauncher,
   type NativeDaemonSubscriptionEvent,
@@ -34,7 +34,10 @@ import {
   type UnregisterCallback,
   WatcherFailedError,
 } from './client';
-import { VersionMismatchError } from './daemon-socket-messenger';
+import {
+  DaemonModeMismatchError,
+  VersionMismatchError,
+} from './daemon-socket-messenger';
 import { getDaemonEnv, getDaemonSpawnEnv } from './daemon-environment';
 
 type SubscriptionCallback<T> = (
@@ -219,12 +222,10 @@ function forward<T>(
     case 'watcherFailed':
       return callback(new WatcherFailedError(event.message!), null);
     case 'error':
-      // `nx watch` and `nx graph --watch` exit on a version change only when
-      // they see this type.
+      // `nx watch` and `nx graph --watch` exit on a daemon mismatch only when
+      // they see its type.
       return callback(
-        event.code === 'DAEMON_VERSION_MISMATCH'
-          ? new VersionMismatchError()
-          : new Error(event.message),
+        mismatchError(event.code) ?? new Error(event.message),
         null
       );
     case 'reconnecting':
@@ -244,6 +245,16 @@ function definedEntries(env: NodeJS.ProcessEnv): Record<string, string> {
   return out;
 }
 
+/** A mismatch means the daemon runs in the other mode from this client. */
+function mismatchError(code: string | undefined): Error | undefined {
+  switch (code) {
+    case 'DAEMON_VERSION_MISMATCH':
+      return new VersionMismatchError();
+    case 'DAEMON_MODE_MISMATCH':
+      return new DaemonModeMismatchError(!nativeExperimentEnabled());
+  }
+}
+
 /** Rebuilds the error the TS client throws for the same failure. */
 function toClientError(e: unknown): unknown {
   let details: NativeErrorDetails;
@@ -252,9 +263,11 @@ function toClientError(e: unknown): unknown {
   } catch {
     return e;
   }
+  const mismatch = mismatchError(details.code);
+  if (mismatch) {
+    return mismatch;
+  }
   switch (details.code) {
-    case 'DAEMON_VERSION_MISMATCH':
-      return new VersionMismatchError();
     case 'DAEMON_CONNECT_PERMISSION_DENIED':
       return daemonPermissionException(details.socketPath!, details.detail!);
     case 'DAEMON_CONNECT_NOT_FOUND':
@@ -266,10 +279,18 @@ function toClientError(e: unknown): unknown {
       );
     case 'DAEMON_CONNECT_REFUSED':
       return daemonProcessException(
-        'A server instance had not been fully shut down. Please try running the command again.'
+        'A server instance had not been fully shut down. Please try running the command again.',
+        { transient: true }
       );
     case 'DAEMON_CONNECT_RESET':
-      return daemonProcessException('Unable to connect to the daemon process.');
+      return daemonProcessException(
+        'Unable to connect to the daemon process.',
+        {
+          transient: true,
+        }
+      );
+    case 'DAEMON_CONNECTION_CLOSED':
+      return daemonProcessException(details.message, { transient: true });
     case 'DAEMON_DESERIALIZE':
       return daemonProcessException(
         [
@@ -293,7 +314,6 @@ function toClientError(e: unknown): unknown {
     }
     case 'DAEMON_NOT_RUNNING':
     case 'DAEMON_CONNECT_FAILED':
-    case 'DAEMON_CONNECTION_CLOSED':
     case 'DAEMON_FRAMING':
     case 'DAEMON_IO':
     case 'DAEMON_PLUGIN_CONNECTION_LOST':
