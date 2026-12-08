@@ -652,14 +652,9 @@ function fingerprintTrace(
 }
 
 /**
- * Reuses what an isolated plugin's worker answered when it loaded (its name,
- * hooks and createNodes pattern) while nothing it read or listed while loading
- * has changed, so a plugin whose hooks are all answered from cache never starts
- * a worker. Plugin caches are left out: they do not shape that answer.
- */
-/**
  * Saves the new stats a hit took on. A hit is valid without them, so a failed
- * write only costs the next lookup the portable check again.
+ * write only costs later lookups: the portable check again, or a miss if the
+ * write left the file cut short.
  */
 function saveRestatted(path: string, data: object, plugin: string): void {
   try {
@@ -671,6 +666,12 @@ function saveRestatted(path: string, data: object, plugin: string): void {
   }
 }
 
+/**
+ * Reuses what an isolated plugin's worker answered when it loaded (its name,
+ * hooks and createNodes pattern) while nothing it read or listed while loading
+ * has changed, so a plugin whose hooks are all answered from cache never starts
+ * a worker. Plugin caches are left out: they do not shape that answer.
+ */
 export class LoadResultCache<T> {
   private readonly cachePath: string;
   private readonly identity: string[];
@@ -733,14 +734,17 @@ export class LoadResultCache<T> {
 
 const MAX_ENTRIES = 4;
 
-interface HookEntry<T> extends Fingerprints {
+/**
+ * One stored entry in a hook's index. Its result lives in a file of its own,
+ * read only when the entry holds.
+ */
+interface HookEntry extends Fingerprints {
   key: string;
   env: EnvReads;
   /** The plugin's own cache files, as the call that stored this entry left them. */
   pluginCaches: Array<[path: string, fingerprint: string]>;
   /** The workspace root, when the result names it and so only holds there. */
   root?: string;
-  result: T;
 }
 
 export type CachedHook =
@@ -784,11 +788,11 @@ class HookCache<T, Extra extends object = object> {
   }
 
   /** Stored entries, newest first. */
-  private readEntries(): Array<HookEntry<T> & Extra> {
+  private readEntries(): Array<HookEntry & Extra> {
     if (!existsSync(this.cachePath)) return [];
     try {
       return (
-        readJsonFile<{ entries?: Array<HookEntry<T> & Extra> }>(this.cachePath)
+        readJsonFile<{ entries?: Array<HookEntry & Extra> }>(this.cachePath)
           .entries ?? []
       );
     } catch {
@@ -797,7 +801,7 @@ class HookCache<T, Extra extends object = object> {
   }
 
   /** The newest entry, which a new one carries inputs forward from. */
-  protected readEntry(): (HookEntry<T> & Extra) | null {
+  protected readEntry(): (HookEntry & Extra) | null {
     return this.readEntries()[0] ?? null;
   }
 
@@ -826,6 +830,7 @@ class HookCache<T, Extra extends object = object> {
 
   /** Drops the entries after a call that filled the plugin's caches without storing. */
   forget(): void {
+    this.removeResults(this.readEntries());
     try {
       rmSync(this.cachePath, { force: true });
     } catch (e) {
@@ -839,7 +844,7 @@ class HookCache<T, Extra extends object = object> {
    * Names what one stored entry holds, so a result derived from it can key on
    * it. Stats are left out: they differ by machine and are refreshed on a hit.
    */
-  protected stampOf(entry: HookEntry<T> & Extra): string {
+  protected stampOf(entry: HookEntry & Extra): string {
     return hashObject([
       entry.key,
       entry.inputs.map(([path, fp]) => [path, fp.slice(fp.indexOf('|') + 1)]),
@@ -854,12 +859,12 @@ class HookCache<T, Extra extends object = object> {
    * newest entry's miss is logged.
    */
   protected async lookupEntry(
-    scope: string[] | ((entry: HookEntry<T> & Extra) => string[]),
+    scope: string[] | ((entry: HookEntry & Extra) => string[]),
     accept: (
-      entry: HookEntry<T> & Extra,
+      entry: HookEntry & Extra,
       log: boolean
     ) => boolean | Promise<boolean> = () => true
-  ): Promise<(HookEntry<T> & Extra) | null> {
+  ): Promise<(HookEntry & Extra & { result: T }) | null> {
     const entries = this.readEntries();
     for (const [i, entry] of entries.entries()) {
       const log = i === 0;
@@ -882,11 +887,20 @@ class HookCache<T, Extra extends object = object> {
       }
       const inputs = unchanged(this.plugin, entry, log);
       if (inputs && (await accept(entry, log))) {
+        const result = this.readResult(entry.key);
+        if (result === undefined) {
+          if (log) {
+            logger.verbose(
+              `[plugin-evaluation-cache] ${this.plugin}: its stored result could not be read`
+            );
+          }
+          continue;
+        }
         if (restatted(entry.inputs, inputs)) {
           entries[i] = { ...entry, inputs };
           saveRestatted(this.cachePath, { entries }, this.plugin);
         }
-        return entries[i];
+        return { ...entries[i], result };
       }
     }
     return null;
@@ -959,7 +973,7 @@ class HookCache<T, Extra extends object = object> {
     );
     if (!fingerprints) return null;
     const env = mergeEnvReads(previous?.env, envOf(call));
-    const entry: HookEntry<T> = {
+    const entry: HookEntry = {
       key: this.key(scope, env),
       ...fingerprints,
       env,
@@ -968,18 +982,43 @@ class HookCache<T, Extra extends object = object> {
         return fp ? [[toStored(path), fp] as [string, string]] : [];
       }),
       ...(namesWorkspaceRoot(result) ? { root: workspaceRoot } : {}),
-      result,
     };
     const stored = { ...entry, ...(await extra(result)) };
-    // A few recent entries, so the run after an edit still finds the entry
-    // for nothing having changed.
-    const entries = [
-      stored,
-      ...existing.filter((e) => e.key !== entry.key),
-    ].slice(0, MAX_ENTRIES);
+    // A few recent entries, so undoing an edit finds the earlier entry again.
+    const kept = existing.filter((e) => e.key !== entry.key);
+    const entries = [stored, ...kept.slice(0, MAX_ENTRIES - 1)];
     mkdirSync(CACHE_DIR, { recursive: true });
+    // Written before the index, so a store cut short never leaves the index
+    // naming a result it did not write.
+    writeJsonFile(this.resultPath(entry.key), { result });
     writeJsonFile(this.cachePath, { entries });
+    this.removeResults(kept.slice(MAX_ENTRIES - 1));
     return this.stampOf(stored);
+  }
+
+  private resultPath(key: string): string {
+    return `${this.cachePath.slice(0, -'.json'.length)}-${key}.json`;
+  }
+
+  /** The stored result for an entry, or `undefined` when it cannot be read. */
+  private readResult(key: string): T | undefined {
+    try {
+      return readJsonFile<{ result: T }>(this.resultPath(key)).result;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private removeResults(entries: HookEntry[]): void {
+    for (const { key } of entries) {
+      try {
+        rmSync(this.resultPath(key), { force: true });
+      } catch (e) {
+        logger.verbose(
+          `[plugin-evaluation-cache] ${this.plugin}: could not remove the result for ${key}: ${e}`
+        );
+      }
+    }
   }
 }
 
@@ -998,9 +1037,18 @@ function contextScope(context: { nxJsonConfiguration?: unknown }): string[] {
   return [hashObject(context.nxJsonConfiguration ?? {})];
 }
 
+/** The roots of the projects a createNodes result produced, sorted. */
+function projectRootsOf(results: CreateNodesResults): string[] {
+  const roots = new Set<string>();
+  for (const [, , result] of results) {
+    for (const root of Object.keys(result?.projects ?? {})) roots.add(root);
+  }
+  return [...roots].sort();
+}
+
 export class CreateNodesCache extends HookCache<
   CreateNodesResults,
-  { configFiles: string[]; listingHash: string }
+  { configFiles: string[]; projectRoots: string[]; listingHash: string }
 > {
   /** The entry the last call was answered from or stored as, if any. */
   stamp: string | null = null;
@@ -1010,8 +1058,9 @@ export class CreateNodesCache extends HookCache<
    * state from without opening them.
    */
   protected stampOf(
-    entry: HookEntry<CreateNodesResults> & {
+    entry: HookEntry & {
       configFiles: string[];
+      projectRoots: string[];
       listingHash: string;
     }
   ): string {
@@ -1033,13 +1082,10 @@ export class CreateNodesCache extends HookCache<
   private async listingHash(
     workspaceRoot: string,
     configFiles: string[],
-    results: CreateNodesResults
+    projectRoots: string[]
   ): Promise<string> {
-    const roots = new Set<string>();
+    const roots = new Set<string>(projectRoots);
     for (const file of configFiles) roots.add(dirname(file));
-    for (const [, , result] of results) {
-      for (const root of Object.keys(result?.projects ?? {})) roots.add(root);
-    }
     const patterns = [...roots]
       .sort()
       .map((r) => (r === '.' || r === '' ? '**/*' : `${r}/**/*`));
@@ -1072,7 +1118,7 @@ export class CreateNodesCache extends HookCache<
         const listing = await this.listingHash(
           context.workspaceRoot,
           files,
-          entry.result
+          entry.projectRoots ?? []
         );
         if (listing !== entry.listingHash) {
           if (log) {
@@ -1105,14 +1151,18 @@ export class CreateNodesCache extends HookCache<
       call,
       callStartedNs,
       bypassedPluginCaches,
-      async (result) => ({
-        configFiles: files,
-        listingHash: await this.listingHash(
-          context.workspaceRoot,
-          files,
-          result
-        ),
-      })
+      async (result) => {
+        const projectRoots = projectRootsOf(result);
+        return {
+          configFiles: files,
+          projectRoots,
+          listingHash: await this.listingHash(
+            context.workspaceRoot,
+            files,
+            projectRoots
+          ),
+        };
+      }
     );
     return this.stamp !== null;
   }
