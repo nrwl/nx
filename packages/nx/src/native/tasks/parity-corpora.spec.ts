@@ -83,7 +83,7 @@ describe('the corpora Rust replays', () => {
   });
 
   it('hold what dotenv and dotenv-expand return', () => {
-    const crate = '../../../crates/dotenv';
+    const crate = '../crates/dotenv';
     const { generate } = require(
       join(__dirname, crate, 'fixtures/gen-corpus.js')
     );
