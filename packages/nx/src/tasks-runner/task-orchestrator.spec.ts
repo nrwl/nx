@@ -231,7 +231,10 @@ describe('TaskOrchestrator', () => {
     });
 
     it('passes the members it runs to the batch worker as invocation ancestors', async () => {
-      delete process.env.NX_INVOCATION_ANCESTORS;
+      vi.stubEnv('NX_INVOCATION_ANCESTORS', undefined);
+      onTestFinished(() => {
+        vi.unstubAllEnvs();
+      });
       const { taskGraph } = createDepConsumerGraph();
       const { orchestrator } = createOrchestrator(taskGraph);
       orchestrator.preRunSteps = vi.fn(async () => {
@@ -1970,20 +1973,26 @@ describe('TaskOrchestrator', () => {
       try {
         const orchestrator: any = Object.create(TaskOrchestrator.prototype);
         orchestrator.detectTaskInvocationLoop(task);
-        return exit.mock.calls;
+        return {
+          exits: exit.mock.calls,
+          bodyLines: error.mock.calls.flatMap(([e]) => e.bodyLines ?? []),
+        };
       } finally {
         exit.mockRestore();
         error.mockRestore();
       }
     }
 
-    it('should exit when an ancestor task is this task', () => {
-      expect(detect([task])).toEqual([[1]]);
+    it('should exit and print the chain when an ancestor task is this task', () => {
+      const { exits, bodyLines } = detect([task]);
+
+      expect(exits).toEqual([[1]]);
+      expect(bodyLines).toContain('  app:build -> app:build');
     });
 
     it('should run a task that no ancestor task is running', () => {
       const sibling = { ...task, id: 'lib:build' } as Task;
-      expect(detect([sibling])).toEqual([]);
+      expect(detect([sibling])).toEqual({ exits: [], bodyLines: [] });
     });
   });
 
