@@ -1,5 +1,6 @@
 import type { Task } from '../config/task-graph';
-import { getTaskIOService, TaskPidUpdate } from './task-io-service';
+import type { TaskPidUpdate } from '../native';
+import { getTaskIOService } from './task-io-service';
 import {
   hasTaskInputSubscribers,
   notifyTaskInputs,
