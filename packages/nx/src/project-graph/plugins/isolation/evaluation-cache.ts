@@ -61,8 +61,8 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  * - the hook's arguments: for `createNodes` the exact config files its pattern
  *   matched, and which files git does not ignore under each config file's
  *   directory and each project root it produced (names only); for
- *   `createDependencies` whichever of the projects, the external nodes, which
- *   files exist in each project and the files it was asked to process it read,
+ *   `createDependencies` whichever of the projects, the external nodes, the
+ *   file map and the files it was asked to process it read,
  *   and, for a plugin that replays createNodes state, the createNodes entry it
  *   replays; for `createMetadata` the graph;
  * - every file the worker and its children opened for reading while loading
@@ -85,11 +85,12 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  * are not inputs, because every call rewrites them.
  *
  * Entries live in the workspace data directory and hold on another machine
- * that restores it. Paths are stored relative to the workspace or the home
- * directory, or absolute otherwise, and each file keeps its stat, checked
- * first, and a portable part checked when the stat differs: the package
- * version for a file in a package installed outside the workspace, its content
- * hash otherwise.
+ * that restores it, except one whose result names the workspace root, which
+ * holds only under that root. Paths are stored relative to the workspace or
+ * the home directory, or absolute otherwise, and each file keeps its stat,
+ * checked first, and a portable part checked when the stat differs: the
+ * package version for a file in a package installed outside the workspace, its
+ * content hash otherwise.
  */
 
 type CreateNodesResults = Array<
@@ -723,6 +724,8 @@ interface HookEntry<T> extends Fingerprints {
   env: EnvReads;
   /** The plugin's own cache files, as the call that stored this entry left them. */
   pluginCaches: Array<[path: string, fingerprint: string]>;
+  /** The workspace root, when the result names it and so only holds there. */
+  root?: string;
   result: T;
 }
 
@@ -822,7 +825,7 @@ class HookCache<T, Extra extends object = object> {
    * Names what one stored entry holds, so a result derived from it can key on
    * it. Stats are left out: they differ by machine and are refreshed on a hit.
    */
-  protected stampOf(entry: HookEntry<T>): string {
+  protected stampOf(entry: HookEntry<T> & Extra): string {
     return hashObject([
       entry.key,
       entry.inputs.map(([path, fp]) => [path, fp.slice(fp.indexOf('|') + 1)]),
@@ -846,6 +849,14 @@ class HookCache<T, Extra extends object = object> {
     const entries = this.readEntries();
     for (const [i, entry] of entries.entries()) {
       const log = i === 0;
+      if (entry.root !== undefined && entry.root !== workspaceRoot) {
+        if (log) {
+          logger.verbose(
+            `[plugin-evaluation-cache] ${this.plugin}: its result names another workspace root`
+          );
+        }
+        continue;
+      }
       const keyScope = typeof scope === 'function' ? scope(entry) : scope;
       if (!entry.env || entry.key !== this.key(keyScope, entry.env)) {
         if (log) {
@@ -942,6 +953,7 @@ class HookCache<T, Extra extends object = object> {
         const fp = cacheFingerprint(path);
         return fp ? [[toStored(path), fp] as [string, string]] : [];
       }),
+      ...(namesWorkspaceRoot(result) ? { root: workspaceRoot } : {}),
       result,
     };
     const stored = { ...entry, ...(await extra(result)) };
@@ -953,8 +965,19 @@ class HookCache<T, Extra extends object = object> {
     ].slice(0, MAX_ENTRIES);
     mkdirSync(CACHE_DIR, { recursive: true });
     writeJsonFile(this.cachePath, { entries });
-    return this.stampOf(entry);
+    return this.stampOf(stored);
   }
+}
+
+/**
+ * Whether a result spells out the workspace root, as an absolute path in a
+ * target's options does, so it may be wrong in a copy of the workspace.
+ */
+function namesWorkspaceRoot(result: unknown): boolean {
+  const json = JSON.stringify(result) ?? '';
+  return [workspaceRoot, workspaceRoot.split(sep).join('/')].some((root) =>
+    json.includes(JSON.stringify(root).slice(1, -1))
+  );
 }
 
 function contextScope(context: { nxJsonConfiguration?: unknown }): string[] {
@@ -967,6 +990,23 @@ export class CreateNodesCache extends HookCache<
 > {
   /** The entry the last call was answered from or stored as, if any. */
   stamp: string | null = null;
+
+  /**
+   * Adds the matched config files and the listing, which a plugin can build
+   * state from without opening them.
+   */
+  protected stampOf(
+    entry: HookEntry<CreateNodesResults> & {
+      configFiles: string[];
+      listingHash: string;
+    }
+  ): string {
+    return hashArray([
+      super.stampOf(entry),
+      entry.listingHash,
+      ...entry.configFiles,
+    ]);
+  }
 
   constructor(
     name: string,
@@ -1065,17 +1105,22 @@ export class CreateNodesCache extends HookCache<
 }
 
 /**
- * Which files exist and in which project, but not their contents: a plugin's
- * reads cover the contents it used.
+ * The file map as the plugin is given it: each file's project, hash and cached
+ * dependencies, which it can use without opening the file.
  */
-function fileNamesHash({ projectFileMap, nonProjectFiles }: FileMap): string {
-  const names: string[] = nonProjectFiles.map((f) => f.file);
+function fileMapContentHash({
+  projectFileMap,
+  nonProjectFiles,
+}: FileMap): string {
+  const entry = (project: string, { file, hash, deps }: FileData) =>
+    `${project}\0${file}\0${hash}\0${deps ? JSON.stringify(deps) : ''}`;
+  const files = nonProjectFiles.map((data) => entry('', data));
   for (const project of Object.keys(projectFileMap).sort()) {
-    for (const { file } of projectFileMap[project]) {
-      names.push(`${project}\0${file}`);
+    for (const data of projectFileMap[project]) {
+      files.push(entry(project, data));
     }
   }
-  return hashArray(names);
+  return hashArray(files);
 }
 
 function filesHash({ projectFileMap, nonProjectFiles }: FileMap): string {
@@ -1096,7 +1141,7 @@ const dependenciesContextFields: Record<
   DependenciesContextField,
   (context: CreateDependenciesContext) => string
 > = {
-  fileMap: (context) => fileNamesHash(context.fileMap),
+  fileMap: (context) => fileMapContentHash(context.fileMap),
   filesToProcess: (context) => filesHash(context.filesToProcess),
   projects: (context) => hashObject(context.projects),
   externalNodes: (context) => hashObject(context.externalNodes ?? {}),
