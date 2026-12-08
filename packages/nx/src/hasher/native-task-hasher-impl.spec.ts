@@ -2,7 +2,10 @@ import { TempFs } from '../internal-testing-utils/temp-fs';
 import { retrieveWorkspaceFiles } from '../project-graph/utils/retrieve-workspace-files';
 import { NxJsonConfiguration } from '../config/nx-json';
 import { createTaskGraph } from '../tasks-runner/create-task-graph';
-import { NativeTaskHasherImpl } from './native-task-hasher-impl';
+import {
+  NativeTaskHasherImpl,
+  nativeTaskGraph,
+} from './native-task-hasher-impl';
 import {
   closeDbConnection,
   connectToNxDb,
@@ -2677,7 +2680,7 @@ describe('native task hasher with a shared planner', () => {
     const context = createTaskPlanningContext(projectGraph, nxJson);
     context.planner.getPlansReference(
       Object.keys(graphs.withEdge.tasks),
-      graphs.withEdge
+      nativeTaskGraph(graphs.withEdge)
     );
     const shared = hasherWith(context);
 
