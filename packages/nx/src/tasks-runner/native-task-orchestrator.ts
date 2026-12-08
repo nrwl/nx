@@ -31,7 +31,6 @@ import {
   type NativeProducerWait,
   TaskReadiness,
   type TaskOutputs,
-  type HashInputs,
   flushTerminal,
   silenceTerminal,
 } from '../native';
@@ -96,7 +95,7 @@ import {
   forkMessage,
   runCommandsOptionsJson,
 } from './native-task-json';
-import { getTaskIOService, notifyTaskProcessStart } from './task-io-service';
+import { getTaskIOService } from './task-io-service';
 import { getProcessMetricsService } from './process-metrics-service';
 import {
   getProcessRunningTasksService,
@@ -417,6 +416,7 @@ export class NativeTaskOrchestrator {
         this.projects,
         this.tuiEnabled
       ),
+      ultracacheOff: task.ultracache?.mode === 'off',
     };
     try {
       result.forkMessage = forkMessage(
@@ -1163,11 +1163,9 @@ export class NativeTaskOrchestrator {
         value: string;
         command: string;
         details: Record<string, string>;
-        inputs: HashInputs | null;
       }[];
     }) => {
-      const io = getTaskIOService();
-      for (const { taskId, value, command, details, inputs } of hashes) {
+      for (const { taskId, value, command, details } of hashes) {
         const task = this.task(taskId);
         task.hash = value;
         task.hashDetails = {
@@ -1176,9 +1174,6 @@ export class NativeTaskOrchestrator {
           implicitDeps: {},
           runtime: {},
         };
-        if (inputs) {
-          io.notifyTaskInputs(taskId, inputs);
-        }
       }
       this.taskDetails?.recordTaskDetails(
         hashes.map(({ taskId, value }) => {
@@ -1396,16 +1391,6 @@ export class NativeTaskOrchestrator {
     },
 
     forkTaskGraph: async () => this.fullTaskGraphJson(),
-
-    taskProcessStarted: async ({
-      taskId,
-      pid,
-    }: {
-      taskId: string;
-      pid: number;
-    }) => {
-      notifyTaskProcessStart(this.task(taskId), pid);
-    },
 
     forgetPersistedOutput: async ({ taskId }: { taskId: string }) => {
       this.tasksWithPersistedOutput.delete(taskId);

@@ -7,6 +7,7 @@ pub(crate) mod plan;
 mod plan_memo;
 mod recorded_globs;
 pub mod task_hasher;
+pub mod task_io;
 pub mod types;
 pub(crate) mod ultracache_eligibility;
 mod utils;

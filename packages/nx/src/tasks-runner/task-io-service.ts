@@ -1,151 +1,72 @@
 import type { Task } from '../config/task-graph';
+import {
+  hasTaskInputSubscribers,
+  hasTaskPidSubscribers,
+  notifyTaskInputs,
+  notifyTaskOutputs,
+  notifyTaskPid,
+  subscribeToTaskInputs,
+  subscribeToTaskOutputs,
+  subscribeToTaskPids,
+  type HashInputs,
+  type TaskInputInfo,
+  type TaskOutputsUpdate,
+  type TaskPidUpdate,
+} from '../native';
 import { getProcessMetricsService } from './process-metrics-service';
 
-/**
- * Maps taskId -> PID. Note that this only Returns
- * the PID that the main task process is running under,
- * not any child processes it may have spawned. To fully
- * trace the task's processes, you'll need to correlate
- * spawned processes's PIDs with their parent PID.
- */
-export type TaskPidUpdate = {
-  taskId: string;
-  pid: number;
-};
+export type { TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate };
 
 export type TaskPidCallback = (update: TaskPidUpdate) => void;
-
-export type TaskInputInfo = {
-  taskId: string;
-  inputs: {
-    files: string[];
-    runtime: string[];
-    environment: string[];
-    depOutputs: string[];
-    external: string[];
-  };
-};
-
 export type TaskInputCallback = (taskInputInfo: TaskInputInfo) => void;
-
-export type TaskOutputsUpdate = {
-  taskId: string;
-  outputs: string[];
-};
-
 export type TaskOutputsCallback = (update: TaskOutputsUpdate) => void;
 
+// The native orchestrator fails a task whose subscriber throws or returns a value
+const silenced =
+  <T>(callback: (value: T) => void) =>
+  (value: T): void => {
+    try {
+      callback(value);
+    } catch {}
+  };
+
 /**
- * Service for tracking task process IDs and providing access to task IO information.
- * Subscribes to ProcessMetricsService for PID discovery.
- * IO information comes from hash inputs (populated during hashing).
- * Output files are reported when tasks are stored to cache.
- *
- * Data is only stored when subscribers are registered. Without subscribers,
- * notifications are no-ops to avoid unbounded memory growth in long-lived
- * processes (e.g. the Nx daemon).
+ * Each task's pid, hash inputs and outputs, for whoever subscribes (Nx Cloud).
+ * The subscribers live in Rust, where the native orchestrator's thread reaches
+ * them too; a notify from JS reaches them before it returns.
  */
 class TaskIOService {
-  // Subscription state
-  private pidCallbacks: TaskPidCallback[] = [];
-  private taskInputCallbacks: TaskInputCallback[] = [];
-  private taskOutputsCallbacks: TaskOutputsCallback[] = [];
-
-  /**
-   * Subscribe to task PID updates.
-   * Receives notifications when processes are added/removed from tasks.
-   */
   subscribeToTaskPids(callback: TaskPidCallback): void {
-    this.pidCallbacks.push(callback);
+    subscribeToTaskPids(silenced(callback));
   }
 
   hasTaskPidSubscribers(): boolean {
-    return this.pidCallbacks.length > 0;
+    return hasTaskPidSubscribers();
   }
 
-  /**
-   * Returns true if any callbacks are registered for task input notifications.
-   * Used to avoid expensive input collection in the hasher when nobody is listening.
-   */
+  /** Lets the hasher skip collecting inputs nobody reads */
   hasTaskInputSubscribers(): boolean {
-    return this.taskInputCallbacks.length > 0;
+    return hasTaskInputSubscribers();
   }
 
-  /**
-   * Subscribe to hash inputs as they are computed.
-   * Called when a task's hash inputs become available.
-   */
   subscribeToTaskInputs(callback: TaskInputCallback): void {
-    this.taskInputCallbacks.push(callback);
+    subscribeToTaskInputs(silenced(callback));
   }
 
-  /**
-   * Subscribe to task outputs as they are stored to cache.
-   * Called when a task's output files are collected for caching.
-   */
   subscribeToTaskOutputs(callback: TaskOutputsCallback): void {
-    this.taskOutputsCallbacks.push(callback);
+    subscribeToTaskOutputs(silenced(callback));
   }
 
-  /**
-   * Notify subscribers that hash inputs are available for a task.
-   * Called from the hasher when inputs are computed.
-   */
-  notifyTaskInputs(
-    taskId: string,
-    inputs: {
-      files: string[];
-      runtime: string[];
-      environment: string[];
-      depOutputs: string[];
-      external: string[];
-    }
-  ): void {
-    const taskInputInfo: TaskInputInfo = {
-      taskId,
-      inputs,
-    };
-
-    for (const cb of this.taskInputCallbacks) {
-      try {
-        cb(taskInputInfo);
-      } catch {
-        // Silent failure - don't let one callback break others
-      }
-    }
+  notifyTaskInputs(taskId: string, inputs: HashInputs): void {
+    notifyTaskInputs(taskId, inputs);
   }
 
-  /**
-   * Notify subscribers that task outputs have been collected.
-   * Called from the cache when outputs are stored.
-   */
   notifyTaskOutputs(taskId: string, outputs: string[]): void {
-    const update: TaskOutputsUpdate = {
-      taskId,
-      outputs,
-    };
-
-    for (const cb of this.taskOutputsCallbacks) {
-      try {
-        cb(update);
-      } catch {
-        // Silent failure - don't let one callback break others
-      }
-    }
+    notifyTaskOutputs(taskId, outputs);
   }
 
-  /**
-   * Registers a PID to a task and notifies subscribers.
-   * @param update The TaskPidUpdate containing taskId and pid.
-   */
-  notifyPidUpdate(update: TaskPidUpdate): void {
-    for (const cb of this.pidCallbacks) {
-      try {
-        cb(update);
-      } catch {
-        // Silent failure - don't let one callback break others
-      }
-    }
+  notifyPidUpdate({ taskId, pid }: TaskPidUpdate): void {
+    notifyTaskPid(taskId, pid);
   }
 }
 
@@ -179,16 +100,8 @@ export function registerTaskProcessStart(
   task: Pick<Task, 'id' | 'ultracache'>,
   pid: number
 ): void {
-  notifyTaskProcessStart(task, pid);
-  getProcessMetricsService().registerTaskProcess(task.id, pid);
-}
-
-/** The pid subscribers' half of {@link registerTaskProcessStart} */
-export function notifyTaskProcessStart(
-  task: Pick<Task, 'id' | 'ultracache'>,
-  pid: number
-): void {
   if (task.ultracache?.mode !== 'off') {
     getTaskIOService().notifyPidUpdate({ taskId: task.id, pid });
   }
+  getProcessMetricsService().registerTaskProcess(task.id, pid);
 }

@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use futures::FutureExt;
 use futures::future::LocalBoxFuture;
+use futures::{FutureExt, TryFutureExt};
 use serde_json::{Value, json};
 
 use super::super::graph::TaskIdx;
@@ -25,6 +25,7 @@ use crate::native::db::initialize::initialize_db;
 use crate::native::tasks::js_value::JsValue;
 use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
+use crate::native::tasks::task_io::{TaskInputInfo, TaskPidUpdate};
 use crate::native::tasks::types::{TaskGraphEdge, TaskTarget};
 use crate::native::workspace::outputs_tracking::OutputFile;
 use napi::Either;
@@ -523,6 +524,24 @@ fn task_ids(payload: &Value) -> Vec<String> {
 }
 
 impl Host for FakeHost {
+    // Recorded as the host calls they were
+    fn task_process_started(
+        &self,
+        update: TaskPidUpdate,
+    ) -> LocalBoxFuture<'_, anyhow::Result<()>> {
+        let payload = json!({ "taskId": update.task_id, "pid": update.pid });
+        self.call("taskProcessStarted", payload)
+            .map_ok(|_| ())
+            .boxed_local()
+    }
+
+    fn task_inputs(&self, info: TaskInputInfo) -> LocalBoxFuture<'_, anyhow::Result<()>> {
+        let payload = json!({ "taskId": info.task_id, "inputs": info.inputs });
+        self.call("taskInputs", payload)
+            .map_ok(|_| ())
+            .boxed_local()
+    }
+
     // Recorded as the host calls these were before Rust wrote the terminal
     fn terminal(&self, entry: Entry<'_>) {
         let (kind, payload) = match entry {
@@ -876,6 +895,7 @@ fn orchestrator(
                     .cloned()
                     .or_else(|| id.starts_with("fork").then(|| fork_message(id))),
                 direct_output: id.contains("-direct"),
+                ultracache_off: id.contains("untraced"),
                 ready_when,
             }
         })
@@ -1313,6 +1333,7 @@ fn estimates_come_from_task_history_not_the_host() {
         run_commands_options: None,
         fork_message: None,
         direct_output: false,
+        ultracache_off: false,
         ready_when: None,
     }];
     let host = Rc::new(FakeHost::default());
@@ -1725,7 +1746,6 @@ fn tasks_without_a_custom_hasher_hash_in_rust() {
             "value": value,
             "command": "cmd-unhashed",
             "details": { "node": "v" },
-            "inputs": null,
         })]
     );
     // The root `.env` is unloaded, then loaded again as one of the task's

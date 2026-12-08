@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::native::tasks::hash_planner::HashPlanner;
-use crate::native::tasks::task_hasher::{HashDetails, TaskHasher};
+use crate::native::tasks::task_hasher::{HashDetails, HashInputs, TaskHasher};
 use crate::native::tasks::types::TaskGraph;
 
 /// A task's hash before its command is folded in, as `TaskHasherImpl` returns it
@@ -11,7 +11,7 @@ pub struct PartialHash {
     pub value: String,
     pub details: Value,
     /// Only when asked for
-    pub inputs: Option<Value>,
+    pub inputs: Option<HashInputs>,
 }
 
 /// Hashes tasks that have no custom hasher, off the JS thread
@@ -67,11 +67,7 @@ fn partial_hash(hash: &HashDetails, collect_inputs: bool) -> anyhow::Result<Part
         .iter()
         .map(|(k, v)| (k.to_string(), Value::String(v.to_string())))
         .collect::<serde_json::Map<_, _>>();
-    let inputs = if collect_inputs {
-        Some(serde_json::to_value(&hash.inputs)?)
-    } else {
-        None
-    };
+    let inputs = collect_inputs.then(|| hash.inputs.clone());
     Ok(PartialHash {
         value: hash.value.clone(),
         details: details.into(),
@@ -82,7 +78,6 @@ fn partial_hash(hash: &HashDetails, collect_inputs: bool) -> anyhow::Result<Part
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::tasks::task_hasher::HashInputs;
     use crate::native::types::{SharedStr, SharedStrMap};
     use serde_json::json;
 
@@ -109,19 +104,19 @@ mod tests {
         assert_eq!(hash.value, "partial");
         assert_eq!(hash.details, json!({ "AllExternalDependencies": "e" }));
         assert_eq!(
-            hash.inputs,
-            Some(json!({
+            serde_json::to_value(hash.inputs).unwrap(),
+            json!({
                 "files": ["a.ts"],
                 "runtime": [],
                 "environment": ["A"],
                 "depOutputs": ["dist/b/x.js"],
                 "external": [],
-            }))
+            })
         );
     }
 
     #[test]
     fn inputs_are_left_out_unless_asked_for() {
-        assert_eq!(partial_hash(&details(), false).unwrap().inputs, None);
+        assert!(partial_hash(&details(), false).unwrap().inputs.is_none());
     }
 }

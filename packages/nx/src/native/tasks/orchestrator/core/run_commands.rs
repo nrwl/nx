@@ -938,9 +938,7 @@ impl Orchestrator {
                 None,
             ));
         }
-        if self.config.notify_task_pids {
-            self.calls().task_process_started(id, pid).await?;
-        }
+        self.task_process_started(id, pid).await?;
 
         let (mut messages, mut sending) = match ipc {
             Some(Ipc {
@@ -1336,9 +1334,7 @@ impl Orchestrator {
             task_processes.register_task_process(id.to_string(), pid as i32);
         }
         handle.started.send_replace(true);
-        if self.config.notify_task_pids {
-            self.calls().task_process_started(id, pid).await?;
-        }
+        self.task_process_started(id, pid).await?;
 
         // Chunks as they come, as `onOutput` reads them. The exit message
         // follows the reader's last chunk.

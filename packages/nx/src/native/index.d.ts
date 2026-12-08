@@ -1356,6 +1356,11 @@ export interface HashInputs {
   external: Array<string>
 }
 
+/** Lets the hasher skip collecting inputs nobody reads */
+export declare function hasTaskInputSubscribers(): boolean
+
+export declare function hasTaskPidSubscribers(): boolean
+
 export interface HostCall {
   kind: string
   payload: any
@@ -1720,6 +1725,8 @@ export interface NativeOrchestratorTaskStatic {
    * writes its own output
    */
   directOutput: boolean
+  /** Its target's `ultracache.mode` is `off`, so no one hears its pid */
+  ultracacheOff: boolean
   /** What `getReadyWhenInputs` reads, as JSON, with its schema in `readyWhenSchemas` */
   readyWhenInputs?: string
 }
@@ -1883,6 +1890,12 @@ export interface NativeTuiSummaryResult {
   status: string
   terminalOutput?: string
 }
+
+export declare function notifyTaskInputs(taskId: string, inputs: HashInputs): void
+
+export declare function notifyTaskOutputs(taskId: string, outputs: Array<string>): void
+
+export declare function notifyTaskPid(taskId: string, pid: number): void
 
 /** Stripped version of the NxJson interface for use in rust */
 export interface NxJson {
@@ -2171,6 +2184,12 @@ export interface SocketDirDetails {
   refusalDetails?: string
 }
 
+export declare function subscribeToTaskInputs(callback: (info: TaskInputInfo) => void): void
+
+export declare function subscribeToTaskOutputs(callback: (update: TaskOutputsUpdate) => void): void
+
+export declare function subscribeToTaskPids(callback: (update: TaskPidUpdate) => void): void
+
 export declare const enum SupportedEditor {
   VSCode = 0,
   VSCodeInsiders = 1,
@@ -2291,6 +2310,11 @@ export interface TaskHashDetails {
   runtime?: Record<string, string>
 }
 
+export interface TaskInputInfo {
+  taskId: string
+  inputs: HashInputs
+}
+
 /**
  * What reached one task: the files its filesets matched and the packages it
  * hashes that moved.
@@ -2319,6 +2343,17 @@ export interface TaskOutputs {
    * disk.
    */
   files?: Array<OutputFile>
+}
+
+export interface TaskOutputsUpdate {
+  taskId: string
+  outputs: Array<string>
+}
+
+/** The pid of a task's main process, not of the processes it spawns */
+export interface TaskPidUpdate {
+  taskId: string
+  pid: number
 }
 
 export declare const enum TaskReadiness {

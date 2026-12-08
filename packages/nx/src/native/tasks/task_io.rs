@@ -1,0 +1,197 @@
+//! Each task's pid, hash inputs and outputs, for the JS that subscribes to
+//! them (Nx Cloud). Calls from JS reach the subscribers before they return;
+//! the native orchestrator's thread reaches them through threadsafe functions.
+
+use std::cell::RefCell;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{Arc, RwLock};
+
+use napi::bindgen_prelude::{Function, FunctionRef, ToNapiValue};
+#[cfg(not(target_arch = "wasm32"))]
+use napi::threadsafe_function::ThreadsafeFunction;
+use napi::{Env, Result};
+
+use crate::native::tasks::task_hasher::HashInputs;
+
+/// The pid of a task's main process, not of the processes it spawns
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct TaskPidUpdate {
+    pub task_id: String,
+    pub pid: u32,
+}
+
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct TaskInputInfo {
+    pub task_id: String,
+    pub inputs: HashInputs,
+}
+
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct TaskOutputsUpdate {
+    pub task_id: String,
+    pub outputs: Vec<String>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+type Tsfn<T> = ThreadsafeFunction<T, (), T, napi::Status, false, true>;
+
+/// The subscribers the native orchestrator's thread calls
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Default)]
+pub struct ThreadedSubscribers {
+    pids: Arc<RwLock<Vec<Arc<Tsfn<TaskPidUpdate>>>>>,
+    inputs: Arc<RwLock<Vec<Arc<Tsfn<TaskInputInfo>>>>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ThreadedSubscribers {
+    /// Resolves once every subscriber has run, or fails as Node shuts down
+    pub async fn pid(&self, update: TaskPidUpdate) -> anyhow::Result<()> {
+        let subscribers = self.pids.read().unwrap().clone();
+        for subscriber in subscribers {
+            subscriber.call_async(update.clone()).await?;
+        }
+        Ok(())
+    }
+
+    /// Resolves once every subscriber has run, or fails as Node shuts down
+    pub async fn inputs(&self, info: TaskInputInfo) -> anyhow::Result<()> {
+        let subscribers = self.inputs.read().unwrap().clone();
+        for subscriber in subscribers {
+            subscriber.call_async(info.clone()).await?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Subscribers {
+    pids: Vec<FunctionRef<TaskPidUpdate, ()>>,
+    inputs: Vec<FunctionRef<TaskInputInfo, ()>>,
+    outputs: Vec<FunctionRef<TaskOutputsUpdate, ()>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    threaded: ThreadedSubscribers,
+    cleanup_registered: bool,
+}
+
+thread_local! {
+    // Per JS thread: a reference is only valid in the env that made it
+    static SUBSCRIBERS: RefCell<Subscribers> = RefCell::default();
+}
+
+/// Adds a subscriber, dropped before its env is torn down
+fn subscribe(env: &Env, add: impl FnOnce(&mut Subscribers) -> Result<()>) -> Result<()> {
+    SUBSCRIBERS.with(|s| {
+        let mut s = s.borrow_mut();
+        if !s.cleanup_registered {
+            env.add_env_cleanup_hook((), |_| {
+                SUBSCRIBERS.with(|s| s.take());
+            })?;
+            s.cleanup_registered = true;
+        }
+        add(&mut s)
+    })
+}
+
+/// Calls each subscriber before it returns. A subscriber that throws is skipped.
+fn notify<T: ToNapiValue + Clone>(
+    env: &Env,
+    pick: impl Fn(&Subscribers) -> &Vec<FunctionRef<T, ()>>,
+    value: T,
+) {
+    // Taken first, so a subscriber may subscribe another
+    let callbacks: Vec<Function<'_, T, ()>> = SUBSCRIBERS.with(|s| {
+        pick(&s.borrow())
+            .iter()
+            .filter_map(|f| f.borrow_back(env).ok())
+            .collect()
+    });
+    for callback in callbacks {
+        let _ = callback.call(value.clone());
+    }
+}
+
+#[napi]
+pub fn subscribe_to_task_pids(
+    env: Env,
+    #[napi(ts_arg_type = "(update: TaskPidUpdate) => void")] callback: Function<TaskPidUpdate, ()>,
+) -> Result<()> {
+    subscribe(&env, |s| {
+        #[cfg(not(target_arch = "wasm32"))]
+        s.threaded.pids.write().unwrap().push(Arc::new(
+            callback
+                .build_threadsafe_function()
+                .weak::<true>()
+                .build()?,
+        ));
+        s.pids.push(callback.create_ref()?);
+        Ok(())
+    })
+}
+
+#[napi]
+pub fn subscribe_to_task_inputs(
+    env: Env,
+    #[napi(ts_arg_type = "(info: TaskInputInfo) => void")] callback: Function<TaskInputInfo, ()>,
+) -> Result<()> {
+    subscribe(&env, |s| {
+        #[cfg(not(target_arch = "wasm32"))]
+        s.threaded.inputs.write().unwrap().push(Arc::new(
+            callback
+                .build_threadsafe_function()
+                .weak::<true>()
+                .build()?,
+        ));
+        s.inputs.push(callback.create_ref()?);
+        Ok(())
+    })
+}
+
+#[napi]
+pub fn subscribe_to_task_outputs(
+    env: Env,
+    #[napi(ts_arg_type = "(update: TaskOutputsUpdate) => void")] callback: Function<
+        TaskOutputsUpdate,
+        (),
+    >,
+) -> Result<()> {
+    subscribe(&env, |s| {
+        s.outputs.push(callback.create_ref()?);
+        Ok(())
+    })
+}
+
+#[napi]
+pub fn has_task_pid_subscribers() -> bool {
+    SUBSCRIBERS.with(|s| !s.borrow().pids.is_empty())
+}
+
+/// Lets the hasher skip collecting inputs nobody reads
+#[napi]
+pub fn has_task_input_subscribers() -> bool {
+    SUBSCRIBERS.with(|s| !s.borrow().inputs.is_empty())
+}
+
+#[napi]
+pub fn notify_task_pid(env: Env, task_id: String, pid: u32) {
+    notify(&env, |s| &s.pids, TaskPidUpdate { task_id, pid });
+}
+
+#[napi]
+pub fn notify_task_inputs(env: Env, task_id: String, inputs: HashInputs) {
+    notify(&env, |s| &s.inputs, TaskInputInfo { task_id, inputs });
+}
+
+#[napi]
+pub fn notify_task_outputs(env: Env, task_id: String, outputs: Vec<String>) {
+    notify(&env, |s| &s.outputs, TaskOutputsUpdate { task_id, outputs });
+}
+
+/// This JS thread's subscribers, for the native orchestrator's thread
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn threaded_subscribers() -> ThreadedSubscribers {
+    SUBSCRIBERS.with(|s| s.borrow().threaded.clone())
+}
