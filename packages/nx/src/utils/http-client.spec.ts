@@ -232,7 +232,7 @@ describe('httpRequest', () => {
       }
     );
 
-    it('trusts system CAs for HTTPS origins tunneled through the proxy when useSystemCa is set', async () => {
+    it('trusts system CAs for HTTPS origins tunneled through the proxy', async () => {
       const { tlsConnect } = stubCaCertificates();
       vi.stubEnv('HTTPS_PROXY', proxyUrl);
       const { httpRequest: request } = await import('./http-client');
@@ -241,10 +241,7 @@ describe('httpRequest', () => {
       // The tunnel reaches the plain HTTP server, so the handshake fails
       // after the TLS options have been applied
       await expect(
-        request(`https://proxy-test.invalid:${port}/text`, {
-          timeout: 2000,
-          useSystemCa: true,
-        })
+        request(`https://proxy-test.invalid:${port}/text`, { timeout: 2000 })
       ).rejects.toThrow();
 
       expect(destinations).toEqual([`proxy-test.invalid:${port}`]);
@@ -253,27 +250,24 @@ describe('httpRequest', () => {
       );
     });
 
-    it('does not reuse the default proxy dispatcher for useSystemCa requests', async () => {
-      const { tlsConnect } = stubCaCertificates();
+    it('keeps default trust through the proxy when the OS adds no CAs', async () => {
+      const { tlsConnect } = stubCaCertificates(['default-ca']);
       vi.stubEnv('HTTPS_PROXY', proxyUrl);
       const { httpRequest: request } = await import('./http-client');
-      const url = `https://proxy-test.invalid:${(server.address() as AddressInfo).port}/text`;
-
-      await expect(request(url, { timeout: 2000 })).rejects.toThrow();
-      expect(tlsConnect).toHaveBeenLastCalledWith(
-        expect.not.objectContaining({ ca: expect.anything() })
-      );
+      const port = (server.address() as AddressInfo).port;
 
       await expect(
-        request(url, { timeout: 2000, useSystemCa: true })
+        request(`https://proxy-test.invalid:${port}/text`, { timeout: 2000 })
       ).rejects.toThrow();
-      expect(tlsConnect).toHaveBeenLastCalledWith(
-        expect.objectContaining({ ca: ['default-ca', 'system-ca'] })
+
+      expect(tlsConnect).toHaveBeenCalled();
+      expect(tlsConnect).not.toHaveBeenCalledWith(
+        expect.objectContaining({ ca: expect.anything() })
       );
     });
   });
 
-  describe('useSystemCa', () => {
+  describe('system CA certificates', () => {
     let tlsServer: Server;
     let tlsUrl: string;
 
@@ -307,39 +301,47 @@ describe('httpRequest', () => {
 
     it('adds system CAs to the default ones for direct requests', async () => {
       const { getCACertificates, tlsConnect } = stubCaCertificates();
+      const nativeFetch = vi.spyOn(globalThis, 'fetch');
       const { httpRequest: request } = await import('./http-client');
 
-      await expect(
-        request(tlsUrl, { timeout: 2000, useSystemCa: true })
-      ).rejects.toThrow();
+      await expect(request(tlsUrl, { timeout: 2000 })).rejects.toThrow();
 
       expect(getCACertificates).toHaveBeenCalledWith('default');
       expect(getCACertificates).toHaveBeenCalledWith('system');
       expect(tlsConnect).toHaveBeenCalledWith(
         expect.objectContaining({ ca: ['default-ca', 'system-ca'] })
       );
+      expect(nativeFetch).not.toHaveBeenCalled();
     });
 
-    it('does not read CA certificates when useSystemCa is not set', async () => {
+    it('reads the CA certificates once per process', async () => {
       const { getCACertificates } = stubCaCertificates();
       const { httpRequest: request } = await import('./http-client');
 
       await expect(request(tlsUrl, { timeout: 2000 })).rejects.toThrow();
+      await expect(request(tlsUrl, { timeout: 2000 })).rejects.toThrow();
 
-      expect(getCACertificates).not.toHaveBeenCalled();
+      expect(getCACertificates).toHaveBeenCalledTimes(2);
     });
 
-    it('throws an actionable error when Node cannot provide system CAs', async () => {
-      delete (tls as any).getCACertificates;
-      const { httpRequest: request, isSystemCaSupported } =
-        await import('./http-client');
+    it('uses native fetch when the OS adds no CAs', async () => {
+      stubCaCertificates(['default-ca']);
+      const nativeFetch = vi.spyOn(globalThis, 'fetch');
+      const { httpRequest: request } = await import('./http-client');
 
-      expect(isSystemCaSupported()).toBe(false);
-      await expect(
-        request(tlsUrl, { timeout: 2000, useSystemCa: true })
-      ).rejects.toThrow(
-        /requires Node\.js 22\.15\.0\+ or 23\.10\.0\+.*NODE_EXTRA_CA_CERTS/
-      );
+      await expect(request(tlsUrl, { timeout: 2000 })).rejects.toThrow();
+
+      expect(nativeFetch).toHaveBeenCalled();
+    });
+
+    it('uses native fetch when Node cannot provide system CAs', async () => {
+      delete (tls as any).getCACertificates;
+      const nativeFetch = vi.spyOn(globalThis, 'fetch');
+      const { httpRequest: request } = await import('./http-client');
+
+      await expect(request(tlsUrl, { timeout: 2000 })).rejects.toThrow();
+
+      expect(nativeFetch).toHaveBeenCalled();
     });
   });
 
@@ -402,9 +404,9 @@ function restoreCaApi() {
   }
 }
 
-function stubCaCertificates() {
+function stubCaCertificates(system = ['system-ca', 'default-ca']) {
   const getCACertificates = vi.fn((type: string) =>
-    type === 'system' ? ['system-ca', 'default-ca'] : ['default-ca']
+    type === 'system' ? system : ['default-ca']
   );
   setCaApi(getCACertificates);
   const tlsConnect = vi.spyOn(tls, 'connect');
