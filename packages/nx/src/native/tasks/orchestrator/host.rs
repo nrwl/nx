@@ -112,6 +112,26 @@ pub struct TaskResult {
     pub terminal_output: Option<String>,
 }
 
+#[napi_derive::napi(object)]
+pub struct OrchestratorTaskResult {
+    pub task_id: String,
+    #[napi(ts_type = "string")]
+    pub status: String,
+    pub code: i32,
+    pub terminal_output: Option<String>,
+}
+
+impl From<TaskResult> for OrchestratorTaskResult {
+    fn from(r: TaskResult) -> Self {
+        Self {
+            task_id: r.task_id,
+            status: r.status.as_str().into(),
+            code: r.code,
+            terminal_output: r.terminal_output,
+        }
+    }
+}
+
 #[derive(Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteCacheHit {

@@ -1,7 +1,7 @@
 import { join, parse, resolve } from 'path';
 import { performance } from 'perf_hooks';
 import { customDimensions } from '../../analytics';
-import { NativeLifeCycles } from '../../native';
+import { LifeCycles } from '../../native';
 import { cacheDir } from '../../utils/cache-directory';
 import { getDbConnection } from '../../utils/db-connection';
 import { readPerfLoggingMode } from '../../utils/perf-logging-mode';
@@ -37,7 +37,7 @@ export function printNativeFlakyTasksMessage() {
  * results Rust cannot hear; it reads the performance summary and the task results.
  */
 export class RustLifeCycles implements LifeCycle, PerformanceSource {
-  readonly native = new NativeLifeCycles(
+  readonly native = new LifeCycles(
     {
       runInformationPath: join(cacheDir, 'run.json'),
       command: `${parse(process.argv[1]).name} ${process.argv.slice(2).join(' ')}`,
@@ -63,7 +63,7 @@ export class RustLifeCycles implements LifeCycle, PerformanceSource {
     setActivePerformanceSource(this);
   }
 
-  attach(): NativeLifeCycles {
+  attach(): LifeCycles {
     this.attached = true;
     return this.native;
   }

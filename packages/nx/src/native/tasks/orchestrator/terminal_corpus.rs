@@ -9,9 +9,9 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::terminal::{Lines, capture};
-use super::terminal_dynamic::NativeDynamicOutput;
-use super::terminal_output::NativeTerminalOutput;
-use super::terminal_tui_summary::NativeTuiSummary;
+use super::terminal_dynamic::DynamicOutput;
+use super::terminal_output::TerminalOutput;
+use super::terminal_tui_summary::TuiSummary;
 
 #[derive(Deserialize)]
 struct Call {
@@ -28,9 +28,9 @@ struct Case {
 }
 
 enum Renderer {
-    Static(Box<NativeTerminalOutput>),
-    Dynamic(NativeDynamicOutput),
-    Tui(Box<NativeTuiSummary>),
+    Static(Box<TerminalOutput>),
+    Dynamic(DynamicOutput),
+    Tui(Box<TuiSummary>),
 }
 
 impl Call {
@@ -51,7 +51,7 @@ impl Call {
                 }
                 "setCloudLink" => r.set_cloud_link(self.arg(0), self.arg(1)),
                 "batchOutputAvailable" => r.batch_output_available(self.arg(0), self.arg(1)),
-                _ => panic!("NativeTerminalOutput.{op}"),
+                _ => panic!("TerminalOutput.{op}"),
             },
             Renderer::Dynamic(r) => match op {
                 "startCommand" => {
@@ -70,7 +70,7 @@ impl Call {
                 "tick" => {
                     r.lock().render_tick();
                 }
-                _ => panic!("NativeDynamicOutput.{op}"),
+                _ => panic!("DynamicOutput.{op}"),
             },
             Renderer::Tui(r) => match op {
                 "startTasks" => r.start_tasks(self.arg(0)),
@@ -84,7 +84,7 @@ impl Call {
                 "batchOutputAvailable" => r.batch_output_available(self.arg(0), self.arg(1)),
                 "endCommand" => r.end_command(),
                 "printSummary" => r.print_summary(self.arg(0), self.arg(1)),
-                _ => panic!("NativeTuiSummary.{op}"),
+                _ => panic!("TuiSummary.{op}"),
             },
         }
     }
@@ -95,11 +95,9 @@ fn written(calls: &[Call]) -> Vec<(String, String)> {
     let new = &calls[0];
     assert_eq!(new.op, "new");
     let mut renderer = match new.cls.as_str() {
-        "NativeTerminalOutput" => {
-            Renderer::Static(Box::new(NativeTerminalOutput::new(new.arg(0)).unwrap()))
-        }
-        "NativeDynamicOutput" => Renderer::Dynamic(NativeDynamicOutput::new(new.arg(0))),
-        "NativeTuiSummary" => Renderer::Tui(Box::new(NativeTuiSummary::new(new.arg(0)))),
+        "TerminalOutput" => Renderer::Static(Box::new(TerminalOutput::new(new.arg(0)).unwrap())),
+        "DynamicOutput" => Renderer::Dynamic(DynamicOutput::new(new.arg(0))),
+        "TuiSummary" => Renderer::Tui(Box::new(TuiSummary::new(new.arg(0)))),
         cls => panic!("{cls}"),
     };
     let pieces = capture::sent(|| {

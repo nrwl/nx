@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use super::{EndedTask, LifeCycle, NativeCommandEnd};
+use super::{CommandEnd, EndedTask, LifeCycle};
 use crate::native::tasks::orchestrator::graph::OrchestratorTask as Task;
 use crate::native::tasks::orchestrator::host::TaskStatus;
 use crate::native::tasks::task_history::{NxTaskHistory, TaskRun};
@@ -82,7 +82,7 @@ impl LifeCycle for History {
         }
     }
 
-    fn end_command(&mut self, now: f64, out: &mut NativeCommandEnd) -> Result<(), String> {
+    fn end_command(&mut self, now: f64, out: &mut CommandEnd) -> Result<(), String> {
         // By hash, first seen first, as JS's `taskRuns` map
         let mut runs: Vec<(TaskRun, bool, &str)> = vec![];
         let mut by_hash: HashMap<&str, usize> = HashMap::new();
@@ -197,7 +197,7 @@ mod tests {
         history.end_tasks(&[ended(&a, "h-a", 1)], 0, 0.0);
         // A task's last result is the one recorded
         history.end_tasks(&[ended(&b, "h-b", 0), ended(&a, "h-a", 0)], 0, 0.0);
-        let mut out = NativeCommandEnd::default();
+        let mut out = CommandEnd::default();
         history.end_command(9_000.0, &mut out).unwrap();
 
         assert_eq!(
@@ -219,7 +219,7 @@ mod tests {
         b.cache = false;
         for code in [0, 1] {
             history.end_tasks(&[ended(&a, "h-a", code), ended(&b, "h-b", code)], 0, 0.0);
-            let mut out = NativeCommandEnd::default();
+            let mut out = CommandEnd::default();
             history.end_command(9_000.0, &mut out).unwrap();
             let expected: Vec<String> = match code {
                 0 => vec![],
@@ -241,7 +241,7 @@ mod tests {
             0,
             0.0,
         );
-        let mut out = NativeCommandEnd::default();
+        let mut out = CommandEnd::default();
         assert_eq!(
             history.end_command(0.0, &mut out),
             Err("Task a:build has not been hashed".into())

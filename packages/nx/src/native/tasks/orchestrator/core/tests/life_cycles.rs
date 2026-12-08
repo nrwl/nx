@@ -12,12 +12,12 @@ fn a_finished_task_frees_its_slot_before_its_post_run_steps_settle() {
 
 #[test]
 fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
-    use super::super::super::life_cycles::{NativeLifeCycles, NativeLifeCyclesOptions, tests::iso};
+    use super::super::super::life_cycles::{LifeCycles, LifeCyclesOptions, tests::iso};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("run.json");
     let profile = dir.path().join("profile.json");
-    let life_cycles = NativeLifeCycles::new(
-        NativeLifeCyclesOptions {
+    let life_cycles = LifeCycles::new(
+        LifeCyclesOptions {
             run_information_path: path.to_string_lossy().into(),
             command: "nx run-many -t t".into(),
             verbose: false,
@@ -130,7 +130,7 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
     assert!(thread_names > 0, "{profile:#}");
 
     let summary = life_cycles
-        .performance_summary(super::super::super::life_cycles::NativePerformanceEnv {
+        .performance_summary(super::super::super::life_cycles::PerformanceEnv {
             hash_windows: vec![],
             skip_nx_cache: false,
             remote_cache_enabled: false,

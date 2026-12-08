@@ -4,16 +4,16 @@
 use std::collections::HashMap;
 
 use super::{EndedTask, LifeCycle};
-use crate::native::tasks::orchestrator::napi::NativeTaskResult;
+use crate::native::tasks::orchestrator::host::OrchestratorTaskResult;
 
 #[derive(Default)]
 pub(super) struct TaskResults {
-    results: Vec<NativeTaskResult>,
+    results: Vec<OrchestratorTaskResult>,
     index: HashMap<String, usize>,
 }
 
 impl TaskResults {
-    pub(super) fn take(&mut self) -> Vec<NativeTaskResult> {
+    pub(super) fn take(&mut self) -> Vec<OrchestratorTaskResult> {
         self.index.clear();
         std::mem::take(&mut self.results)
     }
@@ -22,7 +22,7 @@ impl TaskResults {
 impl LifeCycle for TaskResults {
     fn end_tasks(&mut self, results: &[EndedTask], _group_id: usize, _now: f64) {
         for r in results {
-            let result = NativeTaskResult {
+            let result = OrchestratorTaskResult {
                 task_id: r.task.id.clone(),
                 status: r.status.as_str().into(),
                 code: r.code,

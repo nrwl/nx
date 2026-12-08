@@ -2,7 +2,7 @@ import * as cliCursor from 'cli-cursor';
 import * as pc from 'picocolors';
 import { readNxJson } from '../../config/nx-json';
 import { Task } from '../../config/task-graph';
-import { flushTerminal, NativeDynamicOutput } from '../../native';
+import { flushTerminal, DynamicOutput } from '../../native';
 import { isNxCloudUsed } from '../../utils/nx-cloud-utils';
 import { isLogGroupingEnabled, output } from '../../utils/output';
 import type { LifeCycle, TaskResult } from '../life-cycle';
@@ -30,7 +30,7 @@ export async function createRustDynamicOutputRenderer({
   overrides: Record<string, unknown>;
 }): Promise<{ lifeCycle: LifeCycle; renderIsDone: Promise<void> }> {
   const runOne = initiatingProject !== undefined;
-  const native = new NativeDynamicOutput({
+  const native = new DynamicOutput({
     runOne,
     tasks: tasks.map((task) => ({ id: task.id, project: task.target.project })),
     initiatingProject,

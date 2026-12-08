@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{EndedTask, LifeCycle, NativeCommandEnd, NativeLifeCycleWrite, truthy};
+use super::{CommandEnd, EndedTask, LifeCycle, LifeCycleWrite, truthy};
 use crate::native::tasks::js_value::{JsObject, JsValue};
 use crate::native::tasks::orchestrator::graph::OrchestratorTask as Task;
 
@@ -41,13 +41,13 @@ impl LifeCycle for Timings {
         }
     }
 
-    fn end_command(&mut self, _now: f64, out: &mut NativeCommandEnd) -> Result<(), String> {
+    fn end_command(&mut self, _now: f64, out: &mut CommandEnd) -> Result<(), String> {
         let mut timings = JsObject::default();
         for (id, start, end) in &self.timings {
             let took = truthy(*end).map_or(JsValue::Null, |end| JsValue::Number(end - start));
             timings.set(id, took);
         }
-        out.writes.push(NativeLifeCycleWrite {
+        out.writes.push(LifeCycleWrite {
             text: format!(
                 "Task Execution Timings:\n{}\n",
                 JsValue::Object(timings).stringify_pretty()
@@ -80,7 +80,7 @@ mod tests {
         };
         timings.end_tasks(&[ended(&b, Some(1_500.0), None)], 0, 2_000.0);
         timings.end_tasks(&[ended(&a, None, Some(4_000.0))], 0, 5_000.0);
-        let mut out = NativeCommandEnd::default();
+        let mut out = CommandEnd::default();
         timings.end_command(0.0, &mut out).unwrap();
         assert_eq!(
             out.writes[0].text,
@@ -92,7 +92,7 @@ mod tests {
     fn prints_null_for_a_task_that_never_ended() {
         let mut timings = Timings::default();
         timings.start_tasks(&[&task("a:serve")], 0, 1_000.0);
-        let mut out = NativeCommandEnd::default();
+        let mut out = CommandEnd::default();
         timings.end_command(0.0, &mut out).unwrap();
         assert_eq!(
             out.writes[0].text,

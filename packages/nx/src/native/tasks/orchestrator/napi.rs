@@ -23,14 +23,13 @@ use crate::native::tasks::task_io::{
 use crate::native::tasks::types::TaskGraph;
 
 use super::core::{
-    BatchGraph, EstimatesSource, LivePids, Orchestrator, OrchestratorConfig, ProcessEnv,
-    ProducerWait, ReadyWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, StartOutcome,
-    TaskRows, TaskStatic, kill_live_pids,
+    self, BatchGraph, EstimatesSource, LivePids, Orchestrator, OrchestratorConfig, ProcessEnv,
+    ReadyWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskRows, kill_live_pids,
 };
 use super::graph::{IndexedTaskGraph, OrchestratorTaskGraph};
 use super::hashing::{NativeHasher, TaskHashing};
-use super::host::{Host, TaskResult};
-use super::schedule_napi::NativeScheduledBatch;
+use super::host::{Host, OrchestratorTaskResult};
+use super::schedule_napi::ScheduledBatch;
 use super::terminal::{self, Entry};
 use crate::native::tasks::js_value::JsValue;
 use crate::native::tasks::running_tasks_service::RunningTasksService;
@@ -100,7 +99,7 @@ impl Host for TsfnHost {
 }
 
 #[napi(object)]
-pub struct NativeOrchestratorTaskStatic {
+pub struct TaskStatic {
     pub executor_name: Option<String>,
     pub executor_name_error: Option<String>,
     pub has_batch_implementation: bool,
@@ -132,7 +131,7 @@ pub struct NativeOrchestratorTaskStatic {
 }
 
 #[napi(object)]
-pub struct NativeOrchestratorOptions {
+pub struct OrchestratorOptions {
     /// Something in JS listens for task pids, in `task_io`
     pub notify_task_pids: bool,
     /// Something in JS listens for task hash inputs, in `task_io`
@@ -172,7 +171,7 @@ pub struct NativeOrchestratorOptions {
     /// `getReadyProducerIds` per task, from the full graph
     pub ready_producers: HashMap<String, Vec<String>>,
     /// `getReadyWhenWait` per producer in `readyProducers`
-    pub producer_waits: HashMap<String, NativeProducerWait>,
+    pub producer_waits: HashMap<String, ProducerWait>,
     /// Producers anything in the full graph waits on
     pub waited_producers: Vec<String>,
     /// Producers in `readyProducers` whose check may report a URL
@@ -186,7 +185,7 @@ pub struct NativeOrchestratorOptions {
 
 /// `getReadyWhenWait` for one producer
 #[napi(object)]
-pub struct NativeProducerWait {
+pub struct ProducerWait {
     #[napi(ts_type = "'wait' | 'none' | 'invalid'")]
     pub kind: String,
     /// For `wait`, and for `invalid` the wait for a row owned elsewhere
@@ -197,24 +196,24 @@ pub struct NativeProducerWait {
     pub invalid_ready_when: Option<bool>,
 }
 
-fn to_producer_wait(w: NativeProducerWait) -> ProducerWait {
+fn to_producer_wait(w: ProducerWait) -> core::ProducerWait {
     let wait = || ReadyWait {
         timeout: Duration::from_millis(w.timeout_ms.unwrap_or(0.0) as u64),
         timeout_message: w.timeout_message.clone().unwrap_or_default(),
     };
     match w.kind.as_str() {
-        "wait" => ProducerWait::Wait(wait()),
-        "invalid" => ProducerWait::Invalid {
+        "wait" => core::ProducerWait::Wait(wait()),
+        "invalid" => core::ProducerWait::Invalid {
             message: w.message.clone().unwrap_or_default(),
             invalid_ready_when: w.invalid_ready_when.unwrap_or(false),
             row_wait: wait(),
         },
-        _ => ProducerWait::None,
+        _ => core::ProducerWait::None,
     }
 }
 
 #[napi(object)]
-pub struct NativeStartOutcome {
+pub struct StartOutcome {
     pub started: bool,
     /// Another Nx process runs it
     pub shared: bool,
@@ -222,28 +221,10 @@ pub struct NativeStartOutcome {
 }
 
 #[napi(object)]
-pub struct NativeTaskStatusEntry {
+pub struct TaskStatusEntry {
     pub task_id: String,
     #[napi(ts_type = "string")]
     pub status: String,
-}
-
-#[napi(object)]
-pub struct NativeTaskResult {
-    pub task_id: String,
-    #[napi(ts_type = "string")]
-    pub status: String,
-    pub code: i32,
-    pub terminal_output: Option<String>,
-}
-
-fn to_native_result(r: TaskResult) -> NativeTaskResult {
-    NativeTaskResult {
-        task_id: r.task_id,
-        status: r.status.as_str().into(),
-        code: r.code,
-        terminal_output: r.terminal_output,
-    }
 }
 
 type Job = Box<dyn FnOnce(Rc<Orchestrator>) -> LocalBoxFuture<'static, ()> + Send>;
@@ -315,7 +296,7 @@ impl NativeTaskOrchestrator {
     }
 }
 
-fn to_batch_graph(o: &Orchestrator, batch: NativeScheduledBatch) -> anyhow::Result<BatchGraph> {
+fn to_batch_graph(o: &Orchestrator, batch: ScheduledBatch) -> anyhow::Result<BatchGraph> {
     let idxs = |ids: &[String]| {
         ids.iter()
             .map(|id| o.task_idx(id))
@@ -337,8 +318,8 @@ impl NativeTaskOrchestrator {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         graph: OrchestratorTaskGraph,
-        statics: Vec<NativeOrchestratorTaskStatic>,
-        options: NativeOrchestratorOptions,
+        statics: Vec<TaskStatic>,
+        options: OrchestratorOptions,
         #[napi(ts_arg_type = "ExternalObject<NxDbConnection> | null")] db: Option<
             &External<Arc<Mutex<NxDbConnection>>>,
         >,
@@ -357,7 +338,7 @@ impl NativeTaskOrchestrator {
         // Off in a forked executor, whose parent registers its processes
         register_task_processes: bool,
         tui: Option<&crate::native::tui::lifecycle::AppLifeCycle>,
-        life_cycles: Option<&crate::native::tasks::orchestrator::life_cycles::NativeLifeCycles>,
+        life_cycles: Option<&crate::native::tasks::orchestrator::life_cycles::LifeCycles>,
     ) -> Result<Self> {
         let graph =
             Arc::new(IndexedTaskGraph::new(graph).map_err(|e| Error::from_reason(e.to_string()))?);
@@ -371,9 +352,9 @@ impl NativeTaskOrchestrator {
             .iter()
             .map(|schema| serde_json::from_str(schema).ok().map(Arc::new))
             .collect();
-        let statics: Vec<TaskStatic> = statics
+        let statics: Vec<core::TaskStatic> = statics
             .into_iter()
-            .map(|s| TaskStatic {
+            .map(|s| core::TaskStatic {
                 ready_when: s
                     .ready_when_inputs
                     .and_then(|json| ReadyWhenInputs::parse(&json, &schemas))
@@ -549,7 +530,7 @@ impl NativeTaskOrchestrator {
         env: &'env Env,
         discrete: u32,
         continuous: u32,
-    ) -> Result<PromiseRaw<'env, Vec<NativeTaskStatusEntry>>> {
+    ) -> Result<PromiseRaw<'env, Vec<TaskStatusEntry>>> {
         self.run_job(env, move |o| {
             async move {
                 o.init().await?;
@@ -582,7 +563,7 @@ impl NativeTaskOrchestrator {
                 }
                 Ok(o.completed_tasks()
                     .into_iter()
-                    .map(|(task_id, status)| NativeTaskStatusEntry {
+                    .map(|(task_id, status)| TaskStatusEntry {
                         task_id,
                         status: status.as_str().into(),
                     })
@@ -632,7 +613,7 @@ impl NativeTaskOrchestrator {
         do_not_skip_cache: bool,
         task_ids: Vec<String>,
         group_id: u32,
-    ) -> Result<PromiseRaw<'env, Vec<NativeTaskResult>>> {
+    ) -> Result<PromiseRaw<'env, Vec<OrchestratorTaskResult>>> {
         self.run_job(env, move |o| {
             async move {
                 let idxs = task_ids
@@ -642,7 +623,7 @@ impl NativeTaskOrchestrator {
                 let results = o
                     .resolve_cached_tasks(do_not_skip_cache, &idxs, group_id as usize)
                     .await?;
-                Ok(results.into_iter().map(to_native_result).collect())
+                Ok(results.into_iter().map(Into::into).collect())
             }
             .boxed_local()
         })
@@ -655,7 +636,7 @@ impl NativeTaskOrchestrator {
         do_not_skip_cache: bool,
         task_id: String,
         group_id: u32,
-    ) -> Result<PromiseRaw<'env, NativeTaskResult>> {
+    ) -> Result<PromiseRaw<'env, OrchestratorTaskResult>> {
         self.run_job(env, move |o| {
             async move {
                 let idx = o.task_idx(&task_id)?;
@@ -663,7 +644,7 @@ impl NativeTaskOrchestrator {
                 let result = o
                     .run_task_directly(do_not_skip_cache, idx, group_id as usize, is_last_task)
                     .await?;
-                Ok(to_native_result(result))
+                Ok(result.into())
             }
             .boxed_local()
         })
@@ -671,7 +652,7 @@ impl NativeTaskOrchestrator {
 
     /// The next batch the schedule holds, if any
     #[napi]
-    pub fn next_batch(&self) -> Result<Option<NativeScheduledBatch>> {
+    pub fn next_batch(&self) -> Result<Option<ScheduledBatch>> {
         self.run_job_blocking(|o| o.next_batch().map(|b| o.to_native_batch(&b)))
     }
 
@@ -680,16 +661,16 @@ impl NativeTaskOrchestrator {
         &self,
         env: &'env Env,
         do_not_skip_cache: bool,
-        batch: NativeScheduledBatch,
+        batch: ScheduledBatch,
         group_id: u32,
-    ) -> Result<PromiseRaw<'env, Vec<NativeTaskResult>>> {
+    ) -> Result<PromiseRaw<'env, Vec<OrchestratorTaskResult>>> {
         self.run_job(env, move |o| {
             async move {
                 let batch = to_batch_graph(&o, batch)?;
                 let results = o
                     .apply_from_cache_or_run_batch(do_not_skip_cache, batch, group_id as usize)
                     .await?;
-                Ok(results.into_iter().map(to_native_result).collect())
+                Ok(results.into_iter().map(Into::into).collect())
             }
             .boxed_local()
         })
@@ -702,7 +683,7 @@ impl NativeTaskOrchestrator {
         env: &'env Env,
         task_id: String,
         group_id: u32,
-    ) -> Result<PromiseRaw<'env, NativeStartOutcome>> {
+    ) -> Result<PromiseRaw<'env, StartOutcome>> {
         self.run_job(env, move |o| {
             async move {
                 let idx = o.task_idx(&task_id)?;
@@ -711,17 +692,17 @@ impl NativeTaskOrchestrator {
                         .start_continuous_task(idx, group_id as usize, true)
                         .await?
                     {
-                        StartOutcome::Started => NativeStartOutcome {
+                        core::StartOutcome::Started => StartOutcome {
                             started: true,
                             shared: false,
                             terminal_output: String::new(),
                         },
-                        StartOutcome::Shared => NativeStartOutcome {
+                        core::StartOutcome::Shared => StartOutcome {
                             started: true,
                             shared: true,
                             terminal_output: String::new(),
                         },
-                        StartOutcome::Noop(terminal_output) => NativeStartOutcome {
+                        core::StartOutcome::Noop(terminal_output) => StartOutcome {
                             started: false,
                             shared: false,
                             terminal_output,

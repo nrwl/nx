@@ -1,6 +1,6 @@
 import * as pc from 'picocolors';
 import { Task } from '../../config/task-graph';
-import { flushTerminal, NativeTerminalOutput } from '../../native';
+import { flushTerminal, TerminalOutput } from '../../native';
 import {
   isLogGroupingEnabled,
   output,
@@ -20,7 +20,7 @@ type Style = 'runOne' | 'runMany' | 'summary' | 'invokeRunner';
  * summary and programmatic runner life cycles. Rust renders and writes.
  */
 export class RustTerminalOutputLifeCycle implements LifeCycle {
-  private readonly native: NativeTerminalOutput;
+  private readonly native: TerminalOutput;
   private targetsText: string | undefined;
   private shared: Promise<void> | undefined;
 
@@ -35,7 +35,7 @@ export class RustTerminalOutputLifeCycle implements LifeCycle {
     } = {},
     options: { initiatingProject?: string; overrides?: any } = {}
   ) {
-    this.native = new NativeTerminalOutput({
+    this.native = new TerminalOutput({
       style,
       tasks: tasks.map((task) => ({
         id: task.id,

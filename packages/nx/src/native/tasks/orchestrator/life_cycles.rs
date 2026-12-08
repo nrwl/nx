@@ -1,5 +1,5 @@
 //! The life cycles the native orchestrator calls itself. JS's composite holds
-//! them as one `NativeLifeCycles`, right after the runner's own life cycle;
+//! them as one `LifeCycles`, right after the runner's own life cycle;
 //! the orchestrator thread feeds them every task.
 
 mod history;
@@ -20,7 +20,7 @@ use super::host::TaskStatus;
 use crate::native::db::connection::NxDbConnection;
 use crate::native::tasks::orchestrator::graph::OrchestratorTask as Task;
 use crate::native::tasks::task_history::NxTaskHistory;
-pub use performance::{NativePerformanceEnv, NativePerformanceSummary, NativeTaskDurationRow};
+pub use performance::{PerformanceEnv, PerformanceSummary, TaskDurationRow};
 
 /// A task's result, with the times its JS `Task` carries when `endTasks` runs
 pub struct EndedTask<'a> {
@@ -36,7 +36,7 @@ pub struct EndedTask<'a> {
 /// Text for JS to write, in order
 #[napi(object)]
 #[derive(Debug, Clone, PartialEq)]
-pub struct NativeLifeCycleWrite {
+pub struct LifeCycleWrite {
     pub text: String,
     pub stderr: bool,
 }
@@ -44,7 +44,7 @@ pub struct NativeLifeCycleWrite {
 /// What `TaskTelemetryLifeCycle` counts, for JS's `task-execution` measure
 #[napi(object)]
 #[derive(Debug, Clone, PartialEq)]
-pub struct NativeTaskCounts {
+pub struct TaskCounts {
     pub task_count: u32,
     pub cached_task_count: u32,
     pub project_count: u32,
@@ -56,10 +56,10 @@ pub struct NativeTaskCounts {
 /// What `endCommand` wrote before a life cycle threw, and what it threw
 #[napi(object)]
 #[derive(Default)]
-pub struct NativeCommandEnd {
-    pub writes: Vec<NativeLifeCycleWrite>,
+pub struct CommandEnd {
+    pub writes: Vec<LifeCycleWrite>,
     /// Set once the telemetry life cycle's turn comes
-    pub telemetry: Option<NativeTaskCounts>,
+    pub telemetry: Option<TaskCounts>,
     /// The flaky tasks' targets, once the history's turn comes
     pub flaky_tasks: Option<Vec<String>>,
     pub error: Option<String>,
@@ -67,7 +67,7 @@ pub struct NativeCommandEnd {
 
 trait LifeCycle: Send {
     fn start_command(&mut self, _now: f64) {}
-    fn end_command(&mut self, _now: f64, _out: &mut NativeCommandEnd) -> Result<(), String> {
+    fn end_command(&mut self, _now: f64, _out: &mut CommandEnd) -> Result<(), String> {
         Ok(())
     }
     fn start_run(&mut self, _graph: &Arc<IndexedTaskGraph>, _parallel: usize) {}
@@ -86,7 +86,7 @@ trait LifeCycle: Send {
 }
 
 #[napi(object)]
-pub struct NativeLifeCyclesOptions {
+pub struct LifeCyclesOptions {
     /// Where `run.json` goes, and the command it records
     pub run_information_path: String,
     pub command: String,
@@ -100,15 +100,15 @@ pub struct NativeLifeCyclesOptions {
 
 /// The set, shared by JS's thread and the orchestrator's
 #[derive(Clone)]
-pub struct LifeCycles(Arc<Mutex<Vec<Box<dyn LifeCycle>>>>);
+pub struct LifeCycleSet(Arc<Mutex<Vec<Box<dyn LifeCycle>>>>);
 
-impl std::fmt::Debug for LifeCycles {
+impl std::fmt::Debug for LifeCycleSet {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LifeCycles").finish_non_exhaustive()
+        f.debug_struct("LifeCycleSet").finish_non_exhaustive()
     }
 }
 
-impl LifeCycles {
+impl LifeCycleSet {
     fn lock(&self) -> MutexGuard<'_, Vec<Box<dyn LifeCycle>>> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -152,15 +152,15 @@ impl LifeCycles {
 }
 
 #[napi]
-pub struct NativeLifeCycles {
-    pub(super) set: LifeCycles,
+pub struct LifeCycles {
+    pub(super) set: LifeCycleSet,
 }
 
 #[napi]
-impl NativeLifeCycles {
+impl LifeCycles {
     #[napi(constructor)]
     pub fn new(
-        options: NativeLifeCyclesOptions,
+        options: LifeCyclesOptions,
         #[napi(ts_arg_type = "ExternalObject<NxDbConnection> | null")] history_db: Option<
             &External<Arc<Mutex<NxDbConnection>>>,
         >,
@@ -183,7 +183,7 @@ impl NativeLifeCycles {
             set.push(Box::new(history::History::new(history)));
         }
         Self {
-            set: LifeCycles(Arc::new(Mutex::new(set))),
+            set: LifeCycleSet(Arc::new(Mutex::new(set))),
         }
     }
 
@@ -197,10 +197,7 @@ impl NativeLifeCycles {
 
     /// `PerformanceAnalysis.summary()`, or none when no discrete task has times
     #[napi]
-    pub fn performance_summary(
-        &self,
-        env: NativePerformanceEnv,
-    ) -> Option<NativePerformanceSummary> {
+    pub fn performance_summary(&self, env: PerformanceEnv) -> Option<PerformanceSummary> {
         self.set
             .lock()
             .iter()
@@ -221,7 +218,7 @@ impl NativeLifeCycles {
     #[napi]
     pub fn take_task_results(
         &self,
-    ) -> Vec<crate::native::tasks::orchestrator::napi::NativeTaskResult> {
+    ) -> Vec<crate::native::tasks::orchestrator::host::OrchestratorTaskResult> {
         self.set
             .lock()
             .iter_mut()
@@ -232,9 +229,9 @@ impl NativeLifeCycles {
 
     /// Stops at the first life cycle that throws, as JS's composite does
     #[napi]
-    pub fn end_command(&self) -> NativeCommandEnd {
+    pub fn end_command(&self) -> CommandEnd {
         let now = now_ms();
-        let mut end = NativeCommandEnd::default();
+        let mut end = CommandEnd::default();
         let mut telemetry_turn = None;
         for l in self.set.lock().iter_mut() {
             let turn = std::time::Instant::now();
@@ -313,10 +310,10 @@ pub(super) mod tests {
         }
     }
 
-    pub(crate) fn hearing() -> (LifeCycles, Arc<Mutex<Vec<String>>>) {
+    pub(crate) fn hearing() -> (LifeCycleSet, Arc<Mutex<Vec<String>>>) {
         let heard = Arc::new(Mutex::new(vec![]));
         let set: Vec<Box<dyn LifeCycle>> = vec![Box::new(Heard(heard.clone()))];
-        (LifeCycles(Arc::new(Mutex::new(set))), heard)
+        (LifeCycleSet(Arc::new(Mutex::new(set))), heard)
     }
 
     pub(crate) fn iso(ms: f64) -> String {
@@ -326,8 +323,8 @@ pub(super) mod tests {
     struct Throws(&'static str);
 
     impl LifeCycle for Throws {
-        fn end_command(&mut self, _now: f64, out: &mut NativeCommandEnd) -> Result<(), String> {
-            out.writes.push(NativeLifeCycleWrite {
+        fn end_command(&mut self, _now: f64, out: &mut CommandEnd) -> Result<(), String> {
+            out.writes.push(LifeCycleWrite {
                 text: self.0.into(),
                 stderr: false,
             });
@@ -337,8 +334,8 @@ pub(super) mod tests {
 
     #[test]
     fn end_command_stops_at_the_first_life_cycle_that_throws() {
-        let life_cycles = NativeLifeCycles {
-            set: LifeCycles(Arc::new(Mutex::new(vec![
+        let life_cycles = LifeCycles {
+            set: LifeCycleSet(Arc::new(Mutex::new(vec![
                 Box::new(Throws("first")),
                 Box::new(Throws("second")),
             ]))),
@@ -352,7 +349,7 @@ pub(super) mod tests {
     struct Sleeps;
 
     impl LifeCycle for Sleeps {
-        fn end_command(&mut self, _now: f64, _out: &mut NativeCommandEnd) -> Result<(), String> {
+        fn end_command(&mut self, _now: f64, _out: &mut CommandEnd) -> Result<(), String> {
             std::thread::sleep(std::time::Duration::from_millis(50));
             Ok(())
         }
@@ -361,8 +358,8 @@ pub(super) mod tests {
     #[test]
     fn telemetry_s_measure_ends_at_its_turn_not_at_the_command_s_end() {
         let since_turn = |set: Vec<Box<dyn LifeCycle>>| {
-            let life_cycles = NativeLifeCycles {
-                set: LifeCycles(Arc::new(Mutex::new(set))),
+            let life_cycles = LifeCycles {
+                set: LifeCycleSet(Arc::new(Mutex::new(set))),
             };
             life_cycles.end_command().telemetry.unwrap().since_turn
         };

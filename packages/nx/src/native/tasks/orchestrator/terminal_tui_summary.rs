@@ -63,7 +63,7 @@ impl InsertionSet {
 
 #[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
-pub struct NativeTuiSummaryOptions {
+pub struct TuiSummaryOptions {
     pub task_count: u32,
     /// `initiatingProject && targets?.length === 1`
     pub run_one: bool,
@@ -83,15 +83,15 @@ pub struct NativeTuiSummaryOptions {
 
 #[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
-pub struct NativeTuiSummaryResult {
+pub struct TuiSummaryResult {
     pub task_id: String,
     pub status: String,
     pub terminal_output: Option<String>,
 }
 
 #[napi]
-pub struct NativeTuiSummary {
-    options: NativeTuiSummaryOptions,
+pub struct TuiSummary {
+    options: TuiSummaryOptions,
     start: Instant,
     time_taken: Option<String>,
     succeeded: usize,
@@ -111,9 +111,9 @@ pub struct NativeTuiSummary {
 }
 
 #[napi]
-impl NativeTuiSummary {
+impl TuiSummary {
     #[napi(constructor)]
-    pub fn new(options: NativeTuiSummaryOptions) -> Self {
+    pub fn new(options: TuiSummaryOptions) -> Self {
         Self {
             options,
             start: Instant::now(),
@@ -176,7 +176,7 @@ impl NativeTuiSummary {
     }
 
     #[napi]
-    pub fn end_tasks(&mut self, results: Vec<NativeTuiSummaryResult>) {
+    pub fn end_tasks(&mut self, results: Vec<TuiSummaryResult>) {
         for r in results {
             self.completed += 1;
             self.in_progress.shift_remove(&r.task_id);
@@ -243,7 +243,7 @@ impl NativeTuiSummary {
     }
 }
 
-impl NativeTuiSummary {
+impl TuiSummary {
     fn elapsed(&self) -> String {
         super::terminal_dynamic::pretty_time(self.start.elapsed())
     }
@@ -573,7 +573,7 @@ mod tests {
 
     #[test]
     fn summarizes_a_cancelled_run_many_as_the_tui_summary_does() {
-        let mut summary = NativeTuiSummary::new(NativeTuiSummaryOptions {
+        let mut summary = TuiSummary::new(TuiSummaryOptions {
             task_count: 3,
             run_one: false,
             initiating_project: None,
@@ -585,7 +585,7 @@ mod tests {
             colors: false,
         });
         summary.start_tasks(vec!["a:t".into(), "b:t".into(), "c:t".into()]);
-        let result = |id: &str, status: &str, output: &str| NativeTuiSummaryResult {
+        let result = |id: &str, status: &str, output: &str| TuiSummaryResult {
             task_id: id.into(),
             status: status.into(),
             terminal_output: Some(output.into()),

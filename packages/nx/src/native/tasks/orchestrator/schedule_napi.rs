@@ -11,18 +11,16 @@ use crate::native::tasks::running_tasks_service::TaskReadiness;
 use crate::native::tasks::types::TaskGraphEdge;
 
 use super::graph::{IndexedTaskGraph, OrchestratorTask, OrchestratorTaskGraph, TaskIdx};
-use super::schedule::{
-    BatchExecutorInfo, BatchMode, ScheduleOracle, ScheduledBatch, TasksSchedule,
-};
+use super::schedule::{self, ScheduleOracle};
 
 #[napi(object)]
-pub struct NativeBatchExecutorInfo {
+pub struct BatchExecutorInfo {
     pub has_batch_implementation: bool,
     pub prefer_batch: bool,
 }
 
 #[napi(object)]
-pub struct NativeScheduledBatch {
+pub struct ScheduledBatch {
     pub id: String,
     pub executor_name: String,
     pub task_ids: Vec<String>,
@@ -32,7 +30,7 @@ pub struct NativeScheduledBatch {
 }
 
 #[napi(object)]
-pub struct NativeBatchMode {
+pub struct BatchMode {
     pub option: Option<bool>,
     pub env_enabled: bool,
     pub env_disabled: bool,
@@ -40,10 +38,10 @@ pub struct NativeBatchMode {
 
 pub(super) fn to_native_batch(
     graph: &IndexedTaskGraph,
-    batch: &ScheduledBatch,
-) -> NativeScheduledBatch {
+    batch: &schedule::ScheduledBatch,
+) -> ScheduledBatch {
     let ids = |idxs: &[TaskIdx]| idxs.iter().map(|&i| graph.id(i).to_string()).collect();
-    NativeScheduledBatch {
+    ScheduledBatch {
         id: batch.id.clone(),
         executor_name: batch.executor_name.clone(),
         task_ids: ids(&batch.tasks),
@@ -55,7 +53,7 @@ pub(super) fn to_native_batch(
 
 struct JsOracle<'a> {
     executor_name: Function<'a, String, Option<String>>,
-    batch_executor_info: Function<'a, String, NativeBatchExecutorInfo>,
+    batch_executor_info: Function<'a, String, BatchExecutorInfo>,
     has_ready_when_config: Function<'a, String, bool>,
     readiness_elsewhere: Function<'a, String, Option<TaskReadiness>>,
     on_readiness_hold: Function<'a, String, ()>,
@@ -81,9 +79,9 @@ impl ScheduleOracle for JsOracle<'_> {
     fn batch_executor_info(
         &mut self,
         task: &OrchestratorTask,
-    ) -> anyhow::Result<BatchExecutorInfo> {
+    ) -> anyhow::Result<schedule::BatchExecutorInfo> {
         let info = self.batch_executor_info.call(task.id.clone())?;
-        Ok(BatchExecutorInfo {
+        Ok(schedule::BatchExecutorInfo {
             has_batch_implementation: info.has_batch_implementation,
             prefer_batch: info.prefer_batch,
         })
@@ -103,12 +101,12 @@ impl ScheduleOracle for JsOracle<'_> {
 }
 
 #[napi]
-pub struct NativeTasksSchedule {
-    schedule: TasksSchedule,
+pub struct TasksSchedule {
+    schedule: schedule::TasksSchedule,
 }
 
 #[napi]
-impl NativeTasksSchedule {
+impl TasksSchedule {
     #[napi(constructor)]
     pub fn new(
         graph: OrchestratorTaskGraph,
@@ -116,7 +114,7 @@ impl NativeTasksSchedule {
     ) -> anyhow::Result<Self> {
         let graph = Arc::new(IndexedTaskGraph::new(graph)?);
         Ok(Self {
-            schedule: TasksSchedule::new(graph, probed_producers),
+            schedule: schedule::TasksSchedule::new(graph, probed_producers),
         })
     }
 
@@ -131,17 +129,13 @@ impl NativeTasksSchedule {
     }
 
     #[napi(
-        ts_args_type = "batchMode: NativeBatchMode, oracle: { executorName(taskId: string): string | null; batchExecutorInfo(taskId: string): NativeBatchExecutorInfo; hasReadyWhenConfig(taskId: string): boolean; readinessElsewhere(producerId: string): TaskReadiness | null; onReadinessHold(producerId: string): void }"
+        ts_args_type = "batchMode: BatchMode, oracle: { executorName(taskId: string): string | null; batchExecutorInfo(taskId: string): BatchExecutorInfo; hasReadyWhenConfig(taskId: string): boolean; readinessElsewhere(producerId: string): TaskReadiness | null; onReadinessHold(producerId: string): void }"
     )]
-    pub fn schedule_next_tasks(
-        &mut self,
-        batch_mode: NativeBatchMode,
-        oracle: Object,
-    ) -> Result<()> {
+    pub fn schedule_next_tasks(&mut self, batch_mode: BatchMode, oracle: Object) -> Result<()> {
         let mut oracle = JsOracle::from_object(&oracle)?;
         self.schedule
             .schedule_next_tasks(
-                BatchMode {
+                schedule::BatchMode {
                     option: batch_mode.option,
                     env_enabled: batch_mode.env_enabled,
                     env_disabled: batch_mode.env_disabled,
@@ -196,7 +190,7 @@ impl NativeTasksSchedule {
     }
 
     #[napi]
-    pub fn scheduled_batches(&self) -> Vec<NativeScheduledBatch> {
+    pub fn scheduled_batches(&self) -> Vec<ScheduledBatch> {
         let graph = self.schedule.graph();
         self.schedule
             .scheduled_batches()
@@ -236,7 +230,7 @@ impl NativeTasksSchedule {
     }
 
     #[napi]
-    pub fn next_batch(&mut self) -> Option<NativeScheduledBatch> {
+    pub fn next_batch(&mut self) -> Option<ScheduledBatch> {
         let batch = self.schedule.next_batch()?;
         Some(to_native_batch(self.schedule.graph(), &batch))
     }

@@ -22,16 +22,16 @@ const ARROW_RIGHT: &str = "\u{2192}";
 
 #[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
-pub struct NativeDynamicTask {
+pub struct DynamicTask {
     pub id: String,
     pub project: String,
 }
 
 #[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
-pub struct NativeDynamicOutputOptions {
+pub struct DynamicOutputOptions {
     pub run_one: bool,
-    pub tasks: Vec<NativeDynamicTask>,
+    pub tasks: Vec<DynamicTask>,
     pub initiating_project: Option<String>,
     /// run-one's first task's target
     pub target_name: String,
@@ -55,7 +55,7 @@ pub struct NativeDynamicOutputOptions {
 
 #[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
-pub struct NativeDynamicResult {
+pub struct DynamicResult {
     pub task_id: String,
     pub status: String,
 }
@@ -75,7 +75,7 @@ enum Row {
 }
 
 pub(super) struct State {
-    options: NativeDynamicOutputOptions,
+    options: DynamicOutputOptions,
     index: HashMap<String, usize>,
     start: Instant,
     rows: Vec<Row>,
@@ -100,7 +100,7 @@ pub(super) struct State {
 }
 
 #[napi]
-pub struct NativeDynamicOutput(Arc<Mutex<State>>);
+pub struct DynamicOutput(Arc<Mutex<State>>);
 
 /// `prettyTime` of an elapsed time, with no smallest unit
 pub(super) fn pretty_time(elapsed: Duration) -> String {
@@ -123,9 +123,9 @@ pub(super) fn pretty_time(elapsed: Duration) -> String {
 }
 
 #[napi]
-impl NativeDynamicOutput {
+impl DynamicOutput {
     #[napi(constructor)]
-    pub fn new(options: NativeDynamicOutputOptions) -> Self {
+    pub fn new(options: DynamicOutputOptions) -> Self {
         let index = options
             .tasks
             .iter()
@@ -226,7 +226,7 @@ impl NativeDynamicOutput {
     }
 
     #[napi]
-    pub fn end_tasks(&self, results: Vec<NativeDynamicResult>) {
+    pub fn end_tasks(&self, results: Vec<DynamicResult>) {
         let mut state = self.lock();
         let mut out = state.out();
         for r in results {
@@ -259,7 +259,7 @@ impl NativeDynamicOutput {
     }
 }
 
-impl NativeDynamicOutput {
+impl DynamicOutput {
     fn tick(&self) {
         if cfg!(test) {
             return;
@@ -870,9 +870,9 @@ mod tests {
 
     #[test]
     fn leaves_no_gap_under_run_one_s_dependency_lines() {
-        let output = NativeDynamicOutput::new(NativeDynamicOutputOptions {
+        let output = DynamicOutput::new(DynamicOutputOptions {
             run_one: true,
-            tasks: vec![NativeDynamicTask {
+            tasks: vec![DynamicTask {
                 id: "b:t".into(),
                 project: "b".into(),
             }],
