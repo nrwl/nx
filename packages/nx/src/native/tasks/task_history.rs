@@ -74,7 +74,7 @@ impl NxTaskHistory {
     }
 
     #[napi]
-    pub fn record_task_runs(&mut self, task_runs: Vec<TaskRun>) -> anyhow::Result<()> {
+    pub fn record_task_runs(&self, task_runs: Vec<TaskRun>) -> anyhow::Result<()> {
         trace!("Recording task runs");
         self.db.lock().unwrap().transaction(|conn| {
             let mut stmt = conn.prepare(

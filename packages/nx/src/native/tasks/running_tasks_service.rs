@@ -65,7 +65,7 @@ impl RunningTasksService {
     }
 
     #[napi]
-    pub fn get_running_tasks(&mut self, ids: Vec<String>) -> anyhow::Result<Vec<String>> {
+    pub fn get_running_tasks(&self, ids: Vec<String>) -> anyhow::Result<Vec<String>> {
         let mut results = Vec::<String>::with_capacity(ids.len());
         for id in ids.into_iter() {
             if self.is_task_running(&id)? {

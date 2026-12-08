@@ -100,7 +100,7 @@ fn cleanup_stale_db_files(cache_dir: &Path, db_name: &str) {
 
 #[napi]
 pub fn close_db_connection(
-    #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] connection: &mut External<
+    #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] connection: &External<
         Arc<Mutex<NxDbConnection>>,
     >,
 ) -> anyhow::Result<()> {
