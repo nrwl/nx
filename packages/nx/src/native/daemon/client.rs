@@ -475,10 +475,12 @@ pub(crate) enum Poll {
     Unavailable { refusal: Option<DaemonClientError> },
 }
 
+/// A response's `type` and `error`, whatever their values: a reply a
+/// background module builds may carry any JSON under either.
 #[derive(Deserialize)]
 struct Probe {
     #[serde(rename = "type")]
-    kind: Option<String>,
+    kind: Option<Value>,
     error: Option<IgnoredAny>,
 }
 
@@ -501,7 +503,7 @@ fn as_push(frame: &[u8]) -> Result<Option<DaemonPush>> {
         tail: String::from_utf8_lossy(&frame[frame.len().saturating_sub(300)..]).into_owned(),
     };
     let probe: Probe = serde_json::from_slice(frame).map_err(failed)?;
-    match probe.kind.as_deref() {
+    match probe.kind.as_ref().and_then(Value::as_str) {
         Some("UPDATE_PROGRESS_MESSAGE" | "EMIT_LOG") => {
             serde_json::from_slice(frame).map(Some).map_err(failed)
         }
@@ -721,6 +723,7 @@ mod tests {
             &br#"{ "error": {"message":"boom"}, "projectGraph": null }"#[..],
             br#"["a"]"#,
             br#"{"type":"something-else"}"#,
+            br#"{"type":1,"result":"ok"}"#,
             &[0xff, 0x0f],
         ] {
             assert!(as_push(response).unwrap().is_none());
