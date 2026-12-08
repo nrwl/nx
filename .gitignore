@@ -75,6 +75,8 @@ dependency-reduced-pom.xml
 /wasi-sdk*
 packages/nx/src/native/nx.wasi*
 packages/nx/src/native/wasi-worker*.mjs
+# napi-rs build staging dirs
+.*.napi-stage-*/
 
 *.config.timestamp*
 
