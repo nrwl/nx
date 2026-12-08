@@ -50,10 +50,8 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
 /**
  * Reuses an isolated plugin's last result for each graph hook while nothing it
  * depended on has changed, so the plugin is not called and its worker is not
- * started. Each hook keeps its own few most recent entries, so a miss in one
- * leaves the others' entries usable, and returning to an earlier state hits
- * again.
- * What a result depended on:
+ * started. Each hook keeps its own few most recent entries, so returning to an
+ * earlier state hits again. What a result depended on:
  *
  * - the plugin's identity and options, `nx.json`, the `NX_*` environment and
  *   the variables the worker read, or the whole environment once it enumerated
@@ -62,8 +60,9 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  *   matched, and which files git does not ignore under each config file's
  *   directory and each project root it produced (names only); for
  *   `createDependencies` whichever of the projects, the external nodes, which
- *   files exist in each project and the files it was asked to process it read;
- *   for `createMetadata` the graph;
+ *   files exist in each project and the files it was asked to process it read,
+ *   and, for a plugin that replays createNodes state, the createNodes entry it
+ *   replays; for `createMetadata` the graph;
  * - every file the worker and its children opened for reading while loading
  *   the plugin and during the call, by fingerprint;
  * - whether each path they checked with `stat` or `access` exists, and as
@@ -84,9 +83,9 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  * Entries live in the workspace data directory and hold on another machine
  * that restores it. Paths are stored relative to the workspace or the home
  * directory, or absolute otherwise, and each file keeps its stat, checked
- * first, and a portable part
- * checked when the stat differs: the package version for a file in a package
- * installed outside the workspace, its content hash otherwise.
+ * first, and a portable part checked when the stat differs: the package
+ * version for a file in a package installed outside the workspace, its content
+ * hash otherwise.
  */
 
 type CreateNodesResults = Array<
@@ -781,7 +780,7 @@ class HookCache<T, Extra extends object = object> {
     return this.readEntries()[0] ?? null;
   }
 
-  /** Whether any entry is stored that a lookup could answer from. */
+  /** Whether a cache file exists for this hook. */
   hasEntry(): boolean {
     return existsSync(this.cachePath);
   }
@@ -1196,6 +1195,21 @@ export class CreateDependenciesCache extends HookCache<
   }
 }
 
+/**
+ * Every createMetadata plugin gets the same graph, which each build creates
+ * anew and changes only after all of them return.
+ */
+const graphHashes = new WeakMap<ProjectGraph, string>();
+
+function graphHash(graph: ProjectGraph): string {
+  let hash = graphHashes.get(graph);
+  if (hash === undefined) {
+    hash = hashObject(graph);
+    graphHashes.set(graph, hash);
+  }
+  return hash;
+}
+
 export class CreateMetadataCache extends HookCache<ProjectsMetadata> {
   constructor(
     name: string,
@@ -1206,7 +1220,7 @@ export class CreateMetadataCache extends HookCache<ProjectsMetadata> {
   }
 
   private scope(graph: ProjectGraph, context: CreateMetadataContext): string[] {
-    return [...contextScope(context), hashObject(graph)];
+    return [...contextScope(context), graphHash(graph)];
   }
 
   async lookup(
