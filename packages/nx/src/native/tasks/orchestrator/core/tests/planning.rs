@@ -435,8 +435,9 @@ fn a_run_commands_task_reports_a_missing_env_file_as_its_run_does() {
             let host = run_on(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
             let calls: Vec<(String, Value)> = host.calls.borrow().clone();
             let message = format!(
-                "ENOENT: no such file or directory, open '{}'",
-                missing.display()
+                "Cannot open {}: {}",
+                missing.display(),
+                std::fs::read(&missing).unwrap_err()
             );
             let mut want = vec![];
             if id != "quiet" {
@@ -512,8 +513,9 @@ fn a_missing_env_file_keeps_the_warnings_and_prefix_of_its_run() {
             false,
         );
         let message = format!(
-            "ENOENT: no such file or directory, open '{}'",
-            missing.display()
+            "Cannot open {}: {}",
+            missing.display(),
+            std::fs::read(&missing).unwrap_err()
         );
         let calls: Vec<Value> = host
             .calls
@@ -596,8 +598,9 @@ fn a_verbose_run_logs_the_env_error_before_run_commands_wraps_it() {
         false,
     );
     let message = format!(
-        "ENOENT: no such file or directory, open '{}'",
-        missing.display()
+        "Cannot open {}: {}",
+        missing.display(),
+        std::fs::read(&missing).unwrap_err()
     );
     assert_eq!(
         calls_of(&host, "log"),
@@ -874,8 +877,9 @@ fn a_legacy_fork_whose_output_file_cannot_be_read_fails_as_js_has_it() {
     ] {
         let path = dir.path().join("terminalOutputs").join(format!("h-{id}"));
         let error = format!(
-            "ENOENT: no such file or directory, open '{}'",
-            path.display()
+            "Cannot open {}: {}",
+            path.display(),
+            std::fs::read(&path).unwrap_err()
         );
         let (result, _) = &results[id];
         assert_eq!(

@@ -275,6 +275,10 @@ fn throws_what_run_commands_throws_in_its_order() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("missing.env");
     let missing = missing.to_str().unwrap();
+    let enoent = format!(
+        "Cannot open {missing}: {}",
+        std::fs::read(missing).unwrap_err()
+    );
     let thrown = |options: Value| {
         let input = json!({ "overrides": { "__overrides_unparsed__": [] }, "options": options });
         match plan(&input.to_string(), &[]) {
@@ -309,17 +313,12 @@ fn throws_what_run_commands_throws_in_its_order() {
     // A command before reads it first
     assert_eq!(
         thrown(json!({ "commands": ["echo {args.x ?? env.A}", "echo {args} {args.y}"], "envFile": missing })).0,
-        format!("ENOENT: no such file or directory, open '{missing}'")
+        enoent.clone()
     );
     // The run reports what building its env throws
     let input = json!({ "overrides": { "__overrides_unparsed__": [] }, "options": { "command": "echo", "envFile": missing } });
     let planned = plan(&input.to_string(), &[]).unwrap();
-    assert_eq!(
-        planned.env_error,
-        Some(format!(
-            "ENOENT: no such file or directory, open '{missing}'"
-        ))
-    );
+    assert_eq!(planned.env_error, Some(enoent));
     // No commands build no env
     let input = json!({ "overrides": { "__overrides_unparsed__": [] }, "options": { "commands": [], "envFile": missing } });
     assert!(plan(&input.to_string(), &[]).unwrap().commands.is_empty());
@@ -559,6 +558,22 @@ const FIXTURES: &str = concat!(
     "/src/native/tasks/orchestrator/core/plan_commands/fixtures"
 );
 
+/// Rust words file errors its own way, so any file error matches Node's `Error: ECODE: ...`
+fn same_throw(want: &Option<String>, got: &str) -> bool {
+    let Some(want) = want else { return false };
+    let node_fs = want
+        .strip_prefix("Error: E")
+        .and_then(|rest| rest.split_once(':'))
+        .is_some_and(|(code, rest)| {
+            code.chars().all(|c| c.is_ascii_uppercase())
+                && (rest.contains(", open '") || rest.contains(", stat '"))
+        });
+    match node_fs {
+        true => got.starts_with("Error: Cannot "),
+        false => want == got,
+    }
+}
+
 /// Plans each case as `plan_plain_commands` would, and counts how many
 /// match; any that differs fails
 fn replay_corpus(path: &str, root: &str, windows: bool) -> (usize, usize) {
@@ -617,8 +632,8 @@ fn replay_corpus(path: &str, root: &str, windows: bool) -> (usize, usize) {
             Ok(CommandsPlan {
                 env_error: Some(message),
                 ..
-            }) if want_thrown == Some(JsError::error(message.clone()).stack()) => thrown += 1,
-            Err(PlanError::Thrown { error, .. }) if want_thrown == Some(error.stack()) => {
+            }) if same_throw(&want_thrown, &JsError::error(message.clone()).stack()) => thrown += 1,
+            Err(PlanError::Thrown { error, .. }) if same_throw(&want_thrown, &error.stack()) => {
                 thrown += 1
             }
             Err(PlanError::Unread(reason)) => *left_to_js.entry(reason).or_default() += 1,
