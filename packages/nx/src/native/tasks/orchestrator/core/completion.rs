@@ -255,14 +255,14 @@ impl Orchestrator {
         results: &[TaskResult],
         group_id: usize,
     ) -> anyhow::Result<()> {
-        let with_display: Vec<(TaskResult, Option<DisplayStatus>)> =
+        let with_display: Vec<(TaskResult, Option<TuiTaskStatus>)> =
             results.iter().map(|r| (r.clone(), None)).collect();
         self.complete_with_display(with_display, group_id).await
     }
 
     pub(super) async fn complete_with_display(
         self: &Rc<Self>,
-        results: Vec<(TaskResult, Option<DisplayStatus>)>,
+        results: Vec<(TaskResult, Option<TuiTaskStatus>)>,
         group_id: usize,
     ) -> anyhow::Result<()> {
         self.complete_tasks(results, group_id, false).await?;
@@ -308,7 +308,7 @@ impl Orchestrator {
     /// The TUI statuses `complete_tasks` sets: one per task not yet completed
     pub(super) fn status_updates(
         &self,
-        results: &[(TaskResult, Option<DisplayStatus>)],
+        results: &[(TaskResult, Option<TuiTaskStatus>)],
     ) -> Vec<StatusUpdate> {
         if !self.config.tui_enabled {
             return vec![];
@@ -331,7 +331,7 @@ impl Orchestrator {
     /// `reported`: the caller already ended these and set their statuses
     pub(super) async fn complete_tasks(
         self: &Rc<Self>,
-        mut results: Vec<(TaskResult, Option<DisplayStatus>)>,
+        mut results: Vec<(TaskResult, Option<TuiTaskStatus>)>,
         group_id: usize,
         mut reported: bool,
     ) -> anyhow::Result<()> {
@@ -356,7 +356,7 @@ impl Orchestrator {
                 .collect();
             self.schedule.borrow_mut().complete(&idxs);
 
-            let mut skip: Vec<(TaskResult, Option<DisplayStatus>)> = vec![];
+            let mut skip: Vec<(TaskResult, Option<TuiTaskStatus>)> = vec![];
             for ((result, _), &t) in results.iter().zip(&idxs) {
                 if self.is_completed(t) {
                     continue;

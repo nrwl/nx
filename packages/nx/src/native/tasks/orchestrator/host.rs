@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::graph::OrchestratorTask;
 use super::terminal::{Entry, LogLevel};
 use crate::native::tasks::task_io::{TaskInputInfo, TaskPidUpdate};
+pub use crate::native::tui::components::tasks_list::TaskStatus as TuiTaskStatus;
 use crate::native::workspace::outputs_tracking::OutputFile;
 
 /// A task's hash after `processTask`, or why processing it failed
@@ -85,21 +86,13 @@ impl TaskStatus {
     }
 }
 
-/// The TUI's own statuses, as `NativeTaskStatus` numbers them
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DisplayStatus {
-    Stopped,
-    Skipped,
-    Shared,
-}
-
 /// The TUI's status for a task: `display` when given, else its run status
 #[derive(Serialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct StatusUpdate {
     pub task_id: String,
     pub status: TaskStatus,
-    pub display: Option<DisplayStatus>,
+    pub display: Option<TuiTaskStatus>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -411,7 +404,7 @@ impl HostCalls<'_> {
         &self,
         task_id: &str,
         status: TaskStatus,
-        display: Option<DisplayStatus>,
+        display: Option<TuiTaskStatus>,
     ) -> anyhow::Result<()> {
         self.set_task_statuses(&[StatusUpdate {
             task_id: task_id.to_string(),

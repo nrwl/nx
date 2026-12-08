@@ -30,8 +30,8 @@ use crate::native::workspace::outputs_tracking::OutputFile;
 use super::graph::{IndexedTaskGraph, OrchestratorTask, TaskIdx};
 use super::hashing::TaskHashing;
 use super::host::{
-    CachedTask, DisplayStatus, HashedTask, Host, HostCalls, PostRun, RecordedOutputs,
-    RemoteCacheKind, StatusUpdate, TaskResult, TaskStatus, TaskTimes,
+    CachedTask, HashedTask, Host, HostCalls, PostRun, RecordedOutputs, RemoteCacheKind,
+    StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
 };
 use super::life_cycles::{EndedTask, now_ms};
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
