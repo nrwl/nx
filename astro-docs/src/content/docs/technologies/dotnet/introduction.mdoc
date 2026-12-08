@@ -233,10 +233,10 @@ Framework build and publish targets accept extra `--verbosity`, `-v`, and `--nol
 If your settings change anything else, such as MSBuild properties, `env`, or the command, the
 plugin skips those framework targets with a warning and keeps your settings on the base target.
 It also removes every target that runs a skipped one.
-For example, a skipped `build:net8.0` takes `test:net8.0` and `publish:net8.0` with it, because
-they run with `--no-build`.
-On a multi-targeted project, `publish` only runs its framework targets, so a skipped framework
-publish target removes `publish` too.
+For example, a skipped `build:net8.0:release` takes `test:net8.0:release` and `publish:net8.0`
+with it, because they run with `--no-build`.
+On a multi-targeted project, `publish` only runs the Release framework publish targets, so
+skipping one of them, or the build it runs, removes `publish` too.
 `.env.build` files don't apply to framework targets.
 
 Set `tfmVariants` to `false` to turn framework targets off:
@@ -402,7 +402,7 @@ list, and these capabilities:
 - `test` uses the same detection as target inference, including `IsTestProject`,
   `IsTestingPlatformApplication`, and test SDK package references.
   An explicit `IsTestProject=false` suppresses the package-reference fallback.
-- `executable` is `true` when `OutputType` is `Exe`.
+- `executable` is `true` when `OutputType` is `Exe` or `WinExe`.
 - `packable` reads `IsPackable`, defaulting to `true` when unset.
 - `publishable` reads `IsPublishable`, falling back to `executable` when unset.
 - `tool` reads `PackAsTool`.

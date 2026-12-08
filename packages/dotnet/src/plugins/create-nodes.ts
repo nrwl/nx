@@ -221,8 +221,12 @@ export function mergeUserTargetConfigurations(
         }
       }
       if (skipped.length > 0) {
-        const kept =
-          mergedTargets[actualTargetName] ?? mergedTargets[defaultTargetName];
+        // An aggregate runs nothing itself, so it cannot apply the configuration.
+        const kept = [actualTargetName, defaultTargetName].some(
+          (target) =>
+            mergedTargets[target] &&
+            mergedTargets[target].executor !== 'nx:noop'
+        );
         logger.warn(
           [
             `Skipped ${quoteList(skipped)} on ${node.root}.`,

@@ -496,13 +496,17 @@ describe('TFM variant integration with Nx', () => {
     });
 
     it('keeps the aggregate when only framework publishes it does not run are rejected', () => {
-      const { result } = merge({
+      const { result, warnings } = merge({
         publish: {
           configurations: { debug: { args: ['-p:PublishSingleFile=true'] } },
         },
       });
 
       expect(result.targets!['publish:net10.0:debug']).toBeUndefined();
+      expect(warnings.join('\n')).not.toMatch(/still applies/);
+      expect(warnings).toContainEqual(
+        expect.stringMatching(/^Skipped .*tfmVariants: false/)
+      );
       expect(result.targets!.publish.dependsOn).toEqual([
         'publish:net10.0',
         'publish:netstandard2.1',
