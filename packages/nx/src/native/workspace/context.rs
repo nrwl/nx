@@ -249,7 +249,7 @@ fn acquire_files(
 ) -> GatheredFiles {
     let gather = || gather_and_hash_files(workspace_root, cache_dir.to_owned(), find_ignore_files);
     let lock_path = Path::new(cache_dir).join(NX_FILES_LOCK);
-    let mut lock = match FileLock::new(lock_path.to_string_lossy().to_string()) {
+    let mut lock = match FileLock::new(lock_path.clone()) {
         Ok(lock) => lock,
         Err(e) => {
             trace!(
@@ -2164,14 +2164,7 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn hold_lock(cache: &TempDir) -> FileLock {
-        let mut holder = FileLock::new(
-            cache
-                .path()
-                .join(NX_FILES_LOCK)
-                .to_string_lossy()
-                .to_string(),
-        )
-        .unwrap();
+        let mut holder = FileLock::new(cache.path().join(NX_FILES_LOCK)).unwrap();
         holder.lock().unwrap();
         holder
     }
@@ -2271,11 +2264,7 @@ mod tests {
         // It waited the timeout out and then walked around the holder, which
         // still holds; it did not take the lock itself.
         assert!(started.elapsed() >= Duration::from_millis(200));
-        let lock_path = cache
-            .path()
-            .join(NX_FILES_LOCK)
-            .to_string_lossy()
-            .to_string();
+        let lock_path = cache.path().join(NX_FILES_LOCK);
         assert!(FileLock::new(lock_path).unwrap().locked);
     }
 

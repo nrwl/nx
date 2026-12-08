@@ -1,6 +1,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 use napi::bindgen_prelude::*;
 use std::fs;
+use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     fs::OpenOptions,
@@ -22,7 +23,7 @@ pub struct FileLock {
     #[napi]
     pub locked: bool,
     file: fs::File,
-    lock_file_path: String,
+    lock_file_path: PathBuf,
 }
 
 /// const lock = new FileLock('lockfile.lock');
@@ -40,14 +41,14 @@ pub struct FileLock {
 #[cfg(not(target_arch = "wasm32"))]
 impl FileLock {
     #[napi(constructor)]
-    pub fn new(lock_file_path: String) -> anyhow::Result<Self> {
+    pub fn new(lock_file_path: PathBuf) -> anyhow::Result<Self> {
         // Creates the directory where the lock file will be stored
-        fs::create_dir_all(Path::new(&lock_file_path).parent().unwrap())?;
+        fs::create_dir_all(lock_file_path.parent().unwrap())?;
 
         // Opens the lock file
         let file = open_lock_file(&lock_file_path)?;
 
-        trace!("Locking file {}", lock_file_path);
+        trace!("Locking file {}", lock_file_path.display());
 
         // Check if the file is locked
         let file_lock: std::result::Result<(), std::io::Error> = file.try_lock_exclusive();
@@ -228,7 +229,7 @@ fn deadline_after(timeout: Duration) -> Option<Instant> {
 
 /// The file holds no content, only flock state, so it is never truncated.
 #[cfg(not(target_arch = "wasm32"))]
-fn open_lock_file(path: &str) -> std::io::Result<fs::File> {
+fn open_lock_file(path: &Path) -> std::io::Result<fs::File> {
     OpenOptions::new()
         .read(true)
         .write(true)
@@ -240,7 +241,7 @@ fn open_lock_file(path: &str) -> std::io::Result<fs::File> {
 /// Probes never create the file: a removed lock file has no holder, and
 /// recreating it would leave a stray file behind its owner's cleanup.
 #[cfg(not(target_arch = "wasm32"))]
-fn open_existing_lock_file(path: &str) -> std::io::Result<Option<fs::File>> {
+fn open_existing_lock_file(path: &Path) -> std::io::Result<Option<fs::File>> {
     match OpenOptions::new().read(true).write(true).open(path) {
         Ok(file) => Ok(Some(file)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -252,7 +253,7 @@ fn open_existing_lock_file(path: &str) -> std::io::Result<Option<fs::File>> {
 /// deadline. Probes on a description of its own: flock grants a shared lock to
 /// a description that already holds the exclusive one.
 #[cfg(not(target_arch = "wasm32"))]
-fn wait_for_release(lock_file_path: &str, timeout: Option<Duration>) -> std::io::Result<bool> {
+fn wait_for_release(lock_file_path: &Path, timeout: Option<Duration>) -> std::io::Result<bool> {
     let Some(file) = open_existing_lock_file(lock_file_path)? else {
         return Ok(true);
     };
@@ -285,7 +286,7 @@ fn wait_for_release(lock_file_path: &str, timeout: Option<Duration>) -> std::io:
 #[cfg(target_arch = "wasm32")]
 impl FileLock {
     #[napi(constructor)]
-    pub fn new(_lock_file_path: String) -> anyhow::Result<Self> {
+    pub fn new(_lock_file_path: PathBuf) -> anyhow::Result<Self> {
         anyhow::bail!("FileLock is not supported on WASM")
     }
 }
@@ -297,14 +298,8 @@ mod test {
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
 
-    fn lock_path(tmp_dir: &TempDir) -> String {
-        tmp_dir
-            .child("test_lock_file")
-            .path()
-            .to_path_buf()
-            .into_os_string()
-            .into_string()
-            .unwrap()
+    fn lock_path(tmp_dir: &TempDir) -> PathBuf {
+        tmp_dir.child("test_lock_file").path().to_path_buf()
     }
 
     #[test]
@@ -323,7 +318,7 @@ mod test {
     #[test]
     fn wait_blocking_returns_true_once_the_holder_releases() {
         let tmp_dir = TempDir::new().unwrap();
-        let path = tmp_dir.child("lock").path().to_string_lossy().to_string();
+        let path = tmp_dir.child("lock").path().to_path_buf();
         let mut holder = FileLock::new(path.clone()).unwrap();
         holder.lock().unwrap();
         let (waiting, on_waiting) = std::sync::mpsc::channel();
@@ -348,7 +343,7 @@ mod test {
     #[test]
     fn wait_blocking_returns_false_when_the_holder_outlasts_the_timeout() {
         let tmp_dir = TempDir::new().unwrap();
-        let path = tmp_dir.child("lock").path().to_string_lossy().to_string();
+        let path = tmp_dir.child("lock").path().to_path_buf();
         let mut holder = FileLock::new(path.clone()).unwrap();
         holder.lock().unwrap();
         let started = Instant::now();

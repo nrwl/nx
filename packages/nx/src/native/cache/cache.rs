@@ -66,8 +66,8 @@ const BATCH_OUTPUT_MIN_EVICTION_AGE: Duration = Duration::from_secs(60 * 60);
 /// task hash, since one worker produces one log and the hash of any task in
 /// it is still preliminary while it runs. Mirrored by
 /// `batchOutputPathForKey` in tasks-runner/cache.ts, which writes them.
-fn batch_outputs_path(cache_path: &str) -> PathBuf {
-    PathBuf::from(cache_path).join("batchOutputs")
+fn batch_outputs_path(cache_path: &Path) -> PathBuf {
+    cache_path.join("batchOutputs")
 }
 
 /// A free function, not a method: `BatchProcess` writes these logs whichever
@@ -92,7 +92,7 @@ fn batch_outputs_path(cache_path: &str) -> PathBuf {
 /// last-write, not creation, so a batch silent through a long quiet phase is
 /// not protected.
 #[napi]
-pub fn sweep_batch_outputs(cache_path: String) -> anyhow::Result<()> {
+pub fn sweep_batch_outputs(cache_path: PathBuf) -> anyhow::Result<()> {
     sweep_batch_outputs_with(
         &batch_outputs_path(&cache_path),
         SystemTime::now(),
@@ -210,8 +210,8 @@ pub struct NxCache {
 impl NxCache {
     #[napi(constructor)]
     pub fn new(
-        workspace_root: String,
-        cache_path: String,
+        workspace_root: PathBuf,
+        cache_path: PathBuf,
         #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] db_connection: &External<
             Arc<Mutex<NxDbConnection>>,
         >,
@@ -219,8 +219,6 @@ impl NxCache {
         link_task_details: Option<bool>,
         max_cache_size: Option<i64>,
     ) -> anyhow::Result<Self> {
-        let cache_path = PathBuf::from(&cache_path);
-
         create_dir_all(&cache_path)?;
         create_dir_all(cache_path.join("terminalOutputs"))?;
 
@@ -228,7 +226,7 @@ impl NxCache {
 
         let r = Self {
             db: Arc::clone(db_connection),
-            workspace_root: PathBuf::from(workspace_root),
+            workspace_root,
             cache_directory: cache_path.to_normalized_string(),
             cache_path,
             link_task_details: link_task_details.unwrap_or(true),
@@ -885,8 +883,8 @@ impl NxCache {
 /// and CacheDelete round trips per mount on the thread that is about to run
 /// tasks, and those stall while disk images attach or detach.
 #[napi]
-fn get_default_max_cache_size(cache_path: String) -> i64 {
-    for directory in Path::new(&cache_path).ancestors() {
+fn get_default_max_cache_size(cache_path: PathBuf) -> i64 {
+    for directory in cache_path.ancestors() {
         match fs4::total_space(directory) {
             Ok(total) => return (total as f64 * 0.1) as i64,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -962,7 +960,7 @@ mod test {
     fn sweep_batch_outputs_is_a_noop_without_the_directory() {
         let temp = TempDir::new().unwrap();
         // Nothing has captured a batch log yet; this runs on every command.
-        sweep_batch_outputs(temp.path().to_str().unwrap().to_string()).unwrap();
+        sweep_batch_outputs(temp.path().to_path_buf()).unwrap();
     }
 
     #[test]
@@ -1036,13 +1034,8 @@ mod test {
     #[test]
     fn default_max_cache_size_probes_the_nearest_existing_ancestor() {
         let dir = std::env::temp_dir();
-        let existing = get_default_max_cache_size(dir.to_string_lossy().to_string());
-        let nested = get_default_max_cache_size(
-            dir.join("nx-does-not-exist")
-                .join("cache")
-                .to_string_lossy()
-                .to_string(),
-        );
+        let existing = get_default_max_cache_size(dir.clone());
+        let nested = get_default_max_cache_size(dir.join("nx-does-not-exist").join("cache"));
         assert!(existing > 0);
         assert_eq!(nested, existing);
     }
@@ -1124,8 +1117,8 @@ mod test {
         create_dir_all(workspace).unwrap();
         let db = crate::native::db::initialize::initialize_db(db).unwrap();
         NxCache::new(
-            workspace.to_str().unwrap().to_string(),
-            cache_dir.to_str().unwrap().to_string(),
+            workspace.to_path_buf(),
+            cache_dir.to_path_buf(),
             &External::new(Arc::new(Mutex::new(db))),
             None,
             None,
