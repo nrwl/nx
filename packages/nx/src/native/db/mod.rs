@@ -12,10 +12,9 @@ use tracing::{trace, trace_span};
 
 #[napi]
 pub fn connect_to_nx_db(
-    cache_dir: String,
+    cache_dir: PathBuf,
     db_name: Option<String>,
 ) -> anyhow::Result<External<Arc<Mutex<NxDbConnection>>>> {
-    let cache_dir_buf = PathBuf::from(cache_dir);
     let mut db_file_name = db_name.unwrap_or_else(get_machine_id);
 
     if db_file_name.is_empty() {
@@ -23,8 +22,8 @@ pub fn connect_to_nx_db(
         db_file_name = hash(b"machine");
     }
 
-    let db_path = cache_dir_buf.join(format!("{}-v{}.db", db_file_name, initialize::DB_VERSION));
-    create_dir_all(&cache_dir_buf)?;
+    let db_path = cache_dir.join(format!("{}-v{}.db", db_file_name, initialize::DB_VERSION));
+    create_dir_all(&cache_dir)?;
 
     trace_span!("process", id = process::id()).in_scope(|| {
         trace!("Creating connection to {:?}", db_path);
@@ -36,7 +35,7 @@ pub fn connect_to_nx_db(
         initialize::unlock_file(&lock_file);
 
         // Clean up DB files from older schema versions
-        cleanup_stale_db_files(&cache_dir_buf, &db_file_name);
+        cleanup_stale_db_files(&cache_dir, &db_file_name);
 
         Ok(External::new(Arc::new(Mutex::new(c))))
     })
