@@ -17,6 +17,9 @@ use crate::native::db::connection::NxDbConnection;
 use crate::native::tasks::hash_planner::HashPlanner;
 use crate::native::tasks::task_hasher::TaskHasher;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
+use crate::native::tasks::task_io::{
+    TaskInputInfo, TaskPidUpdate, ThreadedSubscribers, threaded_subscribers,
+};
 use crate::native::tasks::types::TaskGraph;
 
 use super::core::{
@@ -50,6 +53,7 @@ struct TsfnHost {
     colors: bool,
     /// The TUI owns the screen, and swallows what JS would have written
     tui: bool,
+    task_io: ThreadedSubscribers,
 }
 
 impl Host for TsfnHost {
@@ -82,6 +86,17 @@ impl Host for TsfnHost {
             terminal::send(terminal::render(&entry, self.colors));
         }
     }
+
+    fn task_process_started(
+        &self,
+        update: TaskPidUpdate,
+    ) -> LocalBoxFuture<'_, anyhow::Result<()>> {
+        self.task_io.pid(update).boxed_local()
+    }
+
+    fn task_inputs(&self, info: TaskInputInfo) -> LocalBoxFuture<'_, anyhow::Result<()>> {
+        self.task_io.inputs(info).boxed_local()
+    }
 }
 
 #[napi(object)]
@@ -110,6 +125,8 @@ pub struct NativeOrchestratorTaskStatic {
     /// `!pipeOutputCapture`: under `NX_NATIVE_COMMAND_RUNNER=false`, its fork
     /// writes its own output
     pub direct_output: bool,
+    /// Its target's `ultracache.mode` is `off`, so no one hears its pid
+    pub ultracache_off: bool,
     /// What `getReadyWhenInputs` reads, as JSON, with its schema in `readyWhenSchemas`
     pub ready_when_inputs: Option<String>,
 }
@@ -383,6 +400,7 @@ impl NativeTaskOrchestrator {
                 run_commands_options: s.run_commands_options,
                 fork_message: s.fork_message,
                 direct_output: s.direct_output,
+                ultracache_off: s.ultracache_off,
             })
             .collect();
         let config = OrchestratorConfig {
@@ -456,6 +474,7 @@ impl NativeTaskOrchestrator {
             .invocation_root_pid
             .map(|root| (root, options.invocation_ancestor_pids));
 
+        let task_io = threaded_subscribers();
         let (jobs_tx, mut jobs_rx) = mpsc::unbounded_channel::<Job>();
         std::thread::Builder::new()
             .name("nx-task-orchestrator".into())
@@ -491,6 +510,7 @@ impl NativeTaskOrchestrator {
                             call: host,
                             colors: config.color_supported,
                             tui: config.tui_enabled,
+                            task_io,
                         }),
                         graph,
                         config,

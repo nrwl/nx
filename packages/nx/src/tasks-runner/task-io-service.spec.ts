@@ -86,3 +86,33 @@ describe('registerTaskProcessStart', () => {
     expect(updates).toEqual([{ taskId: 'proj:same', pid: 401 }]);
   });
 });
+
+describe('TaskIOService', () => {
+  const inputs = {
+    files: ['a.ts'],
+    runtime: [],
+    environment: ['A'],
+    depOutputs: [],
+    external: [],
+  };
+
+  it('hands inputs and outputs to every subscriber before it returns, past one that throws', () => {
+    const io = getTaskIOService();
+    expect(io.hasTaskInputSubscribers()).toBe(false);
+    const heard: unknown[] = [];
+    io.subscribeToTaskInputs(() => {
+      throw new Error('a subscriber failed');
+    });
+    io.subscribeToTaskInputs((info) => heard.push(info));
+    io.subscribeToTaskOutputs((update) => heard.push(update));
+
+    io.notifyTaskInputs('proj:build', inputs);
+    io.notifyTaskOutputs('proj:build', ['dist/proj']);
+
+    expect(io.hasTaskInputSubscribers()).toBe(true);
+    expect(heard).toEqual([
+      { taskId: 'proj:build', inputs },
+      { taskId: 'proj:build', outputs: ['dist/proj'] },
+    ]);
+  });
+});
