@@ -1566,6 +1566,27 @@ describe('CreateDependenciesCache', () => {
     ).toBeNull();
   });
 
+  it('should miss when the file map gains or loses a project with no files', async () => {
+    const files = [file('a/index.ts')];
+    const withProjects = (projectFileMap: object) => ({
+      ...contextWith(files),
+      fileMap: { projectFileMap, nonProjectFiles: [] },
+    });
+    await cache.store(
+      withProjects({ a: files, b: [] }),
+      dependencies,
+      reads([input]),
+      later(),
+      true,
+      ['fileMap']
+    );
+
+    expect(await cache.lookup(withProjects({ a: files, b: [] }))).toEqual(
+      dependencies
+    );
+    expect(await cache.lookup(withProjects({ a: files }))).toBeNull();
+  });
+
   it('should miss when it is asked to process other files', async () => {
     const files = [file('a/index.ts')];
     await cache.store(
