@@ -192,6 +192,8 @@ Nx hashes the graph node your plugin produces to decide whether cached task resu
 
 Sort arrays (`targets`, `inputs`, `outputs`, `dependsOn`) explicitly before returning, and avoid leaking `process.env` values, absolute paths, timestamps, or random IDs into target configuration. Prefer workspace-relative tokens like `{workspaceRoot}` and `{projectRoot}`.
 
+The same goes for anything you derive from where the workspace is checked out, such as a project named after the workspace directory. With the experimental `NX_PLUGIN_CACHE=true`, Nx reuses your results in a copy of the workspace at another path, so output like that stays stale there.
+
 ## Avoid per-file process spawning and heavy top-level imports
 
 Two patterns quietly dominate graph-creation time:
