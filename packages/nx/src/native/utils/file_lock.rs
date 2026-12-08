@@ -118,7 +118,7 @@ impl FileLock {
     /// Leaves `locked` as it was.
     #[napi(ts_return_type = "Promise<boolean>")]
     pub fn wait_timeout(
-        &mut self,
+        &self,
         env: Env,
         timeout_ms: f64,
     ) -> napi::Result<PromiseRaw<'static, bool>> {

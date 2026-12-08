@@ -28,7 +28,7 @@ impl NxConsolePreferences {
     }
 
     #[napi]
-    pub fn get_auto_install_preference(&mut self) -> Option<bool> {
+    pub fn get_auto_install_preference(&self) -> Option<bool> {
         if let Ok(prefs) = self.load() {
             prefs.auto_install_console
         } else {

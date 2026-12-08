@@ -279,7 +279,7 @@ impl NxCache {
     }
 
     #[napi]
-    pub fn get(&mut self, hash: String) -> anyhow::Result<Option<CachedResult>> {
+    pub fn get(&self, hash: String) -> anyhow::Result<Option<CachedResult>> {
         let start = Instant::now();
         trace!("GET {}", &hash);
 
@@ -312,7 +312,7 @@ impl NxCache {
     #[napi]
     /// Batch version of get() that fetches multiple cache entries in a single
     /// SQL query and reads terminal output files in parallel via Rayon.
-    pub fn get_batch(&mut self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>> {
+    pub fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>> {
         let start = Instant::now();
         if hashes.is_empty() {
             return Ok(vec![]);
@@ -414,7 +414,7 @@ impl NxCache {
 
     #[napi]
     pub fn put(
-        &mut self,
+        &self,
         hash: String,
         terminal_output: String,
         outputs: Vec<String>,
@@ -549,7 +549,7 @@ impl NxCache {
     /// its whole-entry size with the terminal output's.
     #[napi]
     pub fn record_terminal_outputs(
-        &mut self,
+        &self,
         records: Vec<TerminalOutputRecord>,
     ) -> anyhow::Result<()> {
         if records.is_empty() {
