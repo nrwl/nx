@@ -232,6 +232,8 @@ configuration.
 Framework build and publish targets accept extra `--verbosity`, `-v`, and `--nologo` arguments.
 If your settings change anything else, such as MSBuild properties, `env`, or the command, the
 plugin skips those framework targets with a warning and keeps your settings on the base target.
+On a multi-targeted project, `publish` only runs its framework targets, so the plugin removes
+`publish` too.
 `.env.build` files don't apply to framework targets.
 
 Set `tfmVariants` to `false` to turn framework targets off:
@@ -340,7 +342,7 @@ To view inferred tasks for a project, open the [project details view](/docs/feat
 ## Structured .NET project metadata
 
 Read evaluated MSBuild facts under `metadata.dotnet` in the project details view
-or through the [project graph API](/docs/reference/core-api/devkit/documents/ProjectGraph).
+or through the [project graph API](/docs/reference/devkit/ProjectGraph).
 Each target framework has its own facts and capabilities, including conditional MSBuild properties
 and package references.
 Import `DotnetProjectMetadata`, `DotnetTargetFrameworkMetadata`, and `DotnetCapabilities` from
