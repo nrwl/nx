@@ -32,7 +32,11 @@ import { canonicalDir } from '../../../utils/owned-private-dir';
 import { nxVersion } from '../../../utils/versions';
 import { globWithWorkspaceContext } from '../../../utils/workspace-context';
 import { workspaceRoot } from '../../../utils/workspace-root';
-import type { FileMap, ProjectGraph } from '../../../config/project-graph';
+import type {
+  FileData,
+  FileMap,
+  ProjectGraph,
+} from '../../../config/project-graph';
 import type { RawProjectGraphDependency } from '../../project-graph-builder';
 import type {
   CreateDependenciesContext,
@@ -62,7 +66,9 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  *   and, for a plugin that replays createNodes state, the createNodes entry it
  *   replays; for `createMetadata` the graph;
  * - every file the worker and its children opened for reading while loading
- *   the plugin and during the call, by fingerprint;
+ *   the plugin and during the call, by fingerprint, except that a
+ *   `createDependencies` call that read which files to process records each
+ *   of those it opened by the hash in the file map;
  * - whether each path they checked with `stat` or `access` exists, and as
  *   what;
  * - the entry names of every directory they listed, but not those entries'
@@ -1122,27 +1128,67 @@ function contextFieldHash(
   return hash;
 }
 
+type ProcessedFile = [file: string, hash: string];
+
 /**
- * The key already holds the hash of every file the plugin was asked to
- * process, so watching them too would only stat the whole workspace on a
- * plugin that reads each file it processes.
+ * Splits the files the plugin was asked to process out of what it read, as
+ * pairs of file and hash that lookups check against the file map instead of
+ * stating each file. `null` means one no longer has the hash Nx gave it, so
+ * the result may not match the key it would be stored under.
  */
-function withoutProcessedFiles(
+function splitProcessedReads(
   call: CallReads,
   context: CreateDependenciesContext
-): CallReads {
+): { call: CallReads; processed: ProcessedFile[] } | null {
   const { projectFileMap, nonProjectFiles } = context.filesToProcess;
-  const processed = new Set(
-    [...nonProjectFiles, ...Object.values(projectFileMap).flat()].map(
-      ({ file }) => join(context.workspaceRoot, file)
-    )
-  );
-  return { ...call, reads: call.reads.filter((path) => !processed.has(path)) };
+  const hashes = new Map<string, FileData>();
+  for (const data of [
+    ...nonProjectFiles,
+    ...Object.values(projectFileMap).flat(),
+  ]) {
+    hashes.set(join(context.workspaceRoot, data.file), data);
+  }
+  const processed: ProcessedFile[] = [];
+  const reads: string[] = [];
+  for (const path of call.reads) {
+    const data = hashes.get(path);
+    if (!data) {
+      reads.push(path);
+    } else if (hashFile(path) === data.hash) {
+      processed.push([data.file, data.hash]);
+    } else {
+      return null;
+    }
+  }
+  return { call: { ...call, reads }, processed };
+}
+
+/** Each workspace file's hash, built once per plugin call. */
+const fileMapHashes = new WeakMap<
+  CreateDependenciesContext,
+  Map<string, string>
+>();
+
+function fileMapHash(
+  context: CreateDependenciesContext,
+  file: string
+): string | undefined {
+  let hashes = fileMapHashes.get(context);
+  if (!hashes) {
+    const { projectFileMap, nonProjectFiles } = context.fileMap;
+    hashes = new Map(
+      [...nonProjectFiles, ...Object.values(projectFileMap).flat()].map(
+        (data) => [data.file, data.hash]
+      )
+    );
+    fileMapHashes.set(context, hashes);
+  }
+  return hashes.get(file);
 }
 
 export class CreateDependenciesCache extends HookCache<
   RawProjectGraphDependency[],
-  { contextFields: string[] }
+  { contextFields: string[]; processed?: ProcessedFile[] }
 > {
   constructor(
     name: string,
@@ -1179,8 +1225,20 @@ export class CreateDependenciesCache extends HookCache<
     context: CreateDependenciesContext,
     createNodesStamp?: string
   ): Promise<RawProjectGraphDependency[] | null> {
-    const entry = await this.lookupEntry((entry) =>
-      this.scope(context, entry.contextFields ?? [], createNodesStamp)
+    const entry = await this.lookupEntry(
+      (entry) =>
+        this.scope(context, entry.contextFields ?? [], createNodesStamp),
+      (entry, log) => {
+        const changed = (entry.processed ?? []).find(
+          ([file, hash]) => fileMapHash(context, file) !== hash
+        );
+        if (changed && log) {
+          logger.verbose(
+            `[plugin-evaluation-cache] ${this.plugin}: ${changed[0]} changed since it was processed`
+          );
+        }
+        return !changed;
+      }
     );
     return entry?.result ?? null;
   }
@@ -1194,20 +1252,33 @@ export class CreateDependenciesCache extends HookCache<
     contextFields: readonly string[],
     createNodesStamp?: string
   ): Promise<boolean> {
-    const previous = this.readEntry()?.contextFields ?? [];
-    // Carried forward like inputs: a plugin cache may have skipped the fields.
-    const fields = bypassedPluginCaches
-      ? [...contextFields]
-      : [...new Set([...previous, ...contextFields])];
+    const previous = bypassedPluginCaches ? null : this.readEntry();
+    // Carried forward like inputs: a plugin cache may have skipped the fields
+    // and the files it processed.
+    const fields = [
+      ...new Set([...(previous?.contextFields ?? []), ...contextFields]),
+    ];
+    const split = fields.includes('filesToProcess')
+      ? splitProcessedReads(call, context)
+      : { call, processed: [] };
+    if (!split) {
+      logger.verbose(
+        `[plugin-evaluation-cache] not caching ${this.plugin}: a file it processed changed after Nx hashed it`
+      );
+      return false;
+    }
+    const processed = new Map(previous?.processed ?? []);
+    for (const [file, hash] of split.processed) processed.set(file, hash);
     const stamp = await this.storeEntry(
       this.scope(context, fields, createNodesStamp),
       dependencies,
-      fields.includes('filesToProcess')
-        ? withoutProcessedFiles(call, context)
-        : call,
+      split.call,
       callStartedNs,
       bypassedPluginCaches,
-      () => ({ contextFields: fields })
+      () => ({
+        contextFields: fields,
+        processed: [...processed].sort(([a], [b]) => (a < b ? -1 : 1)),
+      })
     );
     return stamp !== null;
   }
