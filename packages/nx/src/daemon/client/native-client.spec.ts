@@ -1,6 +1,9 @@
 import { serialize as v8Serialize } from 'v8';
 import { WatcherFailedError } from './client';
-import { VersionMismatchError } from './daemon-socket-messenger';
+import {
+  DaemonModeMismatchError,
+  VersionMismatchError,
+} from './daemon-socket-messenger';
 import { NativeDaemonClient } from './native-client';
 
 const binding = {
@@ -16,6 +19,7 @@ const binding = {
 
 vi.mock('../../native', async () => ({
   ...(await vi.importActual('../../native')),
+  nativeExperimentEnabled: () => true,
   NativeDaemonClient: class {
     constructor() {
       return binding;
@@ -78,6 +82,26 @@ describe('NativeDaemonClient', () => {
       expect(
         await rejection({ code: 'DAEMON_VERSION_MISMATCH' })
       ).toBeInstanceOf(VersionMismatchError);
+    });
+
+    it('rebuilds a mode mismatch naming the mode the daemon runs in', async () => {
+      const error = await rejection({ code: 'DAEMON_MODE_MISMATCH' });
+
+      expect(error).toBeInstanceOf(DaemonModeMismatchError);
+      expect(error.message).toContain('NX_NATIVE_EXPERIMENT=false');
+    });
+
+    it.each([
+      ['DAEMON_CONNECT_REFUSED', true],
+      ['DAEMON_CONNECT_RESET', true],
+      ['DAEMON_CONNECTION_CLOSED', true],
+      ['DAEMON_IO', false],
+      ['DAEMON_START_FAILED', false],
+    ])('tags %s as transient: %s', async (code, transient) => {
+      const error = await rejection({ code, message: 'lost' });
+
+      expect(error.internalDaemonError).toBe(true);
+      expect(error.transientDaemonError === true).toBe(transient);
     });
 
     it('rebuilds a refused connection without tagging it internal', async () => {
@@ -158,6 +182,7 @@ describe('NativeDaemonClient', () => {
       emit({ kind: 'data', data: Buffer.from('{nope') });
       emit({ kind: 'error', code: 'DAEMON_VERSION_MISMATCH', message: 'x' });
       emit({ kind: 'data', data: v8Serialize({ projectGraph: 1n }) });
+      emit({ kind: 'error', code: 'DAEMON_MODE_MISMATCH', message: 'x' });
       unregister();
 
       expect(callback.mock.calls[0]).toEqual([null, { projectGraph: {} }]);
@@ -166,6 +191,7 @@ describe('NativeDaemonClient', () => {
       expect(callback.mock.calls[3][0]).toBeInstanceOf(Error);
       expect(callback.mock.calls[4][0]).toBeInstanceOf(VersionMismatchError);
       expect(callback.mock.calls[5]).toEqual([null, { projectGraph: 1n }]);
+      expect(callback.mock.calls[6][0]).toBeInstanceOf(DaemonModeMismatchError);
       expect(binding.unsubscribe).toHaveBeenCalledWith(7);
     });
 

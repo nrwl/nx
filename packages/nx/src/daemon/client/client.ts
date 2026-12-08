@@ -20,6 +20,7 @@ import { pruneTaskGraph } from '../../tasks-runner/prune-task-graph';
 import { Hash } from '../../hasher/task-hasher';
 import {
   IS_WASM,
+  nativeExperimentEnabled,
   NxWorkspaceFiles,
   PluginGlobs,
   TaskOutputs,
@@ -172,7 +173,6 @@ import {
 } from './daemon-socket-messenger';
 
 import { getDaemonEnv, getDaemonSpawnEnv } from './daemon-environment';
-import { nativeExperimentEnabled } from '../../utils/native-experiment';
 
 /** A refused connect: the errno, and the path it was made against. */
 type ConnectRefusal = {

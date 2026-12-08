@@ -29,6 +29,9 @@ pub enum DaemonClientError {
     NotRunning,
     #[error("Version mismatch with daemon server")]
     VersionMismatch,
+    /// The daemon runs on the other side of `NX_NATIVE_EXPERIMENT`.
+    #[error("NX_NATIVE_EXPERIMENT mismatch with daemon server")]
+    ModeMismatch,
     #[error("connect {socket_path}: {message}")]
     Connect {
         failure: ConnectFailure,
@@ -74,6 +77,7 @@ impl DaemonClientError {
         match self {
             Self::NotRunning => "DAEMON_NOT_RUNNING",
             Self::VersionMismatch => "DAEMON_VERSION_MISMATCH",
+            Self::ModeMismatch => "DAEMON_MODE_MISMATCH",
             Self::Connect { failure, .. } => match failure {
                 ConnectFailure::PermissionDenied => "DAEMON_CONNECT_PERMISSION_DENIED",
                 ConnectFailure::NotFound => "DAEMON_CONNECT_NOT_FOUND",
@@ -99,6 +103,11 @@ impl DaemonClientError {
             Self::Json(_) => "DAEMON_JSON",
             Self::Callback(_) => "DAEMON_CALLBACK",
         }
+    }
+
+    /// The recorded daemon cannot serve this client and has to be replaced.
+    pub(crate) fn is_mismatch(&self) -> bool {
+        matches!(self, Self::VersionMismatch | Self::ModeMismatch)
     }
 
     /// What a dropped connection with a request in flight should do: replay

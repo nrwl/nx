@@ -721,6 +721,31 @@ async fn a_version_change_while_reconnecting_fails_the_request() {
 }
 
 #[tokio::test]
+async fn a_mode_change_while_reconnecting_fails_with_a_mode_mismatch() {
+    let fake = Fake::new();
+    let daemon_dir = fake.daemon_dir.clone();
+    let socket_path = fake.socket_path.clone();
+    let server = fake.serve(vec![Box::new(move |s| {
+        read_request(s);
+        std::fs::write(
+            daemon_dir.join("server-process.json"),
+            json!({ "socketPath": socket_path, "nxVersion": NX_VERSION, "nativeExperiment": true })
+                .to_string(),
+        )
+        .unwrap();
+    })]);
+
+    let error = fake
+        .client()
+        .request::<Value>(glob(&["*"]), None)
+        .await
+        .unwrap_err();
+
+    join(server).await;
+    assert!(matches!(error, DaemonClientError::ModeMismatch), "{error}");
+}
+
+#[tokio::test]
 async fn is_server_available_answers_and_refuses_another_version() {
     let fake = Fake::new();
     let client = fake.client();
@@ -734,6 +759,16 @@ async fn is_server_available_answers_and_refuses_another_version() {
     assert!(matches!(
         client.is_server_available().await,
         Err(DaemonClientError::VersionMismatch)
+    ));
+
+    let mut options = fake.options();
+    options.native_experiment = true;
+    fake.record(NX_VERSION, 1);
+    assert!(matches!(
+        quick(DaemonClient::new(options))
+            .is_server_available()
+            .await,
+        Err(DaemonClientError::ModeMismatch)
     ));
 }
 
