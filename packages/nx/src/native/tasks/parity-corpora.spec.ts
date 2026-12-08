@@ -83,7 +83,7 @@ describe('the corpora Rust replays', () => {
   });
 
   it('hold what dotenv and dotenv-expand return', () => {
-    const { generate } = require('./dotenv/fixtures/gen-corpus.js');
-    expect(generate({ dotenv, expand })).toEqual(corpus('dotenv'));
+    const { generate } = require('../dotenv/fixtures/gen-corpus.js');
+    expect(generate({ dotenv, expand })).toEqual(corpus('../dotenv'));
   });
 });

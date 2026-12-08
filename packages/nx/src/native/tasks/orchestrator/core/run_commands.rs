@@ -28,9 +28,9 @@ use crate::native::pseudo_terminal::pseudo_terminal::{
     PseudoTerminal, PseudoTerminalOptions, PtyOutput,
 };
 use crate::native::pseudo_terminal::utf8_carry::Utf8Carry;
-use crate::native::tasks::dotenv::node_fs_error;
 use crate::native::tasks::orchestrator::terminal;
 use crate::native::tasks::readiness::LogMatcher;
+use crate::native::utils::node_fs_message;
 
 use super::super::graph::TaskIdx;
 use super::super::host::RunOutcome;
@@ -880,7 +880,8 @@ impl Orchestrator {
                 })
             }
             Err(e) => {
-                let error = node_fs_error(e, "open", Path::new(path)).to_string();
+                let error = node_fs_message(&e, "open", Path::new(path))
+                    .unwrap_or_else(|| format!("Cannot open {path}: {e}"));
                 let signal = signal.map_or("null", signal_name);
                 let unable = format!(
                     "Unable to print terminal output for Task \"{id}\".\nTask failed with Exit Code {code} and Signal \"{signal}\".\n\nReceived error message:\n{error}"
