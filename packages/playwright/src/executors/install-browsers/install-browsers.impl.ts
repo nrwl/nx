@@ -42,9 +42,13 @@ export async function installBrowsersExecutor(
 
   const projectRoot = context.projectsConfigurations.projects[projectName].root;
   const browsers = options.browsers ?? [];
+  const installArgs = [
+    ...(options.onlyShell ? ['--only-shell'] : []),
+    ...browsers,
+  ];
 
   const browsersFolder = await getBrowsersFolder(
-    browsers,
+    installArgs,
     projectRoot,
     context
   );
@@ -81,7 +85,7 @@ export async function installBrowsersExecutor(
     // Playwright's install also deletes the browsers no Playwright copy links to,
     // and a copy writes its link only when it runs the install from its path.
     const { success } = await runPlaywright(
-      ['install', ...browsers],
+      ['install', ...installArgs],
       projectRoot,
       context,
       readPlaywrightEnv('PLAYWRIGHT_SKIP_BROWSER_GC') === undefined
@@ -184,13 +188,13 @@ function readPlaywrightBooleanEnv(name: string): boolean {
  * or when the dry run for `0` names no package folder.
  */
 async function getBrowsersFolder(
-  browsers: string[],
+  installArgs: string[],
   projectRoot: string,
   context: ExecutorContext
 ): Promise<string | null> {
   const configured = readPlaywrightEnv('PLAYWRIGHT_BROWSERS_PATH');
   if (configured === '0') {
-    return getPackageBrowsersFolder(browsers, projectRoot, context);
+    return getPackageBrowsersFolder(installArgs, projectRoot, context);
   }
   const folder = configured || getDefaultBrowsersFolder();
   if (!folder) {
@@ -208,12 +212,12 @@ async function getBrowsersFolder(
 // For `0`, Playwright keeps the browsers in the playwright-core package of the
 // CLI that runs the install, which its dry run names. Channels print `<system>`.
 async function getPackageBrowsersFolder(
-  browsers: string[],
+  installArgs: string[],
   projectRoot: string,
   context: ExecutorContext
 ): Promise<string | null> {
   const { success, terminalOutput } = await runPlaywright(
-    ['install', '--dry-run', ...browsers],
+    ['install', '--dry-run', ...installArgs],
     projectRoot,
     context,
     { streamOutput: false }

@@ -123,12 +123,19 @@ describe('installBrowsersExecutor', () => {
   });
 
   it.each([
-    [['chromium', 'firefox'], 'playwright install chromium firefox'],
-    [undefined, 'playwright install'],
+    [
+      { browsers: ['chromium', 'firefox'] },
+      'playwright install chromium firefox',
+    ],
+    [{}, 'playwright install'],
+    [
+      { browsers: ['chromium'], onlyShell: true },
+      'playwright install --only-shell chromium',
+    ],
   ])(
     'installs %j from the project folder',
-    async (browsers, expectedCommand) => {
-      const result = await installBrowsersExecutor({ browsers }, context);
+    async (options, expectedCommand) => {
+      const result = await installBrowsersExecutor(options, context);
 
       expect(result).toEqual({ success: true });
       expect(logger.error).not.toHaveBeenCalled();
@@ -267,6 +274,20 @@ describe('installBrowsersExecutor', () => {
         } finally {
           chmodSync(coreFolder, 0o755);
         }
+      });
+
+      it('passes --only-shell to the dry run', async () => {
+        process.env.PLAYWRIGHT_BROWSERS_PATH = '0';
+
+        await installBrowsersExecutor(
+          { browsers: ['chromium'], onlyShell: true },
+          context
+        );
+
+        expect(commands()).toEqual([
+          'playwright install --dry-run --only-shell chromium',
+          'playwright install --only-shell chromium',
+        ]);
       });
     }
   );
