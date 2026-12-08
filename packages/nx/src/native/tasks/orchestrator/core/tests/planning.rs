@@ -913,7 +913,7 @@ fn a_fork_rust_cannot_plan_fails_with_why() {
         ),
     ];
     for (message, failing_calls, why) in cases {
-        let executor = Ok(Some("@nx/fake:exec".to_string()));
+        let executor = Some("@nx/fake:exec".to_string());
         let workspace = tempfile::tempdir().unwrap();
         let host = FakeHost {
             workspace: Some(workspace.path().into()),
@@ -1132,7 +1132,7 @@ fn a_run_commands_task_forks_when_it_may_not_run_directly() {
             ("PATH", "/usr/bin:/bin"),
             ("NX_RUN_COMMANDS_DIRECTLY", "false"),
         ]),
-        executor_names: HashMap::from([("a".into(), Ok(Some("nx:run-commands".into())))]),
+        executor_names: HashMap::from([("a".into(), Some("nx:run-commands".into()))]),
         fork_messages: HashMap::from([("a".into(), fork_message("a"))]),
         fork_argv: fork_argv(&["a"]),
         ..Default::default()

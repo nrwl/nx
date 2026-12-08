@@ -9,6 +9,7 @@ import type { Task, TaskGraph } from '../config/task-graph';
 import type { DaemonClient } from '../daemon/client/client';
 import { getTaskDetails, hashTask, hashTasks } from '../hasher/hash-task';
 import { nativeTaskGraph } from '../hasher/native-task-hasher-impl';
+import { transformProjectGraphForOrchestrator } from '../native/transform-objects';
 import {
   hashTaskCommand,
   nativeHashingOf,
@@ -106,7 +107,6 @@ import { RustLifeCycles } from './life-cycles/rust-life-cycles';
 import {
   expandInitiatingTasksThroughNoop,
   getExecutorForTask,
-  getExecutorNameForTask,
   getTaskHash,
   hashTaskOverrides,
   shouldStreamOutput,
@@ -299,6 +299,7 @@ export class NativeTaskOrchestrator {
         : null;
     this.native = new RustTaskOrchestrator(
       graph,
+      transformProjectGraphForOrchestrator(projectGraph),
       statics,
       {
         notifyTaskPids: !forkedTaskExecutor && hasTaskPidSubscribers(),
@@ -376,12 +377,6 @@ export class NativeTaskOrchestrator {
       );
     } catch {
       // Rust fails the task, as it cannot fork it
-    }
-    try {
-      result.executorName =
-        getExecutorNameForTask(task, this.projectGraph) ?? undefined;
-    } catch (e) {
-      result.executorNameError = errorMessage(e);
     }
     try {
       const { batchImplementationFactory, preferBatch, schema } =

@@ -9,8 +9,7 @@ impl Orchestrator {
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
     ) -> (TaskPlan, Option<String>) {
-        let executor = self.statics[task].executor_name.as_ref();
-        if executor.is_ok_and(|e| e.as_deref() == Some("nx:noop")) {
+        if self.executor_name(task) == Ok(Some("nx:noop")) {
             return (TaskPlan::Noop, None);
         }
         match self.plan_run_commands(task, extra_env) {
@@ -86,6 +85,10 @@ impl Orchestrator {
 
     /// `temporaryOutputPath`, where a fork `forkProcessLegacy` gives no pipes
     /// writes its output; `Some(None)` when it has no hash to name it by
+    pub(super) fn executor_name(&self, task: TaskIdx) -> Result<Option<&str>, String> {
+        self.project_graph.executor_name(&self.graph.tasks[task])
+    }
+
     pub(super) fn direct_output_path(&self, task: TaskIdx) -> Option<Option<String>> {
         let direct = self.statics[task].direct_output
             && self
@@ -173,11 +176,8 @@ impl Orchestrator {
         }
         let id = self.id(task);
         let Some(input) = self.statics[task].run_commands_options.as_deref() else {
-            let run_commands = &self.statics[task].executor_name;
-            return (run_commands
-                .as_ref()
-                .is_ok_and(|e| e.as_deref() == Some("nx:run-commands")))
-            .then(|| cannot_run(&id, "JSON cannot carry its options exactly"));
+            return (self.executor_name(task) == Ok(Some("nx:run-commands")))
+                .then(|| cannot_run(&id, "JSON cannot carry its options exactly"));
         };
         let base_env = match self.planned_env(task, extra_env, None) {
             Ok(env) => env,
