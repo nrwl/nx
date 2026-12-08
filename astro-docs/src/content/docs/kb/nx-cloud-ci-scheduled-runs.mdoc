@@ -87,6 +87,3 @@ Scheduled runs are best effort.
 A run starts at or after its slot, not exactly on it, and under heavy load across workspaces it can start late.
 Each slot runs at most once.
 If Nx Cloud is unavailable across several slots, only the most recent missed slot runs.
-GitHub Actions documents the same behavior for its [`schedule` event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
-
-Schedule off the top of the hour, for example at minute `17`.
