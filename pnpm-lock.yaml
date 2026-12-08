@@ -3171,9 +3171,6 @@ importers:
       '@zkochan/js-yaml':
         specifier: 'catalog:'
         version: 0.0.7
-      cli-cursor:
-        specifier: 3.1.0
-        version: 3.1.0
       cli-spinners:
         specifier: 2.6.1
         version: 2.6.1
@@ -3207,9 +3204,6 @@ importers:
       npm-run-path:
         specifier: ^4.0.1
         version: 4.0.1
-      ora:
-        specifier: 'catalog:'
-        version: 5.4.1
       picocolors:
         specifier: 'catalog:'
         version: 1.1.1
