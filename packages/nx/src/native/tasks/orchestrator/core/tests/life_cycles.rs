@@ -283,8 +283,8 @@ fn a_task_with_dependents_hands_its_slot_to_the_one_it_unblocks() {
 
 #[test]
 fn estimates_come_from_task_history_not_the_host() {
-    let graph = IndexedTaskGraph::new(OrchestratorTaskGraph {
-        tasks: vec![Task {
+    let graph = IndexedTaskGraph::from_parts(
+        vec![Task {
             id: "app:build:prod".into(),
             target: TaskTarget {
                 project: "app".into(),
@@ -298,10 +298,10 @@ fn estimates_come_from_task_history_not_the_host() {
             outputs: vec![],
             ..Default::default()
         }],
-        roots: vec!["app:build:prod".into()],
-        dependencies: vec![vec![]],
-        continuous_dependencies: vec![vec![]],
-    })
+        vec!["app:build:prod".into()],
+        vec![vec![]],
+        vec![vec![]],
+    )
     .unwrap();
     let statics = vec![TaskStatic {
         executor_name: Ok(Some("nx:run-commands".into())),

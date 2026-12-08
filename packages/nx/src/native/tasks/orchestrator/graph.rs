@@ -2,21 +2,9 @@ use std::collections::HashMap;
 
 use anyhow::bail;
 
-use crate::native::tasks::types::{Task, TaskGraphEdge};
+use crate::native::tasks::types::{Task, TaskGraph, TaskGraphEdge};
 
 pub type TaskIdx = usize;
-
-/// A task graph with its task order kept: JS iterates `Object.keys(tasks)`, and
-/// that order decides root order and every tie the scheduler breaks.
-#[napi(object)]
-pub struct OrchestratorTaskGraph {
-    pub tasks: Vec<Task>,
-    pub roots: Vec<String>,
-    /// Aligned with `tasks`
-    pub dependencies: Vec<Vec<TaskGraphEdge>>,
-    /// Aligned with `tasks`
-    pub continuous_dependencies: Vec<Vec<TaskGraphEdge>>,
-}
 
 #[derive(Debug, Default)]
 pub struct IndexedTaskGraph {
@@ -32,13 +20,34 @@ pub struct IndexedTaskGraph {
 }
 
 impl IndexedTaskGraph {
-    pub fn new(graph: OrchestratorTaskGraph) -> anyhow::Result<Self> {
-        let OrchestratorTaskGraph {
-            tasks,
+    /// Keeps the order of `graph.tasks`, which is JS's `Object.keys(tasks)`: it
+    /// decides root order and every tie the scheduler breaks
+    pub fn new(graph: TaskGraph) -> anyhow::Result<Self> {
+        let TaskGraph {
             roots,
-            dependencies,
-            continuous_dependencies,
+            tasks,
+            mut dependencies,
+            mut continuous_dependencies,
         } = graph;
+        let tasks: Vec<Task> = tasks.into_values().collect();
+        let deps = tasks
+            .iter()
+            .map(|t| dependencies.remove(&t.id).unwrap_or_default())
+            .collect();
+        let continuous_deps = tasks
+            .iter()
+            .map(|t| continuous_dependencies.remove(&t.id).unwrap_or_default())
+            .collect();
+        Self::from_parts(tasks, roots, deps, continuous_deps)
+    }
+
+    /// `dependencies` and `continuous_dependencies` are aligned with `tasks`
+    pub fn from_parts(
+        tasks: Vec<Task>,
+        roots: Vec<String>,
+        dependencies: Vec<Vec<TaskGraphEdge>>,
+        continuous_dependencies: Vec<Vec<TaskGraphEdge>>,
+    ) -> anyhow::Result<Self> {
         if dependencies.len() != tasks.len() || continuous_dependencies.len() != tasks.len() {
             bail!("Task graph dependencies are not aligned with its tasks");
         }

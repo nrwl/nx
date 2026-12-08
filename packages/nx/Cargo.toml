@@ -12,6 +12,7 @@ opt-level = "z"
 strip = "none"
 
 [dependencies]
+indexmap = "2.13.0"
 nx_dotenv = { path = "src/native/crates/dotenv" }
 nx_js_value = { path = "src/native/crates/js_value" }
 nx_json_schema = { path = "src/native/crates/json_schema" }
@@ -47,6 +48,7 @@ napi = { version = "3.16.3", default-features = false, features = [
   "async",
   "chrono_date",
   "serde-json",
+  "object_indexmap",
 ] }
 napi-derive = '3.7.2'
 nom = '7.1.3'

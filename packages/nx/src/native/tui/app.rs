@@ -4137,7 +4137,7 @@ mod tests {
 
     fn create_test_app_with_tasks(tasks: Vec<Task>) -> App {
         let task_graph = TaskGraph {
-            tasks: HashMap::new(),
+            tasks: indexmap::IndexMap::new(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
             roots: vec![],

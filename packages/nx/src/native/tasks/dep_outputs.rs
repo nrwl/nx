@@ -174,7 +174,7 @@ mod tests {
 
         let task_graph = TaskGraph {
             roots: vec![],
-            tasks,
+            tasks: tasks.into_iter().collect(),
             dependencies,
             continuous_dependencies: HashMap::new(),
         };
@@ -200,7 +200,7 @@ mod tests {
 
         let task_graph = TaskGraph {
             roots: vec![],
-            tasks,
+            tasks: tasks.into_iter().collect(),
             dependencies,
             continuous_dependencies: HashMap::new(),
         };
@@ -217,7 +217,7 @@ mod tests {
     fn collects_the_chain_of_continuous_dependencies_once_each() {
         let mut task_graph = TaskGraph {
             roots: vec![],
-            tasks: HashMap::new(),
+            tasks: indexmap::IndexMap::new(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
         };
@@ -266,7 +266,7 @@ mod tests {
 
         let task_graph = TaskGraph {
             roots: vec![],
-            tasks,
+            tasks: tasks.into_iter().collect(),
             dependencies,
             continuous_dependencies: HashMap::new(),
         };
@@ -348,7 +348,7 @@ mod tests {
 
         TaskGraph {
             roots: vec!["root:build".to_string()],
-            tasks,
+            tasks: tasks.into_iter().collect(),
             dependencies,
             continuous_dependencies: HashMap::new(),
         }

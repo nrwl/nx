@@ -633,7 +633,6 @@ mod tests {
     use serde::Deserialize;
 
     use super::*;
-    use crate::native::tasks::orchestrator::graph::OrchestratorTaskGraph;
     use crate::native::tasks::types::TaskGraphEdge;
     use crate::native::tasks::types::{Task, TaskTarget};
 
@@ -726,13 +725,11 @@ mod tests {
                 })
                 .collect()
         };
-        let graph = IndexedTaskGraph::new(OrchestratorTaskGraph {
-            roots: vec![],
-            dependencies: tasks.iter().map(|t| edges(&t.id)).collect(),
-            continuous_dependencies: tasks.iter().map(|t| continuous_edges(&t.id)).collect(),
-            tasks,
-        })
-        .unwrap();
+        let dependencies = tasks.iter().map(|t| edges(&t.id)).collect();
+        let continuous_dependencies = tasks.iter().map(|t| continuous_edges(&t.id)).collect();
+        let graph =
+            IndexedTaskGraph::from_parts(tasks, vec![], dependencies, continuous_dependencies)
+                .unwrap();
         let graph = Arc::new(graph);
         let mut perf = Performance::default();
         perf.start_run(&graph, case.parallel);
@@ -826,15 +823,15 @@ mod tests {
     fn a_server_is_ready_from_the_first_time_it_says_so() {
         // `d` waits for `server` to be ready, then for `x`'s slot
         let graph = Arc::new(
-            IndexedTaskGraph::new(OrchestratorTaskGraph {
-                tasks: vec![
+            IndexedTaskGraph::from_parts(
+                vec![
                     task("server:t", true),
                     task("x:t", false),
                     task("d:t", false),
                 ],
-                roots: vec![],
-                dependencies: vec![vec![], vec![], vec![]],
-                continuous_dependencies: vec![
+                vec![],
+                vec![vec![], vec![], vec![]],
+                vec![
                     vec![],
                     vec![],
                     vec![TaskGraphEdge {
@@ -843,7 +840,7 @@ mod tests {
                         inputs: None,
                     }],
                 ],
-            })
+            )
             .unwrap(),
         );
         let mut perf = Performance::default();
@@ -870,12 +867,12 @@ mod tests {
             })
             .collect();
         Arc::new(
-            IndexedTaskGraph::new(OrchestratorTaskGraph {
-                tasks: (0..n).map(|i| task(&format!("p{i}:t"), false)).collect(),
-                roots: vec![],
+            IndexedTaskGraph::from_parts(
+                (0..n).map(|i| task(&format!("p{i}:t"), false)).collect(),
+                vec![],
                 dependencies,
-                continuous_dependencies: vec![vec![]; n],
-            })
+                vec![vec![]; n],
+            )
             .unwrap(),
         )
     }
@@ -933,12 +930,12 @@ mod tests {
     #[test]
     fn counts_the_orchestrator_s_own_hashing_before_the_first_task() {
         let graph = Arc::new(
-            IndexedTaskGraph::new(OrchestratorTaskGraph {
-                tasks: vec![task("a:t", false)],
-                roots: vec![],
-                dependencies: vec![vec![]],
-                continuous_dependencies: vec![vec![]],
-            })
+            IndexedTaskGraph::from_parts(
+                vec![task("a:t", false)],
+                vec![],
+                vec![vec![]],
+                vec![vec![]],
+            )
             .unwrap(),
         );
         let mut perf = Performance::default();

@@ -767,7 +767,7 @@ mod tests {
         let tasks = vec![create_test_task("app1"), create_test_task("app2")];
         let initiating_tasks = HashSet::from([String::from("app1:build")]);
         let task_graph = TaskGraph {
-            tasks: HashMap::new(),
+            tasks: indexmap::IndexMap::new(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
             roots: vec![],
@@ -845,7 +845,7 @@ mod tests {
             Task::new("serve", "build").with_continuous(true),
         );
         let task_graph = TaskGraph {
-            tasks: graph_tasks,
+            tasks: graph_tasks.into_iter().collect(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
             roots: vec![],
@@ -893,7 +893,7 @@ mod tests {
             Task::new("serve", "build").with_continuous(true),
         );
         let task_graph = TaskGraph {
-            tasks: graph_tasks,
+            tasks: graph_tasks.into_iter().collect(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
             roots: vec![],
@@ -1215,7 +1215,7 @@ mod integration_tests {
         let tasks = vec![create_test_task("app1"), create_test_task("app2")];
         let initiating_tasks = HashSet::from([String::from("app1:build")]);
         let task_graph = TaskGraph {
-            tasks: HashMap::new(),
+            tasks: indexmap::IndexMap::new(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
             roots: vec![],

@@ -510,7 +510,7 @@ export declare class TaskIOService {
 export type TaskIoService = TaskIOService
 
 export declare class TaskOrchestrator {
-  constructor(graph: OrchestratorTaskGraph, statics: Array<TaskStatic>, options: OrchestratorOptions, db: ExternalObject<NxDbConnection> | null, historyDb: ExternalObject<NxDbConnection> | null, cache: NxCache, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, registerTaskProcesses: boolean, tui?: AppLifeCycle | undefined | null, lifeCycles?: LifeCycles | undefined | null)
+  constructor(graph: TaskGraph, statics: Array<TaskStatic>, options: OrchestratorOptions, db: ExternalObject<NxDbConnection> | null, historyDb: ExternalObject<NxDbConnection> | null, cache: NxCache, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, registerTaskProcesses: boolean, tui?: AppLifeCycle | undefined | null, lifeCycles?: LifeCycles | undefined | null)
   init(): Promise<undefined>
   /** `run()`: init, the loops until done or stopped, then cleanup */
   run(discrete: number, continuous: number): Promise<RunOutcome>
@@ -543,7 +543,7 @@ export declare class TaskOrchestrator {
 }
 
 export declare class TasksSchedule {
-  constructor(graph: OrchestratorTaskGraph, probedProducers: Record<string, Array<string>>, facts: Array<ScheduleFacts>)
+  constructor(graph: TaskGraph, probedProducers: Record<string, Array<string>>, facts: Array<ScheduleFacts>)
   init(estimatedTaskTimings: Record<string, number>, projectDependencies: Record<string, number>): void
   /** The producers it held tasks back on, in order */
   scheduleNextTasks(batchMode: BatchMode, readinessElsewhere: Record<string, TaskReadiness>): Array<string>

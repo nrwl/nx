@@ -595,7 +595,7 @@ mod tests {
                     (ui.id.clone(), vec![]),
                 ]),
                 continuous_dependencies: HashMap::new(),
-                tasks: HashMap::from([(app.id.clone(), app), (ui.id.clone(), ui)]),
+                tasks: indexmap::IndexMap::from([(app.id.clone(), app), (ui.id.clone(), ui)]),
             }
         };
         let planner = HashPlanner::new(

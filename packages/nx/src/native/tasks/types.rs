@@ -1,3 +1,4 @@
+use indexmap::IndexMap;
 use std::fmt::Formatter;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -199,7 +200,7 @@ pub struct TaskGraph {
     /// IDs of Tasks which do not have any dependencies and are thus ready to execute immediately
     pub roots: Vec<String>,
     /// Map of Task IDs to Tasks
-    pub tasks: HashMap<String, Task>,
+    pub tasks: IndexMap<String, Task>,
     /// Map of Task IDs to the edges to tasks which the task depends on
     pub dependencies: HashMap<String, Vec<TaskGraphEdge>>,
     pub continuous_dependencies: HashMap<String, Vec<TaskGraphEdge>>,
