@@ -404,6 +404,25 @@ public class AnalyzerSmokeTests : IDisposable
         Assert.DoesNotContain(buildInputs, i => i.Contains("nuget.g.props", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RestoreMarkers_RecordWhetherEvaluationImportedRestoreOutput(bool restored)
+    {
+        var projectFile = WriteProject("MyLib", "");
+        var obj = Path.Combine(Path.GetDirectoryName(projectFile)!, "obj");
+        if (restored)
+        {
+            Directory.CreateDirectory(obj);
+            File.WriteAllText(Path.Combine(obj, "MyLib.csproj.nuget.g.props"), "<Project />");
+        }
+
+        var marker = Assert.Single(AnalyzeWorkspace(projectFile).GetProperty("restoreMarkers").EnumerateArray());
+
+        Assert.Equal(Path.Combine(obj, "project.assets.json"), marker.GetProperty("path").GetString());
+        Assert.Equal(restored, marker.GetProperty("restored").GetBoolean());
+    }
+
     [Fact]
     public void MissingProjectReference_IsSkippedWithoutFailingTheWorkspace()
     {
