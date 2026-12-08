@@ -108,6 +108,14 @@ describe('daemon environment', () => {
       expect(getDaemonEnv().NX_CONSOLE).toBeUndefined();
     });
 
+    it('should exclude NX_INVOCATION_ANCESTORS, which differs for each spawning task', () => {
+      process.env.NX_INVOCATION_ANCESTORS = JSON.stringify([
+        { taskId: 'app:serve', overridesHash: 'h', workspaceRoot: '/repo' },
+      ]);
+
+      expect(getDaemonEnv().NX_INVOCATION_ANCESTORS).toBeUndefined();
+    });
+
     it('should exclude terminal identification vars', () => {
       process.env.TERM = 'xterm-ghostty';
       process.env.TERM_PROGRAM = 'vscode';
