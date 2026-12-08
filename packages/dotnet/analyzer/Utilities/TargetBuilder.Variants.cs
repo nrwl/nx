@@ -258,7 +258,16 @@ public static partial class TargetBuilder
             }
         }
 
-        if (releaseLeaves.Count > 0)
+        // An aggregate missing a framework would succeed without publishing it.
+        var missing = frameworkVariants
+            .Where(variant => variant.Configurations.ContainsKey("release") &&
+                !releaseLeaves.Contains(VariantTargetName(options.PublishTargetName, "release", "release", variant.TargetFramework)))
+            .Select(variant => variant.TargetFramework).ToArray();
+        if (missing.Length > 0 && releaseLeaves.Count > 0)
+        {
+            Console.Error.WriteLine($"Warning: keeping '{options.PublishTargetName}' as a single 'dotnet publish' because {string.Join(", ", missing.Select(tfm => $"'{tfm}'"))} has no Release framework publish target.");
+        }
+        else if (releaseLeaves.Count > 0)
         {
             targets[options.PublishTargetName] = new Target
             {

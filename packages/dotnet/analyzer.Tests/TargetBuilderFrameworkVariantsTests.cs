@@ -90,6 +90,25 @@ public class TargetBuilderFrameworkVariantsTests
     }
 
     [Fact]
+    public void BasePublish_StaysASinglePublishWhenAFrameworkHasNoReleasePublish()
+    {
+        var outside = Variant("netstandard2.1");
+        outside.Configurations["release"] = new EvaluatedProperties(new()
+        {
+            ["Configuration"] = "Release",
+            ["OutputPath"] = "bin/release/netstandard2.1",
+            ["IntermediateOutputPath"] = "obj/release/netstandard2.1",
+            ["PublishDir"] = "../../../outside/publish/"
+        });
+        var result = Build(variants: [Variant("net10.0"), outside]);
+
+        Assert.True(result.Targets.ContainsKey("publish:net10.0"));
+        Assert.False(result.Targets.ContainsKey("publish:netstandard2.1"));
+        Assert.NotEqual("nx:noop", result.Targets["publish"].Executor);
+        Assert.Equal("dotnet publish", result.Targets["publish"].Command);
+    }
+
+    [Fact]
     public void TestProject_GetsTestLeavesPinnedToTheMatchingBuild()
     {
         var result = Build(isTest: true);

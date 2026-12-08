@@ -203,6 +203,8 @@ plugin adds targets per framework and configuration beside the usual ones:
 `dotnet build` does.
 `publish` runs every Release `publish:<tfm>` target instead, because `dotnet publish` fails on a
 multi-targeted project without `--framework`.
+If a framework has no Release publish target, for example because its `PublishDir` is outside
+the workspace, `publish` stays a plain `dotnet publish` and fails the same way, with a warning.
 
 ```shell
 nx run <project-name>:build:net10.0
