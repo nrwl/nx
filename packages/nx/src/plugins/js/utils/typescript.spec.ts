@@ -362,3 +362,75 @@ describe('getTypescriptBackend', () => {
     }
   );
 });
+
+describe('getRootTsConfigCustomConditions', () => {
+  let fs: TempFs;
+  let getTypescriptBackend: ReturnType<typeof vi.fn>;
+  let typescript: typeof import('./typescript');
+
+  beforeEach(async () => {
+    fs = new TempFs('CustomConditions');
+    vi.resetModules();
+    vi.doMock('./typescript-backend', async (importOriginal) => {
+      const actual =
+        await importOriginal<typeof import('./typescript-backend')>();
+      getTypescriptBackend = vi.fn(actual.getTypescriptBackend);
+      return { ...actual, getTypescriptBackend };
+    });
+    typescript = await import('./typescript');
+  });
+
+  afterEach(() => {
+    vi.doUnmock('./typescript-backend');
+    fs.cleanup();
+  });
+
+  it('reads the conditions a root config sets itself without loading TypeScript', async () => {
+    await fs.createFiles({
+      'tsconfig.base.json': `{
+        // comments and trailing commas are valid in a tsconfig
+        "compilerOptions": { "customConditions": ["@org/source"], },
+      }`,
+    });
+
+    expect(typescript.getRootTsConfigCustomConditions(fs.tempDir)).toEqual([
+      '@org/source',
+    ]);
+    expect(getTypescriptBackend).not.toHaveBeenCalled();
+  });
+
+  it('answers with no conditions for a root config that sets none', async () => {
+    await fs.createFiles({
+      'tsconfig.base.json': JSON.stringify({ compilerOptions: {} }),
+    });
+
+    expect(typescript.getRootTsConfigCustomConditions(fs.tempDir)).toEqual([]);
+    expect(getTypescriptBackend).not.toHaveBeenCalled();
+  });
+
+  it('asks TypeScript for conditions a root config inherits', async () => {
+    await fs.createFiles({
+      'tsconfig.base.json': JSON.stringify({ extends: './shared.json' }),
+      'shared.json': JSON.stringify({
+        compilerOptions: { customConditions: ['inherited'] },
+      }),
+    });
+
+    expect(typescript.getRootTsConfigCustomConditions(fs.tempDir)).toEqual([
+      'inherited',
+    ]);
+    expect(getTypescriptBackend).toHaveBeenCalled();
+  });
+
+  it('falls back to tsconfig.json when there is no tsconfig.base.json', async () => {
+    await fs.createFiles({
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { customConditions: ['from-tsconfig'] },
+      }),
+    });
+
+    expect(typescript.getRootTsConfigCustomConditions(fs.tempDir)).toEqual([
+      'from-tsconfig',
+    ]);
+  });
+});
