@@ -3,11 +3,12 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use super::js_value::{JsObject, JsValue, array_index, string_to_number};
+use super::js_value::{
+    JsObject, JsValue, OBJECT_PROTOTYPE, array_index, assign, field, includes, is, strict_equals,
+    string_to_number,
+};
 use super::orchestrator::core::{JsError, PlanError};
-
-mod js_regex;
-mod validate;
+use crate::native::json_schema::{self, Check, Fail, normalized_primitive_type, unmirrored};
 
 pub(crate) type Object = JsObject<JsValue>;
 
@@ -16,22 +17,6 @@ static RUN_COMMANDS_SCHEMA: LazyLock<JsValue> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../executors/run-commands/schema.json"))
         .expect("run-commands' schema is JSON")
 });
-
-/// Names JS objects inherit, which its lookups find even when unset
-pub(crate) const OBJECT_PROTOTYPE: [&str; 12] = [
-    "constructor",
-    "__defineGetter__",
-    "__defineSetter__",
-    "hasOwnProperty",
-    "__lookupGetter__",
-    "__lookupSetter__",
-    "isPrototypeOf",
-    "propertyIsEnumerable",
-    "toString",
-    "valueOf",
-    "__proto__",
-    "toLocaleString",
-];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExecutorOptions {
@@ -49,21 +34,6 @@ pub enum CombineError {
     },
     /// Only JS knows what it returns or throws for this input
     Unmirrored(String),
-}
-
-enum Fail {
-    Thrown(String),
-    Unmirrored(String),
-}
-
-type Check<T = ()> = Result<T, Fail>;
-
-fn thrown<T>(message: String) -> Check<T> {
-    Err(Fail::Thrown(message))
-}
-
-fn unmirrored<T>(reason: impl Into<String>) -> Check<T> {
-    Err(Fail::Unmirrored(reason.into()))
 }
 
 /// `combineOptionsForExecutor`, from `{ overrides, configuration, options,
@@ -182,8 +152,8 @@ fn combine(
         relative_cwd,
     )?;
     warn_deprecations(&combined, properties, warnings);
-    validate::set_defaults(&mut combined, properties, definitions)?;
-    validate::validate_object(&combined, schema, definitions, 0)?;
+    json_schema::set_defaults(&mut combined, properties, definitions)?;
+    json_schema::validate_object(&combined, schema, definitions, 0)?;
     apply_verbosity(&mut combined, schema, properties, verbose);
     Ok(combined)
 }
@@ -201,39 +171,6 @@ fn inherited_key(value: &JsValue) -> Check {
         }
         JsValue::Array(items) => items.iter().try_for_each(inherited_key),
         _ => Ok(()),
-    }
-}
-
-fn field<'a>(value: &'a JsValue, key: &str) -> Option<&'a JsValue> {
-    value.as_object()?.get(key)
-}
-
-fn is(value: Option<&JsValue>, s: &str) -> bool {
-    value.and_then(JsValue::as_str) == Some(s)
-}
-
-/// `a === b`
-pub(crate) fn strict_equals(a: &JsValue, b: &JsValue) -> bool {
-    match (a, b) {
-        (JsValue::Null, JsValue::Null) => true,
-        (JsValue::Bool(a), JsValue::Bool(b)) => a == b,
-        (JsValue::Number(a), JsValue::Number(b)) => a == b,
-        (JsValue::String(a), JsValue::String(b)) => a == b,
-        _ => false,
-    }
-}
-
-/// `Array.prototype.includes`
-fn includes(items: &[JsValue], value: &JsValue) -> bool {
-    items.iter().any(|item| match (item, value) {
-        (JsValue::Number(a), JsValue::Number(b)) if a.is_nan() && b.is_nan() => true,
-        (item, value) => strict_equals(item, value),
-    })
-}
-
-fn assign(target: &mut Object, source: &Object) {
-    for (key, value) in source.entries() {
-        target.set(&key, value.clone());
     }
 }
 
@@ -305,13 +242,6 @@ fn coerce_types_in_options(mut opts: Object, properties: &Object) -> Check<Objec
         }
     }
     Ok(opts)
-}
-
-fn normalized_primitive_type(ty: Option<&JsValue>) -> Option<&str> {
-    match ty?.as_str()? {
-        "integer" => Some("number"),
-        ty => Some(ty),
-    }
 }
 
 fn coerce_type(prop: Option<&JsValue>, value: JsValue) -> Check<JsValue> {
