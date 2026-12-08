@@ -9,6 +9,7 @@ use std::cell::{Cell, RefCell, RefMut};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::anyhow;
 use futures::future::{LocalBoxFuture, Shared, join_all};
@@ -198,6 +199,8 @@ struct State {
     next_worker_id: u64,
     groups: Vec<bool>,
     overflow_group_start: usize,
+    /// When the loops started and finished, for JS's `task-execution` measure
+    execution: (Option<Instant>, Option<Instant>),
     bailed: bool,
     stop_requested: bool,
     readiness_settled: bool,
@@ -442,6 +445,15 @@ impl Orchestrator {
     }
 
     /// The statuses `run()` resolves to, in completion order
+    /// Milliseconds since the loops started and since they finished
+    pub fn execution_times(&self) -> Option<(f64, f64)> {
+        let (Some(start), Some(end)) = self.st.borrow().execution else {
+            return None;
+        };
+        let ms = |at: Instant| at.elapsed().as_secs_f64() * 1000.0;
+        Some((ms(start), ms(end)))
+    }
+
     pub fn completed_tasks(&self) -> Vec<(String, TaskStatus)> {
         let st = self.st.borrow();
         st.completed_order
@@ -543,9 +555,7 @@ impl Orchestrator {
         if let Some(life_cycles) = &self.config.life_cycles {
             life_cycles.start_run(&self.graph, discrete);
         }
-        self.calls()
-            .performance_mark("task-execution:start")
-            .await?;
+        self.st().execution.0 = Some(Instant::now());
         let this = Rc::clone(self);
         let coordinator = self.spawn(async move {
             this.execute_coordinator_loop(this.config.do_not_skip_cache, discrete)
@@ -570,9 +580,10 @@ impl Orchestrator {
     }
 
     pub async fn finish(self: &Rc<Self>) -> anyhow::Result<()> {
-        self.calls().performance_mark("task-execution:end").await?;
+        self.st().execution.1 = Some(Instant::now());
         if !self.stop_requested() {
-            self.calls().finish_run().await?;
+            let cache = Arc::clone(&self.cache);
+            blocking(move || cache.finish_run()).await?;
         }
         Ok(())
     }

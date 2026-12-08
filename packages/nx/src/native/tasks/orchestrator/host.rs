@@ -487,15 +487,6 @@ impl HostCalls<'_> {
     }
 
     /// `removeOldCacheRecords` and `sweepBatchOutputs`, after a run that was not stopped
-    pub async fn finish_run(&self) -> anyhow::Result<()> {
-        self.call_unit("finishRun", Value::Null).await
-    }
-
-    pub async fn performance_mark(&self, name: &str) -> anyhow::Result<()> {
-        self.call_unit("performanceMark", json!({ "name": name }))
-            .await
-    }
-
     /// The pruned full task graph's JSON, which a fork's message carries
     pub async fn fork_task_graph(&self) -> anyhow::Result<String> {
         self.call("forkTaskGraph", json!({})).await

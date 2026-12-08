@@ -44,6 +44,7 @@ struct FakeCache {
     apply_delay: Duration,
     applying: AtomicUsize,
     most_applying: AtomicUsize,
+    finished_runs: AtomicUsize,
 }
 
 mod batch;
@@ -125,6 +126,11 @@ impl LocalCache for FakeCache {
             files: vec![],
             outputs_below_a_link: vec![],
         })
+    }
+
+    fn finish_run(&self) -> anyhow::Result<()> {
+        self.finished_runs.fetch_add(1, Ordering::SeqCst);
+        Ok(())
     }
 }
 
