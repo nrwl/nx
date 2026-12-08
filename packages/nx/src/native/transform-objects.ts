@@ -128,6 +128,34 @@ export function transformProjectGraphForProjectMatching(
   return ref;
 }
 
+const transferredForOrchestrator = new WeakMap<
+  ProjectGraph,
+  ExternalObject<RustProjectGraph>
+>();
+
+/**
+ * Only what the task orchestrator reads: each target's executor. Reuses the
+ * full copy when the hasher already made one.
+ */
+export function transformProjectGraphForOrchestrator(
+  graph: ProjectGraph
+): ExternalObject<RustProjectGraph> {
+  let ref = transferred.get(graph) ?? transferredForOrchestrator.get(graph);
+  if (!ref) {
+    const nodes: Record<string, Project> = {};
+    for (const [name, node] of Object.entries(graph.nodes)) {
+      const targets: Record<string, Target> = {};
+      for (const [target, config] of Object.entries(node.data.targets ?? {})) {
+        targets[target] = { executor: config.executor };
+      }
+      nodes[name] = { root: node.data.root, targets };
+    }
+    ref = transferProjectGraph({ nodes, externalNodes: {}, dependencies: {} });
+    transferredForOrchestrator.set(graph, ref);
+  }
+  return ref;
+}
+
 /** The graph in Rust's shape, still a JS object. Uncached, so safe to edit. */
 export function toRustProjectGraph(
   graph: ProjectGraph,

@@ -17,7 +17,8 @@ import {
 } from './readiness/ready-when';
 import type { Batch, TasksScheduleHooks } from './tasks-schedule';
 import { pruneTask } from './prune-task-graph';
-import { getExecutorForTask, getExecutorNameForTask } from './utils';
+import { getExecutorForTask } from './utils';
+import { transformProjectGraphForOrchestrator } from '../native/transform-objects';
 
 /** `taskGraph` without the run results the orchestrator does not read */
 export function toOrchestratorTaskGraph(taskGraph: TaskGraph): TaskGraph {
@@ -63,12 +64,6 @@ function readScheduleFacts(
     preferBatch: false,
     hasReadyWhenConfig: getReadyWhenConfig(task, projectGraph) != null,
   };
-  try {
-    facts.executorName =
-      getExecutorNameForTask(task, projectGraph) ?? undefined;
-  } catch (e) {
-    facts.executorNameError = errorMessage(e);
-  }
   try {
     const { batchImplementationFactory, preferBatch } = getExecutorForTask(
       task,
@@ -143,6 +138,7 @@ export class NativeTasksSchedule {
     const probedProducers = getReadyDependencies(fullTaskGraph, projectGraph);
     this.schedule = new RustTasksSchedule(
       orchestratorGraph,
+      transformProjectGraphForOrchestrator(projectGraph),
       probedProducers,
       Object.values(orchestratorGraph.tasks).map((t) =>
         readScheduleFacts(projectGraph, projects, taskGraph.tasks[t.id])

@@ -33,7 +33,7 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
     let host = FakeHost {
         life_cycles: Some(life_cycles.set.clone()),
         // A fork JSON cannot carry fails before it starts
-        executor_names: HashMap::from([("bad".into(), Ok(Some("@nx/fake:exec".into())))]),
+        executor_names: HashMap::from([("bad".into(), Some("@nx/fake:exec".into()))]),
         ..Default::default()
     };
     let cache = Arc::new(FakeCache {
@@ -305,7 +305,6 @@ fn estimates_come_from_task_history_not_the_host() {
     )
     .unwrap();
     let statics = vec![TaskStatic {
-        executor_name: Ok(Some("nx:run-commands".into())),
         batch_info: Ok((false, false)),
         has_ready_when_config: false,
         overrides_hash: String::new(),
@@ -327,10 +326,17 @@ fn estimates_come_from_task_history_not_the_host() {
             Ok(HashMap::from([("app:build:prod".to_string(), 42.0)]))
         }) as EstimatesSource
     };
+    let project_graph = Arc::new(project_graph(
+        graph
+            .tasks
+            .iter()
+            .map(|t| (t, Some("nx:run-commands".into()))),
+    ));
     let o = Orchestrator::new(
         Rc::clone(&host) as Rc<dyn Host>,
         Arc::new(graph),
         OrchestratorConfig::default(),
+        project_graph,
         statics,
         None,
         None,

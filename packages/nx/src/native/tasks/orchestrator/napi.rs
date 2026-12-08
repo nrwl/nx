@@ -14,6 +14,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::native::cache::cache::NxCache;
 use crate::native::cache::http_remote_cache::HttpRemoteCache;
 use crate::native::db::connection::NxDbConnection;
+use crate::native::project_graph::types::ProjectGraph;
 use crate::native::tasks::hash_planner::HashPlanner;
 use crate::native::tasks::task_hasher::TaskHasher;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
@@ -100,8 +101,6 @@ impl Host for TsfnHost {
 
 #[napi(object)]
 pub struct TaskStatic {
-    pub executor_name: Option<String>,
-    pub executor_name_error: Option<String>,
     pub has_batch_implementation: bool,
     pub prefer_batch: bool,
     pub batch_info_error: Option<String>,
@@ -351,6 +350,9 @@ impl TaskOrchestrator {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         graph: TaskGraph,
+        #[napi(ts_arg_type = "ExternalObject<ProjectGraph>")] project_graph: &External<
+            Arc<ProjectGraph>,
+        >,
         statics: Vec<TaskStatic>,
         options: OrchestratorOptions,
         #[napi(ts_arg_type = "ExternalObject<NxDbConnection> | null")] db: Option<
@@ -373,6 +375,7 @@ impl TaskOrchestrator {
         tui: Option<&crate::native::tui::lifecycle::AppLifeCycle>,
         life_cycles: Option<&crate::native::tasks::orchestrator::life_cycles::LifeCycles>,
     ) -> Result<Self> {
+        let project_graph = Arc::clone(project_graph);
         let graph =
             Arc::new(IndexedTaskGraph::new(graph).map_err(|e| Error::from_reason(e.to_string()))?);
         if statics.len() != graph.len() {
@@ -392,10 +395,6 @@ impl TaskOrchestrator {
                     .ready_when_inputs
                     .and_then(|json| ReadyWhenInputs::parse(&json, &schemas))
                     .map(Arc::new),
-                executor_name: match s.executor_name_error {
-                    Some(e) => Err(e),
-                    None => Ok(s.executor_name),
-                },
                 batch_info: match s.batch_info_error {
                     Some(e) => Err(e),
                     None => Ok((s.has_batch_implementation, s.prefer_batch)),
@@ -531,6 +530,7 @@ impl TaskOrchestrator {
                         }),
                         graph,
                         config,
+                        project_graph,
                         statics,
                         tracker,
                         rows,
