@@ -1269,8 +1269,8 @@ export class CreateDependenciesCache extends HookCache<
       );
       return false;
     }
-    // A carried file that is gone can never match again, so keeping its pair
-    // would make every later lookup miss.
+    // A pair for a file missing from the file map fails every lookup while the
+    // file stays missing, so it is dropped.
     const processed = new Map(
       (previous?.processed ?? []).filter(
         ([file]) => fileMapHash(context, file) !== undefined
