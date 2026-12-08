@@ -1520,6 +1520,8 @@ impl App {
                     self.terminal_pane_data[pane_idx].refresh_search_if_grown();
                 }
 
+                self.sync_spacebar_pane_arrangement();
+
                 // Derive the status bar's props from canonical state up front,
                 // before entering the draw closure (it takes the state lock).
                 let status_bar_props = self.build_status_bar_props();
@@ -2074,6 +2076,29 @@ impl App {
         let _ = self.throttle_pty_resize();
 
         self.dispatch_action(Action::SetSpacebarMode(spacebar_mode));
+    }
+
+    /// The spacebar pane follows the selection, so a filter that matches no
+    /// tasks leaves nothing to draw. Drop the pane while that filter is active.
+    /// A run waiting for its next task also has no selection, but keeps the pane.
+    fn sync_spacebar_pane_arrangement(&mut self) {
+        if !self.spacebar_mode {
+            return;
+        }
+
+        let filtering = !self.core.state().lock().get_filter_text().is_empty();
+        let filtered_to_nothing =
+            filtering && self.selection_manager.lock().get_total_task_count() == 0;
+        let arrangement = if filtered_to_nothing {
+            PaneArrangement::None
+        } else {
+            PaneArrangement::Single
+        };
+        if self.layout_manager.get_pane_arrangement() != arrangement {
+            self.layout_manager.set_pane_arrangement(arrangement);
+            self.recalculate_layout_areas();
+            let _ = self.throttle_pty_resize();
+        }
     }
 
     fn focus_next(&mut self) {
@@ -4378,6 +4403,41 @@ mod tests {
             Some("https://nx.app/runs/abc".to_string())
         );
         assert_eq!(app.link_at(5, 29), None);
+    }
+
+    #[test]
+    fn test_spacebar_pane_hidden_while_filter_matches_nothing() {
+        fn tasks_list(app: &mut App) -> &mut TasksList {
+            app.components
+                .iter_mut()
+                .find_map(|c| c.as_any_mut().downcast_mut::<TasksList>())
+                .unwrap()
+        }
+
+        let mut app = create_test_app();
+        app.frame_area = Some(Rect::new(0, 0, 200, 40));
+        tasks_list(&mut app).apply_filter();
+        app.selection_manager.lock().select_task("app1:build");
+        app.toggle_output_visibility()
+            .expect("app1:build is selected");
+        app.sync_spacebar_pane_arrangement();
+        assert_eq!(app.layout_areas.as_ref().unwrap().terminal_panes.len(), 1);
+
+        // Between tasks the selection is empty, but the pane stays.
+        app.selection_manager.lock().await_next_allocation();
+        app.sync_spacebar_pane_arrangement();
+        assert_eq!(app.layout_areas.as_ref().unwrap().terminal_panes.len(), 1);
+
+        tasks_list(&mut app).enter_filter_mode();
+        tasks_list(&mut app).add_filter_char('z');
+        app.sync_spacebar_pane_arrangement();
+        let layout = app.layout_areas.as_ref().unwrap();
+        assert!(layout.terminal_panes.is_empty());
+        assert_eq!(layout.task_list.unwrap().width, 200);
+
+        tasks_list(&mut app).clear_filter();
+        app.sync_spacebar_pane_arrangement();
+        assert_eq!(app.layout_areas.as_ref().unwrap().terminal_panes.len(), 1);
     }
 
     /// A press on the status bar arms a text selection over the bar so a drag
