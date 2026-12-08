@@ -118,7 +118,7 @@ function generate({ dotenv, expand }, count = COUNT, seed0 = SEED) {
 module.exports = { generate };
 
 if (require.main === module) {
-  const nx = require('path').resolve(__dirname, '../../..');
+  const nx = require('path').resolve(__dirname, '../../../../..');
   const dotenv = require(require.resolve('dotenv', { paths: [nx] }));
   const { expand } = require(require.resolve('dotenv-expand', { paths: [nx] }));
   const [count, seed] = process.argv.slice(2).map(Number);

@@ -12,9 +12,9 @@ opt-level = "z"
 strip = "none"
 
 [dependencies]
-nx_dotenv = { path = "crates/dotenv" }
-nx_js_value = { path = "crates/js_value" }
-nx_json_schema = { path = "crates/json_schema" }
+nx_dotenv = { path = "src/native/crates/dotenv" }
+nx_js_value = { path = "src/native/crates/js_value" }
+nx_json_schema = { path = "src/native/crates/json_schema" }
 tokio = { version = "1.44.0", features = [
   "sync",
   "macros",
