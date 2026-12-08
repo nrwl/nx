@@ -1445,6 +1445,44 @@ describe('CreateDependenciesCache', () => {
     ).toEqual(dependencies);
   });
 
+  describe('files it was asked to process', () => {
+    const processing = (fields: string[]) => {
+      const processed = join(dir, 'a', 'index.ts');
+      mkdirSync(join(dir, 'a'), { recursive: true });
+      writeFileSync(processed, 'import "b";');
+      const context = {
+        ...contextWith([file('a/index.ts')], [file('a/index.ts')]),
+        workspaceRoot: dir,
+      };
+      const store = () =>
+        cache.store(
+          context,
+          dependencies,
+          reads([input, processed]),
+          later(),
+          true,
+          fields
+        );
+      return { processed, context, store };
+    };
+
+    it('should key them by their hashes rather than watch them', async () => {
+      const { processed, context, store } = processing(['filesToProcess']);
+      await store();
+
+      writeFileSync(processed, 'import "c";');
+      expect(await cache.lookup(context)).toEqual(dependencies);
+    });
+
+    it('should watch them when the plugin never read which files to process', async () => {
+      const { processed, context, store } = processing(['projects']);
+      await store();
+
+      writeFileSync(processed, 'import "c";');
+      expect(await cache.lookup(context)).toBeNull();
+    });
+  });
+
   it('should still find the entry for no changes after an edit was stored', async () => {
     const files = [file('a/index.ts')];
     const store = (toProcess: Array<{ file: string; hash: string }>) =>
