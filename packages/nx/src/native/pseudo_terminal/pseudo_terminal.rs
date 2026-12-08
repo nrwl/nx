@@ -219,11 +219,7 @@ impl PseudoTerminal {
         label: String,
         fd3: std::os::fd::BorrowedFd,
     ) -> napi::Result<ChildProcess> {
-        let mut cmd = CommandBuilder::from_argv(argv.iter().map(Into::into).collect());
-        cmd.cwd(get_directory(Some(cwd))?);
-        for (key, value) in env {
-            cmd.env(key, value);
-        }
+        let cmd = Self::argv_command(argv, cwd, env)?;
         self.run(cmd, label, quiet, Some(true), |open, cmd| {
             spawn_child_with_fd3(open, cmd, fd3)
         })
@@ -239,12 +235,22 @@ impl PseudoTerminal {
         quiet: bool,
         label: String,
     ) -> napi::Result<ChildProcess> {
+        let cmd = Self::argv_command(argv, cwd, env)?;
+        self.run(cmd, label, quiet, Some(true), spawn_child)
+    }
+
+    #[cfg(any(unix, windows))]
+    fn argv_command(
+        argv: &[String],
+        cwd: String,
+        env: HashMap<String, String>,
+    ) -> napi::Result<CommandBuilder> {
         let mut cmd = CommandBuilder::from_argv(argv.iter().map(Into::into).collect());
         cmd.cwd(get_directory(Some(cwd))?);
         for (key, value) in env {
             cmd.env(key, value);
         }
-        self.run(cmd, label, quiet, Some(true), spawn_child)
+        Ok(cmd)
     }
 
     fn run(
