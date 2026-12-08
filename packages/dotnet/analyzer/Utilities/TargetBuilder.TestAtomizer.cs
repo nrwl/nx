@@ -25,7 +25,6 @@ public static partial class TargetBuilder
         string fileName)
     {
         var ciTargetName = options.TestCiTargetName!;
-        var units = discovery.Units;
 
         // Every unit appends only its id to this base, so whether it can be
         // expressed as an Nx path is a property of the project, not the unit.
@@ -52,9 +51,11 @@ public static partial class TargetBuilder
             return null;
         }
 
+        var units = AcceptedUnits(discovery.Units, projectName);
+
         // Before the early return below: a project whose classes were all
         // excluded splits nothing and still needs the explanation.
-        ReportExclusions(discovery, projectName, options.TestTargetName);
+        ReportExclusions(discovery, units.Count, projectName, options.TestTargetName);
 
         // A no-op parent with no dependencies would pass while running nothing.
         if (units.Count == 0)
@@ -73,16 +74,6 @@ public static partial class TargetBuilder
 
         foreach (var unit in units)
         {
-            // Discovery should already guarantee this, but Id becomes a target
-            // name, a filter and a results-directory path.
-            if (!IsDottedIdentifierSequence(unit.Id))
-            {
-                Console.Error.WriteLine(
-                    $"@nx/dotnet: skipping '{unit.Id}' while splitting '{projectName}'. Its name is not " +
-                    "a plain dotted identifier sequence, so it is not safe to use as a target name.");
-                continue;
-            }
-
             var targetName = $"{ciTargetName}--{unit.Id}";
             var nxOutputPath = $"{nxBaseDirectory}/{unit.Id}";
             var cwdRelativePath = $"{cwdRelativeBase}/{unit.Id}";
@@ -92,8 +83,14 @@ public static partial class TargetBuilder
                 Options = new TargetOptions
                 {
                     Cwd = baseTestTarget.Options?.Cwd,
-                    Args = BuildAtomizedArgs(unit, cwdRelativePath)
+                    Args = BuildAtomizedArgs(baseTestTarget.Options?.Args ?? [], unit, cwdRelativePath)
                 },
+                Configurations = baseTestTarget.Configurations?.ToDictionary(
+                    configuration => configuration.Key,
+                    configuration => new TargetConfiguration
+                    {
+                        Args = BuildAtomizedArgs(configuration.Value.Args ?? [], unit, cwdRelativePath)
+                    }),
                 Outputs = [nxOutputPath],
                 Parallelism = unit.DoNotParallelize ? false : null,
                 Metadata = new TargetMetadata
@@ -110,13 +107,6 @@ public static partial class TargetBuilder
                 Options = "forward"
             });
             groupMembers.Add(targetName);
-        }
-
-        // The loop can reject every unit, which reaches the same state the
-        // early return above exists to prevent.
-        if (dependsOn.Count == 0)
-        {
-            return null;
         }
 
         atomizedTargets[ciTargetName] = new Target
@@ -150,12 +140,13 @@ public static partial class TargetBuilder
     /// out of the split.
     /// </summary>
     /// <remarks>
-    /// Excluded tests still run under the ordinary test target, so nothing
-    /// fails; the split run just stops covering them. Fires even when nothing
-    /// split, which is the case most worth explaining.
+    /// Nested, generic and inherited tests still run under the ordinary test
+    /// target; ignored, non-public and empty classes run under no target at all.
+    /// Fires even when nothing split, which is the case most worth explaining.
     /// </remarks>
     private static void ReportExclusions(
         TestDiscoveryResult discovery,
+        int splitCount,
         string projectName,
         string testTargetName)
     {
@@ -184,8 +175,8 @@ public static partial class TargetBuilder
             return;
         }
 
-        var summary = discovery.Units.Count > 0
-            ? $"split '{projectName}' into {discovery.Units.Count} test targets"
+        var summary = splitCount > 0
+            ? $"split '{projectName}' into {splitCount} test targets"
             : $"could not split any tests for '{projectName}'";
 
         if (unsplitReasons.Count > 0)
@@ -215,6 +206,30 @@ public static partial class TargetBuilder
     }
 
     /// <summary>
+    /// The units whose id can safely become a target name, a filter and a
+    /// results-directory path. Discovery should already guarantee this.
+    /// </summary>
+    private static List<TestUnit> AcceptedUnits(IReadOnlyList<TestUnit> units, string projectName)
+    {
+        var accepted = new List<TestUnit>(units.Count);
+
+        foreach (var unit in units)
+        {
+            if (IsDottedIdentifierSequence(unit.Id))
+            {
+                accepted.Add(unit);
+                continue;
+            }
+
+            Console.Error.WriteLine(
+                $"@nx/dotnet: skipping '{unit.Id}' while splitting '{projectName}'. Its name is not " +
+                "a plain dotted identifier sequence, so it is not safe to use as a target name.");
+        }
+
+        return accepted;
+    }
+
+    /// <summary>
     /// Whether <paramref name="id"/> is a dot-separated sequence of ordinary
     /// identifiers, with nothing else mixed in.
     /// </summary>
@@ -238,14 +253,18 @@ public static partial class TargetBuilder
     ///
     /// The same arguments work under the VSTest bridge and under .NET 10's
     /// platform runner, so there is no branch on which is in use.
+    ///
+    /// <paramref name="sdkArgs"/> are the unsplit target's arguments for the
+    /// same configuration. Nx applies a configuration by replacing
+    /// <c>args</c> outright, so every configuration needs the split arguments
+    /// appended too.
     /// </remarks>
     private static string[] BuildAtomizedArgs(
+        IEnumerable<string> sdkArgs,
         TestUnit unit,
         string cwdRelativeResultsPath)
     {
-        // --no-build implies --no-restore on both SDKs; --no-restore is kept
-        // so these match the unsplit target's arguments.
-        var args = new List<string> { "--no-build", "--no-restore", "--" };
+        var args = new List<string>(sdkArgs) { "--" };
 
         args.AddRange(unit.FilterArgs);
 

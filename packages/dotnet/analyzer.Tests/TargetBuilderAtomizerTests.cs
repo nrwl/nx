@@ -74,11 +74,23 @@ public class TargetBuilderAtomizerTests
     public void WithoutMsTestOnThePlatform_NoSplitTargetsAreEmitted()
     {
         // The filters come from MSTest's contribution to the platform, so a
-        // project without both cannot be split even when asked.
-        var result = Build(supportsSplitting: false);
+        // project without it cannot be split even when asked, and says why.
+        var originalError = Console.Error;
+        var writer = new StringWriter();
+        Console.SetError(writer);
+        BuildTargetsResult result;
+        try
+        {
+            result = Build(supportsSplitting: false);
+        }
+        finally
+        {
+            Console.SetError(originalError);
+        }
 
         Assert.DoesNotContain(result.Targets.Keys, name => name.StartsWith("test-ci"));
         Assert.False(result.DerivedFromSources);
+        Assert.Contains("cannot split tests for 'IntegrationTests'. Splitting needs MSTest", writer.ToString());
     }
 
     [Fact]
@@ -344,6 +356,49 @@ public class TargetBuilderAtomizerTests
         Assert.Equal("test-ci--Acme.Fine", dependencies[0].Target);
     }
 
+    [Fact]
+    public void RejectedUnits_AreNotCountedOrConsulted()
+    {
+        // The summary and the parent's parallelism describe the targets that
+        // exist, not every unit discovery handed over.
+        var originalError = Console.Error;
+        var writer = new StringWriter();
+        Console.SetError(writer);
+        BuildTargetsResult result;
+        try
+        {
+            result = TargetBuilder.BuildTargets(
+                projectName: "IntegrationTests",
+                fileName: "IntegrationTests.csproj",
+                isTest: true,
+                isExe: true,
+                packageRefs: [],
+                properties: new Dictionary<string, string>(),
+                projectDirectory: ProjectDirectory,
+                workspaceRoot: WorkspaceRoot,
+                options: Options(),
+                nxJson: null,
+                directoryBuildInputs: [],
+                supportsSplitting: true,
+                discoverTestUnits: _ => new TestDiscoveryResult
+                {
+                    Units =
+                    [
+                        new() { Namespace = "Acme", ClassName = "Weird Name" },
+                        new() { Namespace = "Acme", ClassName = "Fine", DoNotParallelize = true }
+                    ],
+                    SkippedNested = 1
+                });
+        }
+        finally
+        {
+            Console.SetError(originalError);
+        }
+
+        Assert.Contains("split 'IntegrationTests' into 1 test targets", writer.ToString());
+        Assert.False(result.Targets["test-ci"].Parallelism);
+    }
+
     // --- Shape of the emitted targets --------------------------------------
 
     [Fact]
@@ -556,6 +611,35 @@ public class TargetBuilderAtomizerTests
                 "1"
             ],
             Args(result.Targets["test-ci--Acme.Integration.LoginTests"]));
+    }
+
+    [Theory]
+    [InlineData("debug", "Debug")]
+    [InlineData("release", "Release")]
+    public void EveryConfigurationKeepsTheSplitArguments(string configuration, string msbuildConfiguration)
+    {
+        // Nx applies a configuration by replacing args outright, so a leaf that
+        // inherited the test target's configurations would lose its filter
+        // under `-c release` and run the whole suite.
+        var result = Build();
+
+        var configurations = result.Targets["test-ci--Acme.Integration.LoginTests"].Configurations;
+        Assert.NotNull(configurations);
+        Assert.Equal(
+            [
+                "--no-build",
+                "--no-restore",
+                "--configuration",
+                msbuildConfiguration,
+                "--",
+                "--filter",
+                "\"ClassName=Acme.Integration.LoginTests\"",
+                "--results-directory",
+                "\"TestResults/Acme.Integration.LoginTests\"",
+                "--minimum-expected-tests",
+                "1"
+            ],
+            configurations[configuration].Args);
     }
 
     // --- Results directories ------------------------------------------------

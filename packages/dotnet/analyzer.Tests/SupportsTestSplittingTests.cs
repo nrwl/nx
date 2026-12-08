@@ -7,11 +7,11 @@ namespace MsbuildAnalyzer.Tests;
 /// Unit tests for the gate that decides whether a project's tests can be split.
 ///
 /// Getting this wrong is not a build error. The emitted tasks use options that
-/// only reach the test platform when MSTest runs on it; short of that,
-/// `dotnet test` routes through the VSTest bridge, which accepts the same
-/// arguments and ignores them. Every split task would then run the whole suite
-/// and report success. Each configuration that decides the answer is pinned
-/// here.
+/// only reach the test platform when MSTest runs on it and `dotnet test` hands
+/// them over; short of that, `dotnet test` routes through the VSTest bridge,
+/// which accepts the same arguments and ignores them. Every split task would
+/// then run the whole suite and report success. Each configuration that decides
+/// the answer is pinned here.
 /// </summary>
 public class SupportsTestSplittingTests
 {
@@ -21,36 +21,61 @@ public class SupportsTestSplittingTests
     private const string Runner = "EnableMSTestRunner";
     private const string DotnetTestSupport = "TestingPlatformDotnetTestSupport";
     private const string PlatformApplication = "IsTestingPlatformApplication";
+    private const string SdkVersion = "NETCoreSdkVersion";
+
+    private static bool Supports(Dictionary<string, string> properties, bool globalJsonSelectsTestingPlatform = false) =>
+        Analyzer.SupportsTestSplitting(properties, globalJsonSelectsTestingPlatform);
 
     [Fact]
     public void BothProperties_AreSufficient()
     {
-        // Also covers a project using the MSTest.Sdk project SDK below 4.0.0:
-        // MSBuild does not surface a project's Sdk attribute, but that SDK sets
-        // both of these properties, so such a project is recognized without one.
-        Assert.True(Analyzer.SupportsTestSplitting(
-            Props((Runner, "true"), (DotnetTestSupport, "true"))));
+        // Also covers MSTest.Sdk on an SDK below 10, which sets both.
+        Assert.True(Supports(Props((Runner, "true"), (DotnetTestSupport, "true"))));
     }
 
     [Fact]
     public void CasingOfThePropertyValueDoesNotMatter()
     {
-        Assert.True(Analyzer.SupportsTestSplitting(
-            Props((Runner, "True"), (DotnetTestSupport, "TRUE"))));
+        Assert.True(Supports(Props((Runner, "True"), (DotnetTestSupport, "TRUE"))));
+    }
+
+    [Fact]
+    public void GlobalJsonRunner_OnSdk10_IsSufficient()
+    {
+        // MSTest.Sdk 4 on SDK 10 leaves TestingPlatformDotnetTestSupport unset
+        // and relies on global.json to route `dotnet test` at the platform.
+        Assert.True(Supports(
+            Props((Runner, "true"), (PlatformApplication, "true"), (SdkVersion, "10.0.100")),
+            globalJsonSelectsTestingPlatform: true));
     }
 
     // --- The cases that must be refused -------------------------------------
-    //
-    // Each was checked against MSTest 3.6.4 by running a filter matching no
-    // tests with --minimum-expected-tests 1. Only the both-properties case
-    // exits non-zero; the rest report the suite as passed.
 
     [Fact]
     public void RunnerAlone_IsNotEnough()
     {
-        // Switches MSTest onto the platform, but `dotnet test` still uses the
-        // VSTest bridge, so arguments after `--` never reach the runner.
-        Assert.False(Analyzer.SupportsTestSplitting(Props((Runner, "true"))));
+        // What MSTest 4 evaluates to with only EnableMSTestRunner set: its
+        // targets derive IsTestingPlatformApplication from the runner property.
+        // `dotnet test` on SDK 9 still uses the VSTest bridge, which runs every
+        // test and exits zero whatever the filter says.
+        Assert.False(Supports(
+            Props((Runner, "true"), (PlatformApplication, "true"), (SdkVersion, "9.0.300"))));
+    }
+
+    [Fact]
+    public void RunnerAlone_OnSdk10WithoutGlobalJsonRunner_IsNotEnough()
+    {
+        Assert.False(Supports(
+            Props((Runner, "true"), (PlatformApplication, "true"), (SdkVersion, "10.0.100"))));
+    }
+
+    [Fact]
+    public void GlobalJsonRunner_BelowSdk10_IsNotEnough()
+    {
+        // SDKs before 10 do not read test.runner from global.json.
+        Assert.False(Supports(
+            Props((Runner, "true"), (PlatformApplication, "true"), (SdkVersion, "9.0.300")),
+            globalJsonSelectsTestingPlatform: true));
     }
 
     [Fact]
@@ -58,49 +83,35 @@ public class SupportsTestSplittingTests
     {
         // Routes `dotnet test` at the platform, but the project still executes
         // under VSTest.
-        Assert.False(Analyzer.SupportsTestSplitting(Props((DotnetTestSupport, "true"))));
+        Assert.False(Supports(Props((DotnetTestSupport, "true"))));
+    }
+
+    [Fact]
+    public void GlobalJsonRunnerWithoutMSTestRunner_IsNotEnough()
+    {
+        Assert.False(Supports(
+            Props((PlatformApplication, "true"), (SdkVersion, "10.0.100")),
+            globalJsonSelectsTestingPlatform: true));
     }
 
     [Fact]
     public void EitherPropertySetToFalse_IsNotEnough()
     {
-        Assert.False(Analyzer.SupportsTestSplitting(
-            Props((Runner, "false"), (DotnetTestSupport, "true"))));
+        Assert.False(Supports(Props((Runner, "false"), (DotnetTestSupport, "true"))));
+        Assert.False(Supports(Props((Runner, "true"), (DotnetTestSupport, "false"))));
+    }
 
-        Assert.False(Analyzer.SupportsTestSplitting(
-            Props((Runner, "true"), (DotnetTestSupport, "false"))));
+    [Fact]
+    public void ExplicitDotnetTestSupportFalse_VetoesGlobalJsonRunner()
+    {
+        Assert.False(Supports(
+            Props((Runner, "true"), (DotnetTestSupport, "false"), (SdkVersion, "10.0.100")),
+            globalJsonSelectsTestingPlatform: true));
     }
 
     [Fact]
     public void NoEvidenceAtAll_IsNotEnough()
     {
-        Assert.False(Analyzer.SupportsTestSplitting(Props()));
-    }
-
-    [Fact]
-    public void PlatformApplicationProperty_StandsInForDotnetTestSupport()
-    {
-        Assert.True(Analyzer.SupportsTestSplitting(
-            Props((Runner, "true"), (PlatformApplication, "true"))));
-    }
-
-    [Fact]
-    public void BothRoutingSignals_AreStillEnough()
-    {
-        Assert.True(Analyzer.SupportsTestSplitting(
-            Props((Runner, "true"), (DotnetTestSupport, "true"), (PlatformApplication, "true"))));
-    }
-
-    [Fact]
-    public void PlatformApplicationAlone_IsNotEnough()
-    {
-        Assert.False(Analyzer.SupportsTestSplitting(Props((PlatformApplication, "true"))));
-    }
-
-    [Fact]
-    public void ExplicitDotnetTestSupportFalse_VetoesPlatformApplication()
-    {
-        Assert.False(Analyzer.SupportsTestSplitting(
-            Props((Runner, "true"), (DotnetTestSupport, "false"), (PlatformApplication, "true"))));
+        Assert.False(Supports(Props()));
     }
 }
