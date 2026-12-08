@@ -1563,6 +1563,35 @@ describe('CreateMetadataCache', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('should hash a graph once, however many plugins look it up', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'metadata-cache-'));
+    try {
+      const input = join(dir, 'input.txt');
+      writeFileSync(input, 'a');
+      let nodeReads = 0;
+      const shared = graph([]);
+      const nodes = shared.nodes;
+      Object.defineProperty(shared, 'nodes', {
+        enumerable: true,
+        get: () => {
+          nodeReads++;
+          return nodes;
+        },
+      });
+      const [first, second] = [0, 1].map(
+        (index) =>
+          new CreateMetadataCache(`plugin-${Math.random()}`, index, 'plugin')
+      );
+
+      expect(await first.lookup(shared, context)).toBeNull();
+      await first.store(shared, context, {}, reads([input]), later(), true);
+      expect(await second.lookup(shared, context)).toBeNull();
+      expect(nodeReads).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('portable entries', () => {
