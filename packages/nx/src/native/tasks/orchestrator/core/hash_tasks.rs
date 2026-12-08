@@ -26,7 +26,7 @@ impl Orchestrator {
         let st = self.st.borrow();
         schedule.scheduled_tasks().iter().any(|&t| {
             let task = &self.graph.tasks[t];
-            !task.continuous
+            !task.is_continuous()
                 && task.cache
                 && st.hashes[t]
                     .as_ref()

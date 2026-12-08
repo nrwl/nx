@@ -16,7 +16,7 @@ impl LifeCycle for Telemetry {
     fn end_tasks(&mut self, results: &[EndedTask], _group_id: usize, _now: f64) {
         for r in results {
             self.task_count += 1;
-            self.projects.insert(r.task.project.clone());
+            self.projects.insert(r.task.target.project.clone());
             if r.status.is_cache_hit() {
                 self.cached_task_count += 1;
             }

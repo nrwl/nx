@@ -2077,27 +2077,11 @@ export interface NxWorkspaceFilesExternals {
 export declare function openUrl(url: string): boolean
 
 /**
- * What the run loop needs to know about a task. The JS `Task` object itself
- * stays in JS, where lifecycles and Nx Cloud read and mutate it.
- */
-export interface OrchestratorTask {
-  id: string
-  project: string
-  target: string
-  configuration?: string
-  projectRoot?: string
-  continuous: boolean
-  parallelism: boolean
-  cache: boolean
-  outputs: Array<string>
-}
-
-/**
  * A task graph with its task order kept: JS iterates `Object.keys(tasks)`, and
  * that order decides root order and every tie the scheduler breaks.
  */
 export interface OrchestratorTaskGraph {
-  tasks: Array<OrchestratorTask>
+  tasks: Array<Task>
   roots: Array<string>
   /** Aligned with `tasks` */
   dependencies: Array<Array<TaskGraphEdge>>

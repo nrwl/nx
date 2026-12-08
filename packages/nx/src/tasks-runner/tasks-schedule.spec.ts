@@ -25,6 +25,7 @@ function createMockTask(
     },
     outputs: [],
     overrides: {},
+    cache: false,
     parallelism,
     continuous,
   };

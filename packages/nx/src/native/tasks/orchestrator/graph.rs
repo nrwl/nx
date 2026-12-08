@@ -2,31 +2,15 @@ use std::collections::HashMap;
 
 use anyhow::bail;
 
-use crate::native::tasks::types::TaskGraphEdge;
+use crate::native::tasks::types::{Task, TaskGraphEdge};
 
 pub type TaskIdx = usize;
-
-/// What the run loop needs to know about a task. The JS `Task` object itself
-/// stays in JS, where lifecycles and Nx Cloud read and mutate it.
-#[napi(object)]
-#[derive(Clone, Debug)]
-pub struct OrchestratorTask {
-    pub id: String,
-    pub project: String,
-    pub target: String,
-    pub configuration: Option<String>,
-    pub project_root: Option<String>,
-    pub continuous: bool,
-    pub parallelism: bool,
-    pub cache: bool,
-    pub outputs: Vec<String>,
-}
 
 /// A task graph with its task order kept: JS iterates `Object.keys(tasks)`, and
 /// that order decides root order and every tie the scheduler breaks.
 #[napi(object)]
 pub struct OrchestratorTaskGraph {
-    pub tasks: Vec<OrchestratorTask>,
+    pub tasks: Vec<Task>,
     pub roots: Vec<String>,
     /// Aligned with `tasks`
     pub dependencies: Vec<Vec<TaskGraphEdge>>,
@@ -36,7 +20,7 @@ pub struct OrchestratorTaskGraph {
 
 #[derive(Debug, Default)]
 pub struct IndexedTaskGraph {
-    pub tasks: Vec<OrchestratorTask>,
+    pub tasks: Vec<Task>,
     pub index: HashMap<String, TaskIdx>,
     pub roots: Vec<TaskIdx>,
     pub deps: Vec<Vec<TaskGraphEdge>>,
@@ -124,6 +108,18 @@ impl IndexedTaskGraph {
 
     pub fn id(&self, idx: TaskIdx) -> &str {
         &self.tasks[idx].id
+    }
+}
+
+impl Task {
+    /// `task.continuous`, unset meaning false
+    pub fn is_continuous(&self) -> bool {
+        self.continuous.unwrap_or(false)
+    }
+
+    /// `task.parallelism !== false`
+    pub fn is_parallel(&self) -> bool {
+        self.parallelism != Some(false)
     }
 }
 

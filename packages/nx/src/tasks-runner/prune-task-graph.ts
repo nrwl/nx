@@ -29,16 +29,20 @@ export function pruneTaskGraph(taskGraph: TaskGraph): TaskGraph {
   if (pruned) return pruned;
   const tasks: Record<string, Task> = {};
   for (const id in taskGraph.tasks) {
-    const task = taskGraph.tasks[id];
-    const copy = {} as Task;
-    for (const key in task) {
-      if (!(TASK_RESULT_FIELDS as readonly string[]).includes(key)) {
-        (copy as any)[key] = (task as any)[key];
-      }
-    }
-    tasks[id] = copy;
+    tasks[id] = pruneTask(taskGraph.tasks[id]);
   }
   pruned = { ...taskGraph, tasks };
   prunedGraphs.set(taskGraph, pruned);
   return pruned;
+}
+
+/** A copy of `task` without `TASK_RESULT_FIELDS` */
+export function pruneTask(task: Task): Task {
+  const copy = {} as Task;
+  for (const key in task) {
+    if (!(TASK_RESULT_FIELDS as readonly string[]).includes(key)) {
+      (copy as any)[key] = (task as any)[key];
+    }
+  }
+  return copy;
 }

@@ -5,9 +5,9 @@
 use std::collections::HashMap;
 
 use super::{CommandEnd, EndedTask, LifeCycle};
-use crate::native::tasks::orchestrator::graph::OrchestratorTask as Task;
 use crate::native::tasks::orchestrator::host::TaskStatus;
 use crate::native::tasks::task_history::{NxTaskHistory, TaskRun};
+use crate::native::tasks::types::Task;
 
 struct Ended {
     id: String,
@@ -42,9 +42,9 @@ impl History {
 
 fn serialize_target(task: &Task) -> String {
     [
-        Some(task.project.as_str()),
-        Some(task.target.as_str()),
-        task.configuration.as_deref(),
+        Some(task.target.project.as_str()),
+        Some(task.target.target.as_str()),
+        task.target.configuration.as_deref(),
     ]
     .into_iter()
     .flatten()
@@ -214,7 +214,7 @@ mod tests {
     fn names_cacheable_tasks_whose_code_changed_for_one_hash() {
         let (mut history, _) = history();
         let mut a = task("a:build");
-        a.configuration = Some("prod".into());
+        a.target.configuration = Some("prod".into());
         let mut b = task("b:build");
         b.cache = false;
         for code in [0, 1] {

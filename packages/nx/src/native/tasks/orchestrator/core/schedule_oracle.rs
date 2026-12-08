@@ -10,20 +10,17 @@ pub struct StaticOracle<'a> {
 }
 
 impl StaticOracle<'_> {
-    fn of(&self, task: &OrchestratorTask) -> &TaskStatic {
+    fn of(&self, task: &Task) -> &TaskStatic {
         &self.statics[self.graph.idx(&task.id).expect("task in graph")]
     }
 }
 
 impl ScheduleOracle for StaticOracle<'_> {
-    fn executor_name(&mut self, task: &OrchestratorTask) -> anyhow::Result<Option<String>> {
+    fn executor_name(&mut self, task: &Task) -> anyhow::Result<Option<String>> {
         self.of(task).executor_name.clone().map_err(|e| anyhow!(e))
     }
 
-    fn batch_executor_info(
-        &mut self,
-        task: &OrchestratorTask,
-    ) -> anyhow::Result<BatchExecutorInfo> {
+    fn batch_executor_info(&mut self, task: &Task) -> anyhow::Result<BatchExecutorInfo> {
         let (has_batch_implementation, prefer_batch) =
             self.of(task).batch_info.clone().map_err(|e| anyhow!(e))?;
         Ok(BatchExecutorInfo {
@@ -32,7 +29,7 @@ impl ScheduleOracle for StaticOracle<'_> {
         })
     }
 
-    fn has_ready_when_config(&mut self, task: &OrchestratorTask) -> anyhow::Result<bool> {
+    fn has_ready_when_config(&mut self, task: &Task) -> anyhow::Result<bool> {
         Ok(self.of(task).has_ready_when_config)
     }
 

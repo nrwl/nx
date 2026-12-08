@@ -236,7 +236,7 @@ impl Orchestrator {
 
             let next = {
                 let graph = &self.graph;
-                let continuous = |t: TaskIdx| graph.tasks[t].continuous;
+                let continuous = |t: TaskIdx| graph.tasks[t].is_continuous();
                 self.schedule.borrow_mut().next_task(Some(&continuous))
             };
             if let Some(task) = next {
@@ -833,7 +833,7 @@ impl Orchestrator {
         }
         let mut needed: HashSet<TaskIdx> = HashSet::new();
         for t in self.schedule.borrow().incomplete_tasks() {
-            if self.graph.tasks[t].continuous
+            if self.graph.tasks[t].is_continuous()
                 && self.config.initiating_task_ids.contains(self.graph.id(t))
             {
                 needed.insert(t);
