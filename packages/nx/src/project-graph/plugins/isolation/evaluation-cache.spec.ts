@@ -333,22 +333,26 @@ describe('LoadResultCache', () => {
     delete process.env.LOAD_CACHE_TEST;
   });
 
-  it('should still answer when the stats it took on cannot be saved', () => {
-    cache.store(result, reads([pluginFile]), later());
-    utimesSync(pluginFile, new Date(0), new Date(0));
-    const files = readdirSync(join(dataDir, 'plugin-evaluations')).map((f) =>
-      join(dataDir, 'plugin-evaluations', f)
-    );
-    try {
-      for (const file of files) chmodSync(file, 0o444);
-      chmodSync(join(dataDir, 'plugin-evaluations'), 0o555);
+  // chmod does not stop root, so the write cannot be made to fail there.
+  it.skipIf(process.getuid?.() === 0)(
+    'should still answer when the stats it took on cannot be saved',
+    () => {
+      cache.store(result, reads([pluginFile]), later());
+      utimesSync(pluginFile, new Date(0), new Date(0));
+      const files = readdirSync(join(dataDir, 'plugin-evaluations')).map((f) =>
+        join(dataDir, 'plugin-evaluations', f)
+      );
+      try {
+        for (const file of files) chmodSync(file, 0o444);
+        chmodSync(join(dataDir, 'plugin-evaluations'), 0o555);
 
-      expect(cache.lookup()).toEqual(result);
-    } finally {
-      chmodSync(join(dataDir, 'plugin-evaluations'), 0o755);
-      for (const file of files) chmodSync(file, 0o644);
+        expect(cache.lookup()).toEqual(result);
+      } finally {
+        chmodSync(join(dataDir, 'plugin-evaluations'), 0o755);
+        for (const file of files) chmodSync(file, 0o644);
+      }
     }
-  });
+  );
 
   it('should reuse the result until a file read while loading changes', () => {
     cache.store(result, reads([pluginFile]), later());
@@ -1350,25 +1354,31 @@ describe('stored results', () => {
     expect(added()).toEqual([]);
   });
 
-  it('should not pair an entry with a result stored for other inputs', async () => {
-    const one = [
-      ['plugin', 'a/config.js', { projects: { a: { name: 'one' } } }],
-    ];
-    const two = [
-      ['plugin', 'a/config.js', { projects: { a: { name: 'two' } } }],
-    ];
-    await store({}, one);
-    const index = join(cacheDir, indexFile());
-    const firstIndex = readFileSync(index, 'utf8');
-    writeFileSync(input, 'b');
-    await store({}, two);
+  // chmod does not stop root, so an index write cannot be made to fail there.
+  it.skipIf(process.getuid?.() === 0)(
+    'should not pair an entry with a result stored for other inputs',
+    async () => {
+      const one = [
+        ['plugin', 'a/config.js', { projects: { a: { name: 'one' } } }],
+      ];
+      const two = [
+        ['plugin', 'a/config.js', { projects: { a: { name: 'two' } } }],
+      ];
+      await store({}, one);
+      const index = join(cacheDir, indexFile());
+      writeFileSync(input, 'b');
+      // The second store writes its result, then its index write fails.
+      chmodSync(index, 0o444);
+      try {
+        await expect(store({}, two)).rejects.toThrow();
+      } finally {
+        chmodSync(index, 0o644);
+      }
+      writeFileSync(input, 'a');
 
-    // The second store's index write never landed, and the input is reverted.
-    writeFileSync(index, firstIndex);
-    writeFileSync(input, 'a');
-
-    expect(await cache.lookup(['a/config.js'], context)).not.toEqual(two);
-  });
+      expect(await cache.lookup(['a/config.js'], context)).toEqual(one);
+    }
+  );
 
   it('should remove result files its index does not name', async () => {
     await store();
@@ -1663,6 +1673,46 @@ describe('CreateDependenciesCache', () => {
       expect(
         await cache.lookup(contextOf([editedA, b.data], [editedA]))
       ).toEqual(dependencies);
+    });
+
+    it('should not store over an earlier entry whose result is gone', async () => {
+      const cacheDir = join(dataDir, 'plugin-evaluations');
+      mkdirSync(cacheDir, { recursive: true });
+      const before = new Set(readdirSync(cacheDir));
+      const a = write('a/index.ts', 'import "b";');
+      const b = write('b/index.ts', 'import "c";');
+      await cache.store(
+        contextOf([a.data, b.data], [a.data, b.data]),
+        dependencies,
+        reads([input, a.path, b.path]),
+        later(),
+        true,
+        ['filesToProcess']
+      );
+      // Another process swept the result the index still names.
+      for (const file of readdirSync(cacheDir)) {
+        if (!before.has(file) && file.includes('-')) {
+          rmSync(join(cacheDir, file));
+        }
+      }
+      writeFileSync(a.path, 'import "d";');
+      const editedA = { file: 'a/index.ts', hash: hashFile(a.path)! };
+
+      expect(
+        await cache.store(
+          contextOf([editedA, b.data], [editedA]),
+          dependencies,
+          reads([a.path]),
+          later(),
+          false,
+          ['filesToProcess']
+        )
+      ).toBe(false);
+      writeFileSync(b.path, 'import "e";');
+      const editedB = { file: 'b/index.ts', hash: hashFile(b.path)! };
+      expect(
+        await cache.lookup(contextOf([editedA, editedB], [editedA]))
+      ).toBeNull();
     });
 
     it('should hit again once a file an earlier call processed is deleted', async () => {
