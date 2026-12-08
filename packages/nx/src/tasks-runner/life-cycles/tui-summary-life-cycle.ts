@@ -11,7 +11,7 @@ import { viewLogsFooterRows } from './view-logs-utils';
 import * as figures from 'figures';
 import * as pc from 'picocolors';
 import { getTasksHistoryLifeCycle } from './task-history-life-cycle';
-import { nativeExperimentEnabled } from '../../utils/native-experiment';
+import { nativeOrchestratorEnabled } from '../native-task-orchestrator';
 import { printNativeFlakyTasksMessage } from './rust-life-cycles';
 
 const LEFT_PAD = `   `;
@@ -198,7 +198,7 @@ export function getTuiTerminalSummaryLifeCycle({
         cancelled,
       });
     }
-    if (nativeExperimentEnabled()) {
+    if (nativeOrchestratorEnabled()) {
       printNativeFlakyTasksMessage();
     } else {
       getTasksHistoryLifeCycle().printFlakyTasksMessage();
