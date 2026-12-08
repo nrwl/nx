@@ -242,11 +242,21 @@ function postTargetTransformer(
       if (typeof input === 'string') {
         // if the input is a string, check if it is inferred by the plugin
         // if it is, filter it out
-        return !inferredInputs.some(
-          (inferredInput) =>
-            typeof inferredInput === 'string' &&
-            normalizeInput(inferredInput) === normalizeInput(input)
-        );
+        return !inferredInputs.some((inferredInput) => {
+          // The plugin infers config files as `{ fileset, always }`.
+          const inferredPath =
+            typeof inferredInput === 'string'
+              ? inferredInput
+              : 'fileset' in inferredInput &&
+                  !('dependencies' in inferredInput) &&
+                  !('includeIgnored' in inferredInput)
+                ? inferredInput.fileset
+                : undefined;
+          return (
+            inferredPath !== undefined &&
+            normalizeInput(inferredPath) === normalizeInput(input)
+          );
+        });
       } else if ('externalDependencies' in input) {
         // if the input is an object with an externalDependencies property,
         // check if all the external dependencies are inferred by the plugin
