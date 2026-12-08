@@ -1,0 +1,133 @@
+//! Hashing tasks, in Rust or through the host
+
+use super::*;
+
+impl Orchestrator {
+    /// Scheduled tasks with no hash yet whose dependencies have all completed
+    pub(super) fn batch_hashable_tasks(&self) -> Vec<TaskIdx> {
+        let schedule = self.schedule.borrow();
+        let st = self.st.borrow();
+        schedule
+            .scheduled_tasks()
+            .iter()
+            .copied()
+            .filter(|&t| {
+                st.hashes[t].is_none()
+                    && !st.hash_requested.contains(&t)
+                    && self.graph.dep_idx[t]
+                        .iter()
+                        .all(|d| st.completed.contains_key(d))
+            })
+            .collect()
+    }
+
+    pub(super) fn has_unresolved_cacheable_task(&self) -> bool {
+        let schedule = self.schedule.borrow();
+        let st = self.st.borrow();
+        schedule.scheduled_tasks().iter().any(|&t| {
+            let task = &self.graph.tasks[t];
+            !task.continuous
+                && task.cache
+                && st.hashes[t]
+                    .as_ref()
+                    .is_none_or(|h| !st.cache_missed_hashes.contains(h))
+        })
+    }
+
+    pub(super) async fn hash_tasks(&self, tasks: &[TaskIdx], rehash: bool) -> anyhow::Result<()> {
+        let start = now_ms();
+        let hashed = self.hash_tasks_in_js_or_rust(tasks, rehash).await;
+        if let Some(life_cycles) = &self.config.life_cycles {
+            life_cycles.hashed(start, now_ms());
+        }
+        hashed
+    }
+
+    pub(super) async fn hash_tasks_in_js_or_rust(
+        &self,
+        tasks: &[TaskIdx],
+        rehash: bool,
+    ) -> anyhow::Result<()> {
+        let (rust, js): (Vec<TaskIdx>, Vec<TaskIdx>) = tasks
+            .iter()
+            .partition(|&&t| self.hashing.is_some() && self.statics[t].command_hash.is_some());
+        let in_js = async {
+            if js.is_empty() {
+                return Ok(());
+            }
+            let hashes = self.calls().hash_tasks(&self.ids(&js), rehash).await?;
+            let mut st = self.st();
+            for &t in &js {
+                st.hashes[t] = hashes.get(self.graph.id(t)).cloned();
+            }
+            Ok(())
+        };
+        let (in_js, in_rust) = futures::join!(in_js, self.hash_in_rust(&rust, rehash));
+        in_js.and(in_rust)
+    }
+
+    /// JS takes the results; planning and hashing run here
+    pub(super) async fn hash_in_rust(&self, tasks: &[TaskIdx], rehash: bool) -> anyhow::Result<()> {
+        let to_hash: Vec<TaskIdx> = {
+            let st = self.st.borrow();
+            tasks
+                .iter()
+                .copied()
+                .filter(|&t| rehash || st.hashes[t].is_none())
+                .collect()
+        };
+        let Some(hashing) = self.hashing.clone().filter(|_| !to_hash.is_empty()) else {
+            return Ok(());
+        };
+        self.load_task_envs(&to_hash).await;
+        // As `getTaskSpecificEnv` throws out of JS's coordinator loop
+        let envs = to_hash
+            .iter()
+            .map(|&t| self.task_env(t).map_err(|e| anyhow!(e)))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let ids = self.ids(&to_hash);
+        let collect_inputs = self.config.collect_task_inputs;
+        let mut partial = blocking(move || {
+            let envs = ids
+                .iter()
+                .cloned()
+                .zip(envs.iter().map(|e| e.to_map()))
+                .collect();
+            hashing.hash(ids, envs, collect_inputs)
+        })
+        .await?;
+        let mut inputs = vec![];
+        let hashed = to_hash
+            .iter()
+            .map(|&t| {
+                let id = self.graph.id(t);
+                let hash = partial
+                    .remove(id)
+                    .ok_or_else(|| anyhow!("The native hasher returned no hash for {id}"))?;
+                let command = self.statics[t].command_hash.clone().unwrap_or_default();
+                if let Some(task_inputs) = hash.inputs {
+                    inputs.push(TaskInputInfo {
+                        task_id: id.to_string(),
+                        inputs: task_inputs,
+                    });
+                }
+                Ok(HashedTask {
+                    task_id: id.to_string(),
+                    // `createHashDetails`
+                    value: hash_array(vec![Some(hash.value), Some(command.clone())]),
+                    command,
+                    details: hash.details,
+                })
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        self.calls().set_task_hashes(&hashed).await?;
+        for info in inputs {
+            self.host.task_inputs(info).await?;
+        }
+        let mut st = self.st();
+        for (&t, hashed) in to_hash.iter().zip(hashed) {
+            st.hashes[t] = Some(hashed.value);
+        }
+        Ok(())
+    }
+}
