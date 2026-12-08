@@ -638,9 +638,8 @@ export class TaskOrchestrator {
   }
 
   /**
-   * Exits when `task` is one of the tasks whose commands started this nested
-   * Nx process. Sibling tasks in an ancestor process are not ancestors, so
-   * they never count.
+   * Exits when running `task` would re-enter one of its ancestor tasks, as
+   * decided by `findInvocationLoop`.
    */
   private detectTaskInvocationLoop(task: Task): void {
     const chain = findInvocationLoop(task, getInvocationAncestors());

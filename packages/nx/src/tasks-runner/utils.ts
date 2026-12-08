@@ -807,8 +807,8 @@ export function createTaskId(
  *
  * The hash cannot decide recursion on its own. Arguments that accumulate
  * through forwarding (`app:build` -> `app:build hello` -> `app:build hello
- * hello`) hash differently on every hop, so the tracker also bounds how many
- * ancestors may be running one task id.
+ * hello`) hash differently on every hop, so `findInvocationLoop` also bounds
+ * how many ancestors may be running one task id.
  *
  * `__overrides_unparsed__` is dropped, matching how the task hasher treats it:
  * it restates the other keys as raw argv, down to flag order and spelling.
