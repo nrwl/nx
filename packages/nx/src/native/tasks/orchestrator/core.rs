@@ -93,10 +93,8 @@ pub struct TaskStatic {
     /// `getExecutorForTask`, or why it threw
     pub batch_info: Result<(bool, bool), String>,
     pub has_ready_when_config: bool,
-    pub has_outputs: bool,
     /// `hashTaskOverrides`
     pub overrides_hash: String,
-    pub hash: Option<String>,
     /// `hashTaskCommand`, set when the task has no custom hasher and may hash in Rust
     pub command_hash: Option<String>,
     /// `getOwnerTargetForTask`, where it found an atomized target group
@@ -110,8 +108,6 @@ pub struct TaskStatic {
     /// `!pipeOutputCapture`: under `NX_NATIVE_COMMAND_RUNNER=false`, its fork
     /// writes its own output
     pub direct_output: bool,
-    /// Its target's `ultracache.mode` is `off`, so no one hears its pid
-    pub ultracache_off: bool,
     /// What `getReadyWhenInputs` reads, when JSON carries it exactly
     pub ready_when: Option<Arc<ReadyWhenInputs>>,
     /// The task as `pruneTaskGraph` leaves it, as JSON, where it may batch
@@ -333,7 +329,7 @@ impl Orchestrator {
         Rc::new(Self {
             host,
             st: RefCell::new(State {
-                hashes: statics.iter().map(|s| s.hash.clone()).collect(),
+                hashes: graph.tasks.iter().map(|t| t.hash.clone()).collect(),
                 ..Default::default()
             }),
             schedule: RefCell::new(schedule),
@@ -382,7 +378,7 @@ impl Orchestrator {
             && self
                 .graph
                 .idx(id)
-                .is_some_and(|t| !self.statics[t].ultracache_off)
+                .is_some_and(|t| !self.graph.tasks[t].ultracache_off())
         {
             self.calls().task_process_started(id, pid).await?;
         }

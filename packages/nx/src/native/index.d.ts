@@ -2660,10 +2660,7 @@ export interface TaskStatic {
   preferBatch: boolean
   batchInfoError?: string
   hasReadyWhenConfig: boolean
-  hasOutputs: boolean
   overridesHash: string
-  /** Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does */
-  hash?: string
   /** `hashTaskCommand`, for a task without a custom hasher */
   commandHash?: string
   /** `getOwnerTargetForTask`, where it found an atomized target group */
@@ -2682,8 +2679,6 @@ export interface TaskStatic {
    * writes its own output
    */
   directOutput: boolean
-  /** Its target's `ultracache.mode` is `off`, so no one hears its pid */
-  ultracacheOff: boolean
   /** What `getReadyWhenInputs` reads, as JSON, with its schema in `readyWhenSchemas` */
   readyWhenInputs?: string
   /** The task as `pruneTaskGraph` leaves it, as JSON, where it may batch */

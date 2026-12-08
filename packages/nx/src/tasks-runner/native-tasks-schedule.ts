@@ -23,7 +23,9 @@ import { getExecutorForTask, getExecutorNameForTask } from './utils';
 export function toOrchestratorTaskGraph(taskGraph: TaskGraph): TaskGraph {
   const tasks: Record<string, Task> = {};
   for (const id in taskGraph.tasks) {
-    tasks[id] = pruneTask(taskGraph.tasks[id]);
+    const task = taskGraph.tasks[id];
+    // Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does
+    tasks[id] = { ...pruneTask(task), hash: task.hash };
   }
   return { ...taskGraph, tasks };
 }

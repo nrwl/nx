@@ -106,10 +106,7 @@ pub struct TaskStatic {
     pub prefer_batch: bool,
     pub batch_info_error: Option<String>,
     pub has_ready_when_config: bool,
-    pub has_outputs: bool,
     pub overrides_hash: String,
-    /// Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does
-    pub hash: Option<String>,
     /// `hashTaskCommand`, for a task without a custom hasher
     pub command_hash: Option<String>,
     /// `getOwnerTargetForTask`, where it found an atomized target group
@@ -124,8 +121,6 @@ pub struct TaskStatic {
     /// `!pipeOutputCapture`: under `NX_NATIVE_COMMAND_RUNNER=false`, its fork
     /// writes its own output
     pub direct_output: bool,
-    /// Its target's `ultracache.mode` is `off`, so no one hears its pid
-    pub ultracache_off: bool,
     /// What `getReadyWhenInputs` reads, as JSON, with its schema in `readyWhenSchemas`
     pub ready_when_inputs: Option<String>,
     /// The task as `pruneTaskGraph` leaves it, as JSON, where it may batch
@@ -406,9 +401,7 @@ impl TaskOrchestrator {
                     None => Ok((s.has_batch_implementation, s.prefer_batch)),
                 },
                 has_ready_when_config: s.has_ready_when_config,
-                has_outputs: s.has_outputs,
                 overrides_hash: s.overrides_hash,
-                hash: s.hash,
                 command_hash: s.command_hash,
                 env_owner_target: s.env_owner_target.and_then(|t| {
                     let mut t = t.into_iter();
@@ -418,7 +411,6 @@ impl TaskOrchestrator {
                 run_commands_options: s.run_commands_options,
                 fork_message: s.fork_message,
                 direct_output: s.direct_output,
-                ultracache_off: s.ultracache_off,
                 batch_task_json: s.batch_task_json,
             })
             .collect();
