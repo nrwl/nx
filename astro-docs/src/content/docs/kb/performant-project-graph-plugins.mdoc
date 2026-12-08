@@ -202,11 +202,15 @@ Two patterns quietly dominate graph-creation time:
 ## Declare your hooks in `nx-plugin.json`
 
 Nx loads your plugin to learn its `createNodes` glob and which hooks it exports.
-With the experimental `NX_PLUGIN_CACHE=true`, your package can declare them in an `nx-plugin.json` file at its root, and Nx sets the plugin up without loading it.
+With the experimental `NX_PLUGIN_CACHE=true`, your package can declare them in an
+`nx-plugin.json` file at its root, and Nx sets the plugin up without loading it.
 Nx then starts your plugin only when one of its hooks has to run.
-If its glob matches no files, `createNodes` never starts it, and a task run starts it only if it declares `preTasksExecution` or `postTasksExecution`.
+If its glob matches no files, `createNodes` never starts it.
+Once the project graph is built, a task run starts it only if it declares
+`preTasksExecution` or `postTasksExecution`.
 
-Key each entry by the subpath users write in `nx.json`, `.` for `my-plugin` or `./plugin` for `my-plugin/plugin`:
+Key each entry by the subpath users write in `nx.json`
+(`.` for `my-plugin`, `./plugin` for `my-plugin/plugin`):
 
 ```json
 {
@@ -221,13 +225,18 @@ Key each entry by the subpath users write in `nx.json`, `.` for `my-plugin` or `
 }
 ```
 
-- `name` must match your plugin's exported `name`, or the specifier users write in `nx.json` when it exports none.
-  `createNodes` must match its exported glob exactly.
-- `hooks` lists whichever of `createDependencies`, `createMetadata`, `preTasksExecution`, and `postTasksExecution` your plugin exports.
-- Set `dependenciesFromCreateNodes` to `false` when `createDependencies` doesn't read state that `createNodes` left in memory.
-  Otherwise Nx assumes it does, and reruns `createNodes` before `createDependencies` whenever it answered `createNodes` from cache.
+- `name` must match your plugin's exported `name`,
+  or the specifier users write in `nx.json` when it exports none.
+- `createNodes` must match your plugin's exported glob exactly.
+- `hooks` lists whichever of `createDependencies`, `createMetadata`, `preTasksExecution`,
+  and `postTasksExecution` your plugin exports.
+- Set `dependenciesFromCreateNodes` to `false` when `createDependencies` doesn't read state
+  that `createNodes` left in memory.
+  Otherwise Nx assumes it does, and reruns `createNodes` before `createDependencies`
+  whenever it answered `createNodes` from cache.
 
-Leave the manifest out when your glob or your hooks depend on plugin options or environment variables.
+Leave the manifest out when your glob or your hooks depend on plugin options or environment
+variables.
 When the loaded plugin disagrees with its manifest, Nx warns and calls only the declared hooks.
 
 ## Develop and debug your plugin
