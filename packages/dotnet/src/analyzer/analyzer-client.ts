@@ -78,6 +78,9 @@ export interface AnalysisSuccessResult {
   // Arbitrary imports are only known after evaluating, so the cache key is
   // completed from the previous result rather than from the glob.
   evaluationInputs?: string[];
+  // Each project's absolute project.assets.json. Restore output is gitignored, so the
+  // workspace context cannot hash it, yet restoring changes what evaluation reports.
+  restoreMarkers?: string[];
 }
 export interface AnalysisErrorResult {
   error: Error;
@@ -152,9 +155,14 @@ async function calculateEvaluationInputsHash(
   result: AnalysisSuccessResult
 ): Promise<string> {
   const inputs = result.evaluationInputs ?? [];
-  return inputs.length === 0
-    ? ''
-    : await hashWithWorkspaceContext(workspaceRoot, inputs);
+  const inputsHash =
+    inputs.length === 0
+      ? ''
+      : await hashWithWorkspaceContext(workspaceRoot, inputs);
+  const restored = (result.restoreMarkers ?? [])
+    .map((marker) => (existsSync(marker) ? '1' : '0'))
+    .join('');
+  return restored ? `${inputsHash}|restored:${restored}` : inputsHash;
 }
 
 async function isStillValid(
