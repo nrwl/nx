@@ -225,6 +225,8 @@ Key each entry by the subpath users write in `nx.json`
 }
 ```
 
+Each entry takes these fields:
+
 - `name` must match your plugin's exported `name`,
   or the specifier users write in `nx.json` when it exports none.
 - `createNodes` must match your plugin's exported glob exactly.
@@ -232,7 +234,7 @@ Key each entry by the subpath users write in `nx.json`
   and `postTasksExecution` your plugin exports.
 - Set `dependenciesFromCreateNodes` to `false` when `createDependencies` doesn't read state
   that `createNodes` left in memory.
-  Otherwise Nx assumes it does, and reruns `createNodes` before `createDependencies`
+  Otherwise Nx assumes it does, and reruns `createNodes` before running `createDependencies`
   whenever it answered `createNodes` from cache.
 
 Leave the manifest out when your glob or your hooks depend on plugin options or environment
