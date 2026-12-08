@@ -52,7 +52,7 @@ export type TestTargetConfiguration = TargetConfigurationWithName & {
    * this plugin registration matches, so to split a single project, register
    * `@nx/dotnet` a second time with an `include` pattern scoped to it.
    *
-   * Requires Microsoft.Testing.Platform. Running the group needs Nx Cloud: Nx
+   * Requires MSTest on Microsoft.Testing.Platform. Running the group needs Nx Cloud: Nx
    * refuses the parent target without it, because expanding into every task on
    * one machine is slower than not splitting at all. Individual tasks carry no
    * such restriction and run locally.
@@ -76,8 +76,6 @@ export type TestTargetConfiguration = TargetConfigurationWithName & {
    * and only serializes tests that could have run on separate agents. For
    * ordinary suites it multiplies the target count for no gain, since process
    * startup dominates a fast test.
-   *
-   * `'method'` currently requires MSTest; see the plugin docs.
    */
   ciSplitBy?: 'class' | 'method';
 };
