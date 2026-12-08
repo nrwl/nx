@@ -199,6 +199,34 @@ public class TargetBuilderFrameworkVariantsTests
     }
 
     [Fact]
+    public void SharedPublishDir_DisablesCachingAndParallelRunsForThosePublishes()
+    {
+        var variants = new[] { "net10.0", "netstandard2.1" }.Select(tfm => Variant(tfm) with
+        {
+            Configurations = new[] { "debug", "release" }.ToDictionary(configuration => configuration, configuration =>
+                new EvaluatedProperties(new()
+                {
+                    ["Configuration"] = configuration == "debug" ? "Debug" : "Release",
+                    ["OutputPath"] = $"bin/{configuration}/{tfm}",
+                    ["IntermediateOutputPath"] = $"obj/{configuration}/{tfm}",
+                    ["PublishDir"] = "shared-publish/"
+                }))
+        }).ToList();
+        var result = Build(variants: variants);
+
+        Assert.True(result.Targets["build:net10.0:release"].Cache);
+        foreach (var name in new[] { "publish:net10.0", "publish:netstandard2.1", "publish:net10.0:debug" })
+        {
+            Assert.False(result.Targets[name].Cache);
+            Assert.False(result.Targets[name].Parallelism);
+        }
+
+        var separate = Build();
+        Assert.True(separate.Targets["publish:net10.0"].Cache);
+        Assert.Null(separate.Targets["publish:net10.0"].Parallelism);
+    }
+
+    [Fact]
     public void SharedOpenApiDocuments_DisableCachingRatherThanClaimingAnotherFrameworksDocuments()
     {
         var variants = new[] { "net10.0", "netstandard2.1" }.Select(tfm => Variant(tfm) with

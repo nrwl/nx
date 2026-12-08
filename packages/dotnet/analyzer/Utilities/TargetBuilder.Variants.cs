@@ -207,6 +207,11 @@ public static partial class TargetBuilder
     {
         var leaves = new List<string>();
         var releaseLeaves = new List<string>();
+        var publishDirs = frameworkVariants.SelectMany(variant => variant.Configurations.Select(pair =>
+                (Key: (variant.TargetFramework, pair.Key), Path: string.IsNullOrEmpty(pair.Value.PublishDir)
+                    ? null
+                    : ResolvePath(pair.Value.PublishDir, projectDirectory, workspaceRoot))))
+            .Where(entry => entry.Path is not null).ToArray();
         foreach (var variant in frameworkVariants)
         {
             foreach (var (configuration, properties) in variant.Configurations)
@@ -228,6 +233,15 @@ public static partial class TargetBuilder
                     continue;
                 }
 
+                // Publishes sharing a directory would overwrite each other when run or restored.
+                var sharesPublishDir = publishDirs.Any(other => other.Key != (variant.TargetFramework, configuration) &&
+                    (other.Path == publishDir || other.Path!.StartsWith($"{publishDir}/", StringComparison.Ordinal) ||
+                        publishDir.StartsWith($"{other.Path}/", StringComparison.Ordinal)));
+                if (sharesPublishDir)
+                {
+                    Console.Error.WriteLine($"Warning: disabling cache and parallel runs for '{targetName}' because its evaluated publish directory overlaps another framework or configuration.");
+                }
+
                 var targetOptions = CreateVariantOptions(
                     ["--no-build", "--no-restore", "--framework", variant.TargetFramework, "--configuration", properties.Configuration!],
                     [publishDir, .. GetIntermediateOutputs(intermediate)], workspaceRoot, projectDirectory);
@@ -236,7 +250,8 @@ public static partial class TargetBuilder
                     Command = "dotnet publish {args.nxArgs}",
                     Options = targetOptions,
                     DependsOn = [buildName],
-                    Cache = build.Cache,
+                    Cache = sharesPublishDir ? false : build.Cache,
+                    Parallelism = sharesPublishDir ? false : null,
                     Inputs = WithPublishDependencyOutputs(variant.Inputs, properties, projectDirectory, workspaceRoot, intermediate),
                     Outputs = NxOutputReferences(targetOptions),
                     Metadata = new TargetMetadata
