@@ -8,7 +8,7 @@ use std::path::Path;
 use super::output_style::CommandStyle;
 use super::run_commands::CommandsPlan;
 use super::task_env::UNDEFINED_WHEN_UNSET;
-use crate::native::tasks::dotenv::{DotEnvError, DotEnvFiles, WithUndefined};
+use crate::native::dotenv::{DotEnvError, DotEnvFiles, WithUndefined};
 use crate::native::tasks::executor_options::strict_equals;
 use crate::native::tasks::js_value::{JsObject, JsValue, is_js_whitespace};
 use crate::native::tasks::orchestrator::tokens::{Scope, TokenError, parse_tokens, render_tokens};

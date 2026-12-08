@@ -14,7 +14,8 @@ use std::time::SystemTime;
 use regex_automata::meta::Regex;
 use regex_automata::{Anchored, Input};
 
-use super::js_value;
+use crate::native::tasks::js_value;
+use crate::native::utils::node_fs_message;
 
 /// String keys in a JS object's order
 pub type JsObject = js_value::JsObject<String>;
@@ -406,20 +407,9 @@ impl From<anyhow::Error> for DotEnvError {
     }
 }
 
-/// Node's message for an fs error, such as `ENOENT: no such file or directory, open 'x'`
-pub(crate) fn node_fs_error(e: std::io::Error, syscall: &str, path: &Path) -> DotEnvError {
-    let known = match e.kind() {
-        ErrorKind::NotFound => Some(("ENOENT", "no such file or directory")),
-        ErrorKind::NotADirectory => Some(("ENOTDIR", "not a directory")),
-        ErrorKind::PermissionDenied if cfg!(unix) && e.raw_os_error() == Some(13) => {
-            Some(("EACCES", "permission denied"))
-        }
-        _ => None,
-    };
-    match known {
-        Some((code, text)) => {
-            DotEnvError::Fs(format!("{code}: {text}, {syscall} '{}'", path.display()))
-        }
+fn fs_error(e: std::io::Error, syscall: &str, path: &Path) -> DotEnvError {
+    match node_fs_message(&e, syscall, path) {
+        Some(message) => DotEnvError::Fs(message),
         None => DotEnvError::Other(anyhow::anyhow!("Cannot {syscall} {}: {e}", path.display())),
     }
 }
@@ -503,7 +493,7 @@ impl DotEnvFiles {
             // dotenv reads it anyway
             _ => match std::fs::read(file) {
                 Ok(bytes) => parse(&String::from_utf8_lossy(&bytes)),
-                Err(e) => return Err(node_fs_error(e, "open", file)),
+                Err(e) => return Err(fs_error(e, "open", file)),
             },
         };
         Ok(apply(&[parsed], env)?)
@@ -518,7 +508,7 @@ impl DotEnvFiles {
         match signature(file) {
             Ok(Some(_)) => {}
             Ok(None) => return Ok(()),
-            Err(e) => return Err(node_fs_error(e, "stat", file)),
+            Err(e) => return Err(fs_error(e, "stat", file)),
         }
         let mut loaded = HashMap::new();
         self.load(&[file.to_path_buf()], &mut loaded)?;
