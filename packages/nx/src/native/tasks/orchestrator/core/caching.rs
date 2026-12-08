@@ -344,7 +344,9 @@ impl Orchestrator {
     ) -> anyhow::Result<Vec<TaskResult>> {
         let daemon = self.st.borrow().daemon;
         let checks: Vec<usize> = (0..hits.len())
-            .filter(|&i| hits[i].1.local.is_some() && self.statics[hits[i].0].has_outputs)
+            .filter(|&i| {
+                hits[i].1.local.is_some() && !self.graph.tasks[hits[i].0].outputs.is_empty()
+            })
             .collect();
         let matches = if start.is_some() || (daemon && !checks.is_empty()) {
             let check: Vec<String> = if daemon {

@@ -26,7 +26,9 @@ use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadi
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::task_io::{TaskInputInfo, TaskPidUpdate};
 use crate::native::tasks::types::Task;
-use crate::native::tasks::types::{TaskGraphEdge, TaskTarget};
+use crate::native::tasks::types::{
+    TaskGraphEdge, TaskTarget, TaskUltracacheSettings, UltracacheMode,
+};
 use crate::native::workspace::outputs_tracking::OutputFile;
 use napi::Either;
 use napi::bindgen_prelude::External;
@@ -918,7 +920,17 @@ fn orchestrator(
                 continuous: Some(id.starts_with("serve")),
                 parallelism: Some(true),
                 cache: cacheable,
-                outputs: vec![],
+                outputs: if has_outputs {
+                    vec!["{projectRoot}/dist".into()]
+                } else {
+                    vec![]
+                },
+                hash: (!id.starts_with("unhashed") && !id.starts_with("custom"))
+                    .then(|| format!("h-{id}")),
+                ultracache: id.contains("untraced").then(|| TaskUltracacheSettings {
+                    mode: Some(UltracacheMode::Off),
+                    ..Default::default()
+                }),
                 ..Default::default()
             })
             .collect(),
@@ -963,10 +975,7 @@ fn orchestrator(
                 executor_name,
                 batch_info: Ok((false, false)),
                 has_ready_when_config: ready_when.is_some(),
-                has_outputs,
                 overrides_hash: String::new(),
-                hash: (!id.starts_with("unhashed") && !id.starts_with("custom"))
-                    .then(|| format!("h-{id}")),
                 command_hash: id.starts_with("unhashed").then(|| format!("cmd-{id}")),
                 env_owner_target: host.env_owner_targets.get(*id).cloned(),
                 stream_output: id.starts_with("streamed")
@@ -988,7 +997,6 @@ fn orchestrator(
                     .cloned()
                     .or_else(|| id.starts_with("fork").then(|| fork_message(id))),
                 direct_output: id.contains("-direct"),
-                ultracache_off: id.contains("untraced"),
                 ready_when,
                 batch_task_json: Some(format!(r#"{{"id":"{id}"}}"#)),
             }

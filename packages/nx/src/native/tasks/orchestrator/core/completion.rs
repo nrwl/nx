@@ -130,7 +130,7 @@ impl Orchestrator {
                 let files = st.output_files.remove(&t);
                 if st.daemon
                     && !stop
-                    && self.statics[t].has_outputs
+                    && !self.graph.tasks[t].outputs.is_empty()
                     && r.status != TaskStatus::LocalCacheKeptExisting
                 {
                     record.push(RecordedOutputs {
