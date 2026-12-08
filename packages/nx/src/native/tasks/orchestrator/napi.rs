@@ -227,6 +227,21 @@ pub struct TaskStatusEntry {
     pub status: String,
 }
 
+/// What `run()` resolves to
+#[napi(object)]
+pub struct RunOutcome {
+    pub statuses: Vec<TaskStatusEntry>,
+    /// Milliseconds since the loops started and since they finished, on a
+    /// monotonic clock, for JS's `task-execution` measure
+    pub execution: Option<ExecutionTimes>,
+}
+
+#[napi(object)]
+pub struct ExecutionTimes {
+    pub since_start: f64,
+    pub since_end: f64,
+}
+
 type Job = Box<dyn FnOnce(Rc<Orchestrator>) -> LocalBoxFuture<'static, ()> + Send>;
 
 #[napi]
@@ -530,7 +545,7 @@ impl TaskOrchestrator {
         env: &'env Env,
         discrete: u32,
         continuous: u32,
-    ) -> Result<PromiseRaw<'env, Vec<TaskStatusEntry>>> {
+    ) -> Result<PromiseRaw<'env, RunOutcome>> {
         self.run_job(env, move |o| {
             async move {
                 o.init().await?;
@@ -561,13 +576,24 @@ impl TaskOrchestrator {
                 if let Some(message) = o.panic() {
                     anyhow::bail!("The task orchestrator panicked: {message}");
                 }
-                Ok(o.completed_tasks()
+                let statuses = o
+                    .completed_tasks()
                     .into_iter()
                     .map(|(task_id, status)| TaskStatusEntry {
                         task_id,
                         status: status.as_str().into(),
                     })
-                    .collect())
+                    .collect();
+                let execution =
+                    o.execution_times()
+                        .map(|(since_start, since_end)| ExecutionTimes {
+                            since_start,
+                            since_end,
+                        });
+                Ok(RunOutcome {
+                    statuses,
+                    execution,
+                })
             }
             .boxed_local()
         })

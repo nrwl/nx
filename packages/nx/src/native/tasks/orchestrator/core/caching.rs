@@ -25,6 +25,8 @@ pub trait LocalCache: Send + Sync {
         outputs: Vec<String>,
         code: i16,
     ) -> anyhow::Result<CachedOutputs>;
+    /// Prunes old cache records and batch logs as a run ends
+    fn finish_run(&self) -> anyhow::Result<()>;
 }
 
 impl LocalCache for NxCache {
@@ -61,6 +63,12 @@ impl LocalCache for NxCache {
         code: i16,
     ) -> anyhow::Result<CachedOutputs> {
         NxCache::put(self, hash, terminal_output, outputs, code)
+    }
+
+    fn finish_run(&self) -> anyhow::Result<()> {
+        self.remove_old_cache_records()?;
+        // Batch workers write these logs whichever cache is active
+        crate::native::cache::cache::sweep_batch_outputs(self.cache_directory.clone())
     }
 }
 

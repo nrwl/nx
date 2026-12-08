@@ -52,7 +52,7 @@ import {
 } from '../utils/output';
 import { readPerfLoggingMode } from '../utils/perf-logging-mode';
 import { workspaceRoot } from '../utils/workspace-root';
-import { DbCache, getCache, sweepBatchOutputs } from './cache';
+import { DbCache, getCache } from './cache';
 import { shareTerminal, unshareTerminal } from './native-terminal';
 import type { DefaultTasksRunnerOptions } from './default-tasks-runner';
 import {
@@ -567,7 +567,17 @@ export class NativeTaskOrchestrator {
 
     this.running = true;
     try {
-      const statuses = await this.native.run(discrete, continuous);
+      const { statuses, execution } = await this.native.run(
+        discrete,
+        continuous
+      );
+      if (execution) {
+        const now = performance.now();
+        performance.measure('task-execution', {
+          start: now - execution.sinceStart,
+          end: now - execution.sinceEnd,
+        });
+      }
       return Object.fromEntries(
         statuses.map(({ taskId, status }) => [taskId, status as TaskStatus])
       );
@@ -1305,17 +1315,6 @@ export class NativeTaskOrchestrator {
       this.options.lifeCycle.setEstimatedTaskTimings?.(timings);
     },
 
-    performanceMark: async ({ name }: { name: string }) => {
-      performance.mark(name);
-      if (name === 'task-execution:end') {
-        performance.measure(
-          'task-execution',
-          'task-execution:start',
-          'task-execution:end'
-        );
-      }
-    },
-
     postRunSteps: async ({
       results,
       exited,
@@ -1388,11 +1387,6 @@ export class NativeTaskOrchestrator {
       } else {
         this.setTaskStatuses(statuses);
       }
-    },
-
-    finishRun: async () => {
-      this.cache.removeOldCacheRecords();
-      sweepBatchOutputs();
     },
 
     forkTaskGraph: async () => this.fullTaskGraphJson(),

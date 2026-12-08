@@ -513,7 +513,7 @@ export declare class TaskOrchestrator {
   constructor(graph: OrchestratorTaskGraph, statics: Array<TaskStatic>, options: OrchestratorOptions, db: ExternalObject<NxDbConnection> | null, historyDb: ExternalObject<NxDbConnection> | null, cache: NxCache, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, registerTaskProcesses: boolean, tui?: AppLifeCycle | undefined | null, lifeCycles?: LifeCycles | undefined | null)
   init(): Promise<undefined>
   /** `run()`: init, the loops until done or stopped, then cleanup */
-  run(discrete: number, continuous: number): Promise<Array<TaskStatusEntry>>
+  run(discrete: number, continuous: number): Promise<RunOutcome>
   /** Stops the run; resolves once cleanup has run */
   stop(): Promise<undefined>
   processTasks(taskIds: Array<string>): Promise<undefined>
@@ -1215,6 +1215,18 @@ export declare const enum EventType {
    */
   rescan = 'rescan',
 }
+
+export interface ExecutionTimes {
+  sinceStart: number
+  sinceEnd: number
+}
+
+/**
+ * The files an `includeIgnored` fileset group matches on disk, sorted.
+ * Given the workspace's project roots, an entry skips projects nested below
+ * the one it reads from, as hashing does.
+ */
+export declare function expandFilesInput(workspaceRoot: string, globs: Array<string>, projectRoots?: Array<string> | undefined | null): Array<string>
 
 export declare function expandOutputs(directory: string, entries: Array<string>): Array<string>
 
@@ -2292,6 +2304,16 @@ export declare function restoreTerminal(): void
 export declare const enum RunMode {
   RunOne = 0,
   RunMany = 1,
+}
+
+/** What `run()` resolves to */
+export interface RunOutcome {
+  statuses: Array<TaskStatusEntry>
+  /**
+   * Milliseconds since the loops started and since they finished, on a
+   * monotonic clock, for JS's `task-execution` measure
+   */
+  execution?: ExecutionTimes
 }
 
 export interface RuntimeInput {

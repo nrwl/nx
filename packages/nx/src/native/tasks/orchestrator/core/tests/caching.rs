@@ -302,3 +302,31 @@ fn uploads_are_not_capped_by_parallel() {
     // As a batch's would, with JS's Promise.all
     assert_eq!(remote.most_storing.get(), 3);
 }
+
+#[test]
+fn a_finished_run_prunes_the_cache_and_a_stopped_one_does_not() {
+    for stop in [false, true] {
+        let cache = Arc::new(FakeCache::default());
+        let (_, o) = orchestrator(
+            FakeHost::default(),
+            Arc::clone(&cache),
+            false,
+            false,
+            &[("a", NONE)],
+            1,
+            false,
+        );
+        block_on(async {
+            o.init().await.unwrap();
+            o.run_loops(1, 0).await.unwrap();
+            if stop {
+                o.request_stop();
+            }
+            o.finish().await.unwrap();
+        });
+        assert_eq!(
+            cache.finished_runs.load(Ordering::SeqCst),
+            usize::from(!stop)
+        );
+    }
+}
