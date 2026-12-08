@@ -53,15 +53,23 @@ describe('invocation tracking env vars', () => {
       );
 
     expect(ancestorsFor()).toEqual([
-      { taskId: 'workspace:dev', overridesHash: expect.any(String) },
+      {
+        taskId: 'workspace:dev',
+        overridesHash: expect.any(String),
+        workspaceRoot,
+      },
     ]);
 
     process.env.NX_INVOCATION_ANCESTORS = JSON.stringify([
-      { taskId: 'outer:build', overridesHash: 'h' },
+      { taskId: 'outer:build', overridesHash: 'h', workspaceRoot: '/outer' },
     ]);
     expect(ancestorsFor()).toEqual([
-      { taskId: 'outer:build', overridesHash: 'h' },
-      { taskId: 'workspace:dev', overridesHash: expect.any(String) },
+      { taskId: 'outer:build', overridesHash: 'h', workspaceRoot: '/outer' },
+      {
+        taskId: 'workspace:dev',
+        overridesHash: expect.any(String),
+        workspaceRoot,
+      },
     ]);
   });
 

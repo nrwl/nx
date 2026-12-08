@@ -1,4 +1,5 @@
 import type { Task } from '../config/task-graph';
+import { setWorkspaceRoot, workspaceRoot } from '../utils/workspace-root';
 import {
   findInvocationLoop,
   getInvocationAncestors,
@@ -27,6 +28,7 @@ function ancestorsOf(...hops: Task[][]) {
 
 describe('invocation ancestors', () => {
   const originalEnv = process.env;
+  const originalWorkspaceRoot = workspaceRoot;
 
   beforeEach(() => {
     process.env = { ...originalEnv };
@@ -35,6 +37,10 @@ describe('invocation ancestors', () => {
 
   afterAll(() => {
     process.env = originalEnv;
+  });
+
+  afterEach(() => {
+    setWorkspaceRoot(originalWorkspaceRoot);
   });
 
   it('should not report a loop in a root invocation', () => {
@@ -91,5 +97,54 @@ describe('invocation ancestors', () => {
       { pid: 123, taskId: 'a:build' },
     ]);
     expect(getInvocationAncestors()).toEqual([]);
+
+    process.env.NX_INVOCATION_ANCESTORS = JSON.stringify([
+      { taskId: 'a:build', overridesHash: 'h' },
+    ]);
+    expect(getInvocationAncestors()).toEqual([]);
+  });
+
+  it('should allow the same task in a nested Nx process of another workspace', () => {
+    setWorkspaceRoot('/repos/outer');
+    const ancestors = ancestorsOf([task('app:build')]);
+
+    setWorkspaceRoot('/repos/inner');
+    expect(findInvocationLoop(task('app:build'), ancestors)).toBeNull();
+  });
+
+  it('should report a loop that re-enters the workspace through another one', () => {
+    setWorkspaceRoot('/repos/outer');
+    process.env.NX_INVOCATION_ANCESTORS = serializeInvocationAncestors([
+      task('app:build'),
+    ]);
+    setWorkspaceRoot('/repos/inner');
+    process.env.NX_INVOCATION_ANCESTORS = serializeInvocationAncestors([
+      task('app:build'),
+    ]);
+
+    setWorkspaceRoot('/repos/outer');
+    expect(
+      findInvocationLoop(task('app:build'), getInvocationAncestors())
+    ).toEqual(['app:build', 'app:build']);
+  });
+
+  it('should pass on only the inherited ancestors for a batch too large for one env string', () => {
+    const inherited = ancestorsOf([task('outer:build')]);
+    const batch = Array.from({ length: 2000 }, (_, i) =>
+      task(`maven-module-with-a-long-name-${i}:install`)
+    );
+
+    const serialized = serializeInvocationAncestors(batch);
+
+    expect(Buffer.byteLength(serialized)).toBeLessThan(128 * 1024);
+    expect(JSON.parse(serialized)).toEqual(inherited);
+  });
+
+  it('should list every member of a batch that fits in one env string', () => {
+    const batch = Array.from({ length: 50 }, (_, i) => task(`lib${i}:build`));
+
+    expect(
+      JSON.parse(serializeInvocationAncestors(batch)).map((a) => a.taskId)
+    ).toEqual(batch.map((t) => t.id));
   });
 });
