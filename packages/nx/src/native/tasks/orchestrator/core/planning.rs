@@ -1,74 +1,8 @@
-//! Task envs and each task's plan: run-commands, forks, output paths
+//! Each task's plan: run-commands, forks, output paths
 
 use super::*;
 
 impl Orchestrator {
-    /// What picks the task's dotenv files
-    pub(super) fn dotenv_target(&self, task: TaskIdx) -> DotEnvTarget {
-        let t = &self.graph.tasks[task];
-        let (target, non_atomized_target) = self.statics[task]
-            .env_owner_target
-            .clone()
-            .unwrap_or_else(|| (t.target.clone(), None));
-        DotEnvTarget {
-            project_root: t.project_root.clone(),
-            target,
-            non_atomized_target,
-            configuration: t.configuration.clone(),
-        }
-    }
-
-    /// Reads the env of each task that has none yet, off this thread
-    pub(super) async fn load_task_envs(&self, tasks: &[TaskIdx]) {
-        let missing: Vec<(TaskIdx, DotEnvTarget)> = {
-            let st = self.st.borrow();
-            tasks
-                .iter()
-                .filter(|t| !st.task_envs.contains_key(t))
-                .map(|&t| (t, self.dotenv_target(t)))
-                .collect()
-        };
-        if missing.is_empty() {
-            return;
-        }
-        let order: Vec<TaskIdx> = missing.iter().map(|(t, _)| *t).collect();
-        let envs = Arc::clone(&self.task_envs);
-        let read = blocking(move || {
-            Ok(missing
-                .into_iter()
-                .map(|(_, target)| {
-                    envs.task_env(&target)
-                        .map(Arc::new)
-                        .map_err(|e| e.to_string())
-                })
-                .collect::<Vec<_>>())
-        })
-        .await;
-        let mut st = self.st();
-        match read {
-            Ok(read) => {
-                for (t, env) in order.into_iter().zip(read) {
-                    st.task_envs.entry(t).or_insert(env);
-                }
-            }
-            Err(e) => {
-                for t in order {
-                    st.task_envs.entry(t).or_insert_with(|| Err(e.to_string()));
-                }
-            }
-        }
-    }
-
-    /// A task's env, once `load_task_envs` read it
-    pub(super) fn task_env(&self, task: TaskIdx) -> Result<Arc<TaskEnv>, String> {
-        self.st
-            .borrow()
-            .task_envs
-            .get(&task)
-            .cloned()
-            .unwrap_or_else(|| Err(format!("No env was read for {}", self.graph.id(task))))
-    }
-
     /// The task's plan, with `extra_env` added, and the command it logs first
     pub(super) async fn plan_in_rust(
         self: &Rc<Self>,
@@ -154,7 +88,10 @@ impl Orchestrator {
     /// writes its output; `Some(None)` when it has no hash to name it by
     pub(super) fn direct_output_path(&self, task: TaskIdx) -> Option<Option<String>> {
         let direct = self.statics[task].direct_output
-            && self.process_env_is("NX_NATIVE_COMMAND_RUNNER", "false");
+            && self
+                .config
+                .process_env
+                .is("NX_NATIVE_COMMAND_RUNNER", "false");
         direct.then(|| {
             let hash = self.st.borrow().hashes[task].clone()?;
             Some(self.cache.task_outputs_path(&hash))
@@ -172,7 +109,7 @@ impl Orchestrator {
     /// `prefixedProject`: the project `NX_PREFIX_OUTPUT` starts streamed lines with
     pub(super) fn prefixed_project(&self, task: TaskIdx) -> Option<String> {
         (self.statics[task].stream_output
-            && self.process_env_is("NX_PREFIX_OUTPUT", "true")
+            && self.config.process_env.is("NX_PREFIX_OUTPUT", "true")
             && !self.config.tui_enabled)
             .then(|| self.graph.tasks[task].project.clone())
     }
@@ -194,13 +131,6 @@ impl Orchestrator {
         graph
     }
 
-    pub(super) fn process_env_is(&self, key: &str, value: &str) -> bool {
-        read_env(&self.config.process_env.0, key, cfg!(windows))
-            .ok()
-            .flatten()
-            .is_some_and(|v| v == value)
-    }
-
     /// The env `runTask` starts a task with, which pipes its output while
     /// the native command runner is on
     pub(super) fn planned_env(
@@ -210,7 +140,7 @@ impl Orchestrator {
         output: Option<&OutputPath>,
     ) -> Result<HashMap<String, String>, String> {
         let hash = self.st.borrow().hashes[task].clone();
-        let task_env = self.task_env(task)?;
+        let task_env = self.task_envs.get(task)?;
         let root = self.config.workspace_root.to_string_lossy();
         let mut env = child_env(
             &task_env,
@@ -234,7 +164,11 @@ impl Orchestrator {
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
     ) -> Option<(TaskPlan, Option<String>)> {
-        if self.process_env_is("NX_RUN_COMMANDS_DIRECTLY", "false") {
+        if self
+            .config
+            .process_env
+            .is("NX_RUN_COMMANDS_DIRECTLY", "false")
+        {
             return None;
         }
         let id = self.id(task);
@@ -249,7 +183,7 @@ impl Orchestrator {
             Ok(env) => env,
             Err(e) => return Some(thrown(e)),
         };
-        let verbose = self.process_env_is("NX_VERBOSE_LOGGING", "true");
+        let verbose = self.config.process_env.is("NX_VERBOSE_LOGGING", "true");
         let options = match run_commands_options(input, verbose) {
             Ok(options) => options,
             // Before the command is logged

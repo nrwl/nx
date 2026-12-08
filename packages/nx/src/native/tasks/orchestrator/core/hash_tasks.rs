@@ -83,7 +83,7 @@ impl Orchestrator {
         // As `getTaskSpecificEnv` throws out of JS's coordinator loop
         let envs = to_hash
             .iter()
-            .map(|&t| self.task_env(t).map_err(|e| anyhow!(e)))
+            .map(|&t| self.task_envs.get(t).map_err(|e| anyhow!(e)))
             .collect::<anyhow::Result<Vec<_>>>()?;
         let ids = self.ids(&to_hash);
         let collect_inputs = self.config.collect_task_inputs;
