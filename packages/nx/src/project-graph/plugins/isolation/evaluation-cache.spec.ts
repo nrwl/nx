@@ -1495,6 +1495,36 @@ describe('CreateDependenciesCache', () => {
     expect(await cache.lookup(context, 'one')).toEqual(dependencies);
     expect(await cache.lookup(context, 'two')).toBeNull();
   });
+
+  it('should hash each context field once per call, however many entries it tries', async () => {
+    const files = [file('a/index.ts')];
+    for (const hash of ['1', '2', '3', '4']) {
+      await cache.store(
+        contextWith(files, [file('a/index.ts', hash)]),
+        dependencies,
+        reads([input]),
+        later(),
+        true,
+        ['projects', 'filesToProcess']
+      );
+    }
+    let projectReads = 0;
+    const context = contextWith(files, [file('a/index.ts', '5')]);
+    const projects = context.projects;
+    Object.defineProperty(context, 'projects', {
+      get: () => {
+        projectReads++;
+        return projects;
+      },
+    });
+
+    expect(await cache.lookup(context)).toBeNull();
+    await cache.store(context, dependencies, reads([input]), later(), true, [
+      'projects',
+      'filesToProcess',
+    ]);
+    expect(projectReads).toBe(1);
+  });
 });
 
 describe('CreateMetadataCache', () => {

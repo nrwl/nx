@@ -49,7 +49,8 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  * Reuses an isolated plugin's last result for each graph hook while nothing it
  * depended on has changed, so the plugin is not called and its worker is not
  * started. Each hook keeps its own few most recent entries, so a miss in one
- * reruns only that one, and returning to an earlier state hits again.
+ * leaves the others' entries usable, and returning to an earlier state hits
+ * again.
  * What a result depended on:
  *
  * - the plugin's identity and options, `nx.json`, the `NX_*` environment and
@@ -80,7 +81,8 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  *
  * Entries live in the workspace data directory and hold on another machine
  * that restores it. Paths are stored relative to the workspace or the home
- * directory, and each file keeps its stat, checked first, and a portable part
+ * directory, or absolute otherwise, and each file keeps its stat, checked
+ * first, and a portable part
  * checked when the stat differs: the package version for a file in a package
  * installed outside the workspace, its content hash otherwise.
  */
@@ -779,7 +781,7 @@ class HookCache<T, Extra extends object = object> {
 
   /** Whether any entry is stored that a lookup could answer from. */
   hasEntry(): boolean {
-    return this.readEntries().length > 0;
+    return existsSync(this.cachePath);
   }
 
   /**
@@ -868,7 +870,8 @@ class HookCache<T, Extra extends object = object> {
     bypassedPluginCaches: boolean,
     extra: (result: T) => Extra | Promise<Extra>
   ): Promise<string | null> {
-    const previous = bypassedPluginCaches ? null : this.readEntry();
+    const existing = this.readEntries();
+    const previous = bypassedPluginCaches ? null : (existing[0] ?? null);
     if (!bypassedPluginCaches && !previous) {
       // Nothing to carry forward, and plugin caches may have skipped reads.
       return null;
@@ -922,7 +925,7 @@ class HookCache<T, Extra extends object = object> {
       probes,
       new Set(call.writes),
       callStartedNs,
-      previous ?? this.readEntry()
+      existing[0] ?? null
     );
     if (!fingerprints) return null;
     const env = mergeEnvReads(previous?.env, envOf(call));
@@ -941,7 +944,7 @@ class HookCache<T, Extra extends object = object> {
     // for nothing having changed.
     const entries = [
       stored,
-      ...this.readEntries().filter((e) => e.key !== entry.key),
+      ...existing.filter((e) => e.key !== entry.key),
     ].slice(0, MAX_ENTRIES);
     mkdirSync(CACHE_DIR, { recursive: true });
     writeJsonFile(this.cachePath, { entries });
@@ -1094,6 +1097,32 @@ const dependenciesContextFields: Record<
   externalNodes: (context) => hashObject(context.externalNodes ?? {}),
 };
 
+/**
+ * Each plugin call gets its own context object, so its lookup and store share
+ * these hashes and every stored entry is checked against the same ones.
+ */
+const contextFieldHashes = new WeakMap<
+  CreateDependenciesContext,
+  Map<DependenciesContextField, string>
+>();
+
+function contextFieldHash(
+  context: CreateDependenciesContext,
+  field: DependenciesContextField
+): string {
+  let hashes = contextFieldHashes.get(context);
+  if (!hashes) {
+    hashes = new Map();
+    contextFieldHashes.set(context, hashes);
+  }
+  let hash = hashes.get(field);
+  if (hash === undefined) {
+    hash = dependenciesContextFields[field](context);
+    hashes.set(field, hash);
+  }
+  return hash;
+}
+
 export class CreateDependenciesCache extends HookCache<
   RawProjectGraphDependency[],
   { contextFields: string[] }
@@ -1122,7 +1151,7 @@ export class CreateDependenciesCache extends HookCache<
       if (fields.includes(field)) {
         scope.push(
           field,
-          dependenciesContextFields[field as DependenciesContextField](context)
+          contextFieldHash(context, field as DependenciesContextField)
         );
       }
     }
