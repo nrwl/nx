@@ -78,9 +78,14 @@ export interface AnalysisSuccessResult {
   // Arbitrary imports are only known after evaluating, so the cache key is
   // completed from the previous result rather than from the glob.
   evaluationInputs?: string[];
-  // Each project's absolute project.assets.json. Restore output is gitignored, so the
-  // workspace context cannot hash it, yet restoring changes what evaluation reports.
-  restoreMarkers?: string[];
+  // Each project's absolute project.assets.json, and whether its evaluation imported
+  // restore output. Restore output is gitignored, so the workspace context cannot hash
+  // it, yet restoring changes what evaluation reports.
+  restoreMarkers?: RestoreMarker[];
+}
+export interface RestoreMarker {
+  path: string;
+  restored: boolean;
 }
 export interface AnalysisErrorResult {
   error: Error;
@@ -147,12 +152,13 @@ async function calculateProjectFilesHash(files: string[]): Promise<string> {
 }
 
 /**
- * Hash of the files a previous evaluation reported reading. Empty when the
- * result carries none, so a result from an older analyzer never matches and
- * is re-run once.
+ * Hash of the files a previous evaluation reported reading, plus each project's
+ * restore state as given by `isRestored`. Empty when the result carries neither,
+ * so a result from an older analyzer never matches and is re-run once.
  */
 async function calculateEvaluationInputsHash(
-  result: AnalysisSuccessResult
+  result: AnalysisSuccessResult,
+  isRestored: (marker: RestoreMarker) => boolean
 ): Promise<string> {
   const inputs = result.evaluationInputs ?? [];
   const inputsHash =
@@ -160,10 +166,13 @@ async function calculateEvaluationInputsHash(
       ? ''
       : await hashWithWorkspaceContext(workspaceRoot, inputs);
   const restored = (result.restoreMarkers ?? [])
-    .map((marker) => (existsSync(marker) ? '1' : '0'))
+    .map((marker) => (isRestored(marker) ? '1' : '0'))
     .join('');
   return restored ? `${inputsHash}|restored:${restored}` : inputsHash;
 }
+
+const restoredWhenEvaluated = (marker: RestoreMarker) => marker.restored;
+const restoredNow = (marker: RestoreMarker) => existsSync(marker.path);
 
 async function isStillValid(
   entry: { result: AnalysisSuccessResult; inputsHash: string } | undefined
@@ -171,7 +180,8 @@ async function isStillValid(
   return (
     entry?.result !== undefined &&
     isAnalysisSuccessResult(entry.result) &&
-    entry.inputsHash === (await calculateEvaluationInputsHash(entry.result))
+    entry.inputsHash ===
+      (await calculateEvaluationInputsHash(entry.result, restoredNow))
   );
 }
 
@@ -384,7 +394,10 @@ export async function analyzeProjects(
   // Run the analyzer
   try {
     const result = await runAnalyzer(files, options);
-    const inputsHash = await calculateEvaluationInputsHash(result);
+    const inputsHash = await calculateEvaluationInputsHash(
+      result,
+      restoredWhenEvaluated
+    );
 
     // Update local cache
     cache = {

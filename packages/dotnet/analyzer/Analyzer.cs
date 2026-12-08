@@ -111,7 +111,7 @@ public static class Analyzer
         var nodesByFile = new Dictionary<string, NxProjectGraphNode>();
         var referencesByRoot = new Dictionary<string, ReferencesInfo>();
         var evaluationInputs = new SortedSet<string>(StringComparer.Ordinal);
-        var restoreMarkers = new SortedSet<string>(StringComparer.Ordinal);
+        var restoreMarkers = new SortedDictionary<string, bool>(StringComparer.Ordinal);
 
         // Group nodes by project file path to handle multi-targeting projects.
         // Multi-targeting projects (using TargetFrameworks plural) create multiple nodes:
@@ -226,7 +226,9 @@ public static class Analyzer
 
                     evaluationInputs.Add(relativeProjectFile);
                     evaluationInputs.UnionWith(ProjectUtilities.GetWorkspaceRelativePaths(workspaceRoot, importPaths));
-                    restoreMarkers.Add(Path.Combine(extensionsDirectory, "project.assets.json"));
+                    restoreMarkers[Path.Combine(extensionsDirectory, "project.assets.json")] = instances
+                        .SelectMany(instance => instance.ImportPaths)
+                        .Any(path => ProjectUtilities.IsUnderDirectory(path, extensionsDirectory));
 
                     var targets = TargetBuilder.BuildTargets(
                         projectName,
@@ -280,7 +282,9 @@ public static class Analyzer
             NodesByFile = nodesByFile,
             ReferencesByRoot = referencesByRoot,
             EvaluationInputs = evaluationInputs.ToList(),
-            RestoreMarkers = restoreMarkers.ToList()
+            RestoreMarkers = restoreMarkers
+                .Select(marker => new RestoreMarker { Path = marker.Key, Restored = marker.Value })
+                .ToList()
         };
     }
 
