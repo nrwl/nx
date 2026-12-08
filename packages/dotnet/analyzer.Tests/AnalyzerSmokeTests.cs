@@ -586,15 +586,18 @@ public class AnalyzerSmokeTests : IDisposable
         Assert.Equal(restored, marker.GetProperty("restored").GetBoolean());
     }
 
-    [Fact]
-    public void MissingProjectReference_IsSkippedWithoutFailingTheWorkspace()
+    [Theory]
+    [InlineData("<TargetFramework>net8.0</TargetFramework>", null)]
+    [InlineData("<TargetFrameworks>net8.0;netstandard2.1</TargetFrameworks>", "build:net8.0")]
+    [InlineData("<TargetFramework>net8.0</TargetFramework><OutputType>Exe</OutputType><RuntimeIdentifiers>linux-x64;win-x64</RuntimeIdentifiers>", "build:net8.0:linux-x64")]
+    public void MissingProjectReference_IsSkippedWithoutFailingTheWorkspace(string frameworks, string? variant)
     {
         var core = WriteProject("Shop.Core", "");
         var tests = WriteProject("Shop.Tests", "");
-        File.WriteAllText(tests, """
+        File.WriteAllText(tests, $"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net8.0</TargetFramework>
+                {frameworks}
               </PropertyGroup>
               <ItemGroup>
                 <ProjectReference Include="..\Shop.Core\Shop.Core.csproj" />
@@ -611,5 +614,14 @@ public class AnalyzerSmokeTests : IDisposable
         var refs = result.GetProperty("referencesByRoot").GetProperty("apps/Shop.Tests").GetProperty("refs")
             .EnumerateArray().Select(r => r.GetString()!).ToArray();
         Assert.Equal(new[] { "apps/Shop.Core" }, refs);
+
+        if (variant is not null)
+        {
+            var target = result.GetProperty("nodesByFile").GetProperty("apps/Shop.Tests/Shop.Tests.csproj")
+                .GetProperty("targets").GetProperty(variant);
+            var outputs = target.GetProperty("options").GetProperty("nxOutputs").GetRawText();
+            Assert.Contains("apps/Shop.Core/bin/Debug/net8.0", outputs, StringComparison.Ordinal);
+            Assert.DoesNotContain("Shop.Missing", outputs, StringComparison.Ordinal);
+        }
     }
 }

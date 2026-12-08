@@ -1,3 +1,4 @@
+using Microsoft.Build.Construction;
 using Microsoft.Build.Definition;
 using Microsoft.Build.Evaluation;
 using Microsoft.Build.Execution;
@@ -112,6 +113,10 @@ public static partial class Analyzer
             collection,
             (path, properties, projects) =>
             {
+                if (!File.Exists(path))
+                {
+                    return new ProjectInstance(ProjectRootElement.Create(path, projects), properties, null, projects);
+                }
                 ProjectInstance Load(IDictionary<string, string> values) => ProjectInstance.FromFile(path, new ProjectOptions
                 {
                     GlobalProperties = values,
@@ -140,7 +145,8 @@ public static partial class Analyzer
         var visited = new HashSet<ProjectGraphNode>();
         void Visit(ProjectGraphNode node)
         {
-            foreach (var reference in node.ProjectReferences)
+            // A missing reference is an empty stand-in with no outputs to track.
+            foreach (var reference in node.ProjectReferences.Where(reference => File.Exists(reference.ProjectInstance.FullPath)))
             {
                 if (visited.Add(reference))
                 {
