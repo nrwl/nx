@@ -25,7 +25,6 @@ import {
 import { checkWithOxfmt, writeWithOxfmt } from '../../utils/formatters/oxfmt';
 import {
   checkWithPrettier,
-  filterToPrettierSupportedFiles,
   writeWithPrettier,
 } from '../../utils/formatters/prettier';
 import { getIgnoreObject } from '../../utils/ignore';
@@ -70,7 +69,7 @@ export async function format(
     readNxJson()
   );
 
-  const patterns = await getPatterns(formatterType, {
+  const patterns = await getPatterns({
     ...args,
     ...nxArgs,
   } as any);
@@ -113,7 +112,6 @@ export async function format(
 }
 
 async function getPatterns(
-  formatterType: FormatterType,
   args: NxArgs & { libsAndApps: boolean; _: string[] }
 ): Promise<string[]> {
   const allFilesPattern = ['.'];
@@ -132,15 +130,9 @@ async function getPatterns(
 
     // Deleted files still show up in the changed-file set, and neither
     // formatter should be handed a path that is no longer there.
-    let patterns = p.files
+    const patterns = p.files
       .map((f) => path.relative(workspaceRoot, f))
       .filter((f) => fileExists(f));
-
-    if (formatterType === 'prettier') {
-      // oxfmt needs no equivalent filter - it silently skips file types it
-      // does not handle, and its base args keep an all-skipped run green.
-      patterns = await filterToPrettierSupportedFiles(patterns);
-    }
 
     // exclude patterns in .nxignore or .gitignore
     const nonIgnoredPatterns = getIgnoreObject().filter(patterns);

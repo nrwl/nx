@@ -1,4 +1,6 @@
 import type { Mock, MockInstance } from 'vitest';
+import { join } from 'node:path';
+import { workspaceRoot } from '../../utils/workspace-root';
 import { format } from './format';
 
 // `nx format` is otherwise covered only by e2e, so the branches that decide
@@ -21,7 +23,6 @@ vi.mock('../../utils/formatters/prettier', () => ({
   getPrettierPath: vi.fn(),
   writeWithPrettier: vi.fn(),
   checkWithPrettier: vi.fn().mockResolvedValue([]),
-  filterToPrettierSupportedFiles: vi.fn(async (files: string[]) => files),
 }));
 vi.mock('../../config/configuration', () => ({ readNxJson: () => ({}) }));
 vi.mock('../../utils/command-line-utils', () => ({
@@ -185,5 +186,20 @@ describe('nx format', () => {
     expect(chunks.flat()).toEqual(
       expect.arrayContaining(['nx.json', 'tsconfig.base.json'])
     );
+  });
+
+  it('hands prettier files only a prettier plugin can parse', async () => {
+    // Prettier's built-in languages do not include `.svelte`; the workspace's
+    // configured plugins decide whether it can be formatted.
+    detectFormatter.mockReturnValue('prettier');
+    withArgs({ all: false });
+    parseFiles.mockResolvedValue({
+      files: [join(workspaceRoot, 'apps/web/App.svelte')],
+    });
+
+    await format('write', {} as any);
+
+    const chunks = writeWithPrettier.mock.calls.map(([chunk]) => chunk);
+    expect(chunks.flat()).toContain(join('apps', 'web', 'App.svelte'));
   });
 });
