@@ -22,6 +22,7 @@ import {
   type HostCall,
   AppLifeCycle,
   IS_WASM,
+  nativeExperimentEnabled,
   NativeTaskOrchestrator as RustTaskOrchestrator,
   type NativeOrchestratorTaskStatic,
   type NativeTaskResult,
@@ -119,6 +120,11 @@ import {
   // TODO(v25): remove custom hasher support (NXC-5052).
   getCustomHasher,
 } from './utils';
+
+/** `NX_NATIVE_EXPERIMENT=true` picks this orchestrator; WASM has no native half */
+export function nativeOrchestratorEnabled(): boolean {
+  return nativeExperimentEnabled() && !IS_WASM;
+}
 
 const DISPLAY_STATUSES = {
   Stopped: NativeTaskStatus.Stopped,

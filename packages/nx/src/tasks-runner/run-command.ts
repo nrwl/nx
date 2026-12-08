@@ -1,6 +1,6 @@
 import { isErrnoException } from '../utils/is-errno-exception';
 import { readPerfLoggingMode } from '../utils/perf-logging-mode';
-import { nativeExperimentEnabled } from '../utils/native-experiment';
+import { nativeOrchestratorEnabled } from './native-task-orchestrator';
 import { selectPrompt } from '../utils/prompt-helpers';
 import { stripVTControlCharacters } from 'node:util';
 
@@ -265,7 +265,7 @@ async function getTerminalOutputLifeCycle(
     );
 
     const { lifeCycle: tsLifeCycle, printSummary } = (
-      nativeExperimentEnabled()
+      nativeOrchestratorEnabled()
         ? getRustTuiTerminalSummaryLifeCycle
         : getTuiTerminalSummaryLifeCycle
     )({
@@ -417,7 +417,7 @@ async function getTerminalOutputLifeCycle(
 
   if (nxArgs.resolvedOutputStyle === 'summary') {
     return {
-      lifeCycle: nativeExperimentEnabled()
+      lifeCycle: nativeOrchestratorEnabled()
         ? new RustTerminalOutputLifeCycle('summary', tasks)
         : new SummaryTerminalOutputLifeCycle(tasks),
       renderIsDone: Promise.resolve(),
@@ -432,7 +432,7 @@ async function getTerminalOutputLifeCycle(
 
   if (isRunOne) {
     if (useDynamicOutput) {
-      if (nativeExperimentEnabled()) {
+      if (nativeOrchestratorEnabled()) {
         return await createRustDynamicOutputRenderer({
           initiatingProject,
           tasks,
@@ -448,7 +448,7 @@ async function getTerminalOutputLifeCycle(
       });
     }
     return {
-      lifeCycle: nativeExperimentEnabled()
+      lifeCycle: nativeOrchestratorEnabled()
         ? new RustTerminalOutputLifeCycle(
             'runOne',
             tasks,
@@ -468,7 +468,7 @@ async function getTerminalOutputLifeCycle(
     };
   } else {
     if (useDynamicOutput) {
-      if (nativeExperimentEnabled()) {
+      if (nativeOrchestratorEnabled()) {
         return await createRustDynamicOutputRenderer({
           projectNames,
           tasks,
@@ -484,7 +484,7 @@ async function getTerminalOutputLifeCycle(
       });
     } else {
       return {
-        lifeCycle: nativeExperimentEnabled()
+        lifeCycle: nativeOrchestratorEnabled()
           ? new RustTerminalOutputLifeCycle(
               'runMany',
               tasks,
@@ -1271,7 +1271,7 @@ export function constructLifeCycles(
   skipNxCache?: boolean
 ): LifeCycle[] {
   const lifeCycles = [] as LifeCycle[];
-  if (nativeExperimentEnabled()) {
+  if (nativeOrchestratorEnabled()) {
     lifeCycles.push(lifeCycle, new RustLifeCycles({ skipNxCache, nxJson }));
   } else {
     lifeCycles.push(new StoreRunInformationLifeCycle());
@@ -1283,7 +1283,7 @@ export function constructLifeCycles(
       lifeCycles.push(new TaskProfilingLifeCycle(process.env.NX_PROFILE));
     }
   }
-  if (!nativeExperimentEnabled()) {
+  if (!nativeOrchestratorEnabled()) {
     lifeCycles.push(
       new PerformanceLifeCycle(taskGraph, { skipNxCache, nxJson })
     );
