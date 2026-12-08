@@ -59,30 +59,6 @@ export function findCycle(graph: {
 }
 
 /**
- * This function finds all cycles in the graph.
- * @returns a list of unique task ids in all cycles found, or null if no cycle is found.
- */
-export function findCycles(graph: {
-  dependencies: Record<string, Edge[]>;
-  continuousDependencies?: Record<string, Edge[]>;
-}): Set<string> | null {
-  const visited: Record<string, boolean> = {};
-  const cycles = new Set<string>();
-  for (const t of Object.keys(graph.dependencies)) {
-    visited[t] = false;
-  }
-
-  for (const t of Object.keys(graph.dependencies)) {
-    const cycle = _findCycle(graph, t, visited, [t], new Set([t]));
-    if (cycle) {
-      cycle.forEach((t) => cycles.add(t));
-    }
-  }
-
-  return cycles.size ? cycles : null;
-}
-
-/**
  * Tarjan's algorithm, iterative so deep graphs don't overflow the stack.
  * @returns the index of each node's strongly connected component.
  */
@@ -144,8 +120,7 @@ export function stronglyConnectedComponents(
 /**
  * A graph that refuses any edge closing a cycle, kept in a dynamic topological
  * order (Pearce and Kelly) so each check only searches between the two ends.
- * Cycles in the initial edges are condensed: they only block edges among their
- * own members.
+ * Each cycle in the initial edges is condensed into one node.
  */
 export class AcyclicGraph {
   private readonly component: Map<string, number>;
