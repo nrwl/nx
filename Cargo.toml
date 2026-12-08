@@ -1,7 +1,7 @@
 
 [workspace]
 resolver = '2'
-members = ['packages/nx', 'crates/*']
+members = ['packages/nx', 'packages/nx/crates/*']
 
 # swc_ecma_lexer debug-asserts on the JSX stall that release builds loop on
 # (https://github.com/nrwl/nx/issues/37687), so tests would panic before the
