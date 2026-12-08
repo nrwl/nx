@@ -12,10 +12,10 @@
     { "glob": "src/native/index.js" },
     { "glob": "src/native/index.d.ts" },
     { "glob": "src/native/native-bindings.js" },
-    { "glob": "src/native/nx.wasi-browser.js" },
-    { "glob": "src/native/nx.wasi.cjs" },
-    { "glob": "src/native/wasi-worker-browser.mjs" },
-    { "glob": "src/native/wasi-worker.mjs" },
+    {
+      "glob": "src/native/{nx.wasi-browser.js,nx.wasi.cjs,wasi-worker-browser.mjs,wasi-worker.mjs}",
+      "includeIgnoredFiles": true
+    },
     { "glob": "src/native/*.{node,wasm}", "includeIgnoredFiles": true },
     { "glob": "native-packages/*/package.json" },
     {
