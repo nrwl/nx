@@ -440,6 +440,7 @@ public static partial class Analyzer
             {
                 var order = declaredOrder
                     .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
                     .Select((tfm, index) => (tfm, index))
                     .ToDictionary(x => x.tfm, x => x.index, StringComparer.OrdinalIgnoreCase);
 

@@ -567,6 +567,18 @@ public class AnalyzerSmokeTests : IDisposable
         Assert.DoesNotContain(buildInputs, i => i.Contains("nuget.g.props", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void DuplicateTargetFrameworks_KeepTheProject()
+    {
+        var project = WriteProject("Dupes", "<TargetFramework /><TargetFrameworks>net8.0;netstandard2.1;net8.0</TargetFrameworks>");
+
+        var result = AnalyzeWorkspace(project);
+
+        var targets = result.GetProperty("nodesByFile").GetProperty("apps/Dupes/Dupes.csproj").GetProperty("targets");
+        Assert.True(targets.TryGetProperty("build:net8.0", out _));
+        Assert.True(targets.TryGetProperty("build:netstandard2.1", out _));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
