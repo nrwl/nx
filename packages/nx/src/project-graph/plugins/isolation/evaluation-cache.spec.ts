@@ -1522,6 +1522,34 @@ describe('CreateDependenciesCache', () => {
       ).toEqual(dependencies);
     });
 
+    it('should hit again once a file an earlier call processed is deleted', async () => {
+      const a = write('a/index.ts', 'import "b";');
+      const b = write('b/index.ts', 'import "c";');
+      await cache.store(
+        contextOf([a.data, b.data], [a.data, b.data]),
+        dependencies,
+        reads([input, a.path, b.path]),
+        later(),
+        true,
+        ['filesToProcess']
+      );
+      rmSync(b.path);
+      const context = contextOf([a.data], []);
+
+      expect(await cache.lookup(context)).toBeNull();
+      expect(
+        await cache.store(
+          context,
+          dependencies,
+          reads([input]),
+          later(),
+          false,
+          ['filesToProcess']
+        )
+      ).toBe(true);
+      expect(await cache.lookup(context)).toEqual(dependencies);
+    });
+
     it('should not store when a file changed after Nx hashed it', async () => {
       const a = write('a/index.ts', 'import "b";');
       const context = contextOf([a.data], [a.data]);
