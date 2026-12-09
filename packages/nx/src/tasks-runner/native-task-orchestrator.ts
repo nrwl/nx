@@ -51,7 +51,6 @@ import {
   dbCacheEnabled,
   isFatalRemoteCacheError,
   loadRemoteCache,
-  resolveMaxCacheSize,
 } from './cache';
 import { cacheDir } from '../utils/cache-directory';
 import { isNxCloudUsed } from '../utils/nx-cloud-utils';
@@ -317,7 +316,7 @@ export class NativeTaskOrchestrator {
         collectTaskInputs: hasTaskInputSubscribers(),
         workspaceRoot,
         cacheDirectory: cacheDir,
-        maxCacheSize: resolveMaxCacheSize(this.nxJson),
+        nxJson: this.nxJson,
         lifeCycles: {
           runInformationPath: join(cacheDir, 'run.json'),
           command: `${parse(process.argv[1]).name} ${process.argv.slice(2).join(' ')}`,
