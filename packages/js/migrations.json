@@ -82,13 +82,6 @@
       "description": "Add the trustedDependencies and patchedDependencies fields of the root package.json to the inputs of build targets that emit the pruned Bun deploy output (esbuild with generatePackageJson, tsc and swc with generateLockfile, and project or targetDefaults entries replacing the inputs of inferred webpack and rspack builds) in workspaces on bun.lock or the binary bun.lockb, so removing a package from trustedDependencies does not replay a cached output that still trusts it.",
       "implementation": "./dist/src/migrations/update-24-1-0/add-bun-deploy-output-cache-inputs",
       "documentation": "./dist/src/migrations/update-24-1-0/add-bun-deploy-output-cache-inputs.md"
-    },
-    "update-24-2-0-switch-from-tsgo-compiler": {
-      "version": "24.2.0-beta.5",
-      "description": "Switches the deprecated `compiler: 'tsgo'` option of `@nx/js/typescript` in `nx.json` to `tsc` from TypeScript 7. Which `tsc` each project's tasks run depends on how the workspace installs TypeScript, so a generator lists the registrations and an AI prompt checks each project's `tsc` before it switches them.",
-      "implementation": "./dist/src/migrations/update-24-2-0/switch-from-tsgo-compiler",
-      "prompt": "./dist/src/migrations/update-24-2-0/verify-tsc-and-switch.md",
-      "documentation": "./dist/src/migrations/update-24-2-0/switch-from-tsgo-compiler.md"
     }
   },
   "packageJsonUpdates": {

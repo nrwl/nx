@@ -7,7 +7,8 @@ Both skip the `vue-tsc` typecheck target and leave `typecheck` to `@nx/js/typesc
 This migration replaces `compiler: 'tsgo'` with `compiler: 'tsc'` in the `@nx/vite/plugin`
 registrations in `nx.json`, so your targets don't change.
 
-A separate `@nx/js/typescript` migration handles the `compiler: 'tsgo'` option of that plugin.
+This migration doesn't change the `compiler: 'tsgo'` option of `@nx/js/typescript`. To switch it,
+follow [Switch from the `tsgo` compiler](https://nx.dev/docs/kb/typescript-7#switch-from-the-tsgo-compiler).
 
 #### Sample code changes
 
