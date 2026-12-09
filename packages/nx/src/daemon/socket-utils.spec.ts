@@ -293,6 +293,14 @@ describe('serialize', () => {
       expect(decodeMessagePack(payload)).toEqual({ value: 1n });
     });
 
+    it('falls back to JSON, which escapes it, for an unpaired surrogate', () => {
+      vi.stubEnv('NX_USE_BINARY_SERIALIZER', 'true');
+
+      expect(JSON.parse(serialize({ path: 'a\uD800b' }).toString())).toEqual({
+        path: 'a\uD800b',
+      });
+    });
+
     it('falls back to JSON when MessagePack cannot encode the data', () => {
       let deep: unknown = 'leaf';
       for (let i = 0; i < 600; i++) {

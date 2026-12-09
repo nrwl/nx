@@ -146,6 +146,22 @@ describe('MessagePack codec', () => {
     expect(({} as { polluted?: number }).polluted).toBeUndefined();
   });
 
+  it.each([
+    ['a value', { path: 'a\uD800b' }],
+    ['a key', { ['\uDC00'.repeat(40)]: 1 }],
+  ])(
+    'refuses an unpaired surrogate in %s rather than replace it',
+    (_, value) => {
+      expect(() => encodeMessagePack(value)).toThrow(/surrogate/);
+    }
+  );
+
+  it('keeps a surrogate pair', () => {
+    expect(roundTrip({ emoji: '\uD83D\uDE00' })).toEqual({
+      emoji: '\uD83D\uDE00',
+    });
+  });
+
   it('refuses a cycle instead of overflowing the stack', () => {
     const cycle: { self?: unknown } = {};
     cycle.self = cycle;

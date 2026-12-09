@@ -27,6 +27,9 @@ const RETAINED_BUFFER_LIMIT = 1024 * 1024;
 /** Short ASCII strings are copied by hand; `Buffer.write` costs more below this. */
 const INLINE_STRING_LENGTH = 32;
 
+/** `String.prototype.isWellFormed` is ES2024, past the lib this package targets. */
+type WellFormedString = string & { isWellFormed(): boolean };
+
 class Encoder {
   busy = false;
   private buf = Buffer.allocUnsafe(BUFFER_SIZE);
@@ -37,13 +40,13 @@ class Encoder {
     this.busy = true;
     try {
       this.pos = 0;
-      this.strings.clear();
       this.reserve(1);
       this.buf[this.pos++] = MESSAGE_PACK_MARKER;
       this.value(toJson(value, ''), 0);
       return Buffer.from(this.buf.subarray(0, this.pos));
     } finally {
       this.busy = false;
+      this.strings.clear();
       if (this.buf.length > RETAINED_BUFFER_LIMIT) {
         this.buf = Buffer.allocUnsafe(BUFFER_SIZE);
       }
@@ -121,6 +124,14 @@ class Encoder {
         this.pos = p;
         return;
       }
+    }
+
+    // UTF-8 would write a lone surrogate as U+FFFD. Refusing it sends the
+    // message as JSON, which escapes it.
+    if (!(s as WellFormedString).isWellFormed()) {
+      throw new Error(
+        'Cannot encode a string with an unpaired UTF-16 surrogate as MessagePack'
+      );
     }
 
     // Write after the largest header, then move the bytes down if a smaller
