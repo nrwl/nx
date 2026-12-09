@@ -1,6 +1,6 @@
 pub mod console;
 
-use colored::Colorize;
+use colored::{ColoredString, Colorize};
 use std::env;
 use std::fs::create_dir_all;
 use std::io::IsTerminal;
@@ -27,13 +27,22 @@ where
         // Format values from the event's's metadata:
         let metadata = event.metadata();
         let level = *metadata.level();
+        let ansi = writer.has_ansi_escapes();
+        let paint = |text: &str, style: fn(&str) -> ColoredString| {
+            if ansi {
+                style(text).to_string()
+            } else {
+                text.to_string()
+            }
+        };
+        let level_name = level.to_string();
 
         match level {
             Level::TRACE => {
                 write!(
                     &mut writer,
                     "{} {}: ",
-                    format!("{}", metadata.level()).bold().red(),
+                    paint(&level_name, |t| t.bold().red()),
                     metadata.target()
                 )?;
             }
@@ -41,21 +50,34 @@ where
                 write!(
                     &mut writer,
                     "{} {}: ",
-                    format!("{}", metadata.level()).bold().bright_blue(),
+                    paint(&level_name, |t| t.bold().bright_blue()),
                     metadata.target()
                 )?;
             }
 
             Level::WARN => {
-                write!(&mut writer, "\n{} {} ", ">".yellow(), "NX".bold().yellow())?;
+                write!(
+                    &mut writer,
+                    "\n{} {} ",
+                    paint(">", |t| t.yellow()),
+                    paint("NX", |t| t.bold().yellow())
+                )?;
             }
             Level::INFO => {
                 // Match TypeScript logger format: inverse cyan "NX" prefix
-                write!(&mut writer, "\n{} ", " NX ".on_cyan().black().bold())?;
+                write!(
+                    &mut writer,
+                    "\n{} ",
+                    paint(" NX ", |t| t.on_cyan().black().bold())
+                )?;
             }
             Level::ERROR => {
                 // Match TypeScript logger format: inverse red "ERROR" prefix
-                write!(&mut writer, "\n{} ", " ERROR ".on_red().white().bold())?;
+                write!(
+                    &mut writer,
+                    "\n{} ",
+                    paint(" ERROR ", |t| t.on_red().white().bold())
+                )?;
             }
         }
 
@@ -76,7 +98,7 @@ where
 
                 // Skip formatting the fields if the span had no fields.
                 if !fields.is_empty() {
-                    write!(writer, "{{{}}}", fields.bold())?;
+                    write!(writer, "{{{}}}", paint(fields, |t| t.bold()))?;
                 }
                 write!(writer, ": ")?;
             }
@@ -111,8 +133,15 @@ fn enable_logger() {
 }
 
 fn initialize_logger() {
+    let colors = color_supported(
+        |name| env::var_os(name),
+        &env::args().collect::<Vec<_>>(),
+        std::io::stdout().is_terminal(),
+    );
+    // `colored` decides on its own otherwise; each layer's ansi flag still gates it
+    colored::control::set_override(colors);
     let stdout_layer = tracing_subscriber::fmt::layer()
-        .with_ansi(std::io::stdout().is_terminal())
+        .with_ansi(colors)
         .with_writer(std::io::stdout)
         .event_format(NxLogFormatter)
         .with_filter(
@@ -164,6 +193,21 @@ fn initialize_logger() {
     registry.with(file_layer).try_init().ok();
 }
 
+/// `picocolors`' `isColorSupported`, as JS's output decides colors
+fn color_supported(
+    var: impl Fn(&str) -> Option<std::ffi::OsString>,
+    args: &[String],
+    stdout_is_terminal: bool,
+) -> bool {
+    let has_arg = |flag: &str| args.iter().any(|a| a == flag);
+    !(var("NO_COLOR").is_some() || has_arg("--no-color"))
+        && (var("FORCE_COLOR").is_some()
+            || has_arg("--color")
+            || cfg!(windows)
+            || (stdout_is_terminal && var("TERM").is_none_or(|t| t != "dumb"))
+            || var("CI").is_some())
+}
+
 fn tui_logging_layer(
     stderr_is_terminal: bool,
     skip_capability_check: Option<&str>,
@@ -175,6 +219,36 @@ fn tui_logging_layer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colors_logs_as_picocolors_colors_output() {
+        let colors = |vars: &[(&str, &str)], args: &[&str], terminal: bool| {
+            let vars: Vec<(String, String)> = vars
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            color_supported(
+                |name| vars.iter().find(|(k, _)| k == name).map(|(_, v)| v.into()),
+                &args,
+                terminal,
+            )
+        };
+        assert!(!colors(&[("NO_COLOR", "")], &[], true));
+        assert!(!colors(
+            &[("NO_COLOR", "1"), ("FORCE_COLOR", "1")],
+            &[],
+            true
+        ));
+        assert!(!colors(&[], &["--no-color"], true));
+        // Set at all, even to 0, as picocolors reads it
+        assert!(colors(&[("FORCE_COLOR", "0")], &[], false));
+        assert!(colors(&[], &["--color"], false));
+        assert!(colors(&[("CI", "true")], &[], false));
+        assert_eq!(colors(&[("TERM", "dumb")], &[], true), cfg!(windows));
+        assert!(colors(&[], &[], true));
+        assert_eq!(colors(&[], &[], false), cfg!(windows));
+    }
 
     #[test]
     fn filters_invisible_tui_traces_but_preserves_requested_logging() {
