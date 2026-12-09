@@ -110,8 +110,6 @@ pub struct TaskStatic {
     pub direct_output: bool,
     /// What `getReadyWhenInputs` reads, when JSON carries it exactly
     pub ready_when: Option<Arc<ReadyWhenInputs>>,
-    /// The task as `pruneTaskGraph` leaves it, as JSON, where it may batch
-    pub batch_task_json: Option<String>,
 }
 
 /// What a batch's worker is forked with, given where anything may batch

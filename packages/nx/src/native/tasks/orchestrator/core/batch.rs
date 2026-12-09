@@ -1,7 +1,7 @@
 //! Port of `applyFromCacheOrRunBatch` and its waves. `batch_worker` runs the
 //! worker, and `batch_output` renders what it reports.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::native::tasks::types::TaskGraphEdge;
@@ -146,11 +146,18 @@ impl BatchGraph {
 
     /// The `batchTaskGraph` `forkProcessForBatch` sends, as JSON, with each
     /// task's own
+    /// Its tasks as `full_task_graph`, the pruned full task graph's JSON, has them
     fn task_graph_json(
         &self,
         graph: &IndexedTaskGraph,
-        task_json: impl Fn(TaskIdx) -> Option<String>,
+        full_task_graph: &str,
     ) -> Result<String, String> {
+        #[derive(serde::Deserialize)]
+        struct FullTasks<'a> {
+            #[serde(borrow)]
+            tasks: HashMap<String, &'a serde_json::value::RawValue>,
+        }
+        let full: FullTasks = serde_json::from_str(full_task_graph).map_err(|e| e.to_string())?;
         let id = |t: TaskIdx| serde_json::to_string(graph.id(t)).expect("a string");
         let edges = |all: &[Vec<TaskGraphEdge>]| {
             let by_task: Vec<String> = self
@@ -170,9 +177,11 @@ impl BatchGraph {
         };
         let mut tasks = Vec::with_capacity(self.tasks.len());
         for &t in &self.tasks {
-            let json = task_json(t)
-                .ok_or_else(|| format!("{} was not readied to run in a batch", graph.id(t)))?;
-            tasks.push(format!("{}:{json}", id(t)));
+            let json = full
+                .tasks
+                .get(graph.id(t))
+                .ok_or_else(|| format!("{} is not in the full task graph", graph.id(t)))?;
+            tasks.push(format!("{}:{}", id(t), json.get()));
         }
         let roots: Vec<String> = self.roots.iter().map(|&t| id(t)).collect();
         Ok(format!(
@@ -471,7 +480,7 @@ impl Orchestrator {
         )
         .map_err(|e| anyhow::anyhow!(e))?;
         let task_graph = batch
-            .task_graph_json(&self.graph, |t| self.statics[t].batch_task_json.clone())
+            .task_graph_json(&self.graph, &full_task_graph)
             .map_err(|e| anyhow::anyhow!(e))?;
         let message = format!(
             r#"{{"type":0,"executorName":{},"projectGraph":{project_graph},"batchTaskGraph":{task_graph},"fullTaskGraph":{full_task_graph}}}"#,

@@ -161,8 +161,6 @@ pub struct TaskStatic {
     pub command_hash: Option<String>,
     /// `getOwnerTargetForTask`, where it found an atomized target group
     pub env_owner_target: Option<Vec<String>>,
-    /// Whether its output streams as it comes, for its output style
-    pub stream_output: bool,
     /// The options `runTask` combines for a run-commands task, as JSON, when
     /// JSON carries them exactly
     pub run_commands_options: Option<String>,
@@ -173,8 +171,6 @@ pub struct TaskStatic {
     pub direct_output: bool,
     /// What `getReadyWhenInputs` reads, as JSON, with its schema in `readyWhenSchemas`
     pub ready_when_inputs: Option<String>,
-    /// The task as `pruneTaskGraph` leaves it, as JSON, where it may batch
-    pub batch_task_json: Option<String>,
 }
 
 /// A batch `nextBatch` hands JS
@@ -204,9 +200,11 @@ pub struct RunOptions {
 
 #[napi(object)]
 pub struct OrchestratorOptions {
-    pub run: RunOptions,
+    pub options: RunOptions,
     /// The resolved output style
     pub output_style: String,
+    /// The output style as given
+    pub specified_output_style: Option<String>,
     pub workspace_root: String,
     /// `workspaceDataDirectory`, the checkout's own
     pub workspace_data_directory: String,
@@ -224,7 +222,6 @@ pub struct OrchestratorOptions {
     /// `forkedNodeArgv(workerPath)`, which batch workers run
     pub batch_worker_argv: Vec<String>,
     pub bail: bool,
-    pub tui_enabled: bool,
     /// `picocolors`' `isColorSupported`
     pub color_supported: bool,
     pub cache_failures: bool,
@@ -317,6 +314,61 @@ impl<'a> Readiness<'a> {
             .ok()
             .flatten()
             .and_then(|t| t.ready_when.as_ref())
+    }
+}
+
+/// `--batch` and `NX_BATCH_MODE`, as the schedule decides
+fn may_batch(batch: Option<bool>, mode: Option<&str>, prefer_batch: bool) -> bool {
+    batch != Some(false)
+        && mode != Some("false")
+        && (prefer_batch || batch == Some(true) || mode == Some("true"))
+}
+
+/// Whether a task's output streams as it comes, for the run's output style
+struct Streams<'a> {
+    static_style: bool,
+    prints_task_output: bool,
+    tui_enabled: bool,
+    /// `NX_STREAM_OUTPUT`
+    env: Option<String>,
+    initiating_project: Option<&'a str>,
+}
+
+impl Streams<'_> {
+    /// `summary` prints log paths, so only a server streams under it
+    fn of(&self, task: &Task) -> bool {
+        if self.static_style || !(task.is_continuous() || self.prints_task_output) {
+            return false;
+        }
+        // `shouldStreamOutput`
+        if self.tui_enabled {
+            return false;
+        }
+        match self.env.as_deref() {
+            Some("true") => return true,
+            Some("false") => return false,
+            _ => {}
+        }
+        // `longRunningTask`
+        let watch = task.overrides.get("watch");
+        let target = task.target.target.as_str();
+        task.is_continuous()
+            || watch.is_some_and(|w| truthy(w) && w.as_str() != Some("false"))
+            || target.ends_with(":watch")
+            || target.ends_with("-watch")
+            || matches!(target, "serve" | "dev" | "start")
+            || Some(task.target.project.as_str()) == self.initiating_project
+    }
+}
+
+/// `!!value`
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().is_some_and(|n| n != 0.0),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
     }
 }
 
@@ -623,9 +675,26 @@ impl TaskOrchestrator {
             .iter()
             .map(|schema| serde_json::from_str(schema).ok().map(Arc::new))
             .collect();
+        let run = options.options;
+        // `printsTaskOutput` and `printsFullTaskOutput`
+        let prints_task_output = options.output_style != "summary";
+        let prints_full_task_output = prints_task_output
+            && (run.verbose == Some(true) || options.output_style != "static-failures-only");
+        let tui_enabled = std::env::var("NX_TUI").as_deref() == Ok("true");
+        let streams = Streams {
+            static_style: matches!(
+                options.specified_output_style.as_deref(),
+                Some("static" | "static-failures-only")
+            ),
+            prints_task_output,
+            tui_enabled,
+            env: std::env::var("NX_STREAM_OUTPUT").ok(),
+            initiating_project: options.initiating_project.as_deref(),
+        };
         let statics: Vec<core::TaskStatic> = statics
             .into_iter()
-            .map(|s| core::TaskStatic {
+            .zip(&graph.tasks)
+            .map(|(s, task)| core::TaskStatic {
                 ready_when: s
                     .ready_when_inputs
                     .and_then(|json| ReadyWhenInputs::parse(&json, &schemas))
@@ -641,21 +710,15 @@ impl TaskOrchestrator {
                     let mut t = t.into_iter();
                     Some((t.next()?, t.next()))
                 }),
-                stream_output: s.stream_output,
+                stream_output: streams.of(task),
                 run_commands_options: s.run_commands_options,
                 fork_message: s.fork_message,
                 direct_output: s.direct_output,
-                batch_task_json: s.batch_task_json,
             })
             .collect();
         // A forked executor's parent registers its processes and hears its pids
         let forked_executor =
             std::env::var_os("NX_FORKED_TASK_EXECUTOR").is_some_and(|v| !v.is_empty());
-        let run = options.run;
-        // `printsTaskOutput` and `printsFullTaskOutput`
-        let prints_task_output = options.output_style != "summary";
-        let prints_full_task_output = prints_task_output
-            && (run.verbose == Some(true) || options.output_style != "static-failures-only");
         let initiating_task_ids = graph.expand_through_noop(options.initiating_task_ids, |t| {
             project_graph.executor_name(t) == Ok(Some("nx:noop"))
         });
@@ -679,10 +742,13 @@ impl TaskOrchestrator {
                 .map(|(k, v)| (k.to_string_lossy().into(), v.to_string_lossy().into()))
                 .collect(),
         ));
-        // Set where some task may run in a batch
+        let batch_mode = std::env::var("NX_BATCH_MODE").ok();
         let batch_worker = statics
             .iter()
-            .any(|s| s.batch_task_json.is_some())
+            .any(|s| {
+                matches!(s.batch_info, Ok((true, prefer))
+                    if may_batch(run.batch, batch_mode.as_deref(), prefer))
+            })
             .then(|| core::BatchWorker {
                 argv: options.batch_worker_argv,
                 env: core::batch_env(
@@ -698,7 +764,7 @@ impl TaskOrchestrator {
             bail: options.bail,
             do_not_skip_cache: run.skip_nx_cache != Some(true),
             capture_stderr: run.capture_stderr == Some(true),
-            tui_enabled: options.tui_enabled,
+            tui_enabled,
             ci: crate::native::utils::ci::is_ci(),
             prints_task_output,
             prints_full_task_output,
@@ -1153,6 +1219,66 @@ mod tests {
             wait_for: wait_for.map(Into::into),
             inputs: None,
         }
+    }
+
+    #[test]
+    fn batches_only_where_the_schedule_may() {
+        assert!(!may_batch(None, None, false));
+        assert!(may_batch(None, None, true));
+        assert!(may_batch(Some(true), None, false));
+        assert!(!may_batch(Some(false), None, true));
+        assert!(may_batch(None, Some("true"), false));
+        assert!(!may_batch(Some(true), Some("false"), true));
+    }
+
+    #[test]
+    fn streams_output_as_should_stream_output_does() {
+        let streams = Streams {
+            static_style: false,
+            prints_task_output: true,
+            tui_enabled: false,
+            env: None,
+            initiating_project: Some("app"),
+        };
+        let with_watch = |watch: Value| Task {
+            overrides: serde_json::json!({ "watch": watch }),
+            ..task("lib:build", false)
+        };
+        assert!(streams.of(&task("app:build", false)));
+        assert!(!streams.of(&task("lib:build", false)));
+        assert!(streams.of(&task("lib:build", true)));
+        assert!(streams.of(&task("lib:serve", false)));
+        assert!(streams.of(&task("lib:build-watch", false)));
+        assert!(streams.of(&with_watch(Value::Bool(true))));
+        assert!(!streams.of(&with_watch("false".into())));
+        assert!(!streams.of(&with_watch(0.into())));
+        let summary = Streams {
+            prints_task_output: false,
+            ..streams
+        };
+        assert!(!summary.of(&task("app:build", false)));
+        assert!(summary.of(&task("lib:serve", true)));
+        let forced = Streams {
+            env: Some("true".into()),
+            ..summary
+        };
+        assert!(!forced.of(&task("lib:build", false)));
+        let forced = Streams {
+            prints_task_output: true,
+            ..forced
+        };
+        assert!(forced.of(&task("lib:build", false)));
+        let tui = Streams {
+            tui_enabled: true,
+            ..forced
+        };
+        assert!(!tui.of(&task("app:build", false)));
+        let static_style = Streams {
+            static_style: true,
+            tui_enabled: false,
+            ..tui
+        };
+        assert!(!static_style.of(&task("lib:serve", true)));
     }
 
     #[test]
