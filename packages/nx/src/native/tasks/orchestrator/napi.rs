@@ -336,10 +336,11 @@ impl<'a> Readiness<'a> {
     }
 }
 
+type Connections = HashMap<(PathBuf, Option<String>), Arc<Mutex<NxDbConnection>>>;
+static CONNECTIONS: LazyLock<Mutex<Connections>> = LazyLock::new(Default::default);
+
 /// One connection per database for the process, as `db-connection.ts` keeps them
 fn db_connection(directory: PathBuf) -> Result<Arc<Mutex<NxDbConnection>>> {
-    type Connections = HashMap<(PathBuf, Option<String>), Arc<Mutex<NxDbConnection>>>;
-    static CONNECTIONS: LazyLock<Mutex<Connections>> = LazyLock::new(Default::default);
     let name = std::env::var("NX_DB_NAME").ok().filter(|n| !n.is_empty());
     let mut connections = CONNECTIONS.lock().unwrap_or_else(|e| e.into_inner());
     let key = (directory, name);
@@ -352,6 +353,16 @@ fn db_connection(directory: PathBuf) -> Result<Arc<Mutex<NxDbConnection>>> {
     let connection = Arc::clone(&connection);
     connections.insert(key, Arc::clone(&connection));
     Ok(connection)
+}
+
+/// Closes the orchestrators' connections, as `removeDbConnections` closes JS's
+#[napi]
+pub fn close_orchestrator_db_connections() -> anyhow::Result<()> {
+    let connections = std::mem::take(&mut *CONNECTIONS.lock().unwrap_or_else(|e| e.into_inner()));
+    for connection in connections.into_values() {
+        std::mem::take(&mut *connection.lock().unwrap_or_else(|e| e.into_inner())).close()?;
+    }
+    Ok(())
 }
 
 /// `getInvocationAncestorPids`
