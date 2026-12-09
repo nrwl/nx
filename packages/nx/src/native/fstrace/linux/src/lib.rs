@@ -1,8 +1,9 @@
 //! Injected into traced processes through LD_PRELOAD. Wraps libc's open family, `opendir`,
-//! `scandir` and `syscall`, and appends one line per read-open (including one that found
-//! nothing), directory open or existence check to $FSTRACE_OUT. Children inherit the env vars, so the
-//! whole process tree reports into the same file. `fstrace-linux` (src/launcher.rs) runs the
-//! tree under a seccomp filter that catches what bypasses libc. macOS uses `../macos.c`.
+//! `scandir`, `syscall`, the `stat`, `access` and `readlink` families and `rename`, and
+//! appends one line per read-open (including one that found nothing), directory open, path
+//! check or rename target to $FSTRACE_OUT. Children inherit the env vars, so the whole
+//! process tree reports into the same file. `fstrace-linux` (src/launcher.rs) runs the tree
+//! under a seccomp filter that catches what bypasses libc. macOS uses `../macos.c`.
 #![cfg(target_os = "linux")]
 
 mod magic;
@@ -54,12 +55,27 @@ unsafe fn dir_of_fd(fd: c_int, buf: &mut [u8]) -> usize {
         c"/proc/self/fd/%d".as_ptr(),
         fd,
     );
-    let n = libc::readlink(link.as_ptr().cast(), buf.as_mut_ptr().cast(), 4096);
+    let n = raw_readlink(link.as_ptr().cast(), buf.as_mut_ptr().cast(), 4096);
     if n > 0 {
         n as usize
     } else {
         0
     }
+}
+
+/// The shim's own lookups, which the `readlink` it exports would log.
+unsafe fn raw_readlink(path: *const c_char, buf: *mut c_char, size: usize) -> isize {
+    real::syscall(
+        libc::SYS_readlinkat,
+        [
+            libc::AT_FDCWD as libc::c_long,
+            path as libc::c_long,
+            buf as libc::c_long,
+            size as libc::c_long,
+            0,
+            magic::MAGIC as libc::c_long,
+        ],
+    ) as isize
 }
 
 const LISTED: &[u8] = b"!list ";
@@ -175,7 +191,7 @@ unsafe fn fopen_writes(mode: *const c_char) -> bool {
 
 unsafe fn record_exe() {
     let mut buf = [0u8; 4097];
-    let ok = libc::readlink(c"/proc/self/exe".as_ptr(), buf.as_mut_ptr().cast(), 4096) > 0;
+    let ok = raw_readlink(c"/proc/self/exe".as_ptr(), buf.as_mut_ptr().cast(), 4096) > 0;
     if ok {
         record(b"", libc::AT_FDCWD, buf.as_ptr().cast());
     }
@@ -225,20 +241,30 @@ mod real {
         }
         std::mem::transmute::<usize, SyscallFn>(p)(nr, a[0], a[1], a[2], a[3], a[4], a[5])
     }
+    /// The next definition of `name`, usually libc's, or 0 when there is none.
+    pub unsafe fn next(cache: &AtomicUsize, name: &std::ffi::CStr) -> usize {
+        let mut p = cache.load(Ordering::Relaxed);
+        if p == 0 {
+            p = libc::dlsym(libc::RTLD_NEXT, name.as_ptr()) as usize;
+            cache.store(p, Ordering::Relaxed);
+        }
+        p
+    }
+    /// musl 1.2.4 dropped `fopen64`, and its `fopen` was always large-file capable.
     pub unsafe fn fopen(path: *const c_char, mode: *const c_char) -> *mut FILE {
         type FopenFn = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut FILE;
         static REAL: AtomicUsize = AtomicUsize::new(0);
-        let mut p = REAL.load(Ordering::Relaxed);
-        if p == 0 {
-            p = libc::dlsym(libc::RTLD_NEXT, c"fopen64".as_ptr()) as usize;
-            REAL.store(p, Ordering::Relaxed);
-        }
+        #[cfg(target_env = "musl")]
+        let p = next(&REAL, c"fopen");
+        #[cfg(not(target_env = "musl"))]
+        let p = next(&REAL, c"fopen64");
         std::mem::transmute::<usize, FopenFn>(p)(path, mode)
     }
 }
 
-/// libuv checks paths with `syscall(SYS_statx, ...)`, which no libc wrapper sees. Those
-/// checks are logged here and passed on marked. Every other syscall passes through as is.
+/// libuv checks paths with `syscall(SYS_statx, ...)`, which no libc wrapper sees, and the
+/// wrappers in `checks` below pass their calls through here. Path checks are logged and
+/// passed on marked. Every other syscall passes through as is.
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 unsafe fn traced_syscall(nr: libc::c_long, a: [libc::c_long; 6]) -> libc::c_long {
     let probe = if magic::PATH_PROBES.contains(&nr) {
@@ -291,6 +317,15 @@ unsafe fn traced_fopen(path: *const c_char, mode: *const c_char) -> *mut libc::F
         record(b"", libc::AT_FDCWD, path);
     }
     f
+}
+
+/// A rename's target is a file the tree wrote. Renames are not caught by the filter, so one
+/// that bypasses libc goes unrecorded.
+unsafe fn record_rename(result: c_int, dirfd: c_int, path: *const c_char) -> c_int {
+    if result == 0 {
+        record(WRITTEN, dirfd, path);
+    }
+    result
 }
 
 /// libc's own opendir opens the directory without going through `openat` above, which would
@@ -475,5 +510,239 @@ mod exports {
         compare: ScandirCompare,
     ) -> c_int {
         traced_scandir(path, namelist, filter, compare)
+    }
+}
+
+/// glibc and musl turn these into the syscalls the filter catches, which would cost every
+/// program that is not Node a supervisor round trip per check. They go through
+/// `traced_syscall`, so they are logged here and passed on marked.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[allow(unknown_lints, invalid_runtime_symbol_definitions)]
+mod checks {
+    use super::*;
+    use libc::{c_long, c_uint, AT_FDCWD};
+
+    unsafe fn at(nr: c_long, dirfd: c_int, path: *const c_char, a: [c_long; 3]) -> c_long {
+        traced_syscall(nr, [dirfd as c_long, path as c_long, a[0], a[1], a[2], 0])
+    }
+    unsafe fn fstatat_(dirfd: c_int, path: *const c_char, buf: *mut c_void, flags: c_int) -> c_int {
+        at(
+            libc::SYS_newfstatat,
+            dirfd,
+            path,
+            [buf as c_long, flags as c_long, 0],
+        ) as c_int
+    }
+    unsafe fn fstat_(fd: c_int, buf: *mut c_void) -> c_int {
+        fstatat_(fd, c"".as_ptr(), buf, libc::AT_EMPTY_PATH)
+    }
+    unsafe fn readlinkat_(dirfd: c_int, path: *const c_char, buf: *mut c_char, n: usize) -> isize {
+        at(
+            libc::SYS_readlinkat,
+            dirfd,
+            path,
+            [buf as c_long, n as c_long, 0],
+        ) as isize
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn stat(path: *const c_char, buf: *mut c_void) -> c_int {
+        fstatat_(AT_FDCWD, path, buf, 0)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn stat64(path: *const c_char, buf: *mut c_void) -> c_int {
+        fstatat_(AT_FDCWD, path, buf, 0)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn lstat(path: *const c_char, buf: *mut c_void) -> c_int {
+        fstatat_(AT_FDCWD, path, buf, libc::AT_SYMLINK_NOFOLLOW)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn lstat64(path: *const c_char, buf: *mut c_void) -> c_int {
+        fstatat_(AT_FDCWD, path, buf, libc::AT_SYMLINK_NOFOLLOW)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn fstatat(
+        d: c_int,
+        path: *const c_char,
+        buf: *mut c_void,
+        flags: c_int,
+    ) -> c_int {
+        fstatat_(d, path, buf, flags)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn fstatat64(
+        d: c_int,
+        path: *const c_char,
+        buf: *mut c_void,
+        flags: c_int,
+    ) -> c_int {
+        fstatat_(d, path, buf, flags)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn fstat(fd: c_int, buf: *mut c_void) -> c_int {
+        fstat_(fd, buf)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn fstat64(fd: c_int, buf: *mut c_void) -> c_int {
+        fstat_(fd, buf)
+    }
+    // What programs built against glibc before 2.33 call. 64-bit targets have one layout.
+    #[no_mangle]
+    pub unsafe extern "C" fn __xstat(_: c_int, path: *const c_char, buf: *mut c_void) -> c_int {
+        fstatat_(AT_FDCWD, path, buf, 0)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn __xstat64(_: c_int, path: *const c_char, buf: *mut c_void) -> c_int {
+        fstatat_(AT_FDCWD, path, buf, 0)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn __lxstat(_: c_int, path: *const c_char, buf: *mut c_void) -> c_int {
+        fstatat_(AT_FDCWD, path, buf, libc::AT_SYMLINK_NOFOLLOW)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn __lxstat64(_: c_int, path: *const c_char, buf: *mut c_void) -> c_int {
+        fstatat_(AT_FDCWD, path, buf, libc::AT_SYMLINK_NOFOLLOW)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn __fxstatat(
+        _: c_int,
+        d: c_int,
+        path: *const c_char,
+        buf: *mut c_void,
+        flags: c_int,
+    ) -> c_int {
+        fstatat_(d, path, buf, flags)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn __fxstatat64(
+        _: c_int,
+        d: c_int,
+        path: *const c_char,
+        buf: *mut c_void,
+        flags: c_int,
+    ) -> c_int {
+        fstatat_(d, path, buf, flags)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn __fxstat(_: c_int, fd: c_int, buf: *mut c_void) -> c_int {
+        fstat_(fd, buf)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn __fxstat64(_: c_int, fd: c_int, buf: *mut c_void) -> c_int {
+        fstat_(fd, buf)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn statx(
+        d: c_int,
+        path: *const c_char,
+        flags: c_int,
+        mask: c_uint,
+        buf: *mut c_void,
+    ) -> c_int {
+        at(
+            libc::SYS_statx,
+            d,
+            path,
+            [flags as c_long, mask as c_long, buf as c_long],
+        ) as c_int
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn access(path: *const c_char, mode: c_int) -> c_int {
+        at(libc::SYS_faccessat, AT_FDCWD, path, [mode as c_long, 0, 0]) as c_int
+    }
+    /// Flags need faccessat2, Linux 5.8. Before that libc emulates them, so it is asked.
+    #[no_mangle]
+    pub unsafe extern "C" fn faccessat(
+        d: c_int,
+        path: *const c_char,
+        mode: c_int,
+        flags: c_int,
+    ) -> c_int {
+        if flags == 0 {
+            return at(libc::SYS_faccessat, d, path, [mode as c_long, 0, 0]) as c_int;
+        }
+        let r = at(
+            libc::SYS_faccessat2,
+            d,
+            path,
+            [mode as c_long, flags as c_long, 0],
+        ) as c_int;
+        if r == 0 || *errno_location() != libc::ENOSYS {
+            return r;
+        }
+        type FaccessatFn = unsafe extern "C" fn(c_int, *const c_char, c_int, c_int) -> c_int;
+        static REAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        match real::next(&REAL, c"faccessat") {
+            0 => r,
+            p => std::mem::transmute::<usize, FaccessatFn>(p)(d, path, mode, flags),
+        }
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn readlink(path: *const c_char, buf: *mut c_char, n: usize) -> isize {
+        readlinkat_(AT_FDCWD, path, buf, n)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn readlinkat(
+        d: c_int,
+        path: *const c_char,
+        buf: *mut c_char,
+        n: usize,
+    ) -> isize {
+        readlinkat_(d, path, buf, n)
+    }
+}
+
+/// Renames, past the shim to libc. musl before 1.2.4 has no `renameat2`.
+mod renames {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    unsafe fn missing() -> c_int {
+        *errno_location() = libc::ENOSYS;
+        -1
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn rename(from: *const c_char, to: *const c_char) -> c_int {
+        type F = unsafe extern "C" fn(*const c_char, *const c_char) -> c_int;
+        static REAL: AtomicUsize = AtomicUsize::new(0);
+        let r = match real::next(&REAL, c"rename") {
+            0 => missing(),
+            p => std::mem::transmute::<usize, F>(p)(from, to),
+        };
+        record_rename(r, libc::AT_FDCWD, to)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn renameat(
+        fd: c_int,
+        from: *const c_char,
+        to_fd: c_int,
+        to: *const c_char,
+    ) -> c_int {
+        type F = unsafe extern "C" fn(c_int, *const c_char, c_int, *const c_char) -> c_int;
+        static REAL: AtomicUsize = AtomicUsize::new(0);
+        let r = match real::next(&REAL, c"renameat") {
+            0 => missing(),
+            p => std::mem::transmute::<usize, F>(p)(fd, from, to_fd, to),
+        };
+        record_rename(r, to_fd, to)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn renameat2(
+        fd: c_int,
+        from: *const c_char,
+        to_fd: c_int,
+        to: *const c_char,
+        flags: libc::c_uint,
+    ) -> c_int {
+        type F =
+            unsafe extern "C" fn(c_int, *const c_char, c_int, *const c_char, libc::c_uint) -> c_int;
+        static REAL: AtomicUsize = AtomicUsize::new(0);
+        let r = match real::next(&REAL, c"renameat2") {
+            0 => missing(),
+            p => std::mem::transmute::<usize, F>(p)(fd, from, to_fd, to, flags),
+        };
+        record_rename(r, to_fd, to)
     }
 }
