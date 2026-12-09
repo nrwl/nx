@@ -87,12 +87,14 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
             .collect()
     };
     let field = |id: &str, key: &str| tasks[id][key].as_str().unwrap().to_string();
-    // Each end is the stamp JS was handed: `setEndTime`'s, else its post-run's
+    // Each end is the stamp JS was handed: a stopped task's, else its post-run's
     for id in ids {
-        let set_end = payloads("setEndTime")
+        let set_end = ["endTasks", "postRunSteps"]
             .into_iter()
-            .find(|p| p["taskId"] == id)
-            .map(|p| p["endTime"].as_f64().unwrap());
+            .flat_map(payloads)
+            .flat_map(|p| p["times"].as_array().cloned().unwrap_or_default())
+            .find(|t| t["taskId"] == id)
+            .map(|t| t["endTime"].as_f64().unwrap());
         let post_run = payloads("postRunSteps")
             .into_iter()
             .find(|p| {
