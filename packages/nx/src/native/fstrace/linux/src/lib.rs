@@ -1,7 +1,7 @@
 //! Injected into traced processes through LD_PRELOAD. Wraps libc's open family, `opendir`,
-//! `scandir`, `syscall`, the `stat`, `access` and `readlink` families and `rename`, and
-//! appends one line per read-open (including one that found nothing), directory open, path
-//! check or rename target to $FSTRACE_OUT. Children inherit the env vars, so the whole
+//! `scandir`, `syscall`, the `stat`, `access`, `readlink` and `realpath` families and
+//! `rename`, and appends one line per read-open (including one that found nothing), directory
+//! open, path check or rename target to $FSTRACE_OUT. Children inherit the env vars, so the whole
 //! process tree reports into the same file. `fstrace-linux` (src/launcher.rs) runs the tree
 //! under a seccomp filter that catches what bypasses libc. macOS uses `../macos.c`.
 #![cfg(target_os = "linux")]
@@ -9,12 +9,42 @@
 mod magic;
 
 use libc::{c_char, c_int, c_void};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
 
 const BUF: usize = 4096 * 2 + 2;
 const UNINIT: i32 = -1;
 const DISABLED: i32 = -2;
 static LOG_FD: AtomicI32 = AtomicI32::new(UNINIT);
+static LOG_CHECKED_AT: AtomicI64 = AtomicI64::new(0);
+
+/// Nx removes the log when the worker exits. A process that outlives it, such as a build
+/// tool's daemon, stops logging within a second instead of appending to the removed file for
+/// the rest of its life.
+unsafe fn log_removed(fd: c_int) -> bool {
+    let mut now: libc::timespec = std::mem::zeroed();
+    libc::clock_gettime(libc::CLOCK_MONOTONIC_COARSE, &mut now);
+    if LOG_CHECKED_AT.swap(now.tv_sec, Ordering::Relaxed) == now.tv_sec {
+        return false;
+    }
+    let mut st: libc::stat = std::mem::zeroed();
+    let ok = real::syscall(
+        libc::SYS_newfstatat,
+        [
+            fd as libc::c_long,
+            c"".as_ptr() as libc::c_long,
+            &mut st as *mut libc::stat as libc::c_long,
+            libc::AT_EMPTY_PATH as libc::c_long,
+            0,
+            magic::MAGIC as libc::c_long,
+        ],
+    ) == 0;
+    if !ok || st.st_nlink > 0 {
+        return false;
+    }
+    // Left open: another thread may be writing to it, and a reused fd would take its lines.
+    LOG_FD.store(DISABLED, Ordering::Relaxed);
+    true
+}
 
 unsafe fn log_fd() -> c_int {
     let fd = LOG_FD.load(Ordering::Relaxed);
@@ -73,7 +103,7 @@ unsafe fn raw_readlink(path: *const c_char, buf: *mut c_char, size: usize) -> is
             buf as libc::c_long,
             size as libc::c_long,
             0,
-            magic::MAGIC as libc::c_long,
+            0,
         ],
     ) as isize
 }
@@ -94,6 +124,10 @@ unsafe fn record(prefix: &[u8], dirfd: c_int, path: *const c_char) {
         return;
     }
     let saved_errno = *errno_location();
+    if log_removed(fd) {
+        *errno_location() = saved_errno;
+        return;
+    }
     // The longest prefix, a 4096-byte base, `/`, a 4096-byte path and `\n`.
     let mut buf = [0u8; BUF + WRITTEN.len()];
     let line = assemble(&mut buf, prefix, dirfd, path).unwrap_or(UNRECORDABLE);
@@ -536,13 +570,20 @@ mod checks {
     unsafe fn fstat_(fd: c_int, buf: *mut c_void) -> c_int {
         fstatat_(fd, c"".as_ptr(), buf, libc::AT_EMPTY_PATH)
     }
+    /// The filter does not catch `readlink`, so it is logged here and needs no mark.
     unsafe fn readlinkat_(dirfd: c_int, path: *const c_char, buf: *mut c_char, n: usize) -> isize {
-        at(
-            libc::SYS_readlinkat,
-            dirfd,
-            path,
-            [buf as c_long, n as c_long, 0],
-        ) as isize
+        if !path.is_null() && *path != 0 {
+            record(PROBED, dirfd, path);
+        }
+        let a = [
+            dirfd as c_long,
+            path as c_long,
+            buf as c_long,
+            n as c_long,
+            0,
+            0,
+        ];
+        real::syscall(libc::SYS_readlinkat, a) as isize
     }
 
     #[no_mangle]
@@ -744,5 +785,73 @@ mod renames {
             p => std::mem::transmute::<usize, F>(p)(fd, from, to_fd, to, flags),
         };
         record_rename(r, to_fd, to)
+    }
+}
+
+/// glibc's `realpath` reads each symlink past the shim's `readlink`. Every prefix of the path
+/// is logged as checked, as Node's own `realpath` does, so re-pointing any link along it is
+/// a change.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+mod realpaths {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    unsafe fn record_prefixes(path: *const c_char) {
+        if path.is_null() || *path == 0 {
+            return;
+        }
+        let len = libc::strlen(path);
+        let mut buf = [0u8; 4097];
+        if len < buf.len() {
+            std::ptr::copy_nonoverlapping(path.cast::<u8>(), buf.as_mut_ptr(), len);
+            for i in 1..len {
+                if buf[i] == b'/' && buf[i - 1] != b'/' {
+                    buf[i] = 0;
+                    record(PROBED, libc::AT_FDCWD, buf.as_ptr().cast());
+                    buf[i] = b'/';
+                }
+            }
+        }
+        record(PROBED, libc::AT_FDCWD, path);
+    }
+
+    unsafe fn missing() -> *mut c_char {
+        *errno_location() = libc::ENOSYS;
+        std::ptr::null_mut()
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn realpath(path: *const c_char, out: *mut c_char) -> *mut c_char {
+        type F = unsafe extern "C" fn(*const c_char, *mut c_char) -> *mut c_char;
+        static REAL: AtomicUsize = AtomicUsize::new(0);
+        record_prefixes(path);
+        match real::next(&REAL, c"realpath") {
+            0 => missing(),
+            p => std::mem::transmute::<usize, F>(p)(path, out),
+        }
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn __realpath_chk(
+        path: *const c_char,
+        out: *mut c_char,
+        size: usize,
+    ) -> *mut c_char {
+        type F = unsafe extern "C" fn(*const c_char, *mut c_char, usize) -> *mut c_char;
+        static REAL: AtomicUsize = AtomicUsize::new(0);
+        record_prefixes(path);
+        match real::next(&REAL, c"__realpath_chk") {
+            0 => missing(),
+            p => std::mem::transmute::<usize, F>(p)(path, out, size),
+        }
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn canonicalize_file_name(path: *const c_char) -> *mut c_char {
+        type F = unsafe extern "C" fn(*const c_char) -> *mut c_char;
+        static REAL: AtomicUsize = AtomicUsize::new(0);
+        record_prefixes(path);
+        match real::next(&REAL, c"canonicalize_file_name") {
+            0 => missing(),
+            p => std::mem::transmute::<usize, F>(p)(path),
+        }
     }
 }
