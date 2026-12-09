@@ -48,6 +48,7 @@ import {
 import { readPerfLoggingMode } from '../utils/perf-logging-mode';
 import { workspaceRoot } from '../utils/workspace-root';
 import {
+  dbCacheEnabled,
   isFatalRemoteCacheError,
   loadRemoteCache,
   resolveMaxCacheSize,
@@ -271,6 +272,8 @@ export class NativeTaskOrchestrator {
     private readonly fullTaskGraph: TaskGraph = taskGraph,
     private readonly hashingDeferredTaskIds?: ReadonlySet<string>
   ) {
+    // For its NX_REJECT_UNKNOWN_LOCAL_CACHE warning, as getCache calls it
+    dbCacheEnabled();
     const nativeHashing = nativeHashingOf(hasher);
     const graph = toOrchestratorTaskGraph(taskGraph);
     const statics = Object.keys(graph.tasks).map((id) =>
