@@ -144,7 +144,7 @@ impl Orchestrator {
             Err(CombineError::Unmirrored(reason)) => return cannot_run(&reason),
         };
         for warning in &warnings {
-            tracing::warn!("{warning}");
+            tracing::debug!("{warning}");
         }
         Ok(data)
     }

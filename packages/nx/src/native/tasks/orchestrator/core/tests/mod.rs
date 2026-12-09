@@ -1115,7 +1115,7 @@ fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
     tokio::task::LocalSet::new().block_on(&runtime, future)
 }
 
-/// The `tracing` warnings and errors on this thread while its guard lives
+/// The `tracing` debug messages on this thread while its guard lives
 #[derive(Clone, Default)]
 struct Traced(Arc<Mutex<Vec<u8>>>);
 
@@ -1124,7 +1124,7 @@ impl Traced {
         let traced = self.clone();
         tracing::subscriber::set_default(
             tracing_subscriber::fmt()
-                .with_max_level(tracing::Level::WARN)
+                .with_max_level(tracing::Level::DEBUG)
                 .without_time()
                 .with_level(false)
                 .with_target(false)
