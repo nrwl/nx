@@ -27,8 +27,8 @@ use crate::native::pseudo_terminal::pseudo_terminal::{
     PseudoTerminal, PseudoTerminalOptions, PtyOutput,
 };
 use crate::native::pseudo_terminal::utf8_carry::Utf8Carry;
-use crate::native::tasks::orchestrator::terminal;
 use crate::native::tasks::readiness::LogMatcher;
+use crate::native::terminal;
 
 use super::super::graph::TaskIdx;
 use super::super::host::RunOutcome;

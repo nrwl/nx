@@ -33,11 +33,12 @@ use super::host::{Display, Host, OrchestratorTaskResult};
 use super::life_cycles::{
     CommandEnd, LifeCycleSet, LifeCyclesOptions, PerformanceEnv, PerformanceSummary,
 };
-use super::terminal::{self, Entry};
+use super::output::{self, Entry};
 use super::terminal_tui_summary::{SummaryStatuses, TuiSummary};
 use crate::native::tasks::running_tasks_service::RunningTasksService;
 use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::tasks::types::TaskTarget;
+use crate::native::terminal;
 use crate::native::tui::components::tasks_list::TaskStatus as TuiTaskStatus;
 use crate::native::tui::lifecycle::AppLifeCycle;
 use nx_js_value::JsValue;
@@ -90,7 +91,7 @@ impl Host for TsfnHost {
 
     fn terminal(&self, entry: Entry<'_>) {
         if !self.tui {
-            terminal::send(terminal::render(entry, self.colors));
+            terminal::send(output::render(entry, self.colors));
         }
     }
 

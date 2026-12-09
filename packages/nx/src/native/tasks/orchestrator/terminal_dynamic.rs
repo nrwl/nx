@@ -8,10 +8,11 @@ use std::time::{Duration, Instant};
 use napi_derive::napi;
 
 use super::host::TaskStatus;
-use super::terminal::{
-    self, CROSS, ELLIPSIS, EOL, EXTENDED_LEFT_PAD, FAILED_TO_PRINT, LEFT_PAD, NEXT_TRACK, Out,
-    SPACER, TICK, parse_status,
+use super::output::{
+    self, CROSS, ELLIPSIS, EXTENDED_LEFT_PAD, FAILED_TO_PRINT, LEFT_PAD, NEXT_TRACK, Out, SPACER,
+    TICK, parse_status,
 };
+use crate::native::terminal::{self, EOL};
 
 /// cli-spinners' `dots`
 const DOTS: [&str; 10] = [
@@ -556,7 +557,7 @@ impl State {
         if rows.len() > 1 {
             let text = out.paint("cyan", &format!("Running {}", self.options.targets));
             let mut lines = vec![out.nx_prefix("cyan", &text)];
-            lines.extend(terminal::override_rows(
+            lines.extend(output::override_rows(
                 out,
                 &self.options.override_lines,
                 "cyan",
@@ -602,7 +603,7 @@ impl State {
                 &format!("Successfully ran {}", self.options.targets),
             );
             let mut lines = vec![out.nx_prefix("green", &format!("{text}{time}"))];
-            lines.extend(terminal::override_rows(
+            lines.extend(output::override_rows(
                 out,
                 &self.options.override_lines,
                 "green",
@@ -613,7 +614,7 @@ impl State {
         }
         let text = out.paint("red", &format!("Ran {}", self.options.targets));
         let mut rows = vec![out.nx_prefix("red", &format!("{text}{time}"))];
-        rows.extend(terminal::override_rows(
+        rows.extend(output::override_rows(
             out,
             &self.options.override_lines,
             "red",
@@ -676,7 +677,7 @@ impl State {
             };
             rows.extend([String::new(), out.paint("dim", &line)]);
         }
-        rows.extend(terminal::view_logs(
+        rows.extend(output::view_logs(
             out,
             self.failed.len(),
             self.options.view_logs,
@@ -782,7 +783,7 @@ impl State {
                 &format!("Successfully ran {}", self.options.targets),
             );
             let mut lines = vec![out.nx_prefix("green", &format!("{text}{time}"))];
-            lines.extend(terminal::override_rows(
+            lines.extend(output::override_rows(
                 out,
                 &self.options.override_lines,
                 "green",
@@ -806,7 +807,7 @@ impl State {
         }
         let text = out.paint("red", &text);
         let mut lines = vec![out.nx_prefix("red", &format!("{text}{time}"))];
-        lines.extend(terminal::override_rows(
+        lines.extend(output::override_rows(
             out,
             &self.options.override_lines,
             "red",
@@ -846,7 +847,7 @@ impl State {
                 )
             });
         }
-        lines.extend(terminal::view_logs(
+        lines.extend(output::view_logs(
             out,
             self.failures,
             self.options.view_logs,

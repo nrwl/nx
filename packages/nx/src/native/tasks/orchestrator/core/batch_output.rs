@@ -6,9 +6,10 @@ use std::borrow::Cow;
 use serde::Deserialize;
 
 use super::super::host::{BatchEnd, BatchFold, BatchTaskReport, TaskResult, TaskStatus};
-use super::super::terminal::{Entry, OpenFile};
+use super::super::output::Entry;
 use super::Orchestrator;
 use super::batch::BatchGraph;
+use crate::native::terminal::OpenFile;
 
 /// A `CompleteTask` message
 #[derive(Deserialize)]
