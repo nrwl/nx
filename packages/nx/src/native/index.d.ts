@@ -1809,7 +1809,10 @@ export interface OrchestratorOptions {
   /** `initiatingProject` */
   initiatingProject?: string
   hashingDeferredTaskIds: Array<string>
-  /** Where it differs from `graph`, as on an agent: tasks here may wait on its producers */
+  /**
+   * Where it differs from `graph`, as on an agent, has a ready edge, and
+   * `hashGraph` cannot stand in for it: tasks here may wait on its producers
+   */
   fullTaskGraph?: TaskGraph
   /** `getReadyWhenWait` per producer a task here waits on */
   producerWaits: Record<string, ProducerWait>

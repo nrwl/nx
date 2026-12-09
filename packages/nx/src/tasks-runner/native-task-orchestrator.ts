@@ -261,7 +261,11 @@ export class NativeTaskOrchestrator {
         initiatingProject: this.initiatingProject ?? undefined,
         hashingDeferredTaskIds: [...(hashingDeferredTaskIds ?? [])],
         fullTaskGraph:
-          fullTaskGraph === taskGraph
+          fullTaskGraph === taskGraph ||
+          nativeHashing ||
+          !Object.values(fullTaskGraph.continuousDependencies).some((edges) =>
+            edges.some((e) => e.waitFor === 'ready')
+          )
             ? undefined
             : toOrchestratorTaskGraph(fullTaskGraph),
         producerWaits,
