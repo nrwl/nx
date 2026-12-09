@@ -208,6 +208,8 @@ pub struct OrchestratorOptions {
     /// The resolved output style
     pub output_style: String,
     pub workspace_root: String,
+    /// `workspaceDataDirectory`, the checkout's own
+    pub workspace_data_directory: String,
     /// `sharedWorkspaceDataDirectory(workspaceRoot)`, where task history and the cache index live
     pub shared_workspace_data_directory: String,
     /// `cacheDir`
@@ -544,10 +546,7 @@ impl TaskOrchestrator {
         let summary = tui_summary.map(TuiSummary::marks);
         let cwd = std::env::current_dir()?;
         // The checkout's own, as `getLocalDbConnection`, and the shared one, as `getDbConnection`
-        let db = db_connection(crate::native::utils::socket_path::workspace_data_directory(
-            &options.workspace_root,
-            None,
-        ))?;
+        let db = db_connection(options.workspace_data_directory.into())?;
         let js_rows = RunningTasksService::new(&External::new(Arc::clone(&db)))
             .map_err(|e| Error::from_reason(e.to_string()))?;
         let history_db = db_connection(options.shared_workspace_data_directory.into())?;
