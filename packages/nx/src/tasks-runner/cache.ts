@@ -66,10 +66,7 @@ export function dbCacheEnabled() {
 }
 
 // Do not change the order of these arguments as this function is used by nx cloud
-export function getCache(
-  options: DefaultTasksRunnerOptions,
-  lazyLocalCache = false
-): DbCache | Cache {
+export function getCache(options: DefaultTasksRunnerOptions): DbCache | Cache {
   const nxJson = readNxJson();
   return dbCacheEnabled()
     ? new DbCache({
@@ -77,7 +74,6 @@ export function getCache(
         nxCloudRemoteCache: isNxCloudUsed(nxJson) ? options.remoteCache : null,
         skipRemoteCache: options.skipRemoteCache,
         parallel: options.parallel,
-        lazyLocalCache,
       })
     : new Cache(options);
 }
@@ -152,16 +148,13 @@ async function mapWithConcurrency<T>(
 
 export class DbCache {
   private nxJson = readNxJson();
-  private localCache?: NxCache;
-  private get cache(): NxCache {
-    return (this.localCache ??= new NxCache(
-      workspaceRoot,
-      cacheDir,
-      getDbConnection(),
-      undefined,
-      resolveMaxCacheSize(this.nxJson)
-    ));
-  }
+  private cache = new NxCache(
+    workspaceRoot,
+    cacheDir,
+    getDbConnection(),
+    undefined,
+    resolveMaxCacheSize(this.nxJson)
+  );
 
   private remoteCache: RemoteCacheV2 | null = null;
   private remoteCachePromise?: Promise<RemoteCacheV2 | null>;
@@ -173,15 +166,8 @@ export class DbCache {
       nxCloudRemoteCache: RemoteCache | null | undefined;
       skipRemoteCache?: boolean;
       parallel?: number;
-      /** The native task orchestrator opens its own */
-      lazyLocalCache?: boolean;
     }
-  ) {
-    // Eager otherwise, so a bad cache config fails before any task runs
-    if (!options.lazyLocalCache) {
-      void this.cache;
-    }
-  }
+  ) {}
 
   async init() {
     // This should be cheap because we've already loaded
@@ -383,126 +369,13 @@ export class DbCache {
     return this.cache.getTaskOutputsPath(getTaskHash(task));
   }
 
-  async getRemoteCache(): Promise<RemoteCacheV2 | null> {
+  private async getRemoteCache(): Promise<RemoteCacheV2 | null> {
     if (this.remoteCachePromise) {
       return this.remoteCachePromise;
     }
 
-    this.remoteCachePromise = this._getRemoteCache();
+    this.remoteCachePromise = loadRemoteCache(this.options);
     return this.remoteCachePromise;
-  }
-
-  private async _getRemoteCache(): Promise<RemoteCacheV2 | null> {
-    if (this.options.skipRemoteCache) {
-      output.warn({
-        title: 'Remote Cache Disabled',
-        bodyLines: [
-          'Nx will continue running, but nothing will be written or read from the remote cache.',
-        ],
-      });
-      return null;
-    }
-
-    const nxJson = readNxJson();
-    if (isNxCloudUsed(nxJson)) {
-      const options = getCloudOptions();
-      try {
-        const { nxCloudClient } = await verifyOrUpdateNxCloudClient(options);
-        if (nxCloudClient.getRemoteCache) {
-          return nxCloudClient.getRemoteCache();
-        } else if (this.options.nxCloudRemoteCache) {
-          // old nx cloud instance
-          return await RemoteCacheV2.fromCacheV1(
-            this.options.nxCloudRemoteCache
-          );
-        }
-      } catch (e) {
-        if (e instanceof NxCloudClientUnavailableError) {
-          output.warn({
-            title:
-              'No existing Nx Cloud client and failed to download new version.',
-            bodyLines: [
-              'Nx will continue running, but nothing will be written or read from the remote cache.',
-            ],
-          });
-        } else {
-          throw e;
-        }
-      }
-    }
-
-    return (
-      (await this.getS3Cache()) ??
-      (await this.getSharedCache()) ??
-      (await this.getGcsCache()) ??
-      (await this.getAzureCache()) ??
-      this.getHttpCache() ??
-      null
-    );
-  }
-
-  private async getS3Cache(): Promise<RemoteCacheV2 | null> {
-    const cache = await this.resolveRemoteCache('@nx/s3-cache');
-    if (cache) return cache;
-    return this.resolveRemoteCache('@nx/powerpack-s3-cache');
-  }
-
-  private async getSharedCache(): Promise<RemoteCacheV2 | null> {
-    const cache = await this.resolveRemoteCache('@nx/shared-fs-cache');
-    if (cache) return cache;
-    return this.resolveRemoteCache('@nx/powerpack-shared-fs-cache');
-  }
-
-  private async getGcsCache(): Promise<RemoteCacheV2 | null> {
-    const cache = await this.resolveRemoteCache('@nx/gcs-cache');
-    if (cache) return cache;
-    return this.resolveRemoteCache('@nx/powerpack-gcs-cache');
-  }
-
-  private async getAzureCache(): Promise<RemoteCacheV2 | null> {
-    const cache = await this.resolveRemoteCache('@nx/azure-cache');
-    if (cache) return cache;
-    return this.resolveRemoteCache('@nx/powerpack-azure-cache');
-  }
-
-  private getHttpCache(): RemoteCacheV2 | null {
-    if (process.env.NX_SELF_HOSTED_REMOTE_CACHE_SERVER) {
-      if (IS_WASM) {
-        logger.warn(
-          'The HTTP remote cache is not yet supported in the wasm build of Nx.'
-        );
-        return null;
-      }
-      // The cache request runs in Rust (reqwest), which honors
-      // NODE_TLS_REJECT_UNAUTHORIZED but bypasses Node's TLS stack, so Node's own
-      // insecure-TLS warning never fires for it. Re-emit Node's warning here.
-      if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
-        process.emitWarning(
-          "Setting the NODE_TLS_REJECT_UNAUTHORIZED environment variable to '0' makes TLS connections and HTTPS requests insecure by disabling certificate verification."
-        );
-      }
-      return new HttpRemoteCache();
-    }
-    return null;
-  }
-
-  private async resolveRemoteCache(pkg: string): Promise<RemoteCacheV2 | null> {
-    let getRemoteCache = null;
-    try {
-      getRemoteCache = (await handleImport(this.resolvePackage(pkg)))
-        .getRemoteCache;
-    } catch {
-      return null;
-    }
-    return getRemoteCache();
-  }
-
-  private resolvePackage(pkg: string) {
-    return resolveInstalledPackage(pkg, [
-      process.cwd(),
-      workspaceRoot,
-      __dirname,
-    ]);
   }
 
   private assertCacheIsValid() {
@@ -525,6 +398,120 @@ export class DbCache {
       });
     }
   }
+}
+
+/** The remote cache Nx is set up with, if any */
+export async function loadRemoteCache(options: {
+  nxCloudRemoteCache: RemoteCache | null | undefined;
+  skipRemoteCache?: boolean;
+}): Promise<RemoteCacheV2 | null> {
+  if (options.skipRemoteCache) {
+    output.warn({
+      title: 'Remote Cache Disabled',
+      bodyLines: [
+        'Nx will continue running, but nothing will be written or read from the remote cache.',
+      ],
+    });
+    return null;
+  }
+
+  const nxJson = readNxJson();
+  if (isNxCloudUsed(nxJson)) {
+    const cloudOptions = getCloudOptions();
+    try {
+      const { nxCloudClient } = await verifyOrUpdateNxCloudClient(cloudOptions);
+      if (nxCloudClient.getRemoteCache) {
+        return nxCloudClient.getRemoteCache();
+      } else if (options.nxCloudRemoteCache) {
+        // old nx cloud instance
+        return await RemoteCacheV2.fromCacheV1(options.nxCloudRemoteCache);
+      }
+    } catch (e) {
+      if (e instanceof NxCloudClientUnavailableError) {
+        output.warn({
+          title:
+            'No existing Nx Cloud client and failed to download new version.',
+          bodyLines: [
+            'Nx will continue running, but nothing will be written or read from the remote cache.',
+          ],
+        });
+      } else {
+        throw e;
+      }
+    }
+  }
+
+  return (
+    (await getS3Cache()) ??
+    (await getSharedCache()) ??
+    (await getGcsCache()) ??
+    (await getAzureCache()) ??
+    getHttpCache() ??
+    null
+  );
+}
+
+async function getS3Cache(): Promise<RemoteCacheV2 | null> {
+  const cache = await resolveRemoteCache('@nx/s3-cache');
+  if (cache) return cache;
+  return resolveRemoteCache('@nx/powerpack-s3-cache');
+}
+
+async function getSharedCache(): Promise<RemoteCacheV2 | null> {
+  const cache = await resolveRemoteCache('@nx/shared-fs-cache');
+  if (cache) return cache;
+  return resolveRemoteCache('@nx/powerpack-shared-fs-cache');
+}
+
+async function getGcsCache(): Promise<RemoteCacheV2 | null> {
+  const cache = await resolveRemoteCache('@nx/gcs-cache');
+  if (cache) return cache;
+  return resolveRemoteCache('@nx/powerpack-gcs-cache');
+}
+
+async function getAzureCache(): Promise<RemoteCacheV2 | null> {
+  const cache = await resolveRemoteCache('@nx/azure-cache');
+  if (cache) return cache;
+  return resolveRemoteCache('@nx/powerpack-azure-cache');
+}
+
+function getHttpCache(): RemoteCacheV2 | null {
+  if (process.env.NX_SELF_HOSTED_REMOTE_CACHE_SERVER) {
+    if (IS_WASM) {
+      logger.warn(
+        'The HTTP remote cache is not yet supported in the wasm build of Nx.'
+      );
+      return null;
+    }
+    // The cache request runs in Rust (reqwest), which honors
+    // NODE_TLS_REJECT_UNAUTHORIZED but bypasses Node's TLS stack, so Node's own
+    // insecure-TLS warning never fires for it. Re-emit Node's warning here.
+    if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
+      process.emitWarning(
+        "Setting the NODE_TLS_REJECT_UNAUTHORIZED environment variable to '0' makes TLS connections and HTTPS requests insecure by disabling certificate verification."
+      );
+    }
+    return new HttpRemoteCache();
+  }
+  return null;
+}
+
+async function resolveRemoteCache(pkg: string): Promise<RemoteCacheV2 | null> {
+  let getRemoteCache = null;
+  try {
+    getRemoteCache = (await handleImport(resolvePackage(pkg))).getRemoteCache;
+  } catch {
+    return null;
+  }
+  return getRemoteCache();
+}
+
+function resolvePackage(pkg: string) {
+  return resolveInstalledPackage(pkg, [
+    process.cwd(),
+    workspaceRoot,
+    __dirname,
+  ]);
 }
 
 /**

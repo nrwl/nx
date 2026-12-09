@@ -48,12 +48,12 @@ import {
 import { readPerfLoggingMode } from '../utils/perf-logging-mode';
 import { workspaceRoot } from '../utils/workspace-root';
 import {
-  DbCache,
-  getCache,
   isFatalRemoteCacheError,
+  loadRemoteCache,
   resolveMaxCacheSize,
 } from './cache';
 import { cacheDir } from '../utils/cache-directory';
+import { isNxCloudUsed } from '../utils/nx-cloud-utils';
 import { shareTerminal, unshareTerminal } from './native-terminal';
 import type {
   DefaultTasksRunnerOptions,
@@ -179,15 +179,6 @@ function remoteCacheFailure(e: unknown): { error: string } {
   return { error: errorMessage(e) };
 }
 
-// This orchestrator never runs on WASM, the only place the cache isn't DbCache
-function dbCache(options: DefaultTasksRunnerOptions): DbCache {
-  const cache = getCache(options, true);
-  if (!(cache instanceof DbCache)) {
-    throw new Error('The native task orchestrator needs the database cache.');
-  }
-  return cache;
-}
-
 const PERF_LOGGING = readPerfLoggingMode().enabled;
 
 /** Rust's times for batch tasks and tasks Rust stopped; `startTime` only once a batch reported it */
@@ -241,7 +232,6 @@ export class NativeTaskOrchestrator {
   private readonly projects = readProjectsConfigurationFromProjectGraph(
     this.projectGraph
   ).projects;
-  private readonly cache = dbCache(this.options);
   private remoteCache: RemoteCacheV2 | null = null;
   private readonly taskDetails = getTaskDetails();
   private readonly forkedProcessTaskRunner = new ForkedProcessTaskRunner(
@@ -960,7 +950,12 @@ export class NativeTaskOrchestrator {
     },
 
     init: async () => {
-      this.remoteCache = await this.cache.getRemoteCache();
+      this.remoteCache = await loadRemoteCache({
+        nxCloudRemoteCache: isNxCloudUsed(this.nxJson)
+          ? this.options.remoteCache
+          : null,
+        skipRemoteCache: this.options.skipRemoteCache,
+      });
       return {
         remoteCache: !this.remoteCache
           ? null

@@ -1,6 +1,5 @@
 import type { Mock } from 'vitest';
 import type { Task } from '../config/task-graph';
-import { NxCache } from '../native';
 import { output } from '../utils/output';
 import {
   DbCache,
@@ -107,24 +106,6 @@ describe('remote cache failures', () => {
     await expect(cache.put(task, 'output', [], 0)).resolves.toEqual(
       cachedOutputs.files
     );
-  });
-
-  it('should open the local cache at once, as a bad config fails before any task', () => {
-    (NxCache as unknown as Mock).mockClear();
-    new DbCache({ nxCloudRemoteCache: null as any });
-    expect(NxCache).toHaveBeenCalledTimes(1);
-  });
-
-  it('should open the local cache on first read for the native orchestrator', async () => {
-    (NxCache as unknown as Mock).mockClear();
-    const cache = new DbCache({
-      nxCloudRemoteCache: null as any,
-      lazyLocalCache: true,
-    });
-    expect(NxCache).not.toHaveBeenCalled();
-    await cache.get(task);
-    await cache.get(task);
-    expect(NxCache).toHaveBeenCalledTimes(1);
   });
 
   it('should rethrow a fatal upload failure', async () => {
@@ -267,7 +248,7 @@ describe('cache', () => {
         parallel,
       });
       const applied: string[] = [];
-      (db as any).localCache = {
+      (db as any).cache = {
         cacheDirectory: '/tmp/nx-cache-spec',
         getBatch: (hashes: string[]) => hashes.map(() => null),
         applyRemoteCacheResults: (
