@@ -77,6 +77,7 @@ mod tests {
             (
                 "nx".into(),
                 Project {
+                    target_groups: None,
                     root: "".into(),
                     named_inputs: None,
                     tags: None,
@@ -86,6 +87,7 @@ mod tests {
             (
                 "js".into(),
                 Project {
+                    target_groups: None,
                     root: "libs/js".into(),
                     named_inputs: None,
                     tags: Some(vec!["type:lib".into(), "scope:js".into()]),
@@ -114,6 +116,7 @@ mod tests {
             (
                 "js-unsorted".into(),
                 Project {
+                    target_groups: None,
                     root: "libs/js".into(),
                     named_inputs: None,
                     tags: Some(vec!["type:lib".into(), "scope:js".into()]),

@@ -28,6 +28,8 @@ pub struct Target {
     pub executor_project: Option<String>,
     /// As written, for the task orchestrator's readiness checks
     pub ready_when: Option<serde_json::Value>,
+    /// `metadata.nonAtomizedTarget`, for the task orchestrator
+    pub non_atomized_target: Option<String>,
 }
 
 #[napi(object)]
@@ -40,6 +42,8 @@ pub struct Project {
     pub named_inputs: Option<HashMap<String, Vec<JsInputs>>>,
     pub tags: Option<Vec<String>>,
     pub targets: HashMap<String, Target>,
+    /// `metadata.targetGroups`' values, for the task orchestrator
+    pub target_groups: Option<Vec<Vec<String>>>,
 }
 
 #[napi(object)]
@@ -61,6 +65,23 @@ impl ProjectGraph {
             ));
         };
         Ok(node.targets.get(&task.target.target))
+    }
+
+    /// `getOwnerTargetForTask`, where it finds an atomized target's group
+    pub fn env_owner_target(&self, task: &Task) -> Option<(String, String)> {
+        let project = self.nodes.get(&task.target.project)?;
+        project
+            .target_groups
+            .iter()
+            .flatten()
+            .filter(|targets| targets.contains(&task.target.target))
+            .flatten()
+            .find_map(|target| {
+                let non_atomized = project.targets.get(target)?.non_atomized_target.as_ref();
+                non_atomized
+                    .filter(|t| !t.is_empty())
+                    .map(|t| (target.clone(), t.clone()))
+            })
     }
 
     /// `getExecutorNameForTask`
