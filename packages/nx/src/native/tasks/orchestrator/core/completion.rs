@@ -1,6 +1,5 @@
 //! Each task's start and end: life cycle hooks, post-run steps, completion and groups
 
-use super::super::output::Entry;
 use super::*;
 
 impl Orchestrator {
@@ -227,15 +226,16 @@ impl Orchestrator {
             .collect::<anyhow::Result<Vec<()>>>()?;
         for c in cached {
             if !c.outputs_below_a_link.is_empty() {
-                let mut body_lines = vec![
-                    "These outputs are inside a symlinked directory, so they cannot be cached:"
-                        .to_string(),
-                ];
-                body_lines.extend(c.outputs_below_a_link.iter().map(|o| format!("- {o}")));
-                self.host.terminal(Entry::Warn {
-                    title: &format!("Not caching {}", c.task_id),
-                    body_lines: &body_lines,
-                });
+                let outputs: Vec<String> = c
+                    .outputs_below_a_link
+                    .iter()
+                    .map(|o| format!("- {o}"))
+                    .collect();
+                tracing::warn!(
+                    "Not caching {}\n\nThese outputs are inside a symlinked directory, so they cannot be cached:\n{}",
+                    c.task_id,
+                    outputs.join("\n")
+                );
             }
         }
         Ok(())

@@ -247,7 +247,6 @@ fn a_grouped_batch_folds_its_workers_log_above_its_tasks_when_one_failed() {
     let render = |label: &str| {
         [
             json!({ "fold": {
-                "batchId": "exec 1",
                 "label": label,
                 "worst": "failure",
                 "grouping": true,
@@ -303,7 +302,6 @@ fn a_crashed_batch_fails_each_task_with_the_error_folded_under_its_log() {
     assert_eq!(
         renders(&host),
         [json!({ "fold": {
-            "batchId": "exec 1",
             "label": "batch exec 1",
             "worst": "failure",
             "grouping": true,
@@ -554,6 +552,13 @@ fn a_fold_whose_log_cannot_be_read_warns_and_prints_no_task() {
     assert_eq!(render.len(), 1, "{render:#?}");
     let error = render[0]["fold"]["log"]["error"].as_str().unwrap();
     assert!(error.starts_with(&*capture.to_string_lossy()), "{error}");
+    // Warned of after the fold, as `renderBatchOutputSafely` does
+    let kinds: Vec<String> = host.calls.borrow().iter().map(|(k, _)| k.clone()).collect();
+    let fold = kinds.iter().position(|k| k == "batchFold").unwrap();
+    let [warning] = calls_of(&host, "warn").try_into().unwrap();
+    assert_eq!(warning["title"], "Could not render output for batch exec 1");
+    assert_eq!(warning["bodyLines"], json!([error]));
+    assert_eq!(kinds[fold + 1], "warn", "{kinds:?}");
 }
 
 #[test]

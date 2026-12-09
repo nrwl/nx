@@ -619,12 +619,7 @@ impl Orchestrator {
                     ))),
                     None => {
                         let why = "One of its outputs is a symlink, or contains a symlink that points outside the workspace.";
-                        self.calls()
-                            .warn(
-                                &format!("Ignoring the remote cache result for {id}"),
-                                &[why.to_string()],
-                            )
-                            .await?;
+                        tracing::warn!("Ignoring the remote cache result for {id}\n\n{why}");
                         Ok(None)
                     }
                 }
@@ -653,12 +648,11 @@ impl Orchestrator {
         } else {
             "The task is cached locally, but other machines will not get a cache hit for it."
         };
-        self.calls()
-            .warn(
-                &format!("Failed to {operation} the remote cache for {task_id}"),
-                &[e.reason.clone(), String::new(), consequence.to_string()],
-            )
-            .await
+        tracing::warn!(
+            "Failed to {operation} the remote cache for {task_id}\n\n{}\n\n{consequence}",
+            e.reason
+        );
+        Ok(())
     }
 
     pub(super) fn results_to_cache(&self, results: &[TaskResult]) -> Vec<TaskResult> {

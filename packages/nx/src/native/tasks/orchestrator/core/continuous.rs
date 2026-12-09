@@ -726,11 +726,7 @@ impl Orchestrator {
             // Nothing left depends on it, or an initiating task exited cleanly
             StopReason::Fulfilled
         } else {
-            self.calls()
-                .log_error(&format!(
-                    "Task \"{id}\" is continuous but exited with code {code}"
-                ))
-                .await?;
+            tracing::error!("Task \"{id}\" is continuous but exited with code {code}");
             StopReason::Crashed
         };
         self.complete_continuous_task(task, group_id, owns, reason)
@@ -907,9 +903,7 @@ impl Orchestrator {
     /// `SharedRunningTask`: it exits once its row is gone, or once detached
     async fn watch_shared_task(self: &Rc<Self>, task: TaskIdx) -> anyhow::Result<()> {
         let id = self.id(task);
-        self.calls()
-            .log(&format!("Waiting for {id} in another nx process"))
-            .await?;
+        tracing::info!("Waiting for {id} in another nx process");
         let detached = Rc::new(Cell::new(false));
         self.st().shared_tasks.insert(task, Rc::clone(&detached));
         let this = Rc::clone(self);
