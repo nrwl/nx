@@ -20,7 +20,7 @@ Your Next.js application should already be ready for deployment to Vercel.
 3. Expand the "Build and Output Settings" and toggle the override switch for the build command. For example, for an application named `tuskdesk` the value will look like this:
 
 ```shell
-npx nx build tuskdesk --prod
+npx nx build tuskdesk --configuration=production
 ```
 
 4. Toggle the override switch for the output directory. Point it to the `.next` directory inside the built app:
@@ -73,7 +73,7 @@ The `@nx/next` plugin automatically infers certain inputs for Next.js build targ
 If you need a quick workaround before configuring inputs, you can pass `--skip-nx-cache` to bypass the cache entirely:
 
 ```shell
-npx nx build tuskdesk --prod --skip-nx-cache
+npx nx build tuskdesk --configuration=production --skip-nx-cache
 ```
 
 Note that this disables all Nx caching for that run, eliminating the performance benefit. The `inputs` approach above is preferred for ongoing deployments.

@@ -87,7 +87,7 @@ Before your first step, Nx Cloud sets `NX_BASE` and `NX_HEAD`, so `nx affected` 
 Each file reports one status on the pull request for the whole run, named `Nx Cloud: <name>`, where `<name>` is the file's `name` or, without one, its file name.
 To also get a check for each job, named `<name> / <job>`, turn on **Show check runs for individual Nx Cloud CI jobs** in the VCS integration settings of your [workspace](https://cloud.nx.app/go/workspace/settings).
 A configuration error in the file shows as its own failed check, `<file> / configuration`, either way.
-Nx Cloud CI runs alongside any CI you already have, so CI runs twice until you remove the old workflow.
+Nx Cloud CI runs alongside any CI you already have, so CI runs twice until you turn off the old workflow.
 A newer push to a pull request cancels the older run of the same file.
 
 ### Distribute tasks with workers

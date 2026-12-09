@@ -470,31 +470,18 @@ export default defineConfig({
 });
 ```
 
-This preset sets up the `outputDir` and [HTML reporter](https://playwright.dev/docs/test-reporters#html-reporter) to output in `dist/.playwright/<path-to-project-root>` and sets up chromium, firefox, webkit browsers to be used a browser targets. If you want to use mobile and/or branded browsers you can pass those options into the preset function
-
-```ts frame="none"
-export default defineConfig({
-  ...nxE2EPreset(__filename, {
-    testDir: './e2e',
-    includeMobileBrowsers: true, // includes mobile Chrome and Safari
-    includeBrandedBrowsers: true, // includes Google Chrome and Microsoft Edge
-  }),
-  // other settings
-});
-```
+This preset sets up the `outputDir` and [HTML reporter](https://playwright.dev/docs/test-reporters#html-reporter) to output in `dist/.playwright/<path-to-project-root>`.
 
 If you want to override any settings within the `nxE2EPreset`, You can define them after the preset like so
 
 ```ts frame="none"
 const config = nxE2EPreset(__filename, {
   testDir: './e2e',
-  includeMobileBrowsers: true, // includes mobile Chrome and Safari
-  includeBrandedBrowsers: true, // includes Google Chrome and Microsoft Edge
 });
 export default defineConfig({
-  ...config
+  ...config,
   retries: 3,
-  reporters: [...config.reporters, /* other reporter settings */],
+  reporter: [...config.reporter /* other reporter settings */],
 });
 ```
 
