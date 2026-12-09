@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::output::{Entry, LogLevel};
+use super::output::Entry;
 use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate};
 use crate::native::tasks::types::Task;
 pub use crate::native::tui::components::tasks_list::TaskStatus as TuiTaskStatus;
@@ -555,12 +555,11 @@ impl HostCalls<'_> {
         chain: &[String],
         task: &Task,
     ) -> anyhow::Result<()> {
-        self.0.terminal(Entry::InvocationLoop {
-            chain,
-            task_id: &task.id,
-            project: &task.target.project,
-            target: &task.target.target,
-        });
+        let (id, project, target) = (&task.id, &task.target.project, &task.target.target);
+        tracing::error!(
+            "Recursive task invocation detected\n\nNx detected a recursive loop of task invocations:\n\n  {} -> {id}\n\nTask \"{id}\" was already invoked by a parent Nx process in this chain.\nThis typically happens when a task's command (e.g., \"nx {target} {project}\")\ntriggers a chain of tasks that eventually re-invokes itself.\n\nTo fix this, review the command configuration for the tasks in the chain above.",
+            chain.join(" -> ")
+        );
         self.exit_process(1).await
     }
 
@@ -614,28 +613,6 @@ impl HostCalls<'_> {
     }
 
     // endregion
-
-    /// `output.warn`
-    pub async fn warn(&self, title: &str, body_lines: &[String]) -> anyhow::Result<()> {
-        self.0.terminal(Entry::Warn { title, body_lines });
-        Ok(())
-    }
-
-    pub async fn log(&self, message: &str) -> anyhow::Result<()> {
-        self.0.terminal(Entry::Log {
-            message,
-            level: LogLevel::Info,
-        });
-        Ok(())
-    }
-
-    pub async fn log_error(&self, message: &str) -> anyhow::Result<()> {
-        self.0.terminal(Entry::Log {
-            message,
-            level: LogLevel::Error,
-        });
-        Ok(())
-    }
 }
 
 #[cfg(test)]

@@ -13,7 +13,7 @@ use super::super::graph::IndexedTaskGraph;
 use super::super::graph::TaskIdx;
 use super::super::hashing::{PartialHash, TaskHashing};
 use super::super::host::{BatchEnd, BatchFork, Display, Host, TaskResult, TaskStatus};
-use super::super::output::{Entry, LogLevel};
+use super::super::output::Entry;
 use super::super::ready_when;
 use super::{
     EstimatesSource, ForkPlan, LocalCache, Orchestrator, OrchestratorConfig, ProcessEnv,
@@ -598,6 +598,87 @@ fn task_ids(payload: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+impl FakeHost {
+    fn record(&self, kind: &str, payload: Value) {
+        let ids = task_ids(&payload);
+        self.calls.borrow_mut().push((kind.to_string(), payload));
+        self.log
+            .borrow_mut()
+            .push(format!("{kind} {}", ids.join(",")));
+        if let Some(events) = &self.events {
+            events
+                .lock()
+                .unwrap()
+                .push(format!("{kind} {}", ids.join(",")));
+        }
+    }
+
+    /// Records a log as the host calls Rust made before it traced them: a
+    /// warning's title, then its body after a blank line
+    fn logged(&self, level: tracing::Level, message: &str) {
+        let (kind, payload) = match level {
+            tracing::Level::WARN => {
+                let (title, body) = message.split_once("\n\n").unwrap_or((message, ""));
+                self.warnings.borrow_mut().push(title.to_string());
+                let body: Vec<&str> = body.lines().collect();
+                ("warn", json!({ "title": title, "bodyLines": body }))
+            }
+            level => (
+                "log",
+                json!({ "message": message, "error": level == tracing::Level::ERROR }),
+            ),
+        };
+        self.record(kind, payload);
+    }
+}
+
+thread_local! {
+    /// The host whose orchestrator runs on this thread
+    static LOGGING_TO: RefCell<std::rc::Weak<FakeHost>> = const { RefCell::new(std::rc::Weak::new()) };
+}
+
+/// Hands each `info!`, `warn!` and `error!` to the host of this thread's orchestrator
+struct HostLogs;
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for HostLogs {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        let level = *event.metadata().level();
+        if level > tracing::Level::INFO {
+            return;
+        }
+        let mut message = String::new();
+        event.record(
+            &mut |field: &tracing::field::Field, value: &dyn std::fmt::Debug| {
+                if field.name() == "message" {
+                    message = format!("{value:?}");
+                }
+            },
+        );
+        LOGGING_TO.with(|host| {
+            if let Some(host) = host.borrow().upgrade() {
+                host.logged(level, &message);
+            }
+        });
+    }
+}
+
+/// Gives this thread a subscriber for `HostLogs`, under any `Traced` sets
+fn hear_logs() {
+    use tracing_subscriber::prelude::*;
+    thread_local! {
+        // The logger's own subscriber is the global one, even in tests
+        static HEARING: tracing::subscriber::DefaultGuard =
+            tracing::subscriber::set_default(tracing_subscriber::registry().with(HostLogs));
+    }
+    HEARING.with(|_| {});
+}
+
+/// Logs the orchestrator traces from now on reach `host`
+fn log_to(host: &Rc<FakeHost>) {
+    hear_logs();
+    LOGGING_TO.with(|to| *to.borrow_mut() = Rc::downgrade(host));
+}
+
 impl Host for FakeHost {
     // Recorded as the host calls they were
     fn task_process_started(
@@ -659,24 +740,6 @@ impl Host for FakeHost {
                 )
             }
             Entry::External { chunk } => ("noteExternalWrite", json!({ "chunk": chunk })),
-            Entry::Warn { title, body_lines } => {
-                self.warnings.borrow_mut().push(title.to_string());
-                ("warn", json!({ "title": title, "bodyLines": body_lines }))
-            }
-            Entry::Log { message, level } => (
-                "log",
-                match level {
-                    LogLevel::Info => json!({ "message": message, "error": false }),
-                    LogLevel::Warning => {
-                        json!({ "message": message, "error": false, "warning": true })
-                    }
-                    LogLevel::Error => json!({ "message": message, "error": true }),
-                },
-            ),
-            Entry::InvocationLoop { chain, task_id, .. } => (
-                "reportInvocationLoop",
-                json!({ "chain": chain, "taskId": task_id }),
-            ),
             Entry::BatchStart {
                 executor,
                 count,
@@ -686,7 +749,6 @@ impl Host for FakeHost {
                 json!({ "executor": executor, "count": count, "command": command }),
             ),
             Entry::BatchFold {
-                batch_id,
                 label,
                 worst,
                 grouping,
@@ -706,7 +768,6 @@ impl Host for FakeHost {
                 (
                     "batchFold",
                     json!({
-                        "batchId": batch_id,
                         "label": label,
                         "worst": worst,
                         "grouping": grouping,
@@ -717,17 +778,7 @@ impl Host for FakeHost {
                 )
             }
         };
-        let ids = task_ids(&payload);
-        self.calls.borrow_mut().push((kind.to_string(), payload));
-        self.log
-            .borrow_mut()
-            .push(format!("{kind} {}", ids.join(",")));
-        if let Some(events) = &self.events {
-            events
-                .lock()
-                .unwrap()
-                .push(format!("{kind} {}", ids.join(",")));
-        }
+        self.record(kind, payload);
     }
 
     fn call(
@@ -1062,6 +1113,7 @@ fn orchestrator(
         .map(|hashing| hashing as Arc<dyn TaskHashing>);
     let cache = Arc::clone(host.cache.borrow_mut().get_or_insert(cache));
     let host = Rc::new(host);
+    log_to(&host);
     let mut config = OrchestratorConfig {
         parallel,
         bail,
@@ -1146,6 +1198,8 @@ struct Traced(Arc<Mutex<Vec<u8>>>);
 
 impl Traced {
     fn capture(&self) -> tracing::subscriber::DefaultGuard {
+        use tracing_subscriber::prelude::*;
+        hear_logs();
         let traced = self.clone();
         tracing::subscriber::set_default(
             tracing_subscriber::fmt()
@@ -1155,7 +1209,8 @@ impl Traced {
                 .with_target(false)
                 .with_ansi(false)
                 .with_writer(move || traced.clone())
-                .finish(),
+                .finish()
+                .with(HostLogs),
         )
     }
 

@@ -326,7 +326,10 @@ impl Orchestrator {
                     .map(OpenFile)
                     .map_err(|e| format!("{path}: {e}"))
             });
-            let failed = matches!(log, Some(Err(_)));
+            let failed = match &log {
+                Some(Err(e)) => Some(e.clone()),
+                _ => None,
+            };
             let redirects: Vec<(String, TaskStatus)> = fold
                 .redirects
                 .iter()
@@ -335,7 +338,6 @@ impl Orchestrator {
                 })
                 .collect();
             self.calls().0.terminal(Entry::BatchFold {
-                batch_id,
                 label: &fold.label,
                 worst: fold.worst,
                 grouping: self.config.group_batch_output,
@@ -343,7 +345,8 @@ impl Orchestrator {
                 trailer: fold.trailer,
                 redirects: &redirects,
             });
-            if failed {
+            if let Some(e) = failed {
+                tracing::warn!("Could not render output for batch {batch_id}\n\n{e}");
                 return Ok(());
             }
         }

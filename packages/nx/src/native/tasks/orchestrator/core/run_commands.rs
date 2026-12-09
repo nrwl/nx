@@ -611,13 +611,13 @@ impl Orchestrator {
                 let logged = match self.config.process_env.is("NX_VERBOSE_LOGGING", "true") {
                     true => {
                         if let Some(cause) = cause {
-                            self.calls().log_error(&cause.stack()).await?;
+                            tracing::error!("{}", cause.stack());
                         }
                         error.stack()
                     }
                     false => error.message.clone(),
                 };
-                self.calls().log_error(&logged).await?;
+                tracing::error!("{logged}");
                 Ok(RunOutcome {
                     code: 1,
                     terminal_output: error.stack(),
@@ -887,7 +887,7 @@ impl Orchestrator {
                 let unable = format!(
                     "Unable to print terminal output for Task \"{id}\".\nTask failed with Exit Code {code} and Signal \"{signal}\".\n\nReceived error message:\n{error}"
                 );
-                self.calls().log(&unable).await?;
+                tracing::info!("{unable}");
                 // A continuous task's exit handler reads no output
                 Ok(match self.graph.tasks[task].is_continuous() {
                     true => RunOutcome {
