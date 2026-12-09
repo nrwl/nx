@@ -497,7 +497,7 @@ export declare class TaskIOService {
 export type TaskIoService = TaskIOService
 
 export declare class TaskOrchestrator {
-  constructor(graph: TaskGraph, projectGraph: ExternalObject<ProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, tui?: AppLifeCycle | undefined | null, tuiSummary?: TuiSummary | undefined | null)
+  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<ProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, host: (call: HostCall) => Promise<any>, tui?: AppLifeCycle | undefined | null, tuiSummary?: TuiSummary | undefined | null)
   init(): Promise<undefined>
   /**
    * `run()` between JS's `startCommand` and `endCommand`, after which the
@@ -1782,11 +1782,10 @@ export interface OrchestratorOptions {
   /** `initiatingProject` */
   initiatingProject?: string
   hashingDeferredTaskIds: Array<string>
-  /**
-   * Where it differs from `graph`, as on an agent, has a ready edge, and
-   * `hashGraph` cannot stand in for it: tasks here may wait on its producers
-   */
-  fullTaskGraph?: TaskGraph
+  /** The run's tasks, where `graph` is the full task graph of an agent */
+  taskIds?: Array<string>
+  /** Each run task's hash, if hashed before the run */
+  hashes: Array<string | undefined | null>
   /** `getReadyWhenWait` per producer a task here waits on */
   producerWaits: Record<string, ProducerWait>
   /** The executor schemas the tasks' `readyWhenInputs` name by index */
