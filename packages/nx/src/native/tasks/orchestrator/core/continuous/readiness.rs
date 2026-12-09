@@ -61,7 +61,7 @@ impl Orchestrator {
         &self,
         task: TaskIdx,
     ) -> HashMap<String, String> {
-        let st = self.st.borrow();
+        let st = self.state.borrow();
         let urls: Vec<&String> = self
             .config
             .ready_producers
@@ -95,7 +95,7 @@ impl Orchestrator {
             if aborted.is_some_and(|a| a.get()) {
                 return Err(ReadinessError::not_ready(producer, "exited"));
             }
-            if self.stop_requested() || self.st.borrow().bailed {
+            if self.stop_requested() || self.state.borrow().bailed {
                 return Err(ReadinessError::not_ready(producer, "was stopped"));
             }
             let status = self.row_readiness(producer).map_err(other)?;
@@ -114,7 +114,10 @@ impl Orchestrator {
             match status {
                 TaskReadiness::Ready => {
                     if let Some(url) = self.row_ready_url(producer).await {
-                        self.st().ready_urls.insert(producer.to_string(), url);
+                        self.state
+                            .borrow_mut()
+                            .ready_urls
+                            .insert(producer.to_string(), url);
                     }
                     return Ok(true);
                 }
@@ -146,7 +149,7 @@ impl Orchestrator {
         task: TaskIdx,
         verdict: ProbeVerdict,
     ) -> anyhow::Result<()> {
-        let aborted = match self.st.borrow().readiness.get(&task) {
+        let aborted = match self.state.borrow().readiness.get(&task) {
             Some(r) => r.aborted.get() || r.settled,
             None => true,
         };
@@ -157,7 +160,10 @@ impl Orchestrator {
         match verdict {
             ProbeVerdict::Ready { url } => {
                 if let Some(url) = &url {
-                    self.st().ready_urls.insert(id.clone(), url.clone());
+                    self.state
+                        .borrow_mut()
+                        .ready_urls
+                        .insert(id.clone(), url.clone());
                 }
                 self.record_readiness(task, TaskReadiness::Ready, url.as_deref())
                     .await?;
@@ -186,7 +192,7 @@ impl Orchestrator {
     ) -> anyhow::Result<()> {
         let id = self.id(task);
         let group_id = self
-            .st
+            .state
             .borrow()
             .running_continuous
             .get(&task)
@@ -196,7 +202,8 @@ impl Orchestrator {
         match group_id {
             Some(group_id) if fails_producer => {
                 self.print_readiness_message(&id, e.message()).await?;
-                self.st()
+                self.state
+                    .borrow_mut()
                     .readiness_failure_reasons
                     .insert(task, e.message().to_string());
                 let this = Rc::clone(self);
@@ -215,11 +222,12 @@ impl Orchestrator {
                         )
                         .await;
                 });
-                self.st()
+                self.state
+                    .borrow_mut()
                     .readiness_failures
                     .insert(task, completion.clone());
                 completion.await;
-                self.st().readiness_failures.remove(&task);
+                self.state.borrow_mut().readiness_failures.remove(&task);
             }
             _ => {
                 if verbose() {
@@ -233,7 +241,7 @@ impl Orchestrator {
 
     /// Why `task` failed its check, if it did
     pub fn readiness_failure_reason(&self, task: TaskIdx) -> Option<String> {
-        self.st
+        self.state
             .borrow()
             .readiness_failure_reasons
             .get(&task)
@@ -249,7 +257,7 @@ impl Orchestrator {
             return Ok(());
         }
         for id in producer_ids {
-            if self.st().waiting_logged.insert(id.clone()) {
+            if self.state.borrow_mut().waiting_logged.insert(id.clone()) {
                 tracing::info!("Waiting for \"{id}\" to be ready...");
             }
         }
@@ -285,7 +293,7 @@ impl Orchestrator {
     }
 
     pub(super) async fn readiness_failure_settled(&self, task: TaskIdx) {
-        let failure = self.st.borrow().readiness_failures.get(&task).cloned();
+        let failure = self.state.borrow().readiness_failures.get(&task).cloned();
         if let Some(failure) = failure {
             failure.await;
         }
@@ -326,10 +334,10 @@ impl Orchestrator {
 
     /// Resolves once the producer is ready
     pub(super) async fn readiness_of(&self, task: TaskIdx) -> Result<(), ReadinessError> {
-        if !self.st.borrow().readiness.contains_key(&task) {
+        if !self.state.borrow().readiness.contains_key(&task) {
             self.arm_readiness(task);
         }
-        let mut rx = self.st.borrow().readiness[&task].verdict.subscribe();
+        let mut rx = self.state.borrow().readiness[&task].verdict.subscribe();
         let verdict = rx
             .wait_for(Option::is_some)
             .await
@@ -347,7 +355,7 @@ impl Orchestrator {
     /// Replaces a state an earlier start settled, so a restart re-arms it.
     /// Returns its abort flag.
     pub(super) fn arm_readiness(&self, task: TaskIdx) -> Rc<Cell<bool>> {
-        let mut st = self.st();
+        let mut st = self.state.borrow_mut();
         if let Some(r) = st.readiness.get(&task)
             && !r.settled
         {
@@ -394,11 +402,11 @@ impl Orchestrator {
         ready_when: NormalizedReadyWhen,
         handle: &Rc<SpawnedTask>,
     ) {
-        if self.stop_requested() || self.st.borrow().cleanup.is_some() {
+        if self.stop_requested() || self.state.borrow().cleanup.is_some() {
             return;
         }
         let token = CancellationToken::new();
-        match self.st().readiness.get_mut(&task) {
+        match self.state.borrow_mut().readiness.get_mut(&task) {
             Some(r) if !r.settled && !r.aborted.get() => r.probe = Some(token.clone()),
             _ => return,
         }
@@ -433,7 +441,7 @@ impl Orchestrator {
                 tracing::debug!("Failed to report the readiness of {id}: {e:#}");
             }
         });
-        self.st().probe_runs.push(run);
+        self.state.borrow_mut().probe_runs.push(run);
     }
 
     /// `waitForReadiness`; `matched` settles once a log check's output matches
@@ -513,7 +521,7 @@ impl Orchestrator {
     }
 
     pub(super) fn settle_readiness(&self, task: TaskIdx, verdict: Result<(), ReadinessError>) {
-        let mut st = self.st();
+        let mut st = self.state.borrow_mut();
         let Some(r) = st.readiness.get_mut(&task) else {
             return;
         };
@@ -536,7 +544,7 @@ impl Orchestrator {
 
     pub(super) fn abort_readiness_probe(&self, task: TaskIdx) {
         let flag = self
-            .st
+            .state
             .borrow()
             .readiness
             .get(&task)
@@ -548,7 +556,12 @@ impl Orchestrator {
     }
 
     pub(super) fn cancel_probe(&self, task: TaskIdx) {
-        let probe = self.st().readiness.get(&task).and_then(|r| r.probe.clone());
+        let probe = self
+            .state
+            .borrow_mut()
+            .readiness
+            .get(&task)
+            .and_then(|r| r.probe.clone());
         if let Some(probe) = probe {
             probe.cancel();
         }
@@ -560,7 +573,7 @@ impl Orchestrator {
         reason: &str,
     ) {
         let Some(flag) = self
-            .st
+            .state
             .borrow()
             .readiness
             .get(&task)
@@ -577,7 +590,7 @@ impl Orchestrator {
     }
 
     pub(in crate::native::tasks::orchestrator::core) fn abort_all_readiness(&self) {
-        let tasks: Vec<TaskIdx> = self.st.borrow().readiness.keys().copied().collect();
+        let tasks: Vec<TaskIdx> = self.state.borrow().readiness.keys().copied().collect();
         for task in tasks {
             self.abort_readiness(task, "was stopped");
         }
@@ -608,7 +621,7 @@ impl Orchestrator {
             Some(Err(e)) => return Err(e.clone()),
             None => return Err("Nx gave this run no socket for ready signals".into()),
         };
-        let server = Rc::clone(self.st().ready_signal.get_or_insert_with(|| {
+        let server = Rc::clone(self.state.borrow_mut().ready_signal.get_or_insert_with(|| {
             let max_message_size = plan_commands::read_env(
                 &self.config.process_env.0,
                 "NX_MAX_MESSAGE_SIZE",
@@ -631,15 +644,15 @@ impl Orchestrator {
         &self,
         id: &str,
     ) -> Option<tokio::sync::oneshot::Receiver<ReadySignal>> {
-        Some(self.st().ready_signal.as_ref()?.subscribe(id))
+        Some(self.state.borrow_mut().ready_signal.as_ref()?.subscribe(id))
     }
 
     /// Waits for the probes, which `abort_all_readiness` cancelled, then
     /// closes the ready-signal server
     pub(in crate::native::tasks::orchestrator::core) async fn stop_readiness_probes(&self) {
-        let runs = std::mem::take(&mut self.st().probe_runs);
+        let runs = std::mem::take(&mut self.state.borrow_mut().probe_runs);
         futures::future::join_all(runs).await;
-        let server = self.st().ready_signal.take();
+        let server = self.state.borrow_mut().ready_signal.take();
         if let Some(server) = server {
             server.close();
         }
