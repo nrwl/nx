@@ -273,12 +273,21 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     );
 
     const loadSentAt = performance.now();
-    return this.sendLoadMessage().finally(() =>
+    const loadResult = await this.sendLoadMessage().finally(() =>
       performance.measure(`load-plugin-worker:${this.name}`, {
         start: loadSentAt,
         end: performance.now(),
       })
     );
+    // Every call's trace includes the load, so a worker whose load went
+    // untraced, as on a kernel the tracer cannot use, runs as if untraced.
+    if (this.readTrace && !readLoadTrace(this.readTrace)) {
+      logger.verbose(
+        `[isolated-plugin] "${this.name}" loaded untraced, so its createNodes results are not cached`
+      );
+      this.dropReadTrace();
+    }
+    return loadResult;
   }
 
   /**
