@@ -12,11 +12,12 @@ description: >-
 
 # Test unreleased migrations
 
-This skill publishes the nx checkout to a private registry on this machine. It
-sets up each target repo as a Polygraph clone, generates a migration plan
-against the local version, and runs the plan in the scenarios asked for. Then it
-validates the result and reports. A change to the checkout reaches the clones
-by copying built files over the installed packages, with no republish.
+This skill publishes the nx checkout to a local registry that only the target
+repos use. It sets up each target repo as a Polygraph clone, generates a
+migration plan against the local version, and runs the plan in the scenarios
+asked for. Then it validates the result and reports. A change to the checkout
+reaches the clones by copying built files over the installed packages, with no
+republish.
 
 Keep notes in a scratch dir: `tmp/migration-tests/<topic>/` in the nx checkout
 (git ignores `tmp/`). Registry storage, plan copies, logs and the issue list go
@@ -47,10 +48,11 @@ Ask for what is missing, one question at a time:
 ## Rules
 
 - Work only in Polygraph clones. Never touch the user's own checkouts.
-- Keep the registry private. Bind it to 127.0.0.1, keep its storage in the
-  scratch dir, and pass the registry to tools through environment variables
-  only. Never run `pnpm local-registry`, `npm adduser`, `npm login` or
-  `npm config set`, and never edit `~/.npmrc` or `~/.yarnrc.yml`: other
+- Keep the registry out of other sessions' config. Bind it to 127.0.0.1, keep
+  its storage in the scratch dir, and pass the registry to tools through
+  environment variables only. Any process on this machine can still publish to
+  it while it runs. Never run `pnpm local-registry`, `npm adduser`, `npm login`
+  or `npm config set`, and never edit `~/.npmrc` or `~/.yarnrc.yml`: other
   sessions on this machine read them.
 - Never push a clone's branches or open pull requests from them.
 - Never commit in the nx checkout for this skill.
@@ -106,11 +108,13 @@ Pass the `--from` you will give generate (see
 [Generate the plan](#3-generate-the-plan)). The script prints the version, such
 as `24.2.0-beta.5.local.20261209153000`, and exits 1 with a line per migration
 that a clone would leave out for its version or a missing package. It applies
-`--from` as nx does. It does not check `requires`. Fix each line before you publish: restamp an unreleased
-entry that is not above a clone's version (author-migration section 2), pass
-an older `--from` for a released one, or test it on a repo that installs its
-package. A new version for every publish matters: bun caches packages by
-registry host and version and does not refetch a republished version.
+`--from` as nx does. It does not check whether the clone declares the package or
+meets `requires`. The plan listing in [Generate the plan](#3-generate-the-plan)
+catches those. Fix each line before you publish: restamp an unreleased entry
+that is not above a clone's version (author-migration section 2), pass an older
+`--from` for a released one, or test it on a repo that installs its package. A
+new version for every publish matters: bun caches packages by registry host and
+version and does not refetch a republished version.
 
 Pick a free port once per session and keep it, since bun writes the registry
 URL, port included, into every lockfile entry. Then start the registry in a
@@ -223,7 +227,9 @@ node -p "require('./migrations.json').migrations.map(m => m.package + ':' + m.na
 
 nx leaves a migration out for one of these reasons:
 
-- The repo does not install its package. Test it on a repo that does.
+- The repo does not declare its package in package.json `dependencies` or
+  `devDependencies`, or in nx.json `installation.plugins`. Test it on a repo
+  that does.
 - Its `version` is not above the installed version, or above the target.
   `publish-version.mjs` reports both before the publish.
 - Its `requires` is not met in this repo. Report it when the repo should
