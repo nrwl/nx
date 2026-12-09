@@ -19,7 +19,8 @@ use crate::native::tasks::hash_planner::HashPlanner;
 use crate::native::tasks::task_hasher::TaskHasher;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::task_io::{
-    TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate, ThreadedSubscribers, threaded_subscribers,
+    self, TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate, ThreadedSubscribers,
+    threaded_subscribers,
 };
 use crate::native::tasks::types::TaskGraph;
 
@@ -192,12 +193,25 @@ pub struct BatchWorkerOptions {
     pub env: HashMap<String, String>,
 }
 
+/// The run's options, of which only these are read
+#[napi(object)]
+pub struct RunOptions {
+    /// `--parallel` and `--maxParallel` as given, which `getThreadPoolSize` reads
+    #[napi(ts_type = "number | boolean | string")]
+    pub parallel: Option<Either3<f64, bool, String>>,
+    #[napi(ts_type = "number | string")]
+    pub max_parallel: Option<Either<f64, String>>,
+    pub skip_nx_cache: Option<bool>,
+    pub capture_stderr: Option<bool>,
+    pub batch: Option<bool>,
+    pub verbose: Option<bool>,
+}
+
 #[napi(object)]
 pub struct OrchestratorOptions {
-    /// Something in JS listens for task pids, in `task_io`
-    pub notify_task_pids: bool,
-    /// Something in JS listens for task hash inputs, in `task_io`
-    pub collect_task_inputs: bool,
+    pub run: RunOptions,
+    /// The resolved output style
+    pub output_style: String,
     pub workspace_root: String,
     /// `cacheDir`
     pub cache_directory: String,
@@ -208,29 +222,14 @@ pub struct OrchestratorOptions {
     /// `forkedNodeArgv(cli)`, which forked executors run: the relay follows
     /// `execPath` on Windows
     pub fork_argv: Vec<String>,
-    /// `process.cwd()`, where forked executors run
-    pub fork_cwd: String,
     /// Set where some task may run in a batch
     pub batch_worker: Option<BatchWorkerOptions>,
-    /// `--parallel` and `--maxParallel` as given, which `getThreadPoolSize` reads
-    #[napi(ts_type = "number | boolean | string")]
-    pub parallel: Option<Either3<f64, bool, String>>,
-    #[napi(ts_type = "number | string")]
-    pub max_parallel: Option<Either<f64, String>>,
     pub bail: bool,
-    pub do_not_skip_cache: bool,
-    pub capture_stderr: bool,
     pub tui_enabled: bool,
-    /// `printsTaskOutput(resolvedOutputStyle)`
-    pub prints_task_output: bool,
-    /// `printsFullTaskOutput` with the resolved output style
-    pub prints_full_task_output: bool,
-    /// `shouldGroupBatchOutput()`
-    pub group_batch_output: bool,
     /// `picocolors`' `isColorSupported`
     pub color_supported: bool,
     pub cache_failures: bool,
-    pub batch: Option<bool>,
+    /// Before `expandInitiatingTasksThroughNoop`
     pub initiating_task_ids: Vec<String>,
     /// `initiatingProject`
     pub initiating_project: Option<String>,
@@ -250,9 +249,25 @@ pub struct OrchestratorOptions {
     pub ready_url_producers: Vec<String>,
     /// The executor schemas the tasks' `readyWhenInputs` name by index
     pub ready_when_schemas: Vec<String>,
-    pub invocation_root_pid: u32,
-    pub invocation_ancestor_pids: Vec<u32>,
 }
+
+/// `getInvocationAncestorPids`
+fn invocation_ancestor_pids() -> Vec<u32> {
+    std::env::var("NX_INVOCATION_ANCESTOR_PIDS")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|pid| pid.trim().parse().ok())
+        .filter(|&pid| pid > 0)
+        .collect()
+}
+
+/// `isLogGroupingEnabled()`
+fn log_grouping_enabled() -> bool {
+    std::env::var("NX_SKIP_LOG_GROUPING").as_deref() != Ok("true")
+        && std::env::var_os("GITHUB_ACTIONS").is_some_and(|v| !v.is_empty())
+}
+
+const REJECT_UNKNOWN_LOCAL_CACHE: &str = "NX_REJECT_UNKNOWN_LOCAL_CACHE=0 is not supported with the new database cache. Read more at https://nx.dev/deprecated/legacy-cache#nxrejectunknownlocalcache.";
 
 /// `getReadyWhenWait` for one producer
 #[napi(object)]
@@ -427,13 +442,16 @@ impl TaskOrchestrator {
             &External<TaskGraph>,
         >,
         #[napi(ts_arg_type = "(call: HostCall) => Promise<any>")] host: HostFn,
-        // Off in a forked executor, whose parent registers its processes
-        register_task_processes: bool,
         tui: Option<&AppLifeCycle>,
         tui_summary: Option<&TuiSummary>,
     ) -> Result<Self> {
         let summary = tui_summary.map(TuiSummary::marks);
-        let life_cycles = LifeCycleSet::new(options.life_cycles, Some(&**history_db));
+        let cwd = std::env::current_dir()?;
+        let profile_file = std::env::var("NX_PROFILE")
+            .ok()
+            .filter(|p| !p.is_empty())
+            .map(|p| cwd.join(p));
+        let life_cycles = LifeCycleSet::new(options.life_cycles, profile_file, Some(&**history_db));
         let project_graph = Arc::clone(project_graph);
         let graph =
             Arc::new(IndexedTaskGraph::new(graph).map_err(|e| Error::from_reason(e.to_string()))?);
@@ -472,25 +490,37 @@ impl TaskOrchestrator {
                 batch_task_json: s.batch_task_json,
             })
             .collect();
+        // A forked executor's parent registers its processes and hears its pids
+        let forked_executor =
+            std::env::var_os("NX_FORKED_TASK_EXECUTOR").is_some_and(|v| !v.is_empty());
+        let run = options.run;
+        // `printsTaskOutput` and `printsFullTaskOutput`
+        let prints_task_output = options.output_style != "summary";
+        let prints_full_task_output = prints_task_output
+            && (run.verbose == Some(true) || options.output_style != "static-failures-only");
+        let initiating_task_ids = graph.expand_through_noop(options.initiating_task_ids, |t| {
+            project_graph.executor_name(t) == Ok(Some("nx:noop"))
+        });
         let config = OrchestratorConfig {
-            task_processes: register_task_processes
-                .then(|| process_metrics().task_process_registrar()),
-            notify_task_pids: options.notify_task_pids,
-            parallel: discrete_parallel(options.parallel, options.max_parallel),
+            task_processes: (!forked_executor).then(|| process_metrics().task_process_registrar()),
+            notify_task_pids: !forked_executor && task_io::has_task_pid_subscribers(),
+            parallel: discrete_parallel(run.parallel, run.max_parallel),
             bail: options.bail,
-            do_not_skip_cache: options.do_not_skip_cache,
-            capture_stderr: options.capture_stderr,
+            do_not_skip_cache: run.skip_nx_cache != Some(true),
+            capture_stderr: run.capture_stderr == Some(true),
             tui_enabled: options.tui_enabled,
             ci: crate::native::utils::ci::is_ci(),
-            prints_task_output: options.prints_task_output,
-            prints_full_task_output: options.prints_full_task_output,
-            group_batch_output: options.group_batch_output,
+            prints_task_output,
+            prints_full_task_output,
+            // `shouldGroupBatchOutput()`
+            group_batch_output: log_grouping_enabled()
+                && std::env::var("NX_STREAM_OUTPUT").as_deref() != Ok("true"),
             pty_supported: pty_supported(),
             color_supported: options.color_supported,
             workspace_root: options.workspace_root.into(),
             exec_path: options.exec_path,
             fork_argv: options.fork_argv,
-            fork_cwd: options.fork_cwd,
+            fork_cwd: cwd.to_string_lossy().into_owned(),
             batch_worker: options.batch_worker.map(|w| core::BatchWorker {
                 argv: w.argv,
                 env: w.env,
@@ -501,10 +531,10 @@ impl TaskOrchestrator {
                     .map(|(k, v)| (k.to_string_lossy().into(), v.to_string_lossy().into()))
                     .collect(),
             )),
-            collect_task_inputs: options.collect_task_inputs,
+            collect_task_inputs: task_io::has_task_input_subscribers(),
             cache_failures: options.cache_failures,
-            batch_option: options.batch,
-            initiating_task_ids: options.initiating_task_ids.into_iter().collect(),
+            batch_option: run.batch,
+            initiating_task_ids,
             // JS tests it for truth
             initiating_project: options.initiating_project.filter(|p| !p.is_empty()),
             ready_signal_socket: match (
@@ -553,17 +583,38 @@ impl TaskOrchestrator {
                 hasher: hasher.clone(),
                 planner: planner.clone(),
                 graph: (**graph).clone(),
-                cwd: std::env::current_dir()?.to_string_lossy().into_owned(),
+                cwd: cwd.to_string_lossy().into_owned(),
             })
                 as Arc<dyn TaskHashing>),
             _ => None,
         };
-        let invocation_root_pid = options.invocation_root_pid;
-        let invocation_ancestor_pids = options.invocation_ancestor_pids;
+        let invocation_ancestor_pids = invocation_ancestor_pids();
+        // `getInvocationRootPid`
+        let invocation_root_pid = invocation_ancestor_pids
+            .first()
+            .copied()
+            .unwrap_or_else(std::process::id);
 
         let task_io = threaded_subscribers();
         let (jobs_tx, mut jobs_rx) = mpsc::unbounded_channel::<Job>();
         let terminal = terminal::Owner::new(config.tui_enabled);
+        // `dbCacheEnabled`'s `logger.warn`
+        if matches!(
+            std::env::var("NX_REJECT_UNKNOWN_LOCAL_CACHE").as_deref(),
+            Ok("0" | "false")
+        ) && !config.tui_enabled
+        {
+            let colors = config.color_supported;
+            let text = core::output_style::paint(
+                "bold",
+                &core::output_style::paint("yellow", REJECT_UNKNOWN_LOCAL_CACHE, colors),
+                colors,
+            );
+            crate::native::terminal::send(vec![crate::native::terminal::Piece::Text {
+                text: format!("{text}\n").into_bytes(),
+                stderr: true,
+            }]);
+        }
         std::thread::Builder::new()
             .name("nx-task-orchestrator".into())
             .spawn(move || {

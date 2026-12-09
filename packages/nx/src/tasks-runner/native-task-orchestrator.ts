@@ -1,4 +1,4 @@
-import { join, parse, relative, resolve } from 'path';
+import { join, parse, relative } from 'path';
 import * as pc from 'picocolors';
 import { defaultMaxListeners } from 'events';
 import { performance } from 'perf_hooks';
@@ -31,27 +31,16 @@ import {
   type TaskOutputs,
   flushTerminal,
   silenceTerminal,
-  hasTaskPidSubscribers,
-  hasTaskInputSubscribers,
 } from '../native';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import type { NxArgs } from '../utils/command-line-utils';
 import { getDbConnection, getLocalDbConnection } from '../utils/db-connection';
 import { signalToCode } from '../utils/exit-codes';
 import { SchemaError } from '../utils/params';
-import {
-  isStaticOutputStyle,
-  printsFullTaskOutput,
-  printsTaskOutput,
-  shouldGroupBatchOutput,
-} from '../utils/output';
+import { isStaticOutputStyle, printsTaskOutput } from '../utils/output';
 import { readPerfLoggingMode } from '../utils/perf-logging-mode';
 import { workspaceRoot } from '../utils/workspace-root';
-import {
-  dbCacheEnabled,
-  isFatalRemoteCacheError,
-  loadRemoteCache,
-} from './cache';
+import { isFatalRemoteCacheError, loadRemoteCache } from './cache';
 import { cacheDir } from '../utils/cache-directory';
 import { isNxCloudUsed } from '../utils/nx-cloud-utils';
 import { shareTerminal, unshareTerminal } from './native-terminal';
@@ -86,8 +75,6 @@ import type { RunningTask } from './running-tasks/running-task';
 import { SharedRunningTask } from './running-tasks/shared-running-task';
 import {
   getEnvVariablesForBatchProcess,
-  getInvocationAncestorPids,
-  getInvocationRootPid,
   getOwnerTargetForTask,
   getTaskSpecificEnv,
 } from './task-env';
@@ -115,7 +102,6 @@ import {
 } from './life-cycles/task-history-life-cycle';
 import { RustTuiSummaryLifeCycle } from './life-cycles/rust-tui-summary-life-cycle';
 import {
-  expandInitiatingTasksThroughNoop,
   getExecutorForTask,
   getTaskHash,
   hashTaskOverrides,
@@ -271,8 +257,6 @@ export class NativeTaskOrchestrator {
     private readonly fullTaskGraph: TaskGraph = taskGraph,
     private readonly hashingDeferredTaskIds?: ReadonlySet<string>
   ) {
-    // For its NX_REJECT_UNKNOWN_LOCAL_CACHE warning, as getCache calls it
-    dbCacheEnabled();
     const nativeHashing = nativeHashingOf(hasher);
     const graph = toOrchestratorTaskGraph(taskGraph);
     const statics = Object.keys(graph.tasks).map((id) =>
@@ -297,12 +281,6 @@ export class NativeTaskOrchestrator {
         getReadyProducerIds(task, fullTaskGraph)
       )
     );
-    const initiatingTaskIds = expandInitiatingTasksThroughNoop(
-      initiatingTasks,
-      taskGraph,
-      projectGraph
-    );
-    const forkedTaskExecutor = !!process.env.NX_FORKED_TASK_EXECUTOR;
     this.tui = this.tuiEnabled
       ? findLifeCycle(this.options.lifeCycle, AppLifeCycle)
       : null;
@@ -311,8 +289,8 @@ export class NativeTaskOrchestrator {
       transformProjectGraphForOrchestrator(projectGraph),
       statics,
       {
-        notifyTaskPids: !forkedTaskExecutor && hasTaskPidSubscribers(),
-        collectTaskInputs: hasTaskInputSubscribers(),
+        run: options,
+        outputStyle: this.resolvedOutputStyle,
         workspaceRoot,
         cacheDirectory: cacheDir,
         nxJson: this.nxJson,
@@ -321,33 +299,17 @@ export class NativeTaskOrchestrator {
           command: `${parse(process.argv[1]).name} ${process.argv.slice(2).join(' ')}`,
           verbose: process.env.NX_VERBOSE_LOGGING === 'true',
           timings: readPerfLoggingMode().enabled,
-          profileFile: process.env.NX_PROFILE
-            ? resolve(process.cwd(), process.env.NX_PROFILE)
-            : undefined,
         },
         execPath: process.execPath,
         forkArgv: forkedNodeArgv(this.forkedProcessTaskRunner.cliPath),
-        forkCwd: process.cwd(),
         batchWorker: statics.some((s) => s.batchTaskJson !== undefined)
           ? this.batchWorker()
           : undefined,
-        parallel: options.parallel,
-        maxParallel: (options as any).maxParallel,
         bail: !!bail,
-        doNotSkipCache:
-          options.skipNxCache === false || options.skipNxCache === undefined,
-        captureStderr: !!options.captureStderr,
         tuiEnabled: this.tuiEnabled,
-        printsTaskOutput: printsTaskOutput(this.resolvedOutputStyle),
-        printsFullTaskOutput: printsFullTaskOutput({
-          verbose: options.verbose,
-          outputStyle: this.resolvedOutputStyle,
-        }),
-        groupBatchOutput: shouldGroupBatchOutput(),
         colorSupported: pc.isColorSupported,
         cacheFailures: process.env.NX_CACHE_FAILURES == 'true',
-        batch: options.batch,
-        initiatingTaskIds: [...initiatingTaskIds],
+        initiatingTaskIds: initiatingTasks.map((t) => t.id),
         initiatingProject: this.initiatingProject ?? undefined,
         ...this.readySignalSocket(),
         hashingDeferredTaskIds: [...(hashingDeferredTaskIds ?? [])],
@@ -357,8 +319,6 @@ export class NativeTaskOrchestrator {
         waitedProducers: [...this.waitedProducers],
         readyUrlProducers,
         readyWhenSchemas: this.readyWhenSchemas,
-        invocationRootPid: getInvocationRootPid(),
-        invocationAncestorPids: getInvocationAncestorPids(),
       },
       getLocalDbConnection(),
       getDbConnection(),
@@ -366,7 +326,6 @@ export class NativeTaskOrchestrator {
       nativeHashing?.planner ?? null,
       nativeHashing ? nativeTaskGraph(fullTaskGraph) : null,
       (call) => this.host(call),
-      !forkedTaskExecutor,
       this.tui,
       findLifeCycle(this.options.lifeCycle, RustTuiSummaryLifeCycle)?.native ??
         null

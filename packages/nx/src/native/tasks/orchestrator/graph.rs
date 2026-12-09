@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use anyhow::bail;
 
@@ -118,6 +118,30 @@ impl IndexedTaskGraph {
     pub fn id(&self, idx: TaskIdx) -> &str {
         &self.tasks[idx].id
     }
+
+    /// `expandInitiatingTasksThroughNoop`: each noop gives way to its dependencies
+    pub fn expand_through_noop(
+        &self,
+        ids: impl IntoIterator<Item = String>,
+        is_noop: impl Fn(&Task) -> bool,
+    ) -> HashSet<String> {
+        let mut expanded = HashSet::new();
+        let mut visited = HashSet::new();
+        let mut queue: VecDeque<String> = ids.into_iter().collect();
+        while let Some(id) = queue.pop_front() {
+            if !visited.insert(id.clone()) {
+                continue;
+            }
+            let Some(task) = self.idx(&id) else { continue };
+            if is_noop(&self.tasks[task]) {
+                let edges = self.deps[task].iter().chain(&self.continuous_deps[task]);
+                queue.extend(edges.map(|e| e.id.clone()));
+            } else {
+                expanded.insert(id);
+            }
+        }
+        expanded
+    }
 }
 
 impl Task {
@@ -212,5 +236,69 @@ impl RemainingGraph {
             .filter(|(_, t)| !self.removed[**t])
             .map(|(e, _)| e.clone())
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn edges(ids: &[&str]) -> Vec<TaskGraphEdge> {
+        ids.iter()
+            .map(|id| TaskGraphEdge {
+                id: id.to_string(),
+                wait_for: None,
+                inputs: None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn expands_initiating_noops_as_expand_initiating_tasks_through_noop_does() {
+        let ids = [
+            "app:dev",
+            "app:serve-all",
+            "app:serve",
+            "app:build",
+            "app:watch",
+        ];
+        let tasks = ids
+            .iter()
+            .map(|id| Task {
+                id: id.to_string(),
+                ..Default::default()
+            })
+            .collect();
+        let graph = IndexedTaskGraph::from_parts(
+            tasks,
+            vec![],
+            vec![
+                edges(&[]),
+                edges(&["app:build"]),
+                edges(&[]),
+                edges(&[]),
+                edges(&[]),
+            ],
+            vec![
+                edges(&["app:serve-all", "app:dev"]),
+                edges(&["app:serve", "app:watch"]),
+                edges(&[]),
+                edges(&[]),
+                edges(&[]),
+            ],
+        )
+        .unwrap();
+        let noop = |t: &Task| t.id == "app:dev" || t.id == "app:serve-all";
+        let mut expanded: Vec<_> = graph
+            .expand_through_noop(["app:dev".to_string(), "missing:t".to_string()], noop)
+            .into_iter()
+            .collect();
+        expanded.sort();
+        assert_eq!(expanded, ["app:build", "app:serve", "app:watch"]);
+        assert!(
+            graph
+                .expand_through_noop(["app:build".to_string()], noop)
+                .contains("app:build")
+        );
     }
 }
