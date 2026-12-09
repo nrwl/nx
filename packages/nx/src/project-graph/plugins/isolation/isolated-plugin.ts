@@ -170,6 +170,11 @@ export class IsolatedPlugin implements LoadedNxPlugin {
    * replays state from createNodes needs that state in the worker.
    */
   private createNodesRanInWorker = false;
+  /**
+   * Whether the current worker has answered a hook call. Such a worker holds
+   * modules and memos from that call, which a later call uses without reading.
+   */
+  private workerServedCall = false;
   private lastCreateNodesArgs: [string[], CreateNodesContext] | null = null;
   private loadCache: LoadResultCache<LoadResultPayload> | null = null;
   /** The hooks this instance was set up with before its worker started. */
@@ -179,8 +184,10 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     | null = null;
 
   /**
-   * Creates and loads an isolated plugin worker. When an earlier load's answer
-   * still holds, the worker is not started until a hook call needs it.
+   * Creates an isolated plugin. When its package's `nx-plugin.json` or an
+   * earlier load still describes it, it is set up without a worker, which
+   * starts on the first hook call, or right away when `createDependencies` has
+   * nothing cached.
    */
   static async load(
     plugin: PluginConfiguration,
@@ -288,6 +295,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     );
     this.dropReadTrace();
     this.createNodesRanInWorker = false;
+    this.workerServedCall = false;
     this.worker = worker;
     this.socket = socket;
     this.readTrace = readTrace;
@@ -382,6 +390,14 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     if (this.worker?.stderr) {
       this.worker.stderr.unpipe(process.stderr);
     }
+  }
+
+  private async restartWorker(): Promise<void> {
+    logger.verbose(
+      `[isolated-plugin] restarting the worker for "${this.name}" to record what it reads`
+    );
+    this.shutdown();
+    await this.ensureAlive();
   }
 
   private dropReadTrace(): void {
@@ -563,6 +579,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
             }
             return await hookFn(...args);
           } finally {
+            this.workerServedCall = true;
             // A released plugin still answers, then shuts its worker straight back down.
             if (this._released) {
               shutdown(hook);
@@ -835,11 +852,25 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         ) => Promise<boolean>)
       | null
   ): Promise<Extract<R, { success: true }>> {
-    const readTrace = store && isReadTracingEnabled() ? this.readTrace : null;
+    // With no inputs to carry forward, the call must read everything, which
+    // only a worker that has answered no other call does.
+    const firstEntry =
+      !!store &&
+      isReadTracingEnabled() &&
+      !!this.readTrace &&
+      !cache.canCarryForward();
+    let fresh = true;
+    if (firstEntry && this.workerServedCall) {
+      fresh = this.pendingCount === 0;
+      if (fresh) {
+        await this.restartWorker();
+      }
+    }
+    const readTrace =
+      store && fresh && isReadTracingEnabled() ? this.readTrace : null;
     const traceId = readTrace ? this.generateTxId(`${hook}Trace`) : undefined;
     const startedNs = readTrace ? startStamp() : null;
-    // With no inputs to carry forward, the call must read everything.
-    const bypassPluginCaches = !!startedNs && !cache.canCarryForward();
+    const bypassPluginCaches = !!startedNs && firstEntry;
     let stored = false;
     try {
       const result = await send({ traceId, bypassPluginCaches });
