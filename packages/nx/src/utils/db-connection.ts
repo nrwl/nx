@@ -1,4 +1,9 @@
-import { closeDbConnection, connectToNxDb, ExternalObject } from '../native';
+import {
+  closeDbConnection,
+  closeOrchestratorDbConnections,
+  connectToNxDb,
+  ExternalObject,
+} from '../native';
 import {
   sharedDataDirectory,
   workspaceDataDirectoryForWorkspace,
@@ -61,6 +66,8 @@ export function removeDbConnections() {
     closeDbConnection(connection);
   }
   dbConnectionMap.clear();
+  // Absent under WASM, which has no native orchestrator
+  closeOrchestratorDbConnections?.();
 }
 
 process.on('exit', removeDbConnections);

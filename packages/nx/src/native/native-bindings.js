@@ -874,6 +874,7 @@ module.exports.canInstallNxConsole = nativeBinding.canInstallNxConsole
 module.exports.canInstallNxConsoleForEditor = nativeBinding.canInstallNxConsoleForEditor
 module.exports.ChangedFileStatus = nativeBinding.ChangedFileStatus
 module.exports.closeDbConnection = nativeBinding.closeDbConnection
+module.exports.closeOrchestratorDbConnections = nativeBinding.closeOrchestratorDbConnections
 module.exports.connectToNxDb = nativeBinding.connectToNxDb
 module.exports.copy = nativeBinding.copy
 module.exports.daemonEnv = nativeBinding.daemonEnv

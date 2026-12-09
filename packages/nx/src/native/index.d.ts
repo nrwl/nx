@@ -907,6 +907,9 @@ export interface ConfigureAiAgentsStatusResponse {
   outdatedAgents: Array<AgentStatusInfo>
   partiallyConfiguredAgents: Array<AgentStatusInfo>
   nonConfiguredAgents: Array<AgentStatusInfo>
+/** Closes the orchestrators' connections, as `removeDbConnections` closes JS's */
+export declare function closeOrchestratorDbConnections(): void
+
 /** What `endCommand` wrote before a life cycle threw, and what it threw */
 export interface CommandEnd {
   writes: Array<LifeCycleWrite>
