@@ -128,6 +128,19 @@ describe('readDeclaredManifest', () => {
     ).toBe('@scope/pkg');
   });
 
+  it('should answer for a package in a workspace directory whose name starts with ..', () => {
+    const dotted = join(workspace, '..pkgs');
+    renameSync(root, dotted);
+    expect(
+      readDeclaredManifest(
+        '@scope/pkg/plugin',
+        '@scope/pkg/plugin',
+        join(dotted, 'plugin.js'),
+        workspace
+      )?.name
+    ).toBe('@scope/pkg');
+  });
+
   it('should declare nothing when the package ships no manifest', () => {
     rmSync(join(root, 'nx-plugin.json'));
     expect(

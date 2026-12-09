@@ -37,7 +37,7 @@ export const MANIFEST_FILE = 'nx-plugin.json';
 
 /**
  * The package root and subpath a bare plugin specifier names. The root must sit
- * in the workspace or in `node_modules`, never above the workspace.
+ * in the workspace or under a `node_modules` directory, which may be above it.
  */
 function packageEntryOf(
   moduleName: string,
@@ -74,7 +74,10 @@ function packageEntryOf(
 
 function isWithin(path: string, root: string): boolean {
   const rel = relative(root, path);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  return (
+    rel === '' ||
+    (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+  );
 }
 
 /**
