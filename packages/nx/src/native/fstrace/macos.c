@@ -1,5 +1,5 @@
 // Injected through DYLD_INSERT_LIBRARIES. Records read-opens, including ones that found
-// nothing, existence checks and directory listings to $FSTRACE_OUT.
+// nothing, path checks, writes and directory listings to $FSTRACE_OUT.
 // Binaries dyld would strip the variable from are started as ad-hoc re-signed copies kept
 // in $FSTRACE_SIP_DIR, so tracing continues below them.
 //
@@ -521,6 +521,40 @@ static int my_getattrlist(const char *path, void *attrs, void *buf, size_t n, un
   return getattrlist(path, attrs, buf, n, opts);
 }
 
+// `require` resolves a symlink by reading it, which says where it points but not that the
+// target changed.
+static ssize_t my_readlink(const char *path, char *buf, size_t n) {
+  record_probe(AT_FDCWD, path);
+  return readlink(path, buf, n);
+}
+
+static ssize_t my_readlinkat(int dirfd, const char *path, char *buf, size_t n) {
+  record_probe(dirfd, path);
+  return readlinkat(dirfd, path, buf, n);
+}
+
+// ---------------------------------------------------------------------------------------
+// Renames. The target is a file the tree wrote.
+
+static int renamed(int r, int dirfd, const char *to) {
+  if (r == 0) record_as("!write ", dirfd, to);
+  return r;
+}
+
+static int my_rename(const char *from, const char *to) { return renamed(rename(from, to), AT_FDCWD, to); }
+
+static int my_renameat(int fd, const char *from, int to_fd, const char *to) {
+  return renamed(renameat(fd, from, to_fd, to), to_fd, to);
+}
+
+static int my_renamex_np(const char *from, const char *to, unsigned int flags) {
+  return renamed(renamex_np(from, to, flags), AT_FDCWD, to);
+}
+
+static int my_renameatx_np(int fd, const char *from, int to_fd, const char *to, unsigned int flags) {
+  return renamed(renameatx_np(fd, from, to_fd, to, flags), to_fd, to);
+}
+
 // ---------------------------------------------------------------------------------------
 // Directory listings. readdir, scandir and fts all read entries through __getdirentries64,
 // which libsystem_c imports from libsystem_kernel, so interposing it covers them.
@@ -600,4 +634,10 @@ __attribute__((used, section("__DATA,__interpose"))) static const interpose_t in
     {(const void *)my_access, (const void *)access},
     {(const void *)my_faccessat, (const void *)faccessat},
     {(const void *)my_getattrlist, (const void *)getattrlist},
+    {(const void *)my_readlink, (const void *)readlink},
+    {(const void *)my_readlinkat, (const void *)readlinkat},
+    {(const void *)my_rename, (const void *)rename},
+    {(const void *)my_renameat, (const void *)renameat},
+    {(const void *)my_renamex_np, (const void *)renamex_np},
+    {(const void *)my_renameatx_np, (const void *)renameatx_np},
 };
