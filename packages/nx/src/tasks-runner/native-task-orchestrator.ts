@@ -74,11 +74,6 @@ import { NoopChildProcess } from './running-tasks/noop-child-process';
 import type { RunningTask } from './running-tasks/running-task';
 import { SharedRunningTask } from './running-tasks/shared-running-task';
 import { getOwnerTargetForTask, getTaskSpecificEnv } from './task-env';
-import {
-  exactJson,
-  forkMessage,
-  runCommandsOptionsJson,
-} from './native-task-json';
 import { pipeOutputCapture } from './task-orchestrator';
 import type { TaskStatus } from './tasks-runner';
 import type { Batch } from './tasks-schedule';
@@ -96,6 +91,7 @@ import {
 import { RustTuiSummaryLifeCycle } from './life-cycles/rust-tui-summary-life-cycle';
 import {
   getExecutorForTask,
+  getTargetConfigurationForTask,
   getTaskHash,
   hashTaskOverrides,
   shouldStreamOutput,
@@ -1136,4 +1132,83 @@ export class NativeTaskOrchestrator {
       }
     },
   };
+}
+
+/**
+ * The options `runTask` combines for a run-commands task, as JSON for the
+ * native orchestrator. Undefined unless JSON carries them exactly.
+ */
+export function runCommandsOptionsJson(
+  projectGraph: ProjectGraph,
+  task: Task
+): string | undefined {
+  const targetConfiguration = getTargetConfigurationForTask(task, projectGraph);
+  if (targetConfiguration?.executor !== 'nx:run-commands') {
+    return undefined;
+  }
+  const input = {
+    overrides: task.overrides,
+    configuration:
+      task.target.configuration ?? targetConfiguration.defaultConfiguration,
+    options: targetConfiguration.options,
+    configurations: targetConfiguration.configurations,
+  };
+  return exactJson(input);
+}
+
+/** `input` as JSON, unless JSON cannot carry it exactly */
+function exactJson(input: object): string | undefined {
+  let lossy = false;
+  let json: string;
+  try {
+    json = JSON.stringify(input, function (key, value) {
+      const raw = this[key];
+      // A missing part reads as unset on both sides
+      if (this === input && raw === undefined) return raw;
+      // `raw !== value` when a toJSON replaced it
+      lossy ||= raw !== value || !isJsonValue(raw);
+      return value;
+    });
+  } catch {
+    return undefined;
+  }
+  return lossy ? undefined : json;
+}
+
+// A value JSON.stringify writes as it is; it visits items of containers itself
+function isJsonValue(value: unknown): boolean {
+  switch (typeof value) {
+    case 'string':
+    case 'boolean':
+      return true;
+    case 'number':
+      return Number.isFinite(value) && !Object.is(value, -0);
+    case 'object': {
+      if (value === null || Array.isArray(value)) return true;
+      const proto = Object.getPrototypeOf(value);
+      return proto === Object.prototype || proto === null;
+    }
+    default:
+      return false;
+  }
+}
+
+/**
+ * The executor message `run-executor.js` waits for, as JSON without the task
+ * graph; undefined for a task that runs nothing. Rust picks which tasks fork.
+ */
+function forkMessage(
+  projectGraph: ProjectGraph,
+  task: Task,
+  isVerbose: boolean
+): string | undefined {
+  const executor = getTargetConfigurationForTask(task, projectGraph)?.executor;
+  if (!executor || executor === 'nx:noop') {
+    return undefined;
+  }
+  return JSON.stringify({
+    targetDescription: task.target,
+    overrides: task.overrides,
+    isVerbose,
+  });
 }
