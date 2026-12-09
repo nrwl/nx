@@ -664,6 +664,83 @@ describe('runNxOrAngularMigration', () => {
       ]);
     });
 
+    const commitInSubmodule = `writeFileSync(join(sub, 'file.txt'), 'edited');
+        execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@test', 'commit', '-qam', 'edit'], { cwd: sub });`;
+    it.each([
+      [
+        'edits a file in it',
+        false,
+        `writeFileSync(join(sub, 'file.txt'), 'edited');`,
+        [],
+      ],
+      [
+        'commits in it',
+        false,
+        commitInSubmodule,
+        [{ type: 'UPDATE', path: 'libs/sub' }],
+      ],
+      [
+        'commits in it after its checkout already moved',
+        true,
+        commitInSubmodule,
+        [{ type: 'UPDATE', path: 'libs/sub' }],
+      ],
+    ])(
+      'reports a submodule only when its commit changes, when a migration %s',
+      async (_, movedBefore, action, expected) => {
+        const source = mkdtempSync(join(tmpdir(), 'nx-migrate-submodule-'));
+        try {
+          writeFileSync(join(source, 'file.txt'), 'old');
+          git(source, 'init -q');
+          git(source, 'add -A');
+          git(
+            source,
+            '-c user.name=test -c user.email=test@test commit -q --no-verify -m init'
+          );
+          commitFiles({ '.gitignore': 'node_modules\n' });
+          git(
+            tmpRoot,
+            `-c protocol.file.allow=always submodule add -q ${JSON.stringify(source)} libs/sub`
+          );
+          git(tmpRoot, 'commit -q --no-verify -m submodule');
+          if (movedBefore) {
+            const sub = join(tmpRoot, 'libs/sub');
+            writeFileSync(join(sub, 'file.txt'), 'moved');
+            git(
+              sub,
+              '-c user.name=test -c user.email=test@test commit -q --no-verify -am moved'
+            );
+          }
+          const pkgDir = installMigrationPackage(tmpRoot, 'pkg-cli', {
+            generators: {
+              'run-cli': { version: '1.0.0', implementation: './impl.js' },
+            },
+          });
+          writeImplFile(
+            pkgDir,
+            'impl.js',
+            `const { execFileSync } = require('child_process');
+            const { writeFileSync } = require('fs');
+            const { join } = require('path');
+            module.exports.default = async function (tree) {
+              const sub = join(tree.root, 'libs/sub');
+              ${action}
+            };`
+          );
+
+          const result = await runNxOrAngularMigration(
+            tmpRoot,
+            { package: 'pkg-cli', name: 'run-cli', version: '1.0.0' },
+            false
+          );
+
+          expect(typesAndPaths(result.changes)).toEqual(expected);
+        } finally {
+          rmSync(source, { recursive: true, force: true });
+        }
+      }
+    );
+
     it('reports files an Angular migration writes outside its schematic', async () => {
       commitFiles({ '.gitignore': 'node_modules\n' });
       installMigrationPackage(tmpRoot, 'pkg-ng', {

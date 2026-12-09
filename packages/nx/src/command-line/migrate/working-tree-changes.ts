@@ -110,6 +110,9 @@ function readListedFiles(
         '--porcelain',
         '-z',
         '--untracked-files=all',
+        // `git add -A` can't stage edits inside a submodule, only a change to
+        // the commit it points at.
+        '--ignore-submodules=dirty',
         '--',
         '.',
         ...excludes.map((path) => `:(exclude)${path}`),
@@ -164,7 +167,7 @@ function readFileState(root: string, path: string): FileState {
       // Git lists a directory itself only for a submodule or nested
       // repository. Any other directory replaced the listed file.
       return lstatSync(join(fullPath, '.git'), { throwIfNoEntry: false })
-        ? { exists: true, content: 'directory' }
+        ? { exists: true, content: `commit:${checkedOutCommit(fullPath)}` }
         : { exists: false, content: null };
     }
     const executable = (stats.mode & 0o111) !== 0;
@@ -178,5 +181,21 @@ function readFileState(root: string, path: string): FileState {
       return { exists: false, content: null };
     }
     return { exists: true, content: 'unreadable' };
+  }
+}
+
+// Moving a submodule to another commit is a change even when its checkout
+// already differed from the commit the parent records.
+function checkedOutCommit(directory: string): string | null {
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: directory,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+    }).trim();
+  } catch {
+    // A nested repository with no commits yet.
+    return null;
   }
 }
