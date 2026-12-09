@@ -35,6 +35,10 @@ import {
 } from '../../project-graph/project-graph';
 import { normalizeVersion } from './version-utils';
 import { terminalOutput, type MigrateOutputSink } from './deferred-output';
+import {
+  snapshotWorkingTree,
+  workingTreeChangesSince,
+} from './working-tree-changes';
 
 // Migration execution engine shared by the CLI migrate loop, the Console
 // API, and the single-migration child process.
@@ -355,6 +359,9 @@ export async function runNxOrAngularMigration(
   // DryRunEvent stream so Nx and Angular paths can share commit/validation
   // gating via `changes.length > 0`.
   let madeChanges = false;
+  // A migration can run a CLI that writes to disk without going through the
+  // tree. The snapshot lets those writes count as the migration's changes.
+  const workingTreeBefore = snapshotWorkingTree(root);
   logger.info(pc.dim('→ Running generator…'));
   if (!isAngularMigration(collection, migration.name)) {
     ({ nextSteps, changes, agentContext, skipAgentic, logs } =
@@ -366,6 +373,10 @@ export async function runNxOrAngularMigration(
         migration.version,
         captureGeneratorOutput
       ));
+    changes = [
+      ...changes,
+      ...workingTreeChangesSince(root, workingTreeBefore, changes),
+    ];
     madeChanges = changes.length > 0;
 
     logger.info(singleLine(`Ran ${migration.name} from ${migration.package}`));
@@ -399,8 +410,13 @@ export async function runNxOrAngularMigration(
       isVerbose,
       migrationProjectGraph
     );
-    changes = ngResult.changes;
-    madeChanges = ngResult.madeChanges;
+    const changesOutsideSchematic = workingTreeChangesSince(
+      root,
+      workingTreeBefore,
+      ngResult.changes
+    );
+    changes = [...ngResult.changes, ...changesOutsideSchematic];
+    madeChanges = ngResult.madeChanges || changesOutsideSchematic.length > 0;
     logs = ngResult.loggingQueue.join('\n');
 
     logger.info(singleLine(`Ran ${migration.name} from ${migration.package}`));
@@ -422,6 +438,7 @@ export async function runNxOrAngularMigration(
 
     logger.info('Changes:');
     ngResult.loggingQueue.forEach((log) => logger.info(singleLine('  ' + log)));
+    printChanges(changesOutsideSchematic, '  ');
     logger.info('');
   }
 
