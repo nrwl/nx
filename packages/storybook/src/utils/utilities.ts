@@ -55,6 +55,12 @@ export function dedupe(arr: string[]) {
   return Array.from(new Set(arr));
 }
 
+// `nx g --dry-run` sets this. The Storybook CLI writes to disk, so the migrate
+// generators must not run it in a dry run.
+export function isDryRun(): boolean {
+  return process.env.NX_DRY_RUN === 'true';
+}
+
 export function findStorybookAndBuildTargetsAndCompiler(
   targets: { [targetName: string]: TargetConfiguration } | undefined
 ): {

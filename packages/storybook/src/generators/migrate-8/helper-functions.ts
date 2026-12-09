@@ -27,17 +27,13 @@ export function onlyShowGuide(storybookProjects: {
       `You can run the following commands manually to upgrade your Storybook projects to Storybook 8:`,
       ``,
       `1. Call the Storybook upgrade script:`,
-      `${pm.exec} ${
-        packageManager === 'yarn' ? 'storybook' : 'storybook@latest'
-      } upgrade`,
+      `${pm.dlx} storybook@8 upgrade`,
       ``,
       `2. Call the Storybook automigrate scripts:`,
       `Run the following commands for each Storybook project:`,
       ...Object.entries(storybookProjects).map(
         ([_projectName, storybookProjectInfo]) => {
-          return `${pm.exec} ${
-            packageManager === 'yarn' ? 'storybook' : 'storybook@latest'
-          } automigrate --config-dir ${storybookProjectInfo.configDir}`;
+          return `${pm.dlx} storybook@8 automigrate --config-dir ${storybookProjectInfo.configDir}`;
         }
       ),
       ``,

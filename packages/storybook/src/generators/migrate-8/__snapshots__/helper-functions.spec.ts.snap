@@ -43,7 +43,7 @@ exports[`Helper functions for the Storybook 8 migration generator > logResult > 
 The following command was ran to upgrade the Storybook packages:
 
 \`\`\`bash
-npx storybook@latest upgrade
+npx storybook@8 upgrade
 \`\`\`
 
 ## The Storybook automigration scripts were ran

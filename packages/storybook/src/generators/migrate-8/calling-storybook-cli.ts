@@ -20,9 +20,7 @@ export function callUpgrade(schema: Schema): 1 | undefined {
     });
 
     execSync(
-      `${pm.dlx} ${
-        packageManager === 'yarn' ? 'storybook' : 'storybook@latest'
-      } upgrade ${schema.autoAcceptAllPrompts ? '--yes' : ''}`,
+      `${pm.dlx} storybook@8 upgrade ${schema.autoAcceptAllPrompts ? '--yes' : ''}`,
       {
         stdio: [0, 1, 2],
         windowsHide: true,
@@ -43,9 +41,7 @@ export function callUpgrade(schema: Schema): 1 | undefined {
       bodyLines: [
         `🚨 The Storybook CLI failed to upgrade your @storybook/* packages to the latest version.`,
         `Please try running the sb upgrade command manually:`,
-        `${pm.exec} ${
-          packageManager === 'yarn' ? 'storybook' : 'storybook@latest'
-        } upgrade`,
+        `${pm.dlx} storybook@8 upgrade`,
       ],
       color: 'red',
     });
@@ -86,9 +82,7 @@ export function callAutomigrate(
     ([projectName, storybookProjectInfo]) => {
       const packageManager = detectPackageManager();
       const pm = getPackageManagerCommand(packageManager);
-      const commandToRun = `${pm.dlx} ${
-        packageManager === 'yarn' ? 'storybook' : 'storybook@latest'
-      } automigrate --config-dir ${storybookProjectInfo.configDir}`;
+      const commandToRun = `${pm.dlx} storybook@8 automigrate --config-dir ${storybookProjectInfo.configDir}`;
       try {
         output.log({
           title: `Calling sb automigrate for ${projectName}`,

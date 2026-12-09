@@ -67,7 +67,7 @@ describe('callUpgrade', () => {
         return Buffer.from('');
       });
 
-    const result = callUpgrade({ autoAcceptAllPrompts: true });
+    const result = callUpgrade({ autoAcceptAllPrompts: true }, 10);
 
     expect(result).toEqual({ success: true });
     expect(readPackageJson().devDependencies).toEqual({
@@ -91,7 +91,7 @@ describe('callUpgrade', () => {
       throw new Error('upgrade failed');
     });
 
-    expect(callUpgrade({ autoAcceptAllPrompts: true })).toEqual({
+    expect(callUpgrade({ autoAcceptAllPrompts: true }, 10)).toEqual({
       success: false,
     });
     expect(readPackageJson().devDependencies['@nx/storybook']).toBe('22.7.12');
@@ -109,7 +109,7 @@ describe('callUpgrade', () => {
     writeFileSync(join(workspace, 'package.json'), original);
     vi.mocked(execSync).mockImplementation(() => Buffer.from(''));
 
-    const result = callUpgrade({ autoAcceptAllPrompts: true });
+    const result = callUpgrade({ autoAcceptAllPrompts: true }, 10);
 
     expect(result).toEqual({ success: true });
     expect(readFileSync(join(workspace, 'package.json'), 'utf-8')).toBe(
@@ -130,7 +130,7 @@ describe('callUpgrade', () => {
         throw new Error('install failed');
       });
 
-    expect(callUpgrade({ autoAcceptAllPrompts: true })).toEqual({
+    expect(callUpgrade({ autoAcceptAllPrompts: true }, 10)).toEqual({
       success: true,
     });
     expect(readPackageJson().devDependencies['@nx/storybook']).toBe('22.7.12');

@@ -9,6 +9,7 @@ import {
   onlyShowGuide,
 } from './helper-functions';
 import { Schema } from './schema';
+import { isDryRun } from '../../utils/utilities';
 
 export async function migrate8Generator(tree: Tree, schema: Schema) {
   const packageJson = readJson(tree, 'package.json');
@@ -29,7 +30,7 @@ export async function migrate8Generator(tree: Tree, schema: Schema) {
     };
   } = getAllStorybookInfo(tree);
 
-  if (schema.onlyShowListOfCommands) {
+  if (schema.onlyShowListOfCommands || isDryRun()) {
     onlyShowGuide(allStorybookProjects);
     return;
   }
