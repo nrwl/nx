@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { PluginConfiguration } from '../../../config/nx-json';
 import { readJsonFile } from '../../../utils/fileutils';
 import { logger } from '../../../utils/logger';
@@ -11,7 +11,7 @@ import type { LoadResultPayload } from './isolated-plugin';
  * hooks without loading it:
  *
  * ```json
- * { "plugins": { "./plugin": { "name": "@nx/vite", "createNodes": "**\/vite.config.ts", "hooks": ["createDependencies"] } } }
+ * { "plugins": { "./plugin": { "name": "@nx/vite/plugin", "createNodes": "**\/vite.config.{js,ts,mjs,mts,cjs,cts}" } } }
  * ```
  *
  * A plugin whose hooks depend on its options or the environment declares none.
@@ -35,11 +35,16 @@ export interface NxPluginManifestEntry {
 
 export const MANIFEST_FILE = 'nx-plugin.json';
 
-/** The package root and subpath an installed plugin specifier names. */
+/**
+ * The package root and subpath a bare plugin specifier names. The root must sit
+ * in the workspace or in `node_modules`, never above the workspace.
+ */
 function packageEntryOf(
   moduleName: string,
-  pluginPath: string
+  pluginPath: string,
+  workspaceRoot: string
 ): { root: string; subpath: string } | null {
+  if (moduleName.startsWith('.') || isAbsolute(moduleName)) return null;
   for (
     let dir = dirname(pluginPath);
     dirname(dir) !== dir;
@@ -56,9 +61,20 @@ function packageEntryOf(
     if (!name || (moduleName !== name && !moduleName.startsWith(`${name}/`))) {
       return null;
     }
+    if (
+      !dir.split(sep).includes('node_modules') &&
+      !isWithin(dir, workspaceRoot)
+    ) {
+      return null;
+    }
     return { root: dir, subpath: `.${moduleName.slice(name.length)}` };
   }
   return null;
+}
+
+function isWithin(path: string, root: string): boolean {
+  const rel = relative(root, path);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 
 /**
@@ -68,9 +84,10 @@ function packageEntryOf(
 export function readDeclaredManifest(
   plugin: PluginConfiguration,
   moduleName: string,
-  pluginPath: string
+  pluginPath: string,
+  workspaceRoot: string
 ): LoadResultPayload | null {
-  const entry = packageEntryOf(moduleName, pluginPath);
+  const entry = packageEntryOf(moduleName, pluginPath, workspaceRoot);
   if (!entry) return null;
   const manifestPath = join(entry.root, MANIFEST_FILE);
   if (!existsSync(manifestPath)) return null;
