@@ -378,6 +378,8 @@ fn a_command_check_here_reads_the_options_in_js_order_after_their_warnings() {
         json!({ "command": check, "interval": 20 }),
         r#"{ "command": "echo serving; sleep 30", "color": true, "cwd": "." }"#,
     );
+    let traced = Traced::default();
+    let _guard = traced.capture();
     let host = run_server(host, async |host, _| {
         logged(host, "publishReadiness serve").await
     });
@@ -385,16 +387,11 @@ fn a_command_check_here_reads_the_options_in_js_order_after_their_warnings() {
         std::fs::read_to_string(&file).unwrap(),
         r#"{"command":"echo serving; sleep 30","color":true,"cwd":"."}"#
     );
+    assert!(calls_of(&host, "log").is_empty());
     assert_eq!(
-        calls_of(&host, "log"),
-        [json!({
-            "message": "Option \"color\" is deprecated: Use FORCE_COLOR.",
-            "error": false,
-            "warning": true,
-        })]
+        traced.messages(),
+        ["Option \"color\" is deprecated: Use FORCE_COLOR."]
     );
-    let log = host.log.borrow();
-    assert!(position(&log, "log ") < position(&log, "startTasks serve"));
 }
 
 #[test]
@@ -427,8 +424,6 @@ fn a_server_whose_options_js_rejects_fails_before_it_starts() {
         r#"{ "command": "echo serving; sleep 30", "color": true, "port": "near" }"#,
     );
     let host = run_server(host, async |_, _| {});
-    let log = host.log.borrow().clone();
-    assert!(position(&log, "log ") < position(&log, "printTaskTerminalOutput serve"));
     let printed = calls_of(&host, "printTaskTerminalOutput");
     assert!(
         printed[0]
@@ -1441,7 +1436,7 @@ fn a_watch_that_cannot_read_the_rows_warns_once_and_keeps_polling() {
     let _guard = traced.capture();
     let failed = || {
         traced
-            .errors()
+            .messages()
             .iter()
             .any(|e| e == "Failed to watch serve: database is locked")
     };
@@ -1459,7 +1454,7 @@ fn a_watch_that_cannot_read_the_rows_warns_once_and_keeps_polling() {
         ran.expect("the watch stopped at the error").unwrap();
     });
     let warnings = traced
-        .errors()
+        .messages()
         .iter()
         .filter(|e| e.starts_with("Failed to watch"))
         .count();
@@ -1753,7 +1748,7 @@ fn a_handle_hears_its_exit_even_when_its_output_cannot_be_kept() {
     let traced = Traced::default();
     let _guard = traced.capture();
     let host = run_handled_server(host, async |_, _, _| {});
-    let errors = traced.errors();
+    let errors = traced.messages();
     assert!(
         errors
             .iter()
