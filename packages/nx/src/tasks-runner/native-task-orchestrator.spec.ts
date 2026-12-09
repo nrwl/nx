@@ -7,7 +7,6 @@ import { SchemaError } from '../utils/params';
 import {
   forkedNodeArgv,
   NativeTaskOrchestrator,
-  rustLifeCyclesOf,
 } from './native-task-orchestrator';
 import { CompositeLifeCycle } from './life-cycle';
 import { RustLifeCycles } from './life-cycles/rust-life-cycles';
@@ -355,27 +354,6 @@ describe('NativeTaskOrchestrator', () => {
     });
   });
 
-  it('warns once when a runner hides the Rust life cycles', () => {
-    const warn = vi.spyOn(output, 'warn').mockImplementation(() => {});
-    const rust = Object.assign(Object.create(RustLifeCycles.prototype), {
-      native: 'native',
-    });
-
-    expect(rustLifeCyclesOf(new CompositeLifeCycle([{}, rust]))).toBe('native');
-    expect(rust.attached).toBe(true);
-    expect(warn).not.toHaveBeenCalled();
-
-    // As Nx Cloud's NoTerminalOutputLifeCycle holds Nx's composite
-    const wrapped = {
-      lifeCycles: [new CompositeLifeCycle([rust])],
-      startTasks: () => {},
-    };
-    expect(rustLifeCyclesOf(wrapped)).toBeNull();
-    expect(rustLifeCyclesOf(wrapped)).toBeNull();
-    expect(warn).toHaveBeenCalledTimes(1);
-    warn.mockRestore();
-  });
-
   it('should kill the children Rust holds before ending its thread on dispose', async () => {
     const calls: string[] = [];
     const rust = Object.assign(Object.create(RustLifeCycles.prototype), {
@@ -384,7 +362,7 @@ describe('NativeTaskOrchestrator', () => {
     const orchestrator = orchestratorWith({
       signalHandlers: [],
       killSpawnedOnExit: () => {},
-      options: { lifeCycle: new CompositeLifeCycle([rust]) },
+      rustLifeCycles: rust,
       native: {
         killSpawnedProcesses: () => calls.push('kill'),
         dispose: () => calls.push('dispose'),
