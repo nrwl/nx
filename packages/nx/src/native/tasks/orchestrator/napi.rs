@@ -382,8 +382,6 @@ fn log_grouping_enabled() -> bool {
         && std::env::var_os("GITHUB_ACTIONS").is_some_and(|v| !v.is_empty())
 }
 
-const REJECT_UNKNOWN_LOCAL_CACHE: &str = "NX_REJECT_UNKNOWN_LOCAL_CACHE=0 is not supported with the new database cache. Read more at https://nx.dev/deprecated/legacy-cache#nxrejectunknownlocalcache.";
-
 /// `getReadyWhenWait` for one producer
 #[napi(object)]
 pub struct ProducerWait {
@@ -733,23 +731,8 @@ impl TaskOrchestrator {
         let task_io = threaded_subscribers();
         let (jobs_tx, mut jobs_rx) = mpsc::unbounded_channel::<Job>();
         let terminal = terminal::Owner::new(config.tui_enabled);
-        // `dbCacheEnabled`'s `logger.warn`
-        if matches!(
-            std::env::var("NX_REJECT_UNKNOWN_LOCAL_CACHE").as_deref(),
-            Ok("0" | "false")
-        ) && !config.tui_enabled
-        {
-            let colors = config.color_supported;
-            let text = core::output_style::paint(
-                "bold",
-                &core::output_style::paint("yellow", REJECT_UNKNOWN_LOCAL_CACHE, colors),
-                colors,
-            );
-            crate::native::terminal::send(vec![crate::native::terminal::Piece::Text {
-                text: format!("{text}\n").into_bytes(),
-                stderr: true,
-            }]);
-        }
+        // As `getCache` calls it
+        core::db_cache_enabled(config.color_supported, config.tui_enabled);
         std::thread::Builder::new()
             .name("nx-task-orchestrator".into())
             .spawn(move || {

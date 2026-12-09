@@ -72,7 +72,7 @@ mod windows_args;
 use crate::native::tasks::executor_options::run_commands_options;
 pub use batch::BatchGraph;
 use caching::*;
-pub use caching::{LocalCache, RemoteCache, RemoteCacheSource};
+pub use caching::{LocalCache, RemoteCache, RemoteCacheSource, db_cache_enabled};
 use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason, gate};
 pub use continuous::{
     LaunchCheck, ProbeVerdict, ProducerWait, ReadyWait, ReadyWhenInputs, SharedCheck, StartOutcome,

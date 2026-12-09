@@ -413,6 +413,7 @@ impl Orchestrator {
         mut hits: Vec<(TaskIdx, CacheHit)>,
         start: Option<(usize, &[TaskIdx])>,
     ) -> anyhow::Result<Vec<TaskResult>> {
+        db_cache_enabled(self.config.color_supported, self.config.tui_enabled);
         let daemon = self.st.borrow().daemon;
         let checks: Vec<usize> = (0..hits.len())
             .filter(|&i| {
@@ -742,4 +743,23 @@ impl Orchestrator {
             })
             .collect()
     }
+}
+
+const REJECT_UNKNOWN_LOCAL_CACHE: &str = "NX_REJECT_UNKNOWN_LOCAL_CACHE=0 is not supported with the new database cache. Read more at https://nx.dev/deprecated/legacy-cache#nxrejectunknownlocalcache.";
+
+/// `dbCacheEnabled`'s `logger.warn`, which the TUI swallows
+pub fn db_cache_enabled(colors: bool, tui: bool) {
+    let var = std::env::var("NX_REJECT_UNKNOWN_LOCAL_CACHE");
+    if tui || !matches!(var.as_deref(), Ok("0" | "false")) {
+        return;
+    }
+    let text = super::output_style::paint(
+        "bold",
+        &super::output_style::paint("yellow", REJECT_UNKNOWN_LOCAL_CACHE, colors),
+        colors,
+    );
+    crate::native::terminal::send(vec![crate::native::terminal::Piece::Text {
+        text: format!("{text}\n").into_bytes(),
+        stderr: true,
+    }]);
 }
