@@ -6,7 +6,7 @@ export class SharedRunningTask implements RunningTask {
   private detached = false;
 
   constructor(
-    private runningTasksService: RunningTasksService,
+    private runningTasksService: Pick<RunningTasksService, 'getRunningTasks'>,
     taskId: string,
     // Set where the native orchestrator watches the task too
     private native?: { stopped: Promise<void>; detach: () => void }
