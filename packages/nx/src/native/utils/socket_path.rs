@@ -400,7 +400,7 @@ fn absolute_under(root: &str, path: &str) -> PathBuf {
 /// Where Nx keeps per-workspace runtime state. Mirrors
 /// `utils/cache-directory.ts` — a Lerna repo that has not adopted `nx.json` is
 /// special-cased away from `.nx` so the directory does not appear unasked.
-pub(crate) fn workspace_data_directory(
+fn workspace_data_directory(
     workspace_root: &str,
     env: Option<&HashMap<String, String>>,
 ) -> PathBuf {

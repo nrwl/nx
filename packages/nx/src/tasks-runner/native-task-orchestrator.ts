@@ -41,7 +41,7 @@ import { isStaticOutputStyle, printsTaskOutput } from '../utils/output';
 import { readPerfLoggingMode } from '../utils/perf-logging-mode';
 import { workspaceRoot } from '../utils/workspace-root';
 import { isFatalRemoteCacheError, loadRemoteCache } from './cache';
-import { cacheDir } from '../utils/cache-directory';
+import { cacheDir, workspaceDataDirectory } from '../utils/cache-directory';
 import { isNxCloudUsed } from '../utils/nx-cloud-utils';
 import { shareTerminal, unshareTerminal } from './native-terminal';
 import type {
@@ -239,6 +239,7 @@ export class NativeTaskOrchestrator {
         run: options,
         outputStyle: this.resolvedOutputStyle,
         workspaceRoot,
+        workspaceDataDirectory,
         sharedWorkspaceDataDirectory:
           sharedWorkspaceDataDirectory(workspaceRoot),
         cacheDirectory: cacheDir,
