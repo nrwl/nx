@@ -610,7 +610,7 @@
     "url": "https://github.com/codeware-sthlm/cdwr/tree/main/packages/nx-payload"
   },
   {
-    "name": "@piper/nx",
+    "name": "@piper-dev/nx",
     "description": "Independent package versions and dependency isolation for Nx monorepos: immutable artifacts, per-application snapshots and rollback",
     "url": "https://github.com/mohamadgarmabi/piper/tree/main/packages/nx"
   }
