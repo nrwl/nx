@@ -8,10 +8,10 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::terminal::{Lines, capture};
 use super::terminal_dynamic::DynamicOutput;
 use super::terminal_output::TerminalOutput;
 use super::terminal_tui_summary::TuiSummary;
+use crate::native::terminal::{Lines, capture};
 
 #[derive(Deserialize)]
 struct Call {

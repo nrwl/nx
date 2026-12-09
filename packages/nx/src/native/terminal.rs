@@ -1,0 +1,393 @@
+//! fd 1 and fd 2, written from one ordered queue on one thread: Rust's text,
+//! and JS's writes, which `process.stdout.write` routes here while the native
+//! orchestrator owns the terminal. A pty and a direct fork write past it, so
+//! the queue is flushed before either starts. One cursor spans both streams,
+//! as `output`'s `atLineStart` does.
+
+#[cfg(not(unix))]
+use std::io::{self, Write};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::time::Duration;
+
+use napi::Either;
+use napi::bindgen_prelude::Buffer;
+
+/// A file copied to the terminal a chunk at a time, as `copyFileToStream` does
+pub struct OpenFile(pub std::fs::File);
+
+impl std::fmt::Debug for OpenFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OpenFile")
+    }
+}
+
+impl PartialEq for OpenFile {
+    fn eq(&self, _: &Self) -> bool {
+        false
+    }
+}
+
+impl Eq for OpenFile {}
+
+/// What one write puts on the queue
+#[derive(Debug, PartialEq, Eq)]
+pub enum Piece {
+    Text {
+        text: Vec<u8>,
+        stderr: bool,
+    },
+    /// `ensureLineStart`: an EOL on stdout unless the cursor is at a line's start
+    FreshLine,
+    /// Moves the cursor as `noteExternalWrite` does, writing nothing
+    External {
+        ends_line: bool,
+    },
+    /// Drops everything after it, as JS's writes go quiet after Ctrl-C
+    Silence,
+    /// A file's bytes, to stdout
+    File(OpenFile),
+}
+
+pub const EOL: &str = if cfg!(windows) { "\r\n" } else { "\n" };
+
+enum Queued {
+    Piece(Piece),
+    Flush(Sender<()>),
+}
+
+fn queue() -> &'static Sender<Queued> {
+    static QUEUE: OnceLock<Sender<Queued>> = OnceLock::new();
+    QUEUE.get_or_init(|| {
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("nx-terminal".into())
+            .spawn(move || write_all(rx))
+            .expect("the terminal writer thread");
+        tx
+    })
+}
+
+/// Queues `pieces`, in order with every other write
+pub fn send(pieces: Vec<Piece>) {
+    #[cfg(test)]
+    let Some(pieces) = capture::take(pieces) else {
+        return;
+    };
+    // One call's pieces stay together when threads send at once
+    static SENDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _sending = SENDING.lock().unwrap_or_else(|e| e.into_inner());
+    for piece in pieces {
+        let _ = queue().send(Queued::Piece(piece));
+    }
+}
+
+/// Bytes `write_fd` has written
+static WRITTEN: AtomicUsize = AtomicUsize::new(0);
+/// Whether the writer thread waits for a non-blocking fd's reader
+static POLLING: AtomicBool = AtomicBool::new(false);
+
+/// How long `flush` waits on a pipe whose reader takes nothing
+const STALL: Duration = Duration::from_secs(5);
+
+/// Returns once everything queued before it is written. A POSIX pipe whose reader
+/// stops reading loses the rest, as Node's exit does; a terminal is waited on.
+pub fn flush() {
+    // A reader that stalled one flush, and has taken nothing since, stalls the next
+    static STALLED_AT: AtomicUsize = AtomicUsize::new(usize::MAX);
+    if WRITTEN.load(Ordering::Relaxed) == STALLED_AT.load(Ordering::Relaxed)
+        && POLLING.load(Ordering::Relaxed)
+    {
+        return;
+    }
+    let (done, wait) = mpsc::channel();
+    if queue().send(Queued::Flush(done)).is_ok()
+        && let Some(at) = wait_while_writing(&wait, &WRITTEN, &POLLING, STALL)
+    {
+        STALLED_AT.store(at, Ordering::Relaxed);
+    }
+}
+
+/// Waits for `wait`, unless the writer polls with `written` still for `stall`:
+/// then it returns what was written by then
+fn wait_while_writing(
+    wait: &mpsc::Receiver<()>,
+    written: &AtomicUsize,
+    polling: &AtomicBool,
+    stall: Duration,
+) -> Option<usize> {
+    let mut seen = written.load(Ordering::Relaxed);
+    let mut since = std::time::Instant::now();
+    while let Err(mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(stall / 10) {
+        let now = written.load(Ordering::Relaxed);
+        if now != seen || !polling.load(Ordering::Relaxed) {
+            (seen, since) = (now, std::time::Instant::now());
+        } else if since.elapsed() >= stall {
+            return Some(now);
+        }
+    }
+    None
+}
+
+fn write_all(rx: mpsc::Receiver<Queued>) {
+    let mut lines = Lines::default();
+    let mut streams = [Stream::default(), Stream::default()];
+    for queued in rx {
+        match queued {
+            Queued::Piece(Piece::File(OpenFile(mut file))) => {
+                use std::io::Read;
+                let mut chunk = vec![0; 64 * 1024];
+                // A read that fails ends the copy, as a throwing stream would
+                while let Ok(read @ 1..) = file.read(&mut chunk) {
+                    let text = chunk[..read].to_vec();
+                    if let Some((text, _)) = lines.resolve(Piece::Text {
+                        text,
+                        stderr: false,
+                    }) {
+                        streams[0].write(&text, false);
+                    }
+                }
+            }
+            Queued::Piece(piece) => {
+                if let Some((text, stderr)) = lines.resolve(piece) {
+                    streams[stderr as usize].write(&text, stderr);
+                }
+            }
+            Queued::Flush(done) => {
+                let _ = done.send(());
+            }
+        }
+    }
+}
+
+/// Where the terminal's cursor is, and what each piece writes there
+pub(crate) struct Lines {
+    at_line_start: bool,
+    silent: bool,
+}
+
+impl Default for Lines {
+    fn default() -> Self {
+        Self {
+            at_line_start: true,
+            silent: false,
+        }
+    }
+}
+
+impl Lines {
+    /// The bytes `piece` writes, and whether to stderr
+    pub(crate) fn resolve(&mut self, piece: Piece) -> Option<(Vec<u8>, bool)> {
+        match piece {
+            Piece::Silence => self.silent = true,
+            _ if self.silent => {}
+            Piece::Text { text, stderr } => {
+                let &last = text.last()?;
+                self.at_line_start = last == b'\n';
+                return Some((text, stderr));
+            }
+            Piece::FreshLine if !self.at_line_start => {
+                self.at_line_start = true;
+                return Some((EOL.as_bytes().to_vec(), false));
+            }
+            Piece::FreshLine => {}
+            Piece::External { ends_line } => self.at_line_start = ends_line,
+            // The writer thread copies it
+            Piece::File(_) => {}
+        }
+        None
+    }
+}
+
+/// Lets a test take what this thread sends, in place of the terminal
+#[cfg(test)]
+pub(crate) mod capture {
+    use super::Piece;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static CAPTURED: RefCell<Option<Vec<Piece>>> = const { RefCell::new(None) };
+    }
+
+    /// Runs `f`, and returns what it sent
+    pub(crate) fn sent(f: impl FnOnce()) -> Vec<Piece> {
+        CAPTURED.with(|c| *c.borrow_mut() = Some(vec![]));
+        f();
+        CAPTURED.with(|c| c.borrow_mut().take()).unwrap()
+    }
+
+    pub(super) fn take(pieces: Vec<Piece>) -> Option<Vec<Piece>> {
+        CAPTURED.with(|c| match c.borrow_mut().as_mut() {
+            Some(captured) => {
+                captured.extend(pieces);
+                None
+            }
+            None => Some(pieces),
+        })
+    }
+}
+
+/// A character split across writes, held for the next, where a Windows
+/// console needs whole characters
+#[derive(Default)]
+struct Stream {
+    #[cfg(not(unix))]
+    carry: crate::native::pseudo_terminal::utf8_carry::Utf8Carry,
+}
+
+/// All of `bytes` to `fd`, waiting while it is full: libuv leaves a stdio pipe
+/// non-blocking, where std's `write_all` gives up
+#[cfg(unix)]
+fn write_fd(fd: std::os::fd::RawFd, mut bytes: &[u8]) {
+    use nix::errno::Errno;
+    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+    use std::os::fd::BorrowedFd;
+    // SAFETY: fd 1 and 2 stay open for the process's life
+    let fd = unsafe { BorrowedFd::borrow_raw(fd) };
+    while !bytes.is_empty() {
+        match nix::unistd::write(fd, bytes) {
+            Ok(0) => return,
+            Ok(written) => {
+                WRITTEN.fetch_add(written, Ordering::Relaxed);
+                bytes = &bytes[written..];
+            }
+            Err(Errno::EINTR) => {}
+            Err(Errno::EAGAIN) => {
+                let mut fds = [PollFd::new(fd, PollFlags::POLLOUT)];
+                POLLING.store(true, Ordering::Relaxed);
+                let polled = poll(&mut fds, PollTimeout::NONE);
+                POLLING.store(false, Ordering::Relaxed);
+                if polled.is_err_and(|e| e != Errno::EINTR) {
+                    return;
+                }
+            }
+            Err(_) => return,
+        }
+    }
+}
+
+impl Stream {
+    // A closed pipe or full disk loses the text, as Node's ignored write errors do
+    #[cfg(unix)]
+    fn write(&mut self, bytes: &[u8], stderr: bool) {
+        write_fd(if stderr { 2 } else { 1 }, bytes);
+    }
+
+    // Windows' stdio pipes block, and a console takes whole characters
+    #[cfg(not(unix))]
+    fn write(&mut self, bytes: &[u8], stderr: bool) {
+        use std::io::IsTerminal;
+        let mut out: Box<dyn Write> = match stderr {
+            true => Box::new(io::stderr().lock()),
+            false => Box::new(io::stdout().lock()),
+        };
+        let console = match stderr {
+            true => io::stderr().is_terminal(),
+            false => io::stdout().is_terminal(),
+        };
+        let _ = match console {
+            true => out.write_all(self.carry.feed(bytes).as_bytes()),
+            false => out.write_all(bytes),
+        };
+        let _ = out.flush();
+    }
+}
+
+/// Queues JS's write to stdout or stderr, while the native orchestrator owns them
+#[napi]
+pub fn write_terminal(chunk: Either<String, Buffer>, stderr: bool) {
+    let text = match chunk {
+        Either::A(text) => text.into_bytes(),
+        Either::B(bytes) => bytes.to_vec(),
+    };
+    send(vec![Piece::Text { text, stderr }]);
+}
+
+/// `output`'s `ensureLineStart`, decided where the queue is written
+#[napi]
+pub fn ensure_terminal_line_start() {
+    send(vec![Piece::FreshLine]);
+}
+
+/// Drops what is queued for the terminal from now on
+#[napi]
+pub fn silence_terminal() {
+    send(vec![Piece::Silence]);
+}
+
+/// Returns once everything queued for the terminal is written
+#[napi]
+pub fn flush_terminal() {
+    flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn waits_out_a_full_non_blocking_pipe() {
+        use nix::fcntl::{FcntlArg, OFlag, fcntl};
+        use std::io::Read;
+        use std::os::fd::AsRawFd;
+        let (read, write) = nix::unistd::pipe().unwrap();
+        fcntl(&write, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).unwrap();
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let mut read = std::fs::File::from(read);
+            let mut got = vec![];
+            read.read_to_end(&mut got).unwrap();
+            got.len()
+        });
+        write_fd(write.as_raw_fd(), &vec![b'x'; 1 << 20]);
+        drop(write);
+        assert_eq!(reader.join().unwrap(), 1 << 20);
+    }
+
+    #[test]
+    fn waits_on_a_slow_reader_or_a_blocking_write_but_not_a_stalled_pipe() {
+        use std::time::Instant;
+        let stall = Duration::from_millis(200);
+        let polling = AtomicBool::new(true);
+        let written = std::sync::Arc::new(AtomicUsize::new(0));
+        let (done, wait) = mpsc::channel();
+        let writer = {
+            let written = written.clone();
+            std::thread::spawn(move || {
+                for _ in 0..6 {
+                    std::thread::sleep(stall / 2);
+                    written.fetch_add(1, Ordering::Relaxed);
+                }
+                let _ = done.send(());
+            })
+        };
+        let start = Instant::now();
+        assert_eq!(wait_while_writing(&wait, &written, &polling, stall), None);
+        assert!(start.elapsed() >= stall * 3, "gave up on a slow reader");
+        writer.join().unwrap();
+
+        let (done, wait) = mpsc::channel();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(stall * 3);
+            let _ = done.send(());
+        });
+        let start = Instant::now();
+        let blocking = AtomicBool::new(false);
+        assert_eq!(
+            wait_while_writing(&wait, &AtomicUsize::new(0), &blocking, stall),
+            None
+        );
+        assert!(start.elapsed() >= stall * 3, "gave up on a blocking write");
+        writer.join().unwrap();
+
+        let (_done, wait) = mpsc::channel();
+        let start = Instant::now();
+        assert_eq!(
+            wait_while_writing(&wait, &AtomicUsize::new(0), &polling, stall),
+            Some(0)
+        );
+        assert!(start.elapsed() < stall * 3, "waited on a stalled reader");
+    }
+}
