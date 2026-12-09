@@ -39,6 +39,8 @@ pub type LogHandler = Arc<dyn Fn(EmitLogLevel, String) + Send + Sync>;
 pub type ConnectedHandler = Arc<dyn Fn(Option<u32>) + Send + Sync>;
 pub type ProgressHandler = Box<dyn FnMut(String) + Send>;
 
+/// What the client needs to know about its workspace.
+#[napi(object, js_name = "NativeDaemonClientOptions")]
 pub struct DaemonClientOptions {
     pub workspace_root: String,
     /// `<workspace data>/d`, which holds `server-process.json`.
@@ -50,7 +52,13 @@ pub struct DaemonClientOptions {
     /// Whether this client runs under `NX_NATIVE_EXPERIMENT`; a daemon started
     /// in the other mode is refused.
     pub native_experiment: bool,
+    /// How to start a daemon. Without one, the client only connects.
     pub launcher: Option<DaemonLauncher>,
+}
+
+/// Callbacks into the embedding process.
+#[derive(Default)]
+pub struct DaemonClientHooks {
     /// The environment a started daemon gets, asked for at start time.
     /// Without it the daemon inherits this process's environment.
     pub spawn_env: Option<EnvProvider>,
@@ -124,6 +132,7 @@ pub(crate) struct RequestState {
 
 pub(crate) struct Inner {
     pub(crate) options: DaemonClientOptions,
+    pub(crate) hooks: DaemonClientHooks,
     pub(crate) max_message_size: u64,
     pub(crate) server_poll_attempts: u32,
     pub(crate) registration_timeout: Duration,
@@ -139,10 +148,11 @@ pub struct DaemonClient {
 }
 
 impl DaemonClient {
-    pub fn new(options: DaemonClientOptions) -> Self {
+    pub fn new(options: DaemonClientOptions, hooks: DaemonClientHooks) -> Self {
         Self {
             inner: Arc::new(Inner {
                 options,
+                hooks,
                 max_message_size: max_message_size(),
                 server_poll_attempts: SERVER_POLL_ATTEMPTS,
                 registration_timeout: super::subscription::REGISTRATION_TIMEOUT,
@@ -196,7 +206,7 @@ impl DaemonClient {
             env: None,
         };
         if !state.env_reflected && !self.inner.options.is_plugin_worker {
-            if let Some(provider) = &self.inner.options.client_env {
+            if let Some(provider) = &self.inner.hooks.client_env {
                 envelope.env = Some(provider().await?);
             }
             state.env_reflected = true;
@@ -262,7 +272,7 @@ impl DaemonClient {
                     }
                 }
                 Some(DaemonPush::EmitLog { level, message }) => {
-                    if let Some(handler) = &self.inner.options.on_log {
+                    if let Some(handler) = &self.inner.hooks.on_log {
                         handler(level, message);
                     }
                 }
@@ -319,7 +329,7 @@ impl DaemonClient {
         }
         let (connection, pid) = self.connect_or_start().await?;
         state.connection = Some(connection);
-        if let Some(handler) = &self.inner.options.on_connected {
+        if let Some(handler) = &self.inner.hooks.on_connected {
             handler(pid.or_else(|| discovery::process_id(&self.inner.options.daemon_dir)));
         }
         Ok(())
@@ -377,7 +387,7 @@ impl DaemonClient {
                 refused_bind: false,
             });
         };
-        let env = match &self.inner.options.spawn_env {
+        let env = match &self.inner.hooks.spawn_env {
             Some(provider) => Some(provider().await?),
             None => None,
         };

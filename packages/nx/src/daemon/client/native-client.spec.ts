@@ -10,7 +10,6 @@ const binding = {
   send: vi.fn(),
   registerFileWatcher: vi.fn(),
   registerProjectGraphListener: vi.fn(),
-  unsubscribe: vi.fn(),
   isServerAvailable: vi.fn(),
   startInBackground: vi.fn(),
   stop: vi.fn(),
@@ -166,9 +165,10 @@ describe('NativeDaemonClient', () => {
   describe('subscriptions', () => {
     it('forwards each event kind in the shape the TS client uses', async () => {
       let emit: (event: object) => void = () => {};
+      const subscription = { unsubscribe: vi.fn() };
       binding.registerProjectGraphListener.mockImplementation(async (cb) => {
         emit = cb;
-        return 7;
+        return subscription;
       });
       const callback = vi.fn();
 
@@ -192,7 +192,7 @@ describe('NativeDaemonClient', () => {
       expect(callback.mock.calls[4][0]).toBeInstanceOf(VersionMismatchError);
       expect(callback.mock.calls[5]).toEqual([null, { projectGraph: 1n }]);
       expect(callback.mock.calls[6][0]).toBeInstanceOf(DaemonModeMismatchError);
-      expect(binding.unsubscribe).toHaveBeenCalledWith(7);
+      expect(subscription.unsubscribe).toHaveBeenCalled();
     });
 
     it('checks the graph before watching and reports a dead watcher', async () => {
@@ -202,7 +202,7 @@ describe('NativeDaemonClient', () => {
       let emit: (event: object) => void = () => {};
       binding.registerFileWatcher.mockImplementation(async (_config, cb) => {
         emit = cb;
-        return 1;
+        return { unsubscribe: vi.fn() };
       });
       const callback = vi.fn();
 

@@ -8,23 +8,14 @@ use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use serde_json::json;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use super::client::{DaemonClient, DaemonClientOptions, DaemonLauncher};
+use super::client::{
+    DaemonClient, DaemonClientHooks, DaemonClientOptions, EnvProvider, LogHandler,
+};
 use super::error::DaemonClientError;
 use super::messages::EmitLogLevel;
 use super::subscription::{SubscriptionEvent, SubscriptionHandle};
-
-#[napi(object)]
-pub struct NativeDaemonClientOptions {
-    pub workspace_root: String,
-    pub daemon_dir: String,
-    pub nx_version: String,
-    pub is_plugin_worker: bool,
-    pub native_experiment: bool,
-    /// How to start a daemon. Without one, the client only connects.
-    pub launcher: Option<DaemonLauncher>,
-}
 
 #[napi(object)]
 pub struct NativeDaemonLog {
@@ -59,15 +50,27 @@ type EventCallback = ThreadsafeFunction<
 #[napi]
 pub struct NativeDaemonClient {
     client: DaemonClient,
-    subscriptions: Arc<Mutex<HashMap<u32, SubscriptionHandle>>>,
-    next_subscription: Arc<Mutex<u32>>,
+}
+
+/// One registration; `unsubscribe` ends it.
+#[napi]
+pub struct NativeDaemonSubscription {
+    handle: SubscriptionHandle,
+}
+
+#[napi]
+impl NativeDaemonSubscription {
+    #[napi]
+    pub fn unsubscribe(&self) {
+        self.handle.unsubscribe();
+    }
 }
 
 #[napi]
 impl NativeDaemonClient {
     #[napi(constructor)]
     pub fn new(
-        options: NativeDaemonClientOptions,
+        options: DaemonClientOptions,
         #[napi(ts_arg_type = "() => Promise<Record<string, string>>")] spawn_env: Option<
             EnvCallback,
         >,
@@ -79,69 +82,18 @@ impl NativeDaemonClient {
             ConnectedCallback,
         >,
     ) -> Self {
-        let client_env = client_env.map(Arc::new).map(|callback| {
-            Arc::new(move || {
-                let callback = callback.clone();
-                Box::pin(async move {
-                    callback
-                        .call_async(())
-                        .await
-                        .map_err(callback_error)?
-                        .await
-                        .map_err(callback_error)
-                }) as super::client::BoxFuture<_>
-            }) as super::client::EnvProvider
-        });
-        let spawn_env = spawn_env.map(Arc::new).map(|callback| {
-            Arc::new(move || {
-                let callback = callback.clone();
-                Box::pin(async move {
-                    callback
-                        .call_async(())
-                        .await
-                        .map_err(callback_error)?
-                        .await
-                        .map_err(callback_error)
-                }) as super::client::BoxFuture<_>
-            }) as super::client::EnvProvider
-        });
-        let on_log = on_log.map(|callback| {
-            Arc::new(move |level: EmitLogLevel, message: String| {
-                let level = match level {
-                    EmitLogLevel::Log => "log",
-                    EmitLogLevel::Warn => "warn",
-                    EmitLogLevel::Error => "error",
-                };
-                callback.call(
-                    NativeDaemonLog {
-                        level: level.into(),
-                        message,
-                    },
-                    ThreadsafeFunctionCallMode::NonBlocking,
-                );
-            }) as super::client::LogHandler
-        });
-        let on_connected = on_connected.map(|callback| {
-            Arc::new(move |pid: Option<u32>| {
-                callback.call(pid, ThreadsafeFunctionCallMode::NonBlocking);
-            }) as super::client::ConnectedHandler
-        });
-
-        Self {
-            client: DaemonClient::new(DaemonClientOptions {
-                workspace_root: options.workspace_root,
-                daemon_dir: options.daemon_dir.into(),
-                nx_version: options.nx_version,
-                is_plugin_worker: options.is_plugin_worker,
-                native_experiment: options.native_experiment,
-                launcher: options.launcher,
-                spawn_env,
-                client_env,
-                on_log,
-                on_connected,
+        let hooks = DaemonClientHooks {
+            spawn_env: spawn_env.map(env_provider),
+            client_env: client_env.map(env_provider),
+            on_log: on_log.map(log_handler),
+            on_connected: on_connected.map(|callback| {
+                Arc::new(move |pid: Option<u32>| {
+                    callback.call(pid, ThreadsafeFunctionCallMode::NonBlocking);
+                }) as super::client::ConnectedHandler
             }),
-            subscriptions: Arc::default(),
-            next_subscription: Arc::default(),
+        };
+        Self {
+            client: DaemonClient::new(options, hooks),
         }
     }
 
@@ -183,18 +135,17 @@ impl NativeDaemonClient {
 
     #[napi]
     pub async fn reset(&self) {
-        self.subscriptions.lock().unwrap().clear();
         self.client.reset().await;
     }
 
-    /// Resolves with an id for `unsubscribe` once the daemon acknowledges.
+    /// Resolves once the daemon acknowledges the registration.
     #[napi]
     pub async fn register_file_watcher(
         &self,
         config: String,
         #[napi(ts_arg_type = "(event: NativeDaemonSubscriptionEvent) => void")]
         callback: EventCallback,
-    ) -> Result<u32> {
+    ) -> Result<NativeDaemonSubscription> {
         let config =
             serde_json::from_str(&config).map_err(|e| to_napi(DaemonClientError::Json(e)))?;
         let handle = self
@@ -202,7 +153,7 @@ impl NativeDaemonClient {
             .register_file_watcher(config, forward(callback))
             .await
             .map_err(to_napi)?;
-        Ok(self.track(handle))
+        Ok(NativeDaemonSubscription { handle })
     }
 
     #[napi]
@@ -210,29 +161,46 @@ impl NativeDaemonClient {
         &self,
         #[napi(ts_arg_type = "(event: NativeDaemonSubscriptionEvent) => void")]
         callback: EventCallback,
-    ) -> Result<u32> {
+    ) -> Result<NativeDaemonSubscription> {
         let handle = self
             .client
             .register_project_graph_listener(forward(callback))
             .await
             .map_err(to_napi)?;
-        Ok(self.track(handle))
+        Ok(NativeDaemonSubscription { handle })
     }
+}
 
-    #[napi]
-    pub fn unsubscribe(&self, id: u32) {
-        if let Some(handle) = self.subscriptions.lock().unwrap().remove(&id) {
-            handle.unsubscribe();
-        }
-    }
+fn env_provider(callback: EnvCallback) -> EnvProvider {
+    let callback = Arc::new(callback);
+    Arc::new(move || {
+        let callback = callback.clone();
+        Box::pin(async move {
+            callback
+                .call_async(())
+                .await
+                .map_err(callback_error)?
+                .await
+                .map_err(callback_error)
+        })
+    })
+}
 
-    fn track(&self, handle: SubscriptionHandle) -> u32 {
-        let mut next = self.next_subscription.lock().unwrap();
-        let id = *next;
-        *next += 1;
-        self.subscriptions.lock().unwrap().insert(id, handle);
-        id
-    }
+fn log_handler(callback: LogCallback) -> LogHandler {
+    Arc::new(move |level: EmitLogLevel, message: String| {
+        let level = match level {
+            EmitLogLevel::Log => "log",
+            EmitLogLevel::Warn => "warn",
+            EmitLogLevel::Error => "error",
+        };
+        callback.call(
+            NativeDaemonLog {
+                level: level.into(),
+                message,
+            },
+            ThreadsafeFunctionCallMode::NonBlocking,
+        );
+    })
 }
 
 fn forward(callback: EventCallback) -> super::subscription::SubscriptionCallback {

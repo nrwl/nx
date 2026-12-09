@@ -12,6 +12,7 @@ import { workspaceRoot } from '../../utils/workspace-root';
 import {
   nativeExperimentEnabled,
   NativeDaemonClient as NativeBinding,
+  type NativeDaemonSubscription,
   type NativeDaemonLauncher,
   type NativeDaemonSubscriptionEvent,
 } from '../../native';
@@ -149,15 +150,15 @@ export class NativeDaemonClient extends DaemonClient {
   }
 
   private async subscribe(
-    register: () => Promise<number>
+    register: () => Promise<NativeDaemonSubscription>
   ): Promise<UnregisterCallback> {
-    let id: number;
+    let subscription: NativeDaemonSubscription;
     try {
-      id = await register();
+      subscription = await register();
     } catch (e) {
       throw toClientError(e);
     }
-    return () => this.binding().unsubscribe(id);
+    return () => subscription.unsubscribe();
   }
 
   override async isServerAvailable(): Promise<boolean> {

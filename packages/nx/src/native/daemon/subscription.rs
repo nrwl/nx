@@ -255,7 +255,7 @@ impl Subscriptions {
                 }
                 DaemonPush::EmitLog { level, message } => {
                     self.state.lock().unwrap().framing_failures = 0;
-                    if let Some(handler) = &inner.options.on_log {
+                    if let Some(handler) = &inner.hooks.on_log {
                         handler(level, message);
                     }
                     return;
@@ -560,7 +560,7 @@ impl DaemonClient {
             Some(writer) => writer,
             None => {
                 let (connection, pid) = self.connect_or_start().await?;
-                if let Some(handler) = &self.inner.options.on_connected {
+                if let Some(handler) = &self.inner.hooks.on_connected {
                     handler(pid.or_else(|| discovery::process_id(&self.inner.options.daemon_dir)));
                 }
                 let writer = channel.install(connection, self);
