@@ -24,8 +24,8 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
             command: "nx run-many -t t".into(),
             verbose: false,
             timings: true,
-            profile_file: Some(profile.to_string_lossy().into()),
         },
+        Some(profile.clone()),
         None,
     );
     life_cycles.start_command();
@@ -286,8 +286,8 @@ fn throwing_life_cycles(
             command: "nx run a:t".into(),
             verbose: false,
             timings: true,
-            profile_file: Some(blocker.join("profile.json").to_string_lossy().into()),
         },
+        Some(blocker.join("profile.json")),
         None,
     );
     (life_cycles, blocker.to_string_lossy().into())
