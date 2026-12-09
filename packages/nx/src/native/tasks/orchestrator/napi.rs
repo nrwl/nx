@@ -33,7 +33,7 @@ use super::core::{
 };
 use super::graph::IndexedTaskGraph;
 use super::hashing::{NativeHasher, TaskHashing};
-use super::host::{Display, Host, OrchestratorTaskResult};
+use super::host::{Display, Host, JsHandle, OrchestratorTaskResult};
 use super::life_cycles::{
     CommandEnd, LifeCycleSet, LifeCyclesOptions, PerformanceEnv, PerformanceSummary,
 };
@@ -58,6 +58,54 @@ pub struct HostCall {
 /// Called `(call)`, not Node-style (`CalleeHandled = false`), and weak: a
 /// pending call into the orchestrator keeps the event loop alive, not the host.
 type HostFn = ThreadsafeFunction<HostCall, Promise<Value>, HostCall, Status, false, true>;
+
+/// What a JS handle to a continuous task hears: a chunk of output, or its exit
+#[napi(object)]
+pub struct ContinuousEvent {
+    pub output: Option<String>,
+    pub is_command_header: Option<bool>,
+    pub exit: Option<ContinuousExit>,
+}
+
+#[napi(object)]
+pub struct ContinuousExit {
+    pub code: i32,
+    pub terminal_output: String,
+}
+
+type ContinuousEventFn =
+    ThreadsafeFunction<ContinuousEvent, (), ContinuousEvent, Status, false, true>;
+
+struct TsfnJsHandle(ContinuousEventFn);
+
+impl JsHandle for TsfnJsHandle {
+    fn output(&self, output: &str, is_command_header: bool) -> LocalBoxFuture<'_, ()> {
+        let event = ContinuousEvent {
+            output: Some(output.to_string()),
+            is_command_header: Some(is_command_header),
+            exit: None,
+        };
+        async move {
+            let _ = self.0.call_async(event).await;
+        }
+        .boxed_local()
+    }
+
+    fn exit(&self, code: i32, terminal_output: &str) -> LocalBoxFuture<'_, ()> {
+        let event = ContinuousEvent {
+            output: None,
+            is_command_header: None,
+            exit: Some(ContinuousExit {
+                code,
+                terminal_output: terminal_output.to_string(),
+            }),
+        };
+        async move {
+            let _ = self.0.call_async(event).await;
+        }
+        .boxed_local()
+    }
+}
 
 struct TsfnHost {
     call: HostFn,
@@ -1055,13 +1103,15 @@ impl TaskOrchestrator {
         env: &'env Env,
         task_id: String,
         group_id: u32,
+        #[napi(ts_arg_type = "(event: ContinuousEvent) => void")] on_event: ContinuousEventFn,
     ) -> Result<PromiseRaw<'env, StartOutcome>> {
         self.run_job(env, move |o| {
             async move {
                 let idx = o.task_idx(&task_id)?;
+                let js_handle = Rc::new(TsfnJsHandle(on_event));
                 Ok(
                     match o
-                        .start_continuous_task(idx, group_id as usize, true)
+                        .start_continuous_task(idx, group_id as usize, Some(js_handle))
                         .await?
                     {
                         core::StartOutcome::Started => StartOutcome {

@@ -30,8 +30,8 @@ use crate::native::workspace::outputs_tracking::OutputFile;
 use super::graph::{IndexedTaskGraph, TaskIdx};
 use super::hashing::TaskHashing;
 use super::host::{
-    CachedTask, ForkJson, HashedTask, Host, HostCalls, PostRun, RecordedOutputs, RemoteCacheKind,
-    StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
+    CachedTask, ForkJson, HashedTask, Host, HostCalls, JsHandle, PostRun, RecordedOutputs,
+    RemoteCacheKind, StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
 };
 use super::life_cycles::{CommandEnd, EndedTask, now_ms};
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
@@ -256,6 +256,8 @@ struct State {
     continuous_groups: HashMap<TaskIdx, (usize, bool)>,
     continuous_exit_handled: HashMap<TaskIdx, SharedUnit>,
     continuous_exit_senders: HashMap<TaskIdx, tokio::sync::oneshot::Sender<()>>,
+    /// The JS handles to the continuous tasks this thread runs, until they exit
+    js_handles: HashMap<TaskIdx, Rc<dyn JsHandle>>,
     /// Open while commands a continuous task's exit left run
     continuous_commands_left: HashMap<TaskIdx, SharedUnit>,
     /// Open until a starting task's entry exists

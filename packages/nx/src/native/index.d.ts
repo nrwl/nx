@@ -515,7 +515,7 @@ export declare class TaskOrchestrator {
   nextBatch(): ScheduledBatch | null
   applyFromCacheOrRunBatch(doNotSkipCache: boolean, batchId: string, groupId: number): Promise<Array<OrchestratorTaskResult>>
   /** Resolves once the task started, or with why it did not */
-  startContinuousTask(taskId: string, groupId: number): Promise<StartOutcome>
+  startContinuousTask(taskId: string, groupId: number, onEvent: (event: ContinuousEvent) => void): Promise<StartOutcome>
   /** A JS handle's `kill`, for a continuous task this thread runs or watches */
   killContinuousTask(taskId: string, signal?: string | number | undefined | null): Promise<undefined>
   /**
@@ -921,6 +921,18 @@ export interface CommandEnd {
 }
 
 export declare function connectToNxDb(cacheDir: string, dbName?: string | undefined | null): ExternalObject<NxDbConnection>
+
+/** What a JS handle to a continuous task hears: a chunk of output, or its exit */
+export interface ContinuousEvent {
+  output?: string
+  isCommandHeader?: boolean
+  exit?: ContinuousExit
+}
+
+export interface ContinuousExit {
+  code: number
+  terminalOutput: string
+}
 
 export declare function copy(src: string, dest: string): number
 

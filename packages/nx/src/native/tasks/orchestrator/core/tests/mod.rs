@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::super::graph::IndexedTaskGraph;
 use super::super::graph::TaskIdx;
 use super::super::hashing::{PartialHash, TaskHashing};
-use super::super::host::{BatchEnd, BatchFork, Display, Host, TaskResult, TaskStatus};
+use super::super::host::{BatchEnd, BatchFork, Display, Host, JsHandle, TaskResult, TaskStatus};
 use super::super::output::Entry;
 use super::super::ready_when;
 use super::{
@@ -688,6 +688,35 @@ fn hear_logs() {
 fn log_to(host: &Rc<FakeHost>) {
     hear_logs();
     LOGGING_TO.with(|to| *to.borrow_mut() = Rc::downgrade(host));
+}
+
+/// A JS handle that logs what it hears as `continuousOutput` calls
+struct HostJsHandle(Rc<FakeHost>, String);
+
+impl JsHandle for HostJsHandle {
+    fn output(&self, output: &str, is_command_header: bool) -> LocalBoxFuture<'_, ()> {
+        let payload =
+            json!({ "taskId": self.1, "output": output, "isCommandHeader": is_command_header });
+        self.0
+            .call("continuousOutput", payload)
+            .map(|_| ())
+            .boxed_local()
+    }
+
+    fn exit(&self, code: i32, terminal_output: &str) -> LocalBoxFuture<'_, ()> {
+        let payload = json!({
+            "taskId": self.1,
+            "exit": { "code": code, "terminalOutput": terminal_output },
+        });
+        self.0
+            .call("continuousOutput", payload)
+            .map(|_| ())
+            .boxed_local()
+    }
+}
+
+fn js_handle(host: &Rc<FakeHost>, id: &str) -> Option<Rc<dyn JsHandle>> {
+    Some(Rc::new(HostJsHandle(Rc::clone(host), id.into())))
 }
 
 impl Host for FakeHost {
@@ -1752,7 +1781,9 @@ fn run_handled_server(
         let serve = o.task_idx("serve").unwrap();
         // As `runContinuousTasks` does first
         o.process_tasks(&[serve]);
-        o.start_continuous_task(serve, 0, true).await.unwrap();
+        o.start_continuous_task(serve, 0, js_handle(&host, "serve"))
+            .await
+            .unwrap();
         during(&host, &o, serve).await;
         let exit = o.continuous_task_exit_handled(serve);
         tokio::time::timeout(Duration::from_secs(10), exit)

@@ -820,7 +820,10 @@ fn a_handle_reads_the_headers_a_pty_prints_as_headers() {
     // A handle's start is the last task only under the TUI, as in JS
     let host = run_initiating_server(host, true, async |host, o| {
         logged(host, "setTaskReadiness serve").await;
-        o.watch_continuous_output(o.task_idx("serve").unwrap());
+        o.watch_continuous_output(
+            o.task_idx("serve").unwrap(),
+            js_handle(host, "serve").unwrap(),
+        );
     });
     let chunks = output_chunks(&host);
     let header = chunks
@@ -853,7 +856,9 @@ fn a_caller_of_start_continuous_task_gets_a_server_run_here() {
         let serve = o.task_idx("serve").unwrap();
         // As `runContinuousTasks` does first
         o.process_tasks(&[serve]);
-        o.start_continuous_task(serve, 0, true).await.unwrap();
+        o.start_continuous_task(serve, 0, js_handle(&host, "serve"))
+            .await
+            .unwrap();
         o.kill_continuous_task(serve, None).await;
         o.continuous_task_exit_handled(serve).await;
     });
@@ -1083,7 +1088,9 @@ fn a_command_whose_watcher_fails_is_not_killed_by_its_pid_later() {
         o.init().await.unwrap();
         let serve = o.task_idx(id).unwrap();
         o.process_tasks(&[serve]);
-        o.start_continuous_task(serve, 0, true).await.unwrap();
+        o.start_continuous_task(serve, 0, js_handle(&host, "serve"))
+            .await
+            .unwrap();
         let exit = o.continuous_task_exit_handled(serve);
         tokio::time::timeout(Duration::from_secs(5), exit)
             .await
@@ -1141,7 +1148,9 @@ fn a_server_s_check_reads_its_env_file_only_as_js_builds_it() {
         o.init().await.unwrap();
         let serve = o.task_idx("serve").unwrap();
         o.process_tasks(&[serve]);
-        o.start_continuous_task(serve, 0, true).await.unwrap()
+        o.start_continuous_task(serve, 0, js_handle(&host, "serve"))
+            .await
+            .unwrap()
     });
     assert!(
         matches!(&start, super::super::StartOutcome::Noop(output) if output.contains(&enoent)),
@@ -1511,7 +1520,10 @@ fn a_handle_to_a_server_elsewhere_is_watched_here_until_it_detaches() {
     block_on(async {
         o.init().await.unwrap();
         let serve = o.task_idx("serve").unwrap();
-        let start = o.start_continuous_task(serve, 0, true).await.unwrap();
+        let start = o
+            .start_continuous_task(serve, 0, js_handle(&host, "serve"))
+            .await
+            .unwrap();
         assert!(matches!(start, super::super::StartOutcome::Shared));
         logged_message(&host, WAITING_ELSEWHERE).await;
         o.kill_continuous_task(serve, None).await;

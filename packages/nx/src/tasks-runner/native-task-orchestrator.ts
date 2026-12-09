@@ -174,8 +174,6 @@ export class NativeTaskOrchestrator {
   );
   private readonly native: RustTaskOrchestrator;
 
-  // Servers Rust runs for callers of `startContinuousTask`, until they exit
-  private nativeRunningTasks = new Map<string, NativeRunningTask>();
   // Deduplicated, for the readyWhen inputs Rust reads
   private readonly readyWhenSchemas: string[] = [];
   private disposed = false;
@@ -491,16 +489,17 @@ export class NativeTaskOrchestrator {
       (signal) => this.native.killContinuousTask(task.id, signal),
       (watch) => this.native.watchContinuousOutput(task.id, watch)
     );
-    this.nativeRunningTasks.set(task.id, nativeTask);
-    const start = await this.native
-      .startContinuousTask(task.id, groupId)
-      .catch((e) => {
-        this.nativeRunningTasks.delete(task.id);
-        throw e;
-      });
-    if (!start.started || start.shared) {
-      this.nativeRunningTasks.delete(task.id);
-    }
+    const start = await this.native.startContinuousTask(
+      task.id,
+      groupId,
+      ({ output, isCommandHeader, exit }) => {
+        if (exit) {
+          nativeTask.exited(exit.code, exit.terminalOutput);
+        } else {
+          nativeTask.output(output!, isCommandHeader!);
+        }
+      }
+    );
     if (!start.started) {
       return new NoopChildProcess({
         code: 1,
@@ -524,12 +523,7 @@ export class NativeTaskOrchestrator {
     void this.native
       .continuousTaskExitHandled(task.id)
       .catch(() => {})
-      .then(() => {
-        nativeTask.close();
-        if (this.nativeRunningTasks.get(task.id) === nativeTask) {
-          this.nativeRunningTasks.delete(task.id);
-        }
-      });
+      .then(() => nativeTask.close());
     nativeTask.returned();
     return nativeTask;
   }
@@ -1033,25 +1027,6 @@ export class NativeTaskOrchestrator {
 
     exitProcess: async ({ code }: { code: number }) => {
       process.exit(code);
-    },
-
-    continuousOutput: async ({
-      taskId,
-      output,
-      isCommandHeader,
-      exit,
-    }: {
-      taskId: string;
-      output?: string;
-      isCommandHeader?: boolean;
-      exit?: { code: number; terminalOutput: string };
-    }) => {
-      const handle = this.nativeRunningTasks.get(taskId);
-      if (exit) {
-        handle?.exited(exit.code, exit.terminalOutput);
-      } else {
-        handle?.output(output!, isCommandHeader!);
-      }
     },
   };
 }
