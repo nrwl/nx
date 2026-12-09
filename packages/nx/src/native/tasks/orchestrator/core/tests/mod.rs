@@ -773,6 +773,14 @@ impl Host for FakeHost {
             if self.failing_calls.contains(&kind) {
                 anyhow::bail!("{kind} failed");
             }
+            // A `*-bad` task fails any call it is part of, as a throwing hook would
+            let bad = |prefix: &str| ids.iter().find(|id| id.starts_with(prefix));
+            if let Some(id) = bad("custom-bad").filter(|_| kind == "hashTasks") {
+                anyhow::bail!("Hashing {id} failed");
+            }
+            if let Some(id) = bad("schedule-bad").filter(|_| kind == "scheduleTasks") {
+                anyhow::bail!("Scheduling {id} failed");
+            }
             let each = |value: &dyn Fn(&str) -> Value| {
                 Value::Object(ids.iter().map(|id| (id.clone(), value(id))).collect())
             };

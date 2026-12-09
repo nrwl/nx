@@ -212,16 +212,20 @@ impl Orchestrator {
         self.schedule_next_tasks_and_release_threads().await
     }
 
-    /// `finishPut` before the upload: the outputs notice, then the warning
+    /// `finishPut`, but its JS upload: each outputs notice, then the warnings
     /// for outputs below a link
     async fn finish_puts(&self, cached: &[CachedTask]) -> anyhow::Result<()> {
+        let notices = cached.iter().map(|c| {
+            self.host.task_outputs(TaskOutputsUpdate {
+                task_id: c.task_id.clone(),
+                outputs: c.expanded_outputs.clone(),
+            })
+        });
+        join_all(notices)
+            .await
+            .into_iter()
+            .collect::<anyhow::Result<Vec<()>>>()?;
         for c in cached {
-            self.host
-                .task_outputs(TaskOutputsUpdate {
-                    task_id: c.task_id.clone(),
-                    outputs: c.expanded_outputs.clone(),
-                })
-                .await?;
             if !c.outputs_below_a_link.is_empty() {
                 let mut body_lines = vec![
                     "These outputs are inside a symlinked directory, so they cannot be cached:"

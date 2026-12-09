@@ -109,9 +109,18 @@ describe('remote cache failures', () => {
     );
   });
 
-  it('should open the local cache only once something reads it', async () => {
+  it('should open the local cache at once, as a bad config fails before any task', () => {
     (NxCache as unknown as Mock).mockClear();
-    const cache = new DbCache({ nxCloudRemoteCache: null as any });
+    new DbCache({ nxCloudRemoteCache: null as any });
+    expect(NxCache).toHaveBeenCalledTimes(1);
+  });
+
+  it('should open the local cache on first read for the native orchestrator', async () => {
+    (NxCache as unknown as Mock).mockClear();
+    const cache = new DbCache({
+      nxCloudRemoteCache: null as any,
+      lazyLocalCache: true,
+    });
     expect(NxCache).not.toHaveBeenCalled();
     await cache.get(task);
     await cache.get(task);

@@ -1259,7 +1259,7 @@ fn a_task_whose_env_never_settles_fails() {
 }
 
 #[test]
-fn a_task_whose_env_never_settles_is_never_processed_in_js() {
+fn a_task_whose_env_never_settles_is_never_scheduled() {
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join(".env.e2e-ci"), "AMP=$SET").unwrap();
     let host = FakeHost {
@@ -1323,17 +1323,60 @@ fn processing_hashes_a_task_with_no_hash_then_schedules_it() {
             }
         });
         // `scheduleTask` hears only what processed, after its hash
-        let want = if failing {
-            "scheduleTasks b"
+        let want: &[&str] = if failing {
+            &["init ", "hashTasks custom-a", "scheduleTasks b"]
         } else {
-            "scheduleTasks custom-a,b"
+            &[
+                "init ",
+                "hashTasks custom-a",
+                "scheduleTasks custom-a",
+                "scheduleTasks b",
+            ]
         };
-        assert_eq!(
-            *host.log.borrow(),
-            ["init ", "hashTasks custom-a", want],
-            "{failing}"
-        );
+        assert_eq!(*host.log.borrow(), want, "{failing}");
     }
+}
+
+#[test]
+fn a_task_that_fails_to_hash_or_schedule_fails_only_itself() {
+    let (host, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[
+            ("custom-ok", NONE),
+            ("custom-bad", NONE),
+            ("schedule-bad", NONE),
+            ("b", NONE),
+        ],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        o.process_tasks(&[0, 1, 2, 3]);
+        o.processed(0).await.unwrap();
+        assert_eq!(o.hash(0).as_deref(), Some("js-custom-ok"));
+        assert_eq!(
+            o.processed(1).await.unwrap_err().to_string(),
+            "Hashing custom-bad failed"
+        );
+        assert_eq!(
+            o.processed(2).await.unwrap_err().to_string(),
+            "Scheduling schedule-bad failed"
+        );
+        o.processed(3).await.unwrap();
+    });
+    // The group's hash fails, then each task still without one hashes alone
+    let log = host.log.borrow();
+    position(&log, "hashTasks custom-ok,custom-bad");
+    position(&log, "hashTasks custom-ok");
+    position(&log, "hashTasks custom-bad");
+    assert!(
+        !log.iter().any(|l| l == "scheduleTasks custom-bad"),
+        "{log:#?}"
+    );
 }
 
 #[test]
@@ -1387,7 +1430,7 @@ fn a_task_hashed_in_rust_whose_env_never_settles_fails_the_run() {
         )]),
         ..Default::default()
     };
-    let (host, o) = orchestrator(
+    let (_host, o) = orchestrator(
         host,
         Arc::default(),
         true,
@@ -1407,9 +1450,6 @@ fn a_task_hashed_in_rust_whose_env_never_settles_fails_the_run() {
         result.unwrap_err().to_string(),
         "Expanding AMP from its dotenv files never ends"
     );
-    // JS's `processTask` would expand it forever
-    let log = host.log.borrow();
-    assert!(!log.iter().any(|l| l.contains("unhashed-bad")), "{log:#?}");
 }
 
 #[test]

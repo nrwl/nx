@@ -94,7 +94,10 @@ import {
 import type { TaskStatus } from './tasks-runner';
 import type { Batch } from './tasks-schedule';
 import { pruneTask, pruneTaskGraph } from './prune-task-graph';
-import { activeRustLifeCycles } from './life-cycles/rust-life-cycles';
+import {
+  activeRustLifeCycles,
+  RustLifeCycles,
+} from './life-cycles/rust-life-cycles';
 import { RustTuiSummaryLifeCycle } from './life-cycles/rust-tui-summary-life-cycle';
 import {
   expandInitiatingTasksThroughNoop,
@@ -158,7 +161,7 @@ function errorMessage(e: unknown): string {
 
 // This orchestrator never runs on WASM, the only place the cache isn't DbCache
 function dbCache(options: DefaultTasksRunnerOptions): DbCache {
-  const cache = getCache(options);
+  const cache = getCache(options, true);
   if (!(cache instanceof DbCache)) {
     throw new Error('The native task orchestrator needs the database cache.');
   }
@@ -219,7 +222,10 @@ export class NativeTaskOrchestrator {
     this.projectGraph
   ).projects;
   private readonly cache = dbCache(this.options);
-  private readonly rustLifeCycles = activeRustLifeCycles();
+  // Its own life cycle's set first: overlapping orchestrators each make one
+  private readonly rustLifeCycles =
+    findLifeCycle(this.options.lifeCycle, RustLifeCycles) ??
+    activeRustLifeCycles();
   private readonly taskDetails = getTaskDetails();
   private readonly forkedProcessTaskRunner = new ForkedProcessTaskRunner(
     this.options,
@@ -397,7 +403,7 @@ export class NativeTaskOrchestrator {
         result.envOwnerTarget = [target, nonAtomizedTarget];
       }
     } catch {
-      // Left to `processTask`, whose env reads it too
+      // Only a project missing from the graph throws; the env then reads the task's own target
     }
     if (hashesInRust) {
       try {

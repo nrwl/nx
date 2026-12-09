@@ -5,7 +5,7 @@ import { performance } from 'perf_hooks';
 import { customDimensions } from '../../analytics';
 import { cacheDir } from '../../utils/cache-directory';
 import { getPerformanceSummaryPayload } from './performance-life-cycle';
-import { RustLifeCycles } from './rust-life-cycles';
+import { activeRustLifeCycles, RustLifeCycles } from './rust-life-cycles';
 
 vi.mock('../../utils/cache-directory', async () => {
   const { mkdtempSync } = await import('fs');
@@ -51,6 +51,16 @@ describe('RustLifeCycles', () => {
     const summary = vi.spyOn(lifeCycles, 'getSummary');
     expect(getPerformanceSummaryPayload()).toBeNull();
     expect(summary).toHaveReturnedWith(null);
+  });
+
+  it('should be the set an orchestrator finds until its orchestrator is disposed', () => {
+    const first = new RustLifeCycles();
+    const latest = new RustLifeCycles();
+    expect(activeRustLifeCycles()).toBe(latest);
+    first.orchestratorDisposed();
+    expect(activeRustLifeCycles()).toBe(latest);
+    latest.orchestratorDisposed();
+    expect(activeRustLifeCycles()).toBeNull();
   });
 
   it('should collect task results in JS until the orchestrator finds it', () => {

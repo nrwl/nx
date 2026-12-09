@@ -67,7 +67,10 @@ export function dbCacheEnabled() {
 }
 
 // Do not change the order of these arguments as this function is used by nx cloud
-export function getCache(options: DefaultTasksRunnerOptions): DbCache | Cache {
+export function getCache(
+  options: DefaultTasksRunnerOptions,
+  lazyLocalCache = false
+): DbCache | Cache {
   const nxJson = readNxJson();
   return dbCacheEnabled()
     ? new DbCache({
@@ -75,6 +78,7 @@ export function getCache(options: DefaultTasksRunnerOptions): DbCache | Cache {
         nxCloudRemoteCache: isNxCloudUsed(nxJson) ? options.remoteCache : null,
         skipRemoteCache: options.skipRemoteCache,
         parallel: options.parallel,
+        lazyLocalCache,
       })
     : new Cache(options);
 }
@@ -150,7 +154,6 @@ async function mapWithConcurrency<T>(
 export class DbCache {
   private nxJson = readNxJson();
   private localCache?: NxCache;
-  // The native task orchestrator makes its own
   private get cache(): NxCache {
     return (this.localCache ??= new NxCache(
       workspaceRoot,
@@ -171,8 +174,15 @@ export class DbCache {
       nxCloudRemoteCache: RemoteCache | null | undefined;
       skipRemoteCache?: boolean;
       parallel?: number;
+      /** The native task orchestrator opens its own, so this one waits for a JS remote cache */
+      lazyLocalCache?: boolean;
     }
-  ) {}
+  ) {
+    // Eager otherwise, so a bad cache config fails before any task runs
+    if (!options.lazyLocalCache) {
+      void this.cache;
+    }
+  }
 
   async init() {
     // This should be cheap because we've already loaded

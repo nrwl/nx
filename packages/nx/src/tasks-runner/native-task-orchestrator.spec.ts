@@ -2,13 +2,11 @@ import { readFileSync } from 'fs';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { join } from 'path';
 import { TaskStatus as NativeTaskStatus } from '../native';
-import { output } from '../utils/output';
 import { SchemaError } from '../utils/params';
 import {
   forkedNodeArgv,
   NativeTaskOrchestrator,
 } from './native-task-orchestrator';
-import { CompositeLifeCycle } from './life-cycle';
 import { RustLifeCycles } from './life-cycles/rust-life-cycles';
 import { NativeRunningTask } from './running-tasks/native-running-task';
 import { SharedRunningTask } from './running-tasks/shared-running-task';

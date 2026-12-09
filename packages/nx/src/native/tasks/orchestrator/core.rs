@@ -861,28 +861,51 @@ impl Orchestrator {
                     .filter(|&t| st.hashes[t].is_none())
                     .collect()
             };
-            let hashed = match unhashed.is_empty() {
-                true => Ok(()),
-                false => this.hash_tasks(&unhashed, false).await,
-            };
-            let failed: HashMap<TaskIdx, String> = match hashed {
-                Ok(()) => HashMap::new(),
-                Err(e) => unhashed.iter().map(|&t| (t, e.to_string())).collect(),
-            };
-            let scheduled: Vec<TaskIdx> = ready
-                .into_iter()
-                .filter(|t| !failed.contains_key(t))
-                .collect();
-            this.schedule_tasks(&scheduled)
-                .await
-                .map_err(|e| e.to_string())?;
-            Ok::<_, String>(Rc::new(failed))
+            let mut failed: HashMap<TaskIdx, String> = HashMap::new();
+            if !unhashed.is_empty()
+                && let Err(e) = this.hash_tasks(&unhashed, false).await
+            {
+                // As JS's `processTask`, each task hashes alone once the group fails
+                let retry: Vec<TaskIdx> = {
+                    let st = this.st.borrow();
+                    unhashed
+                        .iter()
+                        .copied()
+                        .filter(|&t| st.hashes[t].is_none())
+                        .collect()
+                };
+                if let [t] = retry[..] {
+                    failed.insert(t, e.to_string());
+                } else {
+                    let alone = retry.iter().map(|&t| {
+                        let this = &this;
+                        async move { (t, this.hash_tasks(&[t], false).await) }
+                    });
+                    for (t, hashed) in join_all(alone).await {
+                        if let Err(e) = hashed {
+                            failed.insert(t, e.to_string());
+                        }
+                    }
+                }
+            }
+            let scheduled = ready.into_iter().filter(|t| !failed.contains_key(t));
+            let scheduled = join_all(scheduled.map(|t| {
+                let this = &this;
+                async move { (t, this.schedule_tasks(&[t]).await) }
+            }))
+            .await;
+            for (t, result) in scheduled {
+                if let Err(e) = result {
+                    failed.insert(t, e.to_string());
+                }
+            }
+            Rc::new(failed)
         });
         for idx in pending {
             let this = Rc::clone(self);
             let batch = batch.clone();
             let processed = self.shared(async move {
-                let failed = batch.await?;
+                let failed = batch.await;
                 // `processTask` reads the env before it hashes
                 this.task_env(idx)?;
                 if let Some(error) = failed.get(&idx) {
