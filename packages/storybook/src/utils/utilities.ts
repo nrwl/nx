@@ -1,5 +1,5 @@
 import { TargetConfiguration, Tree } from '@nx/devkit';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import { tsquery, type TypescriptAst } from '@nx/devkit/internal';
 import { findNodes } from '@nx/js';
 import { ensureTypescript } from '@nx/js/internal';
 import type * as ts from 'typescript';
@@ -200,4 +200,69 @@ export function getTsSourceFile(host: Tree, path: string): ts.SourceFile {
   );
 
   return source;
+}
+
+/**
+ * Reads the framework package from a Storybook main config's source without
+ * running it. Returns undefined when the config doesn't name one literally.
+ */
+export function parseStorybookFramework(mainTsJs: string): string | undefined {
+  const importDeclarations = tsquery.query(
+    mainTsJs,
+    'ImportDeclaration:has(ImportSpecifier:has([text="StorybookConfig"]))'
+  )?.[0];
+
+  if (!importDeclarations) {
+    return parseFrameworkName(mainTsJs);
+  }
+
+  const storybookConfigImportPackage = tsquery.query(
+    importDeclarations,
+    'StringLiteral'
+  )?.[0];
+
+  const frameworkPackage = stringLiteralValue(storybookConfigImportPackage);
+
+  if (frameworkPackage === '@storybook/core-common') {
+    return parseFrameworkName(mainTsJs);
+  }
+
+  return frameworkPackage;
+}
+
+function parseFrameworkName(mainTsJs: string) {
+  const frameworkPropertyAssignment = tsquery.query(
+    mainTsJs,
+    `PropertyAssignment:has(Identifier:has([text="framework"]))`
+  )?.[0];
+
+  if (!frameworkPropertyAssignment) {
+    return undefined;
+  }
+
+  const propertyAssignments = tsquery.query(
+    frameworkPropertyAssignment,
+    `PropertyAssignment:has(Identifier:has([text="name"]))`
+  );
+
+  const namePropertyAssignment = propertyAssignments?.find((expression) => {
+    return expression.getText().startsWith('name');
+  });
+
+  if (!namePropertyAssignment) {
+    const storybookConfigImportPackage = tsquery.query(
+      frameworkPropertyAssignment,
+      'StringLiteral'
+    )?.[0];
+    return stringLiteralValue(storybookConfigImportPackage);
+  }
+
+  return stringLiteralValue(
+    tsquery.query(namePropertyAssignment, `StringLiteral`)?.[0]
+  );
+}
+
+function stringLiteralValue(node: { getText(): string } | undefined) {
+  const value = node?.getText();
+  return value?.slice(1, -1);
 }

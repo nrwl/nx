@@ -6,7 +6,6 @@ import {
   workspaceDataDirectory,
   hashObject,
   getReadyCheckReadyWhen,
-  tsquery,
 } from '@nx/devkit/internal';
 import {
   AggregateCreateNodesError,
@@ -27,9 +26,14 @@ import type { StorybookConfig } from 'storybook/internal/types';
 import { addBuildAndWatchDepsTargets } from '@nx/js/internal';
 import {
   findStorybookAndBuildTargetsAndCompiler,
+  parseStorybookFramework,
   storybookFilePatterns,
 } from '../utils/utilities';
 import { getStartStorybookReadyWhen } from '../utils/dev-server-ready-check';
+import {
+  findStorybookVitestConfig,
+  isViteBuilderFramework,
+} from '../utils/vitest-addon';
 
 export interface StorybookPluginOptions {
   buildStorybookTargetName?: string;
@@ -53,24 +57,6 @@ const storybookFileInputs = Object.values(storybookFilePatterns).map(
 // `^production` drops dependencies' stories too, which a host Storybook loads
 // from the projects it depends on.
 const dependencyStoriesInput = `^{projectRoot}/${storybookFilePatterns.stories}`;
-
-// Vite-builder frameworks we infer the addon target for. The addon itself only
-// checks that the resolved builder is Vite, so this list is conservative rather
-// than exhaustive. `@storybook/sveltekit` uses the Vite builder despite the name.
-const VITE_BUILDER_FRAMEWORKS = new Set([
-  '@storybook/angular-vite',
-  '@storybook/react-vite',
-  '@storybook/react-native-web-vite',
-  '@storybook/tanstack-react',
-  '@storybook/vue-vite',
-  '@storybook/vue3-vite',
-  '@storybook/svelte-vite',
-  '@storybook/sveltekit',
-  '@storybook/web-components-vite',
-  '@storybook/html-vite',
-  '@storybook/preact-vite',
-  '@storybook/nextjs-vite',
-]);
 
 export const createNodes: CreateNodes<StorybookPluginOptions> = [
   storybookConfigGlob,
@@ -232,7 +218,7 @@ async function buildStorybookTargets(
   // what makes it ours. Resolve first - it is a stat walk, while reading the
   // registration executes the user's config.
   const usesVitestAddon =
-    VITE_BUILDER_FRAMEWORKS.has(storybookFramework) &&
+    isViteBuilderFramework(storybookFramework) &&
     isInstalled(
       '@storybook/addon-vitest',
       context.workspaceRoot,
@@ -275,7 +261,13 @@ async function buildStorybookTargets(
   );
 
   if (usesVitestAddon) {
-    targets[options.testStorybookTargetName] = vitestTestTarget(projectRoot);
+    targets[options.testStorybookTargetName] = vitestTestTarget(
+      projectRoot,
+      findStorybookVitestConfig(
+        (path) => existsSync(join(context.workspaceRoot, path)),
+        projectRoot
+      )
+    );
   } else if (hasTestRunner) {
     targets[options.testStorybookTargetName] = testTarget(projectRoot);
   }
@@ -404,11 +396,18 @@ function testTarget(projectRoot: string) {
   return targetConfig;
 }
 
-function vitestTestTarget(projectRoot: string) {
+function vitestTestTarget(
+  projectRoot: string,
+  storybookVitestConfig: string | undefined
+) {
   const targetConfig: TargetConfiguration = {
     // `--passWithNoTests` so the target is green before any stories exist. It does
     // not mask a missing `storybook` project: that is a startup error either way.
-    command: `vitest run --project=storybook --passWithNoTests`,
+    // Without a dedicated config, the addon's setup added a `storybook` project
+    // to a shared Vitest config.
+    command: storybookVitestConfig
+      ? `vitest run --config ${storybookVitestConfig} --passWithNoTests`
+      : `vitest run --project=storybook --passWithNoTests`,
     options: { cwd: projectRoot },
     inputs: [
       {
@@ -449,65 +448,7 @@ async function getStorybookFramework(
   context: CreateNodesContext
 ): Promise<string | undefined> {
   const resolvedPath = join(context.workspaceRoot, configFilePath);
-  const mainTsJs = readFileSync(resolvedPath, 'utf-8');
-  const importDeclarations = tsquery.query(
-    mainTsJs,
-    'ImportDeclaration:has(ImportSpecifier:has([text="StorybookConfig"]))'
-  )?.[0];
-
-  if (!importDeclarations) {
-    return parseFrameworkName(mainTsJs);
-  }
-
-  const storybookConfigImportPackage = tsquery.query(
-    importDeclarations,
-    'StringLiteral'
-  )?.[0];
-
-  const frameworkPackage = stringLiteralValue(storybookConfigImportPackage);
-
-  if (frameworkPackage === '@storybook/core-common') {
-    return parseFrameworkName(mainTsJs);
-  }
-
-  return frameworkPackage;
-}
-
-function parseFrameworkName(mainTsJs: string) {
-  const frameworkPropertyAssignment = tsquery.query(
-    mainTsJs,
-    `PropertyAssignment:has(Identifier:has([text="framework"]))`
-  )?.[0];
-
-  if (!frameworkPropertyAssignment) {
-    return undefined;
-  }
-
-  const propertyAssignments = tsquery.query(
-    frameworkPropertyAssignment,
-    `PropertyAssignment:has(Identifier:has([text="name"]))`
-  );
-
-  const namePropertyAssignment = propertyAssignments?.find((expression) => {
-    return expression.getText().startsWith('name');
-  });
-
-  if (!namePropertyAssignment) {
-    const storybookConfigImportPackage = tsquery.query(
-      frameworkPropertyAssignment,
-      'StringLiteral'
-    )?.[0];
-    return stringLiteralValue(storybookConfigImportPackage);
-  }
-
-  return stringLiteralValue(
-    tsquery.query(namePropertyAssignment, `StringLiteral`)?.[0]
-  );
-}
-
-function stringLiteralValue(node: { getText(): string } | undefined) {
-  const value = node?.getText();
-  return value?.slice(1, -1);
+  return parseStorybookFramework(readFileSync(resolvedPath, 'utf-8'));
 }
 
 async function getStorybookFullyResolvedFramework(

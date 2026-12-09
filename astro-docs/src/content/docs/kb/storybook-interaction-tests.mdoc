@@ -24,7 +24,29 @@ When generating your Storybook configuration, answer `Yes` to the `Do you want t
 nx g @nx/storybook:configuration my-project --interactionTests=true
 ```
 
-This installs [`@storybook/test-runner`](https://storybook.js.org/docs/writing-tests/integrations/test-runner) at a version that matches your Storybook major, and the `@nx/storybook/plugin` then infers a `test-storybook` target for the project.
+Storybook 11 runs interaction tests with [`@storybook/addon-vitest`](https://storybook.js.org/docs/writing-tests/integrations/vitest-addon), which works with frameworks that use the Vite builder, such as `@storybook/react-vite` and `@storybook/vue3-vite`.
+For those frameworks, the generator does the following:
+
+- It registers `@storybook/addon-vitest` in the project's `.storybook/main.ts`.
+- It writes a `vitest.storybook.config.mts` file in the project root that runs the stories in a headless Chromium browser.
+  The file loads the same Vite config as Storybook, without its `test` settings, so the tests resolve the project's path aliases and use its Vite plugins.
+  That is the file the `viteConfigPath` builder option names, or the project's `vite.config.*` file when the option isn't set.
+- It installs `@storybook/addon-vitest`, `@vitest/browser-playwright`, and `playwright`, plus `vitest` when the workspace doesn't have it yet.
+
+The addon needs Vitest 4 or later.
+If the workspace uses an older Vitest, the generator skips the setup and prints why.
+
+Download the browser the tests run in:
+
+```shell
+npx playwright install chromium
+```
+
+`@nx/storybook/plugin` then infers a `test-storybook` target that runs `vitest run --config vitest.storybook.config.mts` from the project root.
+
+Frameworks that use webpack, such as `@storybook/angular` and `@storybook/nextjs`, can't use the addon.
+On Storybook 11, the generator doesn't set up interaction tests for them and prints a warning.
+To run interaction tests, move the project to a framework that uses the Vite builder, such as `@storybook/nextjs-vite`.
 
 ### Writing interaction tests
 
@@ -72,6 +94,78 @@ Storybook 8 replaced `@storybook/testing-library` and `@storybook/jest` with a s
 
 ### Running interaction tests
 
+Run the interaction tests:
+
+```shell
+nx test-storybook my-project
+```
+
+Vitest builds the stories and runs each `play` function in the browser, so you don't need a running Storybook.
+
+### Converting from the test runner
+
+Storybook 11 removed [`@storybook/test-runner`](https://storybook.js.org/docs/writing-tests/integrations/test-runner).
+When `nx migrate` moves a workspace that uses it to Storybook 11, the migration first converts every Storybook project to `@storybook/addon-vitest`, removes `@storybook/test-runner`, and installs.
+If any project can't be converted, the migration changes no files, keeps Storybook on version 10, and lists the projects with the reason.
+
+To convert on Storybook 10 before you upgrade, run:
+
+```shell
+nx g @nx/storybook:convert-to-vitest-addon
+```
+
+Pass `--project` to convert one project.
+For each project whose framework uses the Vite builder, the generator sets up the addon as described above.
+It points the `test-storybook` target that Nx generated for the test runner at the new Vitest config, and keeps the target's other settings, such as `dependsOn`.
+It leaves `@storybook/test-runner` installed and lists the targets and `package.json` scripts that still mention `test-storybook`.
+Update the ones that run the test runner, then remove `@storybook/test-runner`.
+
+The generator and the migration skip projects they can't convert and print the reason, for example:
+
+- Projects whose framework uses webpack.
+  Move them to a [framework that uses the Vite builder](https://storybook.js.org/docs/builders/vite#migrating-from-webpack).
+  To upgrade to Storybook 11 without moving them, stop using the test runner and remove `@storybook/test-runner`.
+  To keep the test runner, stay on Storybook 10.
+- Projects with a test runner config file, such as `.storybook/test-runner.ts`.
+  Move its hooks to the addon by hand, then delete the file.
+- Projects whose `.storybook/main.*` has an `addons` list Nx can't read.
+  Nx reads `export default {...}`, `const config = {...}; export default config;` with the `config` variable used only in the export, and `export default defineMain({...})` with `defineMain` imported from the framework's `/node` entry.
+  Nx recognizes the addon by its package name, as a plain string or through the `getAbsolutePath()` function that Nx and Storybook generate.
+  Storybook's upgrade wraps addon names with any `getAbsolutePath()` or `wrapForPnp()` function in the file.
+  Nx skips a project whose function differs from the generated one.
+  Convert those projects by hand.
+- Projects that would run a Vitest older than 4 from a `node_modules` folder below the workspace root.
+  Upgrade that Vitest, or remove it so the workspace's Vitest runs.
+
+To convert a skipped project by hand, register `@storybook/addon-vitest` in its `.storybook/main.*`, add a Vitest config for its stories, and point its test target at it.
+When no project runs the test runner any more, remove `@storybook/test-runner` from `package.json` and run `nx g @nx/storybook:migrate-11`.
+With the test runner gone, the generator goes straight to the upgrade.
+
+Results can differ from the test runner's in two ways:
+
+- An unhandled promise rejection in a story fails the Vitest run, even when every test passes.
+  The test runner ignores it.
+  Handle the rejection in the story, or run Vitest with `--dangerouslyIgnoreUnhandledErrors`.
+- Stories render in a 1200x900 pixel viewport instead of 1280x720.
+
+If you set up the addon with `storybook add` instead, it adds a `storybook` project to a shared Vitest config, and the inferred `test-storybook` target runs `vitest run --project=storybook`.
+When the conversion runs on such a project, it writes `vitest.storybook.config.mts` for it, and the inferred target runs that file instead.
+
+### Debugging interaction tests
+
+During development, watch your interaction tests run in the Storybook UI:
+
+1. Start your Storybook: `nx storybook my-project`
+2. Open the Interactions panel in the Storybook UI
+3. Run individual story tests by clicking the play button
+
+Step through the tests from that panel to debug any failures.
+
+## Storybook 10 and earlier
+
+On Storybook 10 and earlier, the configuration generator installs `@storybook/test-runner` at a version that matches your Storybook major, and `@nx/storybook/plugin` infers a `test-storybook` target that runs it.
+Workspaces on Angular 20 or earlier stay on Storybook 10, because Storybook 11 needs Angular 21.
+
 The test runner drives a Storybook that is already serving.
 Start Storybook in one terminal and leave it running:
 
@@ -86,29 +180,3 @@ nx test-storybook my-project
 ```
 
 You can also point the test runner at a published Storybook with `--url`.
-
-### Using the Vitest addon instead
-
-Storybook recommends [`@storybook/addon-vitest`](https://storybook.js.org/docs/writing-tests/integrations/vitest-addon) for Vite-powered frameworks.
-Nx doesn't configure it for you.
-Use Storybook 10 or later.
-On Storybook 9 the installer writes its Vitest config next to the directory you run it from, not next to the project.
-The inferred target runs from the project root, so it doesn't find the `storybook` Vitest project.
-
-From the workspace root, replace `<project-root>` with the project's root directory and run:
-
-```shell
-npx storybook add @storybook/addon-vitest --config-dir <project-root>/.storybook
-```
-
-This command registers the addon, creates the `storybook` Vitest project, and installs the required browser dependencies. Once the addon is installed, `@nx/storybook/plugin` infers `test-storybook` as a Vitest run against that project rather than a test-runner command, for projects whose Storybook framework uses the Vite builder.
-
-### Debugging interaction tests
-
-During development, watch your interaction tests run in the Storybook UI:
-
-1. Start your Storybook: `nx storybook my-project`
-2. Open the Interactions panel in the Storybook UI
-3. Run individual story tests by clicking the play button
-
-Step through the tests from that panel to debug any failures.

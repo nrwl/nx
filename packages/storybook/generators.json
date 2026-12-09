@@ -20,6 +20,11 @@
       "schema": "./dist/src/generators/convert-to-inferred/schema.json",
       "description": "Convert existing Storybook project(s) using `@nx/storybook:*` executors to use `@nx/storybook/plugin`. Defaults to migrating all projects. Pass '--project' to migrate only one target."
     },
+    "convert-to-vitest-addon": {
+      "factory": "./dist/src/generators/convert-to-vitest-addon/convert-to-vitest-addon",
+      "schema": "./dist/src/generators/convert-to-vitest-addon/schema.json",
+      "description": "Move the interaction tests of Storybook projects that use the Vite builder from `@storybook/test-runner` to `@storybook/addon-vitest`."
+    },
     "migrate-8": {
       "factory": "./dist/src/generators/migrate-8/migrate-8",
       "schema": "./dist/src/generators/migrate-8/schema.json",
@@ -36,6 +41,12 @@
       "factory": "./dist/src/generators/migrate-10/migrate-10",
       "schema": "./dist/src/generators/migrate-10/schema.json",
       "description": "Migrate to Storybook version 10.",
+      "hidden": false
+    },
+    "migrate-11": {
+      "factory": "./dist/src/generators/migrate-11/migrate-11",
+      "schema": "./dist/src/generators/migrate-11/schema.json",
+      "description": "Migrate to Storybook version 11.",
       "hidden": false
     }
   }

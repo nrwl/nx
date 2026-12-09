@@ -16,6 +16,8 @@ import { libraryGenerator } from '@nx/js';
 import { TsConfig } from '../../utils/utilities';
 import { nxVersion, storybookVersion } from '../../utils/versions';
 import configurationGenerator from './configuration';
+
+const storybook10Version = '^10.6.2';
 import * as _variousProjects from './test-configs/various-projects.json';
 const variousProjects =
   'default' in _variousProjects ? _variousProjects.default : _variousProjects;
@@ -50,6 +52,164 @@ describe('@nx/storybook:configuration', () => {
     else process.env.ESLINT_USE_FLAT_CONFIG = envBackup;
   });
 
+  describe('v11', () => {
+    let tree: Tree;
+
+    beforeEach(async () => {
+      mockStorybookMajorVersion.mockReturnValue(11);
+      tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
+      await libraryGenerator(tree, {
+        directory: 'test-ui-lib',
+        bundler: 'none',
+        skipFormat: true,
+      });
+      updateJson(tree, 'package.json', (json) => {
+        json.devDependencies ??= {};
+        json.devDependencies['storybook'] = storybookVersion;
+        return json;
+      });
+    });
+
+    it('should set up the Vitest addon for interaction tests on Vite frameworks', async () => {
+      await configurationGenerator(tree, {
+        project: 'test-ui-lib',
+        uiFramework: '@storybook/react-vite',
+      });
+
+      expect(tree.read('test-ui-lib/.storybook/main.ts', 'utf-8')).toContain(
+        `addons: ['@storybook/addon-vitest']`
+      );
+      expect(
+        tree.read('test-ui-lib/vitest.storybook.config.mts', 'utf-8')
+      ).toContain(
+        `storybookTest({ configDir: join(import.meta.dirname, '.storybook') })`
+      );
+      expect(
+        tree.read('test-ui-lib/vitest.storybook.config.mts', 'utf-8')
+      ).toContain(
+        'loadConfigFromFile(configEnv, undefined, import.meta.dirname)'
+      );
+      const { devDependencies } = readJson(tree, 'package.json');
+      expect(devDependencies['@storybook/addon-vitest']).toBe(storybookVersion);
+      expect(devDependencies['playwright']).toBeDefined();
+      expect(devDependencies['@storybook/test-runner']).toBeUndefined();
+    });
+
+    it('should install the Vitest browser provider at the declared vitest version', async () => {
+      updateJson(tree, 'package.json', (json) => {
+        json.devDependencies['vitest'] = '^4.1.0';
+        return json;
+      });
+
+      await configurationGenerator(tree, {
+        project: 'test-ui-lib',
+        uiFramework: '@storybook/react-vite',
+      });
+
+      const { devDependencies } = readJson(tree, 'package.json');
+      expect(devDependencies['vitest']).toBe('^4.1.0');
+      expect(devDependencies['@vitest/browser-playwright']).toBe('^4.1.0');
+    });
+
+    it.each([
+      [
+        'a framework that does not use Vite',
+        '@storybook/react-webpack5',
+        undefined,
+      ],
+      ['vitest older than 4', '@storybook/react-vite', '^3.2.0'],
+    ] as const)(
+      'should not set up interaction tests for %s',
+      async (_, uiFramework, vitestVersion) => {
+        if (vitestVersion) {
+          updateJson(tree, 'package.json', (json) => {
+            json.devDependencies['vitest'] = vitestVersion;
+            return json;
+          });
+        }
+
+        await configurationGenerator(tree, {
+          project: 'test-ui-lib',
+          uiFramework,
+          interactionTests: true,
+        });
+
+        expect(
+          tree.read('test-ui-lib/.storybook/main.ts', 'utf-8')
+        ).not.toContain('@storybook/addon-vitest');
+        expect(tree.exists('test-ui-lib/vitest.storybook.config.mts')).toBe(
+          false
+        );
+        const { devDependencies } = readJson(tree, 'package.json');
+        expect(devDependencies['@storybook/addon-vitest']).toBeUndefined();
+        expect(devDependencies['@storybook/test-runner']).toBeUndefined();
+      }
+    );
+
+    it.each([
+      { installed: '11.0.3', testRunner: undefined, vitestConfig: true },
+      { installed: '10.6.10', testRunner: '^0.24.0', vitestConfig: false },
+    ])(
+      'should follow the installed Storybook $installed when the declared range spans two majors',
+      async ({ installed, testRunner, vitestConfig }) => {
+        const { storybookMajorVersion } = await vi.importActual<
+          typeof import('../../utils/utilities')
+        >('../../utils/utilities');
+        mockStorybookMajorVersion.mockImplementation(storybookMajorVersion);
+        updateJson(tree, 'package.json', (json) => {
+          json.devDependencies['storybook'] = '^10.0.0 || ^11.0.0';
+          return json;
+        });
+        writeJson(tree, 'node_modules/storybook/package.json', {
+          version: installed,
+        });
+        // With a Vite config, the generated main config has no "viteFinal".
+        tree.write('test-ui-lib/vite.config.ts', 'export default {};');
+
+        await configurationGenerator(tree, {
+          project: 'test-ui-lib',
+          uiFramework: '@storybook/react-vite',
+          interactionTests: true,
+        });
+
+        expect(
+          readJson(tree, 'package.json').devDependencies[
+            '@storybook/test-runner'
+          ]
+        ).toBe(testRunner);
+        expect(tree.exists('test-ui-lib/vitest.storybook.config.mts')).toBe(
+          vitestConfig
+        );
+      }
+    );
+
+    it('should not add the test runner target for Angular', async () => {
+      await configurationGenerator(tree, {
+        project: 'test-ui-lib',
+        uiFramework: '@storybook/angular',
+        interactionTests: true,
+      });
+
+      const { targets } = readProjectConfiguration(tree, 'test-ui-lib');
+      expect(targets['build-storybook']).toBeDefined();
+      expect(targets['test-storybook']).toBeUndefined();
+    });
+
+    it('should configure tsconfig.storybook.json for ESM configs', async () => {
+      await configurationGenerator(tree, {
+        project: 'test-ui-lib',
+        uiFramework: '@storybook/react-vite',
+      });
+
+      const { compilerOptions } = readJson(
+        tree,
+        'test-ui-lib/tsconfig.storybook.json'
+      );
+      expect(compilerOptions.module).toBe('esnext');
+      expect(compilerOptions.moduleResolution).toBe('bundler');
+    });
+  });
+
   describe('v10', () => {
     beforeEach(() => {
       // Simulate behavior when version is a range ('^10.1.0'):
@@ -70,7 +230,7 @@ describe('@nx/storybook:configuration', () => {
 
         updateJson(tree, 'package.json', (json) => {
           json.devDependencies ??= {};
-          json.devDependencies['storybook'] = storybookVersion;
+          json.devDependencies['storybook'] = storybook10Version;
           return json;
         });
       });
@@ -482,7 +642,7 @@ describe('@nx/storybook:configuration', () => {
         });
         updateJson(tree, 'package.json', (json) => {
           json.devDependencies ??= {};
-          json.devDependencies['storybook'] = storybookVersion;
+          json.devDependencies['storybook'] = storybook10Version;
           return json;
         });
       });
@@ -526,8 +686,8 @@ describe('@nx/storybook:configuration', () => {
         });
         writeJson(tree, 'package.json', {
           devDependencies: {
-            '@storybook/react-webpack5': storybookVersion,
-            storybook: storybookVersion,
+            '@storybook/react-webpack5': storybook10Version,
+            storybook: storybook10Version,
           },
         });
       });
@@ -727,7 +887,7 @@ describe('@nx/storybook:configuration', () => {
 
         updateJson(tree, 'package.json', (json) => {
           json.devDependencies ??= {};
-          json.devDependencies['storybook'] = storybookVersion;
+          json.devDependencies['storybook'] = storybook10Version;
           return json;
         });
       });
@@ -864,7 +1024,7 @@ describe('@nx/storybook:configuration', () => {
 
         updateJson(tree, 'package.json', (json) => {
           json.devDependencies ??= {};
-          json.devDependencies['storybook'] = storybookVersion;
+          json.devDependencies['storybook'] = storybook10Version;
           return json;
         });
 
@@ -968,7 +1128,7 @@ describe('@nx/storybook:configuration', () => {
         // force v9
         updateJson(tree, 'package.json', (json) => {
           json.devDependencies ??= {};
-          json.devDependencies['storybook'] = storybookVersion;
+          json.devDependencies['storybook'] = storybook10Version;
           return json;
         });
       });

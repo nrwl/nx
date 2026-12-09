@@ -149,6 +149,14 @@ function handlePropertiesFromTargetOptions(
     if (prevKey in options) {
       let prevValue = options[prevKey];
       delete options[prevKey];
+      if (newKey === null) {
+        migrationLogs.addLog({
+          project: projectName,
+          executorName: '@nx/storybook:storybook',
+          log: `Removed \`${prevKey}\`, which the installed Storybook version no longer supports.`,
+        });
+        continue;
+      }
       options[newKey] = prevValue;
     }
   }

@@ -17,9 +17,10 @@ The `@nx/storybook` plugin supports the following package versions.
 
 | Package     | Supported Versions |
 | ----------- | ------------------ |
-| `storybook` | >=8.0.0 <11.0.0    |
+| `storybook` | >=8.0.0 <12.0.0    |
 
 [Nx generators](/docs/features/generate-code) install the latest supported versions automatically when scaffolding new projects.
+In Angular workspaces below Angular 21, they install Storybook 10, because `@storybook/angular` 11 requires Angular 21.
 
 ## Setting up Storybook
 
@@ -209,10 +210,11 @@ or
 nx test-storybook project-name
 ```
 
-On the test runner path, this target runs `@storybook/test-runner` against a Storybook that's already serving.
+On Storybook 11, the configuration generator sets up `@storybook/addon-vitest` for frameworks that use the Vite builder.
+This target then runs the stories through Vitest, with no serving Storybook.
+Projects set up with `@storybook/test-runner`, the default on Storybook 10 and earlier, run it against a Storybook that's already serving.
 Start `nx storybook project-name` first, or point the runner at a published URL.
-Projects that register the Vitest addon run their stories through Vitest instead, with no serving Storybook.
-For the Vitest addon setup, see [Setting up Storybook interaction tests](/docs/kb/storybook-interaction-tests).
+For the setup, see [Setting up Storybook interaction tests](/docs/kb/storybook-interaction-tests).
 
 ### Anatomy of the Storybook setup
 
@@ -282,7 +284,7 @@ For more on using Storybook, see the [official Storybook documentation](https://
 Here's more information on common migration scenarios for Storybook with Nx. For Storybook specific migrations that are not automatically handled by Nx please refer to the [official Storybook page](https://storybook.js.org/)
 
 - [Upgrading Storybook guide](/docs/kb/upgrading-storybook)
-- [Storybook 10 migration generator](/docs/technologies/test-tools/storybook/generators#migrate-10)
+- [Storybook 11 migration generator](/docs/technologies/test-tools/storybook/generators#migrate-11)
 
 ## Set up CI
 
