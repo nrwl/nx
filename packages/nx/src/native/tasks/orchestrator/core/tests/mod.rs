@@ -38,6 +38,9 @@ use nx_js_value::JsValue;
 /// Holds `hits` by hash, `(code, terminal output)`, and records each write
 #[derive(Default)]
 struct FakeCache {
+    /// The cache directory holds entries the database doesn't know
+    out_of_sync: bool,
+    sync_checks: AtomicUsize,
     /// The cache directory, `cache` unless set
     directory: Option<String>,
     hits: HashMap<String, (i16, String)>,
@@ -147,7 +150,8 @@ impl LocalCache for FakeCache {
     }
 
     fn files_in_sync(&self) -> anyhow::Result<bool> {
-        Ok(true)
+        self.sync_checks.fetch_add(1, Ordering::SeqCst);
+        Ok(!self.out_of_sync)
     }
 
     fn finish_run(&self) -> anyhow::Result<()> {
@@ -213,6 +217,7 @@ struct FakeHost {
     /// fails to read `h-err*`
     remote_hits: Option<HashMap<String, (i32, String)>>,
     remote_calls: RefCell<Vec<String>>,
+    ci: bool,
     /// The daemon says the outputs of tasks named `kept*` are on disk
     daemon: bool,
     post_runs: RefCell<Vec<Value>>,
@@ -1131,6 +1136,7 @@ fn orchestrator(
     let host = Rc::new(host);
     log_to(&host);
     let mut config = OrchestratorConfig {
+        ci: host.ci,
         parallel,
         bail,
         do_not_skip_cache: true,

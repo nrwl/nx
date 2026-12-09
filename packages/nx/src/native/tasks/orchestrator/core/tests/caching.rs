@@ -430,3 +430,55 @@ fn a_run_task_s_output_is_left_at_its_path_and_recorded() {
         [("h-a".to_string(), output.len() as u64)]
     );
 }
+
+#[test]
+fn in_ci_without_a_remote_cache_unindexed_cache_files_warn() {
+    for ci in [true, false] {
+        let cache = Arc::new(FakeCache {
+            out_of_sync: true,
+            ..Default::default()
+        });
+        let host = FakeHost {
+            ci,
+            ..Default::default()
+        };
+        let host = run_on(
+            host,
+            Arc::clone(&cache),
+            true,
+            false,
+            &[("a", NONE)],
+            1,
+            false,
+        );
+        let warned = host
+            .warnings
+            .borrow()
+            .contains(&"Unrecognized Cache Artifacts".to_string());
+        assert_eq!(warned, ci);
+        assert_eq!(cache.sync_checks.load(Ordering::SeqCst), ci as usize);
+    }
+}
+
+#[test]
+fn a_remote_cache_skips_the_unindexed_cache_files_check() {
+    let cache = Arc::new(FakeCache {
+        out_of_sync: true,
+        ..Default::default()
+    });
+    let host = FakeHost {
+        ci: true,
+        remote_hits: Some(HashMap::new()),
+        ..Default::default()
+    };
+    run_on(
+        host,
+        Arc::clone(&cache),
+        true,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    assert_eq!(cache.sync_checks.load(Ordering::SeqCst), 0);
+}
