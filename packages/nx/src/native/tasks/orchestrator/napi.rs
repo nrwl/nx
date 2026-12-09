@@ -19,7 +19,7 @@ use crate::native::tasks::hash_planner::HashPlanner;
 use crate::native::tasks::task_hasher::TaskHasher;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::task_io::{
-    TaskInputInfo, TaskPidUpdate, ThreadedSubscribers, threaded_subscribers,
+    TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate, ThreadedSubscribers, threaded_subscribers,
 };
 use crate::native::tasks::types::TaskGraph;
 
@@ -100,6 +100,10 @@ impl Host for TsfnHost {
 
     fn task_inputs(&self, info: TaskInputInfo) -> LocalBoxFuture<'_, anyhow::Result<()>> {
         self.task_io.inputs(info).boxed_local()
+    }
+
+    fn task_outputs(&self, update: TaskOutputsUpdate) -> LocalBoxFuture<'_, anyhow::Result<()>> {
+        self.task_io.outputs(update).boxed_local()
     }
 
     fn display(&self, update: Display<'_>) -> LocalBoxFuture<'_, anyhow::Result<()>> {
@@ -191,6 +195,9 @@ pub struct OrchestratorOptions {
     /// Something in JS listens for task hash inputs, in `task_io`
     pub collect_task_inputs: bool,
     pub workspace_root: String,
+    /// `cacheDir`, and `resolveMaxCacheSize`: 0 is unlimited
+    pub cache_directory: String,
+    pub max_cache_size: i64,
     /// `process.execPath`
     pub exec_path: String,
     /// `forkedNodeArgv(cli)`, which forked executors run: the relay follows
@@ -405,11 +412,10 @@ impl TaskOrchestrator {
         #[napi(ts_arg_type = "ExternalObject<NxDbConnection> | null")] db: Option<
             &External<Arc<Mutex<NxDbConnection>>>,
         >,
-        // Task history lives in the shared db, `db` is the checkout's own
+        // Task history and the cache live in the shared db, `db` is the checkout's own
         #[napi(ts_arg_type = "ExternalObject<NxDbConnection> | null")] history_db: Option<
             &External<Arc<Mutex<NxDbConnection>>>,
         >,
-        cache: &NxCache,
         // The in-process hasher's, so tasks without a custom hasher hash here
         hasher: Option<&TaskHasher>,
         planner: Option<&HashPlanner>,
@@ -521,9 +527,19 @@ impl TaskOrchestrator {
             life_cycles: life_cycles.map(|l| l.set.clone()),
         };
         let live_pids = Arc::clone(&config.live_pids);
+        let cache = Arc::new(
+            NxCache::new(
+                config.workspace_root.to_string_lossy().into_owned(),
+                options.cache_directory,
+                history_db
+                    .ok_or_else(|| Error::from_reason("The cache needs the workspace database"))?,
+                None,
+                Some(options.max_cache_size),
+            )
+            .map_err(|e| Error::from_reason(e.to_string()))?,
+        );
         let db = db.map(|db| Arc::clone(db));
         let history_db = history_db.map(|db| Arc::clone(db));
-        let cache = Arc::new(cache.clone());
         let hashing = match (hasher, planner, hash_graph) {
             (Some(hasher), Some(planner), Some(graph)) => Some(Arc::new(NativeHasher {
                 hasher: hasher.clone(),

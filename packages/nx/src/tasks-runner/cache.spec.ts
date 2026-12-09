@@ -1,6 +1,6 @@
 import type { Mock } from 'vitest';
 import type { Task } from '../config/task-graph';
-import { HttpRemoteCache } from '../native';
+import { HttpRemoteCache, NxCache } from '../native';
 import { output } from '../utils/output';
 import {
   DbCache,
@@ -109,11 +109,13 @@ describe('remote cache failures', () => {
     );
   });
 
-  it('should leave the upload to the native orchestrator when it asks', async () => {
-    const store = vi.fn();
-    const cache = cacheWithRemote({ retrieve: vi.fn(), store });
-    await cache.finishPut(task, 'output', 0, cachedOutputs, false);
-    expect(store).not.toHaveBeenCalled();
+  it('should open the local cache only once something reads it', async () => {
+    (NxCache as unknown as Mock).mockClear();
+    const cache = new DbCache({ nxCloudRemoteCache: null as any });
+    expect(NxCache).not.toHaveBeenCalled();
+    await cache.get(task);
+    await cache.get(task);
+    expect(NxCache).toHaveBeenCalledTimes(1);
   });
 
   it('should tell the HTTP cache apart from the caches only JS can call', () => {
@@ -268,7 +270,7 @@ describe('cache', () => {
         parallel,
       });
       const applied: string[] = [];
-      (db as any).cache = {
+      (db as any).localCache = {
         cacheDirectory: '/tmp/nx-cache-spec',
         getBatch: (hashes: string[]) => hashes.map(() => null),
         applyRemoteCacheResults: (

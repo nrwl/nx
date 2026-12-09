@@ -1,5 +1,6 @@
 //! Each task's start and end: life cycle hooks, post-run steps, completion and groups
 
+use super::super::terminal::Entry;
 use super::*;
 
 impl Orchestrator {
@@ -163,6 +164,18 @@ impl Orchestrator {
         let times = self.take_reported_times(&end);
         let posted = self.persist_terminal_outputs(results, &cached).await;
         let posted = match posted {
+            Ok(()) => self.finish_puts(&cached).await,
+            Err(e) => Err(e),
+        };
+        let uploads: Vec<Upload> = cached
+            .iter()
+            .filter(|c| c.upload_in_js)
+            .map(|c| Upload {
+                task_id: &c.task_id,
+                code: c.code,
+            })
+            .collect();
+        let posted = match posted {
             Ok(()) => {
                 self.calls()
                     .post_run_steps(&PostRun {
@@ -170,7 +183,7 @@ impl Orchestrator {
                         exited,
                         replayed,
                         ended_at,
-                        cached: &cached,
+                        uploads: &uploads,
                         record: &record,
                         end: &end,
                         statuses: &statuses,
@@ -197,6 +210,31 @@ impl Orchestrator {
         completed?;
         self.clean_up_unneeded_continuous_tasks();
         self.schedule_next_tasks_and_release_threads().await
+    }
+
+    /// `finishPut` before the upload: the outputs notice, then the warning
+    /// for outputs below a link
+    async fn finish_puts(&self, cached: &[CachedTask]) -> anyhow::Result<()> {
+        for c in cached {
+            self.host
+                .task_outputs(TaskOutputsUpdate {
+                    task_id: c.task_id.clone(),
+                    outputs: c.expanded_outputs.clone(),
+                })
+                .await?;
+            if !c.outputs_below_a_link.is_empty() {
+                let mut body_lines = vec![
+                    "These outputs are inside a symlinked directory, so they cannot be cached:"
+                        .to_string(),
+                ];
+                body_lines.extend(c.outputs_below_a_link.iter().map(|o| format!("- {o}")));
+                self.host.terminal(Entry::Warn {
+                    title: &format!("Not caching {}", c.task_id),
+                    body_lines: &body_lines,
+                });
+            }
+        }
+        Ok(())
     }
 
     /// Leaves each run task's output at its terminal output path, written

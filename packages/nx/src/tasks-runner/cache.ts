@@ -149,13 +149,17 @@ async function mapWithConcurrency<T>(
 
 export class DbCache {
   private nxJson = readNxJson();
-  private cache = new NxCache(
-    workspaceRoot,
-    cacheDir,
-    getDbConnection(),
-    undefined,
-    resolveMaxCacheSize(this.nxJson)
-  );
+  private localCache?: NxCache;
+  // The native task orchestrator makes its own
+  private get cache(): NxCache {
+    return (this.localCache ??= new NxCache(
+      workspaceRoot,
+      cacheDir,
+      getDbConnection(),
+      undefined,
+      resolveMaxCacheSize(this.nxJson)
+    ));
+  }
 
   private remoteCache: RemoteCacheV2 | null = null;
   private remoteCachePromise?: Promise<RemoteCacheV2 | null>;
@@ -176,11 +180,6 @@ export class DbCache {
     if (!this.remoteCache) {
       this.assertCacheIsValid();
     }
-  }
-
-  /** The native cache, which the native task orchestrator reads and writes */
-  get nativeCache(): NxCache {
-    return this.cache;
   }
 
   /** Which remote cache `init` found: the HTTP one Rust calls itself, or one only JS can */
@@ -348,10 +347,8 @@ export class DbCache {
     {
       expandedOutputs,
       outputsBelowALink,
-    }: Pick<CachedOutputs, 'expandedOutputs' | 'outputsBelowALink'>,
-    upload = true
+    }: Pick<CachedOutputs, 'expandedOutputs' | 'outputsBelowALink'>
   ): Promise<void> {
-    const hash = getTaskHash(task);
     // Notify task IO subscribers of actual output files
     notifyTaskOutputs(task.id, expandedOutputs);
 
@@ -366,12 +363,18 @@ export class DbCache {
       return;
     }
 
+    await this.upload(task, terminalOutput, code);
+  }
+
+  /** The remote upload that ends `finishPut` */
+  async upload(task: Task, terminalOutput: string, code: number) {
+    const hash = getTaskHash(task);
     const remoteCache = this.remoteCache;
-    if (!remoteCache || !upload) {
+    if (!remoteCache) {
       return;
     }
 
-    // The upload gets its own retry loop, separate from the local write above,
+    // The upload gets its own retry loop, separate from the local write's,
     // so a failing cache server no longer re-runs the local write six times.
     // The catch sits outside tryAndRetry rather than inside it, so transient
     // failures are still retried and only the final rejection degrades to a

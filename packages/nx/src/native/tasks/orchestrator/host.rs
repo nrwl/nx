@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::terminal::{Entry, LogLevel};
-use crate::native::tasks::task_io::{TaskInputInfo, TaskPidUpdate};
+use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate};
 use crate::native::tasks::types::Task;
 pub use crate::native::tui::components::tasks_list::TaskStatus as TuiTaskStatus;
 use crate::native::workspace::outputs_tracking::OutputFile;
@@ -30,6 +30,9 @@ pub trait Host {
 
     /// Resolves once `task_io`'s input subscribers have heard it
     fn task_inputs(&self, info: TaskInputInfo) -> LocalBoxFuture<'_, anyhow::Result<()>>;
+
+    /// The files a task's cache write found for its outputs, in `task_io`
+    fn task_outputs(&self, update: TaskOutputsUpdate) -> LocalBoxFuture<'_, anyhow::Result<()>>;
 
     /// Tells the TUI and the TUI summary, which are Rust's, without JS
     fn display(&self, update: Display<'_>) -> LocalBoxFuture<'_, anyhow::Result<()>>;
@@ -158,17 +161,23 @@ pub struct HashedTask {
     pub details: Value,
 }
 
-/// A result written to the local cache, for JS to finish: the outputs notice,
-/// the linked-outputs warning and, with `upload`, the remote upload
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
+/// A result written to the local cache
+#[derive(Debug)]
 pub struct CachedTask {
     pub task_id: String,
     pub code: i32,
     pub expanded_outputs: Vec<String>,
     pub outputs_below_a_link: Vec<String>,
-    /// False when the HTTP upload is Rust's job
-    pub upload: bool,
+    /// For JS's remote cache to upload
+    pub upload_in_js: bool,
+}
+
+/// A cache write for JS's remote cache to upload
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Upload<'a> {
+    pub task_id: &'a str,
+    pub code: i32,
 }
 
 /// Outputs for the daemon to record, with the files the cache wrote for them
@@ -190,7 +199,7 @@ pub struct PostRun<'a> {
     pub replayed: bool,
     /// Milliseconds since the epoch, as `Date.now()`
     pub ended_at: f64,
-    pub cached: &'a [CachedTask],
+    pub uploads: &'a [Upload<'a>],
     pub record: &'a [RecordedOutputs],
     pub end: &'a [TaskResult],
     /// Shown once JS has ended the tasks, as `endTasks` showed them
