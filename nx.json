@@ -161,8 +161,7 @@
         "native",
         "{projectRoot}/**/*.snap",
         "{projectRoot}/src/native/**/fixtures/**/*",
-        "{projectRoot}/src/daemon/generated/**/*",
-        "{projectRoot}/src/daemon/message-types/__fixtures__/**/*"
+        "{projectRoot}/src/daemon/generated/**/*"
       ],
       "executor": "@monodon/rust:test",
       "options": {},
