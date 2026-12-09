@@ -145,7 +145,6 @@ export function rustLifeCyclesOf(lifeCycle: LifeCycle) {
   return found?.attach() ?? null;
 }
 
-// This orchestrator never runs on WASM, the only place the cache isn't DbCache
 /** `taskGraph` without the run results the orchestrator does not read */
 function toOrchestratorTaskGraph(taskGraph: TaskGraph): TaskGraph {
   const tasks: Record<string, Task> = {};
@@ -177,6 +176,7 @@ function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+// This orchestrator never runs on WASM, the only place the cache isn't DbCache
 function dbCache(options: DefaultTasksRunnerOptions): DbCache {
   const cache = getCache(options);
   if (!(cache instanceof DbCache)) {

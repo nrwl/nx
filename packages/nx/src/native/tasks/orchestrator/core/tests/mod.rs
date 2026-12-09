@@ -1115,7 +1115,6 @@ fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
     tokio::task::LocalSet::new().block_on(&runtime, future)
 }
 
-/// What Rust printed to stderr through `log`
 /// The `tracing` warnings and errors on this thread while its guard lives
 #[derive(Clone, Default)]
 struct Traced(Arc<Mutex<Vec<u8>>>);
@@ -1155,6 +1154,7 @@ impl std::io::Write for Traced {
     }
 }
 
+/// What Rust printed to stderr through `log`
 fn errors_logged(host: &FakeHost) -> Vec<String> {
     calls_of(host, "log")
         .iter()

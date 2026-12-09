@@ -1172,6 +1172,7 @@ mod tasks_waiting_for_a_continuous_dependency_to_be_ready {
         s.schedule.mark_ready("app1:serve");
         s.schedule.mark_readiness_pending("app1:serve");
         s.schedule_next_tasks();
+        assert!(s.next_batch().is_none());
         assert_eq!(s.scheduled_task_ids(), Vec::<String>::new());
 
         s.schedule.mark_ready("app1:serve");
