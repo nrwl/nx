@@ -22,8 +22,8 @@ fn invalid(message: impl Into<String>) -> io::Error {
 
 /// Reads a marked payload, resolving string references and BigInts. A
 /// reference copies its string, so `max_expanded` caps the bytes references
-/// may add.
-pub fn decode(payload: &[u8], max_expanded: u64) -> io::Result<Value> {
+/// may add. `None` leaves them uncapped, as `NX_MAX_MESSAGE_SIZE=0` does.
+pub fn decode(payload: &[u8], max_expanded: Option<u64>) -> io::Result<Value> {
     let Some((&MESSAGE_PACK_MARKER, mut rest)) = payload.split_first() else {
         return Err(invalid(
             "Not a MessagePack payload: it does not begin with the MessagePack marker",
@@ -36,13 +36,16 @@ pub fn decode(payload: &[u8], max_expanded: u64) -> io::Result<Value> {
             rest.len()
         )));
     }
-    let mut budget = max_expanded;
+    let mut budget = max_expanded.unwrap_or(u64::MAX);
     resolve(&mut value, &mut Vec::new(), &mut budget)?;
     Ok(value)
 }
 
 /// Reads a marked payload into `T`.
-pub fn deserialize<T: DeserializeOwned>(payload: &[u8], max_expanded: u64) -> io::Result<T> {
+pub fn deserialize<T: DeserializeOwned>(
+    payload: &[u8],
+    max_expanded: Option<u64>,
+) -> io::Result<T> {
     rmpv::ext::from_value(decode(payload, max_expanded)?).map_err(|e| invalid(e.to_string()))
 }
 
@@ -379,7 +382,7 @@ mod tests {
     #[test]
     fn round_trips_a_marked_payload() {
         let value = Value::Map(vec![(Value::from("a"), Value::from(1))]);
-        assert_eq!(decode(&encode(&value).unwrap(), u64::MAX).unwrap(), value);
+        assert_eq!(decode(&encode(&value).unwrap(), None).unwrap(), value);
     }
 
     #[test]
@@ -389,7 +392,7 @@ mod tests {
             0x82, 0xa4, b'n', b'a', b'm', b'e', 0xa1, b'a', 0xa4, b'l', b'i', b's', b't', 0x92,
             0xd4, 0x02, 0x00, 0xd5, 0x02, 0x00, 0x01,
         ]);
-        let value: serde_json::Value = deserialize(&payload, u64::MAX).unwrap();
+        let value: serde_json::Value = deserialize(&payload, None).unwrap();
         assert_eq!(
             value,
             serde_json::json!({ "name": "a", "list": ["name", "a"] })
@@ -418,7 +421,7 @@ mod tests {
     fn reads_what_the_js_encoder_writes() {
         let payload = js_payload();
 
-        let value: serde_json::Value = deserialize(&payload, u64::MAX).unwrap();
+        let value: serde_json::Value = deserialize(&payload, None).unwrap();
         assert_eq!(
             value,
             serde_json::json!({
@@ -505,39 +508,37 @@ mod tests {
         let payload = marked(&[
             0x93, 0xa6, b'a', b'b', b'c', b'd', b'e', b'f', 0xd4, 0x02, 0x00, 0xd4, 0x02, 0x00,
         ]);
-        assert!(decode(&payload, 12).is_ok());
-        assert!(decode(&payload, 11).is_err());
+        assert!(decode(&payload, Some(12)).is_ok());
+        assert!(decode(&payload, Some(11)).is_err());
+        assert!(decode(&payload, None).is_ok());
     }
 
     #[test]
     fn reads_a_bigint_that_fits_in_64_bits() {
         let mut negative = vec![0xc7, 9, 0x01, 1];
         negative.extend_from_slice(&5u64.to_le_bytes());
-        assert_eq!(
-            decode(&marked(&negative), u64::MAX).unwrap(),
-            Value::from(-5)
-        );
+        assert_eq!(decode(&marked(&negative), None).unwrap(), Value::from(-5));
 
         let mut wide = vec![0xc7, 17, 0x01, 0];
         wide.extend_from_slice(&1u64.to_le_bytes());
         wide.extend_from_slice(&1u64.to_le_bytes());
-        assert!(decode(&marked(&wide), u64::MAX).is_err());
+        assert!(decode(&marked(&wide), None).is_err());
     }
 
     #[test]
     fn refuses_malformed_payloads() {
-        assert!(decode(br#"{"a":1}"#, u64::MAX).is_err());
-        assert!(decode(&[], u64::MAX).is_err());
+        assert!(decode(br#"{"a":1}"#, None).is_err());
+        assert!(decode(&[], None).is_err());
         assert!(
-            decode(&marked(&[0xc0, 0xc0]), u64::MAX).is_err(),
+            decode(&marked(&[0xc0, 0xc0]), None).is_err(),
             "trailing bytes"
         );
         assert!(
-            decode(&marked(&[0xd4, 0x02, 0x00]), u64::MAX).is_err(),
+            decode(&marked(&[0xd4, 0x02, 0x00]), None).is_err(),
             "reference past the strings read"
         );
         assert!(
-            decode(&marked(&[0xd4, 0x09, 0x00]), u64::MAX).is_err(),
+            decode(&marked(&[0xd4, 0x09, 0x00]), None).is_err(),
             "unknown extension"
         );
     }

@@ -110,7 +110,7 @@ impl Connection {
     }
 
     /// `Ok(None)` is the daemon closing the connection between frames.
-    pub(crate) async fn read(&mut self, max_message_size: u64) -> Result<Option<Vec<u8>>> {
+    pub(crate) async fn read(&mut self, max_message_size: Option<u64>) -> Result<Option<Vec<u8>>> {
         read_frame(&mut self.reader, max_message_size)
             .await
             .map_err(|e| self.on_io(e))
@@ -154,7 +154,7 @@ impl Inner {
 pub(crate) struct Inner {
     pub(crate) options: DaemonClientOptions,
     pub(crate) hooks: DaemonClientHooks,
-    pub(crate) max_message_size: u64,
+    pub(crate) max_message_size: Option<u64>,
     pub(crate) server_poll_attempts: u32,
     pub(crate) registration_timeout: Duration,
     state: tokio::sync::Mutex<RequestState>,
