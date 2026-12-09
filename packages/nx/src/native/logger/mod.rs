@@ -230,10 +230,17 @@ impl<'a> MakeWriter<'a> for LogWriter {
         self.route(false)
     }
 
-    // Warnings and errors go to stderr in the queue, as `console.warn` and
-    // `console.error` write them
+    // The orchestrator's warnings and errors go to stderr in the queue, as the
+    // `console.warn` and `console.error` calls they port write them
     fn make_writer_for(&'a self, meta: &tracing::Metadata<'_>) -> LogWrite {
-        self.route(*meta.level() <= Level::WARN)
+        #[cfg(not(target_arch = "wasm32"))]
+        let stderr = *meta.level() <= Level::WARN
+            && meta
+                .target()
+                .starts_with(crate::native::tasks::orchestrator::LOG_TARGET);
+        #[cfg(target_arch = "wasm32")]
+        let stderr = false;
+        self.route(stderr)
     }
 }
 
@@ -306,8 +313,10 @@ mod tests {
                 tracing::subscriber::with_default(
                     tracing_subscriber::registry().with(layer),
                     || {
-                        tracing::warn!("careful");
-                        tracing::info!("hi");
+                        const CORE: &str = "nx::native::tasks::orchestrator::core";
+                        tracing::warn!(target: CORE, "careful");
+                        tracing::info!(target: CORE, "hi");
+                        tracing::warn!(target: "nx::native::hasher", "elsewhere");
                     },
                 );
             })
@@ -320,7 +329,9 @@ mod tests {
             logged(false),
             [
                 text("\n> NX careful\n\n", true),
-                text("\n NX  hi\n\n", false)
+                text("\n NX  hi\n\n", false),
+                // Native warnings from elsewhere stay on stdout, as on master
+                text("\n> NX elsewhere\n\n", false),
             ]
         );
         assert_eq!(logged(true), []);
