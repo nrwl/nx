@@ -1,9 +1,5 @@
 import { TargetConfiguration, Tree } from '@nx/devkit';
-import {
-  tsquery,
-  type TypescriptAst,
-  type tsTypes,
-} from '@nx/devkit/internal';
+import { tsquery, type TypescriptAst, type tsTypes } from '@nx/devkit/internal';
 import { findNodes } from '@nx/js';
 import { ensureTypescript } from '@nx/js/internal';
 import type * as ts from 'typescript';
