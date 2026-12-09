@@ -203,7 +203,7 @@ pub struct PostRun<'a> {
     /// Shown once JS has ended the tasks, as `endTasks` showed them
     #[serde(skip)]
     pub statuses: &'a [StatusUpdate],
-    /// What a batch worker reported of `end`'s times
+    /// Rust's times for `end`'s batch tasks, and the end of each task Rust stopped
     pub times: &'a [TaskTimes],
     pub group_id: usize,
 }
@@ -487,7 +487,7 @@ impl HostCalls<'_> {
         .await
     }
 
-    /// Prints a planned task's output unless it was streamed
+    /// The TUI's estimated timings
     pub async fn set_estimated_task_timings(
         &self,
         timings: &HashMap<String, f64>,
