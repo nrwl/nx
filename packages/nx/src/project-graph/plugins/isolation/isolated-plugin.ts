@@ -591,27 +591,31 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         configFiles: string[],
         ctx: CreateNodesContext
       ) => {
-        const result = await this.callTraced(
-          'createNodes',
-          nodesCache,
-          (trace) =>
-            this.sendRequest('createNodes', {
-              configFiles,
-              context: ctx,
-              ...trace,
-            }),
-          (result, call, startedNs, bypassed) =>
-            nodesCache.store(
-              configFiles,
-              ctx,
-              result.result,
-              call,
-              startedNs,
-              bypassed
-            )
-        );
-        this.createNodesRanInWorker = true;
-        return result.result;
+        try {
+          const result = await this.callTraced(
+            'createNodes',
+            nodesCache,
+            (trace) =>
+              this.sendRequest('createNodes', {
+                configFiles,
+                context: ctx,
+                ...trace,
+              }),
+            (result, call, startedNs, bypassed) =>
+              nodesCache.store(
+                configFiles,
+                ctx,
+                result.result,
+                call,
+                startedNs,
+                bypassed
+              )
+          );
+          return result.result;
+        } finally {
+          // A createNodes that failed still ran here; replaying it adds nothing.
+          this.createNodesRanInWorker = true;
+        }
       };
       const cachedCreateNodes = (
         configFiles: string[],
@@ -664,14 +668,15 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       ).createDependencies = wrap(
         'createDependencies',
         async (ctx) => {
-          if (depsFromCreateNodes) {
-            await this.replayCreateNodes();
-          }
           const stamp = createNodesStamp();
           const result = await this.callTraced(
             'createDependencies',
             depsCache,
-            (trace) => {
+            async (trace) => {
+              // Inside the traced call, so its reads count toward the entry.
+              if (depsFromCreateNodes) {
+                await this.replayCreateNodes(trace);
+              }
               // A trace id means the result will be stored.
               if (trace.traceId) {
                 depsCache.pinFileMap(ctx);
@@ -875,7 +880,10 @@ export class IsolatedPlugin implements LoadedNxPlugin {
    * Runs createNodes in the worker when it was answered from cache, so a
    * `createDependencies` that reads what createNodes computed finds it.
    */
-  private async replayCreateNodes(): Promise<void> {
+  private async replayCreateNodes(trace: {
+    traceId?: string;
+    bypassPluginCaches: boolean;
+  }): Promise<void> {
     // A worker that dropped createNodes answered it empty, leaving nothing to replay.
     if (
       this.createNodesRanInWorker ||
@@ -888,6 +896,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     const result = await this.sendRequest('createNodes', {
       configFiles,
       context,
+      ...trace,
     });
     if (result.success === false) {
       throw result.error;
