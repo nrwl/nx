@@ -435,8 +435,7 @@ impl Orchestrator {
                 return;
             }
             if let Err(e) = this.readiness_verdict(task, verdict).await {
-                let message = format!("Failed to report the readiness of {id}: {e:#}");
-                let _ = this.calls().log_error(&message).await;
+                tracing::error!("Failed to report the readiness of {id}: {e:#}");
             }
         });
         self.st().probe_runs.push(run);
