@@ -367,8 +367,20 @@ Set `workers: false` on jobs that don't run Nx tasks, such as a deploy job.
 
 ### `jobs.<job>.steps`
 
-A step runs a shell command with `run`, or a step template with `uses` and `with`.
+A step runs a shell command with `run`, or an action or step template with `uses` and `with`.
 It can also set `name`, `id`, `if`, `env`, `shell`, `working-directory`, `continue-on-error`, and `timeout-minutes`.
+
+| `uses` form                                                          | Runs                                                                                |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `owner/repo@<sha>` or `owner/repo/path@<sha>`                        | A GitHub action from another repository, pinned to a full 40-character commit SHA   |
+| `./path`                                                             | An action or step template from the checked-out repository, read when the step runs |
+| `actions/cache@<ref>`, `actions/cache/restore`, `actions/cache/save` | The Nx Cloud cache step, with any ref                                               |
+| `nx-cloud/<step>@<sha>`                                              | A step from `nrwl/nx-cloud-workflows`, pinned to a commit                           |
+| `nrwl/nx-cloud-workflows/v6/workflow-steps/<step>/main.yaml`         | The same step from the `v6` path                                                    |
+| `file:///path`                                                       | A step template from the repository, read when the job starts                       |
+
+For what each form supports, see [use GitHub Actions in Nx Cloud CI](/docs/kb/nx-cloud-ci-github-actions).
+For Nx Cloud step templates, see [custom steps](/docs/kb/custom-steps).
 
 ```yaml
 # .nx/pipelines/ci.yaml
@@ -435,6 +447,9 @@ Other keys, such as `runs-on` and `workers`, take their value as written.
 | `secrets` | Stored variables marked secret, and `GITHUB_TOKEN`, a repository token from the GitHub App. `NX_CLOUD_VCS_TOKEN` is the same token. See [keep secrets safe](#keep-secrets-safe).                          |
 | `vars`    | The other stored variables.                                                                                                                                                                               |
 | `inputs`  | The inputs of a step template, inside that template.                                                                                                                                                      |
+
+`nxcloud` also holds `event`, the [triggering event](/docs/kb/nx-cloud-ci-github-actions#read-the-triggering-event) in GitHub's shape, such as `github.event.pull_request.number`, and `token`, the same token as `secrets.NX_CLOUD_VCS_TOKEN`.
+Inside a composite action, `nxcloud.action_path` is the action's folder.
 
 The functions are `contains`, `startsWith`, `endsWith`, `format`, `join`, `toJSON`, `fromJSON`, `hashFiles`, and the status functions `success()`, `failure()`, and `always()`.
 `cancelled()` isn't supported.
@@ -535,6 +550,7 @@ Every step runs with these variables:
 | `NX_CLOUD_REF`               | Full ref, such as `refs/heads/main` or `refs/pull/12/merge` | `GITHUB_REF`              |
 | `NX_CLOUD_REF_NAME`          | Short ref, such as `main`                                   | `GITHUB_REF_NAME`         |
 | `NX_CLOUD_EVENT_NAME`        | `push` or `pull_request`                                    | `GITHUB_EVENT_NAME`       |
+| `NX_CLOUD_EVENT_PATH`        | JSON file holding the triggering event, see below           | `GITHUB_EVENT_PATH`       |
 | `NX_CLOUD_REPOSITORY`        | `owner/repo`                                                | `GITHUB_REPOSITORY`       |
 | `NX_CLOUD_REPOSITORY_OWNER`  | `owner`                                                     | `GITHUB_REPOSITORY_OWNER` |
 | `NX_CLOUD_REPOSITORY_DIR`    | Directory the repository is checked out to                  | `GITHUB_WORKSPACE`        |
@@ -547,6 +563,8 @@ Every step runs with these variables:
 | `NX_CLOUD_RUNNER_NAME`       | Name of the machine                                         | `RUNNER_NAME`             |
 
 The same values are in the `nxcloud` and `runner` [expression](#expressions) contexts.
+The event file holds a subset of GitHub's event payload, which `nxcloud.event` and `github.event` also read.
+For its fields on each trigger, see [read the triggering event](/docs/kb/nx-cloud-ci-github-actions#read-the-triggering-event).
 `GITHUB_ACTIONS` and `GITHUB_RUN_ID` aren't set, so tools don't detect the job as running in GitHub Actions.
 Check `NX_CLOUD_CI` instead.
 
@@ -648,7 +666,9 @@ Nx Cloud CI doesn't support these yet:
 
 - Events other than push, pull request, and merge group, including `schedule` and `workflow_dispatch`.
 - `strategy.matrix`, `concurrency`, `services`, and job `outputs`.
-- Actions from the GitHub Marketplace and `action.yml` files, including `actions/cache` and `actions/upload-artifact`. `uses` runs Nx Cloud step templates.
+- Docker container actions. Actions using `node20`, `node24`, or `composite` work, see [use GitHub Actions in Nx Cloud CI](/docs/kb/nx-cloud-ci-github-actions).
+- Actions referenced by a tag or branch, such as `@v4`. Pin them to a full commit SHA.
+- Actions that need GitHub's artifact service, such as `actions/upload-artifact`.
 - OIDC identity tokens for cloud providers. Use secrets for now.
 - macOS and Windows. Jobs run on Linux.
 

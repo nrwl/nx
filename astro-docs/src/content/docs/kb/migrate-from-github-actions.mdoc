@@ -86,7 +86,8 @@ With **Show check runs for individual Nx Cloud CI jobs** on in the VCS integrati
 | `nrwl/nx-set-shas`                                               | Automatic                                                          |
 | `start-workers`                                                  | `workers` on the job                                               |
 | `nx fix-ci`                                                      | Automatic                                                          |
-| `uses: owner/repo@ref`                                           | `uses` with a [step template](/docs/kb/custom-steps)               |
+| `uses: owner/repo@ref`                                           | Same, [pinned to a SHA](/docs/kb/nx-cloud-ci-github-actions)       |
+| `uses: ./path`, `actions/cache`                                  | Work as written                                                    |
 | `needs`, `if`, `env`, `timeout-minutes`                          | Same keys                                                          |
 | `${{ secrets.X }}`, `${{ vars.X }}`, `${{ needs.<job>.result }}` | Same [expressions](/docs/reference/nx-cloud/ci-config#expressions) |
 | `github.event_name` in a condition                               | Works as written. `nxcloud.event_name` is the Nx Cloud name        |
@@ -116,5 +117,5 @@ See [keep secrets safe](/docs/reference/nx-cloud/ci-config#keep-secrets-safe).
 
 ## What doesn't carry over
 
-Scheduled runs, `strategy.matrix`, GitHub Marketplace actions, and macOS and Windows machines aren't supported yet.
+Scheduled runs, `strategy.matrix`, Docker container actions, job outputs, and macOS and Windows machines aren't supported yet.
 For the full list, see [Nx Cloud CI limits](/docs/reference/nx-cloud/ci-config#nx-cloud-ci-limits).
