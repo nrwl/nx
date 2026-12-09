@@ -86,7 +86,7 @@ vi.mock('../native-terminal', () => ({
 vi.mock('../terminal-output-path', () => ({
   terminalOutputPathForHash: (hash: string) => `/cache/terminalOutputs/${hash}`,
 }));
-vi.mock('./rust-life-cycles', async (importOriginal) => ({
+vi.mock('./task-history-life-cycle', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   printNativeFlakyTasksMessage: () => {},
 }));

@@ -7,7 +7,8 @@ import {
   forkedNodeArgv,
   NativeTaskOrchestrator,
 } from './native-task-orchestrator';
-import { RustLifeCycles } from './life-cycles/rust-life-cycles';
+import { performance } from 'perf_hooks';
+import { customDimensions } from '../analytics';
 import { NativeRunningTask } from './running-tasks/native-running-task';
 import { SharedRunningTask } from './running-tasks/shared-running-task';
 import { readySignalSocketPath } from './readiness/ready-signal-server';
@@ -354,13 +355,9 @@ describe('NativeTaskOrchestrator', () => {
 
   it('should kill the children Rust holds before ending its thread on dispose', async () => {
     const calls: string[] = [];
-    const rust = Object.assign(Object.create(RustLifeCycles.prototype), {
-      orchestratorDisposed: () => calls.push('results from JS'),
-    });
     const orchestrator = orchestratorWith({
       signalHandlers: [],
       killSpawnedOnExit: () => {},
-      rustLifeCycles: rust,
       native: {
         killSpawnedProcesses: () => calls.push('kill'),
         dispose: () => calls.push('dispose'),
@@ -369,7 +366,61 @@ describe('NativeTaskOrchestrator', () => {
 
     await orchestrator.dispose();
 
-    expect(calls).toEqual(['kill', 'dispose', 'results from JS']);
+    expect(calls).toEqual(['kill', 'dispose']);
+  });
+
+  describe("the Rust life cycles' end", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it("writes what the Rust life cycles' end left, then throws what one threw", () => {
+      const written: string[] = [];
+      vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+        written.push(String(chunk));
+        return true;
+      });
+      const orchestrator = orchestratorWith({ tuiEnabled: false });
+
+      expect(() =>
+        orchestrator.finishCommandEnd({
+          writes: [{ text: 'Task Execution Timings:\n{}\n', stderr: false }],
+          error: 'profiling threw',
+        })
+      ).toThrow('profiling threw');
+      expect(written).toEqual(['Task Execution Timings:\n{}\n']);
+    });
+
+    it('hands telemetry each count, and ends the measure at its turn', () => {
+      const mark = vi.spyOn(performance, 'mark');
+      const measure = vi
+        .spyOn(performance, 'measure')
+        .mockReturnValue(undefined as any);
+      vi.spyOn(performance, 'now').mockReturnValue(1000);
+      const orchestrator = orchestratorWith({ tuiEnabled: false });
+
+      orchestrator.finishCommandEnd({
+        writes: [],
+        telemetry: {
+          taskCount: 1,
+          cachedTaskCount: 2,
+          projectCount: 3,
+          sinceTurn: 40,
+        },
+      });
+
+      expect(mark).toHaveBeenCalledWith('task-execution-lifecycle:end', {
+        startTime: 960,
+      });
+      expect(measure).toHaveBeenCalledWith('task-execution', {
+        start: 'task-execution-lifecycle:start',
+        end: 'task-execution-lifecycle:end',
+        detail: {
+          track: true,
+          [customDimensions!.taskCount]: 1,
+          [customDimensions!.cachedTaskCount]: 2,
+          [customDimensions!.projectCount]: 3,
+        },
+      });
+    });
   });
 
   it('hands Rust what a batch worker is forked with', async () => {

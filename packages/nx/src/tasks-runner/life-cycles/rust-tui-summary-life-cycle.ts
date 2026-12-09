@@ -11,7 +11,7 @@ import { isLogGroupingEnabled } from '../../utils/output';
 import type { LifeCycle } from '../life-cycle';
 import { getLeafTasks } from '../task-graph-utils';
 import { formatFlags, formatTargetsAndProjects } from './formatting-utils';
-import { printNativeFlakyTasksMessage } from './rust-life-cycles';
+import { printNativeFlakyTasksMessage } from './task-history-life-cycle';
 
 const EXTENDED_LEFT_PAD = `      `;
 
