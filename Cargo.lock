@@ -2609,6 +2609,7 @@ dependencies = [
  "nix 0.30.1",
  "nom 7.1.3",
  "notify",
+ "nx_daemon_protocol",
  "once_cell",
  "parking_lot",
  "portable-pty",
@@ -2626,7 +2627,6 @@ dependencies = [
  "sha2",
  "static_assertions",
  "static_vcruntime",
- "strum 0.28.0",
  "swc_common",
  "swc_ecma_ast",
  "swc_ecma_lexer",
@@ -2643,7 +2643,6 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
- "ts-rs",
  "tui-logger",
  "tui-term",
  "urlencoding",
@@ -2655,6 +2654,16 @@ dependencies = [
  "winres",
  "wrap-ansi",
  "xxhash-rust",
+]
+
+[[package]]
+name = "nx_daemon_protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "strum 0.28.0",
+ "ts-rs",
 ]
 
 [[package]]
