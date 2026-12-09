@@ -192,6 +192,13 @@ pub struct BatchWorkerOptions {
     pub env: HashMap<String, String>,
 }
 
+/// The parts of nx.json the orchestrator reads
+#[napi(object)]
+pub struct OrchestratorNxJson {
+    #[napi(ts_type = "string | number")]
+    pub max_cache_size: Option<Either<f64, String>>,
+}
+
 #[napi(object)]
 pub struct OrchestratorOptions {
     /// Something in JS listens for task pids, in `task_io`
@@ -199,9 +206,9 @@ pub struct OrchestratorOptions {
     /// Something in JS listens for task hash inputs, in `task_io`
     pub collect_task_inputs: bool,
     pub workspace_root: String,
-    /// `cacheDir`, and `resolveMaxCacheSize`: 0 is unlimited
+    /// `cacheDir`
     pub cache_directory: String,
-    pub max_cache_size: i64,
+    pub nx_json: OrchestratorNxJson,
     pub life_cycles: LifeCyclesOptions,
     /// `process.execPath`
     pub exec_path: String,
@@ -533,6 +540,10 @@ impl TaskOrchestrator {
             life_cycles: Some(life_cycles.clone()),
         };
         let live_pids = Arc::clone(&config.live_pids);
+        let max_cache_size = crate::native::cache::cache::resolve_max_cache_size(
+            options.nx_json.max_cache_size,
+            &options.cache_directory,
+        )?;
         let cache = Arc::new(
             NxCache::new(
                 config.workspace_root.to_string_lossy().into_owned(),
@@ -540,7 +551,7 @@ impl TaskOrchestrator {
                 history_db
                     .ok_or_else(|| Error::from_reason("The cache needs the workspace database"))?,
                 None,
-                Some(options.max_cache_size),
+                Some(max_cache_size),
             )
             .map_err(|e| Error::from_reason(e.to_string()))?,
         );
