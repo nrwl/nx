@@ -62,7 +62,7 @@ describe('NativeTaskOrchestrator', () => {
                   executor: 'nx:run-commands',
                   options: fixture.options,
                   configurations: fixture.configurations,
-                  readyWhen: fixture.readyWhen,
+                  readyWhen: { port: '{options.port}' },
                 },
               },
             },

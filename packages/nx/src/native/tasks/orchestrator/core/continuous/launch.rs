@@ -14,7 +14,7 @@ impl Orchestrator {
                 None => Ok(RustLaunch { ready_when: None }),
             };
         };
-        let data = match self.ready_when_data(task, &inputs).await {
+        let data = match self.ready_when_data(&self.id(task), &inputs).await {
             Ok(data) => data.map_err(ReadinessError::Other)?,
             Err(e) => return Err(ReadinessError::Other(format!("{e:#}"))),
         };
@@ -110,10 +110,10 @@ impl Orchestrator {
     /// error JS throws, or why Rust cannot read it as JS would
     pub(in crate::native::tasks::orchestrator::core) async fn ready_when_data(
         &self,
-        task: TaskIdx,
+        id: &str,
         inputs: &ReadyWhenInputs,
     ) -> anyhow::Result<Result<ReadyWhenData, String>> {
-        let cannot_run = |reason: &str| Ok(Err(cannot_run_message(&self.id(task), reason)));
+        let cannot_run = |reason: &str| Ok(Err(cannot_run_message(id, reason)));
         let combined = combine_options_for_executor(
             &inputs.task,
             &inputs.schema,
@@ -206,7 +206,7 @@ impl Orchestrator {
             };
         };
         let data = self
-            .ready_when_data(task, inputs)
+            .ready_when_data(&id, inputs)
             .await?
             .map_err(anyhow::Error::msg)?;
         match ready_when::check(&inputs.config, &id, &data) {
@@ -227,19 +227,56 @@ impl Orchestrator {
         }
     }
 
-    /// Why a task with a readyWhen but no inputs Rust reads fails: the error
-    /// `getReadyWhenInputs` throws first, as it reads the executor's schema
     pub(super) fn unread_ready_when(&self, task: TaskIdx) -> Option<String> {
+        self.producer_ready_when(task).unread(&self.id(task))
+    }
+
+    fn producer_ready_when(&self, task: TaskIdx) -> ProducerReadyWhen {
         let statics = &self.statics[task];
-        if !statics.has_ready_when_config {
-            return None;
+        ProducerReadyWhen {
+            has_config: statics.has_ready_when_config,
+            inputs: statics.ready_when.clone(),
+            error: statics.batch_info.as_ref().err().cloned(),
         }
-        Some(match &statics.batch_info {
-            Err(error) => error.clone(),
-            Ok(_) => {
-                let reason = "Rust cannot read what its readyWhen reads exactly";
-                cannot_run_message(&self.id(task), reason)
-            }
-        })
+    }
+
+    /// `getReadyWhenWait` for a producer, or what it threw
+    pub(in crate::native::tasks::orchestrator::core) async fn producer_wait(
+        &self,
+        id: &str,
+    ) -> ProducerWait {
+        let ready_when = match self.graph.idx(id) {
+            Some(p) => self.producer_ready_when(p),
+            None => match self.config.producer_ready_whens.get(id) {
+                Some(ready_when) => ready_when.clone(),
+                None => return ProducerWait::None,
+            },
+        };
+        let invalid = |message: String, invalid_ready_when: bool| ProducerWait::Invalid {
+            message,
+            invalid_ready_when,
+            row_wait: ReadyWait {
+                timeout: Duration::from_millis(DEFAULT_READY_TIMEOUT.into()),
+                timeout_message: ready_when::timeout_message(id, DEFAULT_READY_TIMEOUT, "invalid"),
+            },
+        };
+        if let Some(error) = ready_when.unread(id) {
+            return invalid(error, false);
+        }
+        let Some(inputs) = &ready_when.inputs else {
+            return ProducerWait::None;
+        };
+        let data = match self.ready_when_data(id, inputs).await {
+            Ok(Ok(data)) => data,
+            Ok(Err(error)) => return invalid(error, false),
+            Err(e) => return invalid(format!("{e:#}"), false),
+        };
+        match ready_when::check(&inputs.config, id, &data) {
+            Ok(wait) => ProducerWait::Wait(ReadyWait {
+                timeout: Duration::from_millis(wait.timeout_ms.into()),
+                timeout_message: wait.timeout_message(id),
+            }),
+            Err(e) => invalid(e.0, true),
+        }
     }
 }

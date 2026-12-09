@@ -3,7 +3,6 @@
   "configuration": "production",
   "options": { "command": "serve" },
   "configurations": { "production": { "port": 4300 } },
-  "readyWhen": { "port": "{options.port}" },
   "runCommands": true,
   "schema": 0,
   "projectRoot": "apps/web",

@@ -22,7 +22,8 @@ use nx_js_value::JsValue;
 use super::super::graph::TaskIdx;
 use super::super::host::{JsHandle, TaskResult, TaskStatus, TuiTaskStatus};
 use super::super::ready_when::{
-    self, NormalizeError, NormalizedReadyWhen, ReadyCheck, ReadyWhenData,
+    self, DEFAULT_READY_TIMEOUT, NormalizeError, NormalizedReadyWhen, ReadyCheck, ReadyWhenConfig,
+    ReadyWhenData,
 };
 use super::ready_signal::{ReadySignal, ReadySignalServer};
 use super::run_commands::{Forwarded, SpawnedTask};
@@ -59,6 +60,29 @@ pub enum ProducerWait {
         /// The wait for a row an owner elsewhere settles
         row_wait: ReadyWait,
     },
+}
+
+/// What a waiter reads of a producer's readyWhen: `TaskStatic`'s fields, or
+/// for a producer outside this graph what JS sends
+#[derive(Debug, Clone, Default)]
+pub struct ProducerReadyWhen {
+    pub has_config: bool,
+    pub inputs: Option<Arc<ReadyWhenInputs>>,
+    /// What reading its executor threw
+    pub error: Option<String>,
+}
+
+impl ProducerReadyWhen {
+    /// Why a producer with a readyWhen but no inputs Rust reads fails: the
+    /// error `getReadyWhenInputs` throws first, as it reads the executor's schema
+    fn unread(&self, id: &str) -> Option<String> {
+        if !self.has_config || self.inputs.is_some() {
+            return None;
+        }
+        Some(self.error.clone().unwrap_or_else(|| {
+            cannot_run_message(id, "Rust cannot read what its readyWhen reads exactly")
+        }))
+    }
 }
 
 /// Why a readiness wait ended without the producer being ready
@@ -134,8 +158,9 @@ pub struct LaunchCheck {
 }
 
 /// What `getReadyWhenInputs` reads, as JS sends it
+#[derive(Debug)]
 pub struct ReadyWhenInputs {
-    pub(super) config: serde_json::Value,
+    pub(super) config: ReadyWhenConfig,
     run_commands: bool,
     /// Holds `overrides`, `configuration`, `options` and `configurations`
     task: JsValue,
@@ -146,11 +171,14 @@ pub struct ReadyWhenInputs {
 }
 
 impl ReadyWhenInputs {
-    pub fn parse(json: &str, schemas: &[Option<Arc<JsValue>>]) -> Option<Self> {
+    pub fn parse(
+        json: &str,
+        schemas: &[Option<Arc<JsValue>>],
+        config: ReadyWhenConfig,
+    ) -> Option<Self> {
         #[derive(serde::Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Fields {
-            ready_when: serde_json::Value,
             run_commands: bool,
             schema: usize,
             project_root: String,
@@ -158,11 +186,11 @@ impl ReadyWhenInputs {
             relative_cwd: String,
         }
         let fields: Fields = serde_json::from_str(json).ok()?;
-        if ready_when::nests_too_deep(&fields.ready_when) {
+        if ready_when::nests_too_deep(&config) {
             return None;
         }
         Some(Self {
-            config: fields.ready_when,
+            config,
             run_commands: fields.run_commands,
             task: serde_json::from_str(json).ok()?,
             schema: Arc::clone(schemas.get(fields.schema)?.as_ref()?),
