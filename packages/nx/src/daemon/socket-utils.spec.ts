@@ -301,6 +301,12 @@ describe('serialize', () => {
       });
     });
 
+    it('refuses a BigInt alongside an unpaired surrogate rather than change it', () => {
+      expect(() => serialize({ value: 1n, path: 'a\uD800b' })).toThrow(
+        /either json or msgpack/
+      );
+    });
+
     it('falls back to JSON when MessagePack cannot encode the data', () => {
       let deep: unknown = 'leaf';
       for (let i = 0; i < 600; i++) {

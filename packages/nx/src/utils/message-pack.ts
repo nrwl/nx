@@ -126,8 +126,9 @@ class Encoder {
       }
     }
 
-    // UTF-8 would write a lone surrogate as U+FFFD. Refusing it sends the
-    // message as JSON, which escapes it.
+    // UTF-8 would write a lone surrogate as U+FFFD. Refusing it falls back to
+    // JSON, which escapes it; when JSON already failed, the send fails rather
+    // than change the string.
     if (!(s as WellFormedString).isWellFormed()) {
       throw new Error(
         'Cannot encode a string with an unpaired UTF-16 surrogate as MessagePack'
