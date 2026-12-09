@@ -94,7 +94,11 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
             .flat_map(payloads)
             .flat_map(|p| p["times"].as_array().cloned().unwrap_or_default())
             .find(|t| t["taskId"] == id)
-            .map(|t| t["endTime"].as_f64().unwrap());
+            .map(|t| {
+                // A stop keeps JS's start
+                assert!(t.get("startTime").is_none(), "{id}");
+                t["endTime"].as_f64().unwrap()
+            });
         let post_run = payloads("postRunSteps")
             .into_iter()
             .find(|p| {

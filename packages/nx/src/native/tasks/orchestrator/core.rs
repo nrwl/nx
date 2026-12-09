@@ -1161,7 +1161,6 @@ impl Orchestrator {
 
     // region life cycle
 
-    /// Stamps a task's end, as `task.endTime = Date.now()` does; returns the stamp
     /// Stamps the end of a task Rust stopped, which JS hears with `endTasks`
     pub(super) fn stamp_stopped_at(&self, task: TaskIdx) {
         let now = now_ms();

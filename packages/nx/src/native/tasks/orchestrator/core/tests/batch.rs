@@ -1,6 +1,7 @@
 //! Batch workers and their output
 
 use super::*;
+use crate::native::tasks::orchestrator::life_cycles::now_ms;
 
 #[test]
 fn a_batch_stopped_before_its_fork_stops_each_task_at_rust_s_stamp() {
@@ -142,11 +143,13 @@ fn a_batch_task_s_report_sets_its_times_as_js_does() {
         code: 0,
         terminal_output: Some(String::new()),
     };
+    let before = now_ms();
     block_on(o.complete_tasks(vec![(result, None)], 0, false)).unwrap();
     let [ended] = calls_of(&host, "endTasks").try_into().unwrap();
     let end = o.st.borrow().times[&0]
         .1
         .expect("an end, stamped as it ended");
+    assert!((before..=now_ms()).contains(&end));
     assert_eq!(
         ended["times"],
         json!([{ "taskId": "a", "startTime": 5.0, "endTime": end }])
