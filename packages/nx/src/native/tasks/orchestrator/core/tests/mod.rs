@@ -25,7 +25,7 @@ use crate::native::db::initialize::initialize_db;
 use crate::native::project_graph::types::{ProjectGraph, Target};
 use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
-use crate::native::tasks::task_io::{TaskInputInfo, TaskPidUpdate};
+use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate};
 use crate::native::tasks::types::Task;
 use crate::native::tasks::types::{
     TaskGraphEdge, TaskTarget, TaskUltracacheSettings, UltracacheMode,
@@ -128,11 +128,21 @@ impl LocalCache for FakeCache {
         if let Some(events) = &self.events {
             events.lock().unwrap().push(format!("put {hash}"));
         }
+        // A `symlinked*` task's outputs sit below a link
+        let below_a_link = hash.starts_with("h-symlinked");
         self.puts.lock().unwrap().push(hash);
         Ok(CachedOutputs {
-            expanded_outputs: vec![],
+            expanded_outputs: if below_a_link {
+                vec!["dist/out".into()]
+            } else {
+                vec![]
+            },
             files: vec![],
-            outputs_below_a_link: vec![],
+            outputs_below_a_link: if below_a_link {
+                vec!["dist/out".into()]
+            } else {
+                vec![]
+            },
         })
     }
 
@@ -603,6 +613,13 @@ impl Host for FakeHost {
     fn task_inputs(&self, info: TaskInputInfo) -> LocalBoxFuture<'_, anyhow::Result<()>> {
         let payload = json!({ "taskId": info.task_id, "inputs": info.inputs });
         self.call("taskInputs", payload)
+            .map_ok(|_| ())
+            .boxed_local()
+    }
+
+    fn task_outputs(&self, update: TaskOutputsUpdate) -> LocalBoxFuture<'_, anyhow::Result<()>> {
+        let payload = json!({ "taskId": update.task_id, "outputs": update.outputs });
+        self.call("taskOutputs", payload)
             .map_ok(|_| ())
             .boxed_local()
     }

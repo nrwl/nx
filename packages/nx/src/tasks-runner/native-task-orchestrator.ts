@@ -16,7 +16,6 @@ import {
   type TaskHasher,
 } from '../hasher/task-hasher';
 import {
-  type CachedOutputs,
   type HostCall,
   AppLifeCycle,
   IS_WASM,
@@ -46,7 +45,8 @@ import {
 } from '../utils/output';
 import { readPerfLoggingMode } from '../utils/perf-logging-mode';
 import { workspaceRoot } from '../utils/workspace-root';
-import { DbCache, getCache } from './cache';
+import { DbCache, getCache, resolveMaxCacheSize } from './cache';
+import { cacheDir } from '../utils/cache-directory';
 import { shareTerminal, unshareTerminal } from './native-terminal';
 import type { DefaultTasksRunnerOptions } from './default-tasks-runner';
 import {
@@ -298,6 +298,8 @@ export class NativeTaskOrchestrator {
         notifyTaskPids: !forkedTaskExecutor && hasTaskPidSubscribers(),
         collectTaskInputs: hasTaskInputSubscribers(),
         workspaceRoot,
+        cacheDirectory: cacheDir,
+        maxCacheSize: resolveMaxCacheSize(this.nxJson),
         execPath: process.execPath,
         forkArgv: forkedNodeArgv(this.forkedProcessTaskRunner.cliPath),
         forkCwd: process.cwd(),
@@ -334,7 +336,6 @@ export class NativeTaskOrchestrator {
       },
       IS_WASM ? null : getLocalDbConnection(),
       IS_WASM ? null : getDbConnection(),
-      this.cache.nativeCache,
       nativeHashing?.hasher ?? null,
       nativeHashing?.planner ?? null,
       nativeHashing ? nativeTaskGraph(fullTaskGraph) : null,
@@ -1034,7 +1035,7 @@ export class NativeTaskOrchestrator {
       exited,
       replayed,
       endedAt,
-      cached,
+      uploads,
       record,
       end,
       times,
@@ -1044,11 +1045,7 @@ export class NativeTaskOrchestrator {
       exited: string | null;
       replayed: boolean;
       endedAt: number;
-      cached: (Pick<CachedOutputs, 'expandedOutputs' | 'outputsBelowALink'> & {
-        taskId: string;
-        code: number;
-        upload: boolean;
-      })[];
+      uploads: { taskId: string; code: number }[];
       record: { taskId: string; files?: OutputFile[] }[];
       end: OrchestratorTaskResult[];
       times: ReportedTimes;
@@ -1064,19 +1061,13 @@ export class NativeTaskOrchestrator {
         // A batch's times, and a stop's, come with `endTasks`
         this.task(taskId).endTime ??= endedAt;
       }
-      if (cached.length > 0) {
+      if (uploads.length > 0) {
         const outputs = new Map(
           results.map((r) => [r.taskId, r.terminalOutput])
         );
         await Promise.all(
-          cached.map(({ taskId, code, upload, ...written }) =>
-            this.cache.finishPut(
-              this.task(taskId),
-              outputs.get(taskId)!,
-              code,
-              written,
-              upload
-            )
+          uploads.map(({ taskId, code }) =>
+            this.cache.upload(this.task(taskId), outputs.get(taskId)!, code)
           )
         );
       }

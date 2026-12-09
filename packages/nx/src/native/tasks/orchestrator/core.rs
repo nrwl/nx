@@ -23,7 +23,7 @@ use crate::native::cache::http_remote_cache::HttpRemoteCache;
 use crate::native::hasher::hash_array;
 use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
-use crate::native::tasks::task_io::TaskInputInfo;
+use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate};
 use crate::native::tasks::types::TaskTarget;
 use crate::native::workspace::outputs_tracking::OutputFile;
 
@@ -31,7 +31,7 @@ use super::graph::{IndexedTaskGraph, TaskIdx};
 use super::hashing::TaskHashing;
 use super::host::{
     CachedTask, ForkJson, HashedTask, Host, HostCalls, PostRun, RecordedOutputs, RemoteCacheKind,
-    StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
+    StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus, Upload,
 };
 use super::life_cycles::{EndedTask, now_ms};
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
