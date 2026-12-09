@@ -261,6 +261,48 @@ describe('NativeDaemonClient', () => {
       expect(binding.unsubscribe).toHaveBeenCalledWith(7);
     });
 
+    it.each(['closed', 'error'])(
+      'subscribes again for a listener registered after a %s event',
+      async (kind) => {
+        const emits: ((event: object) => void)[] = [];
+        let nextId = 7;
+        binding.registerProjectGraphListener.mockImplementation(async (cb) => {
+          emits.push(cb);
+          return nextId++;
+        });
+        const client = new NativeDaemonClient();
+        const first = vi.fn();
+        const second = vi.fn();
+
+        await client.registerProjectGraphRecomputationListener(first);
+        emits[0]({ kind, code: 'DAEMON_ERROR', message: 'gone' });
+        const unregisterSecond =
+          await client.registerProjectGraphRecomputationListener(second);
+        emits[1]({ kind: 'data', data: Buffer.from('{"projectGraph":{}}') });
+
+        expect(binding.registerProjectGraphListener).toHaveBeenCalledTimes(2);
+        expect(second).toHaveBeenCalledWith(null, { projectGraph: {} });
+        expect(first).toHaveBeenCalledTimes(1);
+        unregisterSecond();
+        expect(binding.unsubscribe).toHaveBeenCalledWith(8);
+      }
+    );
+
+    it('keeps the subscription for a callback registered twice until both unregister', async () => {
+      binding.registerProjectGraphListener.mockResolvedValue(7);
+      const client = new NativeDaemonClient();
+      const callback = vi.fn();
+
+      const unregisterFirst =
+        await client.registerProjectGraphRecomputationListener(callback);
+      const unregisterSecond =
+        await client.registerProjectGraphRecomputationListener(callback);
+      unregisterFirst();
+      expect(binding.unsubscribe).not.toHaveBeenCalled();
+      unregisterSecond();
+      expect(binding.unsubscribe).toHaveBeenCalledWith(7);
+    });
+
     it('registers again after a failed registration', async () => {
       binding.registerProjectGraphListener
         .mockRejectedValueOnce(new Error('refused'))

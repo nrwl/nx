@@ -57,6 +57,11 @@ type GraphListener = Parameters<
 >[0];
 type GraphListenerData = NonNullable<Parameters<GraphListener>[1]>;
 
+interface GraphSubscription {
+  listeners: Map<symbol, GraphListener>;
+  registered: Promise<UnregisterCallback>;
+}
+
 /**
  * The daemon client behind `NX_NATIVE_EXPERIMENT`. Messages are built by
  * `DaemonClient`; connecting, starting, reconnecting and subscribing happen in
@@ -64,8 +69,7 @@ type GraphListenerData = NonNullable<Parameters<GraphListener>[1]>;
  */
 export class NativeDaemonClient extends DaemonClient {
   private native: NativeBinding | undefined;
-  private graphListeners = new Set<GraphListener>();
-  private graphSubscription: Promise<UnregisterCallback> | undefined;
+  private graphSubscription: GraphSubscription | undefined;
 
   private binding(): NativeBinding {
     this.native ??= new NativeBinding(
@@ -140,44 +144,60 @@ export class NativeDaemonClient extends DaemonClient {
   }
 
   /**
-   * Every graph listener shares one native subscription, so a recomputed graph
-   * is copied out of Rust and parsed once, however many listeners there are.
+   * Graph listeners share one native subscription, so a recomputed graph is
+   * copied out of Rust and parsed once, however many listeners there are.
    */
   override async registerProjectGraphRecomputationListener(
     callback: GraphListener
   ): Promise<UnregisterCallback> {
-    this.graphListeners.add(callback);
-    this.graphSubscription ??= this.subscribe(() =>
-      this.binding().registerProjectGraphListener((event) =>
-        forward<GraphListenerData>(event, (error, data) => {
-          for (const listener of [...this.graphListeners]) {
-            listener(error, data);
-          }
-        })
-      )
-    );
-    const subscription = this.graphSubscription;
+    const subscription = (this.graphSubscription ??= this.subscribeToGraph());
+    const id = Symbol();
+    subscription.listeners.set(id, callback);
     let unsubscribe: UnregisterCallback;
     try {
-      unsubscribe = await subscription;
+      unsubscribe = await subscription.registered;
     } catch (e) {
-      this.graphListeners.delete(callback);
-      if (this.graphSubscription === subscription) {
-        this.graphSubscription = undefined;
-      }
+      subscription.listeners.delete(id);
+      this.retireGraphSubscription(subscription);
       throw e;
     }
     return () => {
       if (
-        !this.graphListeners.delete(callback) ||
-        this.graphListeners.size > 0 ||
-        this.graphSubscription !== subscription
+        subscription.listeners.delete(id) &&
+        subscription.listeners.size === 0
       ) {
-        return;
+        this.retireGraphSubscription(subscription);
+        unsubscribe();
       }
-      this.graphSubscription = undefined;
-      unsubscribe();
     };
+  }
+
+  private subscribeToGraph(): GraphSubscription {
+    const subscription: GraphSubscription = {
+      listeners: new Map(),
+      registered: this.subscribe(() =>
+        this.binding().registerProjectGraphListener((event) => {
+          // Rust ends the subscription after `closed`, and after an error while
+          // reconnecting, which looks like any other error here. Later
+          // listeners get a new subscription; these keep this one.
+          if (event.kind === 'closed' || event.kind === 'error') {
+            this.retireGraphSubscription(subscription);
+          }
+          forward<GraphListenerData>(event, (error, data) => {
+            for (const listener of subscription.listeners.values()) {
+              listener(error, data);
+            }
+          });
+        })
+      ),
+    };
+    return subscription;
+  }
+
+  private retireGraphSubscription(subscription: GraphSubscription): void {
+    if (this.graphSubscription === subscription) {
+      this.graphSubscription = undefined;
+    }
   }
 
   private async subscribe(
@@ -223,7 +243,6 @@ export class NativeDaemonClient extends DaemonClient {
 
   override reset() {
     super.reset();
-    this.graphListeners = new Set();
     this.graphSubscription = undefined;
     void this.native?.reset();
   }
