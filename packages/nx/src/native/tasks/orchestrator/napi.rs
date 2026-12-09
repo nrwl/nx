@@ -185,15 +185,6 @@ pub struct ScheduledBatch {
     pub roots: Vec<String>,
 }
 
-/// What a batch's worker is forked with
-#[napi(object)]
-pub struct BatchWorkerOptions {
-    /// `forkedNodeArgv(workerPath)`
-    pub argv: Vec<String>,
-    /// `getEnvVariablesForBatchProcess`
-    pub env: HashMap<String, String>,
-}
-
 /// The run's options, of which only these are read
 #[napi(object)]
 pub struct RunOptions {
@@ -225,8 +216,8 @@ pub struct OrchestratorOptions {
     /// `forkedNodeArgv(cli)`, which forked executors run: the relay follows
     /// `execPath` on Windows
     pub fork_argv: Vec<String>,
-    /// Set where some task may run in a batch
-    pub batch_worker: Option<BatchWorkerOptions>,
+    /// `forkedNodeArgv(workerPath)`, which batch workers run
+    pub batch_worker_argv: Vec<String>,
     pub bail: bool,
     pub tui_enabled: bool,
     /// `picocolors`' `isColorSupported`
@@ -537,6 +528,24 @@ impl TaskOrchestrator {
                 ready_producers.insert(id, producers);
             }
         }
+        // `process.env` writes reach the process's env
+        let process_env = ProcessEnv(Arc::new(
+            std::env::vars_os()
+                .map(|(k, v)| (k.to_string_lossy().into(), v.to_string_lossy().into()))
+                .collect(),
+        ));
+        // Set where some task may run in a batch
+        let batch_worker = statics
+            .iter()
+            .any(|s| s.batch_task_json.is_some())
+            .then(|| core::BatchWorker {
+                argv: options.batch_worker_argv,
+                env: core::batch_env(
+                    &process_env,
+                    &options.workspace_root,
+                    run.skip_nx_cache == Some(true),
+                ),
+            });
         let config = OrchestratorConfig {
             task_processes: (!forked_executor).then(|| process_metrics().task_process_registrar()),
             notify_task_pids: !forked_executor && task_io::has_task_pid_subscribers(),
@@ -557,16 +566,8 @@ impl TaskOrchestrator {
             exec_path: options.exec_path,
             fork_argv: options.fork_argv,
             fork_cwd: cwd.to_string_lossy().into_owned(),
-            batch_worker: options.batch_worker.map(|w| core::BatchWorker {
-                argv: w.argv,
-                env: w.env,
-            }),
-            // `process.env` writes reach the process's env
-            process_env: ProcessEnv(Arc::new(
-                std::env::vars_os()
-                    .map(|(k, v)| (k.to_string_lossy().into(), v.to_string_lossy().into()))
-                    .collect(),
-            )),
+            batch_worker,
+            process_env,
             collect_task_inputs: task_io::has_task_input_subscribers(),
             cache_failures: options.cache_failures,
             batch_option: run.batch,

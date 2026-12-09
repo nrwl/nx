@@ -83,8 +83,8 @@ pub(crate) use plan_commands::{JsError, PlanError};
 use plan_commands::{PlanContext, plan_plain_commands};
 pub use run_commands::{CommandsPlan, ForkPlan, LivePids, TaskPlan, kill_live_pids};
 pub use schedule_oracle::StaticOracle;
-pub use task_env::ProcessEnv;
 use task_env::{DotEnvTarget, OutputPath, TaskEnvs, child_env};
+pub use task_env::{ProcessEnv, batch_env};
 pub use task_rows::TaskRows;
 
 /// What the host knows about a task up front, so the schedule never waits on JS

@@ -833,14 +833,6 @@ export declare const enum BatchStatus {
   Failure = 'Failure',
 }
 
-/** What a batch's worker is forked with */
-export interface BatchWorkerOptions {
-  /** `forkedNodeArgv(workerPath)` */
-  argv: Array<string>
-  /** `getEnvVariablesForBatchProcess` */
-  env: Record<string, string>
-}
-
 /** What `put` copied into the cache. */
 export interface CachedOutputs {
   /** The output entries that exist, as `expand_outputs` finds them. */
@@ -1773,8 +1765,8 @@ export interface OrchestratorOptions {
    * `execPath` on Windows
    */
   forkArgv: Array<string>
-  /** Set where some task may run in a batch */
-  batchWorker?: BatchWorkerOptions
+  /** `forkedNodeArgv(workerPath)`, which batch workers run */
+  batchWorkerArgv: Array<string>
   bail: boolean
   tuiEnabled: boolean
   /** `picocolors`' `isColorSupported` */

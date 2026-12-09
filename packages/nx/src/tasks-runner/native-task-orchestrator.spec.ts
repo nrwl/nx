@@ -423,7 +423,7 @@ describe('NativeTaskOrchestrator', () => {
     });
   });
 
-  it('hands Rust what a batch worker is forked with', async () => {
+  it('hands batch workers the project graph', async () => {
     const projectGraph = { nodes: {}, dependencies: { a: [] } };
     const orchestrator = orchestratorWith({
       projectGraph,
@@ -431,12 +431,6 @@ describe('NativeTaskOrchestrator', () => {
       forkJson: {},
     });
 
-    const worker = orchestrator.batchWorker();
-
-    expect(worker.argv.at(-1)).toMatch(/batch[\\/]run-batch\.js$/);
-    expect(worker.env.PATH).toBe(process.env.PATH);
-    expect(Object.values(worker.env)).not.toContain(undefined);
-    // Built on the first batch, not at start
     expect(JSON.parse(orchestrator.projectGraphJson())).toEqual(projectGraph);
   });
 

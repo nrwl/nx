@@ -83,30 +83,14 @@ pub fn child_env(
         Some(value) => res.insert(key.to_string(), value),
         None => res.remove(key),
     };
-    // Windows reads env names in any case
-    let host_env = |key| read_env(host, key, cfg!(windows)).ok().flatten();
-    // `getForceColorForChild`, which a task with an output path does not get
-    let force_color = output.is_none().then(|| {
-        host_env("FORCE_COLOR").cloned().unwrap_or_else(|| {
-            if host_env("NX_ORIGINAL_FORCE_COLOR").is_some_and(|v| v == "0") {
-                "0".into()
-            } else {
-                "true".into()
-            }
-        })
-    });
+    // Which a task with an output path does not get
+    let force_color = output.is_none().then(|| force_color_for_child(host));
     set("FORCE_COLOR", force_color);
     set("NX_WORKSPACE_ROOT", Some(workspace_root.to_string()));
     set("NX_SKIP_NX_CACHE", skip_nx_cache.then(|| "true".into()));
-    let pid = std::process::id();
     set(
         "NX_INVOCATION_ANCESTOR_PIDS",
-        Some(
-            match host_env("NX_INVOCATION_ANCESTOR_PIDS").filter(|p| !p.is_empty()) {
-                Some(inherited) => format!("{inherited},{pid}"),
-                None => pid.to_string(),
-            },
-        ),
+        Some(append_ancestor_pid(host)),
     );
     set("NX_TASK_TARGET_PROJECT", Some(task.target.project.clone()));
     set("NX_TASK_TARGET_TARGET", Some(task.target.target.clone()));
@@ -150,6 +134,61 @@ pub fn child_env(
         res.remove(key);
     }
     res
+}
+
+/// `getEnvVariablesForBatchProcess`: the env a batch worker gets
+pub fn batch_env(
+    process_env: &ProcessEnv,
+    workspace_root: &str,
+    skip_nx_cache: bool,
+) -> HashMap<String, String> {
+    let host = &process_env.0;
+    let mut res = (**host).clone();
+    res.insert("FORCE_COLOR".into(), force_color_for_child(host));
+    res.insert("NX_WORKSPACE_ROOT".into(), workspace_root.into());
+    if skip_nx_cache {
+        res.insert("NX_SKIP_NX_CACHE".into(), "true".into());
+    } else {
+        res.remove("NX_SKIP_NX_CACHE");
+    }
+    res.insert(
+        "NX_INVOCATION_ANCESTOR_PIDS".into(),
+        append_ancestor_pid(host),
+    );
+    for key in [
+        "NX_ORIGINAL_FORCE_COLOR",
+        "NX_READY_SIGNAL_SOCKET",
+        "NX_READY_SIGNAL_TASK",
+        "NX_READY_URL",
+    ] {
+        res.remove(key);
+    }
+    res
+}
+
+// Windows reads env names in any case
+fn host_var<'a>(host: &'a HashMap<String, String>, key: &str) -> Option<&'a String> {
+    read_env(host, key, cfg!(windows)).ok().flatten()
+}
+
+/// `getForceColorForChild`
+fn force_color_for_child(host: &HashMap<String, String>) -> String {
+    host_var(host, "FORCE_COLOR").cloned().unwrap_or_else(|| {
+        if host_var(host, "NX_ORIGINAL_FORCE_COLOR").is_some_and(|v| v == "0") {
+            "0".into()
+        } else {
+            "true".into()
+        }
+    })
+}
+
+/// `appendAncestorPid`
+fn append_ancestor_pid(host: &HashMap<String, String>) -> String {
+    let pid = std::process::id();
+    match host_var(host, "NX_INVOCATION_ANCESTOR_PIDS").filter(|p| !p.is_empty()) {
+        Some(inherited) => format!("{inherited},{pid}"),
+        None => pid.to_string(),
+    }
 }
 
 /// `env` as Node spawns it on Windows: of keys that differ only in case, the
@@ -342,6 +381,50 @@ mod tests {
             non_atomized_target: non_atomized_target.map(Into::into),
             configuration: configuration.map(Into::into),
         }
+    }
+
+    #[test]
+    fn builds_the_batch_env_as_get_env_variables_for_batch_process_does() {
+        let host = |vars: &[(&str, &str)]| {
+            ProcessEnv(Arc::new(
+                vars.iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+            ))
+        };
+        let pid = std::process::id();
+        let env = batch_env(
+            &host(&[
+                ("KEEP", "1"),
+                ("NX_ORIGINAL_FORCE_COLOR", "0"),
+                ("NX_SKIP_NX_CACHE", "true"),
+                ("NX_INVOCATION_ANCESTOR_PIDS", "7"),
+                ("NX_READY_URL", "http://x"),
+            ]),
+            "/ws",
+            false,
+        );
+        assert_eq!(env.get("KEEP").map(String::as_str), Some("1"));
+        assert_eq!(env.get("FORCE_COLOR").map(String::as_str), Some("0"));
+        assert_eq!(
+            env.get("NX_WORKSPACE_ROOT").map(String::as_str),
+            Some("/ws")
+        );
+        assert_eq!(env["NX_INVOCATION_ANCESTOR_PIDS"], format!("7,{pid}"));
+        for gone in [
+            "NX_SKIP_NX_CACHE",
+            "NX_ORIGINAL_FORCE_COLOR",
+            "NX_READY_URL",
+        ] {
+            assert!(!env.contains_key(gone), "{gone}");
+        }
+        let env = batch_env(&host(&[("FORCE_COLOR", "2")]), "/ws", true);
+        assert_eq!(env.get("FORCE_COLOR").map(String::as_str), Some("2"));
+        assert_eq!(
+            env.get("NX_SKIP_NX_CACHE").map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(env["NX_INVOCATION_ANCESTOR_PIDS"], pid.to_string());
     }
 
     // `getEnvPathsForTask`'s results
