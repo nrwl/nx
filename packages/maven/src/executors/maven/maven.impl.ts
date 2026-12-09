@@ -4,6 +4,7 @@ import {
   ExecutorContext,
   getOutputsForTargetAndConfiguration,
   joinPathFragments,
+  type ProjectGraphProjectNode,
   workspaceRoot,
 } from '@nx/devkit';
 import { runCommandsExecutor as runCommandsImpl } from '@nx/devkit/internal';
@@ -87,8 +88,11 @@ function buildMavenArgs(
 function findSkippableBuildState(
   options: MavenExecutorSchema,
   context: ExecutorContext
-): string | undefined {
+): { stateFile: string; project: ProjectGraphProjectNode['data'] } | undefined {
+  const { projectName, targetName } = context;
   if (
+    !projectName ||
+    !targetName ||
     !Array.isArray(options.goals) ||
     options.goals.length > 0 ||
     options.args?.length ||
@@ -99,12 +103,12 @@ function findSkippableBuildState(
     return undefined;
   }
 
-  const node = context.projectGraph?.nodes?.[context.projectName];
+  const node = context.projectGraph?.nodes?.[projectName];
   if (!node || node.data.tags?.includes('maven:pom')) {
     return undefined;
   }
 
-  const target = node.data.targets?.[context.targetName];
+  const target = node.data.targets?.[targetName];
   const ownState = target?.outputs?.find(
     (output) => basename(output) === buildStateFile
   );
@@ -122,15 +126,15 @@ function findSkippableBuildState(
 
   const stateFile = getOutputsForTargetAndConfiguration(
     {
-      project: context.projectName,
-      target: context.targetName,
+      project: projectName,
+      target: targetName,
       configuration: context.configurationName,
     },
     {},
     node
   ).find((output) => basename(output) === buildStateFile);
   return stateFile && existsSync(join(context.root, stateFile))
-    ? stateFile
+    ? { stateFile, project: node.data }
     : undefined;
 }
 
@@ -143,8 +147,11 @@ function mavenRule(label = ''): string {
   return '-'.repeat(left) + label + '-'.repeat(right);
 }
 
-function printSkippedMaven(context: ExecutorContext, stateFile: string): void {
-  const project = context.projectGraph.nodes[context.projectName].data;
+function printSkippedMaven(
+  context: ExecutorContext,
+  project: ProjectGraphProjectNode['data'],
+  stateFile: string
+): void {
   const groupId = (project.metadata as Record<string, string>)?.groupId;
   // The analyzer tags each module `maven:<groupId>` and `maven:<packaging>`.
   const packaging = groupId
@@ -172,9 +179,9 @@ export default async function mavenExecutor(
   options: MavenExecutorSchema,
   context: ExecutorContext
 ): Promise<{ success: boolean }> {
-  const skippableBuildState = findSkippableBuildState(options, context);
-  if (skippableBuildState) {
-    printSkippedMaven(context, skippableBuildState);
+  const skippable = findSkippableBuildState(options, context);
+  if (skippable) {
+    printSkippedMaven(context, skippable.project, skippable.stateFile);
     return { success: true };
   }
 
