@@ -513,7 +513,7 @@ export declare class TaskOrchestrator {
   runTaskDirectly(doNotSkipCache: boolean, taskId: string, groupId: number): Promise<OrchestratorTaskResult>
   /** The next batch the schedule holds, if any */
   nextBatch(): ScheduledBatch | null
-  applyFromCacheOrRunBatch(doNotSkipCache: boolean, batch: ScheduledBatch, groupId: number): Promise<Array<OrchestratorTaskResult>>
+  applyFromCacheOrRunBatch(doNotSkipCache: boolean, batchId: string, groupId: number): Promise<Array<OrchestratorTaskResult>>
   /** Resolves once the task started, or with why it did not */
   startContinuousTask(taskId: string, groupId: number): Promise<StartOutcome>
   /** A JS handle's `kill`, for a continuous task this thread runs or watches */

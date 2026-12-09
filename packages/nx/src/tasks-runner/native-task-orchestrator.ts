@@ -466,19 +466,9 @@ export class NativeTaskOrchestrator {
     batch: Batch,
     groupId: number
   ): Promise<TaskResult[]> {
-    const taskIds = Object.keys(batch.taskGraph.tasks);
     const results = await this.native.applyFromCacheOrRunBatch(
       doNotSkipCache,
-      {
-        id: batch.id,
-        executorName: batch.executorName,
-        taskIds,
-        dependencies: taskIds.map((id) => batch.taskGraph.dependencies[id]),
-        continuousDependencies: taskIds.map(
-          (id) => batch.taskGraph.continuousDependencies[id] ?? []
-        ),
-        roots: batch.taskGraph.roots,
-      },
+      batch.id,
       groupId
     );
     return results.map((r) => this.toTaskResult(r));
