@@ -639,7 +639,7 @@ describe('IsolatedPlugin', () => {
       plugin.createNodesRanInWorker = false;
       plugin.workerHooks = new Set(['createDependencies']);
 
-      await plugin.replayCreateNodes();
+      await plugin.replayCreateNodes({ bypassPluginCaches: false });
 
       expect(sendRequest).not.toHaveBeenCalled();
     });
