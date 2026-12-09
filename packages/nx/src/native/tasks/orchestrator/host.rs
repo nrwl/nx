@@ -290,15 +290,14 @@ pub struct BatchFold<'a> {
     pub redirects: Vec<(&'a str, TaskStatus)>,
 }
 
-/// A task's start and end, as a batch worker reported them; with no
-/// `start_time`, only its end, stamped as Rust stopped it
+/// Rust's start and end for a batch task, or only the end of a task Rust stopped
 #[derive(Serialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskTimes {
     pub task_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start_time: Option<Option<f64>>,
-    pub end_time: Option<f64>,
+    pub end_time: f64,
 }
 
 /// How a batch's worker ended

@@ -1,2 +1,7 @@
 // Nx Cloud's client requires this module by path
-export { getTaskIOService } from '../native';
+export {
+  getTaskIOService,
+  type TaskInputInfo,
+  type TaskOutputsUpdate,
+  type TaskPidUpdate,
+} from '../native';

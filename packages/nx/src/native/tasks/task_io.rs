@@ -52,7 +52,7 @@ impl ThreadedSubscribers {
     pub async fn pid(&self, update: TaskPidUpdate) -> anyhow::Result<()> {
         let subscribers = self.pids.read().unwrap().clone();
         for subscriber in subscribers {
-            closing(subscriber.call_async(update.clone()).await)?;
+            closing(subscriber.call_async_catch(update.clone()).await)?;
         }
         Ok(())
     }
@@ -61,7 +61,7 @@ impl ThreadedSubscribers {
     pub async fn inputs(&self, info: TaskInputInfo) -> anyhow::Result<()> {
         let subscribers = self.inputs.read().unwrap().clone();
         for subscriber in subscribers {
-            closing(subscriber.call_async(info.clone()).await)?;
+            closing(subscriber.call_async_catch(info.clone()).await)?;
         }
         Ok(())
     }

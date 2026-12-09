@@ -3,7 +3,7 @@
 /// None when JS throws on the pattern, or may read it otherwise
 pub(super) fn test(pattern: &str, subject: &str) -> Option<bool> {
     // Without the `u` flag JS reads an astral character as two UTF-16 units
-    if pattern.chars().any(|c| c > '\u{FFFF}') {
+    if pattern.chars().any(|c| c > '\u{FFFF}') || reads_escapes_as_u_does(pattern) {
         return None;
     }
     let regex = regress::Regex::new(pattern).ok()?;
@@ -11,9 +11,37 @@ pub(super) fn test(pattern: &str, subject: &str) -> Option<bool> {
     Some(regex.find_from_ucs2(&units, 0).next().is_some())
 }
 
+/// `regress` reads `\u{…}` and escaped surrogate pairs as the `u` flag does, whatever the flags
+fn reads_escapes_as_u_does(pattern: &str) -> bool {
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' || chars.next() != Some('u') {
+            continue;
+        }
+        let rest = chars.as_str();
+        let surrogate = rest
+            .get(..4)
+            .and_then(|hex| u16::from_str_radix(hex, 16).ok())
+            .is_some_and(|unit| (0xD800..=0xDFFF).contains(&unit));
+        if rest.starts_with('{') || surrogate {
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::test;
+
+    #[test]
+    fn declines_escapes_regress_reads_as_the_u_flag_does() {
+        assert_eq!(test("\\u{41}", "A"), None);
+        assert_eq!(test("[\\u{1F600}-\\u{1F64F}]", "x"), None);
+        assert_eq!(test("\\uD83D\\uDE00", "x"), None);
+        assert_eq!(test("\\\\u{2}", "\\uu"), Some(true));
+        assert_eq!(test("\\u0041", "A"), Some(true));
+    }
 
     #[test]
     fn declines_deeply_nested_groups() {
