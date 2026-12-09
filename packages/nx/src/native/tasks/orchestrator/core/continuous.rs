@@ -339,7 +339,7 @@ impl Orchestrator {
                 self.calls().write_task_output(&line, false).await?;
             }
             for warning in self.logged_warnings(&plan) {
-                self.calls().log_warning(&warning).await?;
+                tracing::warn!("{warning}");
             }
             let handle = self.spawned_handle(task);
             // From its first header: JS keeps what comes before a caller subscribes

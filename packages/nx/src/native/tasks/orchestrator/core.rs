@@ -1113,7 +1113,7 @@ impl Orchestrator {
                     self.calls().write_task_output(&line, false).await?;
                 }
                 for warning in &warnings {
-                    self.calls().log_warning(warning).await?;
+                    tracing::warn!("{warning}");
                 }
                 (self.run_planned(task, plan, is_last_task).await?, printed)
             } else {
