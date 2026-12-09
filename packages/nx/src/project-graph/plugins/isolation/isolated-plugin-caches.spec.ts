@@ -295,6 +295,43 @@ describe('IsolatedPlugin caches', () => {
       expect(mocks.evaluationStore).toHaveBeenCalledTimes(stores);
     });
 
+    it('stops restarting the worker for a hook a fresh worker cannot cache', async () => {
+      const plugin = await loadPlugin();
+      const restart = vi
+        .spyOn(plugin as any, 'restartWorker')
+        .mockResolvedValue(undefined);
+      mocks.carry = false;
+      mocks.evaluationStore.mockResolvedValue(false);
+
+      await call(plugin);
+      await call(plugin);
+      const third = await call(plugin);
+      const fourth = await call(plugin);
+
+      expect(restart).toHaveBeenCalledTimes(1);
+      expect(third.traceId).toBeUndefined();
+      expect(fourth.traceId).toBeUndefined();
+      expect(mocks.evaluationStore).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps caching a hook that failed to store only once', async () => {
+      const plugin = await loadPlugin();
+      vi.spyOn(plugin as any, 'restartWorker').mockResolvedValue(undefined);
+      mocks.carry = false;
+      mocks.evaluationStore
+        .mockResolvedValueOnce(false)
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(false);
+
+      await call(plugin);
+      await call(plugin);
+      await call(plugin);
+      const fourth = await call(plugin);
+
+      expect(fourth.traceId).toBeDefined();
+      expect(fourth.bypassPluginCaches).toBe(true);
+    });
+
     it('keeps the worker for a call that carries inputs forward', async () => {
       const plugin = await loadPlugin();
       const restart = vi
