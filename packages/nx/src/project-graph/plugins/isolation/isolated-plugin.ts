@@ -195,7 +195,12 @@ export class IsolatedPlugin implements LoadedNxPlugin {
 
     if (isReadTracingEnabled()) {
       instance.loadCache = new LoadResultCache(name, index, plugin);
-      const declared = readDeclaredManifest(plugin, moduleName, pluginPath);
+      const declared = readDeclaredManifest(
+        plugin,
+        moduleName,
+        pluginPath,
+        root
+      );
       const known = declared ?? instance.loadCache.lookup();
       if (known) {
         instance.expectedHooks = {
