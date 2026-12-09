@@ -79,6 +79,9 @@ export class RustLifeCycles implements LifeCycle, PerformanceSource {
   /** Disposed: a late result lands in the map `getTaskResults` returned, as in JS */
   orchestratorDisposed(): void {
     this.disposed = true;
+    if (active === this) {
+      active = null;
+    }
   }
 
   collectTaskResults(): void {
