@@ -6,33 +6,12 @@ use crate::native::terminal::{EOL, OpenFile, Piece};
 use super::core::output_style::paint;
 use super::host::TaskStatus;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum LogLevel {
-    Info,
-    Warning,
-    Error,
-}
-
 /// Text for the terminal, by what it is
 pub enum Entry<'a> {
     /// `writeTaskOutputChunk`: a task's streamed output
     TaskOutput { chunk: &'a str, stderr: bool },
     /// `noteExternalWrite`: output written past this queue
     External { chunk: &'a str },
-    /// `output.warn`
-    Warn {
-        title: &'a str,
-        body_lines: &'a [String],
-    },
-    /// `console.log`, `console.error` or `logger.warn`
-    Log { message: &'a str, level: LogLevel },
-    /// `output.error`, for a task its own ancestors already invoked
-    InvocationLoop {
-        chain: &'a [String],
-        task_id: &'a str,
-        project: &'a str,
-        target: &'a str,
-    },
     /// `logBatchStart`: its one task's command, or how many it runs
     BatchStart {
         executor: &'a str,
@@ -41,11 +20,11 @@ pub enum Entry<'a> {
     },
     /// `logBatchGroup`, then a line for each task pointing at it
     BatchFold {
-        batch_id: &'a str,
         label: &'a str,
         worst: TaskStatus,
         grouping: bool,
-        /// The worker's log, opened, or why it could not be
+        /// The worker's log, opened, or why it could not be: then the caller
+        /// warns of it after the fold
         log: Option<Result<OpenFile, String>>,
         trailer: Option<&'a str>,
         /// Each task's command and status
@@ -64,45 +43,6 @@ pub fn render(entry: Entry, colors: bool) -> Vec<Piece> {
         Entry::External { chunk } => vec![Piece::External {
             ends_line: chunk.ends_with('\n'),
         }],
-        Entry::Warn { title, body_lines } => {
-            let mut out = Out::new(colors);
-            out.warn(title, Some(body_lines));
-            out.pieces
-        }
-        Entry::Log { message, level } => vec![match level {
-            LogLevel::Info => text(format!("{message}\n"), false),
-            LogLevel::Error => text(format!("{message}\n"), true),
-            LogLevel::Warning => {
-                let yellow = paint("yellow", message, colors);
-                text(format!("{}\n", paint("bold", &yellow, colors)), true)
-            }
-        }],
-        Entry::InvocationLoop {
-            chain,
-            task_id,
-            project,
-            target,
-        } => {
-            let body = [
-                "Nx detected a recursive loop of task invocations:".to_string(),
-                String::new(),
-                format!("  {} -> {task_id}", chain.join(" -> ")),
-                String::new(),
-                format!(
-                    "Task \"{task_id}\" was already invoked by a parent Nx process in this chain."
-                ),
-                format!(
-                    "This typically happens when a task's command (e.g., \"nx {target} {project}\")"
-                ),
-                "triggers a chain of tasks that eventually re-invokes itself.".to_string(),
-                String::new(),
-                "To fix this, review the command configuration for the tasks in the chain above."
-                    .to_string(),
-            ];
-            let mut out = Out::new(colors);
-            out.error("Recursive task invocation detected", Some(&body));
-            out.pieces
-        }
         Entry::BatchStart {
             executor,
             count,
@@ -124,7 +64,6 @@ pub fn render(entry: Entry, colors: bool) -> Vec<Piece> {
             out.pieces
         }
         Entry::BatchFold {
-            batch_id,
             label,
             worst,
             grouping,
@@ -142,14 +81,14 @@ pub fn render(entry: Entry, colors: bool) -> Vec<Piece> {
             out.newline(false);
             out.newline(false);
             let failed = match log {
-                Some(Err(e)) => Some(e),
+                Some(Err(_)) => true,
                 Some(Ok(file)) => {
                     out.pieces.push(Piece::File(file));
-                    None
+                    false
                 }
-                None => None,
+                None => false,
             };
-            if let (None, Some(trailer)) = (&failed, trailer) {
+            if let (false, Some(trailer)) = (failed, trailer) {
                 out.fresh_line();
                 out.write(&format!("{trailer}{EOL}"), false);
             }
@@ -157,16 +96,10 @@ pub fn render(entry: Entry, colors: bool) -> Vec<Piece> {
             if grouping {
                 out.write(&format!("::endgroup::{EOL}"), false);
             }
-            match failed {
-                Some(e) => out.warn(
-                    &format!("Could not render output for batch {batch_id}"),
-                    Some(&[e]),
-                ),
-                None => {
-                    let note = format!("(output in \"{label}\" above)");
-                    for (command, status) in redirects {
-                        out.command_redirect(command, *status, &note);
-                    }
+            if !failed {
+                let note = format!("(output in \"{label}\" above)");
+                for (command, status) in redirects {
+                    out.command_redirect(command, *status, &note);
                 }
             }
             out.pieces
@@ -265,11 +198,6 @@ impl Out {
     pub fn success(&mut self, title: &str, body: Option<&[String]>) {
         let title = self.paint("green", title);
         self.titled("green", &title, body, false);
-    }
-
-    pub fn warn(&mut self, title: &str, body: Option<&[String]>) {
-        let title = self.paint("yellow", title);
-        self.titled("yellow", &title, body, true);
     }
 
     pub fn error(&mut self, title: &str, body: Option<&[String]>) {
@@ -435,50 +363,6 @@ mod tests {
     use super::*;
     use crate::native::terminal::Lines;
 
-    fn text(entry: Entry, colors: bool) -> (String, bool) {
-        match render(entry, colors).pop() {
-            Some(Piece::Text { text, stderr }) => (String::from_utf8(text).unwrap(), stderr),
-            piece => panic!("{piece:?}"),
-        }
-    }
-
-    // Expectations are what `output` and `logger` write with picocolors on
-    #[test]
-    fn formats_as_output_does() {
-        let body = ["a".to_string(), String::new()];
-        let warn = Entry::Warn {
-            title: "careful",
-            body_lines: &body,
-        };
-        assert_eq!(
-            text(warn, true),
-            (
-                format!(
-                    "{EOL}\x1b[7m\x1b[1m\x1b[33m NX \x1b[39m\x1b[22m\x1b[27m  \x1b[33mcareful\x1b[39m{EOL}{EOL}a{EOL}{EOL}{EOL}"
-                ),
-                true
-            )
-        );
-        let bare = Entry::Warn {
-            title: "t",
-            body_lines: &[],
-        };
-        assert_eq!(text(bare, false).0, format!("{EOL} NX   t{EOL}{EOL}{EOL}"));
-        let warning = Entry::Log {
-            message: "w",
-            level: LogLevel::Warning,
-        };
-        assert_eq!(
-            text(warning, true),
-            ("\x1b[1m\x1b[33mw\x1b[39m\x1b[22m\n".into(), true)
-        );
-        let info = Entry::Log {
-            message: "a%%b",
-            level: LogLevel::Info,
-        };
-        assert_eq!(text(info, true), ("a%%b\n".into(), false));
-    }
-
     /// What `entry` writes, both streams in order, with files copied
     fn written(entry: Entry) -> String {
         use std::io::Read;
@@ -532,7 +416,6 @@ mod tests {
             ("run b:t".to_string(), TaskStatus::Stopped),
         ];
         let fold = |log| Entry::BatchFold {
-            batch_id: "exec 1",
             label: "batch exec 1",
             worst: TaskStatus::Failure,
             grouping: true,
@@ -548,12 +431,9 @@ mod tests {
                 "{EOL}::group::\u{274c} > batch exec 1{EOL}{EOL}log\nboom{EOL}::endgroup::{EOL}{CROSS}  nx run a:t  {note}{EOL}{SQUARE_SMALL_FILLED}  nx run b:t  {note}{EOL}"
             )
         );
-        let failed = written(fold(Some(Err("gone".into()))));
-        assert!(
-            failed.starts_with(&format!(
-                "{EOL}::group::\u{274c} > batch exec 1{EOL}{EOL}::endgroup::{EOL}{EOL} NX   Could not render output for batch exec 1{EOL}{EOL}gone{EOL}"
-            )),
-            "{failed:?}"
+        assert_eq!(
+            written(fold(Some(Err("gone".into())))),
+            format!("{EOL}::group::\u{274c} > batch exec 1{EOL}{EOL}::endgroup::{EOL}")
         );
     }
 }

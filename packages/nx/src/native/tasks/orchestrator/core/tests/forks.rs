@@ -109,13 +109,13 @@ fn a_planned_task_in_an_invocation_loop_is_reported_once_it_has_started() {
         false,
     );
     let log = host.log.borrow().clone();
-    assert!(
-        position(&log, "startTasks b") < position(&log, "reportInvocationLoop b"),
-        "{log:#?}"
-    );
-    let [report] = calls_of(&host, "reportInvocationLoop").try_into().unwrap();
-    assert_eq!(report["chain"], json!(["b"]));
-    assert!(position(&log, "reportInvocationLoop b") < position(&log, "exitProcess "));
+    let [report] = errors_logged(&host).try_into().unwrap();
+    let (title, body) = report.split_once("\n\n").unwrap();
+    assert_eq!(title, "Recursive task invocation detected");
+    assert!(body.contains("\n  b -> b\n"), "{body}");
+    let reported = logged_at(&host, &report);
+    assert!(position(&log, "startTasks b") < reported, "{log:#?}");
+    assert!(reported < position(&log, "exitProcess "));
     assert_eq!(calls_of(&host, "exitProcess"), [json!({ "code": 1 })]);
 }
 

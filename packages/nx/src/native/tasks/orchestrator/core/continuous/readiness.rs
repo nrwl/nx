@@ -16,7 +16,6 @@ impl Orchestrator {
             .cloned()
             .unwrap_or_default();
         for producer in producers {
-            let other = |e: anyhow::Error| ReadinessError::Other(format!("{e:#}"));
             match self.config.producer_waits.get(&producer) {
                 Some(ProducerWait::Invalid {
                     message,
@@ -47,12 +46,9 @@ impl Orchestrator {
                 }
                 Some(ProducerWait::None) | None => {
                     if verbose() {
-                        self.calls()
-                            .log(&format!(
-                                "Task \"{producer}\" declares no \"readyWhen\", so \"{id}\" runs once it has started."
-                            ))
-                            .await
-                            .map_err(other)?;
+                        tracing::info!(
+                            "Task \"{producer}\" declares no \"readyWhen\", so \"{id}\" runs once it has started."
+                        );
                     }
                 }
             }
@@ -227,7 +223,7 @@ impl Orchestrator {
             }
             _ => {
                 if verbose() {
-                    self.calls().log_error(e.message()).await?;
+                    tracing::error!("{}", e.message());
                 }
             }
         }
@@ -254,9 +250,7 @@ impl Orchestrator {
         }
         for id in producer_ids {
             if self.st().waiting_logged.insert(id.clone()) {
-                self.calls()
-                    .log(&format!("Waiting for \"{id}\" to be ready..."))
-                    .await?;
+                tracing::info!("Waiting for \"{id}\" to be ready...");
             }
         }
         Ok(())
@@ -280,7 +274,8 @@ impl Orchestrator {
         message: &str,
     ) -> anyhow::Result<()> {
         if !self.config.tui_enabled {
-            return self.calls().log_error(message).await;
+            tracing::error!("{message}");
+            return Ok(());
         }
         // A run with no `AppLifeCycle` has no pane, here or in JS
         if let Some(tui) = &self.config.tui {
