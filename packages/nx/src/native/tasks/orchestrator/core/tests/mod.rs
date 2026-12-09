@@ -1119,6 +1119,45 @@ fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
 }
 
 /// What Rust printed to stderr through `log`
+/// The `tracing` errors on this thread while its guard lives
+#[derive(Clone, Default)]
+struct Traced(Arc<Mutex<Vec<u8>>>);
+
+impl Traced {
+    fn capture(&self) -> tracing::subscriber::DefaultGuard {
+        let traced = self.clone();
+        tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::ERROR)
+                .without_time()
+                .with_level(false)
+                .with_target(false)
+                .with_ansi(false)
+                .with_writer(move || traced.clone())
+                .finish(),
+        )
+    }
+
+    fn errors(&self) -> Vec<String> {
+        let bytes = self.0.lock().unwrap();
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+impl std::io::Write for Traced {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn errors_logged(host: &FakeHost) -> Vec<String> {
     calls_of(host, "log")
         .iter()
