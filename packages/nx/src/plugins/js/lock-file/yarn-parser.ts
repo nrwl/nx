@@ -89,16 +89,25 @@ export function getYarnLockedVersionResolver(
   lockFileContent: string,
   resolutions: Record<string, string> | undefined
 ): LockedVersionResolver {
-  const { keyMap } = getYarnLockfileNodes(
-    lockFileContent,
-    hashArray([lockFileContent]),
-    { name: '', version: '' }
-  );
-  // Other specifiers, such as an `npm:` alias, keep the version-based lookup.
-  return (packageName, range) =>
-    validRange(range) && !isResolutionTarget(resolutions, packageName)
-      ? getLockedNode(keyMap, packageName, range)?.data.version
-      : undefined;
+  let keyMap: Map<string, ProjectGraphExternalNode> | undefined;
+  return (packageName, range) => {
+    // Other specifiers, such as an `npm:` alias, keep the version-based lookup.
+    if (!validRange(range) || isResolutionTarget(resolutions, packageName)) {
+      return undefined;
+    }
+    // Built lazily, since a manifest of locked versions never needs it.
+    keyMap ??= getYarnLockfileNodes(
+      lockFileContent,
+      hashYarnLockFileContent(lockFileContent),
+      { name: '', version: '' }
+    ).keyMap;
+    return getLockedNode(keyMap, packageName, range)?.data.version;
+  };
+}
+
+// Pruning and the pruned lockfile's writer share one parse through this key.
+function hashYarnLockFileContent(lockFileContent: string): string {
+  return hashArray([lockFileContent]);
 }
 
 export function getYarnLockfileDependencies(
@@ -542,8 +551,11 @@ export function stringifyYarnLockfile(
   rootLockFileContent: string,
   packageJson: NormalizedPackageJson
 ): string {
-  const { parseSyml, stringifySyml } = require('../../../utils/yarn-syml');
-  const { __metadata, ...dependencies } = parseSyml(rootLockFileContent);
+  const { stringifySyml } = require('../../../utils/yarn-syml');
+  const { __metadata, ...dependencies } = parseLockFile(
+    rootLockFileContent,
+    hashYarnLockFileContent(rootLockFileContent)
+  );
   const isBerry = !!__metadata;
   const workspaceModules = getWorkspacePackagesFromGraph(graph);
 
