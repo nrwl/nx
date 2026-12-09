@@ -436,7 +436,7 @@ fn by_owner<'a>(
 ) -> HashMap<&'a str, Vec<&'a str>> {
     let mut owned: HashMap<&str, Vec<&str>> = HashMap::new();
     for target in targets {
-        if let Some(owner) = find_project_for_path(target, mappings) {
+        if let Some(owner) = find_project_for_path(target.trim_start_matches("./"), mappings) {
             owned.entry(owner).or_default().push(target);
         }
     }
@@ -669,6 +669,13 @@ mod tests {
     fn a_selectively_hashed_paths_change_touches_only_the_project_it_maps_into() {
         let before = tsconfig("libs/a/src/index.ts", "");
         let after = tsconfig("libs/a/src/main.ts", "");
+        assert_eq!(touched(&before, &after, true), ["a"]);
+    }
+
+    #[test]
+    fn a_paths_change_written_relative_to_the_tsconfig_touches_its_project() {
+        let before = tsconfig("./libs/a/src/index.ts", "");
+        let after = tsconfig("./libs/a/src/main.ts", "");
         assert_eq!(touched(&before, &after, true), ["a"]);
     }
 

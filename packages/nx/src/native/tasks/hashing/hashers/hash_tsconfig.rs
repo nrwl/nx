@@ -27,7 +27,7 @@ fn remove_other_project_paths(
             let project_files = files
                 .iter()
                 .filter(|&file| {
-                    find_project_for_path(file, project_root_mappings)
+                    find_project_for_path(file.trim_start_matches("./"), project_root_mappings)
                         .map_or_else(|| false, |p| project_name == p)
                 })
                 .map(|file| file.as_str())
@@ -66,6 +66,21 @@ mod test {
         ]);
         let result = remove_other_project_paths(project_name, &project_root_mappings, paths);
         assert_eq!(result, "@test/project1:path1/index.ts;path1/index2.ts");
+    }
+
+    #[test]
+    fn should_keep_paths_written_relative_to_the_tsconfig() {
+        let project_root_mappings = create_test_project_root_mappings();
+
+        let paths = &HashMap::from([
+            ("@test/project1".into(), vec!["./path1/index.ts".into()]),
+            (
+                "@test/project2".into(),
+                vec!["./packages/path2/index.ts".into()],
+            ),
+        ]);
+        let result = remove_other_project_paths("project1", &project_root_mappings, paths);
+        assert_eq!(result, "@test/project1:./path1/index.ts");
     }
 
     #[test]
