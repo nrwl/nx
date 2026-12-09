@@ -1175,13 +1175,13 @@ async fn a_registration_that_replaces_a_reconnect_registers_every_watcher() {
     let sink = requests.clone();
     serve_every_connection(&fake, move |connection, mut s| {
         while let Some(request) = try_read_request(&mut s) {
+            sink.lock().unwrap().push((connection, request.clone()));
             if request.get("registrationId").is_some() {
                 respond(
                     &mut s,
                     json!({ "type": "FILE_WATCHER_REGISTERED", "registrationId": request["registrationId"] }),
                 );
             }
-            sink.lock().unwrap().push((connection, request));
         }
     });
     let client = fake.client();
@@ -1455,6 +1455,7 @@ async fn overlapping_watch_registrations_register_each_config_once() {
             if request["config"]["watchProjects"] == json!(["two"]) {
                 second_configs += 1;
             }
+            record(request.clone());
             if let Some(id) = request.get("registrationId") {
                 respond(
                     s,
@@ -1462,7 +1463,6 @@ async fn overlapping_watch_registrations_register_each_config_once() {
                 );
                 acknowledged += 1;
             }
-            record(request);
         }
         // The daemon pushes once per stored config that matches.
         for _ in 0..second_configs {
