@@ -27,6 +27,9 @@ pub struct Target {
     /// The workspace project a local `@nx/*` executor loads from.
     pub executor_project: Option<String>,
     /// As written, for the task orchestrator's readiness checks
+    #[napi(
+        ts_type = "{ url: string; timeout?: number; interval?: number } | { port: number | string; host?: string; timeout?: number; interval?: number } | { command: string; timeout?: number; interval?: number } | { logMatches: string | Array<string>; timeout?: number; interval?: number } | { signal: true; timeout?: number } | null"
+    )]
     pub ready_when: Option<serde_json::Value>,
     /// `metadata.nonAtomizedTarget`, for the task orchestrator
     pub non_atomized_target: Option<String>,

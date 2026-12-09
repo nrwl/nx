@@ -18,7 +18,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use super::tokens::{Scope, TokenError, parse_tokens, render_tokens};
 use crate::native::tasks::readiness::ReadinessProbeConfig;
@@ -34,6 +34,160 @@ pub const MAX_DURATION: u32 = 2_147_483_647;
 pub const TASK_OPTIONS_ENV: &str = "NX_TASK_OPTIONS";
 
 const PROBE_KEYS: [&str; 5] = ["url", "port", "command", "logMatches", "signal"];
+
+/// A target's `readyWhen`, as the project graph validated it. Values may
+/// still hold placeholders
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadyWhen {
+    Url {
+        url: String,
+        timeout: Option<u32>,
+        interval: Option<u32>,
+    },
+    Port {
+        port: PortValue,
+        host: Option<String>,
+        timeout: Option<u32>,
+        interval: Option<u32>,
+    },
+    Command {
+        command: String,
+        timeout: Option<u32>,
+        interval: Option<u32>,
+    },
+    LogMatches {
+        log_matches: Vec<String>,
+        timeout: Option<u32>,
+        interval: Option<u32>,
+    },
+    Signal {
+        timeout: Option<u32>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PortValue {
+    Number(u16),
+    Text(String),
+}
+
+/// A task's `readyWhen`, or why it doesn't parse
+pub type ReadyWhenConfig = Result<ReadyWhen, InvalidReadyWhen>;
+
+impl ReadyWhen {
+    /// `None` for a shape the project graph rejects. Other keys, such as an
+    /// unresolved `"..."`, are ignored as JS ignores them
+    pub fn parse(config: &Value) -> Option<Self> {
+        let config = config.as_object()?;
+        let get = |key: &str| config.get(key).filter(|value| !value.is_null());
+        let text = |key: &str| match get(key)? {
+            Value::String(text) if !text.is_empty() => Some(text.clone()),
+            _ => None,
+        };
+        let duration_of = |key: &str| get(key).map(|value| duration(value).ok_or(())).transpose();
+        let timeout = duration_of("timeout").ok()?;
+        let interval = duration_of("interval").ok()?;
+        let present: Vec<&str> = PROBE_KEYS
+            .into_iter()
+            .filter(|key| get(key).is_some())
+            .collect();
+        let &[kind] = present.as_slice() else {
+            return None;
+        };
+        Some(match kind {
+            "url" => Self::Url {
+                url: text("url")?,
+                timeout,
+                interval,
+            },
+            "port" => Self::Port {
+                port: match &config["port"] {
+                    Value::String(port) => PortValue::Text(port.clone()),
+                    port => {
+                        let port = port.as_f64()?;
+                        if port.fract() != 0.0 || !(0.0..=65535.0).contains(&port) {
+                            return None;
+                        }
+                        PortValue::Number(port as u16)
+                    }
+                },
+                host: match get("host") {
+                    None => None,
+                    Some(_) => Some(text("host")?),
+                },
+                timeout,
+                interval,
+            },
+            "command" => Self::Command {
+                command: text("command")?,
+                timeout,
+                interval,
+            },
+            "logMatches" => Self::LogMatches {
+                log_matches: match &config["logMatches"] {
+                    Value::Array(items) => items
+                        .iter()
+                        .map(|item| item.as_str().filter(|m| !m.is_empty()).map(String::from))
+                        .collect::<Option<Vec<_>>>()
+                        .filter(|matches| !matches.is_empty())?,
+                    _ => vec![text("logMatches")?],
+                },
+                timeout,
+                interval,
+            },
+            _ if config["signal"] == Value::Bool(true) && interval.is_none() => {
+                Self::Signal { timeout }
+            }
+            _ => return None,
+        })
+    }
+
+    /// `parse`, with an error naming the target
+    pub fn parse_for(config: &Value, project: &str, target: &str) -> ReadyWhenConfig {
+        Self::parse(config).ok_or_else(|| {
+            InvalidReadyWhen(format!(
+                "Target \"{target}\" in project \"{project}\" has an invalid \"readyWhen\"."
+            ))
+        })
+    }
+
+    fn timeout(&self) -> Option<u32> {
+        match self {
+            Self::Url { timeout, .. }
+            | Self::Port { timeout, .. }
+            | Self::Command { timeout, .. }
+            | Self::LogMatches { timeout, .. }
+            | Self::Signal { timeout } => *timeout,
+        }
+    }
+
+    fn interval(&self) -> Option<u32> {
+        match self {
+            Self::Url { interval, .. }
+            | Self::Port { interval, .. }
+            | Self::Command { interval, .. }
+            | Self::LogMatches { interval, .. } => *interval,
+            Self::Signal { .. } => None,
+        }
+    }
+
+    fn strings(&self) -> Vec<&str> {
+        match self {
+            Self::Url { url: text, .. } | Self::Command { command: text, .. } => vec![text],
+            Self::Port { port, host, .. } => {
+                let port = match port {
+                    PortValue::Text(port) => Some(port.as_str()),
+                    PortValue::Number(_) => None,
+                };
+                port.into_iter().chain(host.as_deref()).collect()
+            }
+            Self::LogMatches { log_matches, .. } => {
+                log_matches.iter().map(String::as_str).collect()
+            }
+            Self::Signal { .. } => vec![],
+        }
+    }
+}
 
 /// What a `readyWhen` value reads its tokens from
 #[derive(Debug, Clone)]
@@ -130,7 +284,7 @@ pub enum NotReadyReason {
 }
 
 pub fn resolve(
-    config: &Value,
+    config: &ReadyWhenConfig,
     task_id: &str,
     data: &ReadyWhenData,
     env: Option<&HashMap<String, String>>,
@@ -153,77 +307,52 @@ enum Env<'a> {
 }
 
 fn resolve_in(
-    config: &Value,
+    config: &ReadyWhenConfig,
     task_id: &str,
     data: &ReadyWhenData,
     env: Env,
 ) -> Result<Resolved, NormalizeError> {
+    let config = config
+        .as_ref()
+        .map_err(|e| NormalizeError::Invalid(e.clone()))?;
     let resolver = Resolver { task_id, data, env };
     let invalid = |reason: &str| NormalizeError::Invalid(resolver.invalid(reason));
-    let empty = Map::new();
-    let config = match config {
-        Value::Object(config) => config,
-        // `typeof [] === 'object'`, and an array has none of the keys
-        Value::Array(_) => &empty,
-        _ => return Err(invalid("expected an object")),
-    };
-    let get = |key: &str| config.get(key).filter(|value| !value.is_null());
-
-    let present: Vec<&str> = PROBE_KEYS
-        .into_iter()
-        .filter(|key| get(key).is_some())
-        .collect();
-    let &[kind] = present.as_slice() else {
-        let keys: Vec<String> = PROBE_KEYS.iter().map(|key| format!("\"{key}\"")).collect();
-        return Err(invalid(&format!(
-            "expected exactly one of {}",
-            keys.join(", ")
-        )));
-    };
-    let timeout_ms = match get("timeout") {
-        None => DEFAULT_READY_TIMEOUT,
-        Some(timeout) => duration(timeout).ok_or_else(|| {
-            invalid(&format!(
-                "\"timeout\" must be an integer from 1 to {MAX_DURATION}"
-            ))
-        })?,
-    };
-    let interval_ms = get("interval")
-        .map(|interval| {
-            duration(interval).ok_or_else(|| {
-                invalid(&format!(
-                    "\"interval\" must be an integer from 1 to {MAX_DURATION}"
-                ))
-            })
-        })
-        .transpose()?;
-
-    let check = match kind {
-        "url" => match resolver.resolve(config.get("url"), Field::Plain)? {
+    let check = match config {
+        ReadyWhen::Url { url, .. } => match resolver.resolve(url, Field::Plain)? {
             Rendered::Deferred(written) => ResolvedCheck::Url(MaybeDeferred::Deferred(written)),
             Rendered::Text(url) if is_http_url(&url) => {
                 ResolvedCheck::Url(MaybeDeferred::Known(url))
             }
             _ => return Err(invalid("\"url\" must be an http or https URL")),
         },
-        "port" => {
-            let port = match resolver.resolve_without_braces(config, "port", Field::Port)? {
-                Rendered::Deferred(written) => Some(Port::Deferred(written)),
-                Rendered::Text(port)
-                    if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) =>
-                {
-                    port.parse().ok().and_then(Port::number)
+        ReadyWhen::Port { port, host, .. } => {
+            let port = match port {
+                PortValue::Number(port) => Port::number(f64::from(*port)),
+                PortValue::Text(port) => {
+                    match resolver.resolve_without_braces(port, "port", Field::Port)? {
+                        Rendered::Deferred(written) => Some(Port::Deferred(written)),
+                        Rendered::Text(port)
+                            if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) =>
+                        {
+                            port.parse().ok().and_then(Port::number)
+                        }
+                        Rendered::Text(port) if port == "auto" => {
+                            Some(Port::Picked(PickedPort::Auto))
+                        }
+                        Rendered::Text(_) => None,
+                    }
                 }
-                Rendered::Text(port) if port == "auto" => Some(Port::Picked(PickedPort::Auto)),
-                Rendered::Raw(Some(Value::Number(port))) => port.as_f64().and_then(Port::number),
-                _ => None,
             }
             .ok_or_else(|| invalid("\"port\" must be an integer from 0 to 65535, or \"auto\""))?;
-            let host = match resolver.resolve_without_braces(config, "host", Field::Host)? {
-                Rendered::Raw(None | Some(Value::Null)) => None,
-                Rendered::Deferred(written) => Some(MaybeDeferred::Deferred(written)),
-                Rendered::Text(host) if !host.is_empty() => Some(MaybeDeferred::Known(host)),
-                _ => return Err(invalid("\"host\" must be a non-empty string")),
+            let host = match host {
+                None => None,
+                Some(host) => match resolver.resolve_without_braces(host, "host", Field::Host)? {
+                    Rendered::Deferred(written) => Some(MaybeDeferred::Deferred(written)),
+                    Rendered::Text(host) if !host.is_empty() => Some(MaybeDeferred::Known(host)),
+                    Rendered::Text(_) => {
+                        return Err(invalid("\"host\" must be a non-empty string"));
+                    }
+                },
             };
             match port {
                 Port::Picked(port) => ResolvedCheck::ServerPicksPort { port, host },
@@ -237,22 +366,18 @@ fn resolve_in(
                 },
             }
         }
-        "command" => match resolver.resolve(config.get("command"), Field::Plain)? {
+        ReadyWhen::Command { command, .. } => match resolver.resolve(command, Field::Plain)? {
             Rendered::Deferred(written) => ResolvedCheck::Command(MaybeDeferred::Deferred(written)),
             Rendered::Text(command) if !command.is_empty() => {
                 ResolvedCheck::Command(MaybeDeferred::Known(command))
             }
             _ => return Err(invalid("\"command\" must be a non-empty string")),
         },
-        "logMatches" => {
-            let written: Vec<&Value> = match &config["logMatches"] {
-                Value::Array(matches) => matches.iter().collect(),
-                single => vec![single],
-            };
+        ReadyWhen::LogMatches { log_matches, .. } => {
             // Every value resolves before any is checked, as the TS `map` does
-            let rendered = written
-                .into_iter()
-                .map(|value| resolver.resolve(Some(value), Field::Plain))
+            let rendered = log_matches
+                .iter()
+                .map(|value| resolver.resolve(value, Field::Plain))
                 .collect::<Result<Vec<_>, _>>()?;
             let matches = rendered
                 .into_iter()
@@ -268,26 +393,18 @@ fn resolve_in(
                 })?;
             ResolvedCheck::LogMatches(matches)
         }
-        _ => {
-            if config["signal"] != Value::Bool(true) {
-                return Err(invalid("\"signal\" must be true"));
-            }
-            if interval_ms.is_some() {
-                return Err(invalid("\"interval\" is not used by \"signal\""));
-            }
-            ResolvedCheck::Signal
-        }
+        ReadyWhen::Signal { .. } => ResolvedCheck::Signal,
     };
     Ok(Resolved {
-        timeout_ms,
-        interval_ms,
+        timeout_ms: config.timeout().unwrap_or(DEFAULT_READY_TIMEOUT),
+        interval_ms: config.interval(),
         check,
     })
 }
 
 /// `checkReadyWhen`: checks every value that doesn't read the producer's env
 pub fn check(
-    config: &Value,
+    config: &ReadyWhenConfig,
     task_id: &str,
     data: &ReadyWhenData,
 ) -> Result<ReadyWhenWait, InvalidReadyWhen> {
@@ -310,7 +427,7 @@ pub enum NormalizeError {
 /// its port. An `env` that failed to build fails where JS's lazy `env()`
 /// first runs: at the first value that reads it, or for a command check.
 pub fn normalize(
-    config: &Value,
+    config: &ReadyWhenConfig,
     task_id: &str,
     data: &ReadyWhenData,
     env: Result<&HashMap<String, String>, &str>,
@@ -361,14 +478,8 @@ pub fn normalize(
 }
 
 /// `mayReportReadyUrl`: only a signal check reports a URL
-pub fn may_report_ready_url(ready_when: Option<&Value>) -> bool {
-    let Some(Value::Object(config)) = ready_when else {
-        return false;
-    };
-    PROBE_KEYS
-        .iter()
-        .find(|key| config.get(**key).is_some_and(|v| !v.is_null()))
-        == Some(&"signal")
+pub fn may_report_ready_url(ready_when: Option<&ReadyWhenConfig>) -> bool {
+    matches!(ready_when, Some(Ok(ReadyWhen::Signal { .. })))
 }
 
 /// `readinessTimeoutError`'s message
@@ -538,9 +649,8 @@ fn is_http_url(value: &str) -> bool {
     reqwest::Url::parse(value).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
 }
 
-/// A value once its tokens resolve. `Raw` is a value that isn't a string, as written
-enum Rendered<'v> {
-    Raw(Option<&'v Value>),
+/// A value once its tokens resolve
+enum Rendered {
     Text(String),
     Deferred(String),
 }
@@ -568,14 +678,7 @@ impl Resolver<'_> {
         ))
     }
 
-    fn resolve<'v>(
-        &self,
-        value: Option<&'v Value>,
-        field: Field,
-    ) -> Result<Rendered<'v>, NormalizeError> {
-        let Some(Value::String(written)) = value else {
-            return Ok(Rendered::Raw(value));
-        };
+    fn resolve(&self, written: &str, field: Field) -> Result<Rendered, NormalizeError> {
         let scope = ReadyWhenScope {
             resolver: self,
             field,
@@ -584,7 +687,7 @@ impl Resolver<'_> {
             .map_err(|reason| NormalizeError::Invalid(self.invalid(&reason.to_string())))?;
         match render_tokens(&nodes, &scope) {
             Ok(text) => Ok(Rendered::Text(text)),
-            Err(RenderError::EnvUnknown) => Ok(Rendered::Deferred(written.clone())),
+            Err(RenderError::EnvUnknown) => Ok(Rendered::Deferred(written.to_string())),
             Err(RenderError::EnvFailed(error)) => Err(NormalizeError::Env(error)),
             Err(RenderError::Invalid(error)) => Err(NormalizeError::Invalid(error)),
         }
@@ -592,13 +695,13 @@ impl Resolver<'_> {
 
     // Braces are never valid in a host or port once resolved, so a leftover is
     // a typo. A url keeps them: they are legal in its path and query.
-    fn resolve_without_braces<'v>(
+    fn resolve_without_braces(
         &self,
-        config: &'v Map<String, Value>,
+        written: &str,
         key: &str,
         field: Field,
-    ) -> Result<Rendered<'v>, NormalizeError> {
-        let rendered = self.resolve(config.get(key), field)?;
+    ) -> Result<Rendered, NormalizeError> {
+        let rendered = self.resolve(written, field)?;
         if let Rendered::Text(text) = &rendered
             && text.contains(['{', '}'])
         {
@@ -626,7 +729,7 @@ fn is_token(name: &str, path: Option<&str>) -> bool {
 
 /// Whether a string in the config nests fallbacks deeper than Rust parses,
 /// where JS may still resolve them
-pub fn nests_too_deep(config: &Value) -> bool {
+pub fn nests_too_deep(config: &ReadyWhenConfig) -> bool {
     struct Names;
     impl Scope for Names {
         type Error = std::convert::Infallible;
@@ -640,12 +743,12 @@ pub fn nests_too_deep(config: &Value) -> bool {
             Ok(String::new())
         }
     }
-    match config {
-        Value::String(text) => matches!(parse_tokens(text, &Names), Err(TokenError::TooDeep)),
-        Value::Array(items) => items.iter().any(nests_too_deep),
-        Value::Object(map) => map.values().any(nests_too_deep),
-        _ => false,
-    }
+    config.as_ref().is_ok_and(|config| {
+        config
+            .strings()
+            .into_iter()
+            .any(|text| matches!(parse_tokens(text, &Names), Err(TokenError::TooDeep)))
+    })
 }
 
 struct ReadyWhenScope<'a> {
@@ -746,18 +849,118 @@ mod tests {
 
     #[test]
     fn only_a_signal_check_may_report_a_url() {
-        assert!(may_report_ready_url(Some(&json!({ "signal": true }))));
-        assert!(may_report_ready_url(Some(
-            &json!({ "url": null, "signal": true })
-        )));
-        assert!(!may_report_ready_url(Some(
-            &json!({ "port": 1, "signal": true })
-        )));
-        assert!(!may_report_ready_url(Some(&json!({ "logMatches": ["x"] }))));
-        assert!(!may_report_ready_url(Some(&json!({}))));
-        assert!(!may_report_ready_url(Some(&json!(["signal"]))));
-        assert!(!may_report_ready_url(Some(&Value::Null)));
+        let reports = |value: Value| may_report_ready_url(Some(&config(&value)));
+        assert!(reports(json!({ "signal": true })));
+        assert!(reports(json!({ "url": null, "signal": true })));
+        assert!(!reports(json!({ "port": 1, "signal": true })));
+        assert!(!reports(json!({ "logMatches": ["x"] })));
+        assert!(!reports(json!({})));
+        assert!(!reports(json!(["signal"])));
+        assert!(!reports(Value::Null));
         assert!(!may_report_ready_url(None));
+    }
+
+    fn config(value: &Value) -> ReadyWhenConfig {
+        ReadyWhen::parse_for(value, "app", "serve")
+    }
+
+    #[test]
+    fn parses_each_probe_kind() {
+        let parse = |value: Value| ReadyWhen::parse(&value).unwrap();
+        assert_eq!(
+            parse(json!({ "url": "http://localhost:{options.port}", "timeout": 5, "interval": 2 })),
+            ReadyWhen::Url {
+                url: "http://localhost:{options.port}".into(),
+                timeout: Some(5),
+                interval: Some(2),
+            }
+        );
+        assert_eq!(
+            parse(json!({ "port": 4200.0, "host": "h" })),
+            ReadyWhen::Port {
+                port: PortValue::Number(4200),
+                host: Some("h".into()),
+                timeout: None,
+                interval: None,
+            }
+        );
+        assert_eq!(
+            parse(json!({ "port": "auto", "host": null })),
+            ReadyWhen::Port {
+                port: PortValue::Text("auto".into()),
+                host: None,
+                timeout: None,
+                interval: None,
+            }
+        );
+        assert_eq!(
+            parse(json!({ "command": "check", "interval": 10 })),
+            ReadyWhen::Command {
+                command: "check".into(),
+                timeout: None,
+                interval: Some(10),
+            }
+        );
+        assert_eq!(
+            parse(json!({ "logMatches": "ready" })),
+            ReadyWhen::LogMatches {
+                log_matches: vec!["ready".into()],
+                timeout: None,
+                interval: None,
+            }
+        );
+        assert_eq!(
+            parse(json!({ "logMatches": ["a", "b"] })),
+            ReadyWhen::LogMatches {
+                log_matches: vec!["a".into(), "b".into()],
+                timeout: None,
+                interval: None,
+            }
+        );
+        // An unresolved spread is ignored, as JS ignores it
+        assert_eq!(
+            parse(json!({ "...": true, "signal": true, "timeout": 9, "url": null })),
+            ReadyWhen::Signal { timeout: Some(9) }
+        );
+    }
+
+    #[test]
+    fn rejects_a_shape_the_project_graph_rejects() {
+        for value in [
+            json!("ready on"),
+            json!(null),
+            json!({}),
+            json!([]),
+            json!({ "...": true }),
+            json!({ "url": "http://x", "port": 1 }),
+            json!({ "url": 4200 }),
+            json!({ "url": "" }),
+            json!({ "port": 70000 }),
+            json!({ "port": 80.5 }),
+            json!({ "port": -1 }),
+            json!({ "port": true }),
+            json!({ "port": 80, "host": "" }),
+            json!({ "port": 80, "host": 1 }),
+            json!({ "command": "" }),
+            json!({ "logMatches": [] }),
+            json!({ "logMatches": ["a", ""] }),
+            json!({ "logMatches": [5, "{options.prot}"] }),
+            json!({ "port": 80, "timeout": 0 }),
+            json!({ "port": 80, "timeout": 2_147_483_648u64 }),
+            json!({ "port": 80, "timeout": "5" }),
+            json!({ "port": 80, "interval": 1.5 }),
+            json!({ "signal": false }),
+            json!({ "signal": true, "interval": 10 }),
+            json!({ "signal": true, "port": 1 }),
+        ] {
+            assert_eq!(ReadyWhen::parse(&value), None, "{value}");
+        }
+        assert_eq!(
+            normalize_with(json!({ "port": true }), &data(), &[]),
+            Err(InvalidReadyWhen(
+                "Target \"serve\" in project \"app\" has an invalid \"readyWhen\".".into()
+            ))
+        );
     }
 
     fn data_with(options: Value) -> ReadyWhenData {
@@ -786,11 +989,11 @@ mod tests {
     }
 
     fn normalize_with(
-        config: Value,
+        value: Value,
         data: &ReadyWhenData,
         vars: &[(&str, &str)],
     ) -> Result<Option<NormalizedReadyWhen>, InvalidReadyWhen> {
-        normalize(&config, TASK, data, Ok(&env(vars))).map_err(|e| match e {
+        normalize(&config(&value), TASK, data, Ok(&env(vars))).map_err(|e| match e {
             NormalizeError::Invalid(e) => e,
             NormalizeError::Env(e) => panic!("{e}"),
         })
@@ -799,7 +1002,7 @@ mod tests {
     #[test]
     fn normalizes_with_an_env_that_failed_to_build_until_its_first_read() {
         let data = data();
-        let failed = |config: Value| normalize(&config, TASK, &data, Err("ENOENT"));
+        let failed = |value: Value| normalize(&config(&value), TASK, &data, Err("ENOENT"));
         let env_error = Err(NormalizeError::Env("ENOENT".into()));
         assert!(matches!(failed(json!({ "port": 3000 })), Ok(Some(_))));
         assert!(matches!(failed(json!({ "port": 0 })), Ok(None)));
@@ -814,9 +1017,6 @@ mod tests {
             json!({ "port": 3000, "host": "{env.HOST}" }),
             json!({ "port": 0, "host": "{env.HOST}" }),
             json!({ "logMatches": ["{env.A}"] }),
-            // JS throws at the read, before it checks what follows
-            json!({ "port": "{env.PORT}", "host": "" }),
-            json!({ "logMatches": ["{env.A}", ""] }),
         ] {
             assert_eq!(failed(config.clone()), env_error, "{config}");
         }
@@ -832,8 +1032,8 @@ mod tests {
         ))
     }
 
-    fn check_of(config: Value) -> Result<ReadyWhenWait, InvalidReadyWhen> {
-        check(&config, TASK, &data_with(json!({ "port": 4200 })))
+    fn check_of(value: Value) -> Result<ReadyWhenWait, InvalidReadyWhen> {
+        check(&config(&value), TASK, &data_with(json!({ "port": 4200 })))
     }
 
     fn wait(timeout_ms: u32, description: &str) -> ReadyWhenWait {
@@ -860,9 +1060,9 @@ mod tests {
             check_of(json!({ "port": deep.clone() })),
             Err(invalid("Fallbacks nest too deep"))
         );
-        assert!(nests_too_deep(&json!({ "env": { "A": deep } })));
+        assert!(nests_too_deep(&config(&json!({ "command": deep }))));
         let shallow = "{options.unset ?? ".repeat(64) + "4200" + &"}".repeat(64);
-        assert!(!nests_too_deep(&json!({ "port": shallow })));
+        assert!(!nests_too_deep(&config(&json!({ "port": shallow }))));
     }
 
     #[test]
@@ -1118,46 +1318,11 @@ mod tests {
 
     #[test]
     fn rejects_invalid_config() {
-        let one_of =
-            "expected exactly one of \"url\", \"port\", \"command\", \"logMatches\", \"signal\"";
-        let timeout = "\"timeout\" must be an integer from 1 to 2147483647";
         let url = "\"url\" must be an http or https URL";
         let port = "\"port\" must be an integer from 0 to 65535, or \"auto\"";
-        let log_matches = "\"logMatches\" must be a non-empty string or an array of them";
         for (config, reason) in [
-            (json!("ready on"), "expected an object"),
-            (json!(null), "expected an object"),
-            (json!({}), one_of),
-            (json!([]), one_of),
-            (json!({ "url": "http://x", "port": 1 }), one_of),
             (json!({ "url": "ftp://x" }), url),
             (json!({ "url": "not a url" }), url),
-            (json!({ "url": 4200 }), url),
-            (json!({ "port": 70000 }), port),
-            (json!({ "port": 80.5 }), port),
-            (json!({ "port": -1 }), port),
-            (json!({ "port": true }), port),
-            (
-                json!({ "port": 80, "host": "" }),
-                "\"host\" must be a non-empty string",
-            ),
-            (
-                json!({ "port": 80, "host": 1 }),
-                "\"host\" must be a non-empty string",
-            ),
-            (
-                json!({ "command": "" }),
-                "\"command\" must be a non-empty string",
-            ),
-            (json!({ "logMatches": [] }), log_matches),
-            (json!({ "logMatches": ["a", ""] }), log_matches),
-            (json!({ "port": 80, "timeout": 0 }), timeout),
-            (json!({ "port": 80, "timeout": 2_147_483_648u64 }), timeout),
-            (json!({ "port": 80, "timeout": "5" }), timeout),
-            (
-                json!({ "port": 80, "interval": 1.5 }),
-                "\"interval\" must be an integer from 1 to 2147483647",
-            ),
             (
                 json!({ "url": "http://localhost:{options.prot}" }),
                 "\"{options.prot}\" has no value",
@@ -1182,11 +1347,6 @@ mod tests {
             (json!({ "port": "{options.host}" }), port),
             // Only a port reads `auto` as a port the server picks
             (json!({ "url": "http://localhost:{options.hmrPort}" }), url),
-            // Every value resolves before any is checked
-            (
-                json!({ "logMatches": [5, "{options.prot}"] }),
-                "\"{options.prot}\" has no value",
-            ),
         ] {
             assert_eq!(
                 normalize_with(config.clone(), &data(), &[]),
@@ -1210,23 +1370,6 @@ mod tests {
             normalized(json!({ "signal": true, "timeout": 5000 })).timeout_ms,
             5000
         );
-    }
-
-    #[test]
-    fn rejects_an_invalid_signal() {
-        for (config, reason) in [
-            (json!({ "signal": false }), "\"signal\" must be true"),
-            (
-                json!({ "signal": true, "interval": 10 }),
-                "\"interval\" is not used by \"signal\"",
-            ),
-            (
-                json!({ "signal": true, "port": 1 }),
-                "expected exactly one of \"url\", \"port\", \"command\", \"logMatches\", \"signal\"",
-            ),
-        ] {
-            assert_eq!(normalize_with(config, &data(), &[]), Err(invalid(reason)));
-        }
     }
 
     #[test]
@@ -1327,7 +1470,7 @@ mod tests {
         );
         assert_eq!(
             resolve(
-                &json!({ "url": "http://localhost:{env.PORT}" }),
+                &config(&json!({ "url": "http://localhost:{env.PORT}" })),
                 TASK,
                 &data(),
                 None
@@ -1357,16 +1500,8 @@ mod tests {
                 "\"{options.prot}\" has no value",
             ),
             (
-                json!({ "port": "{env.PORT}", "host": "" }),
-                "\"host\" must be a non-empty string",
-            ),
-            (
-                json!({ "logMatches": ["", "{env.READY_TEXT}"] }),
-                "\"logMatches\" must be a non-empty string or an array of them",
-            ),
-            (
-                json!({ "url": "http://localhost:{env.PORT}", "timeout": 0 }),
-                "\"timeout\" must be an integer from 1 to 2147483647",
+                json!({ "port": "{env.PORT}", "host": "{options.prot}" }),
+                "\"{options.prot}\" has no value",
             ),
         ] {
             assert_eq!(check_of(config), Err(invalid(reason)));

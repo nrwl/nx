@@ -75,7 +75,8 @@ use caching::*;
 pub use caching::{LocalCache, RemoteCache, RemoteCacheSource, db_cache_enabled};
 use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason, gate};
 pub use continuous::{
-    LaunchCheck, ProbeVerdict, ProducerWait, ReadyWait, ReadyWhenInputs, SharedCheck, StartOutcome,
+    LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
+    SharedCheck, StartOutcome,
 };
 use nx_dotenv::DotEnvFiles;
 use output_style::paint;
@@ -172,8 +173,8 @@ pub struct OrchestratorConfig {
     pub probed_producers: HashMap<String, Vec<String>>,
     /// `getReadyProducerIds` for each task, from the full graph
     pub ready_producers: HashMap<String, Vec<String>>,
-    /// `getReadyWhenWait` for each producer in `ready_producers`
-    pub producer_waits: HashMap<String, ProducerWait>,
+    /// The readyWhen of producers outside this graph that tasks here wait on
+    pub producer_ready_whens: HashMap<String, ProducerReadyWhen>,
     /// Producers anything in the full graph waits on (`hasReadyWaiter`)
     pub waited_producers: HashSet<String>,
     /// Producers in `ready_producers` whose check may report a URL

@@ -14,11 +14,11 @@ use super::super::graph::TaskIdx;
 use super::super::hashing::{PartialHash, TaskHashing};
 use super::super::host::{BatchEnd, BatchFork, Display, Host, JsHandle, TaskResult, TaskStatus};
 use super::super::output::Entry;
-use super::super::ready_when;
+use super::super::ready_when::{self, ReadyWhen};
 use super::{
     EstimatesSource, ForkPlan, LocalCache, Orchestrator, OrchestratorConfig, ProcessEnv,
-    ProducerWait, ReadyWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskPlan, TaskRows,
-    TaskStatic, cannot_run_message,
+    ProducerReadyWhen, ProducerWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskPlan,
+    TaskRows, TaskStatic, cannot_run_message,
 };
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
 use crate::native::db::initialize::initialize_db;
@@ -268,7 +268,7 @@ struct FakeHost {
     probed_producers: HashMap<String, Vec<String>>,
     ready_url_producers: HashSet<String>,
     waited_producers: HashSet<String>,
-    producer_waits: HashMap<String, ProducerWait>,
+    producer_ready_whens: HashMap<String, ProducerReadyWhen>,
     fork_argv: Vec<String>,
 }
 
@@ -427,6 +427,26 @@ fn plan(id: &str) -> Value {
 }
 
 /// Inputs like those JS sends for a run-commands server whose target sets
+/// `ReadyWhenInputs::parse` with the `readyWhen` the JSON holds
+pub(super) fn parse_inputs(
+    json: &str,
+    schemas: &[Option<Arc<JsValue>>],
+) -> Option<ReadyWhenInputs> {
+    let value: Value = serde_json::from_str(json).ok()?;
+    let config = ReadyWhen::parse_for(&value["readyWhen"], "app", "serve");
+    ReadyWhenInputs::parse(json, schemas, config)
+}
+
+/// Producers outside the graph whose executor threw `error`
+pub(super) fn unread_producer(id: &str, error: &str) -> HashMap<String, ProducerReadyWhen> {
+    let ready_when = ProducerReadyWhen {
+        has_config: true,
+        inputs: None,
+        error: Some(error.to_string()),
+    };
+    HashMap::from([(id.to_string(), ready_when)])
+}
+
 /// `readyWhen`: its options, no overrides and an empty schema
 fn server_ready_when(id: &str, ready_when: Value) -> Arc<ReadyWhenInputs> {
     let input: Value = serde_json::from_str(&run_commands_input(id).unwrap()).unwrap();
@@ -436,7 +456,7 @@ fn server_ready_when(id: &str, ready_when: Value) -> Arc<ReadyWhenInputs> {
         "projectRoot": "", "projectName": id, "relativeCwd": "",
     });
     let schema: JsValue = serde_json::from_str(r#"{ "properties": {} }"#).unwrap();
-    Arc::new(ReadyWhenInputs::parse(&inputs.to_string(), &[Some(Arc::new(schema))]).unwrap())
+    Arc::new(parse_inputs(&inputs.to_string(), &[Some(Arc::new(schema))]).unwrap())
 }
 
 /// The run-commands options Rust plans `plan`'s commands from
@@ -1206,7 +1226,7 @@ fn orchestrator(
         probed_producers: host.probed_producers.clone(),
         ready_url_producers: host.ready_url_producers.clone(),
         waited_producers: host.waited_producers.clone(),
-        producer_waits: host.producer_waits.clone(),
+        producer_ready_whens: host.producer_ready_whens.clone(),
         life_cycles: host.life_cycles.clone(),
         batch_worker: host.batch_worker.clone(),
         ..Default::default()
@@ -1617,7 +1637,7 @@ fn planned_server_with_schema(
              "projectRoot": "apps/serve", "projectName": "serve", "relativeCwd": "" }}"#
     );
     let schema: JsValue = serde_json::from_str(schema).unwrap();
-    let inputs = ReadyWhenInputs::parse(&inputs, &[Some(Arc::new(schema))]).unwrap();
+    let inputs = parse_inputs(&inputs, &[Some(Arc::new(schema))]).unwrap();
     FakeHost {
         workspace: Some(workspace.into()),
         process_env: vars(&[("PATH", "/usr/bin:/bin")]),
@@ -1664,17 +1684,7 @@ fn waiting_on_a_url_producer(
         waited_producers: HashSet::from_iter(waited.then(|| "serve".to_string())),
         ready_producers: HashMap::from([("serve".to_string(), vec!["elsewhere".to_string()])]),
         ready_url_producers: HashSet::from(["elsewhere".to_string()]),
-        producer_waits: HashMap::from([(
-            "elsewhere".to_string(),
-            ProducerWait::Invalid {
-                message: "The wait was reached.".to_string(),
-                invalid_ready_when: false,
-                row_wait: ReadyWait {
-                    timeout: Duration::from_secs(1),
-                    timeout_message: String::new(),
-                },
-            },
-        )]),
+        producer_ready_whens: unread_producer("elsewhere", "The wait was reached."),
         ..planned_server(workspace, ready_when, SERVING)
     };
     run_server(host, async |_, _| {})

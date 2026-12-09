@@ -26,7 +26,7 @@ import {
   type TaskStatic,
   type OrchestratorTaskResult,
   type OutputFile,
-  type ProducerWait,
+  type ProducerInputs,
   type ScheduledBatch,
   type TaskOutputs,
   flushTerminal,
@@ -58,12 +58,8 @@ import {
   type TaskResult,
 } from './life-cycle';
 import {
-  DEFAULT_READY_TIMEOUT,
   getReadyProducerIds,
   getReadyWhenConfig,
-  getReadyWhenWait,
-  InvalidReadyWhenError,
-  readinessTimeoutError,
 } from './readiness/ready-when';
 import { NativeRunningTask } from './running-tasks/native-running-task';
 import { NoopChildProcess } from './running-tasks/noop-child-process';
@@ -213,12 +209,16 @@ export class NativeTaskOrchestrator {
         Object.values(fullTaskGraph.continuousDependencies).some((edges) =>
           edges.some((e) => e.waitFor === 'ready')
         ));
-    const producerWaits: Record<string, ProducerWait> = {};
+    const producerInputs: Record<string, ProducerInputs> = {};
     const producerIds = Object.values(taskGraph.tasks).flatMap((task) =>
       getReadyProducerIds(task, fullTaskGraph)
     );
     for (const producerId of new Set(producerIds)) {
-      producerWaits[producerId] = this.readProducerWait(producerId);
+      if (!taskGraph.tasks[producerId]) {
+        producerInputs[producerId] = this.readProducerInputs(
+          fullTaskGraph.tasks[producerId]
+        );
+      }
     }
     this.tui = this.tuiEnabled
       ? findLifeCycle(this.options.lifeCycle, AppLifeCycle)
@@ -255,7 +255,7 @@ export class NativeTaskOrchestrator {
         taskIds: runsOnFullGraph ? tasks.map((t) => t.id) : undefined,
         // Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does
         hashes: tasks.map((t) => t.hash ?? null),
-        producerWaits,
+        producerInputs,
         readyWhenSchemas: this.readyWhenSchemas,
       },
       nativeHashing?.hasher ?? null,
@@ -344,7 +344,6 @@ export class NativeTaskOrchestrator {
         task.target.configuration ?? target.defaultConfiguration ?? '',
       options: target.options,
       configurations: target.configurations,
-      readyWhen,
       runCommands: target.executor === 'nx:run-commands',
       schema: schemaIndex,
       projectRoot: node.data.root,
@@ -353,35 +352,12 @@ export class NativeTaskOrchestrator {
     });
   }
 
-  // Only the process that runs a producer knows the env its probe reads
-  private readProducerWait(producerId: string): ProducerWait {
-    const producer = this.fullTaskGraph.tasks[producerId];
+  private readProducerInputs(task: Task): ProducerInputs {
     try {
-      const wait = getReadyWhenWait(
-        producer,
-        this.projectGraph,
-        this.projects,
-        workspaceRoot
-      );
-      return wait
-        ? {
-            kind: 'wait',
-            timeoutMs: wait.timeout,
-            timeoutMessage: readinessTimeoutError(producerId, wait).message,
-          }
-        : { kind: 'none' };
+      const { schema } = getExecutorForTask(task, this.projects);
+      return { readyWhenInputs: this.readyWhenInputs(task, schema) };
     } catch (e) {
-      const rowWait = {
-        timeout: DEFAULT_READY_TIMEOUT,
-        description: 'invalid',
-      };
-      return {
-        kind: 'invalid',
-        message: errorMessage(e),
-        invalidReadyWhen: e instanceof InvalidReadyWhenError,
-        timeoutMs: rowWait.timeout,
-        timeoutMessage: readinessTimeoutError(producerId, rowWait).message,
-      };
+      return { error: errorMessage(e) };
     }
   }
 

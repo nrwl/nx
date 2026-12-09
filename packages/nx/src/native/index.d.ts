@@ -1799,8 +1799,11 @@ export interface OrchestratorOptions {
   taskIds?: Array<string>
   /** Each run task's hash, if hashed before the run */
   hashes: Array<string | undefined | null>
-  /** `getReadyWhenWait` per producer a task here waits on */
-  producerWaits: Record<string, ProducerWait>
+  /**
+   * What `getReadyWhenInputs` reads of each producer outside the run that
+   * a task here waits on
+   */
+  producerInputs: Record<string, ProducerInputs>
   /** The executor schemas the tasks' `readyWhenInputs` name by index */
   readyWhenSchemas: Array<string>
 }
@@ -2159,15 +2162,10 @@ export interface ProcessMetrics {
   memory: number
 }
 
-/** `getReadyWhenWait` for one producer */
-export interface ProducerWait {
-  kind: 'wait' | 'none' | 'invalid'
-  /** For `wait`, and for `invalid` the wait for a row owned elsewhere */
-  timeoutMs?: number
-  timeoutMessage?: string
-  /** For `invalid`: what it threw, and whether that was an `InvalidReadyWhenError` */
-  message?: string
-  invalidReadyWhen?: boolean
+/** What `getReadyWhenInputs` reads of a producer, or what reading its executor threw */
+export interface ProducerInputs {
+  readyWhenInputs?: string
+  error?: string
 }
 
 export interface Project {
@@ -2458,7 +2456,7 @@ export interface Target {
   /** The workspace project a local `@nx/*` executor loads from. */
   executorProject?: string
   /** As written, for the task orchestrator's readiness checks */
-  readyWhen?: any
+  readyWhen?: { url: string; timeout?: number; interval?: number } | { port: number | string; host?: string; timeout?: number; interval?: number } | { command: string; timeout?: number; interval?: number } | { logMatches: string | Array<string>; timeout?: number; interval?: number } | { signal: true; timeout?: number } | null
   /** `metadata.nonAtomizedTarget`, for the task orchestrator */
   nonAtomizedTarget?: string
 }

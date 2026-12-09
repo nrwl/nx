@@ -16,35 +16,35 @@ impl Orchestrator {
             .cloned()
             .unwrap_or_default();
         for producer in producers {
-            match self.config.producer_waits.get(&producer) {
-                Some(ProducerWait::Invalid {
+            match self.producer_wait(&producer).await {
+                ProducerWait::Invalid {
                     message,
                     invalid_ready_when,
                     row_wait,
-                }) => {
+                } => {
                     // An owner elsewhere runs it unchecked and marks its row
                     // failed, or drops the row; without a row nothing settles it
                     if !invalid_ready_when || self.graph.idx(&producer).is_some() {
-                        return Err(ReadinessError::Other(message.clone()));
+                        return Err(ReadinessError::Other(message));
                     }
                     let owned = self
-                        .poll_readiness_row(&producer, row_wait, None, false, true, None)
+                        .poll_readiness_row(&producer, &row_wait, None, false, true, None)
                         .await?;
                     if !owned {
-                        return Err(ReadinessError::Other(message.clone()));
+                        return Err(ReadinessError::Other(message));
                     }
                 }
-                Some(ProducerWait::Wait(wait)) => {
+                ProducerWait::Wait(wait) => {
                     // A producer in this graph is settled by its probe or row
                     // poll; one outside it has only its row
                     if let Some(p) = self.graph.idx(&producer) {
                         self.readiness_of(p).await?;
                     } else {
-                        self.poll_readiness_row(&producer, wait, None, false, true, None)
+                        self.poll_readiness_row(&producer, &wait, None, false, true, None)
                             .await?;
                     }
                 }
-                Some(ProducerWait::None) | None => {
+                ProducerWait::None => {
                     if verbose() {
                         tracing::info!(
                             "Task \"{producer}\" declares no \"readyWhen\", so \"{id}\" runs once it has started."

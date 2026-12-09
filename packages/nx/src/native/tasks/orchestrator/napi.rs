@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::core::{
     self, BatchGraph, EstimatesSource, LivePids, Orchestrator, OrchestratorConfig, ProcessEnv,
-    ReadyWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskRows, kill_live_pids,
+    ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskRows, kill_live_pids,
 };
 use super::graph::IndexedTaskGraph;
 use super::hashing::{NativeHasher, TaskHashing};
@@ -38,7 +38,7 @@ use super::life_cycles::{
     CommandEnd, LifeCycleSet, LifeCyclesOptions, PerformanceEnv, PerformanceSummary,
 };
 use super::output::{self, Entry};
-use super::ready_when;
+use super::ready_when::{self, ReadyWhen, ReadyWhenConfig};
 use super::terminal_tui_summary::{SummaryStatuses, TuiSummary};
 use crate::native::tasks::running_tasks_service::RunningTasksService;
 use crate::native::tasks::task_history::NxTaskHistory;
@@ -47,7 +47,6 @@ use crate::native::terminal;
 use crate::native::tui::components::tasks_list::TaskStatus as TuiTaskStatus;
 use crate::native::tui::lifecycle::AppLifeCycle;
 use nx_js_value::JsValue;
-use std::time::Duration;
 
 #[napi(object)]
 pub struct HostCall {
@@ -279,8 +278,9 @@ pub struct OrchestratorOptions {
     pub task_ids: Option<Vec<String>>,
     /// Each run task's hash, if hashed before the run
     pub hashes: Vec<Option<String>>,
-    /// `getReadyWhenWait` per producer a task here waits on
-    pub producer_waits: HashMap<String, ProducerWait>,
+    /// What `getReadyWhenInputs` reads of each producer outside the run that
+    /// a task here waits on
+    pub producer_inputs: HashMap<String, ProducerInputs>,
     /// The executor schemas the tasks' `readyWhenInputs` name by index
     pub ready_when_schemas: Vec<String>,
 }
@@ -325,11 +325,7 @@ impl<'a> Readiness<'a> {
             this.waited_producers.extend(producers.iter().cloned());
             let probed: Vec<String> = producers
                 .iter()
-                .filter(|p| {
-                    full_task(p)
-                        .and_then(|p| this.ready_when(p))
-                        .is_some_and(|r| !r.is_null())
-                })
+                .filter(|p| full_task(p).is_some_and(|p| this.ready_when(p).is_some()))
                 .cloned()
                 .collect();
             if !probed.is_empty() {
@@ -337,9 +333,9 @@ impl<'a> Readiness<'a> {
             }
             if !producers.is_empty() && graph.idx(&task.id).is_some() {
                 for p in &producers {
-                    if full_task(p)
-                        .is_some_and(|p| ready_when::may_report_ready_url(this.ready_when(p)))
-                    {
+                    if full_task(p).is_some_and(|p| {
+                        ready_when::may_report_ready_url(this.ready_when(p).as_ref())
+                    }) {
                         this.ready_url_producers.insert(p.clone());
                     }
                 }
@@ -349,21 +345,19 @@ impl<'a> Readiness<'a> {
         this
     }
 
-    fn ready_when(&self, task: &Task) -> Option<&'a Value> {
-        ready_when_config(self.project_graph, task)
+    fn ready_when(&self, task: &Task) -> Option<ReadyWhenConfig> {
+        ready_when_of(self.project_graph, task)
     }
 }
 
 /// `getReadyWhenConfig`
-fn ready_when_config<'a>(project_graph: &'a ProjectGraph, task: &Task) -> Option<&'a Value> {
+fn ready_when_of(project_graph: &ProjectGraph, task: &Task) -> Option<ReadyWhenConfig> {
     if !task.is_continuous() {
         return None;
     }
-    project_graph
-        .target_of(task)
-        .ok()
-        .flatten()
-        .and_then(|t| t.ready_when.as_ref())
+    let config = project_graph.target_of(task).ok()??.ready_when.as_ref()?;
+    (!config.is_null())
+        .then(|| ReadyWhen::parse_for(config, &task.target.project, &task.target.target))
 }
 
 /// `--batch` and `NX_BATCH_MODE`, as the schedule decides
@@ -526,33 +520,11 @@ fn log_grouping_enabled() -> bool {
         && std::env::var_os("GITHUB_ACTIONS").is_some_and(|v| !v.is_empty())
 }
 
-/// `getReadyWhenWait` for one producer
+/// What `getReadyWhenInputs` reads of a producer, or what reading its executor threw
 #[napi(object)]
-pub struct ProducerWait {
-    #[napi(ts_type = "'wait' | 'none' | 'invalid'")]
-    pub kind: String,
-    /// For `wait`, and for `invalid` the wait for a row owned elsewhere
-    pub timeout_ms: Option<f64>,
-    pub timeout_message: Option<String>,
-    /// For `invalid`: what it threw, and whether that was an `InvalidReadyWhenError`
-    pub message: Option<String>,
-    pub invalid_ready_when: Option<bool>,
-}
-
-fn to_producer_wait(w: ProducerWait) -> core::ProducerWait {
-    let wait = || ReadyWait {
-        timeout: Duration::from_millis(w.timeout_ms.unwrap_or(0.0) as u64),
-        timeout_message: w.timeout_message.clone().unwrap_or_default(),
-    };
-    match w.kind.as_str() {
-        "wait" => core::ProducerWait::Wait(wait()),
-        "invalid" => core::ProducerWait::Invalid {
-            message: w.message.clone().unwrap_or_default(),
-            invalid_ready_when: w.invalid_ready_when.unwrap_or(false),
-            row_wait: wait(),
-        },
-        _ => core::ProducerWait::None,
-    }
+pub struct ProducerInputs {
+    pub ready_when_inputs: Option<String>,
+    pub error: Option<String>,
 }
 
 #[napi(object)]
@@ -726,28 +698,51 @@ impl TaskOrchestrator {
             env: std::env::var("NX_STREAM_OUTPUT").ok(),
             initiating_project: options.initiating_project.as_deref(),
         };
+        let inputs_of = |task: &Task, json: Option<String>| {
+            let config = ready_when_of(&project_graph, task);
+            let has_config = config.is_some();
+            let inputs = json
+                .zip(config)
+                .and_then(|(json, config)| ReadyWhenInputs::parse(&json, &schemas, config))
+                .map(Arc::new);
+            (has_config, inputs)
+        };
+        let producer_ready_whens = options
+            .producer_inputs
+            .into_iter()
+            .filter_map(|(id, p)| {
+                let (has_config, inputs) =
+                    inputs_of(full_graph.tasks.get(&id)?, p.ready_when_inputs);
+                let ready_when = core::ProducerReadyWhen {
+                    has_config,
+                    inputs,
+                    error: p.error,
+                };
+                Some((id, ready_when))
+            })
+            .collect();
         let statics: Vec<core::TaskStatic> = statics
             .into_iter()
             .zip(&graph.tasks)
-            .map(|(s, task)| core::TaskStatic {
-                ready_when: s
-                    .ready_when_inputs
-                    .and_then(|json| ReadyWhenInputs::parse(&json, &schemas))
-                    .map(Arc::new),
-                batch_info: match s.batch_info_error {
-                    Some(e) => Err(e),
-                    None => Ok((s.has_batch_implementation, s.prefer_batch)),
-                },
-                has_ready_when_config: ready_when_config(&project_graph, task).is_some(),
-                overrides_hash: s.overrides_hash,
-                command_hash: s.command_hash,
-                env_owner_target: project_graph
-                    .env_owner_target(task)
-                    .map(|(target, non_atomized)| (target, Some(non_atomized))),
-                stream_output: streams.of(task),
-                run_commands_options: s.run_commands_options,
-                fork_message: s.fork_message,
-                direct_output: s.direct_output,
+            .map(|(s, task)| {
+                let (has_ready_when_config, ready_when) = inputs_of(task, s.ready_when_inputs);
+                core::TaskStatic {
+                    ready_when,
+                    batch_info: match s.batch_info_error {
+                        Some(e) => Err(e),
+                        None => Ok((s.has_batch_implementation, s.prefer_batch)),
+                    },
+                    has_ready_when_config,
+                    overrides_hash: s.overrides_hash,
+                    command_hash: s.command_hash,
+                    env_owner_target: project_graph
+                        .env_owner_target(task)
+                        .map(|(target, non_atomized)| (target, Some(non_atomized))),
+                    stream_output: streams.of(task),
+                    run_commands_options: s.run_commands_options,
+                    fork_message: s.fork_message,
+                    direct_output: s.direct_output,
+                }
             })
             .collect();
         // A forked executor's parent registers its processes and hears its pids
@@ -760,7 +755,7 @@ impl TaskOrchestrator {
         let ready_signal_socket = graph
             .tasks
             .iter()
-            .any(|t| ready_when::may_report_ready_url(readiness.ready_when(t)))
+            .any(|t| ready_when::may_report_ready_url(readiness.ready_when(t).as_ref()))
             .then(|| {
                 static READY_SOCKETS: AtomicUsize = AtomicUsize::new(0);
                 let n = READY_SOCKETS.fetch_add(1, Ordering::Relaxed);
@@ -826,11 +821,7 @@ impl TaskOrchestrator {
                 .collect::<HashSet<_>>(),
             probed_producers: readiness.probed_producers,
             ready_producers: readiness.ready_producers,
-            producer_waits: options
-                .producer_waits
-                .into_iter()
-                .map(|(id, w)| (id, to_producer_wait(w)))
-                .collect(),
+            producer_ready_whens,
             waited_producers: readiness.waited_producers,
             ready_url_producers: readiness.ready_url_producers,
             live_pids: LivePids::default(),
