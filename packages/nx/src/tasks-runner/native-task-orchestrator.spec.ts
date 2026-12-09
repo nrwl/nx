@@ -14,12 +14,6 @@ import { performance } from 'perf_hooks';
 import { customDimensions } from '../analytics';
 import { NativeRunningTask } from './running-tasks/native-running-task';
 import { SharedRunningTask } from './running-tasks/shared-running-task';
-import { readySignalSocketPath } from './readiness/ready-signal-server';
-
-vi.mock('./readiness/ready-signal-server', async (original) => ({
-  ...(await original<typeof import('./readiness/ready-signal-server')>()),
-  readySignalSocketPath: vi.fn(() => '/sockets/ready'),
-}));
 
 // Built without its constructor, which starts the Rust orchestrator
 const orchestratorWith = (fields: Record<string, unknown>) =>
@@ -479,57 +473,6 @@ describe('forkedNodeArgv', () => {
       ...process.execArgv,
       '/s.js',
     ]);
-  });
-});
-
-describe('NativeTaskOrchestrator ready signal socket', () => {
-  const platform = process.platform;
-  afterEach(() => {
-    Object.defineProperty(process, 'platform', { value: platform });
-    vi.clearAllMocks();
-  });
-
-  const orchestratorFor = (readyWhen: unknown) =>
-    orchestratorWith({
-      taskGraph: {
-        tasks: {
-          'app:serve': {
-            id: 'app:serve',
-            target: { project: 'app', target: 'serve' },
-            continuous: true,
-          },
-        },
-      },
-      projectGraph: {
-        nodes: { app: { data: { targets: { serve: { readyWhen } } } } },
-      },
-    });
-
-  it('hands Rust a socket when a server may signal', () => {
-    expect(orchestratorFor({ signal: true }).readySignalSocket()).toEqual({
-      readySignalSocket: '/sockets/ready',
-    });
-  });
-
-  it('hands Rust no socket when no server may report a url', () => {
-    expect(orchestratorFor(null).readySignalSocket()).toEqual({});
-    expect(readySignalSocketPath).not.toHaveBeenCalled();
-  });
-
-  it('hands Rust a socket on Windows too', () => {
-    Object.defineProperty(process, 'platform', { value: 'win32' });
-    expect(orchestratorFor({ signal: true }).readySignalSocket()).toEqual({
-      readySignalSocket: '/sockets/ready',
-    });
-  });
-
-  it('hands Rust the reason it has no socket', () => {
-    vi.mocked(readySignalSocketPath).mockImplementationOnce(() => {
-      throw new Error('The socket path is too long');
-    });
-    expect(orchestratorFor({ signal: true }).readySignalSocket()).toEqual({
-      readySignalSocketError: 'The socket path is too long',
-    });
   });
 });
 

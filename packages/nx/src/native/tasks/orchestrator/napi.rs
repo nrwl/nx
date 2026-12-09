@@ -23,7 +23,9 @@ use crate::native::tasks::task_io::{
     self, TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate, ThreadedSubscribers,
     threaded_subscribers,
 };
-use crate::native::tasks::types::{TaskGraph, TaskGraphEdge};
+use crate::native::tasks::types::{Task, TaskGraph, TaskGraphEdge};
+use crate::native::utils::socket_path::forked_process_socket_path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::core::{
     self, BatchGraph, EstimatesSource, LivePids, Orchestrator, OrchestratorConfig, ProcessEnv,
@@ -36,6 +38,7 @@ use super::life_cycles::{
     CommandEnd, LifeCycleSet, LifeCyclesOptions, PerformanceEnv, PerformanceSummary,
 };
 use super::output::{self, Entry};
+use super::ready_when;
 use super::terminal_tui_summary::{SummaryStatuses, TuiSummary};
 use crate::native::tasks::running_tasks_service::RunningTasksService;
 use crate::native::tasks::task_history::NxTaskHistory;
@@ -227,20 +230,108 @@ pub struct OrchestratorOptions {
     pub initiating_task_ids: Vec<String>,
     /// `initiatingProject`
     pub initiating_project: Option<String>,
-    /// Where ready signals go, when a task signals and Rust takes them
-    pub ready_signal_socket: Option<String>,
-    /// Why JS could not give a socket
-    pub ready_signal_socket_error: Option<String>,
     pub hashing_deferred_task_ids: Vec<String>,
-    pub probed_producers: HashMap<String, Vec<String>>,
-    /// The full task graph's, which an agent's graph may not hold
-    pub full_continuous_dependencies: HashMap<String, Vec<TaskGraphEdge>>,
+    /// Where it differs from `graph`, as on an agent: tasks here may wait on its producers
+    pub full_task_graph: Option<TaskGraph>,
     /// `getReadyWhenWait` per producer a task here waits on
     pub producer_waits: HashMap<String, ProducerWait>,
-    /// Producers a task here waits on whose check may report a URL
-    pub ready_url_producers: Vec<String>,
     /// The executor schemas the tasks' `readyWhenInputs` name by index
     pub ready_when_schemas: Vec<String>,
+}
+
+/// Who waits on whose readiness, from the full graph's continuous edges
+struct Readiness<'a> {
+    project_graph: &'a ProjectGraph,
+    ready_producers: HashMap<String, Vec<String>>,
+    /// On an agent the waiter may run in another process
+    waited_producers: HashSet<String>,
+    /// `getReadyDependencies`
+    probed_producers: HashMap<String, Vec<String>>,
+    /// Producers a task here waits on whose check may report a URL
+    ready_url_producers: HashSet<String>,
+}
+
+impl<'a> Readiness<'a> {
+    fn of(
+        graph: &IndexedTaskGraph,
+        full: Option<&TaskGraph>,
+        project_graph: &'a ProjectGraph,
+    ) -> Self {
+        let full_tasks: Vec<(&Task, &[TaskGraphEdge])> = match full {
+            Some(full) => full
+                .tasks
+                .values()
+                .map(|t| {
+                    (
+                        t,
+                        full.continuous_dependencies
+                            .get(&t.id)
+                            .map_or(&[][..], Vec::as_slice),
+                    )
+                })
+                .collect(),
+            None => graph
+                .tasks
+                .iter()
+                .zip(graph.continuous_deps.iter().map(Vec::as_slice))
+                .collect(),
+        };
+        let full_task = |id: &str| match full {
+            Some(full) => full.tasks.get(id),
+            None => graph.idx(id).map(|i| &graph.tasks[i]),
+        };
+        let mut this = Self {
+            project_graph,
+            ready_producers: HashMap::new(),
+            waited_producers: HashSet::new(),
+            probed_producers: HashMap::new(),
+            ready_url_producers: HashSet::new(),
+        };
+        for (task, edges) in full_tasks {
+            // `getReadyProducerIds`
+            let producers: Vec<String> = edges
+                .iter()
+                .filter(|e| e.wait_for.as_deref() == Some("ready"))
+                .map(|e| e.id.clone())
+                .collect();
+            this.waited_producers.extend(producers.iter().cloned());
+            let probed: Vec<String> = producers
+                .iter()
+                .filter(|p| {
+                    full_task(p)
+                        .and_then(|p| this.ready_when(p))
+                        .is_some_and(|r| !r.is_null())
+                })
+                .cloned()
+                .collect();
+            if !probed.is_empty() {
+                this.probed_producers.insert(task.id.clone(), probed);
+            }
+            if !producers.is_empty() && graph.idx(&task.id).is_some() {
+                for p in &producers {
+                    if full_task(p)
+                        .is_some_and(|p| ready_when::may_report_ready_url(this.ready_when(p)))
+                    {
+                        this.ready_url_producers.insert(p.clone());
+                    }
+                }
+                this.ready_producers.insert(task.id.clone(), producers);
+            }
+        }
+        this
+    }
+
+    /// `getReadyWhenConfig`
+    fn ready_when(&self, task: &Task) -> Option<&'a Value> {
+        if !task.is_continuous() {
+            return None;
+        }
+        self.project_graph
+            .target_of(task)
+            .ok()
+            .flatten()
+            .and_then(|t| t.ready_when.as_ref())
+    }
 }
 
 /// One connection per database for the process, as `db-connection.ts` keeps them
@@ -514,20 +605,20 @@ impl TaskOrchestrator {
         let initiating_task_ids = graph.expand_through_noop(options.initiating_task_ids, |t| {
             project_graph.executor_name(t) == Ok(Some("nx:noop"))
         });
-        // `getReadyProducerIds`; on an agent the waiter may run in another process
-        let mut ready_producers = HashMap::new();
-        let mut waited_producers = HashSet::new();
-        for (id, edges) in options.full_continuous_dependencies {
-            let producers: Vec<String> = edges
-                .into_iter()
-                .filter(|e| e.wait_for.as_deref() == Some("ready"))
-                .map(|e| e.id)
-                .collect();
-            waited_producers.extend(producers.iter().cloned());
-            if !producers.is_empty() && graph.idx(&id).is_some() {
-                ready_producers.insert(id, producers);
-            }
-        }
+        let readiness = Readiness::of(&graph, options.full_task_graph.as_ref(), &project_graph);
+        let ready_signal_socket = graph
+            .tasks
+            .iter()
+            .any(|t| ready_when::may_report_ready_url(readiness.ready_when(t)))
+            .then(|| {
+                static READY_SOCKETS: AtomicUsize = AtomicUsize::new(0);
+                let n = READY_SOCKETS.fetch_add(1, Ordering::Relaxed);
+                // `readySignalSocketPath`
+                forked_process_socket_path(
+                    &options.workspace_root,
+                    format!("{}-ready-{n}", std::process::id()),
+                )
+            });
         // `process.env` writes reach the process's env
         let process_env = ProcessEnv(Arc::new(
             std::env::vars_os()
@@ -574,26 +665,20 @@ impl TaskOrchestrator {
             initiating_task_ids,
             // JS tests it for truth
             initiating_project: options.initiating_project.filter(|p| !p.is_empty()),
-            ready_signal_socket: match (
-                options.ready_signal_socket,
-                options.ready_signal_socket_error,
-            ) {
-                (_, Some(error)) => Some(Err(error)),
-                (path, None) => path.map(Ok),
-            },
+            ready_signal_socket,
             hashing_deferred_task_ids: options
                 .hashing_deferred_task_ids
                 .into_iter()
                 .collect::<HashSet<_>>(),
-            probed_producers: options.probed_producers,
-            ready_producers,
+            probed_producers: readiness.probed_producers,
+            ready_producers: readiness.ready_producers,
             producer_waits: options
                 .producer_waits
                 .into_iter()
                 .map(|(id, w)| (id, to_producer_wait(w)))
                 .collect(),
-            waited_producers,
-            ready_url_producers: options.ready_url_producers.into_iter().collect(),
+            waited_producers: readiness.waited_producers,
+            ready_url_producers: readiness.ready_url_producers,
             live_pids: LivePids::default(),
             tui: tui.cloned(),
             life_cycles: Some(life_cycles.clone()),
@@ -1007,6 +1092,114 @@ fn pty_supported() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::project_graph::types::{Project, Target};
+    use crate::native::tasks::types::TaskTarget;
+
+    fn task(id: &str, continuous: bool) -> Task {
+        let (project, target) = id.split_once(':').unwrap();
+        Task {
+            id: id.into(),
+            target: TaskTarget {
+                project: project.into(),
+                target: target.into(),
+                configuration: None,
+            },
+            continuous: Some(continuous),
+            ..Default::default()
+        }
+    }
+
+    fn edge(id: &str, wait_for: Option<&str>) -> TaskGraphEdge {
+        TaskGraphEdge {
+            id: id.into(),
+            wait_for: wait_for.map(Into::into),
+            inputs: None,
+        }
+    }
+
+    #[test]
+    fn reads_readiness_from_the_full_graph() {
+        let target = |ready_when: Option<Value>| Target {
+            ready_when,
+            ..Default::default()
+        };
+        let project_graph = ProjectGraph {
+            nodes: HashMap::from([(
+                "app".to_string(),
+                Project {
+                    targets: HashMap::from([
+                        (
+                            "signal".into(),
+                            target(Some(serde_json::json!({ "signal": true }))),
+                        ),
+                        (
+                            "port".into(),
+                            target(Some(serde_json::json!({ "port": 1 }))),
+                        ),
+                        ("plain".into(), target(None)),
+                        ("e2e".into(), target(None)),
+                        ("other".into(), target(None)),
+                    ]),
+                    ..Default::default()
+                },
+            )]),
+            ..Default::default()
+        };
+        let mut full = TaskGraph {
+            roots: vec![],
+            tasks: Default::default(),
+            dependencies: HashMap::new(),
+            continuous_dependencies: HashMap::new(),
+        };
+        for (id, continuous) in [
+            ("app:e2e", false),
+            ("app:other", false),
+            ("app:signal", true),
+            ("app:port", true),
+            ("app:plain", true),
+        ] {
+            full.tasks.insert(id.into(), task(id, continuous));
+        }
+        full.continuous_dependencies.insert(
+            "app:e2e".into(),
+            vec![
+                edge("app:signal", Some("ready")),
+                edge("app:port", Some("ready")),
+                edge("app:plain", Some("ready")),
+                edge("app:other", None),
+            ],
+        );
+        full.continuous_dependencies
+            .insert("app:other".into(), vec![edge("app:port", Some("ready"))]);
+        let graph = IndexedTaskGraph::from_parts(
+            vec![task("app:e2e", false)],
+            vec![],
+            vec![vec![]],
+            vec![vec![]],
+        )
+        .unwrap();
+
+        let r = Readiness::of(&graph, Some(&full), &project_graph);
+
+        assert_eq!(
+            r.ready_producers["app:e2e"],
+            ["app:signal", "app:port", "app:plain"]
+        );
+        assert!(!r.ready_producers.contains_key("app:other"));
+        assert_eq!(r.probed_producers["app:e2e"], ["app:signal", "app:port"]);
+        assert_eq!(r.probed_producers["app:other"], ["app:port"]);
+        assert_eq!(
+            r.waited_producers,
+            HashSet::from(["app:signal", "app:port", "app:plain"].map(String::from))
+        );
+        assert_eq!(
+            r.ready_url_producers,
+            HashSet::from(["app:signal".to_string()])
+        );
+        // `readyWhen` counts only on a continuous task
+        assert!(r.ready_when(&task("app:signal", false)).is_none());
+        assert!(r.ready_when(&task("app:signal", true)).is_some());
+    }
 
     #[test]
     fn resolves_parallel_as_get_thread_pool_size_does() {

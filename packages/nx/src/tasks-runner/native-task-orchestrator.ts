@@ -58,15 +58,12 @@ import {
   type LifeCycle,
   type TaskResult,
 } from './life-cycle';
-import { readySignalSocketPath } from './readiness/ready-signal-server';
 import {
   DEFAULT_READY_TIMEOUT,
-  getReadyDependencies,
   getReadyProducerIds,
   getReadyWhenConfig,
   getReadyWhenWait,
   InvalidReadyWhenError,
-  mayReportReadyUrl,
   readinessTimeoutError,
 } from './readiness/ready-when';
 import { NativeRunningTask } from './running-tasks/native-running-task';
@@ -225,15 +222,11 @@ export class NativeTaskOrchestrator {
       this.readTaskStatic(taskGraph.tasks[id], !!nativeHashing)
     );
     const producerWaits: Record<string, ProducerWait> = {};
-    const readyUrlProducers: string[] = [];
     const producerIds = Object.values(taskGraph.tasks).flatMap((task) =>
       getReadyProducerIds(task, fullTaskGraph)
     );
     for (const producerId of new Set(producerIds)) {
       producerWaits[producerId] = this.readProducerWait(producerId);
-      if (mayReportReadyUrl(fullTaskGraph.tasks[producerId], projectGraph)) {
-        readyUrlProducers.push(producerId);
-      }
     }
     this.tui = this.tuiEnabled
       ? findLifeCycle(this.options.lifeCycle, AppLifeCycle)
@@ -265,12 +258,12 @@ export class NativeTaskOrchestrator {
         cacheFailures: process.env.NX_CACHE_FAILURES == 'true',
         initiatingTaskIds: initiatingTasks.map((t) => t.id),
         initiatingProject: this.initiatingProject ?? undefined,
-        ...this.readySignalSocket(),
         hashingDeferredTaskIds: [...(hashingDeferredTaskIds ?? [])],
-        probedProducers: getReadyDependencies(fullTaskGraph, projectGraph),
-        fullContinuousDependencies: fullTaskGraph.continuousDependencies,
+        fullTaskGraph:
+          fullTaskGraph === taskGraph
+            ? undefined
+            : toOrchestratorTaskGraph(fullTaskGraph),
         producerWaits,
-        readyUrlProducers,
         readyWhenSchemas: this.readyWhenSchemas,
       },
       nativeHashing?.hasher ?? null,
@@ -689,26 +682,6 @@ export class NativeTaskOrchestrator {
   }
 
   // Rust takes the ready signals of the servers this run starts
-  private readySignalSocket(): {
-    readySignalSocket?: string;
-    readySignalSocketError?: string;
-  } {
-    if (
-      !Object.values(this.taskGraph.tasks).some((task) =>
-        mayReportReadyUrl(task, this.projectGraph)
-      )
-    ) {
-      return {};
-    }
-    try {
-      return { readySignalSocket: readySignalSocketPath() };
-    } catch (e) {
-      return {
-        readySignalSocketError: e instanceof Error ? e.message : String(e),
-      };
-    }
-  }
-
   /** Fixed for the run, and the bulk of every worker's first message */
   private forkJson: { fullTaskGraph?: string; projectGraph?: string } = {};
 
