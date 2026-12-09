@@ -548,6 +548,8 @@ pub struct TaskOrchestrator {
     live_pids: LivePids,
     life_cycles: LifeCycleSet,
     terminal: Option<terminal::Owner>,
+    /// Batches `nextBatch` handed out, until JS runs them
+    batches: RefCell<HashMap<String, BatchGraph>>,
 }
 
 impl TaskOrchestrator {
@@ -609,22 +611,6 @@ impl TaskOrchestrator {
         rx.blocking_recv()
             .map_err(|_| Error::from_reason("The task orchestrator has stopped"))
     }
-}
-
-fn to_batch_graph(o: &Orchestrator, batch: ScheduledBatch) -> anyhow::Result<BatchGraph> {
-    let idxs = |ids: &[String]| {
-        ids.iter()
-            .map(|id| o.task_idx(id))
-            .collect::<anyhow::Result<Vec<_>>>()
-    };
-    Ok(BatchGraph {
-        tasks: idxs(&batch.task_ids)?,
-        roots: idxs(&batch.roots)?,
-        id: batch.id,
-        executor_name: batch.executor_name,
-        dependencies: batch.dependencies,
-        continuous_dependencies: batch.continuous_dependencies,
-    })
 }
 
 #[napi]
@@ -901,6 +887,7 @@ impl TaskOrchestrator {
             live_pids,
             life_cycles,
             terminal: Some(terminal),
+            batches: RefCell::default(),
         })
     }
 
@@ -1026,7 +1013,17 @@ impl TaskOrchestrator {
     /// The next batch the schedule holds, if any
     #[napi]
     pub fn next_batch(&self) -> Result<Option<ScheduledBatch>> {
-        self.run_job_blocking(|o| o.next_batch().map(|b| o.to_native_batch(&b)))
+        let Some((batch, native)) = self.run_job_blocking(|o| {
+            o.next_batch().map(|b| {
+                let native = o.to_native_batch(&b);
+                (b, native)
+            })
+        })?
+        else {
+            return Ok(None);
+        };
+        self.batches.borrow_mut().insert(batch.id.clone(), batch);
+        Ok(Some(native))
     }
 
     #[napi]
@@ -1034,12 +1031,14 @@ impl TaskOrchestrator {
         &self,
         env: &'env Env,
         do_not_skip_cache: bool,
-        batch: ScheduledBatch,
+        batch_id: String,
         group_id: u32,
     ) -> Result<PromiseRaw<'env, Vec<OrchestratorTaskResult>>> {
+        let batch = self.batches.borrow_mut().remove(&batch_id);
         self.run_job(env, move |o| {
             async move {
-                let batch = to_batch_graph(&o, batch)?;
+                let batch =
+                    batch.ok_or_else(|| anyhow::anyhow!("No batch {batch_id} was handed out"))?;
                 let results = o
                     .apply_from_cache_or_run_batch(do_not_skip_cache, batch, group_id as usize)
                     .await?;
