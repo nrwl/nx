@@ -1587,6 +1587,29 @@ describe('CreateDependenciesCache', () => {
     expect(await cache.lookup(withProjects({ a: files }))).toBeNull();
   });
 
+  it('should key a result to the file map as it was sent', async () => {
+    const before = () => contextWith([file('a/index.ts')]);
+    const sent = before();
+    await cache.store(before(), dependencies, reads([input]), later(), true, [
+      'fileMap',
+    ]);
+    writeFileSync(input, 'changed');
+    expect(await cache.lookup(sent)).toBeNull();
+
+    sent.fileMap.projectFileMap.a[0].deps = ['b'];
+    cache.pinFileMap(sent);
+    await cache.store(sent, dependencies, reads([input]), later(), false, [
+      'fileMap',
+    ]);
+
+    expect(await cache.lookup(before())).toBeNull();
+    expect(
+      await cache.lookup(
+        contextWith([{ ...file('a/index.ts'), deps: ['b'] } as any])
+      )
+    ).toEqual(dependencies);
+  });
+
   it('should miss when it is asked to process other files', async () => {
     const files = [file('a/index.ts')];
     await cache.store(
