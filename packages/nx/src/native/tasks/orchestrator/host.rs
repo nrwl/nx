@@ -38,6 +38,14 @@ pub trait Host {
     fn display(&self, update: Display<'_>) -> LocalBoxFuture<'_, anyhow::Result<()>>;
 }
 
+/// The `RunningTask` a caller of `startContinuousTask` keeps: each call
+/// resolves once the handle has heard it
+pub trait JsHandle {
+    fn output(&self, output: &str, is_command_header: bool) -> LocalBoxFuture<'_, ()>;
+    /// After its output
+    fn exit(&self, code: i32, terminal_output: &str) -> LocalBoxFuture<'_, ()>;
+}
+
 /// What the TUI and its summary show, set by the orchestrator
 pub enum Display<'a> {
     Statuses(&'a [StatusUpdate]),
@@ -556,37 +564,6 @@ impl HostCalls<'_> {
         status: TaskReadiness,
     ) -> anyhow::Result<()> {
         self.0.display(Display::Readiness { task_id, status }).await
-    }
-
-    /// A chunk for the `onOutput` callbacks of a JS handle to a task
-    pub async fn continuous_output(
-        &self,
-        task_id: &str,
-        output: &str,
-        is_command_header: bool,
-    ) -> anyhow::Result<()> {
-        self.call_unit(
-            "continuousOutput",
-            json!({ "taskId": task_id, "output": output, "isCommandHeader": is_command_header }),
-        )
-        .await
-    }
-
-    /// A JS handle's exit, after its output
-    pub async fn continuous_exit(
-        &self,
-        task_id: &str,
-        code: i32,
-        terminal_output: &str,
-    ) -> anyhow::Result<()> {
-        self.call_unit(
-            "continuousOutput",
-            json!({
-                "taskId": task_id,
-                "exit": { "code": code, "terminalOutput": terminal_output },
-            }),
-        )
-        .await
     }
 
     // endregion
