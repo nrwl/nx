@@ -33,6 +33,7 @@ import { isPermissionDenied } from '../../../utils/permission-errors';
 import { SOCKET_REFUSED_EXIT_CODE } from '../../../utils/socket-refused-exit-code';
 import { isSandbox } from '../../../utils/is-sandbox';
 import { ANALYTICS_INPUTS_ENV } from '../../../analytics/analytics-inputs';
+import { recordFieldReads } from './field-reads';
 import { REPO_KEY_ENV } from '../../../utils/workspace-id';
 import { PACKAGE_MANAGER_ENV } from '../../../utils/host-value';
 import '../../../utils/perf-logging';
@@ -111,22 +112,6 @@ function markTrace(kind: 'begin' | 'end', traceId: string | undefined) {
   if (traceId && process.env.FSTRACE_OUT) {
     appendFileSync(process.env.FSTRACE_OUT, `!${kind} ${traceId}\n`);
   }
-}
-
-/** `target`, recording which property names are read or enumerated. */
-function recordFieldReads<T extends object>(target: T, fields: Set<string>): T {
-  return new Proxy(target, {
-    get(t, key, receiver) {
-      if (typeof key === 'string') fields.add(key);
-      return Reflect.get(t, key, receiver);
-    },
-    ownKeys(t) {
-      for (const key of Reflect.ownKeys(t)) {
-        if (typeof key === 'string') fields.add(key);
-      }
-      return Reflect.ownKeys(t);
-    },
-  });
 }
 
 /**

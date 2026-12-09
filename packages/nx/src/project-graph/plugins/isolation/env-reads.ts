@@ -44,7 +44,9 @@ let installed = false;
 /**
  * Records `process.env` reads until `stop()`. Enumerating `process.env` counts
  * as reading all of it. Reads by child processes are not seen here; the tracer
- * reports the children instead.
+ * reports the children instead. `process.env` becomes a Proxy, which only a
+ * Proxy can record reads of missing variables through, so a plugin that passes
+ * it to `structuredClone` or `postMessage` as is fails.
  */
 export function recordEnvReads(): EnvReadRecorder {
   if (!installed) {
