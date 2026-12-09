@@ -25,6 +25,7 @@ use super::subscription::{SubscriptionKind, Subscriptions};
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 /// How to start a daemon.
+#[napi(object, js_name = "NativeDaemonLauncher")]
 #[derive(Debug, Clone)]
 pub struct DaemonLauncher {
     pub program: PathBuf,
