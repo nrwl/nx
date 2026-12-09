@@ -15,7 +15,7 @@ export const yargsResetCommand: CommandModule<
 > = {
   command: 'reset',
   describe:
-    'Clears cached Nx artifacts and metadata about the workspace and shuts down the Nx Daemon.',
+    'Clears cached Nx artifacts and metadata about the workspace and shuts down the Nx Daemon. A full reset also removes shared data in ~/.nx left by workspaces no longer checked out anywhere.',
   aliases: ['clear-cache'],
   builder: (yargs) =>
     linkToNxDevAndExamples(yargs, 'reset')

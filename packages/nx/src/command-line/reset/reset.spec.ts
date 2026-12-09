@@ -1,6 +1,7 @@
 const invoke = vi.fn();
 const getCloudClient = vi.fn();
 const rmSync = vi.fn();
+const pruneSharedDataRoots = vi.fn();
 
 vi.mock('node:fs', () => ({
   rmSync: (...args: unknown[]) => rmSync(...args),
@@ -37,6 +38,13 @@ vi.mock('../../utils/package-manager', () => ({
   removeStaleTempInstallDirectories: () => {},
 }));
 vi.mock('../../utils/workspace-root', () => ({ workspaceRoot: '/ws' }));
+vi.mock('../../utils/shared-data-roots', () => ({
+  pruneSharedDataRoots: (...args: unknown[]) => pruneSharedDataRoots(...args),
+}));
+vi.mock('../../utils/nx-tmp-dir', () => ({
+  NX_HOME_TMP_DIR: '/home/me/.nx',
+  homeDirIsDistinctFromSharedTmp: () => true,
+}));
 vi.mock('../../utils/cache-directory', () => ({
   cacheDir: '/cache',
   workspaceDataDirectory: '/ws/.nx/workspace-data',
@@ -59,6 +67,7 @@ describe('nx reset', () => {
   beforeEach(() => {
     invoke.mockReset();
     rmSync.mockReset();
+    pruneSharedDataRoots.mockReset();
     getCloudClient.mockReset();
     getCloudClient.mockResolvedValue({
       invoke,
@@ -101,6 +110,7 @@ describe('nx reset', () => {
       'Removed the cache directory',
       'Removed the workspace data directory',
       'Removed stale temporary package installs',
+      'Removed shared data of deleted workspaces',
       'Cleaned up the Nx Cloud client',
       'Removed the installed Nx Cloud client',
     ]);
@@ -113,6 +123,27 @@ describe('nx reset', () => {
     expect(stepSucceeded.mock.calls.map(([text]) => text)).toEqual([
       'Removed the cache directory',
     ]);
+    expect(pruneSharedDataRoots).not.toHaveBeenCalled();
+  });
+
+  it('only resets the Nx Cloud client for --onlyCloud', async () => {
+    invoke.mockResolvedValue(undefined);
+
+    await resetHandler({ onlyCloud: true });
+
+    expect(stepSucceeded.mock.calls.map(([text]) => text)).toEqual([
+      'Cleaned up the Nx Cloud client',
+      'Removed the installed Nx Cloud client',
+    ]);
+    expect(pruneSharedDataRoots).not.toHaveBeenCalled();
+  });
+
+  it('reclaims shared data of deleted workspaces on a full reset', async () => {
+    invoke.mockResolvedValue(undefined);
+
+    await resetHandler({});
+
+    expect(pruneSharedDataRoots).toHaveBeenCalledWith('/home/me/.nx');
   });
 
   it('records a failed Nx Cloud cleanup, still removes the installed client and exits 1', async () => {
