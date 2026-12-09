@@ -14,7 +14,11 @@ import { appendFileSync, existsSync, mkdirSync } from 'fs';
 import { ProgressTopic } from '../utils/progress-topics';
 import { nxVersion } from '../utils/versions';
 import { EmitLogLevel } from './message-types/streaming-messages';
-import { sendEmitLogMessageToTopic } from './server/client-socket-context';
+import {
+  getTasksExecutionClient,
+  sendEmitLogMessageToSocket,
+  sendEmitLogMessageToTopic,
+} from './server/client-socket-context';
 import {
   DAEMON_DIR_FOR_CURRENT_WORKSPACE,
   DAEMON_OUTPUT_LOG_FILE,
@@ -71,6 +75,29 @@ class DaemonLogger {
     level: EmitLogLevel = 'log'
   ) {
     sendEmitLogMessageToTopic(topic, message, level);
+  }
+
+  /**
+   * Sends a line that a task execution hook wrote to the client that
+   * asked for the hooks of the run `id`, so it surfaces in that client's
+   * terminal and in no other.
+   *
+   * Falls back to writing into the daemon log when that client is not
+   * registered, for instance after it disconnected.
+   *
+   * Must only be invoked from inside the Nx daemon process.
+   */
+  logToTasksExecutionClient(
+    id: string,
+    message: string,
+    level: EmitLogLevel = 'log'
+  ) {
+    const socket = getTasksExecutionClient(id);
+    if (!socket) {
+      console[level](message);
+      return;
+    }
+    sendEmitLogMessageToSocket(socket, message, level);
   }
 
   private writeToFile(message: string) {

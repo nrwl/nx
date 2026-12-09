@@ -1,3 +1,4 @@
+import type { Socket } from 'net';
 import type { PreTasksExecutionContext } from '../../project-graph/plugins/public-api';
 import type { MaybeStubbedPostTasksExecutionContext } from '../../project-graph/plugins/task-results-stub';
 import {
@@ -5,10 +6,16 @@ import {
   runPreTasksExecution,
   shouldRunPostTasksExecution,
 } from '../../project-graph/plugins/tasks-execution-hooks';
+import {
+  registerTasksExecutionClient,
+  unregisterTasksExecutionClient,
+} from './client-socket-context';
 
 export async function handleRunPreTasksExecution(
-  context: PreTasksExecutionContext
+  context: PreTasksExecutionContext,
+  socket: Socket
 ) {
+  registerTasksExecutionClient(context.id, socket);
   try {
     const envs = await runPreTasksExecution(context);
     return {
@@ -20,11 +27,15 @@ export async function handleRunPreTasksExecution(
       error: e,
       description: `Error when running preTasksExecution.`,
     };
+  } finally {
+    unregisterTasksExecutionClient(context.id, socket);
   }
 }
 export async function handleRunPostTasksExecution(
-  context: MaybeStubbedPostTasksExecutionContext
+  context: MaybeStubbedPostTasksExecutionContext,
+  socket: Socket
 ) {
+  registerTasksExecutionClient(context.id, socket);
   try {
     await runPostTasksExecution(context);
     return {
@@ -36,6 +47,8 @@ export async function handleRunPostTasksExecution(
       error: e,
       description: `Error when running postTasksExecution.`,
     };
+  } finally {
+    unregisterTasksExecutionClient(context.id, socket);
   }
 }
 export async function handleShouldRunPostTasksExecution() {

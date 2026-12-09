@@ -1,5 +1,16 @@
+import type { Socket } from 'net';
 import type { MockInstance } from 'vitest';
 import { serverLogger } from '../logger';
+import { EMIT_LOG } from '../message-types/streaming-messages';
+import { sendMessage } from '../socket-utils';
+import {
+  registerTasksExecutionClient,
+  unregisterTasksExecutionClient,
+} from './client-socket-context';
+
+vi.mock('../socket-utils', () => ({
+  sendMessage: vi.fn(),
+}));
 
 vi.mock('../../utils/versions', async () => ({
   ...(await vi.importActual('../../utils/versions')),
@@ -67,6 +78,49 @@ describe('serverLogger', () => {
         ['[NX vNX_VERSION Daemon Server] - 2021-10-11T17:18:45.980Z - [WATCHER]: Watching stopped'],
         ['[NX vNX_VERSION Daemon Server] - 2021-10-11T17:18:45.980Z - Server stopped'],
       ]);
+    });
+  });
+
+  describe('logToTasksExecutionClient()', () => {
+    const socket = {} as Socket;
+
+    beforeEach(() => {
+      global.NX_DAEMON = true;
+      consoleLogSpy.mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      delete global.NX_DAEMON;
+      unregisterTasksExecutionClient('run-id', socket);
+    });
+
+    it('should send the line to the client that asked for the hooks of the run', () => {
+      const otherSocket = {} as Socket;
+      registerTasksExecutionClient('run-id', socket);
+      registerTasksExecutionClient('other-run-id', otherSocket);
+
+      serverLogger.logToTasksExecutionClient('run-id', 'hook output', 'error');
+
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      expect(sendMessage).toHaveBeenCalledWith(
+        socket,
+        { type: EMIT_LOG, message: 'hook output', level: 'error' },
+        expect.any(Function)
+      );
+      unregisterTasksExecutionClient('other-run-id', otherSocket);
+    });
+
+    it('should write the line to the daemon log when no client is registered for the run', () => {
+      const consoleErrorSpy = vi
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+
+      serverLogger.logToTasksExecutionClient('run-id', 'hook output');
+      serverLogger.logToTasksExecutionClient('run-id', 'hook error', 'error');
+
+      expect(consoleLogSpy).toHaveBeenCalledWith('hook output');
+      expect(consoleErrorSpy).toHaveBeenCalledWith('hook error');
+      expect(sendMessage).not.toHaveBeenCalled();
     });
   });
 });

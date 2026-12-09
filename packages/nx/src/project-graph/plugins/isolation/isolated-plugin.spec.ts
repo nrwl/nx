@@ -1,4 +1,6 @@
 import { EventEmitter } from 'events';
+import { serverLogger } from '../../../daemon/logger';
+import { ProgressTopics } from '../../../utils/progress-topics';
 import { SOCKET_REFUSED_EXIT_CODE } from '../../../utils/socket-refused-exit-code';
 import { waitForSocketConnection } from '../../../utils/wait-for-socket-connection';
 import {
@@ -844,6 +846,75 @@ describe('IsolatedPlugin', () => {
       // Post-task phase
       await plugin.postTasksExecution!({} as any);
       expect(shutdown).toHaveBeenCalledTimes(1); // finally done
+    });
+  });
+
+  describe('log lines from the worker', () => {
+    const emitLog = (notification: object) => {
+      // handleSocketData is an instance field, which Object.create skips.
+      const plugin = new (IsolatedPlugin as any)(
+        'test-plugin',
+        '/mock/root',
+        'test-plugin',
+        '/mock/plugin/path',
+        false
+      );
+      plugin.handleSocketData(
+        Buffer.from(JSON.stringify({ type: 'emitLog', ...notification }))
+      );
+    };
+
+    beforeEach(() => {
+      global.NX_DAEMON = true;
+      vi.spyOn(serverLogger, 'logToClient').mockImplementation(() => {});
+      vi.spyOn(serverLogger, 'logToTasksExecutionClient').mockImplementation(
+        () => {}
+      );
+    });
+
+    afterEach(() => {
+      delete global.NX_DAEMON;
+      vi.restoreAllMocks();
+    });
+
+    it('go to the clients of the graph-construction topic', () => {
+      emitLog({ level: 'warn', message: 'a warning' });
+
+      expect(serverLogger.logToClient).toHaveBeenCalledWith(
+        ProgressTopics.GraphConstruction,
+        'a warning',
+        'warn'
+      );
+      expect(serverLogger.logToTasksExecutionClient).not.toHaveBeenCalled();
+    });
+
+    it('go to the client that asked for the hooks when a task execution hook wrote them', () => {
+      emitLog({
+        level: 'log',
+        message: 'hook output',
+        tasksExecutionId: 'run-id',
+      });
+
+      expect(serverLogger.logToTasksExecutionClient).toHaveBeenCalledWith(
+        'run-id',
+        'hook output',
+        'log'
+      );
+      expect(serverLogger.logToClient).not.toHaveBeenCalled();
+    });
+
+    it('are printed by a host that is not the daemon', () => {
+      delete global.NX_DAEMON;
+      const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+      emitLog({
+        level: 'log',
+        message: 'hook output',
+        tasksExecutionId: 'run-id',
+      });
+
+      expect(consoleLog).toHaveBeenCalledWith('hook output');
+      expect(serverLogger.logToTasksExecutionClient).not.toHaveBeenCalled();
     });
   });
 });

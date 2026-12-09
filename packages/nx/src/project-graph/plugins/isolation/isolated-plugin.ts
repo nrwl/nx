@@ -1062,13 +1062,22 @@ function offeredHooks(loadResult: LoadResultPayload): Hook[] {
 
 // When the host process is the daemon, broadcast the log notification
 // to every client subscribed to the graph-construction topic so the
-// line surfaces in their terminal. When the host is the direct CLI
-// there is no client to notify, so the log line goes straight to
-// stdout/stderr.
+// line surfaces in their terminal. A line from a task execution hook
+// goes to the one client that asked for the hooks. When the host is the
+// direct CLI there is no client to notify, so the log line goes straight
+// to stdout/stderr.
 function handlePluginWorkerNotification(
   notification: PluginWorkerNotification
 ): void {
   if ((global as any).NX_DAEMON) {
+    if (notification.tasksExecutionId) {
+      serverLogger.logToTasksExecutionClient(
+        notification.tasksExecutionId,
+        notification.message,
+        notification.level
+      );
+      return;
+    }
     serverLogger.logToClient(
       ProgressTopics.GraphConstruction,
       notification.message,
