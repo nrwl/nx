@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use napi_derive::napi;
 
 use super::host::TaskStatus;
-use super::output::{Out, parse_status};
+use super::output::{CROSS, Out, parse_status};
 use crate::native::terminal;
 
 #[napi(object)]
@@ -424,7 +424,7 @@ impl TerminalOutput {
             body.push(String::new());
             body.push(format!(
                 "{} {}",
-                out.paint("red", "\u{2716}"),
+                out.paint("red", CROSS),
                 out.command_of(&self.tasks[e.task].id)
             ));
             if let (true, Some(path)) = (e.has_output, &e.log_path) {

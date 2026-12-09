@@ -284,7 +284,7 @@ impl Out {
     fn command_redirect(&mut self, message: &str, status: TaskStatus, note: &str) {
         self.fresh_line();
         let icon = match status {
-            TaskStatus::Stopped => self.paint("cyan", SQUARE_SMALL_FILLED),
+            TaskStatus::Stopped => self.paint("cyan", SQUARE),
             TaskStatus::Failure => self.paint("red", CROSS),
             _ => self.paint("green", TICK),
         };
@@ -305,20 +305,9 @@ impl Out {
 pub(super) const LEFT_PAD: &str = "   ";
 pub(super) const SPACER: &str = "  ";
 pub(super) const EXTENDED_LEFT_PAD: &str = "      ";
-// figures, which draws some plainer on Windows
-pub(super) const TICK: &str = if cfg!(windows) {
-    "\u{221a}"
-} else {
-    "\u{2714}"
-};
-pub(super) const CROSS: &str = if cfg!(windows) { "\u{d7}" } else { "\u{2716}" };
-const SQUARE_SMALL_FILLED: &str = if cfg!(windows) {
-    "\u{25a0}"
-} else {
-    "\u{25fc}"
-};
+pub(super) use crate::native::tui::status_icons::{CROSS, NEXT_TRACK, SQUARE, TICK};
+// figures, which draws it plainer on Windows
 pub(super) const ELLIPSIS: &str = if cfg!(windows) { "..." } else { "\u{2026}" };
-pub(super) const NEXT_TRACK: &str = "\u{23ed}";
 pub(super) const FAILED_TO_PRINT: usize = 5;
 
 pub(super) fn parse_status(status: &str) -> Option<TaskStatus> {
@@ -428,7 +417,7 @@ mod tests {
         assert_eq!(
             written(fold(opened)),
             format!(
-                "{EOL}::group::\u{274c} > batch exec 1{EOL}{EOL}log\nboom{EOL}::endgroup::{EOL}{CROSS}  nx run a:t  {note}{EOL}{SQUARE_SMALL_FILLED}  nx run b:t  {note}{EOL}"
+                "{EOL}::group::\u{274c} > batch exec 1{EOL}{EOL}log\nboom{EOL}::endgroup::{EOL}{CROSS}  nx run a:t  {note}{EOL}{SQUARE}  nx run b:t  {note}{EOL}"
             )
         );
         assert_eq!(
