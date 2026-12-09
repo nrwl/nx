@@ -200,12 +200,14 @@ fn color_supported(
     stdout_is_terminal: bool,
 ) -> bool {
     let has_arg = |flag: &str| args.iter().any(|a| a == flag);
-    !(var("NO_COLOR").is_some() || has_arg("--no-color"))
-        && (var("FORCE_COLOR").is_some()
+    // picocolors 1.1 reads these as truthy: an empty value is unset
+    let set = |name: &str| var(name).is_some_and(|v| !v.is_empty());
+    !(set("NO_COLOR") || has_arg("--no-color"))
+        && (set("FORCE_COLOR")
             || has_arg("--color")
             || cfg!(windows)
             || (stdout_is_terminal && var("TERM").is_none_or(|t| t != "dumb"))
-            || var("CI").is_some())
+            || set("CI"))
 }
 
 fn tui_logging_layer(
@@ -234,14 +236,17 @@ mod tests {
                 terminal,
             )
         };
-        assert!(!colors(&[("NO_COLOR", "")], &[], true));
+        assert!(!colors(&[("NO_COLOR", "1")], &[], true));
+        assert!(colors(&[("NO_COLOR", "")], &[], true));
+        assert_eq!(colors(&[("FORCE_COLOR", "")], &[], false), cfg!(windows));
+        assert_eq!(colors(&[("CI", "")], &[], false), cfg!(windows));
         assert!(!colors(
             &[("NO_COLOR", "1"), ("FORCE_COLOR", "1")],
             &[],
             true
         ));
         assert!(!colors(&[], &["--no-color"], true));
-        // Set at all, even to 0, as picocolors reads it
+        // A non-empty value, even 0, as picocolors 1.1 reads it
         assert!(colors(&[("FORCE_COLOR", "0")], &[], false));
         assert!(colors(&[], &["--color"], false));
         assert!(colors(&[("CI", "true")], &[], false));
