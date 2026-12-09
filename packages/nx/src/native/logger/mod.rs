@@ -6,7 +6,9 @@ use std::fs::create_dir_all;
 use std::io::IsTerminal;
 use tracing::{Event, Level, Subscriber};
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
-use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields, FormattedFields, format};
+use tracing_subscriber::fmt::{
+    FmtContext, FormatEvent, FormatFields, FormattedFields, MakeWriter, format,
+};
 use tracing_subscriber::prelude::*;
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::{EnvFilter, Layer};
@@ -142,7 +144,7 @@ fn initialize_logger() {
     colored::control::set_override(colors);
     let stdout_layer = tracing_subscriber::fmt::layer()
         .with_ansi(colors)
-        .with_writer(std::io::stdout)
+        .with_writer(LogWriter)
         .event_format(NxLogFormatter)
         .with_filter(
             EnvFilter::try_from_env("NX_NATIVE_LOGGING")
@@ -193,6 +195,74 @@ fn initialize_logger() {
     registry.with(file_layer).try_init().ok();
 }
 
+/// stdout, or the terminal's ordered queue while a native orchestrator owns it
+struct LogWriter;
+
+enum LogWrite {
+    Stdout(std::io::Stdout),
+    #[cfg(not(target_arch = "wasm32"))]
+    Queue {
+        stderr: bool,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
+    Nowhere,
+}
+
+impl LogWriter {
+    fn route(&self, _stderr: bool) -> LogWrite {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use crate::native::terminal::{LogRoute, log_route};
+            match log_route() {
+                LogRoute::Stdout => {}
+                LogRoute::Queue => return LogWrite::Queue { stderr: _stderr },
+                LogRoute::Nowhere => return LogWrite::Nowhere,
+            }
+        }
+        LogWrite::Stdout(std::io::stdout())
+    }
+}
+
+impl<'a> MakeWriter<'a> for LogWriter {
+    type Writer = LogWrite;
+
+    fn make_writer(&'a self) -> LogWrite {
+        self.route(false)
+    }
+
+    // Warnings and errors go to stderr in the queue, as `console.warn` and
+    // `console.error` write them
+    fn make_writer_for(&'a self, meta: &tracing::Metadata<'_>) -> LogWrite {
+        self.route(*meta.level() <= Level::WARN)
+    }
+}
+
+impl std::io::Write for LogWrite {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            LogWrite::Stdout(out) => out.write(buf),
+            #[cfg(not(target_arch = "wasm32"))]
+            LogWrite::Queue { stderr } => {
+                crate::native::terminal::send(vec![crate::native::terminal::Piece::Text {
+                    text: buf.to_vec(),
+                    stderr: *stderr,
+                }]);
+                Ok(buf.len())
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            LogWrite::Nowhere => Ok(buf.len()),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            LogWrite::Stdout(out) => out.flush(),
+            #[cfg(not(target_arch = "wasm32"))]
+            _ => Ok(()),
+        }
+    }
+}
+
 /// `picocolors`' `isColorSupported`, as JS's output decides colors
 fn color_supported(
     var: impl Fn(&str) -> Option<std::ffi::OsString>,
@@ -221,6 +291,40 @@ fn tui_logging_layer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_native_orchestrator_s_logs_join_the_terminal_queue_or_the_tui_s_alone() {
+        use crate::native::terminal::{Owner, Piece, capture};
+        let logged = |tui: bool| {
+            capture::sent(|| {
+                let _owner = Owner::new(tui);
+                let layer = tracing_subscriber::fmt::layer()
+                    .with_writer(LogWriter)
+                    .with_ansi(false)
+                    .event_format(NxLogFormatter);
+                tracing::subscriber::with_default(
+                    tracing_subscriber::registry().with(layer),
+                    || {
+                        tracing::warn!("careful");
+                        tracing::info!("hi");
+                    },
+                );
+            })
+        };
+        let text = |text: &str, stderr: bool| Piece::Text {
+            text: text.as_bytes().to_vec(),
+            stderr,
+        };
+        assert_eq!(
+            logged(false),
+            [
+                text("\n> NX careful\n\n", true),
+                text("\n NX  hi\n\n", false)
+            ]
+        );
+        assert_eq!(logged(true), []);
+    }
 
     #[test]
     fn colors_logs_as_picocolors_colors_output() {

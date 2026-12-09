@@ -319,6 +319,7 @@ pub struct TaskOrchestrator {
     jobs: Option<mpsc::UnboundedSender<Job>>,
     live_pids: LivePids,
     life_cycles: LifeCycleSet,
+    terminal: Option<terminal::Owner>,
 }
 
 impl TaskOrchestrator {
@@ -556,6 +557,7 @@ impl TaskOrchestrator {
 
         let task_io = threaded_subscribers();
         let (jobs_tx, mut jobs_rx) = mpsc::unbounded_channel::<Job>();
+        let terminal = terminal::Owner::new(config.tui_enabled);
         std::thread::Builder::new()
             .name("nx-task-orchestrator".into())
             .spawn(move || {
@@ -618,6 +620,7 @@ impl TaskOrchestrator {
             jobs: Some(jobs_tx),
             live_pids,
             life_cycles,
+            terminal: Some(terminal),
         })
     }
 
@@ -866,6 +869,7 @@ impl TaskOrchestrator {
     #[napi]
     pub fn dispose(&mut self) {
         self.jobs = None;
+        self.terminal = None;
     }
 }
 
