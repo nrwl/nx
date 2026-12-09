@@ -1790,13 +1790,11 @@ export interface OrchestratorOptions {
   readySignalSocketError?: string
   hashingDeferredTaskIds: Array<string>
   probedProducers: Record<string, Array<string>>
-  /** `getReadyProducerIds` per task, from the full graph */
-  readyProducers: Record<string, Array<string>>
-  /** `getReadyWhenWait` per producer in `readyProducers` */
+  /** The full task graph's, which an agent's graph may not hold */
+  fullContinuousDependencies: Record<string, Array<TaskGraphEdge>>
+  /** `getReadyWhenWait` per producer a task here waits on */
   producerWaits: Record<string, ProducerWait>
-  /** Producers anything in the full graph waits on */
-  waitedProducers: Array<string>
-  /** Producers in `readyProducers` whose check may report a URL */
+  /** Producers a task here waits on whose check may report a URL */
   readyUrlProducers: Array<string>
   /** The executor schemas the tasks' `readyWhenInputs` name by index */
   readyWhenSchemas: Array<string>

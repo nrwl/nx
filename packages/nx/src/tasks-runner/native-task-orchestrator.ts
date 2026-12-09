@@ -225,7 +225,6 @@ export class NativeTaskOrchestrator {
 
   // Servers Rust runs for callers of `startContinuousTask`, until they exit
   private nativeRunningTasks = new Map<string, NativeRunningTask>();
-  private readonly waitedProducers: Set<string>;
   // Deduplicated, for the readyWhen inputs Rust reads
   private readonly readyWhenSchemas: string[] = [];
   private disposed = false;
@@ -258,25 +257,17 @@ export class NativeTaskOrchestrator {
     const statics = Object.keys(graph.tasks).map((id) =>
       this.readTaskStatic(taskGraph.tasks[id], !!nativeHashing)
     );
-    const readyProducers: Record<string, string[]> = {};
-    for (const task of Object.values(taskGraph.tasks)) {
-      const producerIds = getReadyProducerIds(task, fullTaskGraph);
-      if (producerIds.length > 0) readyProducers[task.id] = producerIds;
-    }
     const producerWaits: Record<string, ProducerWait> = {};
     const readyUrlProducers: string[] = [];
-    for (const producerId of new Set(Object.values(readyProducers).flat())) {
+    const producerIds = Object.values(taskGraph.tasks).flatMap((task) =>
+      getReadyProducerIds(task, fullTaskGraph)
+    );
+    for (const producerId of new Set(producerIds)) {
       producerWaits[producerId] = this.readProducerWait(producerId);
       if (mayReportReadyUrl(fullTaskGraph.tasks[producerId], projectGraph)) {
         readyUrlProducers.push(producerId);
       }
     }
-    // On an agent the waiter may run in another process, outside this graph
-    this.waitedProducers = new Set(
-      Object.values(fullTaskGraph.tasks).flatMap((task) =>
-        getReadyProducerIds(task, fullTaskGraph)
-      )
-    );
     this.tui = this.tuiEnabled
       ? findLifeCycle(this.options.lifeCycle, AppLifeCycle)
       : null;
@@ -312,9 +303,8 @@ export class NativeTaskOrchestrator {
         ...this.readySignalSocket(),
         hashingDeferredTaskIds: [...(hashingDeferredTaskIds ?? [])],
         probedProducers: getReadyDependencies(fullTaskGraph, projectGraph),
-        readyProducers,
+        fullContinuousDependencies: fullTaskGraph.continuousDependencies,
         producerWaits,
-        waitedProducers: [...this.waitedProducers],
         readyUrlProducers,
         readyWhenSchemas: this.readyWhenSchemas,
       },
