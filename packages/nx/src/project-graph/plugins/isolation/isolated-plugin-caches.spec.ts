@@ -262,6 +262,21 @@ describe('IsolatedPlugin caches', () => {
       );
     });
 
+    it('does not hash the file map when results cannot be cached', async () => {
+      mocks.tracing = false;
+      const plugin = await loadPlugin({
+        createNodesPattern: undefined,
+        hasCreateDependencies: true,
+      });
+      mocks.depsLookup.mockResolvedValue(null);
+
+      const sendRequest = await call(plugin);
+
+      expect(sendRequest).toHaveBeenCalled();
+      expect(mocks.depsPin).not.toHaveBeenCalled();
+      expect(mocks.depsStore).not.toHaveBeenCalled();
+    });
+
     it('runs the plugin when createMetadata can read the state it leaves', async () => {
       const plugin = await loadPlugin({
         createNodesPattern: undefined,
