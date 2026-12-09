@@ -49,6 +49,7 @@ jobs:
 `fetch-depth: 0` gives Nx the git history it needs to compare commits.
 On a pull request, Nx compares the branch with `main` (or `defaultBase` in `nx.json`).
 On a push to `main`, `nrwl/nx-set-shas` sets the base to the last commit that passed CI.
+If you switch to Nx Cloud CI later, you don't need `nrwl/nx-set-shas` or `fetch-depth: 0`, because Nx Cloud sets `NX_BASE` and `NX_HEAD` automatically before your first step.
 
 If you don't have a CI workflow yet, generate one:
 
@@ -239,7 +240,7 @@ jobs:
 On other providers, the steps are the same, but the pipeline syntax differs:
 
 - [CI workflow examples](/docs/kb/ci-workflow-examples) has a complete pipeline for CircleCI, GitLab, Azure Pipelines, Jenkins, and Bitbucket Pipelines.
-- [Set the affected base commit in CI](/docs/kb/affected-base-commit) covers how each provider passes `NX_BASE` and `NX_HEAD`.
+- [Set the affected base commit in CI](/docs/kb/affected-base-commit) covers how Nx Cloud CI and each external provider pass `NX_BASE` and `NX_HEAD`.
 - For self-healing CI, use the GitLab, Azure, or Bitbucket tab in [add self-healing CI](#add-self-healing-ci).
 
 To see Nx Cloud run results on each merge or pull request, connect [GitLab](/docs/guides/nx-cloud/source-control-integration/gitlab), [Bitbucket](/docs/guides/nx-cloud/source-control-integration/bitbucket), or [Azure DevOps](/docs/guides/nx-cloud/source-control-integration/azure-devops).
