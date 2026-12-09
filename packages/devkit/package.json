@@ -50,47 +50,12 @@
       "internal-testing-utils/mock-prettier": [
         "dist/internal-testing-utils/mock-prettier.d.ts"
       ],
-      "executors": [
-        "dist/goldens/executors.d.ts"
+      "internals/*": [
+        "dist/internals/*.d.ts"
       ],
-      "generators": [
-        "dist/goldens/generators.d.ts"
-      ],
-      "graph-plugins": [
-        "dist/goldens/graph-plugins.d.ts"
-      ],
-      "project-graph": [
-        "dist/goldens/project-graph.d.ts"
-      ],
-      "utils": [
-        "dist/goldens/utils.d.ts"
-      ],
-      "workspace": [
-        "dist/goldens/workspace.d.ts"
-      ],
-      "internals/executors": [
-        "dist/internals/executors.d.ts"
-      ],
-      "internals/generators": [
-        "dist/internals/generators.d.ts"
-      ],
-      "internals/graph-plugins": [
-        "dist/internals/graph-plugins.d.ts"
-      ],
-      "internals/js": [
-        "dist/internals/js.d.ts"
-      ],
-      "internals/project-graph": [
-        "dist/internals/project-graph.d.ts"
-      ],
-      "internals/release": [
-        "dist/internals/release.d.ts"
-      ],
-      "internals/utils": [
-        "dist/internals/utils.d.ts"
-      ],
-      "internals/workspace": [
-        "dist/internals/workspace.d.ts"
+      "*": [
+        "dist/goldens/*.d.ts",
+        "*"
       ]
     }
   },
