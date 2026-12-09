@@ -30,7 +30,7 @@ use crate::native::workspace::outputs_tracking::OutputFile;
 use super::graph::{IndexedTaskGraph, TaskIdx};
 use super::hashing::TaskHashing;
 use super::host::{
-    CachedTask, HashedTask, Host, HostCalls, PostRun, RecordedOutputs, RemoteCacheKind,
+    CachedTask, ForkJson, HashedTask, Host, HostCalls, PostRun, RecordedOutputs, RemoteCacheKind,
     StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
 };
 use super::life_cycles::{EndedTask, now_ms};
@@ -121,8 +121,6 @@ pub struct BatchWorker {
     pub argv: Vec<String>,
     /// `getEnvVariablesForBatchProcess`
     pub env: HashMap<String, String>,
-    /// The project graph, as JSON
-    pub project_graph: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -294,7 +292,7 @@ pub struct Orchestrator {
     /// run-commands' `envFile`s, for plans made here
     env_files: RefCell<DotEnvFiles>,
     /// The pruned full task graph's JSON, which every fork's message carries
-    fork_task_graph: RefCell<Option<SharedJson>>,
+    fork_json: RefCell<HashMap<ForkJson, SharedJson>>,
     pid: u32,
     /// Batch workers not yet reaped, which cleanup kills
     batch_pids: LivePids,
@@ -349,7 +347,7 @@ impl Orchestrator {
             hashing,
             task_envs: Arc::new(task_envs),
             env_files,
-            fork_task_graph: RefCell::default(),
+            fork_json: RefCell::default(),
             pid: std::process::id(),
             batch_pids: LivePids::default(),
             wake: Notify::new(),

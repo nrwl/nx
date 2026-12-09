@@ -873,8 +873,6 @@ export interface BatchWorkerOptions {
   argv: Array<string>
   /** `getEnvVariablesForBatchProcess` */
   env: Record<string, string>
-  /** The project graph, as JSON */
-  projectGraph: string
 }
 
 /** What `put` copied into the cache. */

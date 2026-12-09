@@ -731,7 +731,7 @@ export class NativeTaskOrchestrator {
   }
 
   /** Fixed for the run, and the bulk of every worker's first message */
-  private forkJson: { fullTaskGraph?: string } = {};
+  private forkJson: { fullTaskGraph?: string; projectGraph?: string } = {};
 
   // As the schedule decides from `--batch` and `NX_BATCH_MODE`
   private mayBatch(preferBatch: boolean) {
@@ -752,8 +752,12 @@ export class NativeTaskOrchestrator {
           (entry): entry is [string, string] => entry[1] !== undefined
         )
       ),
-      projectGraph: JSON.stringify(this.projectGraph),
     };
+  }
+
+  /** The project graph batch workers get, as JSON */
+  private projectGraphJson() {
+    return (this.forkJson.projectGraph ??= JSON.stringify(this.projectGraph));
   }
 
   /** The pruned full task graph forked executors get, as JSON */
@@ -1119,7 +1123,10 @@ export class NativeTaskOrchestrator {
       }
     },
 
-    forkTaskGraph: async () => this.fullTaskGraphJson(),
+    forkJson: async ({ key }: { key: 'fullTaskGraph' | 'projectGraph' }) =>
+      key === 'projectGraph'
+        ? this.projectGraphJson()
+        : this.fullTaskGraphJson(),
 
     sendToParent: async ({ message }: { message: string }) => {
       process.send?.(JSON.parse(message));

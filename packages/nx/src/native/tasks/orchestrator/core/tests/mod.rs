@@ -806,7 +806,8 @@ impl Host for FakeHost {
                     self.set_hashes.borrow_mut().extend(hashes.iter().cloned());
                     Value::Null
                 }
-                "forkTaskGraph" => json!(r#"{"g":1}"#),
+                "forkJson" if payload["key"] == "projectGraph" => json!(r#"{"p":1}"#),
+                "forkJson" => json!(r#"{"g":1}"#),
                 "continuousOutput" => {
                     tokio::time::sleep(self.chunk_delay).await;
                     Value::Null
@@ -1830,7 +1831,6 @@ fn batch_worker(script: &str) -> super::BatchWorker {
     super::BatchWorker {
         argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
         env: HashMap::from([("PATH".into(), std::env::var("PATH").unwrap_or_default())]),
-        project_graph: r#"{"p":1}"#.into(),
     }
 }
 

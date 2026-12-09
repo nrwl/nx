@@ -290,6 +290,14 @@ pub struct BatchFold<'a> {
     pub redirects: Vec<(&'a str, TaskStatus)>,
 }
 
+/// What `forkJson` builds: the pruned full task graph, or a batch worker's project graph
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub enum ForkJson {
+    FullTaskGraph,
+    ProjectGraph,
+}
+
 /// Rust's start and end for a batch task, or only the end of a task Rust stopped
 #[derive(Serialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -492,9 +500,9 @@ impl HostCalls<'_> {
         self.0.display(Display::EstimatedTimings(timings)).await
     }
 
-    /// The pruned full task graph's JSON, which a fork's message carries
-    pub async fn fork_task_graph(&self) -> anyhow::Result<String> {
-        self.call("forkTaskGraph", json!({})).await
+    /// JSON a fork's message carries, which JS builds on first use
+    pub async fn fork_json(&self, key: ForkJson) -> anyhow::Result<String> {
+        self.call("forkJson", json!({ "key": key })).await
     }
 
     /// Writes a planned task's or a batch worker's output to the terminal

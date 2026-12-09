@@ -7,7 +7,7 @@ use std::rc::Rc;
 use crate::native::tasks::types::TaskGraphEdge;
 
 use super::super::graph::{IndexedTaskGraph, TaskIdx};
-use super::super::host::{BatchFork, EdgePayload, TaskResult, TaskStatus};
+use super::super::host::{BatchFork, EdgePayload, ForkJson, TaskResult, TaskStatus};
 use super::super::schedule::ScheduledBatch;
 use super::super::terminal::Entry;
 use super::Orchestrator;
@@ -465,17 +465,17 @@ impl Orchestrator {
         let Some(worker) = &self.config.batch_worker else {
             anyhow::bail!("Nx did not ready {} to run as a batch", batch.id);
         };
-        let full_task_graph = self
-            .fork_task_graph()
-            .await
-            .map_err(|e| anyhow::anyhow!(e))?;
+        let (full_task_graph, project_graph) = futures::try_join!(
+            self.fork_json(ForkJson::FullTaskGraph),
+            self.fork_json(ForkJson::ProjectGraph)
+        )
+        .map_err(|e| anyhow::anyhow!(e))?;
         let task_graph = batch
             .task_graph_json(&self.graph, |t| self.statics[t].batch_task_json.clone())
             .map_err(|e| anyhow::anyhow!(e))?;
         let message = format!(
-            r#"{{"type":0,"executorName":{},"projectGraph":{},"batchTaskGraph":{task_graph},"fullTaskGraph":{full_task_graph}}}"#,
+            r#"{{"type":0,"executorName":{},"projectGraph":{project_graph},"batchTaskGraph":{task_graph},"fullTaskGraph":{full_task_graph}}}"#,
             serde_json::to_string(&batch.executor_name)?,
-            worker.project_graph,
         );
         let mut env = worker.env.clone();
         env.insert("NX_FORKED_TASK_EXECUTOR".into(), "true".into());

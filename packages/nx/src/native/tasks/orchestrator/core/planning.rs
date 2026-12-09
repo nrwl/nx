@@ -60,7 +60,7 @@ impl Orchestrator {
             },
             false => None,
         };
-        let graph = match self.fork_task_graph().await {
+        let graph = match self.fork_json(ForkJson::FullTaskGraph).await {
             Ok(graph) => graph,
             Err(e) => return thrown(e),
         };
@@ -117,21 +117,21 @@ impl Orchestrator {
             .then(|| self.graph.tasks[task].target.project.clone())
     }
 
-    /// `forkTaskGraph`, asked once
-    pub(super) fn fork_task_graph(self: &Rc<Self>) -> SharedJson {
-        if let Some(graph) = self.fork_task_graph.borrow().clone() {
-            return graph;
+    /// `forkJson`, asked once per key
+    pub(super) fn fork_json(self: &Rc<Self>, key: ForkJson) -> SharedJson {
+        if let Some(json) = self.fork_json.borrow().get(&key) {
+            return json.clone();
         }
         let this = Rc::clone(self);
-        let graph = self.shared(async move {
+        let json = self.shared(async move {
             this.calls()
-                .fork_task_graph()
+                .fork_json(key)
                 .await
                 .map(Rc::new)
                 .map_err(|e| e.to_string())
         });
-        *self.fork_task_graph.borrow_mut() = Some(graph.clone());
-        graph
+        self.fork_json.borrow_mut().insert(key, json.clone());
+        json
     }
 
     /// The env `runTask` starts a task with, which pipes its output while
