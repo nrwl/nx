@@ -113,7 +113,7 @@ function markTrace(kind: 'begin' | 'end', traceId: string | undefined) {
   }
 }
 
-/** `target`, recording which of its own properties are read or enumerated. */
+/** `target`, recording which property names are read or enumerated. */
 function recordFieldReads<T extends object>(target: T, fields: Set<string>): T {
   return new Proxy(target, {
     get(t, key, receiver) {
