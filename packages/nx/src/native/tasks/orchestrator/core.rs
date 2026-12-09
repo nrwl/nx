@@ -301,7 +301,7 @@ pub struct Orchestrator {
     task_envs: Arc<TaskEnvs>,
     /// run-commands' `envFile`s, for plans made here
     env_files: RefCell<DotEnvFiles>,
-    /// The pruned full task graph's JSON, which every fork's message carries
+    /// What `forkJson` returned for each key, asked once per run
     fork_json: RefCell<HashMap<ForkJson, SharedJson>>,
     pid: u32,
     /// Batch workers not yet reaped, which cleanup kills
