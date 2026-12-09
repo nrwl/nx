@@ -417,13 +417,10 @@ impl HostCalls<'_> {
         status: TaskStatus,
         terminal_output: &str,
     ) -> anyhow::Result<()> {
-        self.print_task_terminal_outputs(&[TaskResult {
-            task_id: task_id.to_string(),
-            status,
-            code: status.code(),
-            terminal_output: Some(terminal_output.to_string()),
-        }])
-        .await
+        let output =
+            json!({ "taskId": task_id, "status": status, "terminalOutput": terminal_output });
+        self.call_unit("printTaskTerminalOutput", json!({ "outputs": [output] }))
+            .await
     }
 
     /// `printTaskTerminalOutput` for each, in order, in one round trip
