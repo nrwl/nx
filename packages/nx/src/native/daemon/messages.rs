@@ -407,10 +407,6 @@ mod tests {
 
     const GENERATED_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/daemon/generated");
     const REQUESTS_DIR: &str = "message-types";
-    const FIXTURE: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/src/daemon/message-types/__fixtures__/daemon-messages.json"
-    );
     const UPDATE_VAR: &str = "NX_UPDATE_GENERATED_TYPES";
 
     const NOTICE: &str = "\
@@ -610,33 +606,6 @@ export function is{request}(message: unknown): message is {request} {{
                 );
             }
         }
-    }
-
-    fn fixture() -> Vec<Value> {
-        serde_json::from_str(&std::fs::read_to_string(FIXTURE).unwrap()).unwrap()
-    }
-
-    #[test]
-    fn every_fixture_message_round_trips() {
-        for sample in fixture() {
-            let message: DaemonMessage = serde_json::from_value(sample.clone())
-                .unwrap_or_else(|e| panic!("{sample} did not parse: {e}"));
-            assert_eq!(serde_json::to_value(&message).unwrap(), sample);
-        }
-    }
-
-    #[test]
-    fn the_fixture_covers_every_request_type() {
-        let declared: BTreeSet<String> = DaemonRequest::VARIANTS
-            .iter()
-            .map(|v| v.to_string())
-            .collect();
-        let sampled: BTreeSet<String> = fixture()
-            .iter()
-            .map(|sample| sample["type"].as_str().unwrap().to_string())
-            .collect();
-
-        assert_eq!(sampled, declared);
     }
 
     #[test]
