@@ -185,9 +185,9 @@ npx nx-cloud auth login [nx-cloud-url]
 
 **Arguments:**
 
-| Argument         | Type   | Description |
-| ---------------- | ------ | ----------- |
-| `<nx-cloud-url>` | string |             |
+| Argument         | Type   | Description                                                   |
+| ---------------- | ------ | ------------------------------------------------------------- |
+| `<nx-cloud-url>` | string | The Nx Cloud instance to log in to (default: the workspace's) |
 
 **Options:**
 
@@ -202,6 +202,13 @@ Log in to Nx Cloud by approving a code in the browser, and store the login local
 - [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-login](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-login)
 - [https://nx.dev/ci/recipes/security/personal-access-tokens](https://nx.dev/ci/recipes/security/personal-access-tokens)
 
+**Examples:**
+
+```shell
+npx nx-cloud auth login
+npx nx-cloud auth login https://nx-cloud.example.com
+```
+
 #### `nx-cloud auth status`
 
 Show your Nx Cloud login status.
@@ -214,9 +221,9 @@ npx nx-cloud auth status [nx-cloud-url]
 
 **Arguments:**
 
-| Argument         | Type   | Description |
-| ---------------- | ------ | ----------- |
-| `<nx-cloud-url>` | string |             |
+| Argument         | Type   | Description                                                           |
+| ---------------- | ------ | --------------------------------------------------------------------- |
+| `<nx-cloud-url>` | string | The Nx Cloud instance to check (default: every login on this machine) |
 
 Report which Nx Cloud instance you are logged in to, as whom, and with which kind of credential (OAuth or a Personal Access Token), without logging in.
 
@@ -232,6 +239,13 @@ verified (as the exit code), logins: [{ nxCloudUrl, verified, credential? (oauth
 
 - [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-login](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-login)
 
+**Examples:**
+
+```shell
+npx nx-cloud auth status
+npx nx-cloud auth status https://nx-cloud.example.com --json
+```
+
 #### `nx-cloud auth logout`
 
 Revoke your Nx Cloud login and remove it locally.
@@ -244,9 +258,9 @@ npx nx-cloud auth logout [nx-cloud-url] [--all]
 
 **Arguments:**
 
-| Argument         | Type   | Description |
-| ---------------- | ------ | ----------- |
-| `<nx-cloud-url>` | string |             |
+| Argument         | Type   | Description                                                          |
+| ---------------- | ------ | -------------------------------------------------------------------- |
+| `<nx-cloud-url>` | string | The Nx Cloud instance to log out of (default: the only stored login) |
 
 **Options:**
 
@@ -261,6 +275,14 @@ With one stored login, logs out of it. With several, pass the URL of one instanc
 **Docs:**
 
 - [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-logout](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-logout)
+
+**Examples:**
+
+```shell
+npx nx-cloud auth logout
+npx nx-cloud auth logout https://nx-cloud.example.com
+npx nx-cloud auth logout --all
+```
 
 #### `nx-cloud auth configure`
 
@@ -283,6 +305,13 @@ npx nx-cloud auth configure --personal-access-token=<token> [--nx-cloud-url=<url
 
 - [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-configure](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-configure)
 - [https://nx.dev/ci/recipes/security/personal-access-tokens](https://nx.dev/ci/recipes/security/personal-access-tokens)
+
+**Examples:**
+
+```shell
+npx nx-cloud auth configure --personal-access-token=<token>
+npx nx-cloud auth configure --personal-access-token=<token> --nx-cloud-url=https://nx-cloud.example.com
+```
 
 <!-- vale on -->
 <!-- nx-cloud-cli:end auth -->
@@ -581,6 +610,14 @@ outdated (--check only) or failed.
 
 Exit codes: 0 when every agent found has the plugin or was not selected; 1 when an install failed, when an agent named with `--agents` is not installed, when `--check` found an agent without the plugin, when the Nx Cloud could not be reached, or when pointing an agent at the MCP server failed or (`--check`) is still to do.
 
+**Examples:**
+
+```shell
+npx nx-cloud agents
+npx nx-cloud agents --agents claude,codex --no-interactive
+npx nx-cloud agents --check
+```
+
 <!-- vale on -->
 <!-- nx-cloud-cli:end agents -->
 
@@ -631,6 +668,14 @@ completedAt, url}], truncated}.
 
 Exit codes: 0 when the list was printed, even when it is empty; 1 on any error.
 
+**Examples:**
+
+```shell
+npx nx-cloud pipeline list
+npx nx-cloud pipeline list --branch main --status failed --since 7d
+npx nx-cloud pipeline list --sha HEAD --limit 5
+```
+
 #### `nx-cloud pipeline get`
 
 Print the status of a CI pipeline.
@@ -643,9 +688,9 @@ npx nx-cloud pipeline get [pipeline]
 
 **Arguments:**
 
-| Argument     | Type   | Description |
-| ------------ | ------ | ----------- |
-| `<pipeline>` | string |             |
+| Argument     | Type   | Description                                                                                         |
+| ------------ | ------ | --------------------------------------------------------------------------------------------------- |
+| `<pipeline>` | string | A pipeline id, or an Nx Cloud URL with `/cipes/<id>` in it (default: the current commit's pipeline) |
 
 **Options:**
 
@@ -687,6 +732,14 @@ stderr has one {"error": ...} or {"log": ...} record per line.
 
 Exit codes: 0 when the status was printed, whatever the pipeline's outcome; 1 on any error, including no pipeline found.
 
+**Examples:**
+
+```shell
+npx nx-cloud pipeline get
+npx nx-cloud pipeline get --branch main
+npx nx-cloud pipeline get https://cloud.nx.app/cipes/64b8f0c2e4a1d2f3a4b5c6d7
+```
+
 #### `nx-cloud pipeline wait`
 
 Wait for a CI pipeline to finish, then print its status.
@@ -699,9 +752,9 @@ npx nx-cloud pipeline wait [pipeline]
 
 **Arguments:**
 
-| Argument     | Type   | Description |
-| ------------ | ------ | ----------- |
-| `<pipeline>` | string |             |
+| Argument     | Type   | Description                                                                                         |
+| ------------ | ------ | --------------------------------------------------------------------------------------------------- |
+| `<pipeline>` | string | A pipeline id, or an Nx Cloud URL with `/cipes/<id>` in it (default: the current commit's pipeline) |
 
 **Options:**
 
@@ -753,6 +806,14 @@ stderr has one {"error": ...} or {"log": ...} record per line.
 
 Exit codes: 0 when the pipeline succeeded; 1 when it failed or was canceled, when `--until` failed-run stopped at a failed run, when the wait reached `--timeout`, and on any error, including no pipeline found. The status is printed in every case but an error.
 
+**Examples:**
+
+```shell
+npx nx-cloud pipeline wait
+npx nx-cloud pipeline wait --until failed-run --timeout 1800
+npx nx-cloud pipeline wait 64b8f0c2e4a1d2f3a4b5c6d7 --until self-healing-terminal
+```
+
 #### `nx-cloud pipeline logs`
 
 Save the logs of a pipeline's failed tasks.
@@ -766,9 +827,9 @@ npx nx-cloud pipeline logs --run <runId> [options]
 
 **Arguments:**
 
-| Argument     | Type   | Description |
-| ------------ | ------ | ----------- |
-| `<pipeline>` | string |             |
+| Argument     | Type   | Description                                                                                         |
+| ------------ | ------ | --------------------------------------------------------------------------------------------------- |
+| `<pipeline>` | string | A pipeline id, or an Nx Cloud URL with `/cipes/<id>` in it (default: the current commit's pipeline) |
 
 **Options:**
 
@@ -805,6 +866,14 @@ failed tasks than the command reads (500 per run).
 
 Exit codes: 0 success; 1 on any error, including any log that could not be saved (listed in errors).
 
+**Examples:**
+
+```shell
+npx nx-cloud pipeline logs
+npx nx-cloud pipeline logs --branch main --tail 50
+npx nx-cloud pipeline logs --run <runId> --output ./ci-logs
+```
+
 #### `nx-cloud pipeline rerun`
 
 Rerun a CI pipeline that Nx Cloud CI ran.
@@ -817,9 +886,9 @@ npx nx-cloud pipeline rerun [pipeline]
 
 **Arguments:**
 
-| Argument     | Type   | Description |
-| ------------ | ------ | ----------- |
-| `<pipeline>` | string |             |
+| Argument     | Type   | Description                                                                                         |
+| ------------ | ------ | --------------------------------------------------------------------------------------------------- |
+| `<pipeline>` | string | A pipeline id, or an Nx Cloud URL with `/cipes/<id>` in it (default: the current commit's pipeline) |
 
 **Options:**
 
@@ -856,6 +925,14 @@ attempt's, absent when it has none. stderr has one {"error": ...} or
 
 Exit codes: 0 when the new attempt has a pipeline; 1 when it ended without one or had none after 60 seconds, and on any error, including a refused rerun. The result is printed in every case but an error.
 
+**Examples:**
+
+```shell
+npx nx-cloud pipeline rerun 64b8f0c2e4a1d2f3a4b5c6d7
+npx nx-cloud pipeline rerun --branch main
+npx nx-cloud pipeline rerun --yes
+```
+
 #### `nx-cloud pipeline cancel`
 
 Cancel a CI pipeline that Nx Cloud CI runs.
@@ -868,9 +945,9 @@ npx nx-cloud pipeline cancel [pipeline]
 
 **Arguments:**
 
-| Argument     | Type   | Description |
-| ------------ | ------ | ----------- |
-| `<pipeline>` | string |             |
+| Argument     | Type   | Description                                                                                         |
+| ------------ | ------ | --------------------------------------------------------------------------------------------------- |
+| `<pipeline>` | string | A pipeline id, or an Nx Cloud URL with `/cipes/<id>` in it (default: the current commit's pipeline) |
 
 **Options:**
 
@@ -901,6 +978,14 @@ already finished.
 
 Exit codes: 0 when Nx Cloud took the request, also for a pipeline that had already finished; 1 on any error, including a refused cancel.
 
+**Examples:**
+
+```shell
+npx nx-cloud pipeline cancel 64b8f0c2e4a1d2f3a4b5c6d7
+npx nx-cloud pipeline cancel --branch feature/login
+npx nx-cloud pipeline cancel --yes
+```
+
 #### `nx-cloud pipeline approve`
 
 Approve and start a CI pipeline that waits for approval.
@@ -913,9 +998,9 @@ npx nx-cloud pipeline approve [pipeline]
 
 **Arguments:**
 
-| Argument     | Type   | Description |
-| ------------ | ------ | ----------- |
-| `<pipeline>` | string |             |
+| Argument     | Type   | Description                                                                                         |
+| ------------ | ------ | --------------------------------------------------------------------------------------------------- |
+| `<pipeline>` | string | A pipeline id, or an Nx Cloud URL with `/cipes/<id>` in it (default: the current commit's pipeline) |
 
 **Options:**
 
@@ -947,6 +1032,13 @@ ciExecution: {id, links: {self, jobs}}}. stderr has one {"error": ...} or
 
 Exit codes: 0 when Nx Cloud recorded the approval; 1 on any error, including a refused approval.
 
+**Examples:**
+
+```shell
+npx nx-cloud pipeline approve 64b8f0c2e4a1d2f3a4b5c6d7
+npx nx-cloud pipeline approve --branch 1234
+```
+
 #### `nx-cloud pipeline task`
 
 Read the tasks of a CI pipeline.
@@ -964,9 +1056,9 @@ npx nx-cloud pipeline task list --run <runId> [options]
 
 **Arguments:**
 
-| Argument     | Type   | Description |
-| ------------ | ------ | ----------- |
-| `<pipeline>` | string |             |
+| Argument     | Type   | Description                                                                                         |
+| ------------ | ------ | --------------------------------------------------------------------------------------------------- |
+| `<pipeline>` | string | A pipeline id, or an Nx Cloud URL with `/cipes/<id>` in it (default: the current commit's pipeline) |
 
 **Options:**
 
@@ -1005,6 +1097,14 @@ was longer than the command reads (500 tasks per run, 500 runs per group).
 
 Exit codes: 0 when the list was printed, even when it is empty; 1 on any error, including no pipeline found.
 
+**Examples:**
+
+```shell
+npx nx-cloud pipeline task list --status failed
+npx nx-cloud pipeline task list 64b8f0c2e4a1d2f3a4b5c6d7 --cache cache-miss
+npx nx-cloud pipeline task list --run <runId> --retried --attempts
+```
+
 ##### `nx-cloud pipeline task get`
 
 Print one task of a run.
@@ -1017,10 +1117,10 @@ npx nx-cloud pipeline task get <runId> <taskId> [options]
 
 **Arguments:**
 
-| Argument   | Type   | Description |
-| ---------- | ------ | ----------- |
-| `<runId>`  | string | Required.   |
-| `<taskId>` | string | Required.   |
+| Argument   | Type   | Description                                                               |
+| ---------- | ------ | ------------------------------------------------------------------------- |
+| `<runId>`  | string | The runId of the task, from pipeline get or pipeline task list. Required. |
+| `<taskId>` | string | The id of the task, such as app:test:production. Required.                |
 
 **Options:**
 
@@ -1041,6 +1141,13 @@ params, hash, cacheable, continuous, assets: [{type, url}]}}.
 
 Exit codes: 0 success; 1 on any error, including HTTP 404 when the run has no such task.
 
+**Examples:**
+
+```shell
+npx nx-cloud pipeline task get <runId> app:test:production
+npx nx-cloud pipeline task get <runId> app:build --batch <batchId>
+```
+
 ##### `nx-cloud pipeline task logs`
 
 Print the full log of one task.
@@ -1053,10 +1160,10 @@ npx nx-cloud pipeline task logs <runId> <taskId> [options]
 
 **Arguments:**
 
-| Argument   | Type   | Description |
-| ---------- | ------ | ----------- |
-| `<runId>`  | string | Required.   |
-| `<taskId>` | string | Required.   |
+| Argument   | Type   | Description                                                               |
+| ---------- | ------ | ------------------------------------------------------------------------- |
+| `<runId>`  | string | The runId of the task, from pipeline get or pipeline task list. Required. |
+| `<taskId>` | string | The id of the task, such as app:test:production. Required.                |
 
 **Options:**
 
@@ -1081,6 +1188,13 @@ Logs are decrypted automatically when they are stored encrypted. The key is read
 With `--output`: {logs: [{runId, taskId, file, bytes, decrypted, tail?}], errors: []}.
 
 Exit codes: 0 success; 1 on any error.
+
+**Examples:**
+
+```shell
+npx nx-cloud pipeline task logs <runId> app:test:production
+npx nx-cloud pipeline task logs <runId> app:test:production --attempt 0 --output test.log
+```
 
 #### `nx-cloud pipeline fix`
 
@@ -1113,9 +1227,9 @@ npx nx-cloud pipeline fix get <fix>
 
 **Arguments:**
 
-| Argument | Type   | Description |
-| -------- | ------ | ----------- |
-| `<fix>`  | string | Required.   |
+| Argument | Type   | Description                                                               |
+| -------- | ------ | ------------------------------------------------------------------------- |
+| `<fix>`  | string | The fix's id: selfHealing.fix.id in the output of pipeline get. Required. |
 
 `<fix>` is the fix's id: selfHealing.fix.id in the output of pipeline get.
 
@@ -1132,6 +1246,12 @@ stderr has one {"error": ...} or {"log": ...} record per line.
 
 Exit codes: 0 success; 1 on any error, such as HTTP 409 when the fix was already applied.
 
+**Examples:**
+
+```shell
+npx nx-cloud pipeline fix get 6a1f3e9b2c4d5e6f7a8b9c0d
+```
+
 ##### `nx-cloud pipeline fix apply`
 
 Has Nx Cloud commit the fix to the pipeline's branch (fix.commitSha)
@@ -1144,9 +1264,9 @@ npx nx-cloud pipeline fix apply <fix>
 
 **Arguments:**
 
-| Argument | Type   | Description |
-| -------- | ------ | ----------- |
-| `<fix>`  | string | Required.   |
+| Argument | Type   | Description                                                               |
+| -------- | ------ | ------------------------------------------------------------------------- |
+| `<fix>`  | string | The fix's id: selfHealing.fix.id in the output of pipeline get. Required. |
 
 **Options:**
 
@@ -1170,6 +1290,14 @@ stderr has one {"error": ...} or {"log": ...} record per line.
 
 Exit codes: 0 success; 1 on any error, such as HTTP 409 when the fix was already applied.
 
+**Examples:**
+
+```shell
+npx nx-cloud pipeline fix apply 6a1f3e9b2c4d5e6f7a8b9c0d
+npx nx-cloud pipeline fix apply 6a1f3e9b2c4d5e6f7a8b9c0d --message "fix(app): update the failing snapshot"
+npx nx-cloud pipeline fix apply 6a1f3e9b2c4d5e6f7a8b9c0d --locally
+```
+
 ##### `nx-cloud pipeline fix reject`
 
 Marks the fix as rejected.
@@ -1182,9 +1310,9 @@ npx nx-cloud pipeline fix reject <fix>
 
 **Arguments:**
 
-| Argument | Type   | Description |
-| -------- | ------ | ----------- |
-| `<fix>`  | string | Required.   |
+| Argument | Type   | Description                                                               |
+| -------- | ------ | ------------------------------------------------------------------------- |
+| `<fix>`  | string | The fix's id: selfHealing.fix.id in the output of pipeline get. Required. |
 
 `<fix>` is the fix's id: selfHealing.fix.id in the output of pipeline get.
 
@@ -1200,6 +1328,12 @@ stderr has one {"error": ...} or {"log": ...} record per line.
 ```
 
 Exit codes: 0 success; 1 on any error, such as HTTP 409 when the fix was already applied.
+
+**Examples:**
+
+```shell
+npx nx-cloud pipeline fix reject 6a1f3e9b2c4d5e6f7a8b9c0d
+```
 
 ##### `nx-cloud pipeline fix rerun`
 
@@ -1213,9 +1347,9 @@ npx nx-cloud pipeline fix rerun <fix>
 
 **Arguments:**
 
-| Argument | Type   | Description |
-| -------- | ------ | ----------- |
-| `<fix>`  | string | Required.   |
+| Argument | Type   | Description                                                               |
+| -------- | ------ | ------------------------------------------------------------------------- |
+| `<fix>`  | string | The fix's id: selfHealing.fix.id in the output of pipeline get. Required. |
 
 `<fix>` is the fix's id: selfHealing.fix.id in the output of pipeline get.
 
@@ -1231,6 +1365,12 @@ stderr has one {"error": ...} or {"log": ...} record per line.
 ```
 
 Exit codes: 0 success; 1 on any error, such as HTTP 409 when the fix was already applied.
+
+**Examples:**
+
+```shell
+npx nx-cloud pipeline fix rerun 6a1f3e9b2c4d5e6f7a8b9c0d
+```
 
 <!-- vale on -->
 <!-- nx-cloud-cli:end pipeline -->
@@ -1274,6 +1414,13 @@ In a workspace connected to Nx Cloud, the commands read the workspace's organiza
 
 Exit codes: 0 when the organization was printed; 1 on any error, such as HTTP 403 when your login cannot read it.
 
+**Examples:**
+
+```shell
+npx nx-cloud org get
+npx nx-cloud org get --org 64b8f0c2e4a1d2f3a4b5c6d7
+```
+
 #### `nx-cloud org usage`
 
 Show an Nx Cloud organization's usage.
@@ -1305,6 +1452,14 @@ In a workspace connected to Nx Cloud, the commands read the workspace's organiza
 JSON output (`--json`; the default for AI agents): the response of /nx-cloud/data/v0/organization/usage, plus url, the Usage page: {organizationId, plan, period: {start, end}, dataAsOf, final, credits | dollars, url}. On a CI plan, dollars, with amounts in US cents: {totalCents, charges: [{meter, label, quantity, unit, unitPrice, amountCents, resourceClass}], allowanceCents, remainingCents, byDay: [{date, totalCents, charges}]}. allowanceCents and remainingCents are on CI_FREE and CI_OSS only. unitPrice is in dollars, as a string that keeps every digit. On any other plan, credits: {total, execution, compute, ai, addOns, allowance: {included, used, remaining, overage}, byResourceClass: [{resourceClass, credits}], byWorkspace: [{id, name, total, ...}], byDay: [{date, total, ...}]}. allowance is absent on Enterprise, whose credits come with the contract, and for prepaid organizations. On Enterprise, execution credits are always 0: the contract counts compute and AI credits only.
 
 Exit codes: 0 when the usage was printed; 1 on any error, such as HTTP 403 when you are not an admin of the organization.
+
+**Examples:**
+
+```shell
+npx nx-cloud org usage
+npx nx-cloud org usage --period previous --daily
+npx nx-cloud org usage --org 64b8f0c2e4a1d2f3a4b5c6d7 --period 2026-06
+```
 
 #### `nx-cloud org workspace`
 
@@ -1344,6 +1499,13 @@ More workspaces may exist than are listed: raise `--limit`, up to 100. For more,
 
 Exit codes: 0 when the list was printed, even when it is empty; 1 on any error.
 
+**Examples:**
+
+```shell
+npx nx-cloud org workspace list
+npx nx-cloud org workspace list --org 64b8f0c2e4a1d2f3a4b5c6d7 --limit 50 --sort asc
+```
+
 <!-- vale on -->
 <!-- nx-cloud-cli:end org -->
 
@@ -1365,9 +1527,9 @@ npx nx-cloud api --describe <operationId | path | link>
 
 **Arguments:**
 
-| Argument | Type   | Description |
-| -------- | ------ | ----------- |
-| `<path>` | string |             |
+| Argument | Type   | Description                                                                            |
+| -------- | ------ | -------------------------------------------------------------------------------------- |
+| `<path>` | string | A Public API path, such as cipes or runs/{runId}/tasks, or a URL on the Nx Cloud host. |
 
 **Options:**
 
@@ -1416,6 +1578,14 @@ Start at /cipes. Follow `links` values instead of building URLs. `409 not_termin
 If a downloaded asset (e.g. a cache artifact) is encrypted, decrypt it with `nx-cloud decrypt-artifact`.
 
 Exit codes: 0 success, 1 usage or network error, 4 client error (4xx), 5 server error (5xx).
+
+**Examples:**
+
+```shell
+npx nx-cloud api cipes -f branch=main -f statuses=FAILED
+npx nx-cloud api runs/{runId}/tasks -p runId=<runId> --pages 3 --format ndjson
+npx nx-cloud api --describe runs/{runId}/tasks
+```
 
 <!-- vale on -->
 <!-- nx-cloud-cli:end api -->
@@ -1887,6 +2057,13 @@ Without a command, runs the rules for your workspace and applies their fixes.
 - [https://nx.dev/ci/enterprise/conformance/configure-conformance-rules-in-nx-cloud](https://nx.dev/ci/enterprise/conformance/configure-conformance-rules-in-nx-cloud)
 - [https://nx.dev/features/powerpack/conformance](https://nx.dev/features/powerpack/conformance)
 
+**Examples:**
+
+```shell
+npx nx-cloud conformance
+npx nx-cloud conformance --printConfig
+```
+
 #### `nx-cloud conformance check`
 
 {% badge text="Experimental CLI" variant="caution" /%}
@@ -1913,6 +2090,13 @@ Runs the rules for your workspace and reports the results, without applying thei
 - [https://nx.dev/ci/enterprise/conformance/configure-conformance-rules-in-nx-cloud](https://nx.dev/ci/enterprise/conformance/configure-conformance-rules-in-nx-cloud)
 - [https://nx.dev/features/powerpack/conformance](https://nx.dev/features/powerpack/conformance)
 
+**Examples:**
+
+```shell
+npx nx-cloud conformance check
+npx nx-cloud conformance check --verbose
+```
+
 #### `nx-cloud conformance publish-rule`
 
 {% badge text="Experimental CLI" variant="caution" /%}
@@ -1927,9 +2111,9 @@ npx nx-cloud conformance publish-rule <rule-directory> [--verbose]
 
 **Arguments:**
 
-| Argument           | Type   | Description |
-| ------------------ | ------ | ----------- |
-| `<rule-directory>` | string |             |
+| Argument           | Type   | Description                      |
+| ------------------ | ------ | -------------------------------- |
+| `<rule-directory>` | string | The directory of the built rule. |
 
 **Options:**
 
@@ -1942,6 +2126,12 @@ Package and publish a single Nx Cloud conformance rule to your organization.
 **Docs:**
 
 - [https://nx.dev/ci/recipes/enterprise/conformance/publish-conformance-rules-to-nx-cloud](https://nx.dev/ci/recipes/enterprise/conformance/publish-conformance-rules-to-nx-cloud)
+
+**Examples:**
+
+```shell
+npx nx-cloud conformance publish-rule dist/conformance-rules/no-default-exports
+```
 
 #### `nx-cloud conformance publish-rules`
 
@@ -1957,9 +2147,9 @@ npx nx-cloud conformance publish-rules <rules-parent-directory> [--verbose]
 
 **Arguments:**
 
-| Argument                   | Type   | Description |
-| -------------------------- | ------ | ----------- |
-| `<rules-parent-directory>` | string |             |
+| Argument                   | Type   | Description                                           |
+| -------------------------- | ------ | ----------------------------------------------------- |
+| `<rules-parent-directory>` | string | A directory with one built rule in each subdirectory. |
 
 **Options:**
 
@@ -1972,6 +2162,12 @@ Package and publish multiple Nx Cloud conformance rules to your organization: ea
 **Docs:**
 
 - [https://nx.dev/ci/recipes/enterprise/conformance/publish-conformance-rules-to-nx-cloud](https://nx.dev/ci/recipes/enterprise/conformance/publish-conformance-rules-to-nx-cloud)
+
+**Examples:**
+
+```shell
+npx nx-cloud conformance publish-rules dist/conformance-rules --verbose
+```
 
 <!-- vale on -->
 <!-- nx-cloud-cli:end conformance -->
@@ -2144,6 +2340,14 @@ Download sandbox reports for tasks that ran on a branch.
 
 - [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-get-io-reports](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-get-io-reports)
 
+**Examples:**
+
+```shell
+npx nx-cloud get sandbox-reports
+npx nx-cloud get sandbox-reports --branch my-feature --fallback-branch main --since 1d
+npx nx-cloud get sandbox-reports --output ./sandbox-reports --include-clean --force
+```
+
 <!-- vale on -->
 <!-- nx-cloud-cli:end get -->
 
@@ -2246,10 +2450,6 @@ Sends feedback on Nx Cloud, this CLI, the Public API or the Nx Cloud MCP server 
 
 It is sent as you, with your own login (npx nx-cloud login) or personal access token, from inside a workspace connected to Nx Cloud; you need to be a member of its organization. A CI access token is not used.
 
-**Examples:**
-
-nx-cloud feedback "pipeline wait never returned after the CIPE finished" `--category` bug `--cipe-id` `<id>` nx-cloud feedback `--message` "I need task durations per branch" `--category` feature-request
-
 **JSON output (`--json`; the default for AI agents):**
 
 ```text
@@ -2257,6 +2457,13 @@ nx-cloud feedback "pipeline wait never returned after the CIPE finished" `--cate
 ```
 
 Exit codes: 0 when the feedback was sent; 1 on any error, such as HTTP 429 when the organization's Public API quota is spent.
+
+**Examples:**
+
+```shell
+npx nx-cloud feedback "pipeline wait never returned after the CIPE finished" --category bug --cipe-id <id>
+npx nx-cloud feedback --message "I need task durations per branch" --category feature-request
+```
 
 <!-- vale on -->
 <!-- nx-cloud-cli:end feedback -->
