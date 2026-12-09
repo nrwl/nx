@@ -37,7 +37,6 @@ import type { NxArgs } from '../utils/command-line-utils';
 import { sharedWorkspaceDataDirectory } from '../utils/db-connection';
 import { signalToCode } from '../utils/exit-codes';
 import { SchemaError } from '../utils/params';
-import { isStaticOutputStyle, printsTaskOutput } from '../utils/output';
 import { readPerfLoggingMode } from '../utils/perf-logging-mode';
 import { workspaceRoot } from '../utils/workspace-root';
 import { isFatalRemoteCacheError, loadRemoteCache } from './cache';
@@ -91,7 +90,6 @@ import {
   getTargetConfigurationForTask,
   getTaskHash,
   hashTaskOverrides,
-  shouldStreamOutput,
   // TODO(v25): remove custom hasher support (NXC-5052).
   getCustomHasher,
 } from './utils';
@@ -232,8 +230,9 @@ export class NativeTaskOrchestrator {
       transformProjectGraphForOrchestrator(projectGraph),
       statics,
       {
-        run: options,
+        options,
         outputStyle: this.resolvedOutputStyle,
+        specifiedOutputStyle: this.specifiedOutputStyle,
         workspaceRoot,
         workspaceDataDirectory,
         sharedWorkspaceDataDirectory:
@@ -250,7 +249,6 @@ export class NativeTaskOrchestrator {
         forkArgv: forkedNodeArgv(this.forkedProcessTaskRunner.cliPath),
         batchWorkerArgv: forkedNodeArgv(workerPath),
         bail: !!bail,
-        tuiEnabled: this.tuiEnabled,
         colorSupported: pc.isColorSupported,
         cacheFailures: process.env.NX_CACHE_FAILURES == 'true',
         initiatingTaskIds: initiatingTasks.map((t) => t.id),
@@ -287,7 +285,6 @@ export class NativeTaskOrchestrator {
       preferBatch: false,
       hasReadyWhenConfig: getReadyWhenConfig(task, this.projectGraph) != null,
       overridesHash: hashTaskOverrides(task),
-      streamOutput: this.streamsOutput(task),
       runCommandsOptions: runCommandsOptionsJson(this.projectGraph, task),
       directOutput: !pipeOutputCapture(
         task,
@@ -310,11 +307,6 @@ export class NativeTaskOrchestrator {
         getExecutorForTask(task, this.projects);
       result.hasBatchImplementation = !!batchImplementationFactory;
       result.preferBatch = !!preferBatch;
-      if (result.hasBatchImplementation && this.mayBatch(!!preferBatch)) {
-        result.batchTaskJson = JSON.stringify(
-          pruneTaskGraph(this.taskGraph).tasks[task.id]
-        );
-      }
       result.readyWhenInputs = this.readyWhenInputs(task, schema);
     } catch (e) {
       result.batchInfoError = errorMessage(e);
@@ -676,16 +668,8 @@ export class NativeTaskOrchestrator {
     }
   }
 
-  // Rust takes the ready signals of the servers this run starts
   /** Fixed for the run, and the bulk of every worker's first message */
   private forkJson: { fullTaskGraph?: string; projectGraph?: string } = {};
-
-  // As the schedule decides from `--batch` and `NX_BATCH_MODE`
-  private mayBatch(preferBatch: boolean) {
-    const mode = process.env.NX_BATCH_MODE;
-    if (this.options.batch === false || mode === 'false') return false;
-    return preferBatch || this.options.batch === true || mode === 'true';
-  }
 
   /** The project graph batch workers get, as JSON */
   private projectGraphJson() {
@@ -706,14 +690,6 @@ export class NativeTaskOrchestrator {
 
   private task(taskId: string): Task {
     return this.taskGraph.tasks[taskId];
-  }
-
-  // `summary` prints log paths, so only a server streams under it
-  private streamsOutput(task: Task) {
-    return isStaticOutputStyle(this.specifiedOutputStyle) ||
-      (!task.continuous && !printsTaskOutput(this.resolvedOutputStyle))
-      ? false
-      : shouldStreamOutput(task, this.initiatingProject);
   }
 
   private printPlannedTaskOutput({

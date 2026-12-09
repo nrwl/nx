@@ -430,24 +430,6 @@ describe('NativeTaskOrchestrator', () => {
 
     expect(JSON.parse(orchestrator.projectGraphJson())).toEqual(projectGraph);
   });
-
-  it('readies a task to batch only where the schedule may batch it', () => {
-    const mayBatch = (batch: boolean | undefined, preferBatch: boolean) =>
-      orchestratorWith({ options: { batch } }).mayBatch(preferBatch);
-
-    expect(mayBatch(undefined, false)).toBe(false);
-    expect(mayBatch(undefined, true)).toBe(true);
-    expect(mayBatch(true, false)).toBe(true);
-    expect(mayBatch(false, true)).toBe(false);
-    vi.stubEnv('NX_BATCH_MODE', 'true');
-    try {
-      expect(mayBatch(undefined, false)).toBe(true);
-      vi.stubEnv('NX_BATCH_MODE', 'false');
-      expect(mayBatch(true, true)).toBe(false);
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
 });
 
 describe('forkedNodeArgv', () => {

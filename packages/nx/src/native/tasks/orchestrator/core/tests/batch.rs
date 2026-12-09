@@ -67,7 +67,7 @@ fn a_batch_worker_gets_its_graphs_the_project_graph_and_its_env() {
                 "continuousDependencies": { "a": [], "b": [] },
                 "roots": ["a"],
             },
-            "fullTaskGraph": { "g": 1 },
+            "fullTaskGraph": { "g": 1, "tasks": { "a": { "id": "a" }, "b": { "id": "b" } } },
         })
     );
     assert_eq!(env, "true\n");

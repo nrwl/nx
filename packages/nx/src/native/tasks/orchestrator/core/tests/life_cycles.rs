@@ -420,7 +420,6 @@ fn estimates_come_from_task_history_not_the_host() {
         fork_message: None,
         direct_output: false,
         ready_when: None,
-        batch_task_json: None,
     }];
     let host = Rc::new(FakeHost::default());
     let asked = Rc::new(RefCell::new(vec![]));

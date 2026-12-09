@@ -1751,9 +1751,11 @@ export interface NxWorkspaceFilesExternals {
 export declare function openUrl(url: string): boolean
 
 export interface OrchestratorOptions {
-  run: RunOptions
+  options: RunOptions
   /** The resolved output style */
   outputStyle: string
+  /** The output style as given */
+  specifiedOutputStyle?: string
   workspaceRoot: string
   /** `workspaceDataDirectory`, the checkout's own */
   workspaceDataDirectory: string
@@ -1773,7 +1775,6 @@ export interface OrchestratorOptions {
   /** `forkedNodeArgv(workerPath)`, which batch workers run */
   batchWorkerArgv: Array<string>
   bail: boolean
-  tuiEnabled: boolean
   /** `picocolors`' `isColorSupported` */
   colorSupported: boolean
   cacheFailures: boolean
@@ -2615,8 +2616,6 @@ export interface TaskStatic {
   commandHash?: string
   /** `getOwnerTargetForTask`, where it found an atomized target group */
   envOwnerTarget?: Array<string>
-  /** Whether its output streams as it comes, for its output style */
-  streamOutput: boolean
   /**
    * The options `runTask` combines for a run-commands task, as JSON, when
    * JSON carries them exactly
@@ -2631,8 +2630,6 @@ export interface TaskStatic {
   directOutput: boolean
   /** What `getReadyWhenInputs` reads, as JSON, with its schema in `readyWhenSchemas` */
   readyWhenInputs?: string
-  /** The task as `pruneTaskGraph` leaves it, as JSON, where it may batch */
-  batchTaskJson?: string
 }
 
 export declare const enum TaskStatus {

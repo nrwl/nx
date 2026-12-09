@@ -900,6 +900,9 @@ impl Host for FakeHost {
                     Value::Null
                 }
                 "forkJson" if payload["key"] == "projectGraph" => json!(r#"{"p":1}"#),
+                "forkJson" if self.batch_worker.is_some() => {
+                    json!(r#"{"g":1,"tasks":{"a":{"id":"a"},"b":{"id":"b"}}}"#)
+                }
                 "forkJson" => json!(r#"{"g":1}"#),
                 "continuousOutput" => {
                     tokio::time::sleep(self.chunk_delay).await;
@@ -1121,7 +1124,6 @@ fn orchestrator(
                     .or_else(|| id.starts_with("fork").then(|| fork_message(id))),
                 direct_output: id.contains("-direct"),
                 ready_when,
-                batch_task_json: Some(format!(r#"{{"id":"{id}"}}"#)),
             }
         })
         .collect();
