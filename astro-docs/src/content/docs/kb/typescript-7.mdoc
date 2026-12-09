@@ -97,7 +97,20 @@ To switch:
 
 When you update to Nx 24.2 with `nx migrate`, a migration changes the `@nx/vite/plugin` option to
 `tsc`.
-It doesn't change the `@nx/js/typescript` option.
+For `@nx/js/typescript`, a migration installs TypeScript 7.0 next to TypeScript 6.0 when your
+workspace is on TypeScript 6.0.
+With the [agentic flow](/docs/features/automate-updating-dependencies#running-the-migrations)
+enabled, the agent then checks which `tsc` each project's tasks run and removes the option when
+every project runs TypeScript 7.0 or later.
+Otherwise, the migration lists the switch in its next steps.
+On Windows, the agent keeps the option and tells you to switch it by hand.
+
+In two cases, the migration skips the agent and lists next steps instead:
+
+- It can't install TypeScript 7.0 safely, so it changes nothing.
+- It changes only declarations outside the root `dependencies`, `devDependencies`, and catalogs,
+  such as a workspace package's `typescript` dependency. `nx migrate` may not install those
+  changes, so install your dependencies before you switch.
 
 The `typecheck` and `build` tasks look for `tsc` in the project's `node_modules/.bin` first, then
 in the `node_modules/.bin` of each parent directory.
