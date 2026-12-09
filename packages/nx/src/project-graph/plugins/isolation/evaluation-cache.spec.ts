@@ -5,6 +5,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -600,6 +601,40 @@ describe('EvaluationCache', () => {
       expect(await cache.lookup(configFiles, context)).toBeNull();
     });
 
+    it('should miss when a probed symlink is pointed elsewhere', async () => {
+      const link = join(dir, 'link.js');
+      symlinkSync(a, link);
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a], [], [], [link]),
+        later(),
+        true
+      );
+      expect(await cache.lookup(configFiles, context)).toEqual(results);
+
+      rmSync(link);
+      symlinkSync(b, link);
+      expect(await cache.lookup(configFiles, context)).toBeNull();
+    });
+
+    it('should miss when the target of a dangling probed symlink appears', async () => {
+      const link = join(dir, 'link.js');
+      const target = join(dir, 'target.js');
+      symlinkSync(target, link);
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a], [], [], [link]),
+        later(),
+        true
+      );
+      writeFileSync(target, '');
+      expect(await cache.lookup(configFiles, context)).toBeNull();
+    });
+
     it('should ignore content changes to a path that was only probed', async () => {
       await cache.store(
         configFiles,
@@ -769,18 +804,20 @@ describe('EvaluationCache', () => {
       configFiles,
       context,
       [...results],
-      t([a]),
+      t([a], [], [pluginCache]),
       later(),
       true
     );
-    await cache.store(
-      configFiles,
-      context,
-      [...results],
-      t([a, pluginCache]),
-      later(),
-      false
-    );
+    expect(
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a, pluginCache]),
+        later(),
+        false
+      )
+    ).toBe(true);
     writeFileSync(pluginCache, '{"rewritten":true}');
     expect(await cache.lookup(configFiles, context)).toEqual(results);
   });
@@ -853,18 +890,20 @@ describe('EvaluationCache', () => {
         configFiles,
         context,
         [...results],
-        t([a]),
+        t([a], [], [pluginCache]),
         later(),
         true
       );
-      await cache.store(
-        configFiles,
-        context,
-        [...results],
-        t([a, pluginCache]),
-        later(),
-        false
-      );
+      expect(
+        await cache.store(
+          configFiles,
+          context,
+          [...results],
+          t([a, pluginCache]),
+          later(),
+          false
+        )
+      ).toBe(true);
       await cache.store(
         configFiles,
         context,
@@ -877,6 +916,98 @@ describe('EvaluationCache', () => {
 
       rmSync(pluginCache);
       expect(cache.canCarryForward()).toBe(false);
+    });
+
+    describe('a plugin cache no recorded call wrote', () => {
+      // Filled by a run this cache did not see: renamed into place, written
+      // where the tracer misses it, or a new file per key.
+      const other = join(dataDir, 'vite-other-key.hash');
+      beforeEach(async () => {
+        await cache.store(
+          configFiles,
+          context,
+          [...results],
+          t([a], [], [pluginCache]),
+          later(),
+          true
+        );
+        writeFileSync(other, '{"filled":"elsewhere"}');
+      });
+      afterEach(() => rmSync(other, { force: true }));
+
+      it('should not store a call that read it', async () => {
+        expect(cache.canCarryForward()).toBe(true);
+        expect(
+          await cache.store(
+            configFiles,
+            context,
+            [...results],
+            t([a, other]),
+            later(),
+            false
+          )
+        ).toBe(false);
+      });
+
+      it('should not store a call that read it, even when the call rewrote it', async () => {
+        expect(
+          await cache.store(
+            configFiles,
+            context,
+            [...results],
+            t([a, other], [], [other]),
+            later(),
+            false
+          )
+        ).toBe(false);
+      });
+
+      it('should not store a call that found it by checking', async () => {
+        expect(
+          await cache.store(
+            configFiles,
+            context,
+            [...results],
+            t([a], [], [], [other]),
+            later(),
+            false
+          )
+        ).toBe(false);
+      });
+
+      it('should store a call that checked for it and then wrote it', async () => {
+        expect(
+          await cache.store(
+            configFiles,
+            context,
+            [...results],
+            t([a], [], [other], [other]),
+            later(),
+            false
+          )
+        ).toBe(true);
+      });
+
+      it('should watch it once a call with plugin caches off wrote it', async () => {
+        await cache.store(
+          configFiles,
+          context,
+          [...results],
+          t([a], [], [pluginCache, other]),
+          later(),
+          true
+        );
+        expect(
+          await cache.store(
+            configFiles,
+            context,
+            [...results],
+            t([a, other]),
+            later(),
+            false
+          )
+        ).toBe(true);
+      });
     });
 
     it('should stop once the entry is forgotten', async () => {

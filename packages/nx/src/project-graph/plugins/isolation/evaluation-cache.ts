@@ -1,9 +1,11 @@
 import {
   type BigIntStats,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -146,13 +148,25 @@ function fingerprint(path: string): string {
   }
 }
 
-/** What the path is, as `stat` reports it: `f`ile, `d`irectory, `o`ther or `-` for absent. */
+/**
+ * What the path is, as `stat` reports it: `f`ile, `d`irectory, `o`ther or `-`
+ * for absent. A symlink adds its target, because resolving it, as `require`
+ * does, reads the link rather than checking it.
+ */
 function existence(path: string): string {
+  let kind: string;
   try {
     const s = statSync(path);
-    return s.isFile() ? 'f' : s.isDirectory() ? 'd' : 'o';
+    kind = s.isFile() ? 'f' : s.isDirectory() ? 'd' : 'o';
   } catch {
-    return '-';
+    kind = '-';
+  }
+  try {
+    return lstatSync(path).isSymbolicLink()
+      ? `${kind}>${readlinkSync(path)}`
+      : kind;
+  } catch {
+    return kind;
   }
 }
 
@@ -196,6 +210,28 @@ function cacheFingerprint(path: string): string | null {
   } catch {
     return '-';
   }
+}
+
+/**
+ * A plugin cache file the call read, or found by checking, that no recorded
+ * call left behind. `canCarryForward` only vouches for the files in
+ * `pluginCaches`, so another file's contents may stand in for reads the entry
+ * never saw.
+ */
+function unrecordedPluginCache(
+  previous: EvaluationEntry,
+  call: CallReads
+): string | undefined {
+  const known = new Set(previous.pluginCaches.map(([path]) => path));
+  const written = new Set(call.writes);
+  const unknown = (path: string) => isPluginCache(path) && !known.has(path);
+  return (
+    call.reads.find((path) => unknown(path) && existence(path)[0] !== 'd') ??
+    call.probes.find(
+      (path) =>
+        unknown(path) && !written.has(path) && existence(path)[0] === 'f'
+    )
+  );
 }
 
 /** Files that change for reasons unrelated to what a plugin computes. */
@@ -663,6 +699,13 @@ export class EvaluationCache {
     const previous = bypassedPluginCaches ? null : this.readEntry();
     if (!bypassedPluginCaches && !previous) {
       // Nothing to carry forward, and plugin caches may have skipped reads.
+      return false;
+    }
+    const unrecorded = previous && unrecordedPluginCache(previous, call);
+    if (unrecorded) {
+      logger.verbose(
+        `[plugin-evaluation-cache] not caching: the plugin used ${unrecorded}, which a call this cache did not record may have filled`
+      );
       return false;
     }
     const paths = new Set<string>();
