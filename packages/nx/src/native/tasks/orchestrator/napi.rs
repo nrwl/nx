@@ -212,7 +212,11 @@ pub struct OrchestratorOptions {
     pub fork_cwd: String,
     /// Set where some task may run in a batch
     pub batch_worker: Option<BatchWorkerOptions>,
-    pub parallel: u32,
+    /// `--parallel` and `--maxParallel` as given, which `getThreadPoolSize` reads
+    #[napi(ts_type = "number | boolean | string")]
+    pub parallel: Option<Either3<f64, bool, String>>,
+    #[napi(ts_type = "number | string")]
+    pub max_parallel: Option<Either<f64, String>>,
     pub bail: bool,
     pub do_not_skip_cache: bool,
     pub capture_stderr: bool,
@@ -320,6 +324,7 @@ pub struct TaskOrchestrator {
     live_pids: LivePids,
     life_cycles: LifeCycleSet,
     terminal: Option<terminal::Owner>,
+    parallel: usize,
 }
 
 impl TaskOrchestrator {
@@ -473,7 +478,7 @@ impl TaskOrchestrator {
             task_processes: register_task_processes
                 .then(|| process_metrics().task_process_registrar()),
             notify_task_pids: options.notify_task_pids,
-            parallel: options.parallel as usize,
+            parallel: discrete_parallel(options.parallel, options.max_parallel),
             bail: options.bail,
             do_not_skip_cache: options.do_not_skip_cache,
             capture_stderr: options.capture_stderr,
@@ -558,6 +563,7 @@ impl TaskOrchestrator {
         let task_io = threaded_subscribers();
         let (jobs_tx, mut jobs_rx) = mpsc::unbounded_channel::<Job>();
         let terminal = terminal::Owner::new(config.tui_enabled);
+        let parallel = config.parallel;
         std::thread::Builder::new()
             .name("nx-task-orchestrator".into())
             .spawn(move || {
@@ -621,6 +627,7 @@ impl TaskOrchestrator {
             live_pids,
             life_cycles,
             terminal: Some(terminal),
+            parallel,
         })
     }
 
@@ -632,15 +639,10 @@ impl TaskOrchestrator {
     /// `run()` between JS's `startCommand` and `endCommand`, after which the
     /// Rust life cycles end
     #[napi]
-    pub fn run<'env>(
-        &self,
-        env: &'env Env,
-        discrete: u32,
-        continuous: u32,
-    ) -> Result<PromiseRaw<'env, RunOutcome>> {
+    pub fn run<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, RunOutcome>> {
         self.run_job(env, move |o| {
             async move {
-                let command_end = o.run(discrete as usize, continuous as usize).await?;
+                let command_end = o.run().await?;
                 let statuses = o
                     .completed_tasks()
                     .into_iter()
@@ -859,6 +861,12 @@ impl TaskOrchestrator {
         })
     }
 
+    /// `--parallel` as `getThreadPoolSize` resolves it
+    #[napi(getter)]
+    pub fn parallel(&self) -> u32 {
+        self.parallel as u32
+    }
+
     /// Kills the children this orchestrator spawned, for a process exit hook
     #[napi]
     pub fn kill_spawned_processes(&self) {
@@ -873,6 +881,29 @@ impl TaskOrchestrator {
     }
 }
 
+/// `getThreadPoolSize`'s `--parallel`: false is 1, and true, empty or unset is
+/// `maxParallel`, or 3. A value that is not a number counts as 3
+fn discrete_parallel(
+    parallel: Option<Either3<f64, bool, String>>,
+    max_parallel: Option<Either<f64, String>>,
+) -> usize {
+    let number = |text: &str| text.trim().parse::<f64>().ok().filter(|n| !n.is_nan());
+    let max = || match max_parallel {
+        Some(Either::A(n)) if n != 0.0 && !n.is_nan() => n,
+        Some(Either::B(text)) if !text.is_empty() => number(&text).unwrap_or(3.0),
+        _ => 3.0,
+    };
+    let parallel = match parallel {
+        Some(Either3::B(false)) => 1.0,
+        Some(Either3::C(text)) if text == "false" => 1.0,
+        None | Some(Either3::B(true)) => max(),
+        Some(Either3::C(text)) if text.is_empty() || text == "true" => max(),
+        Some(Either3::A(n)) => n,
+        Some(Either3::C(text)) => number(&text).unwrap_or(3.0),
+    };
+    parallel as usize
+}
+
 /// `PseudoTerminal.isSupported()` and `NX_NATIVE_COMMAND_RUNNER`, read on the
 /// JS thread, which may still write the env
 fn pty_supported() -> bool {
@@ -881,4 +912,26 @@ fn pty_supported() -> bool {
     (!cfg!(windows) || env_is("NX_WINDOWS_PTY_SUPPORT", "true"))
         && std::io::stdout().is_terminal()
         && !env_is("NX_NATIVE_COMMAND_RUNNER", "false")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_parallel_as_get_thread_pool_size_does() {
+        let text = |t: &str| Some(Either3::C(t.to_string()));
+        assert_eq!(discrete_parallel(Some(Either3::A(5.0)), None), 5);
+        assert_eq!(discrete_parallel(Some(Either3::B(false)), None), 1);
+        assert_eq!(discrete_parallel(text("false"), None), 1);
+        assert_eq!(discrete_parallel(None, None), 3);
+        assert_eq!(discrete_parallel(Some(Either3::B(true)), None), 3);
+        assert_eq!(discrete_parallel(text(""), Some(Either::A(7.0))), 7);
+        assert_eq!(
+            discrete_parallel(text("true"), Some(Either::B("4".into()))),
+            4
+        );
+        assert_eq!(discrete_parallel(None, Some(Either::A(0.0))), 3);
+        assert_eq!(discrete_parallel(text("6"), None), 6);
+    }
 }

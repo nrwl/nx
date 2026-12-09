@@ -203,7 +203,7 @@ fn run_command(
         1,
         false,
     );
-    let ran = block_on(o.run(1, 0)).map(|_| ());
+    let ran = block_on(o.run()).map(|_| ());
     let heard = heard.lock().unwrap().clone();
     (ran, heard)
 }
@@ -217,6 +217,27 @@ fn a_run_starts_and_ends_the_rust_life_cycles_after_js_s_command() {
         heard[heard.len() - 2..],
         ["endCommand ", "end_command"],
         "{heard:?}"
+    );
+}
+
+#[test]
+fn the_runner_s_start_command_hears_get_thread_pool_size_s_counts() {
+    let (host, o) = orchestrator(
+        FakeHost {
+            failing_calls: vec!["init"],
+            ..Default::default()
+        },
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE), ("serve", NONE)],
+        3,
+        false,
+    );
+    let _ = block_on(o.run());
+    assert_eq!(
+        calls_of(&host, "startCommand"),
+        [json!({ "total": 4, "discrete": 3 })]
     );
 }
 

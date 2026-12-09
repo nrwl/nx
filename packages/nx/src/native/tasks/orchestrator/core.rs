@@ -492,12 +492,16 @@ impl Orchestrator {
     /// JS's `startCommand`, init, the loops until done or stopped, cleanup,
     /// then `end_command`. An end that throws wins over the run's error, as
     /// in JS's `finally`
-    pub async fn run(
-        self: &Rc<Self>,
-        discrete: usize,
-        continuous: usize,
-    ) -> anyhow::Result<Option<CommandEnd>> {
-        self.start_command().await?;
+    pub async fn run(self: &Rc<Self>) -> anyhow::Result<Option<CommandEnd>> {
+        // `getThreadPoolSize`
+        let discrete = self.config.parallel;
+        let continuous = self
+            .graph
+            .tasks
+            .iter()
+            .filter(|t| t.is_continuous())
+            .count();
+        self.start_command(discrete + continuous, discrete).await?;
         let ran = std::panic::AssertUnwindSafe(self.run_to_end(discrete, continuous))
             .catch_unwind()
             .await
@@ -545,8 +549,8 @@ impl Orchestrator {
     }
 
     /// JS's `startCommand`, then the Rust life cycles'
-    pub async fn start_command(&self) -> anyhow::Result<()> {
-        self.calls().start_command().await?;
+    pub async fn start_command(&self, total: usize, discrete: usize) -> anyhow::Result<()> {
+        self.calls().start_command(total, discrete).await?;
         if let Some(life_cycles) = &self.config.life_cycles {
             life_cycles.start_command();
         }
