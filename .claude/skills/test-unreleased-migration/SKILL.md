@@ -227,9 +227,12 @@ node -p "require('./migrations.json').migrations.map(m => m.package + ':' + m.na
 
 nx leaves a migration out for one of these reasons:
 
-- The repo does not declare its package in package.json `dependencies` or
-  `devDependencies`, or in nx.json `installation.plugins`. Test it on a repo
-  that does.
+- nx does not update its package. nx updates the packages the repo declares,
+  in package.json `dependencies` or `devDependencies` or in nx.json
+  `installation.plugins`, and the packages an update adds with
+  `addToPackageJson`. Test it on a repo that declares the package.
+- nx has no starting version for its package: the repo does not install it, and
+  `--from` does not name it. Install the repo's dependencies, or pass `--from`.
 - Its `version` is not above the installed version, or above the target.
   `publish-version.mjs` reports both before the publish.
 - Its `requires` is not met in this repo. Report it when the repo should
