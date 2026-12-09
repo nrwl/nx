@@ -1087,7 +1087,10 @@ export class CreateNodesCache extends HookCache<
   CreateNodesResults,
   { configFiles: string[]; projectRoots: string[]; listingHash: string }
 > {
-  /** The entry the last call was answered from or stored as, if any. */
+  /**
+   * The entry the last call was answered from or stored as, if any, or
+   * `'no-config-files'` when nothing matched and no worker ran.
+   */
   stamp: string | null = null;
 
   /**
@@ -1251,14 +1254,38 @@ type DependenciesContextField =
   | 'projects'
   | 'externalNodes';
 
+/**
+ * Every plugin's context is a copy that shares these fields with the build's,
+ * so they are hashed once per build. `fileMap` is not: its deps change as
+ * other plugins finish.
+ */
+function sharedHash<T extends object>(
+  hashes: WeakMap<T, string>,
+  value: T,
+  hash: (value: T) => string
+): string {
+  let result = hashes.get(value);
+  if (result === undefined) {
+    result = hash(value);
+    hashes.set(value, result);
+  }
+  return result;
+}
+const filesToProcessHashes = new WeakMap<FileMap, string>();
+const projectsHashes = new WeakMap<object, string>();
+const externalNodesHashes = new WeakMap<object, string>();
+
 const dependenciesContextFields: Record<
   DependenciesContextField,
   (context: CreateDependenciesContext) => string
 > = {
   fileMap: (context) => fileMapContentHash(context.fileMap),
-  filesToProcess: (context) => filesHash(context.filesToProcess),
-  projects: (context) => hashObject(context.projects),
-  externalNodes: (context) => hashObject(context.externalNodes ?? {}),
+  filesToProcess: (context) =>
+    sharedHash(filesToProcessHashes, context.filesToProcess, filesHash),
+  projects: (context) =>
+    sharedHash(projectsHashes, context.projects, hashObject),
+  externalNodes: (context) =>
+    sharedHash(externalNodesHashes, context.externalNodes ?? {}, hashObject),
 };
 
 /**
@@ -1323,17 +1350,14 @@ function splitProcessedReads(
   return { call: { ...call, reads }, processed };
 }
 
-/** Each workspace file's hash, built once per plugin call. */
-const fileMapHashes = new WeakMap<
-  CreateDependenciesContext,
-  Map<string, string>
->();
+/** Each workspace file's hash, built once per build's file map. */
+const fileMapHashes = new WeakMap<FileMap, Map<string, string>>();
 
 function fileMapHash(
   context: CreateDependenciesContext,
   file: string
 ): string | undefined {
-  let hashes = fileMapHashes.get(context);
+  let hashes = fileMapHashes.get(context.fileMap);
   if (!hashes) {
     const { projectFileMap, nonProjectFiles } = context.fileMap;
     hashes = new Map(
@@ -1341,7 +1365,7 @@ function fileMapHash(
         (data) => [data.file, data.hash]
       )
     );
-    fileMapHashes.set(context, hashes);
+    fileMapHashes.set(context.fileMap, hashes);
   }
   return hashes.get(file);
 }
