@@ -369,7 +369,7 @@ impl Orchestrator {
         redirect_lines: bool,
     ) -> BatchFold<'a> {
         let renders = {
-            let mut st = self.st();
+            let mut st = self.state.borrow_mut();
             let renders = st.batch_fold_renders.entry(batch.id.clone()).or_default();
             *renders += 1;
             *renders
@@ -421,7 +421,8 @@ impl Orchestrator {
         if std::fs::metadata(path).map_or(true, |m| m.len() == 0) {
             return Ok(false);
         }
-        self.st()
+        self.state
+            .borrow_mut()
             .batch_logs
             .push((batch.id.clone(), path.to_string()));
         Ok(true)

@@ -5,7 +5,7 @@ use super::*;
 impl Orchestrator {
     /// Marks the run stopped; running tasks are killed by `cleanup`
     pub fn request_stop(&self) -> bool {
-        let mut st = self.st();
+        let mut st = self.state.borrow_mut();
         if st.stop_requested {
             return false;
         }
@@ -25,7 +25,7 @@ impl Orchestrator {
 
     /// Once per run, whether a signal or the end of `run()` asks first
     pub async fn cleanup(self: &Rc<Self>) -> anyhow::Result<()> {
-        let existing = self.st.borrow().cleanup.clone();
+        let existing = self.state.borrow().cleanup.clone();
         let cleanup = match existing {
             Some(cleanup) => cleanup,
             None => {
@@ -33,7 +33,7 @@ impl Orchestrator {
                 let cleanup = self.shared(async move {
                     this.perform_cleanup().await.map_err(|e| format!("{:#}", e))
                 });
-                self.st().cleanup = Some(cleanup.clone());
+                self.state.borrow_mut().cleanup = Some(cleanup.clone());
                 cleanup
             }
         };
@@ -53,7 +53,7 @@ impl Orchestrator {
         // Taken first: completing them stops unneeded continuous tasks, which
         // would kill these again
         let continuous: Vec<(TaskIdx, ContinuousEntry)> = {
-            let mut st = self.st();
+            let mut st = self.state.borrow_mut();
             for stopping in st.running_discrete.values_mut() {
                 *stopping = true;
             }
@@ -63,7 +63,7 @@ impl Orchestrator {
             continuous
         };
         let running: Vec<TaskIdx> = {
-            let st = self.st.borrow();
+            let st = self.state.borrow();
             // A planned server is running before its entry exists
             let planned = st
                 .continuous_runs
@@ -96,11 +96,17 @@ impl Orchestrator {
         );
         // Killed above; their exits leave their output, unless a grandchild
         // holds the pty open
-        let runs: Vec<SharedUnit> = self.st.borrow().continuous_runs.values().cloned().collect();
+        let runs: Vec<SharedUnit> = self
+            .state
+            .borrow()
+            .continuous_runs
+            .values()
+            .cloned()
+            .collect();
         let _ = tokio::time::timeout(run_commands::CLOSE_AFTER_KILL, join_all(runs)).await;
         // Lets endTasks finish before run() returns
         let exits: Vec<SharedUnit> = self
-            .st
+            .state
             .borrow()
             .discrete_exit_handled
             .values()

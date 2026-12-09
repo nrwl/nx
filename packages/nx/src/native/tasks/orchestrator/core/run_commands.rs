@@ -564,7 +564,10 @@ impl Orchestrator {
             output_watch: RefCell::default(),
             output_wanted: Cell::new(true),
         });
-        self.st().spawned.insert(task, Rc::clone(&handle));
+        self.state
+            .borrow_mut()
+            .spawned
+            .insert(task, Rc::clone(&handle));
         handle
     }
 
@@ -627,7 +630,7 @@ impl Orchestrator {
         // A `readyWhen` match ends the run with commands still running, which
         // a kill still reaches, as in `ParallelRunningTasks`
         if !handle.commands_left() {
-            self.st().spawned.remove(&task);
+            self.state.borrow_mut().spawned.remove(&task);
         }
         outcome
     }
@@ -1387,7 +1390,7 @@ impl Orchestrator {
         task: TaskIdx,
         signal: Option<&Either<String, i32>>,
     ) -> bool {
-        let Some(handle) = self.st.borrow().spawned.get(&task).cloned() else {
+        let Some(handle) = self.state.borrow().spawned.get(&task).cloned() else {
             return false;
         };
         let signal = handle.mark_killed(signal);

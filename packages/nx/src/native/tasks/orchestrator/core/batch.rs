@@ -209,7 +209,7 @@ impl Orchestrator {
         batch: BatchGraph,
         group_id: usize,
     ) -> anyhow::Result<Vec<TaskResult>> {
-        if self.st.borrow().bailed || self.stop_requested() {
+        if self.state.borrow().bailed || self.stop_requested() {
             return Ok(vec![]);
         }
         let task_ids = self.ids(&batch.tasks);
@@ -227,7 +227,7 @@ impl Orchestrator {
         // Each wave restores or runs what it can; what is held back goes again
         let mut results = vec![];
         let mut wave = batch.clone();
-        while !wave.tasks.is_empty() && !self.st.borrow().bailed && !self.stop_requested() {
+        while !wave.tasks.is_empty() && !self.state.borrow().bailed && !self.stop_requested() {
             results.extend(
                 self.run_batch_wave(do_not_skip_cache, &wave, group_id)
                     .await?,
@@ -245,7 +245,7 @@ impl Orchestrator {
         let returned: HashSet<String> = results.iter().map(|r| r.task_id.clone()).collect();
         for &t in &batch.tasks {
             if !returned.contains(self.graph.id(t))
-                && self.st.borrow().completed.get(&t) == Some(&TaskStatus::Skipped)
+                && self.state.borrow().completed.get(&t) == Some(&TaskStatus::Skipped)
             {
                 results.push(TaskResult {
                     task_id: self.id(t),
@@ -259,7 +259,7 @@ impl Orchestrator {
         // Once, after every wave: an earlier status would end the batch in the TUI
         let has_failures = batch.tasks.iter().any(|t| {
             matches!(
-                self.st.borrow().completed.get(t),
+                self.state.borrow().completed.get(t),
                 Some(TaskStatus::Failure | TaskStatus::Skipped)
             )
         });

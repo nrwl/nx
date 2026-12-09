@@ -351,7 +351,7 @@ impl Orchestrator {
         tasks: &[TaskIdx],
     ) -> anyhow::Result<Vec<(TaskIdx, CacheHit)>> {
         let to_query: Vec<TaskIdx> = {
-            let st = self.st.borrow();
+            let st = self.state.borrow();
             tasks
                 .iter()
                 .copied()
@@ -386,7 +386,7 @@ impl Orchestrator {
                 None => misses.push(t),
             }
         }
-        let remote = self.st.borrow().remote.clone();
+        let remote = self.state.borrow().remote.clone();
         match remote {
             _ if misses.is_empty() => {}
             Some(remote) => found.extend(self.remote_cache_hits(&*remote, &misses).await?),
@@ -399,7 +399,7 @@ impl Orchestrator {
                 Some(hit) if self.should_cache_task_result(t, hit.code) => hits.push((t, hit)),
                 _ => {
                     let hash = self.hash(t).expect("queried tasks have hashes");
-                    self.st().cache_missed_hashes.insert(hash);
+                    self.state.borrow_mut().cache_missed_hashes.insert(hash);
                 }
             }
         }
@@ -414,7 +414,7 @@ impl Orchestrator {
         start: Option<(usize, &[TaskIdx])>,
     ) -> anyhow::Result<Vec<TaskResult>> {
         db_cache_enabled(self.config.color_supported, self.config.tui_enabled);
-        let daemon = self.st.borrow().daemon;
+        let daemon = self.state.borrow().daemon;
         let checks: Vec<usize> = (0..hits.len())
             .filter(|&i| {
                 hits[i].1.local.is_some() && !self.graph.tasks[hits[i].0].outputs.is_empty()
@@ -459,7 +459,7 @@ impl Orchestrator {
                 .collect();
             let files = restore_outputs(&self.cache, entries).await?;
             if daemon {
-                let mut st = self.st();
+                let mut st = self.state.borrow_mut();
                 for (&i, files) in copies.iter().zip(files) {
                     if let Some(files) = files {
                         st.output_files.insert(hits[i].0, files);
@@ -493,7 +493,7 @@ impl Orchestrator {
     pub(super) async fn resolve_cached_tasks_bulk(self: &Rc<Self>) -> anyhow::Result<bool> {
         let candidates: Vec<TaskIdx> = {
             let schedule = self.schedule.borrow();
-            let st = self.st.borrow();
+            let st = self.state.borrow();
             schedule
                 .scheduled_tasks()
                 .iter()
@@ -547,7 +547,7 @@ impl Orchestrator {
 
         // scheduleTask for hits resolved before processing could fire it
         let unprocessed: Vec<TaskIdx> = {
-            let st = self.st.borrow();
+            let st = self.state.borrow();
             hits.iter()
                 .map(|(t, _)| *t)
                 .filter(|t| !st.processed.contains_key(t))
@@ -567,7 +567,7 @@ impl Orchestrator {
         &self,
         results: &[TaskResult],
     ) -> anyhow::Result<Vec<CachedTask>> {
-        let remote = self.st.borrow().remote.clone();
+        let remote = self.state.borrow().remote.clone();
         let puts = futures::stream::iter(results).map(|r| async move {
             let t = self.graph.idx(&r.task_id).expect("result of a graph task");
             let terminal_output = r
@@ -586,7 +586,7 @@ impl Orchestrator {
             })
             .await?;
             {
-                let mut st = self.st();
+                let mut st = self.state.borrow_mut();
                 if st.daemon {
                     st.output_files.insert(t, written.files);
                 }

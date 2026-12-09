@@ -223,7 +223,7 @@ fn a_signal_reaches_the_server_here() {
             client.write_all(frame.as_bytes()).await.unwrap();
             logged(host, "publishReadiness serve").await;
             assert_eq!(
-                o.st.borrow().ready_urls.get("serve").map(String::as_str),
+                o.state.borrow().ready_urls.get("serve").map(String::as_str),
                 Some("http://ready.test:1/")
             );
         },
@@ -1030,7 +1030,7 @@ fn a_handle_hears_what_a_ready_when_leaves_until_its_pipes_close() {
         tokio::time::timeout(Duration::from_secs(5), exit)
             .await
             .expect("its commands never ended");
-        assert!(!o.st.borrow().spawned.contains_key(&serve));
+        assert!(!o.state.borrow().spawned.contains_key(&serve));
     });
     let [exit] = handle_exits(&host).try_into().unwrap();
     assert_eq!(exit["code"], 0);
@@ -1150,7 +1150,7 @@ fn a_command_whose_watcher_fails_is_not_killed_by_its_pid_later() {
         tokio::time::timeout(Duration::from_secs(5), exit)
             .await
             .unwrap_or_else(|_| panic!("{:#?}", host.log.borrow()));
-        assert!(!o.st.borrow().spawned.contains_key(&serve));
+        assert!(!o.state.borrow().spawned.contains_key(&serve));
         while !pid_file.exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -1376,7 +1376,10 @@ fn a_server_whose_run_panics_before_it_starts_stops_the_run() {
             .await
             .unwrap_or_else(|_| panic!("{:#?}", host.log.borrow()));
     });
-    assert_eq!(o.st.borrow().panic.as_deref(), Some("wrote echo serving"));
+    assert_eq!(
+        o.state.borrow().panic.as_deref(),
+        Some("wrote echo serving")
+    );
 }
 
 #[test]
@@ -1631,7 +1634,7 @@ fn a_server_holds_its_row_until_it_stops() {
         );
         o.request_stop();
         o.cleanup().await.unwrap();
-        let runs: Vec<_> = o.st.borrow().continuous_runs.values().cloned().collect();
+        let runs: Vec<_> = o.state.borrow().continuous_runs.values().cloned().collect();
         futures::future::join_all(runs).await;
     });
     assert_eq!(
@@ -1679,7 +1682,7 @@ fn a_stop_kills_a_planned_server_still_starting() {
             stop
         );
         ran.expect("the run finishes").unwrap();
-        let runs: Vec<_> = o.st.borrow().continuous_runs.values().cloned().collect();
+        let runs: Vec<_> = o.state.borrow().continuous_runs.values().cloned().collect();
         tokio::time::timeout(Duration::from_secs(3), futures::future::join_all(runs))
             .await
             .expect("its run ends");

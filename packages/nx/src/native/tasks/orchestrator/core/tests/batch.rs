@@ -15,7 +15,7 @@ fn a_batch_stopped_before_its_fork_stops_each_task_at_rust_s_stamp() {
     assert_eq!(results[0].status, TaskStatus::Stopped);
     assert!(o.live_pids().lock().unwrap().is_empty());
     assert!(calls_of(&host, "batchStart").is_empty());
-    let st = o.st.borrow();
+    let st = o.state.borrow();
     assert!(st.times[&0].1.is_some());
     assert!(st.stopped_at.contains(&0));
 }
@@ -123,12 +123,12 @@ fn a_batch_task_s_report_sets_its_times_as_js_does() {
         1,
         false,
     );
-    o.st().times.insert(0, (Some(1.0), Some(2.0)));
+    o.state.borrow_mut().times.insert(0, (Some(1.0), Some(2.0)));
     block_on(o.apply_batch_task_result(
         r#"{"type":1,"task":"a","result":{"success":true,"startTime":5}}"#,
     ))
     .unwrap();
-    assert_eq!(o.st.borrow().times[&0], (Some(5.0), None));
+    assert_eq!(o.state.borrow().times[&0], (Some(5.0), None));
     assert_eq!(
         calls_of(&host, "printTaskTerminalOutput"),
         [json!({ "taskId": "a", "status": "success", "terminalOutput": "" })]
@@ -147,7 +147,7 @@ fn a_batch_task_s_report_sets_its_times_as_js_does() {
     let before = now_ms();
     block_on(o.complete_tasks(vec![(result, None)], 0, false)).unwrap();
     let [ended] = calls_of(&host, "endTasks").try_into().unwrap();
-    let end = o.st.borrow().times[&0]
+    let end = o.state.borrow().times[&0]
         .1
         .expect("an end, stamped as it ended");
     assert!((before..=now_ms()).contains(&end));
@@ -155,7 +155,7 @@ fn a_batch_task_s_report_sets_its_times_as_js_does() {
         ended["times"],
         json!([{ "taskId": "a", "startTime": 5.0, "endTime": end }])
     );
-    assert!(o.st.borrow().reported_times.is_empty());
+    assert!(o.state.borrow().reported_times.is_empty());
 }
 
 #[test]
@@ -262,7 +262,7 @@ fn a_grouped_batch_folds_its_workers_log_above_its_tasks_when_one_failed() {
         renders(&host),
         [render("batch exec 1"), render("batch exec 1:2")].concat()
     );
-    assert_eq!(o.st.borrow().times[&1], (Some(3.0), Some(4.0)));
+    assert_eq!(o.state.borrow().times[&1], (Some(3.0), Some(4.0)));
 }
 
 #[test]
@@ -324,7 +324,7 @@ fn a_batch_stopped_mid_run_stops_each_task_without_the_exit_error() {
         block_on(o.finish_batch(&batch_of(&[0]), ended(None, Some("killed"), &capture))).unwrap();
     assert_eq!(results[0].status, TaskStatus::Stopped);
     assert_eq!(results[0].terminal_output.as_deref(), Some(""));
-    assert_eq!(o.st.borrow().stopped_at.len(), 1);
+    assert_eq!(o.state.borrow().stopped_at.len(), 1);
     let render = renders(&host);
     assert_eq!(render[0]["fold"]["worst"], "stopped");
     assert_eq!(render[0]["fold"]["trailer"], Value::Null);
