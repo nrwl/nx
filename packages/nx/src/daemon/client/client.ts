@@ -14,31 +14,34 @@ import { readNxJson } from '../../config/configuration';
 import { hasNxJson, NxJsonConfiguration } from '../../config/nx-json';
 import { FileData, ProjectGraph } from '../../config/project-graph';
 import { Task, TaskGraph } from '../../config/task-graph';
+import { shareTaskEnvs } from '../message-types/task-envs';
 import type { UltracacheConfigurationVersion } from '../message-types/ultracache-configuration-version';
 import { pruneTaskGraph } from '../../tasks-runner/prune-task-graph';
 import { Hash } from '../../hasher/task-hasher';
 import {
   IS_WASM,
   NxWorkspaceFiles,
+  PluginGlobs,
   TaskOutputs,
   TaskRun,
   TaskTarget,
 } from '../../native';
 import {
-  DaemonProjectGraphError,
+  coerceToError,
+  isDaemonProjectGraphError,
   ProjectGraphError,
 } from '../../project-graph/error-types';
 import { PreTasksExecutionContext } from '../../project-graph/plugins/public-api';
 import type { MaybeStubbedPostTasksExecutionContext } from '../../project-graph/plugins/task-results-stub';
 import { getPluginResolveConditionNodeArgs } from '../../plugins/js/utils/typescript';
-import { preventRecursionInGraphConstruction } from '../../project-graph/project-graph';
+import { preventRecursionInGraphConstruction } from '../../project-graph/prevent-recursion';
 import { ConfigurationSourceMaps } from '../../project-graph/utils/project-configuration/source-maps';
 import {
   describeMessage,
   MessageFramingError,
   parseMessage,
 } from '../../utils/consume-messages-from-socket';
-import { DelayedSpinner } from '../../utils/delayed-spinner';
+import type { DelayedSpinner } from '../../utils/delayed-spinner';
 import { handleImport } from '../../utils/handle-import';
 import { isCI } from '../../utils/is-ci';
 import { isSandbox } from '../../utils/is-sandbox';
@@ -98,7 +101,9 @@ import {
   type HandleGetSyncGeneratorChangesMessage,
 } from '../message-types/get-sync-generator-changes';
 import {
+  GLOB_PLUGIN_FILES,
   HandleGlobMessage,
+  HandleGlobPluginFilesMessage,
   HandleMultiGlobMessage,
 } from '../message-types/glob';
 import {
@@ -119,8 +124,10 @@ import { REGISTER_PROJECT_GRAPH_LISTENER } from '../message-types/register-proje
 import {
   HandlePostTasksExecutionMessage,
   HandlePreTasksExecutionMessage,
+  HandleShouldRunPostTasksExecutionMessage,
   POST_TASKS_EXECUTION,
   PRE_TASKS_EXECUTION,
+  SHOULD_RUN_POST_TASKS_EXECUTION,
 } from '../message-types/run-tasks-execution-hooks';
 import {
   isEmitLogMessage,
@@ -141,7 +148,8 @@ import {
 import {
   DAEMON_DIR_FOR_CURRENT_WORKSPACE,
   DAEMON_OUTPUT_LOG_FILE,
-  isDaemonDisabled,
+  isDaemonDisabledForThisProcess,
+  readDaemonDisabledMarker,
   removeSocketDir,
 } from '../tmp-dir';
 import { connectToDaemonSocket } from '../socket-utils';
@@ -149,7 +157,7 @@ import { sandboxSocketHint } from '../sandbox-socket-hint';
 import { SOCKET_REFUSED_EXIT_CODE } from '../../utils/socket-refused-exit-code';
 import {
   DaemonSocketMessenger,
-  VersionMismatchError,
+  DaemonMismatchError,
 } from './daemon-socket-messenger';
 
 import { getDaemonEnv, getDaemonSpawnEnv } from './daemon-environment';
@@ -159,6 +167,10 @@ type ConnectRefusal = {
   error: NodeJS.ErrnoException;
   socketPath: string;
 };
+
+declare global {
+  var NX_PLUGIN_WORKER: boolean | undefined;
+}
 
 export type UnregisterCallback = () => void;
 export type ChangedFile = {
@@ -219,12 +231,12 @@ export class DaemonClient {
     this.reset();
   }
 
-  private queue: PromisedBasedQueue;
-  private socketMessenger: DaemonSocketMessenger;
+  private queue = new PromisedBasedQueue();
+  private socketMessenger: DaemonSocketMessenger | null = null;
 
-  private currentMessage;
-  private currentResolve;
-  private currentReject;
+  private currentMessage: DaemonMessage | null = null;
+  private currentResolve: ((value: unknown) => void) | null = null;
+  private currentReject: ((reason: unknown) => void) | null = null;
   // Tracks the spinner owned by the in-flight request so streamed
   // progress updates are routed to the caller's spinner instead of
   // mutating the process-wide globalSpinner (which may belong to an
@@ -232,10 +244,11 @@ export class DaemonClient {
   private currentSpinner: DelayedSpinner | null = null;
 
   private _enabled: boolean | undefined;
+  private _disabledMarkerReason: string | undefined;
   private _daemonStatus: DaemonStatus = DaemonStatus.DISCONNECTED;
   private _waitForDaemonReady: Promise<void> | null = null;
-  private _daemonReady: (() => void) | null = null;
-  private _daemonReadyFailed: ((err: Error) => void) | null = null;
+  private _daemonReady: () => void = () => {};
+  private _daemonReadyFailed: ((err: unknown) => void) | null = null;
   // Terminal once set — see `handleConnectionError`.
   private _pluginWorkerConnectionLost: Error | null = null;
 
@@ -264,6 +277,8 @@ export class DaemonClient {
       includeGlobalWorkspaceFiles?: boolean;
       includeDependencies?: boolean;
       allowPartialGraph?: boolean;
+      includeFiles?: string[];
+      excludeFiles?: string[];
     }
   > = new Map();
 
@@ -285,6 +300,7 @@ export class DaemonClient {
 
   enabled() {
     if (this._enabled === undefined) {
+      this._disabledMarkerReason = undefined;
       const useDaemonProcessOption = this.nxJson?.useDaemonProcess;
       const env = process.env.NX_DAEMON;
 
@@ -306,10 +322,13 @@ export class DaemonClient {
       // docker=true,env=true => daemon
       // WASM => no daemon because file watching does not work
       // version mismatch => no daemon because the installed nx version differs from the running one
+
+      // disabled marker,env=undefined => no daemon
+      // disabled marker,env=true => daemon
       if (
         isNxVersionMismatch() ||
         ((isCI() || isDocker()) && env !== 'true') ||
-        isDaemonDisabled() ||
+        isDaemonDisabledForThisProcess() ||
         nxJsonIsNotPresent() ||
         (useDaemonProcessOption === undefined && env === 'false') ||
         (useDaemonProcessOption === true && env === 'false') ||
@@ -324,10 +343,23 @@ export class DaemonClient {
         });
         this._enabled = false;
       } else {
-        this._enabled = true;
+        this._disabledMarkerReason =
+          env === 'true' ? undefined : readDaemonDisabledMarker();
+        this._enabled = this._disabledMarkerReason === undefined;
       }
     }
     return this._enabled;
+  }
+
+  /**
+   * Says why the daemon is off when the on-disk marker is the cause. Kept out
+   * of `enabled()` so `nx reset`, which reads it to clear the marker, stays quiet.
+   */
+  warnIfDisabledByMarker() {
+    this.enabled();
+    if (this._disabledMarkerReason !== undefined) {
+      warnDaemonDisabledByMarker(this._disabledMarkerReason);
+    }
   }
 
   reset() {
@@ -366,7 +398,7 @@ export class DaemonClient {
   // Move out of CONNECTING and surface an error to every caller parked on
   // `_waitForDaemonReady`. Without this, a failure while CONNECTING leaves
   // concurrent callers waiting on a promise that will never settle.
-  private failDaemonReady(err: Error) {
+  private failDaemonReady(err: unknown) {
     this._daemonStatus = DaemonStatus.DISCONNECTED;
     this._daemonReadyFailed?.(err);
   }
@@ -401,7 +433,7 @@ export class DaemonClient {
         sourceMaps: response.sourceMaps,
       };
     } catch (e) {
-      if (e.name === DaemonProjectGraphError.name) {
+      if (isDaemonProjectGraphError(e)) {
         throw ProjectGraphError.fromDaemonProjectGraphError(e);
       } else {
         throw e;
@@ -425,7 +457,7 @@ export class DaemonClient {
     return this.sendToDaemonViaQueue({
       type: 'HASH_TASKS',
       runnerOptions,
-      perTaskEnvs,
+      taskEnvs: shareTaskEnvs(perTaskEnvs),
       ...withoutTaskResults(tasks, taskGraph),
       cwd,
       collectInputs,
@@ -447,7 +479,7 @@ export class DaemonClient {
     return this.sendToDaemonViaQueue({
       type: 'HASH_TASKS_UPFRONT',
       runnerOptions,
-      perTaskEnvs,
+      taskEnvs: shareTaskEnvs(perTaskEnvs),
       ...withoutTaskResults(tasks, taskGraph),
       cwd,
       collectInputs,
@@ -461,6 +493,8 @@ export class DaemonClient {
       includeGlobalWorkspaceFiles?: boolean;
       includeDependencies?: boolean;
       allowPartialGraph?: boolean;
+      includeFiles?: string[];
+      excludeFiles?: string[];
     },
     callback: (
       error: Error | null | 'reconnecting' | 'reconnected' | 'closed',
@@ -508,13 +542,7 @@ export class DaemonClient {
               if (this.handleFileWatcherRegistration(parsedMessage)) return;
               // A delivered message means the stream is healthy again.
               this.fileWatcherFramingFailures = 0;
-              if (parsedMessage?.watcherError) {
-                const error = new WatcherFailedError(
-                  parsedMessage.watcherError
-                );
-                for (const cb of this.fileWatcherCallbacks.values()) {
-                  cb(error, null);
-                }
+              if (this.handleFileWatcherSideChannelMessage(parsedMessage)) {
                 return;
               }
               // Notify all callbacks
@@ -523,7 +551,7 @@ export class DaemonClient {
               }
             } catch (e) {
               for (const cb of this.fileWatcherCallbacks.values()) {
-                cb(e, null);
+                cb(coerceToError(e), null);
               }
             }
           },
@@ -544,7 +572,7 @@ export class DaemonClient {
             this.reconnectFileWatcher();
           },
           (err) => {
-            if (err instanceof VersionMismatchError) {
+            if (err instanceof DaemonMismatchError) {
               for (const cb of this.fileWatcherCallbacks.values()) {
                 cb('closed', null);
               }
@@ -588,7 +616,7 @@ export class DaemonClient {
         clearTimeout(timeout);
         this.fileWatcherRegistrations.delete(callbackId);
       };
-      const fail = (error: Error) => {
+      const fail = (error: unknown) => {
         cleanup();
         this.fileWatcherCallbacks.delete(callbackId);
         this.fileWatcherConfigs.delete(callbackId);
@@ -610,6 +638,9 @@ export class DaemonClient {
         reject: fail,
       });
       try {
+        if (!this.fileWatcherMessenger) {
+          throw new Error('The file watcher connection is not open');
+        }
         this.fileWatcherMessenger.sendMessage({
           type: 'REGISTER_FILE_WATCHER',
           config: this.fileWatcherConfigs.get(callbackId),
@@ -622,15 +653,65 @@ export class DaemonClient {
   }
 
   private handleFileWatcherRegistration(message: any): boolean {
-    if (message?.type !== 'FILE_WATCHER_REGISTERED') return false;
-    this.fileWatcherRegistrations.get(message.registrationId)?.resolve();
-    return true;
+    if (message?.type === 'FILE_WATCHER_REGISTERED') {
+      this.fileWatcherRegistrations.get(message.registrationId)?.resolve();
+      return true;
+    }
+    if (message?.type === 'FILE_WATCHER_REGISTRATION_FAILED') {
+      this.fileWatcherRegistrations
+        .get(message.registrationId)
+        ?.reject(new Error(message.message));
+      return true;
+    }
+    return false;
   }
 
   private rejectFileWatcherRegistrations(error: Error) {
     for (const registration of [...this.fileWatcherRegistrations.values()]) {
       registration.reject(error);
     }
+  }
+
+  /**
+   * Handles the messages that can arrive on a watch socket without being a
+   * file-change notification, and reports whether the message was one of them.
+   *
+   * Besides registration acknowledgements, the watch socket carries three
+   * kinds of traffic: the FILE-WATCH-CHANGED notifications the callbacks exist
+   * for, log lines the daemon wants shown in this terminal (e.g. "your filter
+   * dropped every changed file"), and an error response when the daemon
+   * failed to handle a message. Only the first is a `data` payload — handing
+   * either of the others to the callbacks would have them read
+   * `changedProjects` off the wrong shape.
+   */
+  private handleFileWatcherSideChannelMessage(parsedMessage: any): boolean {
+    if (isEmitLogMessage(parsedMessage)) {
+      console[parsedMessage.level](parsedMessage.message);
+      return true;
+    }
+
+    if (parsedMessage?.watcherError) {
+      const error = new WatcherFailedError(parsedMessage.watcherError);
+      for (const cb of this.fileWatcherCallbacks.values()) {
+        cb(error, null);
+      }
+      return true;
+    }
+
+    if (parsedMessage?.error) {
+      const error =
+        parsedMessage.error instanceof Error
+          ? parsedMessage.error
+          : new Error(
+              parsedMessage.error.message ?? String(parsedMessage.error)
+            );
+      for (const cb of this.fileWatcherCallbacks.values()) {
+        cb(error, null);
+      }
+      return true;
+    }
+
+    return false;
   }
 
   private async reconnectFileWatcher() {
@@ -671,13 +752,13 @@ export class DaemonClient {
         ignoreVersionMismatch: false,
       }));
     } catch (err) {
-      // Version mismatch - pass error to callbacks so they can handle it
+      // Daemon mismatch - pass error to callbacks so they can handle it
       clientLogger.log(
-        `[FileWatcher] Error during reconnection: ${err.message}`
+        `[FileWatcher] Error during reconnection: ${errorMessage(err)}`
       );
       this.fileWatcherReconnecting = false;
       for (const cb of this.fileWatcherCallbacks.values()) {
-        cb(err, null);
+        cb(coerceToError(err), null);
       }
       return;
     }
@@ -706,12 +787,15 @@ export class DaemonClient {
             if (this.handleFileWatcherRegistration(parsedMessage)) return;
             // A delivered message means the stream is healthy again.
             this.fileWatcherFramingFailures = 0;
+            if (this.handleFileWatcherSideChannelMessage(parsedMessage)) {
+              return;
+            }
             for (const cb of this.fileWatcherCallbacks.values()) {
               cb(null, parsedMessage);
             }
           } catch (e) {
             for (const cb of this.fileWatcherCallbacks.values()) {
-              cb(e, null);
+              cb(coerceToError(e), null);
             }
           }
         },
@@ -731,7 +815,7 @@ export class DaemonClient {
           this.reconnectFileWatcher();
         },
         (err) => {
-          if (err instanceof VersionMismatchError) {
+          if (err instanceof DaemonMismatchError) {
             for (const cb of this.fileWatcherCallbacks.values()) {
               cb('closed', null);
             }
@@ -762,7 +846,7 @@ export class DaemonClient {
       this.fileWatcherReconnecting = false;
     } catch (e) {
       // Failed to reconnect - notify as closed
-      clientLogger.log(`[FileWatcher] Reconnection failed: ${e.message}`);
+      clientLogger.log(`[FileWatcher] Reconnection failed: ${errorMessage(e)}`);
       this.fileWatcherReconnecting = false;
       for (const cb of this.fileWatcherCallbacks.values()) {
         cb('closed', null);
@@ -813,7 +897,7 @@ export class DaemonClient {
             }
           } catch (e) {
             for (const cb of this.projectGraphListenerCallbacks.values()) {
-              cb(e, null);
+              cb(coerceToError(e), null);
             }
           }
         },
@@ -829,7 +913,7 @@ export class DaemonClient {
           this.reconnectProjectGraphListener();
         },
         (err) => {
-          if (err instanceof VersionMismatchError) {
+          if (err instanceof DaemonMismatchError) {
             for (const cb of this.projectGraphListenerCallbacks.values()) {
               cb('closed', null);
             }
@@ -899,13 +983,13 @@ export class DaemonClient {
         ignoreVersionMismatch: false,
       }));
     } catch (err) {
-      // Version mismatch - pass error to callbacks so they can handle it
+      // Daemon mismatch - pass error to callbacks so they can handle it
       clientLogger.log(
-        `[ProjectGraphListener] Error during reconnection: ${err.message}`
+        `[ProjectGraphListener] Error during reconnection: ${errorMessage(err)}`
       );
       this.projectGraphListenerReconnecting = false;
       for (const cb of this.projectGraphListenerCallbacks.values()) {
-        cb(err, null);
+        cb(coerceToError(err), null);
       }
       return;
     }
@@ -939,7 +1023,7 @@ export class DaemonClient {
             }
           } catch (e) {
             for (const cb of this.projectGraphListenerCallbacks.values()) {
-              cb(e, null);
+              cb(coerceToError(e), null);
             }
           }
         },
@@ -954,7 +1038,7 @@ export class DaemonClient {
           this.reconnectProjectGraphListener();
         },
         (err) => {
-          if (err instanceof VersionMismatchError) {
+          if (err instanceof DaemonMismatchError) {
             for (const cb of this.projectGraphListenerCallbacks.values()) {
               cb('closed', null);
             }
@@ -983,7 +1067,7 @@ export class DaemonClient {
     } catch (e) {
       // Failed to reconnect - notify as closed
       clientLogger.log(
-        `[ProjectGraphListener] Reconnection failed: ${e.message}`
+        `[ProjectGraphListener] Reconnection failed: ${errorMessage(e)}`
       );
       this.projectGraphListenerReconnecting = false;
       for (const cb of this.projectGraphListenerCallbacks.values()) {
@@ -1030,6 +1114,14 @@ export class DaemonClient {
       type: 'MULTI_GLOB',
       globs,
       exclude,
+    };
+    return this.sendToDaemonViaQueue(message);
+  }
+
+  globPluginFiles(plugins: PluginGlobs[]): Promise<string[][]> {
+    const message: HandleGlobPluginFilesMessage = {
+      type: GLOB_PLUGIN_FILES,
+      plugins,
     };
     return this.sendToDaemonViaQueue(message);
   }
@@ -1176,6 +1268,13 @@ export class DaemonClient {
     return this.sendToDaemonViaQueue(message);
   }
 
+  shouldRunPostTasksExecution(): Promise<boolean> {
+    const message: HandleShouldRunPostTasksExecutionMessage = {
+      type: SHOULD_RUN_POST_TASKS_EXECUTION,
+    };
+    return this.sendToDaemonViaQueue(message);
+  }
+
   async runPostTasksExecution(
     context: MaybeStubbedPostTasksExecutionContext
   ): Promise<void> {
@@ -1243,8 +1342,8 @@ export class DaemonClient {
           resolve({ available: false, refusal: { error: err, socketPath } });
         });
       } catch (err) {
-        if (err instanceof VersionMismatchError) {
-          reject(err); // Let version mismatch bubble up
+        if (err instanceof DaemonMismatchError) {
+          reject(err); // Let a daemon mismatch bubble up
         }
         resolve({ available: false });
       }
@@ -1269,14 +1368,14 @@ export class DaemonClient {
       this._waitForDaemonReady = this.createReadyPromise();
       this._daemonStatus = DaemonStatus.CONNECTING;
 
-      let daemonPid: number | null = null;
+      let daemonPid: number | null | undefined = null;
       try {
         let probe: { available: boolean; refusal?: ConnectRefusal };
         try {
           probe = await this.probeServer();
         } catch (err) {
-          // Version mismatch - treat as server not available, start new one
-          if (err instanceof VersionMismatchError) {
+          // Daemon mismatch - treat as server not available, start new one
+          if (err instanceof DaemonMismatchError) {
             probe = { available: false };
           } else {
             throw err;
@@ -1314,6 +1413,9 @@ export class DaemonClient {
   private async sendWithGraphSpinner<T extends DaemonMessage>(
     messageToDaemon: T
   ): Promise<any> {
+    const { DelayedSpinner } = await handleImport<
+      typeof import('../../utils/delayed-spinner')
+    >('../../utils/delayed-spinner.js', __dirname);
     const spinner = new DelayedSpinner(
       'Calculating the project graph on the Nx Daemon'
     );
@@ -1360,7 +1462,8 @@ export class DaemonClient {
           this._daemonStatus = DaemonStatus.DISCONNECTED;
           this.handleConnectionError(
             daemonProcessException(
-              'Daemon process terminated and closed the connection'
+              'Daemon process terminated and closed the connection',
+              { transient: true }
             )
           );
         }
@@ -1371,7 +1474,7 @@ export class DaemonClient {
         // teardown at the end of this handler the connection stays open and
         // permanently deaf, and the next request waits out the keep-alive.
         if (!err.message) {
-          this.currentReject(daemonProcessException(err.toString()));
+          this.inFlightRequest().reject(daemonProcessException(err.toString()));
           this.socketMessenger?.close();
           return;
         }
@@ -1394,16 +1497,18 @@ export class DaemonClient {
           );
         } else if (err.message.startsWith('connect ECONNREFUSED')) {
           error = daemonProcessException(
-            `A server instance had not been fully shut down. Please try running the command again.`
+            `A server instance had not been fully shut down. Please try running the command again.`,
+            { transient: true }
           );
         } else if (err.message.startsWith('read ECONNRESET')) {
           error = daemonProcessException(
-            `Unable to connect to the daemon process.`
+            `Unable to connect to the daemon process.`,
+            { transient: true }
           );
         } else {
           error = daemonProcessException(err.toString());
         }
-        this.currentReject(error);
+        this.inFlightRequest().reject(error);
         this.socketMessenger?.close();
       }
     );
@@ -1465,7 +1570,7 @@ export class DaemonClient {
       // A new daemon on a different version and an exhausted reconnect are
       // both answers for the in-flight caller; anything else is unexpected
       // and propagates.
-      if (err instanceof VersionMismatchError || err === error) {
+      if (err instanceof DaemonMismatchError || err === error) {
         if (this.currentReject) {
           this.currentReject(err);
         }
@@ -1484,7 +1589,7 @@ export class DaemonClient {
 
   /**
    * Wait for daemon server to be available.
-   * Used for reconnection - throws VersionMismatchError if daemon version differs.
+   * Used for reconnection - throws DaemonMismatchError if the daemon must be replaced.
    */
   private async waitForServerToBeAvailable(options: {
     ignoreVersionMismatch: boolean;
@@ -1504,7 +1609,7 @@ export class DaemonClient {
         try {
           return this.getSocketPath();
         } catch (err) {
-          if (err instanceof VersionMismatchError) {
+          if (err instanceof DaemonMismatchError) {
             if (!options.ignoreVersionMismatch) {
               throw err;
             }
@@ -1579,6 +1684,9 @@ export class DaemonClient {
       this.currentResolve = resolve;
       this.currentReject = reject;
 
+      if (!this.socketMessenger) {
+        throw new Error('The daemon connection is not open');
+      }
       this.socketMessenger.sendMessage(message);
     }).finally(() => {
       clearTimeout(keepAlive);
@@ -1603,15 +1711,29 @@ export class DaemonClient {
     }
   }
 
+  private inFlightRequest() {
+    const message = this.currentMessage;
+    const resolve = this.currentResolve;
+    const reject = this.currentReject;
+    if (!message || !resolve || !reject) {
+      throw new Error('Received a daemon response with no request in flight');
+    }
+    return { message, resolve, reject };
+  }
+
   private handleMessage(serializedResult: Buffer) {
+    const message = this.currentMessage;
+    if (!message) {
+      throw new Error('Received a daemon response with no request in flight');
+    }
     try {
-      performance.mark('result-parse-start-' + this.currentMessage.type);
+      performance.mark('result-parse-start-' + message.type);
       const parsedResult = parseMessage<any>(serializedResult);
-      performance.mark('result-parse-end-' + this.currentMessage.type);
+      performance.mark('result-parse-end-' + message.type);
       performance.measure(
-        'deserialize daemon response - ' + this.currentMessage.type,
-        'result-parse-start-' + this.currentMessage.type,
-        'result-parse-end-' + this.currentMessage.type
+        'deserialize daemon response - ' + message.type,
+        'result-parse-start-' + message.type,
+        'result-parse-end-' + message.type
       );
       // Streaming messages fire side-effects on the client but do not
       // resolve the pending request promise — the daemon can push several
@@ -1626,26 +1748,27 @@ export class DaemonClient {
         console[parsedResult.level](parsedResult.message);
         return;
       }
+      const { resolve, reject } = this.inFlightRequest();
       if (parsedResult.error) {
-        this.currentReject(parsedResult.error);
+        reject(parsedResult.error);
       } else {
         performance.measure(
-          `${this.currentMessage.type} round trip`,
+          `${message.type} round trip`,
           'sendMessageToDaemon-start',
-          'result-parse-end-' + this.currentMessage.type
+          'result-parse-end-' + message.type
         );
 
-        return this.currentResolve(parsedResult);
+        return resolve(parsedResult);
       }
     } catch (e) {
       const endOfResponse = describeMessage(serializedResult, {
         from: 'end',
       });
-      this.currentReject(
+      this.inFlightRequest().reject(
         daemonProcessException(
           [
             'Could not deserialize response from Nx daemon.',
-            `Message: ${e.message}`,
+            `Message: ${errorMessage(e)}`,
             '\n',
             `Received:`,
             endOfResponse,
@@ -1770,10 +1893,17 @@ export class DaemonClient {
         process.kill(pid, 'SIGTERM');
       }
     } catch (err) {
-      if ((err as any).code !== 'ESRCH') {
+      if (
+        !(
+          typeof err === 'object' &&
+          err !== null &&
+          'code' in err &&
+          err.code === 'ESRCH'
+        )
+      ) {
         output.error({
           title:
-            err?.message ||
+            (err instanceof Error && err.message) ||
             'Something unexpected went wrong when stopping the daemon server',
         });
       }
@@ -1784,6 +1914,35 @@ export class DaemonClient {
 }
 
 export const daemonClient = new DaemonClient();
+
+let warnedAboutDisabledMarker = false;
+
+function warnDaemonDisabledByMarker(reason: string) {
+  // A task's stderr is cached with its output, and the command that owns a
+  // plugin worker prints this itself.
+  if (
+    warnedAboutDisabledMarker ||
+    process.env.NX_TASK_TARGET_PROJECT ||
+    global.NX_PLUGIN_WORKER
+  ) {
+    return;
+  }
+  warnedAboutDisabledMarker = true;
+  const [summary] = reason.trim().split('\n');
+  output.warn({
+    title:
+      'Nx Daemon is disabled for this workspace because of an earlier failure, so commands run slower.',
+    bodyLines: [
+      ...(summary ? [`Reason: ${summary}`] : []),
+      'Run "nx reset --only-daemon" to turn it back on, or set NX_DAEMON=true to use it regardless.',
+    ],
+  });
+}
+
+/** Exported for tests: the warning fires once per process. */
+export function resetDisabledMarkerWarningForTesting() {
+  warnedAboutDisabledMarker = false;
+}
 
 export function isDaemonEnabled() {
   return daemonClient.enabled();
@@ -1838,8 +1997,14 @@ export function daemonPermissionException(socketPath: string, cause: string) {
 /**
  * Exported for testing: the `internalDaemonError` tag decides whether a daemon
  * failure degrades to a daemonless graph build or aborts the command.
+ *
+ * `transient` marks a failure the next command is not expected to repeat, such
+ * as a dropped connection. It turns the daemon off for the process only.
  */
-export function daemonProcessException(message: string) {
+export function daemonProcessException(
+  message: string,
+  { transient = false }: { transient?: boolean } = {}
+) {
   // The log is an enrichment, not the classifier: it is absent on a first run,
   // which is exactly when the daemon is most likely to fail to start.
   let body = message;
@@ -1860,5 +2025,12 @@ export function daemonProcessException(message: string) {
 
   const error = new Error(body);
   (error as any).internalDaemonError = true;
+  if (transient) {
+    (error as any).transientDaemonError = true;
+  }
   return error;
+}
+
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
 }

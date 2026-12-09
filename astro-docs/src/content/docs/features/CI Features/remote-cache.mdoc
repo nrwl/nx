@@ -80,8 +80,9 @@ It gives you several benefits:
 
 - **Faster CI and lower compute costs.** Changing a file a task never reads no longer invalidates its cache.
   Fewer unnecessary cache misses mean fewer tasks to run, which can substantially reduce CI compute (**up to 3× in some cases**).
-- **Correct cache invalidation.** By default, Ultracache tracks every file a task reads,
-  preventing stale cache hits from missing input declarations.
+- **Correct cache invalidation.** Ultracache tracks every file a task reads, including gitignored
+  files such as another task's build output, preventing stale cache hits from missing input declarations.
+  To leave gitignored files out for a target, set [`includeUnstableFiles`](/docs/reference/project-configuration#include-unstable-files) to `false`.
 - **No input configuration maintenance.** Ultracache records file inputs for new targets
   automatically and keeps them up to date as your tasks change. You don't need to maintain file
   lists by hand.
@@ -144,13 +145,15 @@ The value is case-insensitive and maps to the [`ultracache.mode`](/docs/referenc
 
 Any other value fails the run with `NX_CLOUD_ULTRACACHE_MODE must be on, warn, error, or off.`
 
-Set it at the job or workflow level so both the command that starts the CI run (`nx-cloud start-workers` or `nx-cloud start-ci-run`) and your Nx commands see it.
-Nx Cloud Workers pick it up automatically:
+On Nx Cloud CI, set it in the file's `env`, which reaches each job and its workers:
 
 ```yaml
-# .github/workflows/ultracache-trial.yml
+# .nx/pipelines/ultracache-trial.yaml
+name: Ultracache trial
+
 on:
-  push:
+  trial-pushes:
+    event: PUSH
     branches: [try-ultracache]
 
 env:
@@ -158,15 +161,13 @@ env:
 
 jobs:
   main:
-    runs-on: ubuntu-latest
+    runs-on: linux-medium-js
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - run: npx nx-cloud start-workers
-      - run: npm ci
       - run: npx nx affected -t lint test build
 ```
+
+On [your own CI provider](/docs/kb/bring-your-own-ci), set it at the job or workflow level so both the command that starts the CI run (`nx-cloud start-workers` or `nx-cloud start-ci-run`) and your Nx commands see it.
+Nx Cloud workers pick it up automatically.
 
 It doesn't change which tasks run, so tasks that `nx affected` leaves out stay out.
 

@@ -3,17 +3,21 @@ vi.mock('./deduce-default-base', () => ({
 }));
 vi.mock('child_process');
 
-import { mkdtempSync, rmSync } from 'fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import * as childProcess from 'child_process';
 import * as packageManager from '../../../utils/package-manager';
 import { NxJsonConfiguration, TargetDefaults } from '../../../config/nx-json';
 import { readJsonFile, writeJsonFile } from '../../../utils/fileutils';
+import { nxVersion } from '../../../utils/versions';
 import {
+  addDepsToPackageJson,
   createNxJsonFile,
   createNxJsonFromTurboJson,
   extractErrorName,
+  markPackageJsonAsNxProject,
+  markRootPackageJsonAsNxProjectLegacy,
   readErrorStderr,
   runInstall,
   toErrorString,
@@ -57,6 +61,80 @@ describe('utils', () => {
       expect(install).toHaveBeenCalledWith(
         'pnpm install',
         expect.objectContaining({ env: process.env })
+      );
+    });
+  });
+
+  describe('package.json writes', () => {
+    let repoRoot: string;
+    let cwd: string;
+    let packageJsonPath: string;
+
+    beforeEach(() => {
+      repoRoot = mkdtempSync(join(tmpdir(), 'nx-init-package-json-'));
+      packageJsonPath = join(repoRoot, 'package.json');
+      // markRootPackageJsonAsNxProjectLegacy writes relative to the cwd
+      cwd = process.cwd();
+      process.chdir(repoRoot);
+    });
+
+    afterEach(() => {
+      process.chdir(cwd);
+      rmSync(repoRoot, { recursive: true, force: true });
+    });
+
+    const TABS =
+      '{\n\t"name": "repo",\n\t"scripts": {\n\t\t"build": "tsc"\n\t},\n\t"devDependencies": {\n\t\t"prettier": "3.0.0",\n\t\t"turbo": "2.0.0"\n\t}\n}\n';
+
+    it('should add nx and plugins in sorted order, keeping indentation and the trailing newline', () => {
+      writeFileSync(packageJsonPath, TABS);
+
+      addDepsToPackageJson(repoRoot, 'npm', ['@nx/vite']);
+
+      expect(readFileSync(packageJsonPath, 'utf-8').replaceAll(nxVersion, 'NX'))
+        .toMatchInlineSnapshot(`
+        "{
+        	"name": "repo",
+        	"scripts": {
+        		"build": "tsc"
+        	},
+        	"devDependencies": {
+        		"@nx/vite": "NX",
+        		"nx": "NX",
+        		"prettier": "3.0.0",
+        		"turbo": "2.0.0"
+        	}
+        }
+        "
+      `);
+    });
+
+    it('should not add a trailing newline to a package.json without one', () => {
+      writeFileSync(packageJsonPath, '{\n  "name": "repo"\n}');
+
+      addDepsToPackageJson(repoRoot, 'npm');
+
+      expect(readFileSync(packageJsonPath, 'utf-8')).toEqual(
+        `{\n  "name": "repo",\n  "devDependencies": {\n    "nx": "${nxVersion}"\n  }\n}`
+      );
+    });
+
+    it.each([
+      [
+        'markPackageJsonAsNxProject',
+        () => markPackageJsonAsNxProject(packageJsonPath),
+      ],
+      [
+        'markRootPackageJsonAsNxProjectLegacy',
+        () => markRootPackageJsonAsNxProjectLegacy(repoRoot, [], {} as any),
+      ],
+    ])('%s should keep indentation and the trailing newline', (_name, run) => {
+      writeFileSync(packageJsonPath, TABS);
+
+      run();
+
+      expect(readFileSync(packageJsonPath, 'utf-8')).toEqual(
+        TABS.replace(/\n}\n$/, ',\n\t"nx": {}\n}\n')
       );
     });
   });

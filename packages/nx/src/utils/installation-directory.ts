@@ -37,10 +37,19 @@ let nxInstallationRoots: string[] | undefined;
  * e.g. the workspace, a global prefix, or the nx repo when run from source.
  */
 function getNxInstallationRoots(): string[] {
-  nxInstallationRoots ??= installationRootsOf([
-    __dirname,
-    require.resolve('yargs'),
-  ]);
+  if (!nxInstallationRoots) {
+    const Module = require('node:module');
+    // Where yargs is linked, too: pnpm's global virtual store resolves the link
+    // outside the nx repo when run from source.
+    const linkedFrom = require.resolve
+      .paths('yargs')
+      ?.find((dir) => Module._findPath('yargs', [dir]));
+    nxInstallationRoots = installationRootsOf([
+      __dirname,
+      require.resolve('yargs'),
+      ...(linkedFrom ? [join(linkedFrom, 'yargs')] : []),
+    ]);
+  }
   return nxInstallationRoots;
 }
 

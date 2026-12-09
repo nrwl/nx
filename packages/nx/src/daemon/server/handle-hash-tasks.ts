@@ -5,6 +5,10 @@ import { readNxJson } from '../../config/configuration';
 import type { UltracacheConfigurationVersion } from '../message-types/ultracache-configuration-version';
 import { getUltracacheConfigurationsForVersion } from './ultracache-configuration-state';
 import { planningContextFor } from './planning-context';
+import {
+  expandTaskEnvs,
+  type SharedTaskEnvs,
+} from '../message-types/task-envs';
 
 /**
  * We use this not to recreated hasher for every hash operation
@@ -17,7 +21,7 @@ interface HashTasksPayload {
   runnerOptions: any;
   tasks: Task[];
   taskGraph: TaskGraph;
-  perTaskEnvs: Record<string, NodeJS.ProcessEnv>;
+  taskEnvs: SharedTaskEnvs;
   cwd: string;
   collectInputs?: boolean;
   ultracacheConfigurationsVersion?: UltracacheConfigurationVersion;
@@ -33,7 +37,7 @@ async function getHasher(runnerOptions: any): Promise<InProcessTaskHasher> {
 
   const nxJson = readNxJson();
 
-  if (projectGraph !== storedProjectGraph) {
+  if (projectGraph !== storedProjectGraph || !storedHasher) {
     storedProjectGraph = projectGraph;
     storedHasher = new InProcessTaskHasher(
       projectGraph,
@@ -51,7 +55,7 @@ export async function handleHashTasks(payload: HashTasksPayload) {
   const response = await hasher.hashTasks(
     payload.tasks,
     payload.taskGraph,
-    payload.perTaskEnvs,
+    expandTaskEnvs(payload.taskEnvs),
     payload.cwd,
     payload.collectInputs,
     getUltracacheConfigurationsForVersion(
@@ -69,7 +73,7 @@ export async function handleHashTasksUpfront(payload: HashTasksPayload) {
   const response = await hasher.hashTasksUpfront(
     payload.tasks,
     payload.taskGraph,
-    payload.perTaskEnvs,
+    expandTaskEnvs(payload.taskEnvs),
     payload.cwd,
     payload.collectInputs,
     getUltracacheConfigurationsForVersion(

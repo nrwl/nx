@@ -182,6 +182,59 @@ describe('getPrunedPnpmInstallSettingsYaml', () => {
     });
   });
 
+  it('carries trustLockfile and trustPolicy settings on pnpm 11', () => {
+    mockPnpmVersion('11.2.2');
+    writeRootWorkspaceYaml(
+      [
+        'trustLockfile: true',
+        'trustPolicy: no-downgrade',
+        'trustPolicyExclude:',
+        "  - 'webpack@4.47.0'",
+        'trustPolicyIgnoreAfter: 43200',
+        'minimumReleaseAgeIgnoreMissingTime: true',
+        '',
+      ].join('\n')
+    );
+
+    const yaml = getPrunedPnpmInstallSettingsYaml(tempDir);
+
+    const { load } = require('@zkochan/js-yaml');
+    expect(load(yaml)).toEqual({
+      packages: [],
+      trustLockfile: true,
+      trustPolicy: 'no-downgrade',
+      trustPolicyExclude: ['webpack@4.47.0'],
+      trustPolicyIgnoreAfter: 43200,
+      minimumReleaseAgeIgnoreMissingTime: true,
+    });
+  });
+
+  it('carries blockExoticSubdeps, including an explicit false', () => {
+    mockPnpmVersion('12.23.0');
+    writeRootWorkspaceYaml('blockExoticSubdeps: false\n');
+
+    const { load } = require('@zkochan/js-yaml');
+    expect(load(getPrunedPnpmInstallSettingsYaml(tempDir))).toEqual({
+      packages: [],
+      blockExoticSubdeps: false,
+    });
+  });
+
+  // These only affect rewriting a fresh lockfile, which a pruned output's
+  // `--frozen-lockfile` install never does.
+  it('does not carry trustPolicyExcludePrune or minimumReleaseAgeExcludePrune', () => {
+    mockPnpmVersion('11.2.2');
+    writeRootWorkspaceYaml(
+      [
+        'trustPolicyExcludePrune: true',
+        'minimumReleaseAgeExcludePrune: true',
+        '',
+      ].join('\n')
+    );
+
+    expectNoSettings(getPrunedPnpmInstallSettingsYaml(tempDir));
+  });
+
   it('carries no settings on pnpm 10 (those are read from package.json)', () => {
     mockPnpmVersion('10.5.0');
     writeRootWorkspaceYaml('allowBuilds:\n  esbuild: true\n');

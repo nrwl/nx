@@ -19,12 +19,13 @@
     },
     "build-native-wasm": {
       "cache": true,
-      "inputs": ["native"],
+      "inputs": ["native", { "env": "CARGO_PROFILE_RELEASE_LTO" }],
       "outputs": [
         "{projectRoot}/src/native/*.wasm",
         "{projectRoot}/src/native/!(index|browser).js",
         "{projectRoot}/src/native/*.cjs",
         "{projectRoot}/src/native/*.mjs",
+        "{projectRoot}/src/native/*.d.cts",
         "{projectRoot}/src/native/index.d.ts"
       ],
       "executor": "@monodon/rust:napi",
@@ -40,6 +41,9 @@
         "{projectRoot}/src/native/*.node",
         "{projectRoot}/src/native/*.wasm",
         "{projectRoot}/src/native/!(index|browser).js",
+        "{projectRoot}/src/native/*.cjs",
+        "{projectRoot}/src/native/*.mjs",
+        "{projectRoot}/src/native/*.d.cts",
         "{projectRoot}/src/native/index.d.ts"
       ],
       "executor": "@monodon/rust:napi",
@@ -59,7 +63,7 @@
     },
     "artifacts": {
       "dependsOn": ["copy-native-package-directories"],
-      "command": "pnpm napi artifacts --package-json-path packages/nx/package.json -d ./artifacts --npm-dir dist/packages"
+      "command": "cp packages/nx/src/native/nx.wasm32-wasi.wasm artifacts/ && pnpm napi artifacts --package-json-path packages/nx/package.json -d ./artifacts --npm-dir dist/packages --build-output-dir packages/nx/src/native"
     },
     "echo": {
       "command": "echo hi"
@@ -69,6 +73,7 @@
       "dependsOn": ["echo"]
     },
     "build-base": {
+      "inputs": ["...", { "externalDependencies": ["@typescript/native"] }],
       "outputs": [
         "{projectRoot}/dist/**/*.{js,cjs,mjs,jsx,json,d.ts,d.cts,d.mts}{,.map}",
         "{projectRoot}/dist/tsconfig.tsbuildinfo"

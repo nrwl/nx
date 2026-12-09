@@ -1,6 +1,6 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
-import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
+import { createTree, createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {
   NxJsonConfiguration,
   ProjectConfiguration,
@@ -1789,6 +1789,23 @@ describe('convert-to-flat-config generator', () => {
       // Nothing was converted: package.json untouched and no cjs config emitted.
       expect(tree.read('package.json', 'utf-8')).toEqual(packageJsonBefore);
       expect(tree.exists('eslint.config.cjs')).toBeFalsy();
+    });
+  });
+
+  describe('without nx.json', () => {
+    it('should convert the root eslintrc', async () => {
+      tree = createTree();
+      writeJson(tree, 'package.json', { name: 'source' });
+      writeJson(tree, '.eslintrc.json', { root: true, rules: {} });
+
+      await convertToFlatConfigGenerator(tree, {
+        skipFormat: true,
+        eslintConfigFormat: 'mjs',
+      });
+
+      expect(tree.exists('eslint.config.mjs')).toBe(true);
+      expect(tree.exists('.eslintrc.json')).toBe(false);
+      expect(tree.exists('nx.json')).toBe(false);
     });
   });
 

@@ -13,8 +13,10 @@ import {
 import { basename } from 'node:path/posix';
 import {
   acknowledgeBuildScripts,
+  ensureTypescript,
   getResolvedPackageVersion,
   readModulePackageJson,
+  type TypescriptAst,
 } from '@nx/devkit/internal';
 import {
   coerce,
@@ -27,7 +29,7 @@ import {
   validRange,
   type SemVer,
 } from 'semver';
-import * as ts from 'typescript';
+import type { CommentRange, Node, SourceFile } from 'typescript';
 import {
   BASE_ESLINT_CONFIG_FILENAMES,
   BASE_ESLINTRC_FILENAMES,
@@ -46,6 +48,8 @@ import {
 } from '../../generators/convert-to-flat-config/eslintrc-only-target-options';
 import { findEslintFile } from '../../generators/utils/eslint-file';
 import { ESLINT_V10_FLOORS } from '../../utils/versions';
+
+let ts: TypescriptAst;
 
 // The ESLint <10 React plugins `@nx/react` installs that have no release
 // supporting v10 (`eslintLegacyDependencies` in `packages/react/src/utils/lint.ts`,
@@ -464,7 +468,10 @@ function replaceV9OnlyPlugins(
   }
   // v7 added the React Compiler rules to the preset, so a 7.0 install has them.
   const reactHooksGainsCompilerRules =
-    reactHooksUpdated && major(reactHooks.version) < 7;
+    reactHooksUpdated &&
+    reactHooks !== null &&
+    reactHooks.version !== null &&
+    major(reactHooks.version) < 7;
   if (reactHooksUpdated) {
     changes.push(
       `updated eslint-plugin-react-hooks to ${ESLINT_PLUGIN_REACT_HOOKS_V7_VERSION}${
@@ -740,6 +747,9 @@ function fixAndCollectFileReferences(
       // A JSON or YAML eslintrc that stays, so any mention of a plugin's package
       // or a quoted rule id counts. ESLint parses a bare `.eslintrc` as YAML too.
       const content = tree.read(path, 'utf-8');
+      if (content === null) {
+        throw new Error(`Could not read "${path}".`);
+      }
       const isYaml = /\.ya?ml$/.test(path) || basename(path) === '.eslintrc';
       const matched = matchers
         .filter(
@@ -778,6 +788,7 @@ function fixAndCollectFileReferences(
       tree.write(path, content);
       deletedGeneratedDirectives.push(path);
     }
+    ts ??= ensureTypescript();
     const sourceFile = ts.createSourceFile(
       path,
       content,
@@ -855,9 +866,9 @@ function declaresEslintConfigNextIn(tree: Tree, path: string): boolean {
 
 // Every comment in the file, read from the trivia before each token the parser
 // produced, so the text of a string, template or JSX element never reads as one.
-function collectComments(sourceFile: ts.SourceFile): ts.CommentRange[] {
-  const comments = new Map<number, ts.CommentRange>();
-  const visit = (node: ts.Node): void => {
+function collectComments(sourceFile: SourceFile): CommentRange[] {
+  const comments = new Map<number, CommentRange>();
+  const visit = (node: Node): void => {
     // JSDoc nodes sit inside the comment that holds them, and JSX text has no
     // trivia.
     if (
@@ -907,7 +918,7 @@ const LINE_COMMENT_DIRECTIVES = new Set([
 
 function readDirective(
   content: string,
-  { kind, pos, end }: ts.CommentRange
+  { kind, pos, end }: CommentRange
 ): { label: string; value: string } | undefined {
   const isLine = kind === ts.SyntaxKind.SingleLineCommentTrivia;
   // An unterminated block comment is a syntax error ESLint never gets past.
@@ -929,9 +940,9 @@ function readDirective(
 
 // Every specifier that stops resolving once the package is gone. `require.resolve`
 // counts: it never loads the module, but it throws MODULE_NOT_FOUND all the same.
-function collectModuleSpecifiers(sourceFile: ts.SourceFile): string[] {
+function collectModuleSpecifiers(sourceFile: SourceFile): string[] {
   const specifiers: string[] = [];
-  const collect = (node: ts.Node): void => {
+  const collect = (node: Node): void => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       const { moduleSpecifier } = node;
       if (moduleSpecifier && ts.isStringLiteralLike(moduleSpecifier)) {
@@ -1082,7 +1093,8 @@ function isInstallBehindDeclaredRange(
   installed: SemVer
 ): boolean {
   const declared = getDependencyVersionFromPackageJson(tree, name);
-  const floor = validRange(declared) ? minVersion(declared) : null;
+  const floor =
+    declared !== null && validRange(declared) ? minVersion(declared) : null;
   return floor !== null && gt(floor, installed);
 }
 

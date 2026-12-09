@@ -61,7 +61,7 @@ jobs:
       # - script: <%= packageManagerPreInstallPrefix %> nx-cloud start-workers
 
       - script: <%= packageManagerInstall %><% if(hasCypress){ %>
-      - script: <%= packageManagerPrefix %> cypress install<% } %><% if(hasPlaywright){ %>
+      - script: <%= packageManagerPrefix %> cypress install<% } %><% if(needsPlaywrightInstallStep){ %>
       - script: <%= packageManagerPrefix %> playwright install --with-deps<% } %><% if(!useRunMany){ %>
       - script: git branch --track <%= mainBranch %> origin/<%= mainBranch %>
         condition: eq(variables['Build.Reason'], 'PullRequest')<% } %>

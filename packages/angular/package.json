@@ -71,14 +71,13 @@
     "@nx/devkit": "workspace:*",
     "@nx/eslint": "workspace:*",
     "@nx/js": "workspace:*",
-    "@phenomnomnominal/tsquery": "catalog:typescript",
-    "@typescript-eslint/type-utils": "catalog:eslint",
     "jsonc-parser": "catalog:",
     "magic-string": "~0.30.2",
     "picocolors": "catalog:",
     "picomatch": "catalog:",
     "semver": "catalog:",
-    "tslib": "catalog:typescript"
+    "tslib": "catalog:typescript",
+    "yaml": "catalog:"
   },
   "devDependencies": {
     "@nx/storybook": "workspace:*",
@@ -97,7 +96,7 @@
     "@nx/webpack": "workspace:*",
     "ng-packagr": "catalog:angular-supported-versions",
     "rxjs": "catalog:angular-supported-versions",
-    "webpack-merge": "^5.8.0"
+    "webpack-merge": "^5.8.0 || ^6.0.0"
   },
   "peerDependenciesMeta": {
     "@angular/build": {

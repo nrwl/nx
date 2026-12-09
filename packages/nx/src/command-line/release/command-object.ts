@@ -88,11 +88,20 @@ export type ChangelogOptions = NxReleaseArgs &
   };
 
 export type PublishOptions = NxReleaseArgs &
-  Partial<RunManyOptions> & { outputStyle?: OutputStyle } & FirstReleaseArgs & {
+  Omit<Partial<RunManyOptions>, 'parallel'> & {
+    outputStyle?: OutputStyle;
+  } & FirstReleaseArgs & {
     registry?: string;
     tag?: string;
     access?: string;
     otp?: number;
+    /**
+     * Unlike the CLI path, which normalizes the raw yargs string via
+     * readParallelFromArgsAndEnv() before it reaches this type, programmatic
+     * API callers must pass the already-resolved number directly — it flows
+     * straight into getThreadPoolSize() in task-orchestrator.ts.
+     */
+    parallel?: number;
     // This will only be set if using the `nx release` top level command, or orchestrating via the programmatic API
     versionData?: VersionData;
     // This will only be set if using the `nx release` top level command, or orchestrating via the programmatic API
@@ -120,6 +129,7 @@ export type ReleaseOptions = NxReleaseArgs &
     yes?: boolean;
     preid?: VersionOptions['preid'];
     skipPublish?: boolean;
+    tag?: string;
     otp?: number;
     gitPush?: boolean;
   };
@@ -246,6 +256,11 @@ const releaseCommand: CommandModule<NxReleaseArgs, ReleaseOptions> = {
             describe:
               'Whether or not to automatically push the changes made by this command to the remote git repository.',
             type: 'boolean',
+          })
+          .option('tag', {
+            type: 'string',
+            description:
+              'The distribution tag to apply to the published package.',
           })
           .option('otp', {
             type: 'number',
@@ -381,7 +396,11 @@ const changelogCommand: CommandModule<NxReleaseArgs, ChangelogOptions> = {
   },
 };
 
-const publishCommand: CommandModule<NxReleaseArgs, PublishOptions> = {
+type PublishCLIOptions = Omit<PublishOptions, 'parallel'> & {
+  parallel?: string;
+};
+
+const publishCommand: CommandModule<NxReleaseArgs, PublishCLIOptions> = {
   command: 'publish',
   aliases: ['p'],
   describe: 'Publish a versioned project to a registry.',

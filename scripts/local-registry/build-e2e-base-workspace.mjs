@@ -50,8 +50,6 @@ const registry = `http://${listenAddress}:${port}`;
 const authToken = 'secretVerdaccioToken';
 const outputRoot = resolve(process.cwd(), 'dist/local-registry/proj-backup');
 
-await waitForRegistry();
-
 // Must resolve to exactly what the specs will install. getPublishedVersion() in
 // e2e/utils/get-env-info.ts reads the built nx package; asking the registry for
 // `nx@latest` instead returns npmjs' latest, because verdaccio merges upstream
@@ -184,6 +182,8 @@ function registryEnv(cacheRoot) {
     pnpm_config_registry: registry,
     [`pnpm_config_//${listenAddress}:${port}/:_authToken`]: authToken,
     pnpm_config_minimum_release_age: '0',
+    // Skips re-checking every lockfile entry against registry metadata.
+    pnpm_config_trust_lockfile: 'true',
     // yarn and bun ignore the npm_config_ registry; mirrors global-setup.ts.
     YARN_REGISTRY: registry,
     YARN_NPM_REGISTRY_SERVER: registry,
@@ -288,20 +288,5 @@ function readBuiltNxVersion() {
     ).version;
   } catch {
     return undefined;
-  }
-}
-
-async function waitForRegistry() {
-  for (;;) {
-    try {
-      const response = await fetch(registry);
-      if (response.ok) {
-        return;
-      }
-    } catch {
-      // not up yet
-    }
-    console.log(`Waiting for local registry on ${registry}...`);
-    await new Promise((res) => setTimeout(res, 250));
   }
 }

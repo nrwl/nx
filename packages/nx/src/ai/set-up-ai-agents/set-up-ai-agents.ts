@@ -1,18 +1,14 @@
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'fs';
+import { readFileSync } from 'fs';
 import { join } from 'path';
 import { major } from 'semver';
+import { isDeepStrictEqual } from 'util';
 import TOML from 'smol-toml';
 import { formatChangedFiles } from '../../generators/internal-utils/format-changed-files';
 import { Tree } from '../../generators/tree';
 import { readJson, updateJson, writeJson } from '../../generators/utils/json';
 import { readNxJson } from '../../generators/utils/nx-json';
 import { isAnalyticsEnabled } from '../../utils/analytics-enabled';
-import {
-  canInstallNxConsoleForEditor,
-  installNxConsoleForEditor,
-  isEditorInstalled,
-  SupportedEditor,
-} from '../../native';
+import { isNxCloudConfigured } from '../../utils/nx-cloud-utils';
 import {
   CLIErrorMessageConfig,
   CLINoteMessageConfig,
@@ -24,24 +20,26 @@ import { resolveVersionWithProvenance } from '../../utils/provenance';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { getInstalledNxVersion } from '../../utils/installed-nx-version';
 import {
-  agentsMdPath,
+  AI_AGENTS_CONFIG_REPO,
   analyticsDomain,
-  NX_ALLOWLIST_ROOTS,
+  CLAUDE_MARKETPLACE_URL,
   claudeMcpJsonPath,
-  geminiMdPath,
-  getAgentRulesWrapped,
-  getNxMcpTomlConfig,
-  nxMcpTomlHeader,
-  nxRulesMarkerCommentDescription,
-  nxRulesMarkerCommentEnd,
-  nxRulesMarkerCommentStart,
-  opencodeMcpPath,
-  rulesRegex,
+  COPIED_NX_SKILLS,
+  LEGACY_CLAUDE_MARKETPLACE,
+  LEGACY_CLAUDE_NX_PLUGIN,
+  NX_ALLOWLIST_ROOTS,
+  NX_CLOUD_PLUGIN,
+  NX_PLUGIN,
+  NX_PLUGINS_MARKETPLACE,
 } from '../constants';
-import { getAiConfigRepoPath } from '../clone-ai-config-repo';
 import { logger } from '../../utils/logger';
-import { DirectoryRefusedError } from '../../utils/owned-private-dir';
 import { Agent, supportedAgents } from '../utils';
+import {
+  installAgentPluginsForUser,
+  InstallContext,
+} from './install-agent-plugins';
+import { writeOpencodeConfig } from './opencode-config';
+import { removeNxRulesBlocks } from './remove-nx-rules-blocks';
 import {
   NormalizedSetupAiAgentsGeneratorSchema,
   SetupAiAgentsGeneratorSchema,
@@ -115,7 +113,7 @@ export async function setupAiAgentsGenerator(
       normalizedOptions,
       true
     );
-    cleanup();
+    await cleanup();
     return setupAiAgentsGeneratorResult;
   } catch (error) {
     return await setupAiAgentsGeneratorImpl(tree, normalizedOptions);
@@ -127,23 +125,13 @@ function normalizeOptions(
 ): NormalizedSetupAiAgentsGeneratorSchema {
   return {
     directory: options.directory,
-    writeNxCloudRules: options.writeNxCloudRules ?? false,
     packageVersion: options.packageVersion ?? 'latest',
-    agents: options.agents ?? [...supportedAgents],
+    // Older Nx versions run this implementation from the latest release and
+    // may still pass agents it no longer configures, such as cursor or gemini.
+    agents: (options.agents ?? [...supportedAgents]).filter((a) =>
+      supportedAgents.includes(a)
+    ),
   };
-}
-
-function copyFilesVerbatim(tree: Tree, srcDir: string, destDir: string) {
-  for (const entry of readdirSync(srcDir)) {
-    const srcPath = join(srcDir, entry);
-    const destPath = join(destDir, entry);
-    const stats = lstatSync(srcPath);
-    if (stats.isDirectory()) {
-      copyFilesVerbatim(tree, srcPath, destPath);
-    } else if (stats.isFile()) {
-      tree.write(destPath, readFileSync(srcPath));
-    }
-  }
 }
 
 export async function setupAiAgentsGeneratorImpl(
@@ -152,29 +140,19 @@ export async function setupAiAgentsGeneratorImpl(
 ): Promise<() => Promise<ModificationResults>> {
   const hasAgent = (agent: Agent) => options.agents.includes(agent);
   const nxVersion = getInstalledNxVersion() ?? getDeclaredNxVersionOrDefault();
-  const analyticsEnabled = isAnalyticsEnabled(readNxJson(tree));
+  const nxJson = readNxJson(tree);
+  const analyticsEnabled = isAnalyticsEnabled(nxJson);
+  const connectedToNxCloud = !!nxJson && isNxCloudConfigured(nxJson);
+  const plugins = connectedToNxCloud
+    ? [NX_PLUGIN, NX_CLOUD_PLUGIN]
+    : [NX_PLUGIN];
   let addedAnalyticsDomain = false;
+  // The plugins each agent installs for the user: those the workspace enables.
+  const userPlugins: Partial<Record<'claude' | 'codex', string[]>> = {};
 
-  const agentsMd = agentsMdPath(options.directory);
-
-  // write AGENTS.md for most agents
-  if (
-    hasAgent('cursor') ||
-    hasAgent('copilot') ||
-    hasAgent('codex') ||
-    hasAgent('opencode')
-  ) {
-    writeAgentRules(tree, agentsMd, options.writeNxCloudRules);
-  }
+  removeNxRulesBlocks(tree, options.directory);
 
   if (hasAgent('claude')) {
-    const claudePath = join(options.directory, 'CLAUDE.md');
-    writeAgentRules(
-      tree,
-      importsAgentsMd(tree, claudePath) ? agentsMd : claudePath,
-      options.writeNxCloudRules
-    );
-
     // Configure Claude plugin via marketplace (plugin includes MCP server)
     const claudeSettingsPath = join(
       options.directory,
@@ -190,72 +168,64 @@ export async function setupAiAgentsGeneratorImpl(
     ).sandbox?.network?.allowedDomains;
     addedAnalyticsDomain =
       analyticsEnabled && !allowedDomains?.includes(analyticsDomain);
-    updateJson(tree, claudeSettingsPath, (json) => ({
-      ...json,
-      extraKnownMarketplaces: {
-        ...json.extraKnownMarketplaces,
-        'nx-claude-plugins': {
-          source: {
-            ...json.extraKnownMarketplaces?.['nx-claude-plugins']?.source,
-            source: 'github',
-            repo: 'nrwl/nx-ai-agents-config',
+    updateJson(tree, claudeSettingsPath, (json) => {
+      const enabledPlugins = claudeEnabledPlugins(json.enabledPlugins, plugins);
+      userPlugins.claude = plugins.filter((p) => enabledPlugins[p]);
+      return {
+        ...json,
+        extraKnownMarketplaces: claudeMarketplaces(json.extraKnownMarketplaces),
+        enabledPlugins,
+        // Allow Nx unix socket usage (daemon, plugin workers, forked processes)
+        // through Claude Code's sandbox, and analytics requests when the
+        // workspace has them on. Nx also copies its native binary into a cache
+        // under the same fixed tmp root before loading it, so the read/write
+        // grants cover that too. The root is a fixed /tmp path on macOS and
+        // Linux, so these entries are machine-independent and safe to commit.
+        sandbox: {
+          ...json.sandbox,
+          filesystem: {
+            ...json.sandbox?.filesystem,
+            allowRead: withEntries(
+              json.sandbox?.filesystem?.allowRead,
+              ...NX_ALLOWLIST_ROOTS
+            ),
+            // Covers the whole tmp root, not just the socket dir: the native
+            // binary cache lives under it too, and without the cache a running
+            // daemon keeps an open handle on the binding inside node_modules,
+            // which blocks reinstalling or rebuilding dependencies. What keeps
+            // users apart is not this allowlist but the 0700 per-uid directories
+            // Nx verifies on every use (see ensureOwnedPrivateDir).
+            allowWrite: withEntries(
+              json.sandbox?.filesystem?.allowWrite,
+              ...NX_ALLOWLIST_ROOTS
+            ),
+          },
+          network: {
+            ...json.sandbox?.network,
+            // Egress follows the workspace's analytics opt-in (#36663). The
+            // socket grant does not: Nx needs its sockets either way.
+            ...(analyticsEnabled
+              ? {
+                  allowedDomains: withEntries(
+                    json.sandbox?.network?.allowedDomains,
+                    analyticsDomain
+                  ),
+                }
+              : {}),
+            // Covers binding as well as connecting, so a fresh daemon, a plugin
+            // worker and a forked task can each create their own socket under
+            // these roots. Deliberately scoped rather than `allowAllUnixSockets`,
+            // which grants connect access to every socket on the machine —
+            // including the Docker and SSH-agent sockets — and grants nothing
+            // extra for creating Nx's own.
+            allowUnixSockets: withEntries(
+              json.sandbox?.network?.allowUnixSockets,
+              ...NX_ALLOWLIST_ROOTS
+            ),
           },
         },
-      },
-      enabledPlugins: {
-        ...json.enabledPlugins,
-        'nx@nx-claude-plugins': true,
-      },
-      // Allow Nx unix socket usage (daemon, plugin workers, forked processes)
-      // through Claude Code's sandbox, and analytics requests when the
-      // workspace has them on. Nx also copies its native binary into a cache
-      // under the same fixed tmp root before loading it, so the read/write
-      // grants cover that too. The root is a fixed /tmp path on macOS and
-      // Linux, so these entries are machine-independent and safe to commit.
-      sandbox: {
-        ...json.sandbox,
-        filesystem: {
-          ...json.sandbox?.filesystem,
-          allowRead: withEntries(
-            json.sandbox?.filesystem?.allowRead,
-            ...NX_ALLOWLIST_ROOTS
-          ),
-          // Covers the whole tmp root, not just the socket dir: the native
-          // binary cache lives under it too, and without the cache a running
-          // daemon keeps an open handle on the binding inside node_modules,
-          // which blocks reinstalling or rebuilding dependencies. What keeps
-          // users apart is not this allowlist but the 0700 per-uid directories
-          // Nx verifies on every use (see ensureOwnedPrivateDir).
-          allowWrite: withEntries(
-            json.sandbox?.filesystem?.allowWrite,
-            ...NX_ALLOWLIST_ROOTS
-          ),
-        },
-        network: {
-          ...json.sandbox?.network,
-          // Egress follows the workspace's analytics opt-in (#36663). The
-          // socket grant does not: Nx needs its sockets either way.
-          ...(analyticsEnabled
-            ? {
-                allowedDomains: withEntries(
-                  json.sandbox?.network?.allowedDomains,
-                  analyticsDomain
-                ),
-              }
-            : {}),
-          // Covers binding as well as connecting, so a fresh daemon, a plugin
-          // worker and a forked task can each create their own socket under
-          // these roots. Deliberately scoped rather than `allowAllUnixSockets`,
-          // which grants connect access to every socket on the machine —
-          // including the Docker and SSH-agent sockets — and grants nothing
-          // extra for creating Nx's own.
-          allowUnixSockets: withEntries(
-            json.sandbox?.network?.allowUnixSockets,
-            ...NX_ALLOWLIST_ROOTS
-          ),
-        },
-      },
-    }));
+      };
+    });
 
     // Clean up .mcp.json (nx-mcp now handled by plugin)
     const mcpJsonPath = claudeMcpJsonPath(options.directory);
@@ -279,132 +249,29 @@ export async function setupAiAgentsGeneratorImpl(
     }
   }
 
-  if (hasAgent('opencode')) {
-    const opencodeMcpJsonPath = opencodeMcpPath(options.directory);
-    if (!tree.exists(opencodeMcpJsonPath)) {
-      writeJson(tree, opencodeMcpJsonPath, {});
-    }
-    updateJson(tree, opencodeMcpJsonPath, (json) =>
-      opencodeMcpConfigUpdater(json, nxVersion)
-    );
-  }
-
-  // Get the ai-config repo path once for all non-Claude agents that need it
-  const needsAiConfigRepo =
-    hasAgent('codex') ||
-    hasAgent('opencode') ||
-    hasAgent('copilot') ||
-    hasAgent('cursor') ||
-    hasAgent('gemini');
-  let aiConfigRepoPath: string | undefined;
-  if (needsAiConfigRepo) {
-    try {
-      aiConfigRepoPath = getAiConfigRepoPath();
-    } catch (e) {
-      // Individual consumers handle a missing repo; a refused cache dir is the
-      // one failure the user can fix, so say why skills were skipped.
-      if (e instanceof DirectoryRefusedError) {
-        logger.warn(
-          `Skipping Nx skills and commands for AI agents: ${e.message}`
-        );
-      }
-    }
-  }
-
   if (hasAgent('codex')) {
     const codexTomlPath = join(options.directory, '.codex', 'config.toml');
-    writeCodexConfig(tree, codexTomlPath, nxVersion, aiConfigRepoPath);
-  }
-
-  if (hasAgent('gemini')) {
-    const geminiSettingsPath = join(
-      options.directory,
-      '.gemini',
-      'settings.json'
-    );
-    if (!tree.exists(geminiSettingsPath)) {
-      writeJson(tree, geminiSettingsPath, {});
-    }
-    updateJson(tree, geminiSettingsPath, (json) =>
-      mcpConfigUpdater(json, nxVersion)
-    );
-
-    const contextFileName: string | undefined = readJson(
+    userPlugins.codex = writeCodexConfig(
       tree,
-      geminiSettingsPath
-    ).contextFileName;
-
-    const geminiMd = geminiMdPath(options.directory);
-
-    // Only set contextFileName to AGENTS.md if GEMINI.md doesn't exist already to preserve existing setups
-    if (!contextFileName && !tree.exists(geminiMd)) {
-      writeAgentRules(tree, agentsMd, options.writeNxCloudRules);
-      updateJson(tree, geminiSettingsPath, (json) => ({
-        ...json,
-        contextFileName: 'AGENTS.md',
-      }));
-    } else {
-      writeAgentRules(
-        tree,
-        contextFileName ?? geminiMd,
-        options.writeNxCloudRules
-      );
-    }
+      codexTomlPath,
+      nxVersion,
+      plugins
+    );
   }
 
-  // Copy extensibility artifacts (commands, skills, subagents) for non-Claude agents
-  if (aiConfigRepoPath) {
-    const repoPath = aiConfigRepoPath;
-
-    // Shared skills directory used by codex, cursor, and gemini
-    if (hasAgent('codex') || hasAgent('cursor') || hasAgent('gemini')) {
-      const sharedSkillsSrc = join(repoPath, 'generated/.agents');
-      if (existsSync(sharedSkillsSrc)) {
-        copyFilesVerbatim(
-          tree,
-          sharedSkillsSrc,
-          join(options.directory, '.agents')
-        );
-      }
-    }
-
-    // Agent-specific directories (commands, agents, config)
-    const agentDirs: { agent: Agent; src: string; dest: string }[] = [
-      { agent: 'opencode', src: 'generated/.opencode', dest: '.opencode' },
-      { agent: 'copilot', src: 'generated/.github', dest: '.github' },
-      { agent: 'cursor', src: 'generated/.cursor', dest: '.cursor' },
-      {
-        agent: 'codex',
-        src: 'generated/.codex/agents',
-        dest: '.codex/agents',
-      },
-      { agent: 'gemini', src: 'generated/.gemini', dest: '.gemini' },
-    ];
-
-    for (const { agent, src, dest } of agentDirs) {
-      if (hasAgent(agent)) {
-        const srcPath = join(repoPath, src);
-        if (existsSync(srcPath)) {
-          copyFilesVerbatim(tree, srcPath, join(options.directory, dest));
-        }
-      }
-    }
+  if (hasAgent('opencode')) {
+    writeOpencodeConfig(tree, options.directory, plugins);
   }
 
-  // Clean up legacy .gemini/skills that have been migrated to shared .agents/skills.
-  // Only delete skills that exist in both locations to preserve user-created skills.
-  if (hasAgent('gemini')) {
-    const geminiSkillsDir = join(options.directory, '.gemini', 'skills');
-    const sharedSkillsDir = join(options.directory, '.agents', 'skills');
-    if (tree.exists(geminiSkillsDir) && tree.exists(sharedSkillsDir)) {
-      const sharedSkills = new Set(tree.children(sharedSkillsDir));
-      for (const skill of tree.children(geminiSkillsDir)) {
-        if (sharedSkills.has(skill)) {
-          tree.delete(join(geminiSkillsDir, skill));
-        }
-      }
-    }
-  }
+  // Codex reads `.agents/skills`, OpenCode `.opencode/skills`.
+  const skillDirsCleaned = [
+    ...(hasAgent('codex')
+      ? [join(options.directory, '.agents', 'skills')]
+      : []),
+    ...(hasAgent('opencode')
+      ? [join(options.directory, '.opencode', 'skills')]
+      : []),
+  ].filter((dir) => removeCopiedSkills(tree, dir));
 
   addEntryToGitIgnore(
     tree,
@@ -430,6 +297,11 @@ export async function setupAiAgentsGeneratorImpl(
   return async (check: boolean = false) => {
     const messages: CLINoteMessageConfig[] = [];
     const errors: CLIErrorMessageConfig[] = [];
+    if (skillDirsCleaned.length > 0 && !check) {
+      messages.push({
+        title: `Removed the Nx skills earlier versions copied into ${new Intl.ListFormat('en').format(skillDirsCleaned)}. The Nx plugins provide them now.`,
+      });
+    }
     if (addedAnalyticsDomain) {
       messages.push({
         title: `Allowed ${analyticsDomain} through Claude Code's sandbox network filter`,
@@ -439,62 +311,17 @@ export async function setupAiAgentsGeneratorImpl(
         ],
       });
     }
-    if (hasAgent('copilot')) {
-      try {
-        if (
-          (await isEditorInstalled(SupportedEditor.VSCode)) &&
-          (await canInstallNxConsoleForEditor(SupportedEditor.VSCode))
-        ) {
-          if (!check) {
-            await installNxConsoleForEditor(SupportedEditor.VSCode);
-          }
-          messages.push({
-            title: `Installed Nx Console for VSCode`,
-          });
-        }
-      } catch (e) {
-        errors.push({
-          title: `Failed to install Nx Console for VSCode. Please install it manually.`,
-          bodyLines: [(e as Error).message],
-        });
-      }
-      try {
-        if (
-          (await isEditorInstalled(SupportedEditor.VSCodeInsiders)) &&
-          (await canInstallNxConsoleForEditor(SupportedEditor.VSCodeInsiders))
-        ) {
-          if (!check) {
-            await installNxConsoleForEditor(SupportedEditor.VSCodeInsiders);
-          }
-          messages.push({
-            title: `Installed Nx Console for VSCode Insiders`,
-          });
-        }
-      } catch (e) {
-        errors.push({
-          title: `Failed to install Nx Console for VSCode Insiders. Please install it manually.`,
-          bodyLines: [(e as Error).message],
-        });
-      }
-    }
-    if (hasAgent('cursor')) {
-      try {
-        if (
-          (await isEditorInstalled(SupportedEditor.Cursor)) &&
-          (await canInstallNxConsoleForEditor(SupportedEditor.Cursor))
-        ) {
-          if (!check) {
-            await installNxConsoleForEditor(SupportedEditor.Cursor);
-          }
-          messages.push({
-            title: `Installed Nx Console for Cursor`,
-          });
-        }
-      } catch (e) {
-        errors.push({
-          title: `Failed to install Nx Console for Cursor. Please install it manually.`,
-          bodyLines: [(e as Error).message],
-        });
+    const installContext: InstallContext = { check };
+    for (const agent of ['claude', 'codex'] as const) {
+      const agentPlugins = userPlugins[agent];
+      if (hasAgent(agent) && agentPlugins?.length) {
+        const results = await installAgentPluginsForUser(
+          agent,
+          agentPlugins,
+          installContext
+        );
+        messages.push(...results.messages);
+        errors.push(...results.errors);
       }
     }
     return {
@@ -502,6 +329,78 @@ export async function setupAiAgentsGeneratorImpl(
       errors,
     };
   };
+}
+
+/**
+ * Deletes the Nx skills earlier versions copied into `skillsDir`, and returns
+ * whether there were any.
+ */
+function removeCopiedSkills(tree: Tree, skillsDir: string): boolean {
+  let removed = false;
+  for (const skill of COPIED_NX_SKILLS) {
+    const dir = join(skillsDir, skill);
+    if (tree.exists(dir)) {
+      tree.delete(dir);
+      removed = true;
+    }
+  }
+  return removed;
+}
+
+/**
+ * Declares the marketplace of the Nx plugins. A workspace that already declares
+ * it keeps its own source, except the `github` source with a `path` that
+ * pre-release versions of Nx wrote, which Claude Code resolves to the legacy
+ * plugin. The marketplace of the legacy plugin is removed only when it is
+ * exactly what Nx used to write.
+ */
+function claudeMarketplaces(existing: Record<string, any> | undefined) {
+  const marketplaces = { ...existing };
+  const legacy = marketplaces[LEGACY_CLAUDE_MARKETPLACE];
+  if (
+    legacy &&
+    isDeepStrictEqual(legacy, {
+      source: { source: 'github', repo: AI_AGENTS_CONFIG_REPO },
+    })
+  ) {
+    delete marketplaces[LEGACY_CLAUDE_MARKETPLACE];
+  }
+  if (
+    isDeepStrictEqual(marketplaces[NX_PLUGINS_MARKETPLACE], {
+      source: {
+        source: 'github',
+        repo: AI_AGENTS_CONFIG_REPO,
+        path: 'plugins/.claude-plugin/marketplace.json',
+      },
+    })
+  ) {
+    delete marketplaces[NX_PLUGINS_MARKETPLACE];
+  }
+  marketplaces[NX_PLUGINS_MARKETPLACE] ??= {
+    source: { source: 'url', url: CLAUDE_MARKETPLACE_URL },
+  };
+  return marketplaces;
+}
+
+/**
+ * Enables the Nx plugins, keeping a plugin other than {@link NX_PLUGIN} the
+ * workspace turned off. The legacy plugin is also named `nx`, so where it is
+ * listed it is turned off; enabled together, the two would both load.
+ */
+function claudeEnabledPlugins(
+  existing: Record<string, boolean> | undefined,
+  plugins: string[]
+): Record<string, boolean> {
+  const enabledPlugins = { ...existing };
+  for (const plugin of plugins) {
+    if (plugin === NX_PLUGIN || enabledPlugins[plugin] !== false) {
+      enabledPlugins[plugin] = true;
+    }
+  }
+  if (LEGACY_CLAUDE_NX_PLUGIN in enabledPlugins) {
+    enabledPlugins[LEGACY_CLAUDE_NX_PLUGIN] = false;
+  }
+  return enabledPlugins;
 }
 
 /**
@@ -516,173 +415,67 @@ function withEntries(
   return [...new Set([...(existing ?? []), ...values])];
 }
 
-function importsAgentsMd(tree: Tree, claudePath: string): boolean {
-  if (!tree.exists(claudePath)) {
-    return false;
-  }
-  const nxBlock = tree.read(claudePath, 'utf-8').match(rulesRegex)?.[0];
-  return (
-    nxBlock
-      ?.replace(nxRulesMarkerCommentStart, '')
-      .replace(nxRulesMarkerCommentEnd, '')
-      .replace(nxRulesMarkerCommentDescription, '')
-      .trim() === '@AGENTS.md'
-  );
-}
-
-function writeAgentRules(tree: Tree, path: string, writeNxCloudRules: boolean) {
-  if (!tree.exists(path)) {
-    // File doesn't exist - create with h1 header (standalone content)
-    const expectedRules = getAgentRulesWrapped({
-      writeNxCloudRules,
-      useH1: true,
-    });
-    tree.write(path, expectedRules);
-    return;
-  }
-
-  const existing = tree.read(path, 'utf-8');
-
-  const regex = rulesRegex;
-  const existingNxConfiguration = existing.match(regex);
-
-  if (existingNxConfiguration) {
-    // Check the rest of the file (outside nx block) for an h1 header
-    // to ensure only one h1 exists in the document
-    const contentWithoutNxBlock = existing.replace(regex, '');
-    const hasExternalH1 = /^# /m.test(contentWithoutNxBlock);
-    const expectedRules = getAgentRulesWrapped({
-      writeNxCloudRules,
-      useH1: !hasExternalH1,
-    });
-    const contentOnly = (str: string) =>
-      str
-        .replace(nxRulesMarkerCommentStart, '')
-        .replace(nxRulesMarkerCommentEnd, '')
-        .replace(nxRulesMarkerCommentDescription, '')
-        .replace(/\s/g, '');
-
-    // we don't want to make updates on whitespace-only changes
-    if (
-      contentOnly(existingNxConfiguration[0]) === contentOnly(expectedRules)
-    ) {
-      return;
-    }
-    // otherwise replace the existing configuration
-    const updatedContent = existing.replace(regex, expectedRules);
-    tree.write(path, updatedContent);
-  } else {
-    // Appending to existing content - use h2 only if the file already has an h1 header
-    // This prevents unnecessary changes when users add content without their own h1
-    const hasExistingH1 = /^# /m.test(existing);
-    const expectedRules = getAgentRulesWrapped({
-      writeNxCloudRules,
-      useH1: !hasExistingH1,
-    });
-    tree.write(path, existing + '\n\n' + expectedRules);
-  }
-}
-
 /**
- * Write or merge the Codex config.toml.
+ * Enables the Nx plugins in the Codex config.toml and declares the nx-mcp
+ * server there. Codex starts plugin MCP servers outside the workspace; a
+ * project server with the plugin's server name (`nx-mcp`) overrides it, so
+ * the server runs in the workspace.
  *
- * Reads the generated config.toml from the nx-ai-agents-config repo (which
- * contains MCP servers, agent definitions, and feature flags) and deep-merges
- * it into the user's existing config.toml using proper TOML parsing.
- *
- * Merge rules:
- * - [mcp_servers."nx-mcp"] — upsert with version-adjusted args, preserving extra user args
- * - [features] multi_agent — set to true unless user has explicitly set it to false
- * - [agents.*] — upsert each agent definition
- * - All other user config is preserved untouched
- *
- * Falls back to a minimal hardcoded MCP config if the generated file is unavailable.
+ * A plugin other than {@link NX_PLUGIN} the workspace turned off stays off.
+ * The file is rewritten only when one of these entries changes, and left
+ * alone when it cannot be parsed, so the user's own config is not lost.
+ * Returns the plugins the workspace enables.
  */
 function writeCodexConfig(
   tree: Tree,
   codexTomlPath: string,
   nxVersion: string,
-  aiConfigRepoPath?: string
-): void {
-  let generated: Record<string, any> | null = null;
-
-  if (aiConfigRepoPath) {
-    const generatedConfigPath = join(
-      aiConfigRepoPath,
-      'generated',
-      '.codex',
-      'config.toml'
-    );
-    if (existsSync(generatedConfigPath)) {
-      const generatedConfig = readFileSync(generatedConfigPath, 'utf-8');
-      generated = TOML.parse(generatedConfig) as Record<string, any>;
-    }
-  }
-
-  if (!generated) {
-    // Fallback: use hardcoded MCP-only config (no agents/features)
-    const tomlConfig = getNxMcpTomlConfig(nxVersion);
-    if (!tree.exists(codexTomlPath)) {
-      tree.write(codexTomlPath, tomlConfig);
-    } else {
-      const existing = tree.read(codexTomlPath, 'utf-8');
-      if (!existing.includes(nxMcpTomlHeader)) {
-        tree.write(codexTomlPath, existing + '\n' + tomlConfig);
-      }
-    }
-    return;
-  }
-
-  // Parse existing config (or start empty)
+  plugins: string[]
+): string[] {
   let config: Record<string, any> = {};
-  if (tree.exists(codexTomlPath)) {
+  const existingToml = tree.read(codexTomlPath, 'utf-8');
+  if (existingToml !== null) {
     try {
-      config = TOML.parse(tree.read(codexTomlPath, 'utf-8')) as Record<
-        string,
-        any
-      >;
-    } catch {
-      // If existing file can't be parsed, start fresh
-      config = {};
+      config = TOML.parse(existingToml) as Record<string, any>;
+    } catch (e) {
+      logger.warn(
+        `Skipping Codex configuration: ${codexTomlPath} is not valid TOML (${
+          (e as Error).message
+        }).`
+      );
+      return plugins;
+    }
+  }
+  let changed = existingToml === null;
+
+  config.plugins ??= {};
+  const enabled = plugins.filter(
+    (plugin) =>
+      plugin === NX_PLUGIN || config.plugins[plugin]?.enabled !== false
+  );
+  for (const plugin of enabled) {
+    if (config.plugins[plugin]?.enabled !== true) {
+      config.plugins[plugin] = { ...config.plugins[plugin], enabled: true };
+      changed = true;
     }
   }
 
-  // ── Merge MCP servers ──
-  const majorVersion = major(nxVersion);
-  const mcpArgs: string[] = majorVersion >= 22 ? ['nx', 'mcp'] : ['nx-mcp'];
-
-  // Preserve extra user args from existing config
-  const existingArgs: string[] =
-    (config as any).mcp_servers?.['nx-mcp']?.args ?? [];
-  const extraArgs = stripKnownMcpBaseArgs(existingArgs);
-  mcpArgs.push(...extraArgs);
-
-  config.mcp_servers ??= {};
-  (config as any).mcp_servers['nx-mcp'] = {
-    command: 'npx',
-    args: mcpArgs,
-  };
-
-  // ── Merge features ──
-  // Only set multi_agent = true if user hasn't explicitly set it to false
-  const userSetMultiAgentFalse =
-    (config as any).features?.multi_agent === false;
-  if (!userSetMultiAgentFalse && generated.features) {
-    config.features ??= {};
-    Object.assign(config.features, generated.features);
+  const mcpArgs: string[] = major(nxVersion) >= 22 ? ['nx', 'mcp'] : ['nx-mcp'];
+  const existingServer = config.mcp_servers?.['nx-mcp'];
+  mcpArgs.push(...stripKnownMcpBaseArgs(existingServer?.args ?? []));
+  const server = { ...existingServer, command: 'npx', args: mcpArgs };
+  // smol-toml parses tables into null-prototype objects, which
+  // isDeepStrictEqual never considers equal to a plain one.
+  if (JSON.stringify(existingServer) !== JSON.stringify(server)) {
+    config.mcp_servers ??= {};
+    config.mcp_servers['nx-mcp'] = server;
+    changed = true;
   }
 
-  // ── Merge agents ──
-  if (generated.agents) {
-    config.agents ??= {};
-    for (const [name, def] of Object.entries(generated.agents)) {
-      (config as any).agents[name] = def;
-    }
+  if (changed) {
+    tree.write(codexTomlPath, TOML.stringify(config));
   }
-
-  // ── Serialize and write ──
-  const tomlString = TOML.stringify(config);
-  tree.write(codexTomlPath, tomlString);
+  return enabled;
 }
 
 /**
@@ -706,100 +499,6 @@ function stripKnownMcpBaseArgs(args: string[]): string[] {
   }
 
   return [];
-}
-
-/**
- * Extract user-added extra args/flags from an existing MCP config args array
- * by stripping the known base command prefix.
- *
- * Known base patterns (matched in order, first wins):
- *   ['nx', 'mcp']  or  ['nx-mcp'] (possibly with @version suffix like nx-mcp@latest)
- *   For opencode the caller prepends 'npx' to these patterns.
- */
-function getExtraMcpArgs(
-  existingArgs: string[] | undefined,
-  knownBasePatterns: string[][]
-): string[] {
-  if (!Array.isArray(existingArgs) || existingArgs.length === 0) return [];
-
-  for (const pattern of knownBasePatterns) {
-    if (existingArgs.length < pattern.length) continue;
-
-    const matches = pattern.every((baseArg, i) => {
-      if (baseArg === 'nx-mcp') {
-        // Also match versioned variants like nx-mcp@latest
-        return (
-          existingArgs[i] === 'nx-mcp' || existingArgs[i].startsWith('nx-mcp@')
-        );
-      }
-      return existingArgs[i] === baseArg;
-    });
-
-    if (matches) {
-      return existingArgs.slice(pattern.length);
-    }
-  }
-
-  return [];
-}
-
-function mcpConfigUpdater(existing: any, nxVersion: string): any {
-  const majorVersion = major(nxVersion);
-  const mcpArgs = majorVersion >= 22 ? ['nx', 'mcp'] : ['nx-mcp'];
-
-  // Preserve any extra args (e.g. --experimental-polygraph, --transport http) from existing config
-  const extraArgs = getExtraMcpArgs(existing.mcpServers?.['nx-mcp']?.args, [
-    ['nx', 'mcp'],
-    ['nx-mcp'],
-  ]);
-  mcpArgs.push(...extraArgs);
-
-  if (existing.mcpServers) {
-    existing.mcpServers['nx-mcp'] = {
-      type: 'stdio',
-      command: 'npx',
-      args: mcpArgs,
-    };
-  } else {
-    existing.mcpServers = {
-      'nx-mcp': {
-        type: 'stdio',
-        command: 'npx',
-        args: mcpArgs,
-      },
-    };
-  }
-  return existing;
-}
-
-function opencodeMcpConfigUpdater(existing: any, nxVersion: string): any {
-  const majorVersion = major(nxVersion);
-  const mcpCommand =
-    majorVersion >= 22 ? ['npx', 'nx', 'mcp'] : ['npx', 'nx-mcp'];
-
-  // Preserve any extra args (e.g. --experimental-polygraph, --transport http) from existing config
-  const extraArgs = getExtraMcpArgs(existing.mcp?.['nx-mcp']?.command, [
-    ['npx', 'nx', 'mcp'],
-    ['npx', 'nx-mcp'],
-  ]);
-  mcpCommand.push(...extraArgs);
-
-  if (existing.mcp) {
-    existing.mcp['nx-mcp'] = {
-      type: 'local',
-      command: mcpCommand,
-      enabled: true,
-    };
-  } else {
-    existing.mcp = {
-      'nx-mcp': {
-        type: 'local',
-        command: mcpCommand,
-        enabled: true,
-      },
-    };
-  }
-  return existing;
 }
 
 export default setupAiAgentsGenerator;

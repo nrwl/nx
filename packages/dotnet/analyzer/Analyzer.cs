@@ -1,3 +1,4 @@
+using Microsoft.Build.Construction;
 using Microsoft.Build.Definition;
 using Microsoft.Build.Evaluation;
 using Microsoft.Build.Evaluation.Context;
@@ -90,23 +91,27 @@ public static class Analyzer
             };
             var evaluationContext = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
             using var projectCollection = new ProjectCollection();
+            // A dangling ProjectReference gets an empty stand-in so the graph still builds.
             projectGraph = new ProjectGraph(
                 absoluteProjectFiles.Select(p => new ProjectGraphEntryPoint(p, globalProperties)),
                 projectCollection,
-                (path, properties, collection) => ProjectInstance.FromFile(
-                    path,
-                    new ProjectOptions
-                    {
-                        GlobalProperties = properties,
-                        ProjectCollection = collection,
-                        EvaluationContext = evaluationContext,
-                        LoadSettings = ProjectLoadSettings.DoNotEvaluateElementsWithFalseCondition,
-                    }));
+                (path, properties, collection) => File.Exists(path)
+                    ? ProjectInstance.FromFile(
+                        path,
+                        new ProjectOptions
+                        {
+                            GlobalProperties = properties,
+                            ProjectCollection = collection,
+                            EvaluationContext = evaluationContext,
+                            LoadSettings = ProjectLoadSettings.DoNotEvaluateElementsWithFalseCondition,
+                        })
+                    : new ProjectInstance(ProjectRootElement.Create(path, collection), properties, null, collection));
         }
 
         var nodesByFile = new Dictionary<string, NxProjectGraphNode>();
         var referencesByRoot = new Dictionary<string, ReferencesInfo>();
         var evaluationInputs = new SortedSet<string>(StringComparer.Ordinal);
+        var restoreMarkers = new SortedDictionary<string, bool>(StringComparer.Ordinal);
 
         // Group nodes by project file path to handle multi-targeting projects.
         // Multi-targeting projects (using TargetFrameworks plural) create multiple nodes:
@@ -125,7 +130,7 @@ public static class Analyzer
             // imported files (e.g. Directory.Build.props) can appear as graph nodes; treating one
             // as a project would emit a phantom project named after the file (e.g. "Directory.Build")
             // whose targets run dotnet against a directory with no project to build.
-            if (!ProjectUtilities.IsProjectFile(path))
+            if (!ProjectUtilities.IsProjectFile(path) || !File.Exists(path))
             {
                 continue;
             }
@@ -179,6 +184,13 @@ public static class Analyzer
                     // Build targets
                     var projectName = ProjectUtilities.GetProjectName(primaryNode.ProjectInstance);
                     var projectDirectory = Path.GetDirectoryName(projectPath)!;
+                    var innerBuilds = nodes
+                        .Where(node => !string.IsNullOrEmpty(
+                            node.ProjectInstance?.GetPropertyValue("TargetFramework")))
+                        .Select(node => node.ProjectInstance!)
+                        .ToList();
+                    var tags = ProjectUtilities.GetNxTags(
+                        innerBuilds.Count > 0 ? innerBuilds : nodes.Select(node => node.ProjectInstance!));
 
                     // Everything outside the project directory that feeds the build — the nearest
                     // Directory.* ancestors, every file MSBuild imported, and sources or analyzer
@@ -214,6 +226,9 @@ public static class Analyzer
 
                     evaluationInputs.Add(relativeProjectFile);
                     evaluationInputs.UnionWith(ProjectUtilities.GetWorkspaceRelativePaths(workspaceRoot, importPaths));
+                    restoreMarkers[Path.Combine(extensionsDirectory, "project.assets.json")] = instances
+                        .SelectMany(instance => instance.ImportPaths)
+                        .Any(path => ProjectUtilities.IsUnderDirectory(path, extensionsDirectory));
 
                     var targets = TargetBuilder.BuildTargets(
                         projectName,
@@ -233,6 +248,12 @@ public static class Analyzer
                     {
                         Name = projectName,
                         Root = projectRoot,
+                        Tags = tags,
+                        ProjectType = ProjectUtilities.InferProjectType(
+                            innerBuilds
+                                .DefaultIfEmpty(primaryNode.ProjectInstance)
+                                .Select(CollectProperties),
+                            isTest),
                         Targets = targets,
                         Metadata = new Models.ProjectMetadata
                         {
@@ -260,7 +281,10 @@ public static class Analyzer
         {
             NodesByFile = nodesByFile,
             ReferencesByRoot = referencesByRoot,
-            EvaluationInputs = evaluationInputs.ToList()
+            EvaluationInputs = evaluationInputs.ToList(),
+            RestoreMarkers = restoreMarkers
+                .Select(marker => new RestoreMarker { Path = marker.Key, Restored = marker.Value })
+                .ToList()
         };
     }
 
@@ -312,6 +336,14 @@ public static class Analyzer
             var absoluteRefPath = Path.IsPathRooted(refPath)
                 ? refPath
                 : Path.GetFullPath(Path.Combine(projectDir, refPath));
+
+            if (!File.Exists(absoluteRefPath))
+            {
+                Console.Error.WriteLine(
+                    $"Warning: {Path.GetRelativePath(workspaceRoot, projectPath)} has a ProjectReference to " +
+                    $"{Path.GetRelativePath(workspaceRoot, absoluteRefPath)}, which does not exist. Skipping it.");
+                continue;
+            }
 
             var relativeRefRoot = ProjectUtilities.GetRelativeProjectRoot(absoluteRefPath, workspaceRoot);
             projectRefs.Add(relativeRefRoot);

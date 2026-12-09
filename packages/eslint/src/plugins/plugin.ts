@@ -8,6 +8,7 @@ import {
   workspaceDataDirectory,
 } from '@nx/devkit/internal';
 import {
+  escapeGlob,
   CreateNodesContext,
   createNodesFromFiles,
   CreateNodesResult,
@@ -39,6 +40,11 @@ export interface EslintPluginOptions {
   cwd?: 'projectRoot' | 'workspaceRoot';
 }
 
+type NormalizedEslintPluginOptions = EslintPluginOptions & {
+  targetName: string;
+  extensions: string[];
+};
+
 const DEFAULT_EXTENSIONS = [
   'ts',
   'cts',
@@ -62,7 +68,7 @@ type EslintProjects = CreateNodesResult['projects'];
 const internalCreateNodesV2 = async (
   ESLint: typeof ESLintType,
   configFilePath: string,
-  options: EslintPluginOptions,
+  options: NormalizedEslintPluginOptions,
   context: CreateNodesContext,
   projectRootsByEslintRoots: Map<string, string[]>,
   lintableFilesPerProjectRoot: Map<string, string[]>,
@@ -111,6 +117,9 @@ const internalCreateNodesV2 = async (
   const contributions = await Promise.all(
     orderedProjectRoots.map(async (projectRoot) => {
       const hash = hashByRoot.get(projectRoot);
+      if (hash === undefined) {
+        throw new Error(`No hash was computed for "${projectRoot}".`);
+      }
 
       const cached = projectsCache.get(hash);
       if (cached) {
@@ -180,8 +189,8 @@ const internalCreateNodesV2 = async (
 
 export const createNodes: CreateNodes<EslintPluginOptions> = [
   ESLINT_CONFIG_GLOB_V2,
-  async (configFiles, options, context) => {
-    options = normalizeOptions(options);
+  async (configFiles, rawOptions, context) => {
+    const options = normalizeOptions(rawOptions);
     const pmc = getPackageManagerCommand(
       detectPackageManager(context.workspaceRoot)
     );
@@ -193,7 +202,9 @@ export const createNodes: CreateNodes<EslintPluginOptions> = [
     const targetsCache = new PluginCache<EslintProjects>(cachePath);
 
     const { eslintConfigFiles, projectRoots, projectRootsByEslintRoots } =
-      splitConfigFiles(configFiles);
+      splitConfigFiles(
+        withAncestorEslintConfigs(configFiles, context.workspaceRoot)
+      );
     const lintableFilesPerProjectRoot = await collectLintableFilesByProjectRoot(
       projectRoots,
       options,
@@ -253,7 +264,7 @@ export const createNodes: CreateNodes<EslintPluginOptions> = [
         ),
       });
       return await createNodesFromFiles(
-        (configFile, options, context) =>
+        (configFile, _, context) =>
           internalCreateNodesV2(
             ESLint,
             configFile,
@@ -277,6 +288,43 @@ export const createNodes: CreateNodes<EslintPluginOptions> = [
 ];
 
 export const createNodesV2 = createNodes;
+
+/**
+ * An `include` that scopes the plugin to some projects leaves out the configs
+ * in their parent directories, which those projects lint with.
+ */
+function withAncestorEslintConfigs(
+  configFiles: readonly string[],
+  workspaceRoot: string
+): readonly string[] {
+  const included = new Set(configFiles);
+  const visited = new Set<string>();
+  const ancestorConfigsByDir: string[][] = [];
+  for (const configFile of configFiles) {
+    let dir = dirname(configFile);
+    while (dir !== '.') {
+      dir = dirname(dir);
+      if (visited.has(dir)) {
+        break;
+      }
+      visited.add(dir);
+      const dirConfigs = ESLINT_CONFIG_FILENAMES.map((file) =>
+        join(dir, file)
+      ).filter(
+        (config) =>
+          !included.has(config) && existsSync(join(workspaceRoot, config))
+      );
+      if (dirConfigs.length !== 0) {
+        ancestorConfigsByDir.push(dirConfigs);
+      }
+    }
+  }
+  // parents first; within a directory a flat config follows an eslintrc, so
+  // its result wins as it does for an unscoped registration
+  return ancestorConfigsByDir.length === 0
+    ? configFiles
+    : [...ancestorConfigsByDir.reverse().flat(), ...configFiles];
+}
 
 async function createSharedEslint(
   ESLint: typeof ESLintType,
@@ -340,8 +388,10 @@ function groupProjectRootsByEslintRoots(
       projectRoot,
       projectRootsByEslintRoots
     );
-    if (eslintRoot) {
-      projectRootsByEslintRoots.get(eslintRoot).push(projectRoot);
+    const eslintRootProjects =
+      eslintRoot && projectRootsByEslintRoots.get(eslintRoot);
+    if (eslintRootProjects) {
+      eslintRootProjects.push(projectRoot);
     }
   }
 
@@ -416,7 +466,7 @@ function collectTsconfigChainsByProjectRoot(
 
 async function collectLintableFilesByProjectRoot(
   projectRoots: string[],
-  options: EslintPluginOptions,
+  options: NormalizedEslintPluginOptions,
   context: CreateNodesContext
 ): Promise<Map<string, string[]>> {
   const lintableFilesPerProjectRoot = new Map<string, string[]>();
@@ -434,8 +484,10 @@ async function collectLintableFilesByProjectRoot(
       dirname(file),
       lintableFilesPerProjectRoot
     );
-    if (projectRoot) {
-      lintableFilesPerProjectRoot.get(projectRoot).push(file);
+    const projectFiles =
+      projectRoot && lintableFilesPerProjectRoot.get(projectRoot);
+    if (projectFiles) {
+      projectFiles.push(file);
     }
   }
 
@@ -445,7 +497,7 @@ async function collectLintableFilesByProjectRoot(
 function getRootForDirectory(
   directory: string,
   roots: Map<string, string[]>
-): string {
+): string | null {
   let currentPath = normalize(directory);
 
   while (currentPath !== dirname(currentPath)) {
@@ -480,11 +532,11 @@ function getProjectUsingESLintConfig(
   projectRoot: string,
   lintCwd: string,
   lintConfigFile: string | undefined,
-  options: EslintPluginOptions,
+  options: NormalizedEslintPluginOptions,
   context: CreateNodesContext,
   pmc: ReturnType<typeof getPackageManagerCommand>,
   tsconfigChainOutsideProjectRoot: string[]
-): CreateNodesResult['projects'][string] | null {
+): NonNullable<CreateNodesResult['projects']>[string] | null {
   // Add a lint target for each child project without an eslint config, with the root level config as an input
   const standaloneSrcPath = getStandaloneSrcPath(
     projectRoot,
@@ -557,7 +609,7 @@ function buildEslintTargets(
   lintCwd: string,
   lintConfigFile: string | undefined,
   workspaceRoot: string,
-  options: EslintPluginOptions,
+  options: NormalizedEslintPluginOptions,
   pmc: ReturnType<typeof getPackageManagerCommand>,
   standaloneSrcPath?: string,
   tsconfigChainOutsideProjectRoot: string[] = []
@@ -579,14 +631,27 @@ function buildEslintTargets(
       'default',
       // Certain lint rules can be impacted by changes to dependencies
       '^default',
-      ...eslintConfigs.map((config) => `{workspaceRoot}/${config}`),
+      // ESLint finds its config files by name, so a run recorded before one
+      // existed never read it. `always` keeps them in the hash under Ultracache;
+      // a config added later is inferred here and changes the hash.
+      ...eslintConfigs.map((config) => ({
+        fileset: `{workspaceRoot}/${escapeGlob(config)}`,
+        always: true,
+      })),
       ...(existsSync(join(workspaceRoot, lintCwd, '.eslintignore'))
-        ? [join('{workspaceRoot}', lintCwd, '.eslintignore')]
+        ? [
+            {
+              fileset: `{workspaceRoot}/${escapeGlob(
+                join(lintCwd, '.eslintignore')
+              )}`,
+              always: true,
+            },
+          ]
         : []),
       // Tsconfig files reached via `extends` that live outside the project
       // root — declared so the cache invalidates on upstream changes.
       ...tsconfigChainOutsideProjectRoot.map(
-        (file) => `{workspaceRoot}/${file}`
+        (file) => `{workspaceRoot}/${escapeGlob(file)}`
       ),
       '{workspaceRoot}/tools/eslint-rules/**/*',
       { externalDependencies: ['eslint'] },
@@ -620,9 +685,12 @@ function buildEslintTargets(
   return targets;
 }
 
-function normalizeOptions(options: EslintPluginOptions): EslintPluginOptions {
-  const normalizedOptions: EslintPluginOptions = {
+function normalizeOptions(
+  options: EslintPluginOptions | undefined
+): NormalizedEslintPluginOptions {
+  const normalizedOptions: NormalizedEslintPluginOptions = {
     targetName: options?.targetName ?? 'lint',
+    extensions: DEFAULT_EXTENSIONS,
   };
   if (options?.cwd) {
     normalizedOptions.cwd = options.cwd;
@@ -633,8 +701,6 @@ function normalizeOptions(options: EslintPluginOptions): EslintPluginOptions {
     normalizedOptions.extensions = options.extensions.map((f) =>
       f.replace(/^\.+/, '')
     );
-  } else {
-    normalizedOptions.extensions = DEFAULT_EXTENSIONS;
   }
 
   return normalizedOptions;

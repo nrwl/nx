@@ -62,7 +62,7 @@ public class AnalyzerSmokeTests : IDisposable
     /// process - registering in the test host would fight the runner over which
     /// MSBuild assemblies get loaded.
     /// </summary>
-    private JsonElement AnalyzeWorkspace(string projectFile)
+    private JsonElement AnalyzeWorkspace(params string[] projectFiles)
     {
         // Both MsbuildAnalyzer.dll and its runtimeconfig.json land next to the
         // test assembly via the project reference.
@@ -80,7 +80,10 @@ public class AnalyzerSmokeTests : IDisposable
         using var process = Process.Start(startInfo)!;
         // First stdin line is the plugin-options slot; empty means defaults.
         process.StandardInput.WriteLine(string.Empty);
-        process.StandardInput.WriteLine(projectFile);
+        foreach (var projectFile in projectFiles)
+        {
+            process.StandardInput.WriteLine(projectFile);
+        }
         process.StandardInput.Close();
 
         var stdout = process.StandardOutput.ReadToEnd();
@@ -203,6 +206,102 @@ public class AnalyzerSmokeTests : IDisposable
         Assert.Contains("run", targets.Keys);
     }
 
+    [Theory]
+    [InlineData("Exe", null, "application", true)]
+    [InlineData("WinExe", null, "application", true)]
+    [InlineData("winexe", null, "application", true)]
+    [InlineData("Library", null, "library", false)]
+    [InlineData("library", "IsTestProject", "library", false)]
+    [InlineData("Exe", "IsTestProject", null, true)]
+    [InlineData("WinExe", "IsTestProject", null, true)]
+    [InlineData("Exe", "IsTestingPlatformApplication", null, true)]
+    [InlineData("AppContainerExe", null, null, false)]
+    public void Classification_PreservesTestAndExecutableTargets(
+        string outputType, string? testProperty, string? expectedType, bool isExecutable)
+    {
+        var marker = testProperty is null ? "" : $"<{testProperty}>True</{testProperty}>";
+        var node = AnalyzeNode(WriteProject("Classified", $"<OutputType>{outputType}</OutputType>{marker}"));
+        var targets = node.GetProperty("targets");
+
+        Assert.Equal(expectedType is not null, node.TryGetProperty("projectType", out var type));
+        if (expectedType is not null)
+            Assert.Equal(expectedType, type.GetString());
+        Assert.Equal(isExecutable && testProperty is null, targets.TryGetProperty("run", out _));
+        Assert.Equal(isExecutable && testProperty is null, targets.TryGetProperty("publish", out _));
+        Assert.Equal(testProperty is not null, targets.TryGetProperty("test", out _));
+        Assert.Equal(new[] { "dotnet", "C#" },
+            node.GetProperty("metadata").GetProperty("technologies").EnumerateArray().Select(t => t.GetString()));
+    }
+
+    [Theory]
+    [InlineData("Exe", "WinExe", null, "application")]
+    [InlineData("Library", "library", null, "library")]
+    [InlineData("Exe", "Library", null, null)]
+    [InlineData("Library", "Exe", null, null)]
+    [InlineData("Exe", "AppContainerExe", null, null)]
+    [InlineData("Exe", "Exe", "IsTestProject", null)]
+    [InlineData("Exe", "Exe", "IsTestingPlatformApplication", null)]
+    [InlineData("Library", "Library", "IsTestProject", "library")]
+    public void Classification_RequiresInnerBuildConsensus(
+        string firstOutput, string secondOutput, string? testProperty, string? expectedType)
+    {
+        var marker = testProperty is null ? "" :
+            $"<{testProperty} Condition=\"'$(TargetFramework)' == 'net9.0'\">true</{testProperty}>";
+        var projectFile = WriteProject("MultiTarget", "");
+        File.WriteAllText(projectFile, $"""
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFrameworks>net8.0;net9.0</TargetFrameworks>
+                <OutputType>AppContainerExe</OutputType>
+                <OutputType Condition="'$(TargetFramework)' == 'net8.0'">{firstOutput}</OutputType>
+                <OutputType Condition="'$(TargetFramework)' == 'net9.0'">{secondOutput}</OutputType>
+                {marker}
+              </PropertyGroup>
+            </Project>
+            """);
+
+        var node = AnalyzeNode(projectFile);
+
+        Assert.Equal(expectedType is not null, node.TryGetProperty("projectType", out var type));
+        if (expectedType is not null)
+            Assert.Equal(expectedType, type.GetString());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("AppContainerExe")]
+    public void Classification_LeavesMissingAndUnknownOutputUnset(string? outputType)
+    {
+        var values = new Dictionary<string, string>();
+        if (outputType is not null)
+            values["OutputType"] = outputType;
+        var unknown = new Models.EvaluatedProperties(values);
+        var executable = new Models.EvaluatedProperties(new Dictionary<string, string> { ["OutputType"] = "Exe" });
+
+        Assert.Null(Utilities.ProjectUtilities.InferProjectType([], false));
+        Assert.Null(Utilities.ProjectUtilities.InferProjectType([unknown], false));
+        Assert.Null(Utilities.ProjectUtilities.InferProjectType(
+            [executable, unknown], false));
+    }
+
+    [Fact]
+    public void WebSdkClassification_KeepsBaselineTechnologies()
+    {
+        var projectFile = WriteProject("WebApp", "");
+        File.WriteAllText(projectFile, File.ReadAllText(projectFile)
+            .Replace("Microsoft.NET.Sdk\"", "Microsoft.NET.Sdk.Web\""));
+        var node = AnalyzeNode(projectFile);
+
+        Assert.Equal("application", node.GetProperty("projectType").GetString());
+        Assert.Equal(new[] { "dotnet", "C#" },
+            node.GetProperty("metadata").GetProperty("technologies").EnumerateArray().Select(t => t.GetString()));
+    }
+
+    private JsonElement AnalyzeNode(string projectFile) =>
+        AnalyzeWorkspace(projectFile).GetProperty("nodesByFile")
+            .GetProperty(Path.GetRelativePath(_workspaceRoot, projectFile).Replace('\\', '/'));
+
     [Fact]
     public void LibraryReferencingATestFramework_KeepsPackAndGetsNoTestTarget()
     {
@@ -303,5 +402,51 @@ public class AnalyzerSmokeTests : IDisposable
         Assert.Contains("apps/MyLib/MyLib.csproj", evaluationInputs);
         Assert.DoesNotContain(evaluationInputs, i => i.Contains("nuget.g.props", StringComparison.Ordinal));
         Assert.DoesNotContain(buildInputs, i => i.Contains("nuget.g.props", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RestoreMarkers_RecordWhetherEvaluationImportedRestoreOutput(bool restored)
+    {
+        var projectFile = WriteProject("MyLib", "");
+        var obj = Path.Combine(Path.GetDirectoryName(projectFile)!, "obj");
+        if (restored)
+        {
+            Directory.CreateDirectory(obj);
+            File.WriteAllText(Path.Combine(obj, "MyLib.csproj.nuget.g.props"), "<Project />");
+        }
+
+        var marker = Assert.Single(AnalyzeWorkspace(projectFile).GetProperty("restoreMarkers").EnumerateArray());
+
+        Assert.Equal(Path.Combine(obj, "project.assets.json"), marker.GetProperty("path").GetString());
+        Assert.Equal(restored, marker.GetProperty("restored").GetBoolean());
+    }
+
+    [Fact]
+    public void MissingProjectReference_IsSkippedWithoutFailingTheWorkspace()
+    {
+        var core = WriteProject("Shop.Core", "");
+        var tests = WriteProject("Shop.Tests", "");
+        File.WriteAllText(tests, """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net8.0</TargetFramework>
+              </PropertyGroup>
+              <ItemGroup>
+                <ProjectReference Include="..\Shop.Core\Shop.Core.csproj" />
+                <ProjectReference Include="..\..\src\Shop.Missing\Shop.Missing.csproj" />
+              </ItemGroup>
+            </Project>
+            """);
+
+        var result = AnalyzeWorkspace(core, tests);
+
+        var projects = result.GetProperty("nodesByFile").EnumerateObject().Select(p => p.Name).Order().ToArray();
+        Assert.Equal(new[] { "apps/Shop.Core/Shop.Core.csproj", "apps/Shop.Tests/Shop.Tests.csproj" }, projects);
+
+        var refs = result.GetProperty("referencesByRoot").GetProperty("apps/Shop.Tests").GetProperty("refs")
+            .EnumerateArray().Select(r => r.GetString()!).ToArray();
+        Assert.Equal(new[] { "apps/Shop.Core" }, refs);
     }
 }

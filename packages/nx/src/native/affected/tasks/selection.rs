@@ -390,6 +390,72 @@ mod tests {
         &e.input_matches[indexes[0] as usize]
     }
 
+    #[test]
+    fn a_named_input_of_only_negations_selects_the_task_and_its_dependents() {
+        use crate::native::project_graph::types::{Project, ProjectGraph, Target};
+        use crate::native::tasks::hash_planner::HashPlanner;
+        use crate::native::types::NxJson;
+        use napi::bindgen_prelude::{Either9, External};
+        use std::collections::HashMap;
+        use std::sync::Arc;
+
+        let project = |root: &str| Project {
+            root: root.into(),
+            named_inputs: Some(HashMap::from([(
+                "production".into(),
+                vec![Either9::B("!{projectRoot}/**/*.spec.ts".into())],
+            )])),
+            targets: HashMap::from([(
+                "build".into(),
+                Target {
+                    inputs: Some(vec![
+                        Either9::B("production".into()),
+                        Either9::B("^production".into()),
+                    ]),
+                    ..Default::default()
+                },
+            )]),
+            ..Default::default()
+        };
+        let graph = Arc::new(ProjectGraph {
+            nodes: HashMap::from([
+                ("app".to_string(), project("apps/app")),
+                ("lib".to_string(), project("libs/lib")),
+            ]),
+            dependencies: HashMap::from([
+                ("app".to_string(), strings(&["lib"])),
+                ("lib".to_string(), vec![]),
+            ]),
+            external_nodes: HashMap::new(),
+        });
+        let tasks = || task_graph(&[("app:build", &[]), ("lib:build", &[])], &[]);
+        let planner =
+            HashPlanner::new(NxJson { named_inputs: None }, &External::new(graph.clone()));
+        let plans = planner
+            .get_plans_internal(vec!["app:build", "lib:build"], tasks(), None, &[])
+            .unwrap();
+        let affected = |changed: &[&str]| {
+            compute_affected_task_selection(
+                &graph,
+                &plans,
+                &tasks(),
+                &strings(changed),
+                &options(&[]),
+            )
+            .unwrap()
+            .affected
+        };
+        assert_eq!(
+            affected(&["apps/app/src/index.ts"]),
+            strings(&["app:build"])
+        );
+        assert_eq!(
+            affected(&["libs/lib/src/index.ts"]),
+            strings(&["app:build", "lib:build"])
+        );
+        assert!(affected(&["apps/app/src/index.spec.ts"]).is_empty());
+    }
+
     /// A changed config is matched against the plugin globs here, so the plan's ProjectConfiguration fires.
     #[test]
     fn a_changed_project_config_reaches_its_consumers() {

@@ -1,6 +1,9 @@
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
-import type { ProjectGraph } from '../../../config/project-graph';
+import type {
+  ProjectGraph,
+  ProjectGraphExternalNode,
+} from '../../../config/project-graph';
 import { hashArray } from '../../../hasher/file-hasher';
 import type { CreateNodesContext } from '../../../project-graph/plugins';
 import { workspaceDataDirectory } from '../../../utils/cache-directory';
@@ -8,6 +11,7 @@ import {
   detectPackageManager,
   type PackageManager,
 } from '../../../utils/package-manager';
+import { readJsonFile } from '../../../utils/fileutils';
 import { nxVersion } from '../../../utils/versions';
 import { jsPluginConfig } from '../utils/config';
 import {
@@ -16,6 +20,8 @@ import {
   readBunLockFile,
 } from './bun-parser';
 import { getLockFileName, getLockFileNodes } from './lock-file';
+import { BUN_LOCK_FILE, YARN_LOCK_FILE } from './lock-file-names';
+import { yarnRootDependencyFields } from './utils/package-json';
 
 // Each cache file holds its key, so key and data come from one write.
 // Older Nx versions read other names with a hash file; keep these distinct.
@@ -29,7 +35,7 @@ export const dependenciesCache = join(
 );
 
 export interface ExternalNodesCache {
-  nodes: ProjectGraph['externalNodes'];
+  nodes: Record<string, ProjectGraphExternalNode>;
   keyMap: Record<string, any>;
   // The lockfile does not cover these sources' contents, so the cached node
   // hashes are folded with them on every read.
@@ -42,7 +48,7 @@ export interface LockFileContents {
   lockFile: string;
   lockFileContents: string;
   lockFileHash: string;
-  bunPatchFileHashes?: Map<string, string>;
+  bunPatchFileHashes?: Map<string, string | null>;
 }
 
 export interface LockFileSnapshot {
@@ -77,9 +83,27 @@ export function readLockFile(
       nxVersion,
       lockFileContents,
       ...[...(bunPatchFileHashes ?? [])].flat(),
+      ...(lockFile === YARN_LOCK_FILE || lockFile === BUN_LOCK_FILE
+        ? [readYarnRootManifestInputs(workspaceRoot)]
+        : []),
     ]),
     bunPatchFileHashes,
   };
+}
+
+// The Yarn parser also names nodes from the root manifest's dependency fields
+// and its `resolutions`.
+function readYarnRootManifestInputs(workspaceRoot: string): string {
+  try {
+    const packageJson = readJsonFile(join(workspaceRoot, 'package.json'));
+    return JSON.stringify([
+      ...yarnRootDependencyFields.map((field) => packageJson[field] ?? {}),
+      packageJson.resolutions ?? {},
+    ]);
+  } catch {
+    // The parse fails on the same manifest and reports it.
+    return '';
+  }
 }
 
 export function readCachedExternalNodes(

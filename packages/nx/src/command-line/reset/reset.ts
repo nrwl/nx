@@ -19,8 +19,16 @@ import { getCloudOptions } from '../../nx-cloud/utilities/get-cloud-options';
 import { isNxCloudUsed } from '../../utils/nx-cloud-utils';
 import { readNxJson } from '../../config/configuration';
 import { removeDbConnections } from '../../utils/db-connection';
-import { getBundleInstallDefaultLocation as getCloudClientLocation } from '../../nx-cloud/update-manager';
+import {
+  getBundleInstallDefaultLocation as getCloudClientLocation,
+  NxCloudClientUnavailableError,
+} from '../../nx-cloud/update-manager';
 import { removeStaleTempInstallDirectories } from '../../utils/package-manager';
+import {
+  homeDirIsDistinctFromSharedTmp,
+  NX_HOME_TMP_DIR,
+} from '../../utils/nx-tmp-dir';
+import { pruneSharedDataRoots } from '../../utils/shared-data-roots';
 
 // Wait at max 5 seconds before giving up on a failing operation.
 const INCREMENTAL_BACKOFF_MAX_DURATION = 5000;
@@ -34,7 +42,8 @@ export async function resetHandler(args: ResetCommandOptions) {
   const all =
     args.onlyDaemon === undefined &&
     args.onlyCache === undefined &&
-    args.onlyWorkspaceData === undefined;
+    args.onlyWorkspaceData === undefined &&
+    args.onlyCloud === undefined;
 
   const nxJson = readNxJson();
   const cloudEnabled = isNxCloudUsed(nxJson);
@@ -83,6 +92,16 @@ export async function resetHandler(args: ResetCommandOptions) {
       failure: 'Failed to remove stale temporary package installs.',
       run: async () => removeStaleTempInstallDirectories(),
     });
+    await runResetStep(errors, {
+      start: 'Removing shared data of deleted workspaces',
+      success: 'Removed shared data of deleted workspaces',
+      failure: 'Failed to remove shared data of deleted workspaces.',
+      run: async () => {
+        if (NX_HOME_TMP_DIR && homeDirIsDistinctFromSharedTmp()) {
+          pruneSharedDataRoots(NX_HOME_TMP_DIR);
+        }
+      },
+    });
   }
   if ((cloudEnabled && all) || args.onlyCloud) {
     await runResetStep(errors, {
@@ -127,7 +146,7 @@ async function runResetStep(
     globalSpinner.succeed(step.success);
   } catch (e) {
     globalSpinner.fail(step.failure);
-    errors.push(step.failure, e.toString());
+    errors.push(step.failure, String(e));
   }
 }
 
@@ -153,8 +172,26 @@ function cleanupDaemonWorkspaceData() {
 async function resetCloudClient() {
   // Remove nx cloud marker files. This helps if the use happens to run `nx-cloud start-ci-run` or
   // similar commands on their local machine.
+  let client: Awaited<ReturnType<typeof getCloudClient>>;
+  try {
+    client = await getCloudClient(getCloudOptions());
+  } catch (e) {
+    // Nothing to invoke, and removeInstalledNxCloudClient deletes the install
+    // next, so reset has still done its job.
+    if (e instanceof NxCloudClientUnavailableError) {
+      return;
+    }
+    throw e;
+  }
+
+  // Bundles older than the command export no `cleanup`, and invoking it would
+  // throw UnknownCommandError.
+  if (!client.availableCommands.includes('cleanup')) {
+    return;
+  }
+
   // `exit` would end the process here, before reset reports its result.
-  await (await getCloudClient(getCloudOptions())).invoke('cleanup', false);
+  await client.invoke('cleanup', false);
 }
 
 function removeInstalledNxCloudClient() {
