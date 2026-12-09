@@ -1,5 +1,5 @@
-// Generated from packages/nx/src/native/daemon/messages.rs. Do not edit.
-// Regenerate: NX_UPDATE_GENERATED_TYPES=true cargo test -p nx daemon::messages
+// Generated from packages/nx/daemon-protocol. Do not edit; building the nx
+// crate regenerates it.
 
 import type { DaemonRequestOf } from '../daemon-messages';
 
