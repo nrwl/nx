@@ -147,12 +147,22 @@ export function transformProjectGraphForOrchestrator(
     for (const [name, node] of Object.entries(graph.nodes)) {
       const targets: Record<string, Target> = {};
       for (const [target, config] of Object.entries(node.data.targets ?? {})) {
+        const nonAtomizedTarget = config.metadata?.nonAtomizedTarget;
         targets[target] = {
           executor: config.executor,
           readyWhen: config.readyWhen,
+          nonAtomizedTarget:
+            typeof nonAtomizedTarget === 'string'
+              ? nonAtomizedTarget
+              : undefined,
         };
       }
-      nodes[name] = { root: node.data.root, targets };
+      const targetGroups = node.data.metadata?.targetGroups;
+      nodes[name] = {
+        root: node.data.root,
+        targets,
+        targetGroups: targetGroups && Object.values(targetGroups),
+      };
       dependencies[name] = [];
       for (const dep of graph.dependencies[name] ?? []) {
         if (graph.nodes[dep.target]) dependencies[name].push(dep.target);
