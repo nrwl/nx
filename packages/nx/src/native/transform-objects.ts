@@ -134,13 +134,13 @@ const transferredForOrchestrator = new WeakMap<
 >();
 
 /**
- * Only what the task orchestrator reads: each target's executor and the edges
- * between projects. Reuses the full copy when the hasher already made one.
+ * Only what the task orchestrator reads: each target's executor and
+ * `readyWhen`, which the hasher's copy leaves out, and the edges between projects.
  */
 export function transformProjectGraphForOrchestrator(
   graph: ProjectGraph
 ): ExternalObject<RustProjectGraph> {
-  let ref = transferred.get(graph) ?? transferredForOrchestrator.get(graph);
+  let ref = transferredForOrchestrator.get(graph);
   if (!ref) {
     const nodes: Record<string, Project> = {};
     const dependencies: Record<string, string[]> = {};
@@ -192,7 +192,6 @@ export function toRustProjectGraph(
         configurations: JSON.stringify(targetConfig.configurations),
         parallelism: targetConfig.parallelism,
         executorProject: findExecutorProject(targetConfig.executor),
-        readyWhen: targetConfig.readyWhen,
       };
     }
     nodes[projectName] = {
