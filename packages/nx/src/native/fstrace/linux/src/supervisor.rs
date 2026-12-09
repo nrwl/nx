@@ -174,8 +174,8 @@ const AUDIT_ARCH: u32 = 0xc000_00b7;
 #[cfg(target_arch = "x86_64")]
 const X32_SYSCALL_BIT: u32 = 0x4000_0000;
 
-/// Notifies on read-capable opens, path checks (`stat`, `access` and `readlink` in their
-/// forms), execs and directory rewinds, and on every syscall from an ABI the supervisor cannot decode
+/// Notifies on read-capable opens, path checks (`stat` and `access` in their forms), execs
+/// and directory rewinds, and on every syscall from an ABI the supervisor cannot decode
 /// (32-bit and x32). Write-only and O_PATH opens are allowed in-kernel, and so are opens and
 /// checks the shim marked as already logged.
 ///

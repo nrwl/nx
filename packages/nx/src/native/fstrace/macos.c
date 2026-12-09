@@ -17,6 +17,7 @@
 #include <mach-o/loader.h>
 #include <spawn.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <sys/attr.h>
 #include <stdio.h>
@@ -24,6 +25,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -49,10 +51,25 @@ static const char *g_sip_dir;
 
 static const char UNRECORDABLE[] = "!untraced a path the log cannot hold\n";
 
+// Nx removes the log when the worker exits. A process that outlives it, such as a build
+// tool's daemon, stops logging within a second instead of appending to the removed file for
+// the rest of its life. The fd is left open, since another thread may be writing to it.
+static int logging(void) {
+  static _Atomic time_t checked_at;
+  if (g_log < 0) return 0;
+  time_t now = time(NULL);
+  if (atomic_exchange_explicit(&checked_at, now, memory_order_relaxed) == now) return 1;
+  int saved = errno;
+  struct stat st;
+  if (fstat(g_log, &st) == 0 && st.st_nlink == 0) g_log = -1;
+  errno = saved;
+  return g_log >= 0;
+}
+
 // A path that cannot be written exactly on one line is reported untraced, so it is never
 // fingerprinted under the wrong name.
 static void write_line(const char *prefix, const char *path) {
-  if (g_log < 0 || !path) return;
+  if (!logging() || !path) return;
   char buf[PATH_MAX * 2 + 32];
   int n = snprintf(buf, sizeof buf, "%s%s\n", prefix, path);
   if (n <= 0 || (size_t)n >= sizeof buf || strpbrk(path, "\r\n"))
@@ -62,7 +79,7 @@ static void write_line(const char *prefix, const char *path) {
 }
 
 static void record_as(const char *prefix, int dirfd, const char *path) {
-  if (g_log < 0 || !path) return;
+  if (!logging() || !path) return;
   int saved = errno;
   if (path[0] == '/') {
     write_line(prefix, path);
@@ -96,7 +113,7 @@ static void record_untraced(const char *path) {
 
 // Logs `!list <dir>` for a directory whose entries were read through `fd`.
 static void record_listing(int fd) {
-  if (g_log < 0) return;
+  if (!logging()) return;
   int saved = errno;
   char dir[PATH_MAX];
   if (fcntl(fd, F_GETPATH, dir) == 0)
