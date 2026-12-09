@@ -945,6 +945,22 @@ impl NxCache {
     }
 }
 
+/// `resolveMaxCacheSize`: `NX_MAX_CACHE_SIZE`, nx.json's, or a tenth of the disk
+pub fn resolve_max_cache_size(
+    nx_json: Option<napi::bindgen_prelude::Either<f64, String>>,
+    cache_path: &str,
+) -> napi::Result<i64> {
+    use napi::bindgen_prelude::Either;
+    let raw = std::env::var("NX_MAX_CACHE_SIZE")
+        .ok()
+        .map(Either::B)
+        .or(nx_json);
+    Ok(match raw {
+        Some(raw) => super::max_cache_size::parse_max_cache_size(raw)? as i64,
+        None => get_default_max_cache_size(cache_path.to_string()),
+    })
+}
+
 /// A tenth of the filesystem that holds `cache_path`, asked of that one
 /// filesystem through its nearest existing ancestor (the cache directory may
 /// not exist yet). Listing every mounted disk instead costs, on macOS, IOKit

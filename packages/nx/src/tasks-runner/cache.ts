@@ -12,6 +12,7 @@ import {
   CachedResult as NativeCacheResult,
   NxCache,
   getDefaultMaxCacheSize,
+  parseMaxCacheSize as nativeParseMaxCacheSize,
   sweepBatchOutputs as nativeSweepBatchOutputs,
   notifyTaskOutputs,
 } from '../native';
@@ -917,39 +918,7 @@ export function parseMaxCacheSize(
   if (maxCacheSize === null || maxCacheSize === undefined) {
     return undefined;
   }
-  let regexResult = maxCacheSize
-    // Covers folks who accidentally specify as a number rather than a string
-    .toString()
-    // Match a number followed by an optional unit (KB, MB, GB), with optional whitespace between the number and unit
-    .match(/^(?<size>[\d|.]+)\s?((?<unit>[KMG]?B)?)$/);
-  if (!regexResult?.groups) {
-    throw new Error(
-      `Invalid max cache size specified in nx.json: ${maxCacheSize}. Must be a number followed by an optional unit (KB, MB, GB)`
-    );
-  }
-  let sizeString = regexResult.groups.size;
-  let unit = regexResult.groups.unit;
-  if ([...sizeString].filter((c) => c === '.').length > 1) {
-    throw new Error(
-      `Invalid max cache size specified in nx.json: ${maxCacheSize} (multiple decimal points in size)`
-    );
-  }
-  let size = parseFloat(sizeString);
-  if (isNaN(size)) {
-    throw new Error(
-      `Invalid max cache size specified in nx.json: ${maxCacheSize} (${sizeString} is not a number)`
-    );
-  }
-  switch (unit) {
-    case 'KB':
-      return size * 1024;
-    case 'MB':
-      return size * 1024 * 1024;
-    case 'GB':
-      return size * 1024 * 1024 * 1024;
-    default:
-      return size;
-  }
+  return nativeParseMaxCacheSize(maxCacheSize);
 }
 
 export function formatCacheSize(maxCacheSize: number, decimals = 2): string {
