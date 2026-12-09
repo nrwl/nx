@@ -28,6 +28,7 @@ vi.mock('../config/nx-json', async () => ({
 
 import {
   cacheDirectoryForWorkspace,
+  configuredDataDirectoryPaths,
   resetSharedRootCacheForTesting,
   UntrustedDataDirectoryError,
   workspaceDataDirectoryForWorkspace,
@@ -94,6 +95,21 @@ posixOnly('configured data directories', () => {
     const configure = (dir: string) => {
       process.env[envVar] = dir;
     };
+
+    it('is named by configuredDataDirectoryPaths without being checked or created', () => {
+      const shared = join(base, 'shared');
+      mkdirSync(shared);
+      chmodSync(shared, 0o1777);
+      const dir = join(shared, 'mycache');
+      configure(dir);
+
+      expect(configuredDataDirectoryPaths(workspace)).toEqual([dir]);
+      expect(existsSync(dir)).toBe(false);
+
+      mkdirSync(dir);
+      chmodSync(dir, 0o777);
+      expect(configuredDataDirectoryPaths(workspace)).toEqual([dir]);
+    });
 
     it('refuses a directory another user created first', () => {
       const dir = join(base, 'mycache');

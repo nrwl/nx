@@ -486,6 +486,22 @@ export function sharedDataDirectory(
  */
 export const cacheDir = sharedDataDirectory(workspaceRoot, 'cache');
 
+/**
+ * The configured cache and workspace-data directories, absolute, without the
+ * trust check: it can create and refuse directories, and a caller that only
+ * compares paths must do neither. A default location is left out.
+ */
+export function configuredDataDirectoryPaths(root: string): string[] {
+  const cache =
+    process.env.NX_CACHE_DIRECTORY || readCacheDirectoryProperty(root);
+  const data =
+    process.env.NX_WORKSPACE_DATA_DIRECTORY ??
+    process.env.NX_PROJECT_GRAPH_CACHE_DIRECTORY;
+  return [cache, data]
+    .filter((dir): dir is string => !!dir)
+    .map((dir) => absolutePath(root, dir));
+}
+
 export function cacheDirectoryForWorkspace(root: string) {
   return cacheDirectory(root, readCacheDirectoryProperty(root));
 }

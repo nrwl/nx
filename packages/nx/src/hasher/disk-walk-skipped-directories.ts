@@ -1,8 +1,6 @@
 import { isAbsolute, relative, sep } from 'path';
-import {
-  cacheDirectoryForWorkspace,
-  workspaceDataDirectoryForWorkspace,
-} from '../utils/cache-directory';
+import { configuredDataDirectoryPaths } from '../utils/cache-directory';
+import { canonicalDir } from '../utils/owned-private-dir';
 
 // The walker vetoes these wherever it walks, so naming them again buys
 // nothing.
@@ -15,12 +13,12 @@ const WALKER_DEFAULTS = new Set(['.nx/cache', '.nx/workspace-data']);
  * workspace is left out, since no walk reaches it.
  */
 export function diskWalkSkippedDirectories(workspaceRoot: string): string[] {
+  // Canonical on both sides, so a path spelled through a symlink still
+  // compares as inside.
+  const root = canonicalDir(workspaceRoot);
   const inside: string[] = [];
-  for (const dir of [
-    cacheDirectoryForWorkspace(workspaceRoot),
-    workspaceDataDirectoryForWorkspace(workspaceRoot),
-  ]) {
-    const rel = relative(workspaceRoot, dir);
+  for (const dir of configuredDataDirectoryPaths(workspaceRoot)) {
+    const rel = relative(root, canonicalDir(dir));
     if (
       rel &&
       rel !== '..' &&

@@ -265,8 +265,8 @@ impl IgnoredIndex {
 
     /// Sets the directories that are never tracked, listed or remembered: the
     /// Nx cache and workspace-data locations the hasher was configured with.
-    /// Whatever a previous caller set is replaced, and anything already held
-    /// under one is dropped, so a stale listing cannot outlive the change.
+    /// A change replaces the set and drops every listing, so the next ask
+    /// walks again under the new set.
     pub(crate) fn skip(&self, dirs: &[String]) {
         let skipped: BTreeSet<String> = crate::native::walker::skippable_dirs(dirs)
             .into_iter()
@@ -274,14 +274,18 @@ impl IgnoredIndex {
         if *self.skipped.read() == skipped {
             return;
         }
-        let added: Vec<String> = skipped.iter().cloned().collect();
+        // First, so a walk already running sees the move and walks again.
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        let mut members = self.members.write();
+        let mut listed = self.listed.write();
         *self.skipped.write() = skipped;
-        for dir in added {
-            self.generation.fetch_add(1, Ordering::AcqRel);
-            self.tracked.write().retain(|d| !under(d, &dir));
-            self.listed.write().retain(|d| !under(d, &dir));
-            self.members.write().retain(|m| !under(m, &dir));
-            self.contents.retain(|path, _| !under(path, &dir));
+        listed.clear();
+        members.clear();
+        self.membership.fetch_add(1, Ordering::AcqRel);
+        self.tracked.write().retain(|dir| !self.is_skipped(dir));
+        self.contents.retain(|path, _| !self.is_skipped(path));
+        for mut content in self.contents.iter_mut() {
+            content.trusted = false;
         }
     }
 
@@ -453,8 +457,8 @@ impl IgnoredIndex {
     /// `cached`, a tracked directory answers from its listing, walking the
     /// first time and keeping it current from events after. Otherwise, and
     /// for a directory nothing tracks, the disk is read and not remembered.
-    /// `None` only when `dir` cannot be read at all. No walk enters the
-    /// directories in `skip`, or those `IgnoredIndex::skip` named.
+    /// `None` only when `dir` cannot be read at all. A disk read does not
+    /// enter the directories in `skip`; no walk enters those `skip()` named.
     pub(crate) fn files_under(
         &self,
         workspace_root: &Path,
@@ -519,7 +523,10 @@ impl IgnoredIndex {
                 && !path.is_empty()
                 && let Some(seeded) = seed_walk(workspace_root, path, &self.skipped_dirs())
             {
-                self.replace_under(&mut self.members.write(), path, seeded);
+                let mut members = self.members.write();
+                if self.is_listed(path) {
+                    self.replace_under(&mut members, path, seeded);
+                }
             }
             return;
         }
@@ -532,8 +539,14 @@ impl IgnoredIndex {
             self.forget(path);
             return;
         }
-        // Under its own path, so the delete event for it finds it.
-        if listed && self.members.write().insert(path.to_string()) {
+        // Under its own path, so the delete event for it finds it. Checked
+        // again under the lock, since `skip` may have dropped the listing.
+        let mut members = self.members.write();
+        if listed
+            && self.is_listed(path)
+            && self.is_tracked(path)
+            && members.insert(path.to_string())
+        {
             self.membership.fetch_add(1, Ordering::AcqRel);
         }
     }
@@ -1035,6 +1048,35 @@ mod tests {
         assert!(!index.is_tracked("tmp/nx-cache/h1/code"));
         // A glob into the cache is walked, not answered from `tmp`'s listing.
         assert!(index.list(temp.path(), "tmp/nx-cache").is_none());
+    }
+
+    #[test]
+    fn a_changed_skip_set_drops_every_listing() {
+        let temp = TempDir::new().unwrap();
+        for file in ["tmp/keep.txt", "tmp/a/x", "tmp/b/y"] {
+            temp.child(file).write_str(file).unwrap();
+        }
+        let index = watched();
+        assert!(index.track(temp.path(), "tmp"));
+        let list = |index: &IgnoredIndex| index.list(temp.path(), "tmp").unwrap();
+        assert_eq!(list(&index), vec!["tmp/a/x", "tmp/b/y", "tmp/keep.txt"]);
+
+        for (skipped, expected) in [
+            // Grow, move, shrink.
+            (vec!["tmp/a"], vec!["tmp/b/y", "tmp/keep.txt"]),
+            (vec!["tmp/b"], vec!["tmp/a/x", "tmp/keep.txt"]),
+            (vec![], vec!["tmp/a/x", "tmp/b/y", "tmp/keep.txt"]),
+        ] {
+            let before = index.member_listing();
+            index.skip(&skipped.iter().map(|d| d.to_string()).collect::<Vec<_>>());
+            assert!(
+                !Arc::ptr_eq(&before, &index.member_listing()),
+                "a listing taken under the old set is not handed out"
+            );
+            assert_eq!(list(&index), expected);
+        }
+        // What was skipped is answered from `tmp`'s listing again.
+        assert_eq!(index.list(temp.path(), "tmp/b").unwrap(), vec!["tmp/b/y"]);
     }
 
     #[cfg(unix)]

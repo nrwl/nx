@@ -388,19 +388,14 @@ where
 // Both want the same thing: every file under a directory, workspace-relative.
 // ---------------------------------------------------------------------------
 
-/// Whether a configured skipped directory is a plain workspace-relative
-/// path. An empty entry, `.`, `..` or an absolute path would name the root
-/// or leave it, so it is not a skip.
-pub(crate) fn is_skippable_dir(dir: &str) -> bool {
-    let mut components = Path::new(dir).components().peekable();
-    components.peek().is_some() && components.all(|c| matches!(c, std::path::Component::Normal(_)))
-}
-
-/// The configured skipped directories a walk can take, see `is_skippable_dir`.
+/// The configured skipped directories a walk can take: plain
+/// workspace-relative paths, as the index compares them by string. An empty,
+/// absolute, `.`, `..` or doubled-`/` entry would name the root, leave it, or
+/// never match, so it is dropped.
 pub(crate) fn skippable_dirs(dirs: &[String]) -> Vec<String> {
     dirs.iter()
-        .map(|dir| dir.trim_matches('/'))
-        .filter(|dir| is_skippable_dir(dir))
+        .map(|dir| dir.trim_end_matches('/'))
+        .filter(|dir| !dir.is_empty() && is_normalized_disk_root(dir))
         .map(str::to_string)
         .collect()
 }
@@ -583,6 +578,24 @@ mod test {
     use assert_fs::prelude::*;
 
     use super::*;
+
+    #[test]
+    fn only_plain_relative_directories_are_skippable() {
+        let dirs: Vec<String> = [
+            "tmp/nx-cache/",
+            "",
+            ".",
+            "..",
+            "../x",
+            "/var/tmp/x",
+            "tmp/./c",
+            "tmp//c",
+            "a/../b",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(skippable_dirs(&dirs), vec!["tmp/nx-cache"]);
+    }
 
     ///
     /// Setup a temporary directory to do testing in

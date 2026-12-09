@@ -282,8 +282,14 @@ fn validate_shape(glob: &str) -> Result<()> {
 fn reject_unresolved_token(glob: &str) -> Result<()> {
     let body = glob.strip_prefix('!').unwrap_or(glob);
     if body.contains("{workspaceRoot}") || body.contains("{projectRoot}") {
+        // Resolution leaves `{projectRoot}` behind only on a root project.
+        let root_project = if body.contains("{projectRoot}") {
+            " On a root project `{projectRoot}` is the workspace root, so name a directory under it instead, such as `{projectRoot}/dist/**`."
+        } else {
+            ""
+        };
         bail!(
-            "The includeIgnored fileset \"{glob}\" still holds a root token after resolution: a bare root token is not allowed, `{{workspaceRoot}}` must start the glob (after any `!`) followed by `/`, and `{{projectRoot}}` must be a whole segment."
+            "The includeIgnored fileset \"{glob}\" still holds a root token after resolution: a bare root token is not allowed, `{{workspaceRoot}}` must start the glob (after any `!`) followed by `/`, and `{{projectRoot}}` must be a whole segment.{root_project}"
         );
     }
     Ok(())
