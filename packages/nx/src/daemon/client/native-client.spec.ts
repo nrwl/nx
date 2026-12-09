@@ -237,6 +237,44 @@ describe('NativeDaemonClient', () => {
       expect(subscription.unsubscribe).toHaveBeenCalled();
     });
 
+    it('parses a graph once for every listener and unsubscribes after the last', async () => {
+      let emit: (event: object) => void = () => {};
+      binding.registerProjectGraphListener.mockImplementation(async (cb) => {
+        emit = cb;
+        return 7;
+      });
+      const client = new NativeDaemonClient();
+      const first = vi.fn();
+      const second = vi.fn();
+
+      const unregisterFirst =
+        await client.registerProjectGraphRecomputationListener(first);
+      const unregisterSecond =
+        await client.registerProjectGraphRecomputationListener(second);
+      emit({ kind: 'data', data: Buffer.from('{"projectGraph":{}}') });
+
+      expect(binding.registerProjectGraphListener).toHaveBeenCalledTimes(1);
+      expect(first.mock.calls[0][1]).toBe(second.mock.calls[0][1]);
+      unregisterFirst();
+      expect(binding.unsubscribe).not.toHaveBeenCalled();
+      unregisterSecond();
+      expect(binding.unsubscribe).toHaveBeenCalledWith(7);
+    });
+
+    it('registers again after a failed registration', async () => {
+      binding.registerProjectGraphListener
+        .mockRejectedValueOnce(new Error('refused'))
+        .mockResolvedValueOnce(8);
+      const client = new NativeDaemonClient();
+
+      await expect(
+        client.registerProjectGraphRecomputationListener(vi.fn())
+      ).rejects.toThrow('refused');
+      (await client.registerProjectGraphRecomputationListener(vi.fn()))();
+
+      expect(binding.unsubscribe).toHaveBeenCalledWith(8);
+    });
+
     it('checks the graph before watching and reports a dead watcher', async () => {
       binding.send.mockResolvedValue(
         Buffer.from('{"projectGraph":{"nodes":{}},"sourceMaps":{}}')
