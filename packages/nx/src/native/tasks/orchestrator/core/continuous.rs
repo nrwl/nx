@@ -20,7 +20,7 @@ use crate::native::tasks::running_tasks_service::TaskReadiness;
 use nx_js_value::JsValue;
 
 use super::super::graph::TaskIdx;
-use super::super::host::{TaskResult, TaskStatus, TuiTaskStatus};
+use super::super::host::{JsHandle, TaskResult, TaskStatus, TuiTaskStatus};
 use super::super::ready_when::{
     self, NormalizeError, NormalizedReadyWhen, ReadyCheck, ReadyWhenData,
 };
@@ -247,7 +247,7 @@ impl Orchestrator {
                     st.continuous_tasks_started += 1;
                     id
                 };
-                self.start_continuous_task(task, group_id, false).await?;
+                self.start_continuous_task(task, group_id, None).await?;
 
                 if self
                     .config
@@ -279,12 +279,12 @@ impl Orchestrator {
 
     // region start
 
-    /// `js_handle`: a caller of `startContinuousTask` keeps a `RunningTask`
+    /// `js_handle`: the `RunningTask` a caller of `startContinuousTask` keeps
     pub async fn start_continuous_task(
         self: &Rc<Self>,
         task: TaskIdx,
         group_id: usize,
-        js_handle: bool,
+        js_handle: Option<Rc<dyn JsHandle>>,
     ) -> anyhow::Result<StartOutcome> {
         let id = self.id(task);
         if self.running_elsewhere(&id)? {
@@ -343,8 +343,8 @@ impl Orchestrator {
             }
             let handle = self.spawned_handle(task);
             // From its first header: JS keeps what comes before a caller subscribes
-            if js_handle {
-                self.watch_continuous_output(task);
+            if let Some(js_handle) = js_handle {
+                self.watch_continuous_output(task, js_handle);
             }
             if let Some(probe) = probe {
                 self.spawn_probe(task, probe.ready_when, &handle);
@@ -589,8 +589,9 @@ impl Orchestrator {
             {
                 tracing::debug!("Failed to keep the output of {id}: {e:#}");
             }
-            if js_handle {
-                let _ = self.calls().continuous_exit(&id, code, &output).await;
+            let js_handle = self.st().js_handles.remove(&task).filter(|_| js_handle);
+            if let Some(js_handle) = js_handle {
+                js_handle.exit(code, &output).await;
             }
             self.handle_continuous_task_exit(task, code).await
         }
@@ -841,18 +842,21 @@ impl Orchestrator {
     // region output and shared tasks
 
     /// The output of a task a JS handle stands for, in order, while JS wants it
-    pub(super) fn watch_continuous_output(self: &Rc<Self>, task: TaskIdx) {
+    pub(super) fn watch_continuous_output(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        js_handle: Rc<dyn JsHandle>,
+    ) {
         let watch = self.st().spawned.get(&task).and_then(|h| h.watch_output());
         let Some((mut chunks, drained_tx)) = watch else {
             return;
         };
-        let this = Rc::clone(self);
-        let id = self.id(task);
+        self.st().js_handles.insert(task, Rc::clone(&js_handle));
         self.spawn(async move {
             while let Some(forwarded) = chunks.recv().await {
                 match forwarded {
                     Forwarded::Chunk(output, header) => {
-                        let _ = this.calls().continuous_output(&id, &output, header).await;
+                        js_handle.output(&output, header).await;
                     }
                     Forwarded::Flush(flushed) => {
                         let _ = flushed.send(());
