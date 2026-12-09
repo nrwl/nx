@@ -182,7 +182,8 @@ pub struct OrchestratorConfig {
     pub live_pids: LivePids,
     /// The TUI, for pty tasks spawned here
     pub tui: Option<crate::native::tui::lifecycle::AppLifeCycle>,
-    /// The Rust life cycles, which run after JS's
+    /// The Rust life cycles; they start after JS's `startCommand` and end after
+    /// its `endCommand`
     pub life_cycles: Option<super::life_cycles::LifeCycleSet>,
     /// `process.execPath`
     pub exec_path: String,
@@ -486,6 +487,61 @@ impl Orchestrator {
     /// Each batch log `batchOutputAvailable` hears of: its batch and path
     pub fn take_batch_logs(&self) -> Vec<(String, String)> {
         std::mem::take(&mut self.st().batch_logs)
+    }
+
+    /// JS's `startCommand`, init, the loops until done or stopped, cleanup,
+    /// then `end_command`. An end that throws wins over the run's error, as
+    /// in JS's `finally`
+    pub async fn run(
+        self: &Rc<Self>,
+        discrete: usize,
+        continuous: usize,
+    ) -> anyhow::Result<Option<CommandEnd>> {
+        self.start_command().await?;
+        let ran = std::panic::AssertUnwindSafe(self.run_to_end(discrete, continuous))
+            .catch_unwind()
+            .await
+            .unwrap_or_else(|payload| {
+                let message = panic_message(&*payload);
+                self.record_panic(&message);
+                Err(anyhow::anyhow!("The task orchestrator panicked: {message}"))
+            });
+        let ended = self.end_command().await?;
+        match ran {
+            Ok(()) => Ok(ended),
+            Err(e) => Err(ended
+                .and_then(|end| end.error)
+                .map_or(e, anyhow::Error::msg)),
+        }
+    }
+
+    async fn run_to_end(self: &Rc<Self>, discrete: usize, continuous: usize) -> anyhow::Result<()> {
+        self.init().await?;
+        let this = Rc::clone(self);
+        // Spawned: a stop must not cancel a batch the coordinator awaits
+        let mut loops = self.spawn(async move { this.run_loops(discrete, continuous).await });
+        let stopped = tokio::select! {
+            r = &mut loops => {
+                if let Ok(Ok(Err(e))) = r {
+                    // The loops left running must start nothing more
+                    self.request_stop();
+                    return Err(e);
+                }
+                false
+            }
+            _ = self.stopped() => true,
+        };
+        self.finish().await?;
+        self.cleanup().await?;
+        if stopped {
+            // A batch reports its stopped tasks; the rest of the loops
+            // are left behind, as JS's Promise.race leaves them
+            self.running_batch_done().await;
+        }
+        if let Some(message) = self.panic() {
+            anyhow::bail!("The task orchestrator panicked: {message}");
+        }
+        Ok(())
     }
 
     /// JS's `startCommand`, then the Rust life cycles'

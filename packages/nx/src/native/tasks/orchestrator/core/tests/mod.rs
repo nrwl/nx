@@ -1338,6 +1338,42 @@ fn calls_of(host: &FakeHost, kind: &str) -> Vec<Value> {
         .collect()
 }
 
+/// Each task's last result as JS's `TaskResultsLifeCycle` keeps it: from
+/// `endTasks`, and `postRunSteps`' `end` with its output from `results`
+fn js_task_results(host: &FakeHost) -> Vec<(String, Value)> {
+    let mut kept: Vec<(String, Value)> = vec![];
+    for (kind, p) in host.calls.borrow().iter() {
+        let ended: Vec<Value> = match kind.as_str() {
+            "endTasks" => p["results"].as_array().unwrap().clone(),
+            "postRunSteps" => p["end"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| {
+                    let output = p["results"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|r| r["taskId"] == e["taskId"])
+                        .map_or(Value::Null, |r| r["terminalOutput"].clone());
+                    let mut e = e.clone();
+                    e["terminalOutput"] = output;
+                    e
+                })
+                .collect(),
+            _ => continue,
+        };
+        for r in ended {
+            let id = r["taskId"].as_str().unwrap().to_string();
+            match kept.iter_mut().find(|(i, _)| *i == id) {
+                Some(k) => k.1 = r,
+                None => kept.push((id, r)),
+            }
+        }
+    }
+    kept
+}
+
 /// The exits JS handles heard: `{ taskId, code, terminalOutput }`
 fn handle_exits(host: &FakeHost) -> Vec<Value> {
     calls_of(host, "continuousOutput")

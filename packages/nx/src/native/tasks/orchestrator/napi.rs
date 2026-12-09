@@ -381,37 +381,6 @@ impl TaskOrchestrator {
     }
 }
 
-/// `run()` up to the command's end: init, the loops until done or stopped, then cleanup
-async fn run_to_end(o: Rc<Orchestrator>, discrete: u32, continuous: u32) -> anyhow::Result<()> {
-    o.init().await?;
-    let this = Rc::clone(&o);
-    // Spawned: a stop must not cancel a batch the coordinator awaits
-    let mut loops =
-        o.spawn(async move { this.run_loops(discrete as usize, continuous as usize).await });
-    let stopped = tokio::select! {
-        r = &mut loops => {
-            if let Ok(Ok(Err(e))) = r {
-                // The loops left running must start nothing more
-                o.request_stop();
-                return Err(e);
-            }
-            false
-        }
-        _ = o.stopped() => true,
-    };
-    o.finish().await?;
-    o.cleanup().await?;
-    if stopped {
-        // A batch reports its stopped tasks; the rest of the loops
-        // are left behind, as JS's Promise.race leaves them
-        o.running_batch_done().await;
-    }
-    if let Some(message) = o.panic() {
-        anyhow::bail!("The task orchestrator panicked: {message}");
-    }
-    Ok(())
-}
-
 fn to_batch_graph(o: &Orchestrator, batch: ScheduledBatch) -> anyhow::Result<BatchGraph> {
     let idxs = |ids: &[String]| {
         ids.iter()
@@ -667,11 +636,7 @@ impl TaskOrchestrator {
     ) -> Result<PromiseRaw<'env, RunOutcome>> {
         self.run_job(env, move |o| {
             async move {
-                o.start_command().await?;
-                let ran = run_to_end(Rc::clone(&o), discrete, continuous).await;
-                let command_end = o.end_command().await;
-                ran?;
-                let command_end = command_end?;
+                let command_end = o.run(discrete as usize, continuous as usize).await?;
                 let statuses = o
                     .completed_tasks()
                     .into_iter()
