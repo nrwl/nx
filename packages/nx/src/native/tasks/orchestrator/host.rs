@@ -352,6 +352,20 @@ impl HostCalls<'_> {
         self.call("init", Value::Null).await
     }
 
+    pub async fn start_command(&self) -> anyhow::Result<()> {
+        self.call_unit("startCommand", Value::Null).await
+    }
+
+    /// `batchOutputAvailable` for each `(batch id, path)`, then `endCommand`
+    pub async fn end_command(&self, batch_logs: &[(String, String)]) -> anyhow::Result<()> {
+        let batch_logs: Vec<Value> = batch_logs
+            .iter()
+            .map(|(batch_id, path)| json!({ "batchId": batch_id, "path": path }))
+            .collect();
+        self.call_unit("endCommand", json!({ "batchLogs": batch_logs }))
+            .await
+    }
+
     /// Hashes the tasks with their task-specific envs. `rehash` clears any
     /// hash first. Resolves to each task's hash.
     pub async fn hash_tasks(

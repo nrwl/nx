@@ -142,6 +142,10 @@ export const defaultTasksRunner = (async (
     hashingDeferredTaskIds?: ReadonlySet<string>;
   }
 ): Promise<{ [id: string]: TaskStatus }> => {
+  // The native orchestrator starts and ends the command itself
+  if (nativeOrchestratorEnabled()) {
+    return runAllTasks(options, context);
+  }
   const { total: threadCount, discrete } = getThreadPoolSize(
     options,
     context.taskGraph

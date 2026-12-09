@@ -10,9 +10,11 @@ import { getLeafTasks } from '../task-graph-utils';
 import { viewLogsFooterRows } from './view-logs-utils';
 import * as figures from 'figures';
 import * as pc from 'picocolors';
-import { getTasksHistoryLifeCycle } from './task-history-life-cycle';
+import {
+  getTasksHistoryLifeCycle,
+  printNativeFlakyTasksMessage,
+} from './task-history-life-cycle';
 import { nativeOrchestratorEnabled } from '../native-task-orchestrator';
-import { printNativeFlakyTasksMessage } from './rust-life-cycles';
 
 const LEFT_PAD = `   `;
 const SPACER = `  `;
