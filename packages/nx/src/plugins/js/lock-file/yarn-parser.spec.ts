@@ -5,6 +5,8 @@ import {
   stringifyYarnLockfile,
 } from './yarn-parser';
 import { pruneProjectGraph } from './project-graph-pruning';
+import { createLockFile } from './lock-file';
+import { output } from '../../../utils/output';
 import { vol } from 'memfs';
 import { ProjectGraph } from '../../../config/project-graph';
 import { PackageJson } from '../../../utils/package-json';
@@ -3233,6 +3235,218 @@ __metadata:
       expect(result).toContain('"@types/react@npm:18.2.60"');
       expect(result).toContain(
         '"react-dom@patch:react-dom@18.2.0#.yarn/patches/react-dom.patch::locator=demo-app%40workspace%3A."'
+      );
+    });
+  });
+
+  describe('yarn 6', () => {
+    // Both lockfiles come from installing the same workspace with each version.
+    const yarn6LockFile = require(
+      joinPathFragments(__dirname, '__fixtures__/yarn-6/yarn.lock')
+    ).default;
+    const yarn4LockFile = require(
+      joinPathFragments(__dirname, '__fixtures__/yarn-6/yarn-berry.lock')
+    ).default;
+    const packageJson = loadJsonFixture(
+      joinPathFragments(__dirname, '__fixtures__/yarn-6/package.json.fixture')
+    );
+
+    function parse(lockFile: string) {
+      const hash = uniq('mock-hash');
+      const { nodes: externalNodes, keyMap } = getYarnLockfileNodes(
+        lockFile,
+        hash,
+        packageJson
+      );
+      const ctx: CreateDependenciesContext = {
+        projects: {},
+        externalNodes,
+        fileMap: {
+          nonProjectFiles: [],
+          projectFileMap: {},
+        },
+        filesToProcess: {
+          nonProjectFiles: [],
+          projectFileMap: {},
+        },
+        nxJsonConfiguration: null,
+        workspaceRoot: '/virtual',
+      };
+      const dependencies = getYarnLockfileDependencies(
+        lockFile,
+        hash,
+        ctx,
+        keyMap
+      );
+      return { externalNodes, dependencies };
+    }
+
+    function versions(lockFile: string) {
+      return Object.fromEntries(
+        Object.values(parse(lockFile).externalNodes).map((node) => [
+          node.name,
+          node.data.version,
+        ])
+      );
+    }
+
+    function edges(lockFile: string) {
+      return parse(lockFile)
+        .dependencies.map(({ source, target }) => `${source} -> ${target}`)
+        .sort();
+    }
+
+    beforeEach(() => {
+      vol.fromJSON(
+        { 'node_modules/is-number/package.json': '{"version": "7.0.0"}' },
+        '/root'
+      );
+    });
+
+    it('should parse the same packages as the yarn 4 lockfile', () => {
+      // Yarn 6 also locks the range behind the is-number-6 alias as is-number@npm:^6.0.0.
+      expect(versions(yarn6LockFile)).toEqual({
+        ...versions(yarn4LockFile),
+        'npm:is-number@6.0.0': '6.0.0',
+      });
+      expect(versions(yarn6LockFile)).toMatchInlineSnapshot(`
+        {
+          "npm:@isaacs/fs-minipass": "4.0.1",
+          "npm:abbrev": "5.0.0",
+          "npm:ansi-styles": "4.3.0",
+          "npm:anymatch": "3.1.3",
+          "npm:binary-extensions": "2.3.0",
+          "npm:braces": "3.0.3",
+          "npm:chalk": "4.1.2",
+          "npm:chokidar": "3.6.0",
+          "npm:chownr": "3.0.0",
+          "npm:color-convert": "2.0.1",
+          "npm:color-name": "1.1.4",
+          "npm:env-paths": "2.2.1",
+          "npm:exponential-backoff": "3.1.3",
+          "npm:fdir": "6.5.0",
+          "npm:fill-range": "7.1.1",
+          "npm:fsevents": "2.3.3",
+          "npm:glob-parent": "5.1.2",
+          "npm:graceful-fs": "4.2.12",
+          "npm:has-flag": "4.0.0",
+          "npm:is-binary-path": "2.1.0",
+          "npm:is-extglob": "2.1.1",
+          "npm:is-glob": "4.0.3",
+          "npm:is-number": "7.0.0",
+          "npm:is-number-6": "npm:is-number@^6.0.0",
+          "npm:is-number@6.0.0": "6.0.0",
+          "npm:isexe": "4.0.0",
+          "npm:minipass": "7.1.3",
+          "npm:minizlib": "3.1.0",
+          "npm:node-gyp": "13.1.0",
+          "npm:nopt": "10.0.1",
+          "npm:normalize-path": "3.0.0",
+          "npm:picomatch@2.3.2": "2.3.2",
+          "npm:picomatch@4.0.7": "4.0.7",
+          "npm:proc-log": "7.0.0",
+          "npm:readdirp": "3.6.0",
+          "npm:semver": "7.8.6",
+          "npm:supports-color": "7.2.0",
+          "npm:tar": "7.5.24",
+          "npm:tinyglobby": "0.2.17",
+          "npm:to-regex-range": "5.0.1",
+          "npm:undici": "8.14.1",
+          "npm:which": "7.0.0",
+          "npm:ws": "8.23.1",
+          "npm:yallist": "5.0.0",
+        }
+      `);
+    });
+
+    it('should parse the same dependencies as the yarn 4 lockfile', () => {
+      expect(edges(yarn6LockFile)).toEqual(edges(yarn4LockFile));
+      expect(edges(yarn6LockFile)).toContain('npm:chokidar -> npm:fsevents');
+    });
+
+    it('should not read a null checksum as a string', () => {
+      const { externalNodes } = parse(yarn6LockFile);
+
+      expect(externalNodes['npm:fsevents'].data.hash).toEqual('fsevents|2.3.3');
+    });
+
+    it('should not create nodes for workspace and link entries', () => {
+      const lockFile = JSON.stringify({
+        __metadata: { version: 10 },
+        entries: {
+          'app@workspace:.': {
+            checksum: null,
+            resolution: {
+              resolution: 'app@workspace:.',
+              version: '0.0.0-use.local',
+              dependencies: {
+                'is-number': '^7.0.0',
+                'my-link': 'link:../my-link',
+              },
+            },
+          },
+          'my-link@link:../my-link': {
+            checksum: null,
+            resolution: {
+              resolution:
+                'my-link@link:../my-link::locator=app%40workspace%3A.',
+              version: '0.0.0-use.local',
+            },
+          },
+          'is-number@npm:^7.0.0': {
+            checksum: 'abc',
+            resolution: {
+              resolution: 'is-number@npm:7.0.0',
+              version: '7.0.0',
+            },
+          },
+        },
+      });
+
+      const { nodes } = getYarnLockfileNodes(lockFile, uniq('mock-hash'), {
+        name: 'app',
+        version: '0.0.0',
+      });
+
+      expect(Object.keys(nodes)).toEqual(['npm:is-number']);
+      expect(nodes['npm:is-number'].data.hash).toEqual('abc');
+    });
+
+    it('should not stringify a pruned yarn 6 lockfile', () => {
+      const graph: ProjectGraph = {
+        nodes: {},
+        externalNodes: parse(yarn6LockFile).externalNodes,
+        dependencies: {},
+      };
+
+      expect(() =>
+        stringifyYarnLockfile(graph, yarn6LockFile, packageJson)
+      ).toThrow('Pruning a Yarn 6 lockfile is not supported yet.');
+    });
+
+    it('should return the root lockfile instead of pruning it', () => {
+      vol.fromJSON({ 'yarn.lock': yarn6LockFile }, '/root');
+      const error = jest.spyOn(output, 'error').mockImplementation(() => {});
+
+      const result = createLockFile(
+        { name: 'app', version: '1.0.0', dependencies: { chalk: '^4.1.2' } },
+        {
+          nodes: {},
+          externalNodes: parse(yarn6LockFile).externalNodes,
+          dependencies: {},
+        },
+        'yarn'
+      );
+
+      expect(result).toBe(yarn6LockFile);
+      expect(error).toHaveBeenCalledWith(
+        expect.objectContaining({
+          bodyLines: expect.arrayContaining([
+            expect.stringContaining(
+              'Pruning a Yarn 6 lockfile is not supported yet.'
+            ),
+          ]),
+        })
       );
     });
   });
