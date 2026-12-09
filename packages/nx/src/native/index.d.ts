@@ -168,10 +168,14 @@ export declare class NativeDaemonClient {
   startInBackground(): Promise<number>
   stop(): void
   reset(): Promise<void>
-  /** Resolves with an id for `unsubscribe` once the daemon acknowledges. */
-  registerFileWatcher(config: string, callback: (event: NativeDaemonSubscriptionEvent) => void): Promise<number>
-  registerProjectGraphListener(callback: (event: NativeDaemonSubscriptionEvent) => void): Promise<number>
-  unsubscribe(id: number): void
+  /** Resolves once the daemon acknowledges the registration. */
+  registerFileWatcher(config: string, callback: (event: NativeDaemonSubscriptionEvent) => void): Promise<NativeDaemonSubscription>
+  registerProjectGraphListener(callback: (event: NativeDaemonSubscriptionEvent) => void): Promise<NativeDaemonSubscription>
+}
+
+/** One registration; `unsubscribe` ends it. */
+export declare class NativeDaemonSubscription {
+  unsubscribe(): void
 }
 
 export declare class NxCache {
@@ -1172,11 +1176,21 @@ export interface MetricsUpdate {
   metadata: Metadata
 }
 
+/** What the client needs to know about its workspace. */
 export interface NativeDaemonClientOptions {
   workspaceRoot: string
+  /** `<workspace data>/d`, which holds `server-process.json`. */
   daemonDir: string
   nxVersion: string
+  /**
+   * A plugin worker never starts a daemon or reflects its environment, and
+   * a lost connection is final for it.
+   */
   isPluginWorker: boolean
+  /**
+   * Whether this client runs under `NX_NATIVE_EXPERIMENT`; a daemon started
+   * in the other mode is refused.
+   */
   nativeExperiment: boolean
   /** How to start a daemon. Without one, the client only connects. */
   launcher?: NativeDaemonLauncher

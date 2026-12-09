@@ -13,7 +13,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use tempfile::TempDir;
 
-use super::client::{DaemonClient, DaemonClientOptions, DaemonLauncher};
+use super::client::{DaemonClient, DaemonClientHooks, DaemonClientOptions, DaemonLauncher};
 use super::error::{ConnectFailure, DaemonClientError};
 use super::messages::{DaemonRequest, EmitLogLevel};
 use super::subscription::{SubscriptionCallback, SubscriptionEvent};
@@ -82,15 +82,14 @@ impl Fake {
             is_plugin_worker: false,
             native_experiment: false,
             launcher: None,
-            spawn_env: None,
-            client_env: None,
-            on_log: None,
-            on_connected: None,
         }
     }
 
     fn client(&self) -> DaemonClient {
-        quick(DaemonClient::new(self.options()))
+        quick(DaemonClient::new(
+            self.options(),
+            DaemonClientHooks::default(),
+        ))
     }
 }
 
@@ -164,11 +163,14 @@ async fn stamps_the_workspace_root_and_reflects_the_env_on_the_first_message_onl
             respond(s, json!(["a"]));
         }
     })]);
-    let mut options = fake.options();
-    options.client_env = Some(Arc::new(|| {
-        Box::pin(async { Ok(HashMap::from([("PATH".to_string(), "/bin".to_string())])) })
-    }));
-    let client = DaemonClient::new(options);
+    let options = fake.options();
+    let hooks = DaemonClientHooks {
+        client_env: Some(Arc::new(|| {
+            Box::pin(async { Ok(HashMap::from([("PATH".to_string(), "/bin".to_string())])) })
+        })),
+        ..Default::default()
+    };
+    let client = DaemonClient::new(options, hooks);
 
     for _ in 0..2 {
         let files: Vec<String> = client.request(glob(&["*"]), None).await.unwrap();
@@ -193,9 +195,12 @@ async fn a_plugin_worker_never_reflects_its_env() {
     })]);
     let mut options = fake.options();
     options.is_plugin_worker = true;
-    options.client_env = Some(Arc::new(|| Box::pin(async { Ok(HashMap::new()) })));
 
-    let _: Vec<String> = DaemonClient::new(options)
+    let hooks = DaemonClientHooks {
+        client_env: Some(Arc::new(|| Box::pin(async { Ok(HashMap::new()) }))),
+        ..Default::default()
+    };
+    let _: Vec<String> = DaemonClient::new(options, hooks)
         .request(glob(&["*"]), None)
         .await
         .unwrap();
@@ -221,14 +226,17 @@ async fn routes_progress_to_the_request_and_logs_to_the_client() {
     })]);
     let logs = Arc::new(Mutex::new(Vec::new()));
     let sink = logs.clone();
-    let mut options = fake.options();
-    options.on_log = Some(Arc::new(move |level, message| {
-        sink.lock().unwrap().push((level, message))
-    }));
+    let options = fake.options();
     let progress = Arc::new(Mutex::new(Vec::new()));
     let progress_sink = progress.clone();
 
-    let files: Vec<String> = DaemonClient::new(options)
+    let hooks = DaemonClientHooks {
+        on_log: Some(Arc::new(move |level, message| {
+            sink.lock().unwrap().push((level, message))
+        })),
+        ..Default::default()
+    };
+    let files: Vec<String> = DaemonClient::new(options, hooks)
         .request(
             glob(&["*"]),
             Some(Box::new(move |m| progress_sink.lock().unwrap().push(m))),
@@ -497,7 +505,7 @@ async fn starts_a_new_daemon_when_the_last_one_exited_while_idle() {
     );
     let mut options = fake.options();
     options.launcher = Some(launcher);
-    let client = quick(DaemonClient::new(options));
+    let client = quick(DaemonClient::new(options, DaemonClientHooks::default()));
 
     let first: Vec<String> = client.request(glob(&["*"]), None).await.unwrap();
     join(server).await;
@@ -532,7 +540,7 @@ async fn starts_a_new_daemon_when_the_daemon_shuts_down_under_a_request() {
     let mut options = fake.options();
     options.launcher = Some(launcher);
 
-    let files: Vec<String> = quick(DaemonClient::new(options))
+    let files: Vec<String> = quick(DaemonClient::new(options, DaemonClientHooks::default()))
         .request(glob(&["x"]), None)
         .await
         .unwrap();
@@ -594,7 +602,7 @@ async fn a_plugin_worker_that_loses_its_daemon_fails_now_and_later() {
     })]);
     let mut options = fake.options();
     options.is_plugin_worker = true;
-    let client = DaemonClient::new(options);
+    let client = DaemonClient::new(options, DaemonClientHooks::default());
 
     let first = client
         .request::<Value>(glob(&["*"]), None)
@@ -624,7 +632,7 @@ async fn a_plugin_worker_never_starts_a_daemon() {
     options.is_plugin_worker = true;
     options.launcher = Some(launcher);
 
-    let error = DaemonClient::new(options)
+    let error = DaemonClient::new(options, DaemonClientHooks::default())
         .request::<Value>(glob(&["*"]), None)
         .await
         .unwrap_err();
@@ -654,15 +662,18 @@ async fn starts_a_daemon_with_the_spawn_env_and_waits_for_it() {
     );
     let mut options = fake.options();
     options.launcher = Some(launcher);
-    options.spawn_env = Some(Arc::new(move || {
-        let env = spawn_env.clone();
-        Box::pin(async move { Ok(env) })
-    }));
     let connected = Arc::new(Mutex::new(Vec::new()));
     let sink = connected.clone();
-    options.on_connected = Some(Arc::new(move |pid| sink.lock().unwrap().push(pid)));
 
-    let files: Vec<String> = DaemonClient::new(options)
+    let hooks = DaemonClientHooks {
+        spawn_env: Some(Arc::new(move || {
+            let env = spawn_env.clone();
+            Box::pin(async move { Ok(env) })
+        })),
+        on_connected: Some(Arc::new(move |pid| sink.lock().unwrap().push(pid))),
+        ..Default::default()
+    };
+    let files: Vec<String> = DaemonClient::new(options, hooks)
         .request(glob(&["*"]), None)
         .await
         .unwrap();
@@ -681,7 +692,7 @@ async fn reports_a_daemon_that_exits_refused_its_bind() {
     let mut options = fake.options();
     options.launcher = Some(launcher(&fake, "exit 78"));
 
-    let error = quick(DaemonClient::new(options))
+    let error = quick(DaemonClient::new(options, DaemonClientHooks::default()))
         .request::<Value>(glob(&["*"]), None)
         .await
         .unwrap_err();
@@ -765,7 +776,7 @@ async fn is_server_available_answers_and_refuses_another_version() {
     options.native_experiment = true;
     fake.record(NX_VERSION, 1);
     assert!(matches!(
-        quick(DaemonClient::new(options))
+        quick(DaemonClient::new(options, DaemonClientHooks::default()))
             .is_server_available()
             .await,
         Err(DaemonClientError::ModeMismatch)
@@ -831,9 +842,12 @@ async fn a_file_watcher_is_registered_and_sorts_what_the_watch_socket_carries() 
     })]);
     let logs = Arc::new(Mutex::new(Vec::new()));
     let sink = logs.clone();
-    let mut options = fake.options();
-    options.on_log = Some(Arc::new(move |_, m| sink.lock().unwrap().push(m)));
-    let client = DaemonClient::new(options);
+    let options = fake.options();
+    let hooks = DaemonClientHooks {
+        on_log: Some(Arc::new(move |_, m| sink.lock().unwrap().push(m))),
+        ..Default::default()
+    };
+    let client = DaemonClient::new(options, hooks);
     let (log, callback) = events();
 
     let handle = client
@@ -1269,8 +1283,11 @@ async fn a_watcher_that_starts_the_daemon_reports_it_for_metrics() {
     options.launcher = Some(launcher);
     let connected = Arc::new(Mutex::new(Vec::new()));
     let sink = connected.clone();
-    options.on_connected = Some(Arc::new(move |pid| sink.lock().unwrap().push(pid)));
-    let client = DaemonClient::new(options);
+    let hooks = DaemonClientHooks {
+        on_connected: Some(Arc::new(move |pid| sink.lock().unwrap().push(pid))),
+        ..Default::default()
+    };
+    let client = DaemonClient::new(options, hooks);
     let (_, callback) = events();
 
     let handle = client
@@ -1300,7 +1317,7 @@ async fn reports_the_permission_refusal_instead_of_a_start_failure() {
     let mut options = fake.options();
     options.launcher = Some(launcher(&fake, "exit 1"));
 
-    let error = quick(DaemonClient::new(options))
+    let error = quick(DaemonClient::new(options, DaemonClientHooks::default()))
         .request::<Value>(glob(&["*"]), None)
         .await
         .unwrap_err();
@@ -1324,7 +1341,7 @@ async fn does_not_report_a_refusal_an_earlier_attempt_produced() {
     let listener = refused_socket(&fake);
     let mut options = fake.options();
     options.launcher = Some(launcher(&fake, "exit 1"));
-    let client = quick(DaemonClient::new(options));
+    let client = quick(DaemonClient::new(options, DaemonClientHooks::default()));
 
     let first = client
         .request::<Value>(glob(&["*"]), None)
@@ -1389,7 +1406,7 @@ async fn reports_the_probes_refusal_when_the_poll_finds_no_daemon() {
     // socket and produces no errno of its own.
     options.launcher = Some(launcher(&fake, &format!(": > '{}'", record.display())));
 
-    let error = quick(DaemonClient::new(options))
+    let error = quick(DaemonClient::new(options, DaemonClientHooks::default()))
         .request::<Value>(glob(&["*"]), None)
         .await
         .unwrap_err();
@@ -1428,7 +1445,7 @@ async fn the_experiment_mode_comes_from_the_options_not_the_environment() {
     let mut native = fake.options();
     native.native_experiment = true;
 
-    let files: Vec<String> = DaemonClient::new(native)
+    let files: Vec<String> = DaemonClient::new(native, DaemonClientHooks::default())
         .request(glob(&["*"]), None)
         .await
         .unwrap();
