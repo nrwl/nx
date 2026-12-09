@@ -7,7 +7,7 @@ import type { NxJsonConfiguration } from '../config/nx-json';
 import type { ProjectGraph } from '../config/project-graph';
 import type { Task, TaskGraph } from '../config/task-graph';
 import type { DaemonClient } from '../daemon/client/client';
-import { getTaskDetails, hashTask, hashTasks } from '../hasher/hash-task';
+import { getTaskDetails, hashTasks } from '../hasher/hash-task';
 import { nativeTaskGraph } from '../hasher/native-task-hasher-impl';
 import { transformProjectGraphForOrchestrator } from '../native/transform-objects';
 import {
@@ -856,23 +856,6 @@ export class NativeTaskOrchestrator {
     );
   }
 
-  private async processTask(taskId: string): Promise<string | null> {
-    const task = this.task(taskId);
-    const taskSpecificEnv = getTaskSpecificEnv(task, this.projectGraph);
-    if (!task.hash) {
-      await hashTask(
-        this.hasher,
-        this.projectGraph,
-        this.fullTaskGraph,
-        task,
-        taskSpecificEnv,
-        this.taskDetails
-      );
-    }
-    await this.options.lifeCycle.scheduleTask?.(task);
-    return task.hash ?? null;
-  }
-
   private host({ kind, payload }: HostCall): Promise<unknown> {
     const handler = this.handlers[kind as keyof typeof this.handlers] as
       | ((payload: any) => Promise<unknown>)
@@ -906,20 +889,6 @@ export class NativeTaskOrchestrator {
         remoteCache: this.cache.remoteCacheKind(),
         daemon: !!this.daemon?.enabled(),
       };
-    },
-
-    processTasks: async ({ taskIds }: { taskIds: string[] }) => {
-      const settled = await Promise.allSettled(
-        taskIds.map((id) => this.processTask(id))
-      );
-      return Object.fromEntries(
-        settled.map((r, i) => [
-          taskIds[i],
-          r.status === 'fulfilled'
-            ? { hash: r.value }
-            : { error: (r.reason as Error)?.message ?? String(r.reason) },
-        ])
-      );
     },
 
     hashTasks: async ({

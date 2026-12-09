@@ -783,10 +783,6 @@ impl Host for FakeHost {
                         })
                         .collect()
                 }
-                "processTasks" => each(&|id| {
-                    let known = self.task_hashes.borrow().get(id).cloned();
-                    json!({ "hash": known.unwrap_or_else(|| format!("h-{id}")) })
-                }),
                 "hashTasks" => {
                     let hashes = each(&|id| json!(format!("js-{id}")));
                     for (id, hash) in hashes.as_object().unwrap() {
