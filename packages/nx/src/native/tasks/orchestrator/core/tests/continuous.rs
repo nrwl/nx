@@ -1420,7 +1420,7 @@ fn a_watch_that_cannot_read_the_rows_warns_once_and_keeps_polling() {
     let workspace = tempfile::tempdir().unwrap();
     // Running at start, then failed reads until the row is gone
     let reads = Rc::new(RefCell::new([true].into_iter().collect()));
-    let (host, mut o) = orchestrator(
+    let (_host, mut o) = orchestrator(
         FakeHost {
             rows: RefCell::new(Some(Box::new(ServeElsewhereReads(Rc::clone(&reads))))),
             ..planned_server(workspace.path(), json!({ "port": 4999 }), SERVING)
@@ -1437,24 +1437,31 @@ fn a_watch_that_cannot_read_the_rows_warns_once_and_keeps_polling() {
         .config
         .initiating_task_ids
         .insert("serve".into());
+    let traced = Traced::default();
+    let _guard = traced.capture();
+    let failed = || {
+        traced
+            .errors()
+            .iter()
+            .any(|e| e == "Failed to watch serve: database is locked")
+    };
     block_on(async {
         o.init().await.unwrap();
         let run = tokio::time::timeout(Duration::from_secs(5), o.run_loops(1, 1));
         let recovered = async {
-            logged_message(&host, "Failed to watch serve: database is locked").await;
+            while !failed() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
             tokio::time::sleep(Duration::from_millis(250)).await;
             reads.borrow_mut().push_back(false);
         };
         let (ran, ()) = tokio::join!(run, recovered);
         ran.expect("the watch stopped at the error").unwrap();
     });
-    let warnings = calls_of(&host, "log")
-        .into_iter()
-        .filter(|c| {
-            c["message"]
-                .as_str()
-                .is_some_and(|m| m.starts_with("Failed to watch"))
-        })
+    let warnings = traced
+        .errors()
+        .iter()
+        .filter(|e| e.starts_with("Failed to watch"))
         .count();
     assert_eq!(warnings, 1);
 }
@@ -1743,8 +1750,10 @@ fn a_handle_hears_its_exit_even_when_its_output_cannot_be_kept() {
         directory: Some(workspace.path().join("missing").to_string_lossy().into()),
         ..Default::default()
     }));
+    let traced = Traced::default();
+    let _guard = traced.capture();
     let host = run_handled_server(host, async |_, _, _| {});
-    let errors = errors_logged(&host);
+    let errors = traced.errors();
     assert!(
         errors
             .iter()
