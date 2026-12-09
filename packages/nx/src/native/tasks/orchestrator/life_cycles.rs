@@ -8,6 +8,7 @@ mod run_information;
 mod telemetry;
 mod timings;
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use napi::bindgen_prelude::External;
@@ -89,8 +90,6 @@ pub struct LifeCyclesOptions {
     pub verbose: bool,
     /// `NX_PERF_LOGGING`: task timings are printed at the end
     pub timings: bool,
-    /// `NX_PROFILE`, resolved: where the trace is written
-    pub profile_file: Option<String>,
 }
 
 /// The set, shared by JS's thread and the orchestrator's
@@ -149,6 +148,8 @@ impl LifeCycleSet {
 impl LifeCycleSet {
     pub fn new(
         options: LifeCyclesOptions,
+        // Where `NX_PROFILE` writes the trace
+        profile_file: Option<PathBuf>,
         history_db: Option<&Arc<Mutex<NxDbConnection>>>,
     ) -> Self {
         let mut set: Vec<Box<dyn LifeCycle>> =
@@ -160,8 +161,8 @@ impl LifeCycleSet {
         if options.timings {
             set.push(Box::new(timings::Timings::default()));
         }
-        if let Some(file) = options.profile_file {
-            set.push(Box::new(profiling::Profiling::new(file.into())));
+        if let Some(file) = profile_file {
+            set.push(Box::new(profiling::Profiling::new(file)));
         }
         set.push(Box::new(performance::Performance::default()));
         set.push(Box::new(telemetry::Telemetry::default()));

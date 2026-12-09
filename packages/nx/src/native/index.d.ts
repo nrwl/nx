@@ -524,7 +524,7 @@ export declare class TaskIOService {
 export type TaskIoService = TaskIOService
 
 export declare class TaskOrchestrator {
-  constructor(graph: TaskGraph, projectGraph: ExternalObject<ProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, db: ExternalObject<NxDbConnection>, historyDb: ExternalObject<NxDbConnection>, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, registerTaskProcesses: boolean, tui?: AppLifeCycle | undefined | null, tuiSummary?: TuiSummary | undefined | null)
+  constructor(graph: TaskGraph, projectGraph: ExternalObject<ProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, db: ExternalObject<NxDbConnection>, historyDb: ExternalObject<NxDbConnection>, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, tui?: AppLifeCycle | undefined | null, tuiSummary?: TuiSummary | undefined | null)
   init(): Promise<undefined>
   /**
    * `run()` between JS's `startCommand` and `endCommand`, after which the
@@ -1578,8 +1578,6 @@ export interface LifeCyclesOptions {
   verbose: boolean
   /** `NX_PERF_LOGGING`: task timings are printed at the end */
   timings: boolean
-  /** `NX_PROFILE`, resolved: where the trace is written */
-  profileFile?: string
 }
 
 /** Text for JS to write, in order */
@@ -1781,10 +1779,9 @@ export interface NxWorkspaceFilesExternals {
 export declare function openUrl(url: string): boolean
 
 export interface OrchestratorOptions {
-  /** Something in JS listens for task pids, in `task_io` */
-  notifyTaskPids: boolean
-  /** Something in JS listens for task hash inputs, in `task_io` */
-  collectTaskInputs: boolean
+  run: RunOptions
+  /** The resolved output style */
+  outputStyle: string
   workspaceRoot: string
   /** `cacheDir` */
   cacheDirectory: string
@@ -1797,27 +1794,14 @@ export interface OrchestratorOptions {
    * `execPath` on Windows
    */
   forkArgv: Array<string>
-  /** `process.cwd()`, where forked executors run */
-  forkCwd: string
   /** Set where some task may run in a batch */
   batchWorker?: BatchWorkerOptions
-  /** `--parallel` and `--maxParallel` as given, which `getThreadPoolSize` reads */
-  parallel?: number | boolean | string
-  maxParallel?: number | string
   bail: boolean
-  doNotSkipCache: boolean
-  captureStderr: boolean
   tuiEnabled: boolean
-  /** `printsTaskOutput(resolvedOutputStyle)` */
-  printsTaskOutput: boolean
-  /** `printsFullTaskOutput` with the resolved output style */
-  printsFullTaskOutput: boolean
-  /** `shouldGroupBatchOutput()` */
-  groupBatchOutput: boolean
   /** `picocolors`' `isColorSupported` */
   colorSupported: boolean
   cacheFailures: boolean
-  batch?: boolean
+  /** Before `expandInitiatingTasksThroughNoop` */
   initiatingTaskIds: Array<string>
   /** `initiatingProject` */
   initiatingProject?: string
@@ -1837,8 +1821,6 @@ export interface OrchestratorOptions {
   readyUrlProducers: Array<string>
   /** The executor schemas the tasks' `readyWhenInputs` name by index */
   readyWhenSchemas: Array<string>
-  invocationRootPid: number
-  invocationAncestorPids: Array<number>
 }
 
 export interface NativeOrchestratorTaskStatic {
@@ -2302,6 +2284,17 @@ export declare function restoreTerminal(): void
 export declare const enum RunMode {
   RunOne = 0,
   RunMany = 1,
+}
+
+/** The run's options, of which only these are read */
+export interface RunOptions {
+  /** `--parallel` and `--maxParallel` as given, which `getThreadPoolSize` reads */
+  parallel?: number | boolean | string
+  maxParallel?: number | string
+  skipNxCache?: boolean
+  captureStderr?: boolean
+  batch?: boolean
+  verbose?: boolean
 }
 
 /** What `run()` resolves to */
