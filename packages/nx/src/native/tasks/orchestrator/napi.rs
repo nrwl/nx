@@ -250,8 +250,7 @@ pub struct OrchestratorOptions {
     pub ready_url_producers: Vec<String>,
     /// The executor schemas the tasks' `readyWhenInputs` name by index
     pub ready_when_schemas: Vec<String>,
-    /// Absent under WASM, where invocations are not tracked
-    pub invocation_root_pid: Option<u32>,
+    pub invocation_root_pid: u32,
     pub invocation_ancestor_pids: Vec<u32>,
 }
 
@@ -414,12 +413,12 @@ impl TaskOrchestrator {
         >,
         statics: Vec<TaskStatic>,
         options: OrchestratorOptions,
-        #[napi(ts_arg_type = "ExternalObject<NxDbConnection> | null")] db: Option<
-            &External<Arc<Mutex<NxDbConnection>>>,
+        #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] db: &External<
+            Arc<Mutex<NxDbConnection>>,
         >,
         // Task history and the cache live in the shared db, `db` is the checkout's own
-        #[napi(ts_arg_type = "ExternalObject<NxDbConnection> | null")] history_db: Option<
-            &External<Arc<Mutex<NxDbConnection>>>,
+        #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] history_db: &External<
+            Arc<Mutex<NxDbConnection>>,
         >,
         // The in-process hasher's, so tasks without a custom hasher hash here
         hasher: Option<&TaskHasher>,
@@ -434,7 +433,7 @@ impl TaskOrchestrator {
         tui_summary: Option<&TuiSummary>,
     ) -> Result<Self> {
         let summary = tui_summary.map(TuiSummary::marks);
-        let life_cycles = LifeCycleSet::new(options.life_cycles, history_db.map(|db| &**db));
+        let life_cycles = LifeCycleSet::new(options.life_cycles, Some(&**history_db));
         let project_graph = Arc::clone(project_graph);
         let graph =
             Arc::new(IndexedTaskGraph::new(graph).map_err(|e| Error::from_reason(e.to_string()))?);
@@ -541,15 +540,14 @@ impl TaskOrchestrator {
             NxCache::new(
                 config.workspace_root.to_string_lossy().into_owned(),
                 options.cache_directory,
-                history_db
-                    .ok_or_else(|| Error::from_reason("The cache needs the workspace database"))?,
+                history_db,
                 None,
                 Some(max_cache_size),
             )
             .map_err(|e| Error::from_reason(e.to_string()))?,
         );
-        let db = db.map(|db| Arc::clone(db));
-        let history_db = history_db.map(|db| Arc::clone(db));
+        let db = Arc::clone(db);
+        let history_db = Arc::clone(history_db);
         let hashing = match (hasher, planner, hash_graph) {
             (Some(hasher), Some(planner), Some(graph)) => Some(Arc::new(NativeHasher {
                 hasher: hasher.clone(),
@@ -560,9 +558,8 @@ impl TaskOrchestrator {
                 as Arc<dyn TaskHashing>),
             _ => None,
         };
-        let tracker_ids = options
-            .invocation_root_pid
-            .map(|root| (root, options.invocation_ancestor_pids));
+        let invocation_root_pid = options.invocation_root_pid;
+        let invocation_ancestor_pids = options.invocation_ancestor_pids;
 
         let task_io = threaded_subscribers();
         let (jobs_tx, mut jobs_rx) = mpsc::unbounded_channel::<Job>();
@@ -577,24 +574,22 @@ impl TaskOrchestrator {
                     .expect("the task orchestrator runtime");
                 let local = tokio::task::LocalSet::new();
                 local.block_on(&runtime, async move {
-                    let tracker = match (&db, tracker_ids) {
-                        (Some(db), Some((root, ancestors))) => TaskInvocationTracker::new(
-                            &External::new(Arc::clone(db)),
-                            root,
-                            ancestors,
-                        )
-                        .ok(),
-                        _ => None,
-                    };
-                    let estimates_source = history_db
-                        .and_then(|db| NxTaskHistory::new(&External::new(db)).ok())
-                        .map(|history| {
-                            Box::new(move |targets: Vec<TaskTarget>| {
-                                history.get_estimated_task_timings(targets)
-                            }) as EstimatesSource
-                        });
-                    let rows = db
-                        .and_then(|db| RunningTasksService::new(&External::new(db)).ok())
+                    let tracker = TaskInvocationTracker::new(
+                        &External::new(Arc::clone(&db)),
+                        invocation_root_pid,
+                        invocation_ancestor_pids,
+                    )
+                    .ok();
+                    let estimates_source =
+                        NxTaskHistory::new(&External::new(history_db))
+                            .ok()
+                            .map(|history| {
+                                Box::new(move |targets: Vec<TaskTarget>| {
+                                    history.get_estimated_task_timings(targets)
+                                }) as EstimatesSource
+                            });
+                    let rows = RunningTasksService::new(&External::new(db))
+                        .ok()
                         .map(|rows| Box::new(RefCell::new(rows)) as Box<dyn TaskRows>);
                     let orchestrator = Orchestrator::new(
                         Rc::new(TsfnHost {

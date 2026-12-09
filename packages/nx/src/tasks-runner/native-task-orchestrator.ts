@@ -303,10 +303,9 @@ export class NativeTaskOrchestrator {
       projectGraph
     );
     const forkedTaskExecutor = !!process.env.NX_FORKED_TASK_EXECUTOR;
-    this.tui =
-      this.tuiEnabled && !IS_WASM
-        ? findLifeCycle(this.options.lifeCycle, AppLifeCycle)
-        : null;
+    this.tui = this.tuiEnabled
+      ? findLifeCycle(this.options.lifeCycle, AppLifeCycle)
+      : null;
     this.native = new RustTaskOrchestrator(
       graph,
       transformProjectGraphForOrchestrator(projectGraph),
@@ -358,11 +357,11 @@ export class NativeTaskOrchestrator {
         waitedProducers: [...this.waitedProducers],
         readyUrlProducers,
         readyWhenSchemas: this.readyWhenSchemas,
-        invocationRootPid: IS_WASM ? undefined : getInvocationRootPid(),
-        invocationAncestorPids: IS_WASM ? [] : getInvocationAncestorPids(),
+        invocationRootPid: getInvocationRootPid(),
+        invocationAncestorPids: getInvocationAncestorPids(),
       },
-      IS_WASM ? null : getLocalDbConnection(),
-      IS_WASM ? null : getDbConnection(),
+      getLocalDbConnection(),
+      getDbConnection(),
       nativeHashing?.hasher ?? null,
       nativeHashing?.planner ?? null,
       nativeHashing ? nativeTaskGraph(fullTaskGraph) : null,

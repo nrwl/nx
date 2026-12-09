@@ -497,7 +497,7 @@ export declare class TaskIOService {
 export type TaskIoService = TaskIOService
 
 export declare class TaskOrchestrator {
-  constructor(graph: TaskGraph, projectGraph: ExternalObject<ProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, db: ExternalObject<NxDbConnection> | null, historyDb: ExternalObject<NxDbConnection> | null, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, registerTaskProcesses: boolean, tui?: AppLifeCycle | undefined | null, tuiSummary?: TuiSummary | undefined | null)
+  constructor(graph: TaskGraph, projectGraph: ExternalObject<ProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, db: ExternalObject<NxDbConnection>, historyDb: ExternalObject<NxDbConnection>, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, registerTaskProcesses: boolean, tui?: AppLifeCycle | undefined | null, tuiSummary?: TuiSummary | undefined | null)
   init(): Promise<undefined>
   /**
    * `run()` between JS's `startCommand` and `endCommand`, after which the
@@ -1810,8 +1810,7 @@ export interface OrchestratorOptions {
   readyUrlProducers: Array<string>
   /** The executor schemas the tasks' `readyWhenInputs` name by index */
   readyWhenSchemas: Array<string>
-  /** Absent under WASM, where invocations are not tracked */
-  invocationRootPid?: number
+  invocationRootPid: number
   invocationAncestorPids: Array<number>
 }
 
