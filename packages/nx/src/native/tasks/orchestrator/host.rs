@@ -624,15 +624,6 @@ impl HostCalls<'_> {
         Ok(())
     }
 
-    /// `logger.warn`
-    pub async fn log_warning(&self, message: &str) -> anyhow::Result<()> {
-        self.0.terminal(Entry::Log {
-            message,
-            level: LogLevel::Warning,
-        });
-        Ok(())
-    }
-
     pub async fn log_error(&self, message: &str) -> anyhow::Result<()> {
         self.0.terminal(Entry::Log {
             message,

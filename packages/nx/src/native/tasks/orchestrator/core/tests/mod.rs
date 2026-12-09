@@ -1120,7 +1120,7 @@ fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
 }
 
 /// What Rust printed to stderr through `log`
-/// The `tracing` errors on this thread while its guard lives
+/// The `tracing` warnings and errors on this thread while its guard lives
 #[derive(Clone, Default)]
 struct Traced(Arc<Mutex<Vec<u8>>>);
 
@@ -1129,7 +1129,7 @@ impl Traced {
         let traced = self.clone();
         tracing::subscriber::set_default(
             tracing_subscriber::fmt()
-                .with_max_level(tracing::Level::ERROR)
+                .with_max_level(tracing::Level::WARN)
                 .without_time()
                 .with_level(false)
                 .with_target(false)
@@ -1139,7 +1139,7 @@ impl Traced {
         )
     }
 
-    fn errors(&self) -> Vec<String> {
+    fn messages(&self) -> Vec<String> {
         let bytes = self.0.lock().unwrap();
         String::from_utf8_lossy(&bytes)
             .lines()
