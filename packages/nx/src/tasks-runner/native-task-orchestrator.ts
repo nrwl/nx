@@ -160,11 +160,11 @@ function dbCache(options: DefaultTasksRunnerOptions): DbCache {
 
 const PERF_LOGGING = readPerfLoggingMode().enabled;
 
-/** The times batch workers reported for the tasks ending, or a stop's end alone */
+/** Rust's times for batch tasks and tasks Rust stopped; a stop sends no `startTime` */
 type ReportedTimes = {
   taskId: string;
   startTime?: number | null;
-  endTime: number | null;
+  endTime: number;
 }[];
 
 // Rust cannot hand a forked Node its IPC channel on Windows, so a relay forks
@@ -1022,7 +1022,7 @@ export class NativeTaskOrchestrator {
         const task = this.task(taskId);
         // Only an end when Rust stopped the task
         if (startTime !== undefined) task.startTime = startTime ?? undefined;
-        task.endTime = endTime ?? undefined;
+        task.endTime = endTime;
       }
       await this.options.lifeCycle.endTasks?.(
         results.map((r) => this.toTaskResult(r)),
@@ -1084,7 +1084,7 @@ export class NativeTaskOrchestrator {
         this.printPlannedTaskOutput(results.find((r) => r.taskId === exited)!);
       }
       for (const { taskId } of results) {
-        // Batches report their own timing
+        // A batch's times, and a stop's, come with `endTasks`
         this.task(taskId).endTime ??= endedAt;
       }
       if (cached.length > 0) {

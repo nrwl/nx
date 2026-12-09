@@ -95,7 +95,6 @@ async function readEstimatedTaskTimings(
     : {};
 }
 
-/** How many projects depend on each task's project, for the schedule's order */
 /**
  * The Rust schedule behind `TasksSchedule`'s interface, so the schedule spec
  * holds both to the same behavior.

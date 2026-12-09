@@ -280,14 +280,17 @@ impl Orchestrator {
             .iter()
             .filter_map(|r| {
                 let t = self.graph.idx(&r.task_id)?;
-                let ended = st.stopped_at.remove(&t);
-                let (start_time, end_time) = match st.reported_times.remove(&t) {
-                    Some((start, end)) => (Some(start), end),
-                    None => (None, Some(ended?)),
-                };
+                let stopped = st.stopped_at.remove(&t).is_some();
+                let reported = st.reported_times.remove(&t).is_some();
+                if !stopped && !reported {
+                    return None;
+                }
+                // Rust's own pair: a batch's end defaults to now, as `endTime ??= now` does
+                let times = st.times.entry(t).or_default();
+                let end_time = *times.1.get_or_insert_with(now_ms);
                 Some(TaskTimes {
                     task_id: r.task_id.clone(),
-                    start_time,
+                    start_time: reported.then_some(times.0),
                     end_time,
                 })
             })

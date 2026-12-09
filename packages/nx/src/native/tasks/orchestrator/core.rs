@@ -466,7 +466,6 @@ impl Orchestrator {
         self.st.borrow().stop_requested
     }
 
-    /// The statuses `run()` resolves to, in completion order
     /// Milliseconds since the loops started and since they finished
     pub fn execution_times(&self) -> Option<(f64, f64)> {
         let (Some(start), Some(end)) = self.st.borrow().execution else {
@@ -481,6 +480,7 @@ impl Orchestrator {
         std::mem::take(&mut self.st().batch_logs)
     }
 
+    /// The statuses `run()` resolves to, in completion order
     pub fn completed_tasks(&self) -> Vec<(String, TaskStatus)> {
         let st = self.st.borrow();
         st.completed_order
