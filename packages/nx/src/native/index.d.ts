@@ -1158,6 +1158,7 @@ export interface NativeDaemonClientOptions {
   launcher?: NativeDaemonLauncher
 }
 
+/** How to start a daemon. */
 export interface NativeDaemonLauncher {
   program: string
   args: Array<string>

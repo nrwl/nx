@@ -23,15 +23,7 @@ pub struct NativeDaemonClientOptions {
     pub is_plugin_worker: bool,
     pub native_experiment: bool,
     /// How to start a daemon. Without one, the client only connects.
-    pub launcher: Option<NativeDaemonLauncher>,
-}
-
-#[napi(object)]
-pub struct NativeDaemonLauncher {
-    pub program: String,
-    pub args: Vec<String>,
-    pub cwd: String,
-    pub log_file: String,
+    pub launcher: Option<DaemonLauncher>,
 }
 
 #[napi(object)]
@@ -142,12 +134,7 @@ impl NativeDaemonClient {
                 nx_version: options.nx_version,
                 is_plugin_worker: options.is_plugin_worker,
                 native_experiment: options.native_experiment,
-                launcher: options.launcher.map(|launcher| DaemonLauncher {
-                    program: launcher.program.into(),
-                    args: launcher.args,
-                    cwd: launcher.cwd.into(),
-                    log_file: launcher.log_file.into(),
-                }),
+                launcher: options.launcher,
                 spawn_env,
                 client_env,
                 on_log,
