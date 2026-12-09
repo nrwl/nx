@@ -23,7 +23,7 @@ use crate::native::tasks::task_io::{
     self, TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate, ThreadedSubscribers,
     threaded_subscribers,
 };
-use crate::native::tasks::types::TaskGraph;
+use crate::native::tasks::types::{TaskGraph, TaskGraphEdge};
 
 use super::core::{
     self, BatchGraph, EstimatesSource, LivePids, Orchestrator, OrchestratorConfig, ProcessEnv,
@@ -242,13 +242,11 @@ pub struct OrchestratorOptions {
     pub ready_signal_socket_error: Option<String>,
     pub hashing_deferred_task_ids: Vec<String>,
     pub probed_producers: HashMap<String, Vec<String>>,
-    /// `getReadyProducerIds` per task, from the full graph
-    pub ready_producers: HashMap<String, Vec<String>>,
-    /// `getReadyWhenWait` per producer in `readyProducers`
+    /// The full task graph's, which an agent's graph may not hold
+    pub full_continuous_dependencies: HashMap<String, Vec<TaskGraphEdge>>,
+    /// `getReadyWhenWait` per producer a task here waits on
     pub producer_waits: HashMap<String, ProducerWait>,
-    /// Producers anything in the full graph waits on
-    pub waited_producers: Vec<String>,
-    /// Producers in `readyProducers` whose check may report a URL
+    /// Producers a task here waits on whose check may report a URL
     pub ready_url_producers: Vec<String>,
     /// The executor schemas the tasks' `readyWhenInputs` name by index
     pub ready_when_schemas: Vec<String>,
@@ -525,6 +523,20 @@ impl TaskOrchestrator {
         let initiating_task_ids = graph.expand_through_noop(options.initiating_task_ids, |t| {
             project_graph.executor_name(t) == Ok(Some("nx:noop"))
         });
+        // `getReadyProducerIds`; on an agent the waiter may run in another process
+        let mut ready_producers = HashMap::new();
+        let mut waited_producers = HashSet::new();
+        for (id, edges) in options.full_continuous_dependencies {
+            let producers: Vec<String> = edges
+                .into_iter()
+                .filter(|e| e.wait_for.as_deref() == Some("ready"))
+                .map(|e| e.id)
+                .collect();
+            waited_producers.extend(producers.iter().cloned());
+            if !producers.is_empty() && graph.idx(&id).is_some() {
+                ready_producers.insert(id, producers);
+            }
+        }
         let config = OrchestratorConfig {
             task_processes: (!forked_executor).then(|| process_metrics().task_process_registrar()),
             notify_task_pids: !forked_executor && task_io::has_task_pid_subscribers(),
@@ -573,13 +585,13 @@ impl TaskOrchestrator {
                 .into_iter()
                 .collect::<HashSet<_>>(),
             probed_producers: options.probed_producers,
-            ready_producers: options.ready_producers,
+            ready_producers,
             producer_waits: options
                 .producer_waits
                 .into_iter()
                 .map(|(id, w)| (id, to_producer_wait(w)))
                 .collect(),
-            waited_producers: options.waited_producers.into_iter().collect(),
+            waited_producers,
             ready_url_producers: options.ready_url_producers.into_iter().collect(),
             live_pids: LivePids::default(),
             tui: tui.cloned(),
