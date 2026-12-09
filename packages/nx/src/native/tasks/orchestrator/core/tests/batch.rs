@@ -135,7 +135,7 @@ fn a_batch_task_s_report_sets_its_times_as_js_does() {
         calls_of(&host, "setTaskStatuses"),
         [json!({ "statuses": [{ "taskId": "a", "status": "success", "display": null }] })]
     );
-    // JS's task gets them with its `endTasks`
+    // JS's task gets them with its `endTasks`, its missing end as now, as `endTime ??= now`
     let result = TaskResult {
         task_id: "a".into(),
         status: TaskStatus::Success,
@@ -144,9 +144,12 @@ fn a_batch_task_s_report_sets_its_times_as_js_does() {
     };
     block_on(o.complete_tasks(vec![(result, None)], 0, false)).unwrap();
     let [ended] = calls_of(&host, "endTasks").try_into().unwrap();
+    let end = o.st.borrow().times[&0]
+        .1
+        .expect("an end, stamped as it ended");
     assert_eq!(
         ended["times"],
-        json!([{ "taskId": "a", "startTime": 5.0, "endTime": null }])
+        json!([{ "taskId": "a", "startTime": 5.0, "endTime": end }])
     );
     assert!(o.st.borrow().reported_times.is_empty());
 }

@@ -83,12 +83,12 @@ impl Orchestrator {
         (plan, logged)
     }
 
-    /// `temporaryOutputPath`, where a fork `forkProcessLegacy` gives no pipes
-    /// writes its output; `Some(None)` when it has no hash to name it by
     pub(super) fn executor_name(&self, task: TaskIdx) -> Result<Option<&str>, String> {
         self.project_graph.executor_name(&self.graph.tasks[task])
     }
 
+    /// `temporaryOutputPath`, where a fork `forkProcessLegacy` gives no pipes
+    /// writes its output; `Some(None)` when it has no hash to name it by
     pub(super) fn direct_output_path(&self, task: TaskIdx) -> Option<Option<String>> {
         let direct = self.statics[task].direct_output
             && self
