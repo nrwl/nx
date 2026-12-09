@@ -117,6 +117,12 @@ impl Orchestrator {
             .then(|| self.graph.tasks[task].target.project.clone())
     }
 
+    /// A task's env, once `load_task_envs` read it
+    pub(super) fn task_env(&self, task: TaskIdx) -> Result<Arc<task_env::TaskEnv>, String> {
+        let missing = || Err(format!("No env was read for {}", self.id(task)));
+        self.task_envs.get(task).unwrap_or_else(missing)
+    }
+
     /// `forkJson`, asked once per key
     pub(super) fn fork_json(self: &Rc<Self>, key: ForkJson) -> SharedJson {
         if let Some(json) = self.fork_json.borrow().get(&key) {
@@ -143,7 +149,7 @@ impl Orchestrator {
         output: Option<&OutputPath>,
     ) -> Result<HashMap<String, String>, String> {
         let hash = self.st.borrow().hashes[task].clone();
-        let task_env = self.task_envs.get(task)?;
+        let task_env = self.task_env(task)?;
         let root = self.config.workspace_root.to_string_lossy();
         let mut env = child_env(
             &task_env,

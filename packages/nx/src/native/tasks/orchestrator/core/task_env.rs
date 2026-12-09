@@ -320,12 +320,9 @@ impl TaskEnvs {
     }
 
     /// A task's env, once `load` read it
-    pub fn get(&self, task: TaskIdx) -> Result<Arc<TaskEnv>, String> {
+    pub fn get(&self, task: TaskIdx) -> Option<Result<Arc<TaskEnv>, String>> {
         let by_task = self.by_task.lock().unwrap_or_else(|e| e.into_inner());
-        by_task
-            .get(&task)
-            .cloned()
-            .unwrap_or_else(|| Err("No env was read for this task".into()))
+        by_task.get(&task).cloned()
     }
 }
 
