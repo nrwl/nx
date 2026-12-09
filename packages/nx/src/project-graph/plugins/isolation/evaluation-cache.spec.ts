@@ -1934,6 +1934,34 @@ describe('CreateDependenciesCache', () => {
     ]);
     expect(projectReads).toBe(1);
   });
+
+  it('should hash the fields plugins share once per build, however many plugins look up', async () => {
+    let enumerations = 0;
+    const context = contextWith([file('a/index.ts')], [file('a/index.ts')]);
+    context.projects = new Proxy(context.projects, {
+      ownKeys(target) {
+        enumerations++;
+        return Reflect.ownKeys(target);
+      },
+    });
+    await cache.store(
+      { ...context },
+      dependencies,
+      reads([input]),
+      later(),
+      true,
+      ['projects']
+    );
+    const afterOnePlugin = enumerations;
+
+    await cache.lookup({ ...context });
+    await new CreateDependenciesCache('other', undefined, 'other').lookup({
+      ...context,
+    });
+
+    expect(afterOnePlugin).toBeGreaterThan(0);
+    expect(enumerations).toBe(afterOnePlugin);
+  });
 });
 
 describe('CreateMetadataCache', () => {
