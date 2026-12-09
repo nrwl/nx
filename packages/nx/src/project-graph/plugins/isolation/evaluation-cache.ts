@@ -90,9 +90,7 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  * that restores it, except one whose result names the workspace root, which
  * holds only under that root. Paths are stored relative to the workspace or
  * the home directory, or absolute otherwise, and each file keeps its stat,
- * checked first, and a portable part checked when the stat differs: the
- * package version for a file in a package installed outside the workspace, its
- * content hash otherwise.
+ * checked first, and its content hash, checked when the stat differs.
  */
 
 type CreateNodesResults = Array<
@@ -193,48 +191,9 @@ function fromStored(path: string): string {
   return isAbsolute(path) ? path : join(workspaceRoot, path);
 }
 
-const NODE_MODULES = `${sep}node_modules${sep}`;
-
-/**
- * `name@version` of the installed package a file outside the workspace belongs
- * to, such as a globally installed tool, or `null`.
- */
-function packageOf(
-  path: string,
-  versions: Map<string, string | null>
-): string | null {
-  const at = path.lastIndexOf(NODE_MODULES);
-  if (at < 0) return null;
-  const rest = path.slice(at + NODE_MODULES.length).split(sep);
-  const nameLength = rest[0]?.startsWith('@') ? 2 : 1;
-  if (rest.length <= nameLength) return null;
-  const root =
-    path.slice(0, at + NODE_MODULES.length) +
-    rest.slice(0, nameLength).join(sep);
-  if (!versions.has(root)) {
-    try {
-      const { name, version } = readJsonFile<{
-        name?: string;
-        version?: string;
-      }>(join(root, 'package.json'));
-      versions.set(root, name && version ? `${name}@${version}` : null);
-    } catch {
-      versions.set(root, null);
-    }
-  }
-  return versions.get(root) ?? null;
-}
-
-/**
- * What identifies a file's contents on any machine: its package version for a
- * file in a package installed outside the workspace, its content hash otherwise.
- */
-function portableFingerprint(
-  path: string,
-  versions: Map<string, string | null> = new Map()
-): string {
-  const pkg = isUnder(path, workspaceRoot) ? null : packageOf(path, versions);
-  return pkg ? `pkg:${pkg}` : `hash:${hashFile(path) ?? '-'}`;
+/** What identifies a file's contents on any machine. */
+function portableFingerprint(path: string): string {
+  return `hash:${hashFile(path) ?? '-'}`;
 }
 
 /**
@@ -583,7 +542,6 @@ function fingerprintTrace(
 ): Fingerprints | null {
   // A file whose stat matches the previous entry keeps its portable part.
   const known = new Map(previous?.inputs ?? []);
-  const versions = new Map<string, string | null>();
   const changed = (path: string) => {
     logger.verbose(
       `[plugin-evaluation-cache] not caching ${plugin}: ${path} changed while it ran`
@@ -617,7 +575,7 @@ function fingerprintTrace(
       const before = known.get(toStored(path));
       fp = before?.startsWith(`${stat}|`)
         ? before
-        : `${stat}|${portableFingerprint(path, versions)}`;
+        : `${stat}|${portableFingerprint(path)}`;
     } catch {
       // Gone because the run removed what it wrote: absent is what it left.
       if (!written.has(path) && addedOrRemovedDuringCall(path))

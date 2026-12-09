@@ -2189,7 +2189,7 @@ describe('portable entries', () => {
     expect(stored).not.toContain(dir);
   });
 
-  it('should key files of a package outside the workspace by its version', async () => {
+  it('should rerun when a package outside the workspace changes within a version', async () => {
     root.current = join(dir, 'workspace');
     const pkg = join(dir, 'tools', 'node_modules', 'tool');
     mkdirSync(pkg, { recursive: true });
@@ -2208,14 +2208,8 @@ describe('portable entries', () => {
       true
     );
 
-    writeFileSync(join(pkg, 'index.js'), 'rebuilt, same release');
-    expect(await cache.lookup([], context)).toEqual([]);
-
-    writeFileSync(
-      join(pkg, 'package.json'),
-      JSON.stringify({ name: 'tool', version: '2.0.0' })
-    );
-    writeFileSync(join(pkg, 'index.js'), 'the next release');
+    // A patch-package edit keeps the version.
+    writeFileSync(join(pkg, 'index.js'), 'patched');
     expect(await cache.lookup([], context)).toBeNull();
   });
 });
