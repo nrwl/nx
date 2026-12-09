@@ -6,7 +6,6 @@
 
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
-use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -14,7 +13,7 @@ use super::client::{
     DaemonClient, DaemonClientHooks, DaemonClientOptions, EnvProvider, LogHandler,
 };
 use super::error::DaemonClientError;
-use super::messages::EmitLogLevel;
+use super::messages::{DaemonErrorDetails, EmitLogLevel};
 use super::subscription::{SubscriptionEvent, SubscriptionHandle};
 
 #[napi(object)]
@@ -207,9 +206,12 @@ fn forward(callback: EventCallback) -> super::subscription::SubscriptionCallback
     Arc::new(move |event: SubscriptionEvent| {
         let (kind, data, code, message) = match event {
             SubscriptionEvent::Data(data) => ("data", Some(Buffer::from(data)), None, None),
-            SubscriptionEvent::Error { code, message } => {
-                ("error", None, Some(code), Some(message))
-            }
+            SubscriptionEvent::Error { code, message } => (
+                "error",
+                None,
+                Some(<&str>::from(code).to_string()),
+                Some(message),
+            ),
             SubscriptionEvent::WatcherFailed(message) => {
                 ("watcherFailed", None, None, Some(message))
             }
@@ -236,23 +238,27 @@ fn callback_error(error: napi::Error) -> DaemonClientError {
 /// The error's details as JSON, for `native-client.ts` to rebuild the error
 /// the TS client throws.
 fn to_napi(error: DaemonClientError) -> napi::Error {
-    let mut details = json!({
-        "code": error.code(),
-        "message": error.to_string(),
-    });
+    let mut details = DaemonErrorDetails {
+        code: error.code(),
+        message: error.to_string(),
+        socket_path: None,
+        detail: None,
+        tail: None,
+    };
     match &error {
         DaemonClientError::Connect {
             socket_path,
             message,
             ..
         } => {
-            details["socketPath"] = json!(socket_path);
-            details["detail"] = json!(message);
+            details.socket_path = Some(socket_path.to_string_lossy().into_owned());
+            details.detail = Some(message.clone());
         }
         DaemonClientError::Deserialize { tail, .. } => {
-            details["tail"] = json!(tail);
+            details.tail = Some(tail.clone());
         }
         _ => {}
     }
-    napi::Error::new(Status::GenericFailure, details.to_string())
+    let details = serde_json::to_string(&details).expect("error details serialize");
+    napi::Error::new(Status::GenericFailure, details)
 }

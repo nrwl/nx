@@ -15,7 +15,7 @@ use tempfile::TempDir;
 
 use super::client::{DaemonClient, DaemonClientHooks, DaemonClientOptions, DaemonLauncher};
 use super::error::{ConnectFailure, DaemonClientError};
-use super::messages::{DaemonRequest, EmitLogLevel};
+use super::messages::{DaemonErrorCode, DaemonRequest, EmitLogLevel};
 use super::subscription::{SubscriptionCallback, SubscriptionEvent};
 
 const NX_VERSION: &str = "23.0.0";
@@ -972,7 +972,7 @@ async fn repeated_framing_failures_close_the_watch_channel() {
     );
     let framing = events
         .iter()
-        .filter(|e| matches!(e, SubscriptionEvent::Error { code, .. } if code == "DAEMON_FRAMING"))
+        .filter(|e| matches!(e, SubscriptionEvent::Error { code, .. } if *code == DaemonErrorCode::DaemonFraming))
         .count();
     assert_eq!(framing, 3);
     assert_eq!(events.last(), Some(&SubscriptionEvent::Closed));

@@ -377,6 +377,56 @@ pub struct DaemonResponses {
     pub register_project_graph_listener: (),
 }
 
+/// Why a native daemon client call failed. The TS client rebuilds the error
+/// it would have thrown from this code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, strum::IntoStaticStr)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[strum(serialize_all = "SCREAMING_SNAKE_CASE")]
+#[allow(clippy::enum_variant_names)]
+pub enum DaemonErrorCode {
+    DaemonNotRunning,
+    DaemonVersionMismatch,
+    DaemonModeMismatch,
+    DaemonConnectPermissionDenied,
+    DaemonConnectNotFound,
+    DaemonConnectRefused,
+    DaemonConnectReset,
+    DaemonConnectFailed,
+    DaemonConnectionClosed,
+    DaemonFraming,
+    DaemonDeserialize,
+    DaemonError,
+    DaemonTimeout,
+    DaemonStartRefusedBind,
+    DaemonStartFailed,
+    DaemonPluginWorkerCannotStart,
+    DaemonPluginConnectionLost,
+    DaemonRegistrationFailed,
+    DaemonIo,
+    DaemonJson,
+    DaemonCallback,
+}
+
+/// A failed call, as the native binding reports it in its error message.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonErrorDetails {
+    pub code: DaemonErrorCode,
+    pub message: String,
+    /// The socket a connect failure was about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub socket_path: Option<String>,
+    /// The OS error behind a connect failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub detail: Option<String>,
+    /// The end of a response that could not be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tail: Option<String>,
+}
+
 /// The fields every message carries beside its `type`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

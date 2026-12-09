@@ -19,6 +19,8 @@ import {
 import { join } from 'path';
 import type {
   DaemonEnvelope,
+  DaemonErrorCode,
+  DaemonErrorDetails,
   DaemonRequestOf,
   DaemonRequestType,
   DaemonResponseOf,
@@ -48,14 +50,6 @@ type SubscriptionCallback<T> = (
   error: Error | null | 'reconnecting' | 'reconnected' | 'closed',
   data: T | null
 ) => void;
-
-interface NativeErrorDetails {
-  code: string;
-  message: string;
-  socketPath?: string;
-  detail?: string;
-  tail?: string;
-}
 
 /**
  * The daemon client behind `NX_NATIVE_EXPERIMENT`. Messages are built by
@@ -229,7 +223,8 @@ function forward<T>(
       // `nx watch` and `nx graph --watch` exit on a daemon mismatch only when
       // they see its type.
       return callback(
-        mismatchError(event.code) ?? new Error(event.message),
+        mismatchError(event.code as DaemonErrorCode | undefined) ??
+          new Error(event.message),
         null
       );
     case 'reconnecting':
@@ -249,7 +244,7 @@ function definedEntries(env: NodeJS.ProcessEnv): Record<string, string> {
   return out;
 }
 
-function mismatchError(code: string | undefined): Error | undefined {
+function mismatchError(code: DaemonErrorCode | undefined): Error | undefined {
   switch (code) {
     case 'DAEMON_VERSION_MISMATCH':
       return new VersionMismatchError();
@@ -261,7 +256,7 @@ function mismatchError(code: string | undefined): Error | undefined {
 
 /** Rebuilds the error the TS client throws for the same failure. */
 function toClientError(e: unknown): unknown {
-  let details: NativeErrorDetails;
+  let details: DaemonErrorDetails;
   try {
     details = JSON.parse((e as Error).message);
   } catch {

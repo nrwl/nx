@@ -72,6 +72,22 @@ REGISTER_FILE_WATCHER: Extract<DaemonPush, { type: 'FILE_WATCHER_REGISTERED' | '
  */
 REGISTER_PROJECT_GRAPH_LISTENER: never, };
 
+export type DaemonErrorCode = "DAEMON_NOT_RUNNING" | "DAEMON_VERSION_MISMATCH" | "DAEMON_MODE_MISMATCH" | "DAEMON_CONNECT_PERMISSION_DENIED" | "DAEMON_CONNECT_NOT_FOUND" | "DAEMON_CONNECT_REFUSED" | "DAEMON_CONNECT_RESET" | "DAEMON_CONNECT_FAILED" | "DAEMON_CONNECTION_CLOSED" | "DAEMON_FRAMING" | "DAEMON_DESERIALIZE" | "DAEMON_ERROR" | "DAEMON_TIMEOUT" | "DAEMON_START_REFUSED_BIND" | "DAEMON_START_FAILED" | "DAEMON_PLUGIN_WORKER_CANNOT_START" | "DAEMON_PLUGIN_CONNECTION_LOST" | "DAEMON_REGISTRATION_FAILED" | "DAEMON_IO" | "DAEMON_JSON" | "DAEMON_CALLBACK";
+
+export type DaemonErrorDetails = { code: DaemonErrorCode, message: string, 
+/**
+ * The socket a connect failure was about.
+ */
+socketPath?: string, 
+/**
+ * The OS error behind a connect failure.
+ */
+detail?: string, 
+/**
+ * The end of a response that could not be read.
+ */
+tail?: string, };
+
 export type DaemonEnvelope = { 
 /**
  * The sender's workspace root. The daemon refuses a message from another

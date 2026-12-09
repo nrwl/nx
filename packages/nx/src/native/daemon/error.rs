@@ -1,4 +1,6 @@
 use std::io;
+
+use super::messages::DaemonErrorCode;
 use std::path::PathBuf;
 
 /// Why a dial failed, in the terms `daemon/client/client.ts` reports.
@@ -75,35 +77,36 @@ pub enum DaemonClientError {
 
 impl DaemonClientError {
     /// A stable name for the TS side to branch on.
-    pub fn code(&self) -> &'static str {
+    pub fn code(&self) -> DaemonErrorCode {
+        use DaemonErrorCode as Code;
         match self {
-            Self::NotRunning => "DAEMON_NOT_RUNNING",
-            Self::VersionMismatch => "DAEMON_VERSION_MISMATCH",
-            Self::ModeMismatch => "DAEMON_MODE_MISMATCH",
+            Self::NotRunning => Code::DaemonNotRunning,
+            Self::VersionMismatch => Code::DaemonVersionMismatch,
+            Self::ModeMismatch => Code::DaemonModeMismatch,
             Self::Connect { failure, .. } => match failure {
-                ConnectFailure::PermissionDenied => "DAEMON_CONNECT_PERMISSION_DENIED",
-                ConnectFailure::NotFound => "DAEMON_CONNECT_NOT_FOUND",
-                ConnectFailure::Refused => "DAEMON_CONNECT_REFUSED",
-                ConnectFailure::Reset => "DAEMON_CONNECT_RESET",
-                ConnectFailure::Other => "DAEMON_CONNECT_FAILED",
+                ConnectFailure::PermissionDenied => Code::DaemonConnectPermissionDenied,
+                ConnectFailure::NotFound => Code::DaemonConnectNotFound,
+                ConnectFailure::Refused => Code::DaemonConnectRefused,
+                ConnectFailure::Reset => Code::DaemonConnectReset,
+                ConnectFailure::Other => Code::DaemonConnectFailed,
             },
-            Self::ConnectionClosed => "DAEMON_CONNECTION_CLOSED",
-            Self::Framing(_) => "DAEMON_FRAMING",
-            Self::Deserialize { .. } => "DAEMON_DESERIALIZE",
-            Self::Daemon(_) => "DAEMON_ERROR",
-            Self::Timeout(_) => "DAEMON_TIMEOUT",
-            Self::StartFailed { refused_bind: true } => "DAEMON_START_REFUSED_BIND",
+            Self::ConnectionClosed => Code::DaemonConnectionClosed,
+            Self::Framing(_) => Code::DaemonFraming,
+            Self::Deserialize { .. } => Code::DaemonDeserialize,
+            Self::Daemon(_) => Code::DaemonError,
+            Self::Timeout(_) => Code::DaemonTimeout,
+            Self::StartFailed { refused_bind: true } => Code::DaemonStartRefusedBind,
             Self::StartFailed {
                 refused_bind: false,
-            } => "DAEMON_START_FAILED",
-            Self::PluginWorkerCannotStart => "DAEMON_PLUGIN_WORKER_CANNOT_START",
-            Self::PluginConnectionLost => "DAEMON_PLUGIN_CONNECTION_LOST",
+            } => Code::DaemonStartFailed,
+            Self::PluginWorkerCannotStart => Code::DaemonPluginWorkerCannotStart,
+            Self::PluginConnectionLost => Code::DaemonPluginConnectionLost,
             Self::RegistrationTimeout
             | Self::RegistrationFailed(_)
-            | Self::RegistrationInterrupted => "DAEMON_REGISTRATION_FAILED",
-            Self::Io(_) => "DAEMON_IO",
-            Self::Json(_) => "DAEMON_JSON",
-            Self::Callback(_) => "DAEMON_CALLBACK",
+            | Self::RegistrationInterrupted => Code::DaemonRegistrationFailed,
+            Self::Io(_) => Code::DaemonIo,
+            Self::Json(_) => Code::DaemonJson,
+            Self::Callback(_) => Code::DaemonCallback,
         }
     }
 
