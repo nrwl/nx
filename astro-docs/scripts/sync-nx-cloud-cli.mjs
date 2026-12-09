@@ -5,19 +5,23 @@
  *
  *   node scripts/sync-nx-cloud-cli.mjs           # rewrite the page
  *   node scripts/sync-nx-cloud-cli.mjs --check   # fail when it is stale
+ *   node scripts/sync-nx-cloud-cli.mjs --from-cli   # on Netlify: refresh from the CLI first
  *
- * src/content/nx-cloud-cli.json is a snapshot of the reference the nx-cloud
- * CLI writes (`nx run nx-packages-client-bundle:cli-reference` in nrwl/ocean).
- * Each command with option metadata is rendered between a pair of markers:
+ * The nx-cloud CLI prints its reference with `nx-cloud cli-reference`, a hidden
+ * command. --from-cli runs it and writes the output to
+ * src/content/nx-cloud-cli.json before rendering, so a deploy documents the CLI
+ * Nx Cloud serves; the committed copy is what local builds and the check use.
+ * Each command is rendered between a pair of markers:
  *
  *   <!-- nx-cloud-cli:start pipeline -->
  *   ...generated...
  *   <!-- nx-cloud-cli:end pipeline -->
  *
  * Everything outside the markers is written by hand, so prose such as links to
- * guides can follow a generated block. Commands without option metadata, and
- * those listed in HAND_WRITTEN, need a hand-written `### \`nx-cloud <name>\``
- * section instead.
+ * guides can follow a generated block. A command can have a hand-written
+ * `### \`nx-cloud <name>\`` section instead: the ones in HAND_WRITTEN must, and
+ * one without option metadata gets a generated section with only its
+ * description and usage unless it has one.
  */
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -39,22 +43,37 @@ const HAND_WRITTEN = new Set(['onboard']);
 const GLOBAL_OPTIONS = 'global-options';
 const NEW_BLOCKS_BEFORE = '## Getting help';
 
-export function syncPage(page, reference) {
+/**
+ * The page with its generated blocks rendered from `reference`. Problems that
+ * need a hand edit are returned as errors. With `removeStale`, blocks of
+ * commands the reference no longer has are removed instead of reported, as a
+ * deploy must not fail on them.
+ */
+export function syncPage(page, reference, { removeStale = false } = {}) {
   const errors = [];
   const generated = new Map([[GLOBAL_OPTIONS, renderGlobalOptions(reference)]]);
   for (const command of reference.commands) {
-    if (command.optionsDocumented && !HAND_WRITTEN.has(command.command)) {
+    if (HAND_WRITTEN.has(command.command)) {
+      if (!hasHandWrittenSection(page, command.command)) {
+        errors.push(
+          `\`nx-cloud ${command.command}\` is documented by hand: add a "### \`nx-cloud ${command.command}\`" section.`
+        );
+      }
+    } else if (
+      command.optionsDocumented ||
+      !hasHandWrittenSection(page, command.command)
+    ) {
       generated.set(command.command, renderCommand(command, 3, false));
-    } else if (!hasHandWrittenSection(page, command.command)) {
-      errors.push(
-        `\`nx-cloud ${command.command}\` has no option metadata: add a hand-written "### \`nx-cloud ${command.command}\`" section.`
-      );
     }
   }
 
   let out = page;
   for (const name of markedBlocks(page)) {
-    if (!generated.has(name)) {
+    if (generated.has(name)) continue;
+    if (removeStale) {
+      const range = blockRange(out, name);
+      out = out.slice(0, range.from) + out.slice(range.to);
+    } else {
       errors.push(
         `The page has a generated block for \`${name}\`, which the CLI reference no longer documents. Remove its markers and content.`
       );
@@ -360,8 +379,54 @@ function oxfmt(file) {
   );
 }
 
-function main() {
+function referenceFromCli() {
+  try {
+    const stdout = execFileSync(
+      'npx',
+      ['--no-install', 'nx-cloud', 'cli-reference'],
+      {
+        cwd: WORKSPACE_ROOT,
+        encoding: 'utf-8',
+        maxBuffer: 16 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 120_000,
+      }
+    );
+    const reference = JSON.parse(stdout.slice(stdout.indexOf('{')));
+    if (reference.schemaVersion !== 1 || !Array.isArray(reference.commands)) {
+      throw new Error(`unsupported schema ${reference.schemaVersion}`);
+    }
+    return reference;
+  } catch (error) {
+    const detail = [error.stderr, error.stdout, error.message]
+      .flatMap((text) => (text ?? '').split('\n'))
+      .map((line) => line.trim())
+      .find(Boolean);
+    console.warn(
+      `Could not get the reference from \`nx-cloud cli-reference\` (${detail}); using the committed copy.`
+    );
+    return undefined;
+  }
+}
+
+async function main() {
   const check = process.argv.includes('--check');
+  const fromCli = process.argv.includes('--from-cli');
+  if (
+    fromCli &&
+    !process.env.NETLIFY &&
+    process.env.NX_CLOUD_CLI_REFERENCE_FROM_CLI !== 'true'
+  ) {
+    console.log(
+      'Not a Netlify build, keeping the committed nx-cloud CLI reference. Set NX_CLOUD_CLI_REFERENCE_FROM_CLI=true to refresh it from the CLI.'
+    );
+    return;
+  }
+  if (fromCli) {
+    const live = referenceFromCli();
+    if (live) writeFileSync(REFERENCE, JSON.stringify(live, null, 2) + '\n');
+  }
+
   const reference = JSON.parse(readFileSync(REFERENCE, 'utf-8'));
   if (reference.schemaVersion !== 1) {
     throw new Error(
@@ -369,7 +434,9 @@ function main() {
     );
   }
   const page = readFileSync(PAGE, 'utf-8');
-  const { page: unformatted, errors } = syncPage(page, reference);
+  const { page: unformatted, errors } = syncPage(page, reference, {
+    removeStale: fromCli,
+  });
   const synced = format(unformatted);
   for (const error of errors) console.error(error);
   if (check) {
@@ -378,15 +445,16 @@ function main() {
         'The Nx Cloud CLI reference is out of date. Run `pnpm nx run astro-docs:sync-nx-cloud-cli`.'
       );
     }
-    process.exit(errors.length || synced !== page ? 1 : 0);
+    process.exitCode = errors.length || synced !== page ? 1 : 0;
+    return;
   }
   writeFileSync(PAGE, synced);
   // The CLI writes the reference with JSON.stringify; the repo formats it.
   oxfmt(REFERENCE);
   console.log('Synced the Nx Cloud CLI reference.');
-  process.exit(errors.length ? 1 : 0);
+  process.exitCode = errors.length ? 1 : 0;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  main();
+  await main();
 }

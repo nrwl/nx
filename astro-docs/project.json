@@ -10,9 +10,7 @@
       "cache": false,
       "inputs": [
         "{workspaceRoot}/scripts/documentation/prebuild-banner.mjs",
-        {
-          "env": "BANNER_URL"
-        }
+        { "env": "BANNER_URL" }
       ],
       "outputs": ["{projectRoot}/src/content/banner.json"],
       "command": "node ../scripts/documentation/prebuild-banner.mjs",
@@ -60,6 +58,7 @@
       "dependsOn": [
         "prebuild-banner",
         "prebuild-agent-skills",
+        "prebuild-nx-cloud-cli",
         {
           "projects": [
             "nx",
@@ -83,12 +82,9 @@
         "^production",
         "{projectRoot}/src/content/banner.json",
         "{projectRoot}/netlify.toml",
-        {
-          "env": "NX_DEV_URL"
-        },
-        {
-          "env": "NX_CLOUD_OPENAPI_URL"
-        },
+        { "env": "NX_DEV_URL" },
+        { "env": "NX_CLOUD_OPENAPI_URL" },
+        { "env": "NX_CLOUD_CLI_REFERENCE_FROM_CLI" },
         {
           "runtime": "node astro-docs/scripts/hash-openapi-spec.mjs"
         },
@@ -123,12 +119,8 @@
         "default",
         "{workspaceRoot}/packages/*/package.json",
         "{workspaceRoot}/packages/*/{generators,executors,migrations}.json",
-        {
-          "externalDependencies": ["astro"]
-        },
-        {
-          "dependentTasksOutputFiles": "**/*"
-        }
+        { "externalDependencies": ["astro"] },
+        { "dependentTasksOutputFiles": "**/*" }
       ],
       "continuous": true,
       "readyWhen": {
@@ -240,12 +232,23 @@
       "cache": false,
       "inputs": [
         "{projectRoot}/scripts/sync-agent-skills.mjs",
-        {
-          "env": "NETLIFY"
-        }
+        { "env": "NETLIFY" }
       ],
       "outputs": ["{projectRoot}/public/.well-known/agent-skills"],
       "command": "node scripts/sync-agent-skills.mjs",
+      "options": {
+        "cwd": "{projectRoot}"
+      }
+    },
+    "prebuild-nx-cloud-cli": {
+      "//": "On Netlify, runs `nx-cloud cli-reference` and renders its output into reference/nx-cloud-cli.mdoc; elsewhere, or when the command fails, it keeps the committed copy",
+      "cache": false,
+      "inputs": [
+        "{projectRoot}/scripts/sync-nx-cloud-cli.mjs",
+        { "env": "NETLIFY" },
+        { "env": "NX_CLOUD_CLI_REFERENCE_FROM_CLI" }
+      ],
+      "command": "node scripts/sync-nx-cloud-cli.mjs --from-cli",
       "options": {
         "cwd": "{projectRoot}"
       }
