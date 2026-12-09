@@ -89,7 +89,6 @@ import {
 } from './native-task-json';
 import {
   getProcessRunningTasksService,
-  getThreadPoolSize,
   pipeOutputCapture,
 } from './task-orchestrator';
 import type { TaskStatus } from './tasks-runner';
@@ -228,7 +227,7 @@ export class NativeTaskOrchestrator {
   private readonly projects = readProjectsConfigurationFromProjectGraph(
     this.projectGraph
   ).projects;
-  private readonly cache = dbCache(this.options);
+  private readonly cache: DbCache;
   private readonly taskDetails = getTaskDetails();
   private readonly forkedProcessTaskRunner = new ForkedProcessTaskRunner(
     this.options,
@@ -326,7 +325,8 @@ export class NativeTaskOrchestrator {
         batchWorker: statics.some((s) => s.batchTaskJson !== undefined)
           ? this.batchWorker()
           : undefined,
-        parallel: typeof options.parallel === 'number' ? options.parallel : 0,
+        parallel: options.parallel,
+        maxParallel: (options as any).maxParallel,
         bail: !!bail,
         doNotSkipCache:
           options.skipNxCache === false || options.skipNxCache === undefined,
@@ -365,6 +365,7 @@ export class NativeTaskOrchestrator {
       findLifeCycle(this.options.lifeCycle, RustTuiSummaryLifeCycle)?.native ??
         null
     );
+    this.cache = dbCache({ ...options, parallel: this.native.parallel });
     // Not `this`: the source outlives the run until the next one replaces it
     const native = this.native;
     setActivePerformanceSource({
@@ -526,13 +527,6 @@ export class NativeTaskOrchestrator {
   async run(): Promise<Record<string, TaskStatus>> {
     this.setupSignalHandlers();
     await this.ownTerminal();
-    const { discrete, continuous, total } = getThreadPoolSize(
-      this.options,
-      this.taskGraph
-    );
-    process.stdout.setMaxListeners(total + defaultMaxListeners);
-    process.stderr.setMaxListeners(total + defaultMaxListeners);
-    process.setMaxListeners(total + defaultMaxListeners);
     if (this.tuiEnabled) {
       this.options.lifeCycle.registerForcedShutdownCallback?.(() => {
         if (this.disposed) return;
@@ -543,10 +537,7 @@ export class NativeTaskOrchestrator {
 
     this.running = true;
     try {
-      const { statuses, execution, commandEnd } = await this.native.run(
-        discrete,
-        continuous
-      );
+      const { statuses, execution, commandEnd } = await this.native.run();
       if (execution) {
         const now = performance.now();
         performance.measure('task-execution', {
@@ -926,12 +917,17 @@ export class NativeTaskOrchestrator {
   }
 
   private readonly handlers = {
-    startCommand: async () => {
+    startCommand: async ({
+      total,
+      discrete,
+    }: {
+      total: number;
+      discrete: number;
+    }) => {
       this.commandStarted = true;
-      const { total, discrete } = getThreadPoolSize(
-        this.options,
-        this.taskGraph
-      );
+      process.stdout.setMaxListeners(total + defaultMaxListeners);
+      process.stderr.setMaxListeners(total + defaultMaxListeners);
+      process.setMaxListeners(total + defaultMaxListeners);
       await this.options.lifeCycle.startCommand?.(total, discrete);
       performance.mark('task-execution-lifecycle:start');
     },

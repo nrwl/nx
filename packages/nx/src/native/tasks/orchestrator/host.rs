@@ -352,8 +352,13 @@ impl HostCalls<'_> {
         self.call("init", Value::Null).await
     }
 
-    pub async fn start_command(&self) -> anyhow::Result<()> {
-        self.call_unit("startCommand", Value::Null).await
+    /// The runner's `startCommand`, with `getThreadPoolSize`'s counts
+    pub async fn start_command(&self, total: usize, discrete: usize) -> anyhow::Result<()> {
+        self.call_unit(
+            "startCommand",
+            json!({ "total": total, "discrete": discrete }),
+        )
+        .await
     }
 
     /// `batchOutputAvailable` for each `(batch id, path)`, then `endCommand`

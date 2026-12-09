@@ -503,7 +503,7 @@ export declare class TaskOrchestrator {
    * `run()` between JS's `startCommand` and `endCommand`, after which the
    * Rust life cycles end
    */
-  run(discrete: number, continuous: number): Promise<RunOutcome>
+  run(): Promise<RunOutcome>
   /** `PerformanceAnalysis.summary()` from the Rust life cycles */
   performanceSummary(env: PerformanceEnv): PerformanceSummary | null
   /** Stops the run; resolves once cleanup has run */
@@ -528,6 +528,8 @@ export declare class TaskOrchestrator {
    * watches is handled, and no command it left runs
    */
   continuousTaskExitHandled(taskId: string): Promise<undefined>
+  /** `--parallel` as `getThreadPoolSize` resolves it */
+  get parallel(): number
   /** Kills the children this orchestrator spawned, for a process exit hook */
   killSpawnedProcesses(): void
   /** Ends the orchestrator thread; calls still in flight are cancelled and reject */
@@ -1772,7 +1774,9 @@ export interface OrchestratorOptions {
   forkCwd: string
   /** Set where some task may run in a batch */
   batchWorker?: BatchWorkerOptions
-  parallel: number
+  /** `--parallel` and `--maxParallel` as given, which `getThreadPoolSize` reads */
+  parallel?: number | boolean | string
+  maxParallel?: number | string
   bail: boolean
   doNotSkipCache: boolean
   captureStderr: boolean
