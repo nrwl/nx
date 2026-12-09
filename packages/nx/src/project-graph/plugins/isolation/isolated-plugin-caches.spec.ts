@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { spawn } from 'child_process';
 import { waitForSocketConnection } from '../../../utils/wait-for-socket-connection';
+import { CreateNodesCache } from './evaluation-cache';
 import { IsolatedPlugin } from './isolated-plugin';
 
 const mocks = vi.hoisted(() => ({
@@ -294,6 +295,66 @@ describe('IsolatedPlugin caches', () => {
         'createDependencies',
         expect.anything()
       );
+    });
+  });
+
+  describe('createDependencies after createNodes', () => {
+    const ctx = { nxJsonConfiguration: {}, workspaceRoot: '/root' } as any;
+    const respond = (createNodes: object) =>
+      vi.fn(async (type: string) =>
+        type === 'createNodes'
+          ? createNodes
+          : { success: true, dependencies: [], envReads: noEnv }
+      );
+
+    it('does not rerun a createNodes that failed in the worker', async () => {
+      mocks.tracing = false;
+      const plugin = await loadPlugin({ hasCreateDependencies: true });
+      const sendRequest = respond({
+        success: false,
+        error: new Error('broken build.gradle'),
+      });
+      (plugin as any).sendRequest = sendRequest;
+
+      await expect(
+        plugin.createNodes![1](['a/config.js'], ctx)
+      ).rejects.toThrow('broken build.gradle');
+      await plugin.createDependencies!(ctx);
+
+      expect(sendRequest.mock.calls.map(([type]) => type)).toEqual([
+        'createNodes',
+        'createDependencies',
+      ]);
+    });
+
+    it('replays a cached createNodes inside the traced dependencies call', async () => {
+      vi.spyOn(CreateNodesCache.prototype, 'lookup').mockImplementation(
+        async function (this: CreateNodesCache) {
+          this.stamp = 'nodes-entry';
+          return [];
+        }
+      );
+      const plugin = await loadPlugin({ hasCreateDependencies: true });
+      const sendRequest = respond({
+        success: true,
+        result: [],
+        envReads: noEnv,
+      });
+      (plugin as any).sendRequest = sendRequest;
+      mocks.depsLookup.mockResolvedValue(null);
+      mocks.depsStore.mockResolvedValue(true);
+
+      await plugin.createNodes![1](['a/config.js'], ctx);
+      await plugin.createDependencies!(ctx);
+
+      const [replay, deps] = sendRequest.mock.calls;
+      expect(replay[0]).toBe('createNodes');
+      expect(deps[0]).toBe('createDependencies');
+      expect(deps[1].traceId).toBeDefined();
+      expect(replay[1]).toMatchObject({
+        traceId: deps[1].traceId,
+        bypassPluginCaches: deps[1].bypassPluginCaches,
+      });
     });
   });
 
