@@ -158,8 +158,6 @@ function remoteCacheFailure(e: unknown): { error: string } {
   return { error: errorMessage(e) };
 }
 
-const PERF_LOGGING = readPerfLoggingMode().enabled;
-
 /** Rust's times for batch tasks and tasks Rust stopped; `startTime` only once a batch reported it */
 type ReportedTimes = {
   taskId: string;
@@ -175,29 +173,6 @@ export function forkedNodeArgv(script: string): string[] {
       ? [join(__dirname, 'native-fork-relay.js')]
       : [];
   return [process.execPath, ...relay, ...process.execArgv, script];
-}
-
-// `orchestrator:js-sync:*` is the time the handler holds the JS thread before
-// its first await; `orchestrator:js:*` is until it settles
-async function timed(
-  kind: string,
-  handler: (payload: any) => Promise<unknown>,
-  payload: unknown
-) {
-  const start = performance.now();
-  const result = handler(payload);
-  performance.measure(`orchestrator:js-sync:${kind}`, {
-    start,
-    end: performance.now(),
-  });
-  try {
-    return await result;
-  } finally {
-    performance.measure(`orchestrator:js:${kind}`, {
-      start,
-      end: performance.now(),
-    });
-  }
 }
 
 /**
@@ -833,9 +808,7 @@ export class NativeTaskOrchestrator {
     }
     // `undefined` has no JSON form
     return Promise.resolve()
-      .then(() =>
-        PERF_LOGGING ? timed(kind, handler, payload) : handler(payload)
-      )
+      .then(() => handler(payload))
       .then(
         (result) => result ?? null,
         // napi reads a rejection as `String(e)`, and JS prints a schema error's
