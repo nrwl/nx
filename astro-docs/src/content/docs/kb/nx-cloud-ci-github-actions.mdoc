@@ -1,12 +1,12 @@
 ---
-title: 'Use GitHub Actions in Nx Cloud CI'
-description: 'Run actions written for GitHub Actions in Nx Cloud CI: actions from your repository and other repositories, actions/cache, and the triggering event.'
+title: "Use GitHub Actions in Nx Cloud CI"
+description: "Run actions written for GitHub Actions in Nx Cloud CI: actions from your repository and other repositories, actions/cache, and the triggering event."
 sidebar:
   label: GitHub Actions in Nx Cloud CI
-filter: 'type:Guides'
+filter: "type:Guides"
 topics:
-  - 'Continuous integration'
-  - 'Nx Cloud'
+  - "Continuous integration"
+  - "Nx Cloud"
 ---
 
 A step in [Nx Cloud CI](/docs/features/ci-features#run-ci-on-nx-cloud) can run an action written for GitHub Actions:
@@ -25,12 +25,18 @@ Pin each action to a full 40-character commit SHA:
 # .nx/pipelines/ci.yaml
 jobs:
   main:
-    runs-on: linux-medium-js
+    resource-class: docker_linux_amd64/medium
+    image: ubuntu24.04-node24.22-v3
+    init-steps:
+      - name: Checkout
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml
+      - name: Install node modules
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/install-node-modules/main.yaml
     steps:
       - id: go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version: '1.22'
+          go-version: "1.22"
       - id: filter
         uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
         with:
@@ -91,7 +97,13 @@ The path is relative to the repository root and can point to:
 # .nx/pipelines/ci.yaml
 jobs:
   main:
-    runs-on: linux-medium-js
+    resource-class: docker_linux_amd64/medium
+    image: ubuntu24.04-node24.22-v3
+    init-steps:
+      - name: Checkout
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml
+      - name: Install node modules
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/install-node-modules/main.yaml
     steps:
       - id: setup
         uses: ./.github/actions/setup
@@ -101,7 +113,7 @@ jobs:
 ```
 
 Nx Cloud CI reads the action when the step runs, so the repository must be checked out by then.
-The [pre-built launch templates](/docs/kb/launch-templates) check it out in their `init-steps`.
+The `init-steps` above check it out, and so do the [pre-built launch templates](/docs/kb/launch-templates).
 Without a checkout, the step fails with `<path> does not exist; check the repository out before this step`.
 
 - A Node action runs in place, so files next to it resolve. `with` reaches it as `INPUT_*` variables, and `GITHUB_ACTION_PATH` is its folder.
@@ -159,6 +171,36 @@ steps:
 
 `nx-cloud/<step>@<sha>` is short for `nrwl/nx-cloud-workflows/workflow-steps/<step>@<sha>`, and both follow the same SHA pinning rule as other remote actions.
 
+## Use actions in init steps
+
+Actions also work in `init-steps`, both on a job and in a [`launch-templates`](/docs/reference/nx-cloud/ci-config#launch-templates) entry.
+They take the same `uses` forms and follow the same rules:
+
+- Pin an action from another repository to a full commit SHA.
+- A `./` action needs an earlier init step to check out the repository.
+- `actions/cache` runs the Nx Cloud cache step, as described in [cache with actions/cache](#cache-with-actionscache).
+
+```yaml
+# .nx/pipelines/ci.yaml
+jobs:
+  main:
+    resource-class: docker_linux_amd64/medium
+    image: ubuntu24.04-node24.22-v3
+    init-steps:
+      - name: Checkout
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml
+      - name: Install Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install node modules
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/install-node-modules/main.yaml
+    steps:
+      - run: python --version && npx nx affected -t lint test build
+```
+
+Changes that an init step makes to `PATH`, such as the Python that `actions/setup-python` installs, reach the job's later steps.
+
 ## Cache with actions/cache
 
 `actions/cache` runs the Nx Cloud cache step, and stores its entries in Nx Cloud:
@@ -190,13 +232,13 @@ steps:
   - id: restore
     uses: actions/cache/restore@v4
     with:
-      path: '**/node_modules'
+      path: "**/node_modules"
       key: deps-${{ hashFiles('package-lock.json') }}
   - if: steps.restore.outputs.cache-hit != 'true'
     run: npm ci
   - uses: actions/cache/save@v4
     with:
-      path: '**/node_modules'
+      path: "**/node_modules"
       key: ${{ steps.restore.outputs.cache-primary-key }}
 ```
 
