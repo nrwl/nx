@@ -146,6 +146,10 @@ impl LocalCache for FakeCache {
         })
     }
 
+    fn files_in_sync(&self) -> anyhow::Result<bool> {
+        Ok(true)
+    }
+
     fn finish_run(&self) -> anyhow::Result<()> {
         self.finished_runs.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -205,8 +209,10 @@ struct FakeHost {
     /// The orchestrator's cache: set as it is built, unless a test set it
     cache: RefCell<Option<Arc<FakeCache>>>,
     post_run_delay: Duration,
-    /// The remote cache's entries by task id, `(code, terminal output)`
+    /// A JS remote cache's entries by hash, `(code, terminal output)`. It
+    /// fails to read `h-err*`
     remote_hits: Option<HashMap<String, (i32, String)>>,
+    remote_calls: RefCell<Vec<String>>,
     /// The daemon says the outputs of tasks named `kept*` are on disk
     daemon: bool,
     post_runs: RefCell<Vec<Value>>,
@@ -850,14 +856,24 @@ impl Host for FakeHost {
                     .iter()
                     .map(|id| json!(id.as_str().unwrap().starts_with("kept")))
                     .collect(),
-                "remoteCacheGetBatch" => {
+                "remoteCacheRetrieve" => {
                     let remote = self.remote_hits.as_ref().expect("a remote cache");
-                    ids.iter()
-                        .filter_map(|id| {
-                            let (code, output) = remote.get(id)?;
-                            Some(json!({ "taskId": id, "code": code, "terminalOutput": output }))
-                        })
-                        .collect()
+                    let hash = payload["hash"].as_str().unwrap();
+                    self.remote_calls
+                        .borrow_mut()
+                        .push(format!("retrieve {hash}"));
+                    if hash.starts_with("h-err") {
+                        return Ok(json!({ "error": format!("{hash} is down") }));
+                    }
+                    let hit = remote.get(hash).map(|(code, output)| {
+                        json!({ "code": code, "terminalOutput": output, "outputsPath": "" })
+                    });
+                    json!({ "hit": hit })
+                }
+                "remoteCacheStore" => {
+                    let hash = payload["hash"].as_str().unwrap();
+                    self.remote_calls.borrow_mut().push(format!("store {hash}"));
+                    json!({})
                 }
                 "hashTasks" => {
                     let hashes = each(&|id| json!(format!("js-{id}")));

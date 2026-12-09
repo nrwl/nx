@@ -7,7 +7,6 @@ import { getCurrentMachineId } from '../utils/machine-id-cache';
 import { NxJsonConfiguration, readNxJson } from '../config/nx-json';
 import { Task } from '../config/task-graph';
 import {
-  CachedOutputs,
   HttpRemoteCache,
   IS_WASM,
   CachedResult as NativeCacheResult,
@@ -174,7 +173,7 @@ export class DbCache {
       nxCloudRemoteCache: RemoteCache | null | undefined;
       skipRemoteCache?: boolean;
       parallel?: number;
-      /** The native task orchestrator opens its own, so this one waits for a JS remote cache */
+      /** The native task orchestrator opens its own */
       lazyLocalCache?: boolean;
     }
   ) {
@@ -190,14 +189,6 @@ export class DbCache {
     if (!this.remoteCache) {
       this.assertCacheIsValid();
     }
-  }
-
-  /** Which remote cache `init` found: the HTTP one Rust calls itself, or one only JS can */
-  remoteCacheKind(): 'http' | 'js' | null {
-    if (!this.remoteCache) {
-      return null;
-    }
-    return this.remoteCache instanceof HttpRemoteCache ? 'http' : 'js';
   }
 
   async get(task: Task): Promise<CachedResult | null> {
@@ -254,6 +245,7 @@ export class DbCache {
     // 1. Local: one rarray SQL query + parallel terminal output reads.
     //    batchResults is index-aligned with tasks, so we walk in lockstep.
     const batchResults = this.cache.getBatch(hashes);
+    const remoteCache = this.remoteCache;
     const remoteMisses: Task[] = [];
     for (const [i, task] of tasks.entries()) {
       const res = batchResults[i];
@@ -263,48 +255,37 @@ export class DbCache {
           terminalOutput: res.terminalOutput ?? '',
           remote: false,
         });
-      } else {
+      } else if (remoteCache) {
         remoteMisses.push(task);
       }
     }
 
-    for (const [hash, res] of await this.getRemoteBatch(remoteMisses)) {
-      results.set(hash, res);
-    }
-    return results;
-  }
-
-  /** The remote cache's entries for `tasks`, by hash, restored locally */
-  async getRemoteBatch(
-    tasks: Task[]
-  ): Promise<Map<string, CachedResult & { remote: boolean }>> {
-    const results = new Map<string, CachedResult & { remote: boolean }>();
-    const remoteCache = this.remoteCache;
-    if (!remoteCache || tasks.length === 0) return results;
-
     // Remote misses are fetched before --parallel gates task execution, and
     // RemoteCache has no batch retrieve. Cap in-flight calls so a cold run
     // cannot open one connection per task.
-    await mapWithConcurrency(
-      tasks,
-      remoteCacheRetrieveConcurrency(this.options.parallel),
-      async (task) => {
-        const hash = getTaskHash(task);
-        let res: NativeCacheResult | null;
-        try {
-          res = await remoteCache.retrieve(hash, this.cache.cacheDirectory);
-        } catch (e) {
-          handleRemoteCacheError(e, 'read from', task);
-          return;
+    if (remoteCache && remoteMisses.length > 0) {
+      await mapWithConcurrency(
+        remoteMisses,
+        remoteCacheRetrieveConcurrency(this.options.parallel),
+        async (task) => {
+          const hash = getTaskHash(task);
+          let res: NativeCacheResult | null;
+          try {
+            res = await remoteCache.retrieve(hash, this.cache.cacheDirectory);
+          } catch (e) {
+            handleRemoteCacheError(e, 'read from', task);
+            return;
+          }
+          const terminalOutput = res
+            ? this.applyRemoteCacheResults(task, res)
+            : null;
+          if (res && terminalOutput !== null) {
+            results.set(hash, { ...res, terminalOutput, remote: true });
+          }
         }
-        const terminalOutput = res
-          ? this.applyRemoteCacheResults(task, res)
-          : null;
-        if (res && terminalOutput !== null) {
-          results.set(hash, { ...res, terminalOutput, remote: true });
-        }
-      }
-    );
+      );
+    }
+
     return results;
   }
 
@@ -339,26 +320,10 @@ export class DbCache {
     code: number
   ) {
     const hash = getTaskHash(task);
-    const written = await tryAndRetry(async () =>
-      this.cache.put(hash, terminalOutput, outputs, code)
+    const { expandedOutputs, files, outputsBelowALink } = await tryAndRetry(
+      async () => this.cache.put(hash, terminalOutput, outputs, code)
     );
-    await this.finishPut(task, terminalOutput, code, written);
-    return written.files;
-  }
 
-  /**
-   * What follows a task's local cache write: the outputs notice, the warning
-   * for linked outputs, and the remote upload
-   */
-  async finishPut(
-    task: Task,
-    terminalOutput: string,
-    code: number,
-    {
-      expandedOutputs,
-      outputsBelowALink,
-    }: Pick<CachedOutputs, 'expandedOutputs' | 'outputsBelowALink'>
-  ): Promise<void> {
     // Notify task IO subscribers of actual output files
     notifyTaskOutputs(task.id, expandedOutputs);
 
@@ -370,21 +335,15 @@ export class DbCache {
           ...outputsBelowALink.map((o) => `- ${o}`),
         ],
       });
-      return;
+      return files;
     }
 
-    await this.upload(task, terminalOutput, code);
-  }
-
-  /** The remote upload that ends `finishPut` */
-  async upload(task: Task, terminalOutput: string, code: number) {
-    const hash = getTaskHash(task);
     const remoteCache = this.remoteCache;
     if (!remoteCache) {
-      return;
+      return files;
     }
 
-    // The upload gets its own retry loop, separate from the local write's,
+    // The upload gets its own retry loop, separate from the local write above,
     // so a failing cache server no longer re-runs the local write six times.
     // The catch sits outside tryAndRetry rather than inside it, so transient
     // failures are still retried and only the final rejection degrades to a
@@ -396,6 +355,8 @@ export class DbCache {
     } catch (e) {
       handleRemoteCacheError(e, 'write to', task);
     }
+
+    return files;
   }
 
   /**
@@ -422,7 +383,7 @@ export class DbCache {
     return this.cache.getTaskOutputsPath(getTaskHash(task));
   }
 
-  private async getRemoteCache(): Promise<RemoteCacheV2 | null> {
+  async getRemoteCache(): Promise<RemoteCacheV2 | null> {
     if (this.remoteCachePromise) {
       return this.remoteCachePromise;
     }
@@ -882,7 +843,7 @@ export class Cache {
  * implementation, which carry no napi code — is treated as recoverable. Losing
  * the cache costs time, never correctness, because the task is simply rebuilt.
  */
-function isFatalRemoteCacheError(e: unknown): boolean {
+export function isFatalRemoteCacheError(e: unknown): boolean {
   return (e as { code?: string } | null)?.code === 'InvalidArg';
 }
 

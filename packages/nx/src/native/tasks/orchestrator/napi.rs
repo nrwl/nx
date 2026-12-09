@@ -324,7 +324,6 @@ pub struct TaskOrchestrator {
     live_pids: LivePids,
     life_cycles: LifeCycleSet,
     terminal: Option<terminal::Owner>,
-    parallel: usize,
 }
 
 impl TaskOrchestrator {
@@ -563,7 +562,6 @@ impl TaskOrchestrator {
         let task_io = threaded_subscribers();
         let (jobs_tx, mut jobs_rx) = mpsc::unbounded_channel::<Job>();
         let terminal = terminal::Owner::new(config.tui_enabled);
-        let parallel = config.parallel;
         std::thread::Builder::new()
             .name("nx-task-orchestrator".into())
             .spawn(move || {
@@ -627,7 +625,6 @@ impl TaskOrchestrator {
             live_pids,
             life_cycles,
             terminal: Some(terminal),
-            parallel,
         })
     }
 
@@ -859,12 +856,6 @@ impl TaskOrchestrator {
             }
             .boxed_local()
         })
-    }
-
-    /// `--parallel` as `getThreadPoolSize` resolves it
-    #[napi(getter)]
-    pub fn parallel(&self) -> u32 {
-        self.parallel as u32
     }
 
     /// Kills the children this orchestrator spawned, for a process exit hook

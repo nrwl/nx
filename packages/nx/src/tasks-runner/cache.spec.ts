@@ -1,6 +1,6 @@
 import type { Mock } from 'vitest';
 import type { Task } from '../config/task-graph';
-import { HttpRemoteCache, NxCache } from '../native';
+import { NxCache } from '../native';
 import { output } from '../utils/output';
 import {
   DbCache,
@@ -125,18 +125,6 @@ describe('remote cache failures', () => {
     await cache.get(task);
     await cache.get(task);
     expect(NxCache).toHaveBeenCalledTimes(1);
-  });
-
-  it('should tell the HTTP cache apart from the caches only JS can call', () => {
-    expect(
-      new DbCache({ nxCloudRemoteCache: null as any }).remoteCacheKind()
-    ).toBeNull();
-    expect(
-      cacheWithRemote({ retrieve: vi.fn(), store: vi.fn() }).remoteCacheKind()
-    ).toBe('js');
-    const http = new DbCache({ nxCloudRemoteCache: null as any });
-    (http as any).remoteCache = Object.create(HttpRemoteCache.prototype);
-    expect(http.remoteCacheKind()).toBe('http');
   });
 
   it('should rethrow a fatal upload failure', async () => {

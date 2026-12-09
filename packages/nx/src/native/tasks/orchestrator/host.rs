@@ -141,14 +141,6 @@ impl From<TaskResult> for OrchestratorTaskResult {
     }
 }
 
-#[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoteCacheHit {
-    pub task_id: String,
-    pub code: i32,
-    pub terminal_output: String,
-}
-
 /// A task Rust hashed: what `createHashDetails` would put on the task
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -168,16 +160,6 @@ pub struct CachedTask {
     pub code: i32,
     pub expanded_outputs: Vec<String>,
     pub outputs_below_a_link: Vec<String>,
-    /// For JS's remote cache to upload
-    pub upload_in_js: bool,
-}
-
-/// A cache write for JS's remote cache to upload
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct Upload<'a> {
-    pub task_id: &'a str,
-    pub code: i32,
 }
 
 /// Outputs for the daemon to record, with the files the cache wrote for them
@@ -199,7 +181,6 @@ pub struct PostRun<'a> {
     pub replayed: bool,
     /// Milliseconds since the epoch, as `Date.now()`
     pub ended_at: f64,
-    pub uploads: &'a [Upload<'a>],
     pub record: &'a [RecordedOutputs],
     pub end: &'a [TaskResult],
     /// Shown once JS has ended the tasks, as `endTasks` showed them
@@ -388,15 +369,6 @@ impl HostCalls<'_> {
     /// Hashes from Rust, for JS to set on its tasks
     pub async fn set_task_hashes(&self, hashes: &[HashedTask]) -> anyhow::Result<()> {
         self.call_unit("setTaskHashes", json!({ "hashes": hashes }))
-            .await
-    }
-
-    /// The remote cache's entries, for tasks the local cache missed
-    pub async fn remote_cache_get_batch(
-        &self,
-        task_ids: &[String],
-    ) -> anyhow::Result<Vec<RemoteCacheHit>> {
-        self.call("remoteCacheGetBatch", json!({ "taskIds": task_ids }))
             .await
     }
 

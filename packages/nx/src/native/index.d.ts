@@ -528,8 +528,6 @@ export declare class TaskOrchestrator {
    * watches is handled, and no command it left runs
    */
   continuousTaskExitHandled(taskId: string): Promise<undefined>
-  /** `--parallel` as `getThreadPoolSize` resolves it */
-  get parallel(): number
   /** Kills the children this orchestrator spawned, for a process exit hook */
   killSpawnedProcesses(): void
   /** Ends the orchestrator thread; calls still in flight are cancelled and reject */

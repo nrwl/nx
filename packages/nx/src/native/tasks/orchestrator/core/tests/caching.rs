@@ -19,7 +19,7 @@ fn local_cache_hits_are_replayed_without_a_host_lookup() {
     );
     let log = host.log.borrow();
     assert!(
-        !log.iter().any(|l| l.starts_with("remoteCacheGetBatch")),
+        !log.iter().any(|l| l.starts_with("remoteCacheRetrieve")),
         "{log:#?}"
     );
 
@@ -33,15 +33,9 @@ fn local_cache_hits_are_replayed_without_a_host_lookup() {
     assert_eq!(*cache.puts.lock().unwrap(), ["h-b"]);
     // The hit's file is the cache's, and the write left b's
     assert!(cache.kept.lock().unwrap().is_empty());
-    // Its outputs notice, and nothing for JS to upload
+    // Its outputs notice
     let log = host.log.borrow();
     assert!(log.iter().any(|l| l == "taskOutputs b"), "{log:#?}");
-    let uploads = host
-        .post_runs
-        .borrow()
-        .iter()
-        .all(|p| p["uploads"] == json!([]));
-    assert!(uploads);
 }
 
 #[test]
@@ -52,7 +46,7 @@ fn only_local_misses_go_to_the_remote_cache() {
     });
     let host = FakeHost {
         remote_hits: Some(HashMap::from([(
-            "b".to_string(),
+            "h-b".to_string(),
             (0, "remote b".to_string()),
         )])),
         ..Default::default()
@@ -66,8 +60,10 @@ fn only_local_misses_go_to_the_remote_cache() {
         3,
         false,
     );
-    let log = host.log.borrow();
-    position(&log, "remoteCacheGetBatch b,c");
+    let mut retrieved = host.remote_calls.borrow().clone();
+    retrieved.retain(|c| c.starts_with("retrieve"));
+    retrieved.sort();
+    assert_eq!(retrieved, ["retrieve h-b", "retrieve h-c"]);
 
     let results = post_run_results(&host);
     assert_eq!(results["b"].0["status"], "remote-cache");
@@ -77,7 +73,7 @@ fn only_local_misses_go_to_the_remote_cache() {
 }
 
 #[test]
-fn rust_finishes_each_cache_write_and_js_uploads_what_has_no_link() {
+fn rust_finishes_each_cache_write_and_uploads_what_has_no_link() {
     let host = FakeHost {
         remote_hits: Some(HashMap::new()),
         ..Default::default()
@@ -125,13 +121,53 @@ fn rust_finishes_each_cache_write_and_js_uploads_what_has_no_link() {
         notice < warning && warning < post_run,
         "{notice} {warning} {post_run}"
     );
-    let uploads: Vec<Value> = host
-        .post_runs
+    let stored: Vec<_> = host
+        .remote_calls
         .borrow()
         .iter()
-        .flat_map(|p| p["uploads"].as_array().unwrap().clone())
+        .filter(|c| c.starts_with("store"))
+        .cloned()
         .collect();
-    assert_eq!(uploads, [json!({ "taskId": "b", "code": 0 })]);
+    assert_eq!(stored, ["store h-b"]);
+}
+
+#[test]
+fn js_remote_cache_read_failures_warn_and_run_the_task() {
+    let host = FakeHost {
+        remote_hits: Some(HashMap::new()),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        true,
+        false,
+        &[("err", NONE)],
+        1,
+        false,
+    );
+    assert_eq!(post_run_results(&host)["err"].0["status"], "success");
+    assert_eq!(
+        *host.warnings.borrow(),
+        ["Failed to read from the remote cache for err"]
+    );
+}
+
+#[test]
+fn a_js_remote_cache_throw_stops_the_run() {
+    let host = FakeHost {
+        remote_hits: Some(HashMap::new()),
+        failing_calls: vec!["remoteCacheRetrieve"],
+        ..Default::default()
+    };
+    let (_host, o) = orchestrator(host, Arc::default(), true, false, &[("a", NONE)], 1, false);
+    let Err(err) = block_on(o.run()) else {
+        panic!("the run went on");
+    };
+    assert!(
+        format!("{err:#}").contains("remoteCacheRetrieve failed"),
+        "{err:#}"
+    );
 }
 
 #[test]
@@ -223,7 +259,7 @@ fn http_cache_misses_are_fetched_and_stored_without_the_host() {
             .log
             .borrow()
             .iter()
-            .any(|l| l.starts_with("remoteCacheGetBatch")),
+            .any(|l| l.starts_with("remoteCache")),
         "{:#?}",
         host.log.borrow()
     );
@@ -244,13 +280,6 @@ fn http_cache_misses_are_fetched_and_stored_without_the_host() {
     let mut stored = remote.stores.borrow().clone();
     stored.sort();
     assert_eq!(stored, ["h-c", "h-linked"]);
-    // JS doesn't upload what Rust already did
-    let uploads = host
-        .post_runs
-        .borrow()
-        .iter()
-        .all(|p| p["uploads"] == json!([]));
-    assert!(uploads);
 }
 
 #[test]
