@@ -7,8 +7,8 @@ use crate::native::tui::components::tasks_list::TaskStatus;
 use crate::native::tui::lifecycle::BatchStatus;
 use crate::native::tui::theme::THEME;
 
-/// Throbber animation characters for running/in-progress status
-const THROBBER_CHARS: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+/// Throbber animation characters for running/in-progress status: cli-spinners' `dots`
+pub(crate) const THROBBER_CHARS: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
 /// Returns a status icon span for the given task status and throbber counter.
 /// This is used consistently across the TUI for status visualization.
