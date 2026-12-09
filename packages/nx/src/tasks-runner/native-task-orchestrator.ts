@@ -34,7 +34,7 @@ import {
 } from '../native';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import type { NxArgs } from '../utils/command-line-utils';
-import { getDbConnection, getLocalDbConnection } from '../utils/db-connection';
+import { sharedWorkspaceDataDirectory } from '../utils/db-connection';
 import { signalToCode } from '../utils/exit-codes';
 import { SchemaError } from '../utils/params';
 import { isStaticOutputStyle, printsTaskOutput } from '../utils/output';
@@ -292,6 +292,8 @@ export class NativeTaskOrchestrator {
         run: options,
         outputStyle: this.resolvedOutputStyle,
         workspaceRoot,
+        sharedWorkspaceDataDirectory:
+          sharedWorkspaceDataDirectory(workspaceRoot),
         cacheDirectory: cacheDir,
         nxJson: this.nxJson,
         lifeCycles: {
@@ -320,8 +322,6 @@ export class NativeTaskOrchestrator {
         readyUrlProducers,
         readyWhenSchemas: this.readyWhenSchemas,
       },
-      getLocalDbConnection(),
-      getDbConnection(),
       nativeHashing?.hasher ?? null,
       nativeHashing?.planner ?? null,
       nativeHashing ? nativeTaskGraph(fullTaskGraph) : null,

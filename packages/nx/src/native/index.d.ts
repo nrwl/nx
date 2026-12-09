@@ -497,7 +497,7 @@ export declare class TaskIOService {
 export type TaskIoService = TaskIOService
 
 export declare class TaskOrchestrator {
-  constructor(graph: TaskGraph, projectGraph: ExternalObject<ProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, db: ExternalObject<NxDbConnection>, historyDb: ExternalObject<NxDbConnection>, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, tui?: AppLifeCycle | undefined | null, tuiSummary?: TuiSummary | undefined | null)
+  constructor(graph: TaskGraph, projectGraph: ExternalObject<ProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, tui?: AppLifeCycle | undefined | null, tuiSummary?: TuiSummary | undefined | null)
   init(): Promise<undefined>
   /**
    * `run()` between JS's `startCommand` and `endCommand`, after which the
@@ -1756,6 +1756,8 @@ export interface OrchestratorOptions {
   /** The resolved output style */
   outputStyle: string
   workspaceRoot: string
+  /** `sharedWorkspaceDataDirectory(workspaceRoot)`, where task history and the cache index live */
+  sharedWorkspaceDataDirectory: string
   /** `cacheDir` */
   cacheDirectory: string
   nxJson: NxJson
