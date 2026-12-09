@@ -30,7 +30,6 @@ use super::core::{
 use super::graph::IndexedTaskGraph;
 use super::hashing::{NativeHasher, TaskHashing};
 use super::host::{Display, Host, OrchestratorTaskResult};
-use super::schedule_napi::ScheduledBatch;
 use super::terminal::{self, Entry};
 use super::terminal_tui_summary::{SummaryStatuses, TuiSummary};
 use crate::native::tasks::running_tasks_service::RunningTasksService;
@@ -163,6 +162,17 @@ pub struct TaskStatic {
     pub ready_when_inputs: Option<String>,
     /// The task as `pruneTaskGraph` leaves it, as JSON, where it may batch
     pub batch_task_json: Option<String>,
+}
+
+/// A batch `nextBatch` hands JS
+#[napi(object)]
+pub struct ScheduledBatch {
+    pub id: String,
+    pub executor_name: String,
+    pub task_ids: Vec<String>,
+    pub dependencies: Vec<Vec<crate::native::tasks::types::TaskGraphEdge>>,
+    pub continuous_dependencies: Vec<Vec<crate::native::tasks::types::TaskGraphEdge>>,
+    pub roots: Vec<String>,
 }
 
 /// What a batch's worker is forked with

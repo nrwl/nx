@@ -1285,7 +1285,7 @@ impl ProcessMetricsCollector {
             .register_task_process(task_id, pid);
     }
 
-    /// Registers task processes from another thread, as `registerTaskProcess` does
+    /// Registers task processes from another thread, as `register_task_process` does
     pub(crate) fn task_process_registrar(&self) -> TaskProcessRegistrar {
         TaskProcessRegistrar {
             individual_tasks: Arc::clone(&self.individual_tasks),

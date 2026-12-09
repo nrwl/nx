@@ -41,12 +41,6 @@ pub fn register_daemon_process(pid: i32) {
     process_metrics().register_daemon_process(pid);
 }
 
-/// Creates the task if it is new
-#[napi]
-pub fn register_task_process(task_id: String, pid: i32) {
-    process_metrics().register_task_process(task_id, pid);
-}
-
 /// A batch whose tasks share one worker
 #[napi]
 pub fn register_batch(batch_id: String, task_ids: Vec<String>, pid: i32) {
