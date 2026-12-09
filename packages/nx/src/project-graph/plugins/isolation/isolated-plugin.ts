@@ -175,6 +175,13 @@ export class IsolatedPlugin implements LoadedNxPlugin {
    * modules and memos from that call, which a later call uses without reading.
    */
   private workerServedCall = false;
+  /**
+   * How many first entries in a row each hook failed to store from a fresh
+   * worker. A plugin that reads its own cache with plugin caches off never
+   * stores, so after two it runs untraced instead of restarting the worker on
+   * every call. One failure can be a file edited during the call.
+   */
+  private readonly unstoredFirstEntries = new Map<CachedHook, number>();
   private lastCreateNodesArgs: [string[], CreateNodesContext] | null = null;
   private loadCache: LoadResultCache<LoadResultPayload> | null = null;
   /** The hooks this instance was set up with before its worker started. */
@@ -854,20 +861,22 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   ): Promise<Extract<R, { success: true }>> {
     // With no inputs to carry forward, the call must read everything, which
     // only a worker that has answered no other call does.
-    const firstEntry =
+    const traceable =
       !!store &&
       isReadTracingEnabled() &&
-      !!this.readTrace &&
-      !cache.canCarryForward();
+      (this.unstoredFirstEntries.get(hook) ?? 0) < 2;
+    const firstEntry =
+      traceable && !!this.readTrace && !cache.canCarryForward();
     let fresh = true;
     if (firstEntry && this.workerServedCall) {
       fresh = this.pendingCount === 0;
       if (fresh) {
         await this.restartWorker();
+        // Another call can reach the new worker while it starts.
+        fresh = this.pendingCount === 0;
       }
     }
-    const readTrace =
-      store && fresh && isReadTracingEnabled() ? this.readTrace : null;
+    const readTrace = traceable && fresh ? this.readTrace : null;
     const traceId = readTrace ? this.generateTxId(`${hook}Trace`) : undefined;
     const startedNs = readTrace ? startStamp() : null;
     const bypassPluginCaches = !!startedNs && firstEntry;
@@ -897,6 +906,17 @@ export class IsolatedPlugin implements LoadedNxPlugin {
           logger.verbose(
             `[isolated-plugin] could not cache ${hook} results for "${this.name}": ${e}`
           );
+        }
+        if (bypassPluginCaches) {
+          const unstored = stored
+            ? 0
+            : (this.unstoredFirstEntries.get(hook) ?? 0) + 1;
+          this.unstoredFirstEntries.set(hook, unstored);
+          if (unstored === 2) {
+            logger.verbose(
+              `[isolated-plugin] not caching ${hook} for "${this.name}" again: it could not be cached from a fresh worker twice`
+            );
+          }
         }
       }
       return ok;
