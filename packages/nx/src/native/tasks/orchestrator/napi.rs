@@ -482,6 +482,7 @@ impl TaskOrchestrator {
             do_not_skip_cache: options.do_not_skip_cache,
             capture_stderr: options.capture_stderr,
             tui_enabled: options.tui_enabled,
+            ci: crate::native::utils::ci::is_ci(),
             prints_task_output: options.prints_task_output,
             prints_full_task_output: options.prints_full_task_output,
             group_batch_output: options.group_batch_output,

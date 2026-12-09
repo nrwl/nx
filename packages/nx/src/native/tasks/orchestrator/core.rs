@@ -145,6 +145,8 @@ pub struct OrchestratorConfig {
     /// `captureStderr`
     pub capture_stderr: bool,
     pub tui_enabled: bool,
+    /// `isCI()`
+    pub ci: bool,
     /// `printsTaskOutput(resolvedOutputStyle)`: the style is not `summary`
     pub prints_task_output: bool,
     /// `printsFullTaskOutput`, as the batch fold reads it
@@ -624,7 +626,7 @@ impl Orchestrator {
                 (RemoteCacheKind::Http, Some(source)) => source(),
                 _ => Rc::new(JsRemoteCache(Rc::clone(&self.host))) as Remote,
             });
-        if remote.is_none() && crate::native::utils::ci::is_ci() {
+        if remote.is_none() && self.config.ci {
             let cache = Arc::clone(&self.cache);
             if !blocking(move || cache.files_in_sync()).await? {
                 tracing::warn!(
