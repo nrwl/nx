@@ -20,7 +20,6 @@ pub struct TerminalTask {
     pub command: String,
 }
 
-#[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct TerminalOutputOptions {
     /// `runOne`, `runMany`, `summary` or `invokeRunner`
@@ -89,7 +88,6 @@ fn plural(count: usize, one: &str, many: &str) -> String {
 
 #[napi]
 impl TerminalOutput {
-    #[napi(constructor)]
     pub fn new(options: TerminalOutputOptions) -> napi::Result<Self> {
         let style = match options.style.as_str() {
             "runOne" => Style::RunOne,

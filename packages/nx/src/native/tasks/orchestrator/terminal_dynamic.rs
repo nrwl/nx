@@ -17,14 +17,12 @@ use crate::native::tui::status_icons::THROBBER_CHARS;
 
 const ARROW_RIGHT: &str = "\u{2192}";
 
-#[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct DynamicTask {
     pub id: String,
     pub project: String,
 }
 
-#[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct DynamicOutputOptions {
     pub run_one: bool,
@@ -121,7 +119,6 @@ pub(super) fn pretty_time(elapsed: Duration) -> String {
 
 #[napi]
 impl DynamicOutput {
-    #[napi(constructor)]
     pub fn new(options: DynamicOutputOptions) -> Self {
         let index = options
             .tasks

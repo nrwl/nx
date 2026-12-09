@@ -80,7 +80,6 @@ impl InsertionSet {
     }
 }
 
-#[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct TuiSummaryOptions {
     pub task_count: u32,
@@ -132,7 +131,6 @@ pub struct TuiSummary {
 
 #[napi]
 impl TuiSummary {
-    #[napi(constructor)]
     pub fn new(options: TuiSummaryOptions) -> Self {
         Self {
             options,

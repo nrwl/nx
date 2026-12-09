@@ -4,10 +4,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -44,9 +44,14 @@
         "  --foo=bar"
        ],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -147,10 +152,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -178,9 +183,14 @@
        ],
        "overrideLines": [],
        "printsFullOutput": true,
-       "grouping": false,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -255,10 +265,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -279,9 +289,14 @@
        ],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -360,17 +375,22 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [],
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -401,10 +421,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -425,9 +445,14 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -502,10 +527,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -526,9 +551,14 @@
        "initiatingProject": "@s:app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -603,10 +633,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -633,9 +663,14 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -714,10 +749,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "app:build",
@@ -732,9 +767,14 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -787,10 +827,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "summary",
+       "kind": "summary",
        "tasks": [
         {
          "id": "a:t",
@@ -832,9 +872,14 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -937,10 +982,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "summary",
+       "kind": "summary",
        "tasks": [
         {
          "id": "a:t",
@@ -952,9 +997,14 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -999,10 +1049,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "invokeRunner",
+       "kind": "invokeRunner",
        "tasks": [
         {
          "id": "a:t",
@@ -1020,9 +1070,14 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -1081,21 +1136,40 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -1201,21 +1275,40 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -1297,21 +1390,40 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -1382,20 +1494,103 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 11,
-       "runOne": false,
-       "target": "t",
-       "continuousLeaf": false,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "f1:t",
+         "project": "f1",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f2:t",
+         "project": "f2",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f3:t",
+         "project": "f3",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f4:t",
+         "project": "f4",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f5:t",
+         "project": "f5",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f6:t",
+         "project": "f6",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ok:t",
+         "project": "ok",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "st:t",
+         "project": "st",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "sk:t",
+         "project": "sk",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ip:t",
+         "project": "ip",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ns:t",
+         "project": "ns",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "f1",
+        "f2",
+        "f3",
+        "f4",
+        "f5",
+        "f6",
+        "ok",
+        "st",
+        "sk",
+        "ip",
+        "ns"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "t",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -1671,20 +1866,40 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": false,
-       "target": "t",
-       "continuousLeaf": false,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "a:t",
+         "project": "a",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "b:t",
+         "project": "b",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "a",
+        "b"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "t",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -1766,18 +1981,22 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 0,
+       "kind": "tui",
+       "tasks": [],
+       "projectNames": [],
+       "overrideLines": [],
+       "printsFullOutput": false,
        "runOne": false,
        "target": "t",
-       "continuousLeaf": false,
-       "overrideLines": [],
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -1805,40 +2024,56 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target t for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target t for 4 projects",
        "verbose": false,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -1962,40 +2197,56 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target t for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --verbose=true"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target t for 4 projects",
        "verbose": true,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -2141,40 +2392,56 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target t for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target t for 4 projects",
        "verbose": false,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -2269,20 +2536,23 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [],
-       "targetName": "",
-       "targets": "targets  for 0 projects",
-       "projectCount": 0,
+       "projectNames": [],
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "targets  for 0 projects",
        "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -2312,34 +2582,43 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib1:build",
-         "project": "lib1"
+         "project": "lib1",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib2:build",
-         "project": "lib2"
+         "project": "lib2",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target build for project app and 2 tasks it depends on",
-       "projectCount": 0,
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target build for project app and 2 tasks it depends on",
        "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -2467,34 +2746,43 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib1:build",
-         "project": "lib1"
+         "project": "lib1",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib2:build",
-         "project": "lib2"
+         "project": "lib2",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target build for project app and 2 tasks it depends on",
-       "projectCount": 0,
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target build for project app and 2 tasks it depends on",
        "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -2584,28 +2872,33 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target build for project app",
-       "projectCount": 0,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target build for project app",
        "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      false
      ]
     },
     {
@@ -2671,10 +2964,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -2711,9 +3004,14 @@
         "  --foo=bar"
        ],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -2814,10 +3112,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -2845,9 +3143,14 @@
        ],
        "overrideLines": [],
        "printsFullOutput": true,
-       "grouping": true,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -2922,10 +3225,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -2946,9 +3249,14 @@
        ],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -3027,17 +3335,22 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [],
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -3068,10 +3381,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -3092,9 +3405,14 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -3169,10 +3487,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -3193,9 +3511,14 @@
        "initiatingProject": "@s:app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -3270,10 +3593,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -3300,9 +3623,14 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -3381,10 +3709,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "app:build",
@@ -3399,9 +3727,14 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -3454,10 +3787,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "summary",
+       "kind": "summary",
        "tasks": [
         {
          "id": "a:t",
@@ -3499,9 +3832,14 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -3604,10 +3942,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "summary",
+       "kind": "summary",
        "tasks": [
         {
          "id": "a:t",
@@ -3619,9 +3957,14 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -3666,10 +4009,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "invokeRunner",
+       "kind": "invokeRunner",
        "tasks": [
         {
          "id": "a:t",
@@ -3687,9 +4030,14 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -3748,21 +4096,40 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -3868,21 +4235,40 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -3964,21 +4350,40 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -4049,20 +4454,103 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 11,
-       "runOne": false,
-       "target": "t",
-       "continuousLeaf": false,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "f1:t",
+         "project": "f1",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f2:t",
+         "project": "f2",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f3:t",
+         "project": "f3",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f4:t",
+         "project": "f4",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f5:t",
+         "project": "f5",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f6:t",
+         "project": "f6",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ok:t",
+         "project": "ok",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "st:t",
+         "project": "st",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "sk:t",
+         "project": "sk",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ip:t",
+         "project": "ip",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ns:t",
+         "project": "ns",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "f1",
+        "f2",
+        "f3",
+        "f4",
+        "f5",
+        "f6",
+        "ok",
+        "st",
+        "sk",
+        "ip",
+        "ns"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "t",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -4338,20 +4826,40 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": false,
-       "target": "t",
-       "continuousLeaf": false,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "a:t",
+         "project": "a",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "b:t",
+         "project": "b",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "a",
+        "b"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "t",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -4433,18 +4941,22 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 0,
+       "kind": "tui",
+       "tasks": [],
+       "projectNames": [],
+       "overrideLines": [],
+       "printsFullOutput": false,
        "runOne": false,
        "target": "t",
-       "continuousLeaf": false,
-       "overrideLines": [],
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -4472,40 +4984,56 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target t for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target t for 4 projects",
        "verbose": false,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -4629,40 +5157,56 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target t for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --verbose=true"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target t for 4 projects",
        "verbose": true,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -4808,40 +5352,56 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target t for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target t for 4 projects",
        "verbose": false,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -4936,20 +5496,23 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [],
-       "targetName": "",
-       "targets": "targets  for 0 projects",
-       "projectCount": 0,
+       "projectNames": [],
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "targets  for 0 projects",
        "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -4979,34 +5542,43 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib1:build",
-         "project": "lib1"
+         "project": "lib1",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib2:build",
-         "project": "lib2"
+         "project": "lib2",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target build for project app and 2 tasks it depends on",
-       "projectCount": 0,
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target build for project app and 2 tasks it depends on",
        "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -5134,34 +5706,43 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib1:build",
-         "project": "lib1"
+         "project": "lib1",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib2:build",
-         "project": "lib2"
+         "project": "lib2",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target build for project app and 2 tasks it depends on",
-       "projectCount": 0,
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target build for project app and 2 tasks it depends on",
        "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -5251,28 +5832,33 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target build for project app",
-       "projectCount": 0,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target build for project app",
        "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false
-      }
+      },
+      true
      ]
     },
     {
@@ -5338,10 +5924,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -5378,9 +5964,15 @@
         "  --foo=bar"
        ],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": false
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -5481,10 +6073,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -5512,9 +6104,15 @@
        ],
        "overrideLines": [],
        "printsFullOutput": true,
-       "grouping": false,
-       "colors": false
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -5589,10 +6187,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -5613,9 +6211,15 @@
        ],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": false
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -5694,17 +6298,23 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [],
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": false
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -5735,10 +6345,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -5759,9 +6369,15 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": false
-      }
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -5836,10 +6452,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -5860,9 +6476,15 @@
        "initiatingProject": "@s:app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": false
-      }
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -5937,10 +6559,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -5967,9 +6589,15 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": false
-      }
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -6048,10 +6676,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "app:build",
@@ -6066,9 +6694,15 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": false
-      }
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -6121,10 +6755,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "summary",
+       "kind": "summary",
        "tasks": [
         {
          "id": "a:t",
@@ -6166,9 +6800,15 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": false
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -6271,10 +6911,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "summary",
+       "kind": "summary",
        "tasks": [
         {
          "id": "a:t",
@@ -6286,9 +6926,15 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": false
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -6333,10 +6979,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "invokeRunner",
+       "kind": "invokeRunner",
        "tasks": [
         {
          "id": "a:t",
@@ -6354,9 +7000,15 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": false
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -6415,21 +7067,41 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
-       "colors": false
-      }
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -6535,21 +7207,41 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
-       "colors": false
-      }
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -6631,21 +7323,41 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
-       "colors": false
-      }
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -6716,20 +7428,104 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 11,
-       "runOne": false,
-       "target": "t",
-       "continuousLeaf": false,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "f1:t",
+         "project": "f1",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f2:t",
+         "project": "f2",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f3:t",
+         "project": "f3",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f4:t",
+         "project": "f4",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f5:t",
+         "project": "f5",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f6:t",
+         "project": "f6",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ok:t",
+         "project": "ok",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "st:t",
+         "project": "st",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "sk:t",
+         "project": "sk",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ip:t",
+         "project": "ip",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ns:t",
+         "project": "ns",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "f1",
+        "f2",
+        "f3",
+        "f4",
+        "f5",
+        "f6",
+        "ok",
+        "st",
+        "sk",
+        "ip",
+        "ns"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "t",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
-       "colors": false
-      }
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -7005,20 +7801,41 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": false,
-       "target": "t",
-       "continuousLeaf": false,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "a:t",
+         "project": "a",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "b:t",
+         "project": "b",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "a",
+        "b"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "t",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
-       "colors": false
-      }
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -7100,18 +7917,23 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 0,
+       "kind": "tui",
+       "tasks": [],
+       "projectNames": [],
+       "overrideLines": [],
+       "printsFullOutput": false,
        "runOne": false,
        "target": "t",
-       "continuousLeaf": false,
-       "overrideLines": [],
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
-       "colors": false
-      }
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -7139,41 +7961,57 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target t for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target t for 4 projects",
        "verbose": false,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false,
        "columns": 40
-      }
+      },
+      false
      ]
     },
     {
@@ -7297,41 +8135,57 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target t for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --verbose=true"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target t for 4 projects",
        "verbose": true,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false,
        "columns": 40
-      }
+      },
+      false
      ]
     },
     {
@@ -7477,41 +8331,57 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target t for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target t for 4 projects",
        "verbose": false,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false,
        "columns": 40
-      }
+      },
+      false
      ]
     },
     {
@@ -7606,21 +8476,24 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [],
-       "targetName": "",
-       "targets": "targets  for 0 projects",
-       "projectCount": 0,
+       "projectNames": [],
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "targets  for 0 projects",
        "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false,
        "columns": 40
-      }
+      },
+      false
      ]
     },
     {
@@ -7650,35 +8523,44 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib1:build",
-         "project": "lib1"
+         "project": "lib1",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib2:build",
-         "project": "lib2"
+         "project": "lib2",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target build for project app and 2 tasks it depends on",
-       "projectCount": 0,
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target build for project app and 2 tasks it depends on",
        "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false,
        "columns": 40
-      }
+      },
+      false
      ]
     },
     {
@@ -7806,35 +8688,44 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib1:build",
-         "project": "lib1"
+         "project": "lib1",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib2:build",
-         "project": "lib2"
+         "project": "lib2",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target build for project app and 2 tasks it depends on",
-       "projectCount": 0,
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target build for project app and 2 tasks it depends on",
        "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false,
        "columns": 40
-      }
+      },
+      false
      ]
     },
     {
@@ -7924,29 +8815,34 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target build for project app",
-       "projectCount": 0,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target build for project app",
        "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": false,
        "columns": 40
-      }
+      },
+      false
      ]
     },
     {
@@ -8012,10 +8908,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -8052,9 +8948,15 @@
         "  --foo=bar"
        ],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": false
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -8155,10 +9057,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -8186,9 +9088,15 @@
        ],
        "overrideLines": [],
        "printsFullOutput": true,
-       "grouping": true,
-       "colors": false
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -8263,10 +9171,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -8287,9 +9195,15 @@
        ],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": false
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -8368,17 +9282,23 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [],
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": false
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -8409,10 +9329,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -8433,9 +9353,15 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": false
-      }
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -8510,10 +9436,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -8534,9 +9460,15 @@
        "initiatingProject": "@s:app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": false
-      }
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -8611,10 +9543,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -8641,9 +9573,15 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": false
-      }
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -8722,10 +9660,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "app:build",
@@ -8740,9 +9678,15 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": false
-      }
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -8795,10 +9739,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "summary",
+       "kind": "summary",
        "tasks": [
         {
          "id": "a:t",
@@ -8840,9 +9784,15 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": false
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -8945,10 +9895,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "summary",
+       "kind": "summary",
        "tasks": [
         {
          "id": "a:t",
@@ -8960,9 +9910,15 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": false
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -9007,10 +9963,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "invokeRunner",
+       "kind": "invokeRunner",
        "tasks": [
         {
          "id": "a:t",
@@ -9028,9 +9984,15 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": false
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -9089,21 +10051,41 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
-       "colors": false
-      }
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -9209,21 +10191,41 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
-       "colors": false
-      }
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -9305,21 +10307,41 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
-       "colors": false
-      }
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -9390,20 +10412,104 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 11,
-       "runOne": false,
-       "target": "t",
-       "continuousLeaf": false,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "f1:t",
+         "project": "f1",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f2:t",
+         "project": "f2",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f3:t",
+         "project": "f3",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f4:t",
+         "project": "f4",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f5:t",
+         "project": "f5",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f6:t",
+         "project": "f6",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ok:t",
+         "project": "ok",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "st:t",
+         "project": "st",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "sk:t",
+         "project": "sk",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ip:t",
+         "project": "ip",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ns:t",
+         "project": "ns",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "f1",
+        "f2",
+        "f3",
+        "f4",
+        "f5",
+        "f6",
+        "ok",
+        "st",
+        "sk",
+        "ip",
+        "ns"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "t",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
-       "colors": false
-      }
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -9679,20 +10785,41 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": false,
-       "target": "t",
-       "continuousLeaf": false,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "a:t",
+         "project": "a",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "b:t",
+         "project": "b",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "a",
+        "b"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "t",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
-       "colors": false
-      }
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -9774,18 +10901,23 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 0,
+       "kind": "tui",
+       "tasks": [],
+       "projectNames": [],
+       "overrideLines": [],
+       "printsFullOutput": false,
        "runOne": false,
        "target": "t",
-       "continuousLeaf": false,
-       "overrideLines": [],
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
-       "colors": false
-      }
+       "continuousLeaf": false,
+       "colors": false,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -9813,41 +10945,57 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target t for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target t for 4 projects",
        "verbose": false,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false,
        "columns": 40
-      }
+      },
+      true
      ]
     },
     {
@@ -9971,41 +11119,57 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target t for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --verbose=true"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target t for 4 projects",
        "verbose": true,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false,
        "columns": 40
-      }
+      },
+      true
      ]
     },
     {
@@ -10151,41 +11315,57 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target t for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target t for 4 projects",
        "verbose": false,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false,
        "columns": 40
-      }
+      },
+      true
      ]
     },
     {
@@ -10280,21 +11460,24 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [],
-       "targetName": "",
-       "targets": "targets  for 0 projects",
-       "projectCount": 0,
+       "projectNames": [],
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "targets  for 0 projects",
        "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false,
        "columns": 40
-      }
+      },
+      true
      ]
     },
     {
@@ -10324,35 +11507,44 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib1:build",
-         "project": "lib1"
+         "project": "lib1",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib2:build",
-         "project": "lib2"
+         "project": "lib2",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target build for project app and 2 tasks it depends on",
-       "projectCount": 0,
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target build for project app and 2 tasks it depends on",
        "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false,
        "columns": 40
-      }
+      },
+      true
      ]
     },
     {
@@ -10480,35 +11672,44 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib1:build",
-         "project": "lib1"
+         "project": "lib1",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib2:build",
-         "project": "lib2"
+         "project": "lib2",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target build for project app and 2 tasks it depends on",
-       "projectCount": 0,
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target build for project app and 2 tasks it depends on",
        "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false,
        "columns": 40
-      }
+      },
+      true
      ]
     },
     {
@@ -10598,29 +11799,34 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target build for project app",
-       "projectCount": 0,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target build for project app",
        "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": false,
        "columns": 40
-      }
+      },
+      true
      ]
     },
     {
@@ -10686,10 +11892,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -10726,9 +11932,14 @@
         "  --foo=bar"
        ],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -10829,10 +12040,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -10860,9 +12071,14 @@
        ],
        "overrideLines": [],
        "printsFullOutput": true,
-       "grouping": false,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -10937,10 +12153,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -10961,9 +12177,14 @@
        ],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -11042,17 +12263,22 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [],
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -11083,10 +12309,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -11107,9 +12333,14 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -11184,10 +12415,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -11208,9 +12439,14 @@
        "initiatingProject": "@s:app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -11285,10 +12521,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -11315,9 +12551,14 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -11396,10 +12637,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "app:build",
@@ -11414,9 +12655,14 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -11469,10 +12715,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "summary",
+       "kind": "summary",
        "tasks": [
         {
          "id": "a:t",
@@ -11514,9 +12760,14 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -11619,10 +12870,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "summary",
+       "kind": "summary",
        "tasks": [
         {
          "id": "a:t",
@@ -11634,9 +12885,14 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -11681,10 +12937,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "invokeRunner",
+       "kind": "invokeRunner",
        "tasks": [
         {
          "id": "a:t",
@@ -11702,9 +12958,14 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -11763,21 +13024,40 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -11883,21 +13163,40 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -11979,21 +13278,40 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -12064,20 +13382,103 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 11,
-       "runOne": false,
-       "target": "t",
-       "continuousLeaf": false,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "f1:t",
+         "project": "f1",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f2:t",
+         "project": "f2",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f3:t",
+         "project": "f3",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f4:t",
+         "project": "f4",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f5:t",
+         "project": "f5",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f6:t",
+         "project": "f6",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ok:t",
+         "project": "ok",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "st:t",
+         "project": "st",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "sk:t",
+         "project": "sk",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ip:t",
+         "project": "ip",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ns:t",
+         "project": "ns",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "f1",
+        "f2",
+        "f3",
+        "f4",
+        "f5",
+        "f6",
+        "ok",
+        "st",
+        "sk",
+        "ip",
+        "ns"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "t",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -12353,20 +13754,40 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": false,
-       "target": "t",
-       "continuousLeaf": false,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "a:t",
+         "project": "a",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "b:t",
+         "project": "b",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "a",
+        "b"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "t",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -12448,18 +13869,22 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 0,
+       "kind": "tui",
+       "tasks": [],
+       "projectNames": [],
+       "overrideLines": [],
+       "printsFullOutput": false,
        "runOne": false,
        "target": "t",
-       "continuousLeaf": false,
-       "overrideLines": [],
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -12487,40 +13912,56 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
        "verbose": false,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -12644,40 +14085,56 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --verbose=true"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
        "verbose": true,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -12823,40 +14280,56 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
        "verbose": false,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -12951,20 +14424,23 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [],
-       "targetName": "",
-       "targets": "targets  for 0 projects",
-       "projectCount": 0,
+       "projectNames": [],
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "targets  for 0 projects",
        "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -12994,34 +14470,43 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib1:build",
-         "project": "lib1"
+         "project": "lib1",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib2:build",
-         "project": "lib2"
+         "project": "lib2",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target \u001b[1mbuild\u001b[22m for project app and \u001b[1m2\u001b[22m tasks it depends on",
-       "projectCount": 0,
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target \u001b[1mbuild\u001b[22m for project app and \u001b[1m2\u001b[22m tasks it depends on",
        "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -13149,34 +14634,43 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib1:build",
-         "project": "lib1"
+         "project": "lib1",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib2:build",
-         "project": "lib2"
+         "project": "lib2",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target \u001b[1mbuild\u001b[22m for project app and \u001b[1m2\u001b[22m tasks it depends on",
-       "projectCount": 0,
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target \u001b[1mbuild\u001b[22m for project app and \u001b[1m2\u001b[22m tasks it depends on",
        "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -13266,28 +14760,33 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target \u001b[1mbuild\u001b[22m for project app",
-       "projectCount": 0,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target \u001b[1mbuild\u001b[22m for project app",
        "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      false
      ]
     },
     {
@@ -13353,10 +14852,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -13393,9 +14892,14 @@
         "  --foo=bar"
        ],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -13496,10 +15000,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -13527,9 +15031,14 @@
        ],
        "overrideLines": [],
        "printsFullOutput": true,
-       "grouping": true,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -13604,10 +15113,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -13628,9 +15137,14 @@
        ],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -13709,17 +15223,22 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [],
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -13750,10 +15269,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -13774,9 +15293,14 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -13851,10 +15375,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -13875,9 +15399,14 @@
        "initiatingProject": "@s:app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -13952,10 +15481,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -13982,9 +15511,14 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -14063,10 +15597,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "app:build",
@@ -14081,9 +15615,14 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -14136,10 +15675,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "summary",
+       "kind": "summary",
        "tasks": [
         {
          "id": "a:t",
@@ -14181,9 +15720,14 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -14286,10 +15830,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "summary",
+       "kind": "summary",
        "tasks": [
         {
          "id": "a:t",
@@ -14301,9 +15845,14 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -14348,10 +15897,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "invokeRunner",
+       "kind": "invokeRunner",
        "tasks": [
         {
          "id": "a:t",
@@ -14369,9 +15918,14 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -14430,21 +15984,40 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -14550,21 +16123,40 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -14646,21 +16238,40 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -14731,20 +16342,103 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 11,
-       "runOne": false,
-       "target": "t",
-       "continuousLeaf": false,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "f1:t",
+         "project": "f1",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f2:t",
+         "project": "f2",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f3:t",
+         "project": "f3",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f4:t",
+         "project": "f4",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f5:t",
+         "project": "f5",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f6:t",
+         "project": "f6",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ok:t",
+         "project": "ok",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "st:t",
+         "project": "st",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "sk:t",
+         "project": "sk",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ip:t",
+         "project": "ip",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ns:t",
+         "project": "ns",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "f1",
+        "f2",
+        "f3",
+        "f4",
+        "f5",
+        "f6",
+        "ok",
+        "st",
+        "sk",
+        "ip",
+        "ns"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "t",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -15020,20 +16714,40 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": false,
-       "target": "t",
-       "continuousLeaf": false,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "a:t",
+         "project": "a",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "b:t",
+         "project": "b",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "a",
+        "b"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "t",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -15115,18 +16829,22 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 0,
+       "kind": "tui",
+       "tasks": [],
+       "projectNames": [],
+       "overrideLines": [],
+       "printsFullOutput": false,
        "runOne": false,
        "target": "t",
-       "continuousLeaf": false,
-       "overrideLines": [],
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -15154,40 +16872,56 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
        "verbose": false,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -15311,40 +17045,56 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --verbose=true"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
        "verbose": true,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -15490,40 +17240,56 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
        "verbose": false,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -15618,20 +17384,23 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [],
-       "targetName": "",
-       "targets": "targets  for 0 projects",
-       "projectCount": 0,
+       "projectNames": [],
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "targets  for 0 projects",
        "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -15661,34 +17430,43 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib1:build",
-         "project": "lib1"
+         "project": "lib1",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib2:build",
-         "project": "lib2"
+         "project": "lib2",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target \u001b[1mbuild\u001b[22m for project app and \u001b[1m2\u001b[22m tasks it depends on",
-       "projectCount": 0,
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target \u001b[1mbuild\u001b[22m for project app and \u001b[1m2\u001b[22m tasks it depends on",
        "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -15816,34 +17594,43 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib1:build",
-         "project": "lib1"
+         "project": "lib1",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib2:build",
-         "project": "lib2"
+         "project": "lib2",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target \u001b[1mbuild\u001b[22m for project app and \u001b[1m2\u001b[22m tasks it depends on",
-       "projectCount": 0,
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target \u001b[1mbuild\u001b[22m for project app and \u001b[1m2\u001b[22m tasks it depends on",
        "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -15933,28 +17720,33 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target \u001b[1mbuild\u001b[22m for project app",
-       "projectCount": 0,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target \u001b[1mbuild\u001b[22m for project app",
        "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true
-      }
+      },
+      true
      ]
     },
     {
@@ -16020,10 +17812,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -16060,9 +17852,15 @@
         "  --foo=bar"
        ],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": true
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -16163,10 +17961,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -16194,9 +17992,15 @@
        ],
        "overrideLines": [],
        "printsFullOutput": true,
-       "grouping": false,
-       "colors": true
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -16271,10 +18075,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -16295,9 +18099,15 @@
        ],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": true
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -16376,17 +18186,23 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [],
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": true
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -16417,10 +18233,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -16441,9 +18257,15 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": true
-      }
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -16518,10 +18340,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -16542,9 +18364,15 @@
        "initiatingProject": "@s:app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": true
-      }
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -16619,10 +18447,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -16649,9 +18477,15 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": true
-      }
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -16730,10 +18564,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "app:build",
@@ -16748,9 +18582,15 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": true
-      }
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -16803,10 +18643,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "summary",
+       "kind": "summary",
        "tasks": [
         {
          "id": "a:t",
@@ -16848,9 +18688,15 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": true
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -16953,10 +18799,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "summary",
+       "kind": "summary",
        "tasks": [
         {
          "id": "a:t",
@@ -16968,9 +18814,15 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": true
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -17015,10 +18867,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "invokeRunner",
+       "kind": "invokeRunner",
        "tasks": [
         {
          "id": "a:t",
@@ -17036,9 +18888,15 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": false,
-       "colors": true
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -17097,21 +18955,41 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
-       "colors": true
-      }
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -17217,21 +19095,41 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
-       "colors": true
-      }
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -17313,21 +19211,41 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
-       "colors": true
-      }
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -17398,20 +19316,104 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 11,
-       "runOne": false,
-       "target": "t",
-       "continuousLeaf": false,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "f1:t",
+         "project": "f1",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f2:t",
+         "project": "f2",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f3:t",
+         "project": "f3",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f4:t",
+         "project": "f4",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f5:t",
+         "project": "f5",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f6:t",
+         "project": "f6",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ok:t",
+         "project": "ok",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "st:t",
+         "project": "st",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "sk:t",
+         "project": "sk",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ip:t",
+         "project": "ip",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ns:t",
+         "project": "ns",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "f1",
+        "f2",
+        "f3",
+        "f4",
+        "f5",
+        "f6",
+        "ok",
+        "st",
+        "sk",
+        "ip",
+        "ns"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "t",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
-       "colors": true
-      }
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -17687,20 +19689,41 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": false,
-       "target": "t",
-       "continuousLeaf": false,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "a:t",
+         "project": "a",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "b:t",
+         "project": "b",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "a",
+        "b"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "t",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
-       "colors": true
-      }
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -17782,18 +19805,23 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 0,
+       "kind": "tui",
+       "tasks": [],
+       "projectNames": [],
+       "overrideLines": [],
+       "printsFullOutput": false,
        "runOne": false,
        "target": "t",
-       "continuousLeaf": false,
-       "overrideLines": [],
+       "verbose": false,
        "viewLogs": true,
-       "grouping": false,
-       "colors": true
-      }
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      false
      ]
     },
     {
@@ -17821,41 +19849,57 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
        "verbose": false,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true,
        "columns": 40
-      }
+      },
+      false
      ]
     },
     {
@@ -17979,41 +20023,57 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --verbose=true"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
        "verbose": true,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true,
        "columns": 40
-      }
+      },
+      false
      ]
     },
     {
@@ -18159,41 +20219,57 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
        "verbose": false,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true,
        "columns": 40
-      }
+      },
+      false
      ]
     },
     {
@@ -18288,21 +20364,24 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [],
-       "targetName": "",
-       "targets": "targets  for 0 projects",
-       "projectCount": 0,
+       "projectNames": [],
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "targets  for 0 projects",
        "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true,
        "columns": 40
-      }
+      },
+      false
      ]
     },
     {
@@ -18332,35 +20411,44 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib1:build",
-         "project": "lib1"
+         "project": "lib1",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib2:build",
-         "project": "lib2"
+         "project": "lib2",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target \u001b[1mbuild\u001b[22m for project app and \u001b[1m2\u001b[22m tasks it depends on",
-       "projectCount": 0,
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target \u001b[1mbuild\u001b[22m for project app and \u001b[1m2\u001b[22m tasks it depends on",
        "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true,
        "columns": 40
-      }
+      },
+      false
      ]
     },
     {
@@ -18488,35 +20576,44 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib1:build",
-         "project": "lib1"
+         "project": "lib1",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib2:build",
-         "project": "lib2"
+         "project": "lib2",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target \u001b[1mbuild\u001b[22m for project app and \u001b[1m2\u001b[22m tasks it depends on",
-       "projectCount": 0,
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target \u001b[1mbuild\u001b[22m for project app and \u001b[1m2\u001b[22m tasks it depends on",
        "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true,
        "columns": 40
-      }
+      },
+      false
      ]
     },
     {
@@ -18606,29 +20703,34 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target \u001b[1mbuild\u001b[22m for project app",
-       "projectCount": 0,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target \u001b[1mbuild\u001b[22m for project app",
        "verbose": false,
        "viewLogs": true,
-       "grouping": false,
+       "continuousLeaf": false,
        "colors": true,
        "columns": 40
-      }
+      },
+      false
      ]
     },
     {
@@ -18694,10 +20796,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -18734,9 +20836,15 @@
         "  --foo=bar"
        ],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": true
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -18837,10 +20945,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -18868,9 +20976,15 @@
        ],
        "overrideLines": [],
        "printsFullOutput": true,
-       "grouping": true,
-       "colors": true
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -18945,10 +21059,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [
         {
          "id": "a:t",
@@ -18969,9 +21083,15 @@
        ],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": true
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -19050,17 +21170,23 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runMany",
+       "kind": "runMany",
        "tasks": [],
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": true
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -19091,10 +21217,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -19115,9 +21241,15 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": true
-      }
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -19192,10 +21324,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -19216,9 +21348,15 @@
        "initiatingProject": "@s:app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": true
-      }
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -19293,10 +21431,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "lib:build",
@@ -19323,9 +21461,15 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": true
-      }
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -19404,10 +21548,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "runOne",
+       "kind": "runOne",
        "tasks": [
         {
          "id": "app:build",
@@ -19422,9 +21566,15 @@
        "initiatingProject": "app",
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": true
-      }
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -19477,10 +21627,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "summary",
+       "kind": "summary",
        "tasks": [
         {
          "id": "a:t",
@@ -19522,9 +21672,15 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": true
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -19627,10 +21783,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "summary",
+       "kind": "summary",
        "tasks": [
         {
          "id": "a:t",
@@ -19642,9 +21798,15 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": true
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -19689,10 +21851,10 @@
    "calls": [
     {
      "cls": "TerminalOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "style": "invokeRunner",
+       "kind": "invokeRunner",
        "tasks": [
         {
          "id": "a:t",
@@ -19710,9 +21872,15 @@
        "projectNames": [],
        "overrideLines": [],
        "printsFullOutput": false,
-       "grouping": true,
-       "colors": true
-      }
+       "runOne": false,
+       "target": "",
+       "verbose": false,
+       "viewLogs": false,
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -19771,21 +21939,41 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
-       "colors": true
-      }
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -19891,21 +22079,41 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
-       "colors": true
-      }
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -19987,21 +22195,41 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": true,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "lib:build",
+         "project": "lib",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "app:build",
+         "project": "app",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "app"
+       ],
        "initiatingProject": "app",
-       "target": "build",
-       "continuousLeaf": false,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
-       "colors": true
-      }
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -20072,20 +22300,104 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 11,
-       "runOne": false,
-       "target": "t",
-       "continuousLeaf": false,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "f1:t",
+         "project": "f1",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f2:t",
+         "project": "f2",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f3:t",
+         "project": "f3",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f4:t",
+         "project": "f4",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f5:t",
+         "project": "f5",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "f6:t",
+         "project": "f6",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ok:t",
+         "project": "ok",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "st:t",
+         "project": "st",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "sk:t",
+         "project": "sk",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ip:t",
+         "project": "ip",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "ns:t",
+         "project": "ns",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "f1",
+        "f2",
+        "f3",
+        "f4",
+        "f5",
+        "f6",
+        "ok",
+        "st",
+        "sk",
+        "ip",
+        "ns"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "t",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
-       "colors": true
-      }
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -20361,20 +22673,41 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 2,
-       "runOne": false,
-       "target": "t",
-       "continuousLeaf": false,
+       "kind": "tui",
+       "tasks": [
+        {
+         "id": "a:t",
+         "project": "a",
+         "continuous": false,
+         "command": ""
+        },
+        {
+         "id": "b:t",
+         "project": "b",
+         "continuous": false,
+         "command": ""
+        }
+       ],
+       "projectNames": [
+        "a",
+        "b"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "t",
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
-       "colors": true
-      }
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -20456,18 +22789,23 @@
    "calls": [
     {
      "cls": "TuiSummary",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "taskCount": 0,
+       "kind": "tui",
+       "tasks": [],
+       "projectNames": [],
+       "overrideLines": [],
+       "printsFullOutput": false,
        "runOne": false,
        "target": "t",
-       "continuousLeaf": false,
-       "overrideLines": [],
+       "verbose": false,
        "viewLogs": true,
-       "grouping": true,
-       "colors": true
-      }
+       "continuousLeaf": false,
+       "colors": true,
+       "columns": 40
+      },
+      true
      ]
     },
     {
@@ -20495,41 +22833,57 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
        "verbose": false,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true,
        "columns": 40
-      }
+      },
+      true
      ]
     },
     {
@@ -20653,41 +23007,57 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --verbose=true"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
        "verbose": true,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true,
        "columns": 40
-      }
+      },
+      true
      ]
     },
     {
@@ -20833,41 +23203,57 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "a:t",
-         "project": "a"
+         "project": "a",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "b:t",
-         "project": "b"
+         "project": "b",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "c:t",
-         "project": "c"
+         "project": "c",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "d:t",
-         "project": "d"
+         "project": "d",
+         "continuous": false,
+         "command": ""
         }
        ],
-       "targetName": "",
-       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
-       "projectCount": 4,
+       "projectNames": [
+        "a",
+        "b",
+        "c",
+        "d"
+       ],
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "target \u001b[1mt\u001b[22m for 4 projects",
        "verbose": false,
        "parallel": 3,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true,
        "columns": 40
-      }
+      },
+      true
      ]
     },
     {
@@ -20962,21 +23348,24 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": false,
+       "kind": "dynamic",
        "tasks": [],
-       "targetName": "",
-       "targets": "targets  for 0 projects",
-       "projectCount": 0,
+       "projectNames": [],
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": false,
+       "target": "",
+       "targets": "targets  for 0 projects",
        "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true,
        "columns": 40
-      }
+      },
+      true
      ]
     },
     {
@@ -21006,35 +23395,44 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib1:build",
-         "project": "lib1"
+         "project": "lib1",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib2:build",
-         "project": "lib2"
+         "project": "lib2",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target \u001b[1mbuild\u001b[22m for project app and \u001b[1m2\u001b[22m tasks it depends on",
-       "projectCount": 0,
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target \u001b[1mbuild\u001b[22m for project app and \u001b[1m2\u001b[22m tasks it depends on",
        "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true,
        "columns": 40
-      }
+      },
+      true
      ]
     },
     {
@@ -21162,35 +23560,44 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib1:build",
-         "project": "lib1"
+         "project": "lib1",
+         "continuous": false,
+         "command": ""
         },
         {
          "id": "lib2:build",
-         "project": "lib2"
+         "project": "lib2",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target \u001b[1mbuild\u001b[22m for project app and \u001b[1m2\u001b[22m tasks it depends on",
-       "projectCount": 0,
        "overrideLines": [],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target \u001b[1mbuild\u001b[22m for project app and \u001b[1m2\u001b[22m tasks it depends on",
        "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true,
        "columns": 40
-      }
+      },
+      true
      ]
     },
     {
@@ -21280,29 +23687,34 @@
    "calls": [
     {
      "cls": "DynamicOutput",
-     "op": "new",
+     "op": "createOutput",
      "args": [
       {
-       "runOne": true,
+       "kind": "dynamic",
        "tasks": [
         {
          "id": "app:build",
-         "project": "app"
+         "project": "app",
+         "continuous": false,
+         "command": ""
         }
        ],
+       "projectNames": [],
        "initiatingProject": "app",
-       "targetName": "build",
-       "targets": "target \u001b[1mbuild\u001b[22m for project app",
-       "projectCount": 0,
        "overrideLines": [
         "        --foo=bar"
        ],
+       "printsFullOutput": false,
+       "runOne": true,
+       "target": "build",
+       "targets": "target \u001b[1mbuild\u001b[22m for project app",
        "verbose": false,
        "viewLogs": true,
-       "grouping": true,
+       "continuousLeaf": false,
        "colors": true,
        "columns": 40
-      }
+      },
+      true
      ]
     },
     {

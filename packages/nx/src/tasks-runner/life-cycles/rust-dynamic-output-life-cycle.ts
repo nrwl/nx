@@ -1,60 +1,18 @@
 import * as cliCursor from 'cli-cursor';
-import * as pc from 'picocolors';
-import { readNxJson } from '../../config/nx-json';
 import { Task } from '../../config/task-graph';
-import { flushTerminal, DynamicOutput } from '../../native';
-import { isNxCloudUsed } from '../../utils/nx-cloud-utils';
-import { isLogGroupingEnabled, output } from '../../utils/output';
+import { flushTerminal, type DynamicOutput } from '../../native';
+import { output } from '../../utils/output';
 import type { LifeCycle, TaskResult } from '../life-cycle';
 import { shareTerminal, unshareTerminal } from '../native-terminal';
 import type { TaskStatus } from '../tasks-runner';
-import { formatFlags, formatTargetsAndProjects } from './formatting-utils';
-
-const EXTENDED_LEFT_PAD = `      `;
 
 /**
  * What the native orchestrator runs in place of the dynamic run-one and
  * run-many renderers. Rust draws the footer and redraws it every 100ms.
  */
-export async function createRustDynamicOutputRenderer({
-  initiatingProject,
-  projectNames,
-  tasks,
-  args,
-  overrides,
-}: {
-  initiatingProject?: string;
-  projectNames?: string[];
-  tasks: Task[];
-  args: { targets?: string[]; parallel?: number };
-  overrides: Record<string, unknown>;
-}): Promise<{ lifeCycle: LifeCycle; renderIsDone: Promise<void> }> {
-  const runOne = initiatingProject !== undefined;
-  const native = new DynamicOutput({
-    runOne,
-    tasks: tasks.map((task) => ({ id: task.id, project: task.target.project })),
-    initiatingProject,
-    targetName: runOne ? tasks[0].target.target : '',
-    targets: runOne
-      ? formatTargetsAndProjects(
-          [initiatingProject],
-          [tasks[0].target.target],
-          tasks
-        )
-      : formatTargetsAndProjects(projectNames ?? [], args.targets, tasks),
-    projectCount: projectNames?.length ?? 0,
-    overrideLines: Object.entries(overrides)
-      // nx release's data for the publish executor: large, and internal
-      .filter(([flag]) => flag !== 'nxReleaseVersionData')
-      .map(([flag, value]) => formatFlags(EXTENDED_LEFT_PAD, flag, value)),
-    verbose: overrides.verbose === true,
-    parallel: Number.isInteger(args.parallel) ? args.parallel : undefined,
-    viewLogs: !isNxCloudUsed(readNxJson()),
-    grouping: isLogGroupingEnabled(),
-    colors: pc.isColorSupported,
-    columns: process.stdout.columns,
-  });
-
+export async function createRustDynamicOutputRenderer(
+  native: DynamicOutput
+): Promise<{ lifeCycle: LifeCycle; renderIsDone: Promise<void> }> {
   // Its ticker writes between JS's writes, whoever drives it
   const shared = shareTerminal();
   cliCursor.hide();
