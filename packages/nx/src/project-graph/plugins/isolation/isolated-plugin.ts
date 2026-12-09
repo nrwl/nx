@@ -644,7 +644,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
             'createDependencies',
             depsCache,
             async (trace) => {
-              // Inside the traced call, so its reads count toward the entry.
+              // Inside the traced call, so its file reads count toward the entry.
               if (depsFromCreateNodes) {
                 await this.replayCreateNodes(trace);
               }
