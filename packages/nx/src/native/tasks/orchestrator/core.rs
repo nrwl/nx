@@ -843,37 +843,52 @@ impl Orchestrator {
         }
         let this = Rc::clone(self);
         let tasks = pending.clone();
-        // `Shared` clones its output for each awaiter, so the map goes in an Rc
+        // `processTask`: hashes a task that has no hash yet, then fires
+        // `scheduleTask`. Each task's error, if any; `Shared` clones it per awaiter
         let batch = self.shared(async move {
             this.load_task_envs(&tasks).await;
             // JS's `processTask` would expand a failed env forever
-            let ids: Vec<String> = tasks
+            let ready: Vec<TaskIdx> = tasks
                 .iter()
-                .filter(|&&t| this.task_env(t).is_ok())
-                .map(|&t| this.id(t))
+                .copied()
+                .filter(|&t| this.task_env(t).is_ok())
                 .collect();
-            if ids.is_empty() {
-                return Ok(Rc::default());
-            }
-            let processed = this.calls().process_tasks(&ids).await;
-            processed.map(Rc::new).map_err(|e| e.to_string())
+            let unhashed: Vec<TaskIdx> = {
+                let st = this.st.borrow();
+                ready
+                    .iter()
+                    .copied()
+                    .filter(|&t| st.hashes[t].is_none())
+                    .collect()
+            };
+            let hashed = match unhashed.is_empty() {
+                true => Ok(()),
+                false => this.hash_tasks(&unhashed, false).await,
+            };
+            let failed: HashMap<TaskIdx, String> = match hashed {
+                Ok(()) => HashMap::new(),
+                Err(e) => unhashed.iter().map(|&t| (t, e.to_string())).collect(),
+            };
+            let scheduled: Vec<TaskIdx> = ready
+                .into_iter()
+                .filter(|t| !failed.contains_key(t))
+                .collect();
+            this.schedule_tasks(&scheduled)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok::<_, String>(Rc::new(failed))
         });
         for idx in pending {
             let this = Rc::clone(self);
             let batch = batch.clone();
             let processed = self.shared(async move {
-                let processed = batch
-                    .await?
-                    .get(this.graph.id(idx))
-                    .cloned()
-                    .unwrap_or_default();
+                let failed = batch.await?;
                 // `processTask` reads the env before it hashes
                 this.task_env(idx)?;
-                if let Some(error) = processed.error {
-                    return Err(error);
+                if let Some(error) = failed.get(&idx) {
+                    return Err(error.clone());
                 }
-                this.set_hash(idx, processed.hash.clone());
-                Ok(processed.hash)
+                Ok(this.hash(idx))
             });
             self.st().processed.insert(idx, processed);
         }

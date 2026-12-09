@@ -14,13 +14,6 @@ use crate::native::tasks::types::Task;
 pub use crate::native::tui::components::tasks_list::TaskStatus as TuiTaskStatus;
 use crate::native::workspace::outputs_tracking::OutputFile;
 
-/// A task's hash after `processTask`, or why processing it failed
-#[derive(Deserialize, Debug, Clone, Default)]
-pub struct ProcessedTask {
-    pub hash: Option<String>,
-    pub error: Option<String>,
-}
-
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 
 pub trait Host {
@@ -348,17 +341,6 @@ impl HostCalls<'_> {
 
     pub async fn init(&self) -> anyhow::Result<InitData> {
         self.call("init", Value::Null).await
-    }
-
-    /// `processTask`: hashes the task if it has no hash yet and fires
-    /// `scheduleTask`. Resolves to its hash.
-    /// `processTask` for each, concurrently, keyed by task id
-    pub async fn process_tasks(
-        &self,
-        task_ids: &[String],
-    ) -> anyhow::Result<HashMap<String, ProcessedTask>> {
-        self.call("processTasks", json!({ "taskIds": task_ids }))
-            .await
     }
 
     /// Hashes the tasks with their task-specific envs. `rehash` clears any
