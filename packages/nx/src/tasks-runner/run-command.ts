@@ -100,7 +100,6 @@ import {
 } from './life-cycles/performance-life-cycle';
 import { prefetchRemoteCacheOnboardingUrl } from './life-cycles/performance-report';
 import { TaskResultsLifeCycle } from './life-cycles/task-results-life-cycle';
-import { RustLifeCycles } from './life-cycles/rust-life-cycles';
 import { RustTerminalOutputLifeCycle } from './life-cycles/rust-terminal-output-life-cycle';
 import { createRustDynamicOutputRenderer } from './life-cycles/rust-dynamic-output-life-cycle';
 import { getRustTuiTerminalSummaryLifeCycle } from './life-cycles/rust-tui-summary-life-cycle';
@@ -1131,20 +1130,10 @@ export async function invokeTasksRunner({
     nxArgs,
     ultracacheSkippedTaskIds
   );
-  const lifeCycles = constructLifeCycles(
-    lifeCycle,
-    taskGraph,
-    nxJson,
-    nxArgs.skipNxCache
-  );
-  const rustLifeCycles = lifeCycles.find(
-    (l): l is RustLifeCycles => l instanceof RustLifeCycles
-  );
-  rustLifeCycles?.collectTaskResults();
   const taskResultsLifecycle = new TaskResultsLifeCycle();
   const compositedLifeCycle: LifeCycle = new CompositeLifeCycle([
-    ...lifeCycles,
-    ...(rustLifeCycles ? [] : [taskResultsLifecycle]),
+    ...constructLifeCycles(lifeCycle, taskGraph, nxJson, nxArgs.skipNxCache),
+    taskResultsLifecycle,
   ]);
 
   let promiseOrObservable:
@@ -1252,9 +1241,7 @@ export async function invokeTasksRunner({
     [id: string]: TaskStatus;
   }>);
   return {
-    taskResults: rustLifeCycles
-      ? rustLifeCycles.getTaskResults(taskGraph.tasks)
-      : taskResultsLifecycle.getTaskResults(),
+    taskResults: taskResultsLifecycle.getTaskResults(),
     // Custom runners are not guaranteed to resolve to a status map.
     taskStatuses:
       taskStatuses && typeof taskStatuses === 'object'
@@ -1269,26 +1256,23 @@ export function constructLifeCycles(
   nxJson?: NxJsonConfiguration,
   skipNxCache?: boolean
 ): LifeCycle[] {
-  const lifeCycles = [] as LifeCycle[];
+  // The native orchestrator runs the rest itself
   if (nativeOrchestratorEnabled()) {
-    lifeCycles.push(lifeCycle, new RustLifeCycles({ skipNxCache, nxJson }));
-  } else {
-    lifeCycles.push(new StoreRunInformationLifeCycle());
-    lifeCycles.push(lifeCycle);
-    if (readPerfLoggingMode().enabled) {
-      lifeCycles.push(new TaskTimingsLifeCycle());
-    }
-    if (process.env.NX_PROFILE) {
-      lifeCycles.push(new TaskProfilingLifeCycle(process.env.NX_PROFILE));
-    }
+    return [lifeCycle];
   }
-  if (!nativeOrchestratorEnabled()) {
-    lifeCycles.push(
-      new PerformanceLifeCycle(taskGraph, { skipNxCache, nxJson })
-    );
-    lifeCycles.push(new TaskTelemetryLifeCycle());
-    lifeCycles.push(getTasksHistoryLifeCycle());
+  const lifeCycles = [] as LifeCycle[];
+  lifeCycles.push(new StoreRunInformationLifeCycle());
+  lifeCycles.push(lifeCycle);
+  if (readPerfLoggingMode().enabled) {
+    lifeCycles.push(new TaskTimingsLifeCycle());
   }
+  if (process.env.NX_PROFILE) {
+    lifeCycles.push(new TaskProfilingLifeCycle(process.env.NX_PROFILE));
+  }
+  lifeCycles.push(new PerformanceLifeCycle(taskGraph, { skipNxCache, nxJson }));
+  lifeCycles.push(new TaskTelemetryLifeCycle());
+  const historyLifeCycle = getTasksHistoryLifeCycle();
+  lifeCycles.push(historyLifeCycle);
   return lifeCycles;
 }
 

@@ -13,12 +13,12 @@ fn a_finished_task_frees_its_slot_before_its_post_run_steps_settle() {
 #[test]
 fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
     use crate::native::tasks::orchestrator::life_cycles::{
-        LifeCycles, LifeCyclesOptions, tests::iso,
+        LifeCycleSet, LifeCyclesOptions, tests::iso,
     };
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("run.json");
     let profile = dir.path().join("profile.json");
-    let life_cycles = LifeCycles::new(
+    let life_cycles = LifeCycleSet::new(
         LifeCyclesOptions {
             run_information_path: path.to_string_lossy().into(),
             command: "nx run-many -t t".into(),
@@ -29,9 +29,8 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
         None,
     );
     life_cycles.start_command();
-    life_cycles.collect_task_results();
     let host = FakeHost {
-        life_cycles: Some(life_cycles.set.clone()),
+        life_cycles: Some(life_cycles.clone()),
         // A fork JSON cannot carry fails before it starts
         executor_names: HashMap::from([("bad".into(), Some("@nx/fake:exec".into()))]),
         ..Default::default()
@@ -139,7 +138,7 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
 
     let summary = life_cycles
         .performance_summary(
-            crate::native::tasks::orchestrator::life_cycles::PerformanceEnv {
+            &crate::native::tasks::orchestrator::life_cycles::PerformanceEnv {
                 hash_windows: vec![],
                 skip_nx_cache: false,
                 remote_cache_enabled: false,
@@ -156,51 +155,6 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
         summary.failed_tasks.contains(&"fail-b".to_string()),
         "{summary:?}"
     );
-
-    // Each task's last result as JS's `endTasks` handler was given it; the order
-    // can differ, as each side awaits its own work
-    let mut expected: Vec<(String, Value)> = vec![];
-    for (kind, p) in host.calls.borrow().iter() {
-        let ended: Vec<Value> = match kind.as_str() {
-            "endTasks" => p["results"].as_array().unwrap().clone(),
-            "postRunSteps" => p["end"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|e| {
-                    let output = p["results"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .find(|r| r["taskId"] == e["taskId"])
-                        .map(|r| r["terminalOutput"].clone());
-                    let mut e = e.clone();
-                    e["terminalOutput"] = output.unwrap_or(Value::Null);
-                    e
-                })
-                .collect(),
-            _ => continue,
-        };
-        for r in ended {
-            let id = r["taskId"].as_str().unwrap().to_string();
-            let r = json!([r["status"], r["code"], r["terminalOutput"]]);
-            match expected.iter_mut().find(|(i, _)| *i == id) {
-                Some(e) => e.1 = r,
-                None => expected.push((id, r)),
-            }
-        }
-    }
-    let results: Vec<(String, Value)> = life_cycles
-        .take_task_results()
-        .into_iter()
-        .map(|r| (r.task_id, json!([r.status, r.code, r.terminal_output])))
-        .collect();
-    let sorted = |mut v: Vec<(String, Value)>| {
-        v.sort_by(|a, b| a.0.cmp(&b.0));
-        v
-    };
-    assert_eq!(sorted(results.clone()), sorted(expected));
-    assert!(results.iter().any(|(_, r)| r[2].is_string()), "{results:?}");
 }
 
 #[test]
@@ -220,6 +174,45 @@ fn the_rust_life_cycles_hear_the_run_start() {
     );
     let heard = heard.lock().unwrap();
     assert_eq!(heard[0], "start_run 2");
+}
+
+#[test]
+fn the_rust_life_cycles_start_and_end_after_js_s_command() {
+    for fails in [false, true] {
+        let (life_cycles, heard) =
+            crate::native::tasks::orchestrator::life_cycles::tests::hearing();
+        let (_host, o) = orchestrator(
+            FakeHost {
+                life_cycles: Some(life_cycles),
+                events: Some(heard.clone()),
+                failing_calls: if fails { vec!["endCommand"] } else { vec![] },
+                ..Default::default()
+            },
+            Arc::default(),
+            false,
+            false,
+            &[("a", NONE)],
+            1,
+            false,
+        );
+        let ended = block_on(async {
+            o.start_command().await.unwrap();
+            o.end_command().await
+        });
+        assert_eq!(ended.is_err(), fails);
+        // A throwing `endCommand` skips the rest, as JS's composite does
+        let expected: &[&str] = if fails {
+            &["startCommand ", "start_command", "endCommand "]
+        } else {
+            &[
+                "startCommand ",
+                "start_command",
+                "endCommand ",
+                "end_command",
+            ]
+        };
+        assert_eq!(*heard.lock().unwrap(), expected);
+    }
 }
 
 #[test]

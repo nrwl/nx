@@ -462,13 +462,22 @@ fn a_batch_captures_its_workers_output_in_the_cache_s_batch_outputs() {
         directory: Some(dir.path().to_string_lossy().into()),
         ..Default::default()
     });
-    let (_, o) = orchestrator(host, cache, false, false, &[("a", NONE)], 1, false);
+    let (host, o) = orchestrator(host, cache, false, false, &[("a", NONE)], 1, false);
     block_on(async {
         o.run_batch_worker(&batch_of(&[0])).await.unwrap();
         until(|| o.batch_pids.lock().unwrap().is_empty()).await;
+        o.end_command().await.unwrap();
     });
-    let [(batch, path)] = o.take_batch_logs().try_into().unwrap();
-    assert_eq!(batch, "exec 1");
+    // `endCommand` brings the logs for `batchOutputAvailable`
+    let [end] = calls_of(&host, "endCommand").try_into().unwrap();
+    let [log] = end["batchLogs"]
+        .as_array()
+        .cloned()
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(log["batchId"], "exec 1");
+    let path = log["path"].as_str().unwrap().to_string();
     let name = std::path::Path::new(&path)
         .file_name()
         .unwrap()

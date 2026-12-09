@@ -30,6 +30,9 @@ use super::core::{
 use super::graph::IndexedTaskGraph;
 use super::hashing::{NativeHasher, TaskHashing};
 use super::host::{Display, Host, OrchestratorTaskResult};
+use super::life_cycles::{
+    CommandEnd, LifeCycleSet, LifeCyclesOptions, PerformanceEnv, PerformanceSummary,
+};
 use super::terminal::{self, Entry};
 use super::terminal_tui_summary::{SummaryStatuses, TuiSummary};
 use crate::native::tasks::running_tasks_service::RunningTasksService;
@@ -198,6 +201,7 @@ pub struct OrchestratorOptions {
     /// `cacheDir`, and `resolveMaxCacheSize`: 0 is unlimited
     pub cache_directory: String,
     pub max_cache_size: i64,
+    pub life_cycles: LifeCyclesOptions,
     /// `process.execPath`
     pub exec_path: String,
     /// `forkedNodeArgv(cli)`, which forked executors run: the relay follows
@@ -297,14 +301,8 @@ pub struct RunOutcome {
     /// Milliseconds since the loops started and since they finished, on a
     /// monotonic clock, for JS's `task-execution` measure
     pub execution: Option<ExecutionTimes>,
-    /// The batch logs for the life cycle's `batchOutputAvailable`
-    pub batch_logs: Vec<BatchLog>,
-}
-
-#[napi(object)]
-pub struct BatchLog {
-    pub batch_id: String,
-    pub path: String,
+    /// What the Rust life cycles' `endCommand` left for JS
+    pub command_end: Option<CommandEnd>,
 }
 
 #[napi(object)]
@@ -319,6 +317,7 @@ type Job = Box<dyn FnOnce(Rc<Orchestrator>) -> LocalBoxFuture<'static, ()> + Sen
 pub struct TaskOrchestrator {
     jobs: Option<mpsc::UnboundedSender<Job>>,
     live_pids: LivePids,
+    life_cycles: LifeCycleSet,
 }
 
 impl TaskOrchestrator {
@@ -382,6 +381,37 @@ impl TaskOrchestrator {
     }
 }
 
+/// `run()` up to the command's end: init, the loops until done or stopped, then cleanup
+async fn run_to_end(o: Rc<Orchestrator>, discrete: u32, continuous: u32) -> anyhow::Result<()> {
+    o.init().await?;
+    let this = Rc::clone(&o);
+    // Spawned: a stop must not cancel a batch the coordinator awaits
+    let mut loops =
+        o.spawn(async move { this.run_loops(discrete as usize, continuous as usize).await });
+    let stopped = tokio::select! {
+        r = &mut loops => {
+            if let Ok(Ok(Err(e))) = r {
+                // The loops left running must start nothing more
+                o.request_stop();
+                return Err(e);
+            }
+            false
+        }
+        _ = o.stopped() => true,
+    };
+    o.finish().await?;
+    o.cleanup().await?;
+    if stopped {
+        // A batch reports its stopped tasks; the rest of the loops
+        // are left behind, as JS's Promise.race leaves them
+        o.running_batch_done().await;
+    }
+    if let Some(message) = o.panic() {
+        anyhow::bail!("The task orchestrator panicked: {message}");
+    }
+    Ok(())
+}
+
 fn to_batch_graph(o: &Orchestrator, batch: ScheduledBatch) -> anyhow::Result<BatchGraph> {
     let idxs = |ids: &[String]| {
         ids.iter()
@@ -426,10 +456,10 @@ impl TaskOrchestrator {
         // Off in a forked executor, whose parent registers its processes
         register_task_processes: bool,
         tui: Option<&AppLifeCycle>,
-        life_cycles: Option<&crate::native::tasks::orchestrator::life_cycles::LifeCycles>,
         tui_summary: Option<&TuiSummary>,
     ) -> Result<Self> {
         let summary = tui_summary.map(TuiSummary::marks);
+        let life_cycles = LifeCycleSet::new(options.life_cycles, history_db.map(|db| &**db));
         let project_graph = Arc::clone(project_graph);
         let graph =
             Arc::new(IndexedTaskGraph::new(graph).map_err(|e| Error::from_reason(e.to_string()))?);
@@ -524,7 +554,7 @@ impl TaskOrchestrator {
             ready_url_producers: options.ready_url_producers.into_iter().collect(),
             live_pids: LivePids::default(),
             tui: tui.cloned(),
-            life_cycles: life_cycles.map(|l| l.set.clone()),
+            life_cycles: Some(life_cycles.clone()),
         };
         let live_pids = Arc::clone(&config.live_pids);
         let cache = Arc::new(
@@ -617,6 +647,7 @@ impl TaskOrchestrator {
         Ok(Self {
             jobs: Some(jobs_tx),
             live_pids,
+            life_cycles,
         })
     }
 
@@ -625,7 +656,8 @@ impl TaskOrchestrator {
         self.run_job(env, |o| async move { o.init().await }.boxed_local())
     }
 
-    /// `run()`: init, the loops until done or stopped, then cleanup
+    /// `run()` between JS's `startCommand` and `endCommand`, after which the
+    /// Rust life cycles end
     #[napi]
     pub fn run<'env>(
         &self,
@@ -635,34 +667,11 @@ impl TaskOrchestrator {
     ) -> Result<PromiseRaw<'env, RunOutcome>> {
         self.run_job(env, move |o| {
             async move {
-                o.init().await?;
-                let this = Rc::clone(&o);
-                // Spawned: a stop must not cancel a batch the coordinator awaits
-                let mut loops =
-                    o.spawn(
-                        async move { this.run_loops(discrete as usize, continuous as usize).await },
-                    );
-                let stopped = tokio::select! {
-                    r = &mut loops => {
-                        if let Ok(Ok(Err(e))) = r {
-                            // The loops left running must start nothing more
-                            o.request_stop();
-                            return Err(e);
-                        }
-                        false
-                    }
-                    _ = o.stopped() => true,
-                };
-                o.finish().await?;
-                o.cleanup().await?;
-                if stopped {
-                    // A batch reports its stopped tasks; the rest of the loops
-                    // are left behind, as JS's Promise.race leaves them
-                    o.running_batch_done().await;
-                }
-                if let Some(message) = o.panic() {
-                    anyhow::bail!("The task orchestrator panicked: {message}");
-                }
+                o.start_command().await?;
+                let ran = run_to_end(Rc::clone(&o), discrete, continuous).await;
+                let command_end = o.end_command().await;
+                ran?;
+                let command_end = command_end?;
                 let statuses = o
                     .completed_tasks()
                     .into_iter()
@@ -677,19 +686,20 @@ impl TaskOrchestrator {
                             since_start,
                             since_end,
                         });
-                let batch_logs = o
-                    .take_batch_logs()
-                    .into_iter()
-                    .map(|(batch_id, path)| BatchLog { batch_id, path })
-                    .collect();
                 Ok(RunOutcome {
                     statuses,
                     execution,
-                    batch_logs,
+                    command_end,
                 })
             }
             .boxed_local()
         })
+    }
+
+    /// `PerformanceAnalysis.summary()` from the Rust life cycles
+    #[napi]
+    pub fn performance_summary(&self, env: PerformanceEnv) -> Option<PerformanceSummary> {
+        self.life_cycles.performance_summary(&env)
     }
 
     /// Stops the run; resolves once cleanup has run

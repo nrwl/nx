@@ -172,19 +172,6 @@ export declare class ImportResult {
   staticImportExpressions: Array<string>
 }
 
-export declare class LifeCycles {
-  constructor(options: LifeCyclesOptions, historyDb?: ExternalObject<NxDbConnection> | null)
-  startCommand(): void
-  /** `PerformanceAnalysis.summary()`, or none when no discrete task has times */
-  performanceSummary(env: PerformanceEnv): PerformanceSummary | null
-  /** Keeps each task's result from now on, for `takeTaskResults` */
-  collectTaskResults(): void
-  /** Each task's last result, handed over once */
-  takeTaskResults(): Array<OrchestratorTaskResult>
-  /** Stops at the first life cycle that throws, as JS's composite does */
-  endCommand(): CommandEnd
-}
-
 /**
  * Done once every pattern has appeared in the fed output, in any order, even
  * split across chunks or interleaved with terminal control sequences.
@@ -510,10 +497,15 @@ export declare class TaskIOService {
 export type TaskIoService = TaskIOService
 
 export declare class TaskOrchestrator {
-  constructor(graph: TaskGraph, projectGraph: ExternalObject<ProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, db: ExternalObject<NxDbConnection> | null, historyDb: ExternalObject<NxDbConnection> | null, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, registerTaskProcesses: boolean, tui?: AppLifeCycle | undefined | null, lifeCycles?: LifeCycles | undefined | null, tuiSummary?: TuiSummary | undefined | null)
+  constructor(graph: TaskGraph, projectGraph: ExternalObject<ProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, db: ExternalObject<NxDbConnection> | null, historyDb: ExternalObject<NxDbConnection> | null, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, registerTaskProcesses: boolean, tui?: AppLifeCycle | undefined | null, tuiSummary?: TuiSummary | undefined | null)
   init(): Promise<undefined>
-  /** `run()`: init, the loops until done or stopped, then cleanup */
+  /**
+   * `run()` between JS's `startCommand` and `endCommand`, after which the
+   * Rust life cycles end
+   */
   run(discrete: number, continuous: number): Promise<RunOutcome>
+  /** `PerformanceAnalysis.summary()` from the Rust life cycles */
+  performanceSummary(env: PerformanceEnv): PerformanceSummary | null
   /** Stops the run; resolves once cleanup has run */
   stop(): Promise<undefined>
   processTasks(taskIds: Array<string>): Promise<undefined>
@@ -829,11 +821,6 @@ export interface AgentStatusInfo {
 export interface BatchInfo {
   executorName: string
   taskIds: Array<string>
-}
-
-export interface BatchLog {
-  batchId: string
-  path: string
 }
 
 export declare const enum BatchStatus {
@@ -1773,6 +1760,7 @@ export interface OrchestratorOptions {
   /** `cacheDir`, and `resolveMaxCacheSize`: 0 is unlimited */
   cacheDirectory: string
   maxCacheSize: number
+  lifeCycles: LifeCyclesOptions
   /** `process.execPath` */
   execPath: string
   /**
@@ -2288,8 +2276,8 @@ export interface RunOutcome {
    * monotonic clock, for JS's `task-execution` measure
    */
   execution?: ExecutionTimes
-  /** The batch logs for the life cycle's `batchOutputAvailable` */
-  batchLogs: Array<BatchLog>
+  /** What the Rust life cycles' `endCommand` left for JS */
+  commandEnd?: CommandEnd
 }
 
 export interface RuntimeInput {

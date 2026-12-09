@@ -33,7 +33,7 @@ use super::host::{
     CachedTask, ForkJson, HashedTask, Host, HostCalls, PostRun, RecordedOutputs, RemoteCacheKind,
     StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus, Upload,
 };
-use super::life_cycles::{EndedTask, now_ms};
+use super::life_cycles::{CommandEnd, EndedTask, now_ms};
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
 use crate::native::project_graph::types::ProjectGraph;
 use crate::native::project_graph::utils::count_dependents;
@@ -182,7 +182,7 @@ pub struct OrchestratorConfig {
     pub live_pids: LivePids,
     /// The TUI, for pty tasks spawned here
     pub tui: Option<crate::native::tui::lifecycle::AppLifeCycle>,
-    /// The Rust life cycles, which JS's composite holds as `RustLifeCycles`
+    /// The Rust life cycles, which run after JS's
     pub life_cycles: Option<super::life_cycles::LifeCycleSet>,
     /// `process.execPath`
     pub exec_path: String,
@@ -486,6 +486,22 @@ impl Orchestrator {
     /// Each batch log `batchOutputAvailable` hears of: its batch and path
     pub fn take_batch_logs(&self) -> Vec<(String, String)> {
         std::mem::take(&mut self.st().batch_logs)
+    }
+
+    /// JS's `startCommand`, then the Rust life cycles'
+    pub async fn start_command(&self) -> anyhow::Result<()> {
+        self.calls().start_command().await?;
+        if let Some(life_cycles) = &self.config.life_cycles {
+            life_cycles.start_command();
+        }
+        Ok(())
+    }
+
+    /// JS's `endCommand`, then the Rust life cycles', which it skips if JS's
+    /// throws, as JS's composite does
+    pub async fn end_command(&self) -> anyhow::Result<Option<CommandEnd>> {
+        self.calls().end_command(&self.take_batch_logs()).await?;
+        Ok(self.config.life_cycles.as_ref().map(|l| l.end_command()))
     }
 
     /// The statuses `run()` resolves to, in completion order

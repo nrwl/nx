@@ -144,43 +144,34 @@ fn rust_probes_a_server_and_records_its_readiness() {
 
 #[test]
 fn a_waited_server_s_failed_check_reaches_the_task_results_with_its_reason() {
-    use crate::native::tasks::orchestrator::life_cycles::{LifeCycles, LifeCyclesOptions};
-    let dir = tempfile::tempdir().unwrap();
-    let life_cycles = LifeCycles::new(
-        LifeCyclesOptions {
-            run_information_path: dir.path().join("run.json").to_string_lossy().into(),
-            command: "nx run serve".into(),
-            verbose: false,
-            timings: false,
-            profile_file: None,
-        },
-        None,
-    );
-    life_cycles.collect_task_results();
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
         .unwrap()
         .port();
-    run_probed_server(
+    let host = run_probed_server(
         FakeHost {
-            life_cycles: Some(life_cycles.set.clone()),
             waited_producers: HashSet::from(["serve".to_string()]),
             ..Default::default()
         },
         json!({ "port": port, "host": "127.0.0.1", "timeout": 200, "interval": 20 }),
         async |host, _| logged(host, "publishReadiness serve").await,
     );
-    let results = life_cycles.take_task_results();
-    let serve = results.iter().find(|r| r.task_id == "serve").unwrap();
-    assert_eq!((serve.status.as_str(), serve.code), ("failure", 1));
+    let serve = ["endTasks", "postRunSteps"]
+        .into_iter()
+        .flat_map(|kind| calls_of(&host, kind))
+        .flat_map(|p| p["results"].as_array().cloned().unwrap_or_default())
+        .find(|r| r["taskId"] == "serve")
+        .unwrap();
+    assert_eq!(
+        (&serve["status"], &serve["code"]),
+        (&json!("failure"), &json!(1))
+    );
     assert!(
-        serve
-            .terminal_output
-            .as_deref()
+        serve["terminalOutput"]
+            .as_str()
             .is_some_and(|o| !o.is_empty()),
-        "{:?}",
-        serve.terminal_output
+        "{serve}"
     );
 }
 

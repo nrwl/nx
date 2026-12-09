@@ -1,4 +1,4 @@
-import { join, relative } from 'path';
+import { join, parse, relative, resolve } from 'path';
 import * as pc from 'picocolors';
 import { defaultMaxListeners } from 'events';
 import { performance } from 'perf_hooks';
@@ -16,6 +16,7 @@ import {
   type TaskHasher,
 } from '../hasher/task-hasher';
 import {
+  type CommandEnd,
   type HostCall,
   AppLifeCycle,
   IS_WASM,
@@ -94,10 +95,16 @@ import {
 import type { TaskStatus } from './tasks-runner';
 import type { Batch } from './tasks-schedule';
 import { pruneTask, pruneTaskGraph } from './prune-task-graph';
+import { customDimensions } from '../analytics';
+import { performanceEnv } from './life-cycles/performance-analysis';
 import {
-  activeRustLifeCycles,
-  RustLifeCycles,
-} from './life-cycles/rust-life-cycles';
+  getPerformanceReport,
+  setActivePerformanceSource,
+} from './life-cycles/performance-life-cycle';
+import {
+  printFlakyTasksMessage,
+  setNativeFlakyTasks,
+} from './life-cycles/task-history-life-cycle';
 import { RustTuiSummaryLifeCycle } from './life-cycles/rust-tui-summary-life-cycle';
 import {
   expandInitiatingTasksThroughNoop,
@@ -222,10 +229,6 @@ export class NativeTaskOrchestrator {
     this.projectGraph
   ).projects;
   private readonly cache = dbCache(this.options);
-  // Its own life cycle's set first: overlapping orchestrators each make one
-  private readonly rustLifeCycles =
-    findLifeCycle(this.options.lifeCycle, RustLifeCycles) ??
-    activeRustLifeCycles();
   private readonly taskDetails = getTaskDetails();
   private readonly forkedProcessTaskRunner = new ForkedProcessTaskRunner(
     this.options,
@@ -306,6 +309,15 @@ export class NativeTaskOrchestrator {
         workspaceRoot,
         cacheDirectory: cacheDir,
         maxCacheSize: resolveMaxCacheSize(this.nxJson),
+        lifeCycles: {
+          runInformationPath: join(cacheDir, 'run.json'),
+          command: `${parse(process.argv[1]).name} ${process.argv.slice(2).join(' ')}`,
+          verbose: process.env.NX_VERBOSE_LOGGING === 'true',
+          timings: readPerfLoggingMode().enabled,
+          profileFile: process.env.NX_PROFILE
+            ? resolve(process.cwd(), process.env.NX_PROFILE)
+            : undefined,
+        },
         execPath: process.execPath,
         forkArgv: forkedNodeArgv(this.forkedProcessTaskRunner.cliPath),
         forkCwd: process.cwd(),
@@ -348,10 +360,15 @@ export class NativeTaskOrchestrator {
       (call) => this.host(call),
       !forkedTaskExecutor,
       this.tui,
-      this.rustLifeCycles?.attach() ?? null,
       findLifeCycle(this.options.lifeCycle, RustTuiSummaryLifeCycle)?.native ??
         null
     );
+    setActivePerformanceSource({
+      getSummary: () =>
+        this.native.performanceSummary(
+          performanceEnv({ skipNxCache: options.skipNxCache, nxJson })
+        ),
+    });
   }
 
   // What the schedule asks about a task, read once; a lookup that throws is
@@ -522,13 +539,11 @@ export class NativeTaskOrchestrator {
 
     this.running = true;
     try {
-      const { statuses, execution, batchLogs } = await this.native.run(
+      const { statuses, execution, commandEnd } = await this.native.run(
         discrete,
         continuous
       );
-      for (const { batchId, path } of batchLogs) {
-        this.options.lifeCycle.batchOutputAvailable?.(batchId, path);
-      }
+      if (commandEnd) this.finishCommandEnd(commandEnd);
       if (execution) {
         const now = performance.now();
         performance.measure('task-execution', {
@@ -666,8 +681,47 @@ export class NativeTaskOrchestrator {
     // A batch worker can outlive its results; only `run` and `stop` kill it
     this.native.killSpawnedProcesses();
     this.native.dispose();
-    this.rustLifeCycles?.orchestratorDisposed();
     this.releaseTerminal();
+  }
+
+  /** What only JS can do of the Rust life cycles' `endCommand` */
+  private finishCommandEnd({
+    writes,
+    telemetry,
+    flakyTasks,
+    error,
+  }: CommandEnd) {
+    for (const { text, stderr } of writes) {
+      (stderr ? process.stderr : process.stdout).write(text);
+    }
+    if (telemetry) {
+      // Telemetry's turn, as TaskTelemetryLifeCycle marked it, before history's work
+      performance.mark('task-execution-lifecycle:end', {
+        startTime: performance.now() - telemetry.sinceTurn,
+      });
+      performance.measure('task-execution', {
+        start: 'task-execution-lifecycle:start',
+        end: 'task-execution-lifecycle:end',
+        detail: {
+          track: true,
+          ...(customDimensions && {
+            [customDimensions.taskCount]: telemetry.taskCount,
+            [customDimensions.cachedTaskCount]: telemetry.cachedTaskCount,
+            [customDimensions.projectCount]: telemetry.projectCount,
+          }),
+        },
+      });
+    }
+    if (flakyTasks) {
+      if (this.tuiEnabled) {
+        setNativeFlakyTasks(flakyTasks);
+      } else {
+        printFlakyTasksMessage(flakyTasks, (target) => target);
+      }
+    }
+    if (error) {
+      throw new Error(error);
+    }
   }
 
   private toTaskResult(r: OrchestratorTaskResult): TaskResult {
@@ -868,6 +922,28 @@ export class NativeTaskOrchestrator {
   }
 
   private readonly handlers = {
+    startCommand: async () => {
+      const { total, discrete } = getThreadPoolSize(
+        this.options,
+        this.taskGraph
+      );
+      await this.options.lifeCycle.startCommand?.(total, discrete);
+      performance.mark('task-execution-lifecycle:start');
+    },
+
+    endCommand: async ({
+      batchLogs,
+    }: {
+      batchLogs: { batchId: string; path: string }[];
+    }) => {
+      for (const { batchId, path } of batchLogs) {
+        this.options.lifeCycle.batchOutputAvailable?.(batchId, path);
+      }
+      await this.options.lifeCycle.endCommand?.(
+        getPerformanceReport(Object.keys(this.taskGraph.tasks).length)
+      );
+    },
+
     init: async () => {
       await this.cache.init();
       return {

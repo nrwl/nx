@@ -844,7 +844,6 @@ module.exports.HashPlanner = nativeBinding.HashPlanner
 module.exports.HttpRemoteCache = nativeBinding.HttpRemoteCache
 module.exports.IgnoredIndexReader = nativeBinding.IgnoredIndexReader
 module.exports.ImportResult = nativeBinding.ImportResult
-module.exports.LifeCycles = nativeBinding.LifeCycles
 module.exports.LogMatcher = nativeBinding.LogMatcher
 module.exports.NativeDaemonClient = nativeBinding.NativeDaemonClient
 module.exports.NativeDaemonSubscription = nativeBinding.NativeDaemonSubscription
