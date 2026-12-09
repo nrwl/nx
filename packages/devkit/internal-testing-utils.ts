@@ -9,8 +9,8 @@ export * from 'nx/src/internal-testing-utils/cjs-mock';
 
 export { setCwd } from './src/generators/artifact-name-and-directory-utils';
 
-export async function reservePort(start?: number): Promise<number> {
+export async function reservePort(): Promise<number> {
   const { reservePort } =
     await import('nx/src/internal-testing-utils/port-utils');
-  return reservePort(start);
+  return reservePort();
 }

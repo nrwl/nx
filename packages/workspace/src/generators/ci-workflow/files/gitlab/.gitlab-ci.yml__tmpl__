@@ -12,9 +12,11 @@ variables:
   script:
     <% if(packageManager == 'pnpm'){ %>
     - npm install --prefix=$HOME/.local -g pnpm@11
+    - export PATH="$HOME/.local/bin:$PATH"
     <% } %>
     <% if(packageManager == 'bun'){ %>
     - npm install --prefix=$HOME/.local -g bun
+    - export PATH="$HOME/.local/bin:$PATH"
     <% } %>
     # This enables task distribution via Nx Cloud
     # Run this command as early as possible, before dependencies are installed
@@ -24,7 +26,7 @@ variables:
     # - <%= packageManagerPreInstallPrefix %> nx-cloud start-workers
 
     - <%= packageManagerInstall %><% if(hasCypress){ %>
-    - <%= packageManagerPrefix %> cypress install<% } %><% if(hasPlaywright){ %>
+    - <%= packageManagerPrefix %> cypress install<% } %><% if(needsPlaywrightInstallStep){ %>
     - <%= packageManagerPrefix %> playwright install --with-deps<% } %><% if(!useRunMany){ %>
     - export NX_HEAD=$CI_COMMIT_SHA
     - export NX_BASE=${CI_MERGE_REQUEST_DIFF_BASE_SHA:-$(git rev-parse HEAD~1 2>/dev/null || git rev-parse HEAD)}<% } %>

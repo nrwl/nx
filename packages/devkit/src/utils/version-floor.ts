@@ -200,13 +200,17 @@ export function getSatisfyingInstalledPackageVersion(
     : null;
 }
 
-// The range follows the last `@`. In `npm:@scope/pkg` that `@` starts the
-// scope, so there is no range.
-function getNpmAliasRange(declared: string): string | null {
+/**
+ * Returns the range of an `npm:<name>@<range>` alias, `null` for any other
+ * declaration or an alias without a range.
+ */
+export function getNpmAliasRange(declared: string): string | null {
   const prefix = 'npm:';
   if (!declared.startsWith(prefix)) {
     return null;
   }
+  // The range follows the last `@`. In `npm:@scope/pkg` that `@` starts the
+  // scope, so there is no range.
   const at = declared.lastIndexOf('@');
   return at > prefix.length ? declared.slice(at + 1) : null;
 }

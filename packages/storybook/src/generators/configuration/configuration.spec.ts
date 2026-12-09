@@ -615,6 +615,26 @@ describe('@nx/storybook:configuration', () => {
       `);
       });
 
+      it("should update the project's flat config when its file name differs from the root config", async () => {
+        tree.write('eslint.config.cjs', 'module.exports = [];');
+        tree.write(
+          'test-ui-lib/eslint.config.mjs',
+          `export default [{ languageOptions: { parserOptions: { project: ['test-ui-lib/tsconfig.lib.json'] } } }];`
+        );
+
+        await configurationGenerator(tree, {
+          project: 'test-ui-lib',
+          uiFramework: '@storybook/react-webpack5',
+        });
+
+        expect(tree.read('test-ui-lib/eslint.config.mjs', 'utf-8')).toContain(
+          `project: ['test-ui-lib/tsconfig.lib.json', 'test-ui-lib/tsconfig.storybook.json']`
+        );
+        expect(tree.read('eslint.config.cjs', 'utf-8')).not.toContain(
+          'tsconfig.storybook.json'
+        );
+      });
+
       it('should have the proper typings', async () => {
         await libraryGenerator(tree, {
           directory: 'test-ui-lib2',

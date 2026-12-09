@@ -5,11 +5,12 @@ import {
   interpolate,
   getListeningUrl,
 } from '@nx/devkit/internal';
-import { execFileSync, fork } from 'child_process';
+import { execFileSync, fork, type ChildProcess } from 'child_process';
 import * as pc from 'picocolors';
 import {
   ExecutorContext,
   getPackageManagerCommand,
+  logger,
   output,
   parseTargetString,
   readTargetOptions,
@@ -20,7 +21,6 @@ import { Schema } from './schema';
 import { join, resolve } from 'path';
 import { stripGlobToBaseDir } from '@nx/js/internal';
 import detectPort from 'detect-port';
-import { waitForPortOpen } from '../../utils/wait-for-port-open';
 
 function getHttpServerArgs(options: Schema) {
   const {
@@ -61,16 +61,20 @@ function getHttpServerArgs(options: Schema) {
     args.push(`-P=${proxyUrl}`);
   }
   if (proxyOptions) {
-    Object.keys(options.proxyOptions).forEach((key) => {
-      args.push(`--proxy-options.${key}=${options.proxyOptions[key]}`);
+    Object.keys(proxyOptions).forEach((key) => {
+      args.push(`--proxy-options.${key}=${proxyOptions[key]}`);
     });
   }
 
   return args;
 }
 
-function getBuildTargetCommand(options: Schema, context: ExecutorContext) {
-  const target = parseTargetString(options.buildTarget, context);
+function getBuildTargetCommand(
+  buildTarget: string,
+  options: Schema,
+  context: ExecutorContext
+) {
+  const target = parseTargetString(buildTarget, context);
   const cmd = ['nx', 'run'];
 
   if (target.configuration) {
@@ -93,15 +97,21 @@ function getBuildTargetOutputPath(options: Schema, context: ExecutorContext) {
     return options.staticFilePath;
   }
 
-  let outputPath: string;
+  let outputPath: string | undefined;
   try {
+    if (!options.buildTarget || !context.projectName) {
+      throw new Error(`Invalid buildTarget: ${options.buildTarget}`);
+    }
     const target = parseTargetString(options.buildTarget, context);
     const buildOptions = readTargetOptions(target, context);
     if (buildOptions?.outputPath) {
       outputPath = buildOptions.outputPath;
     } else {
       const project = context.projectGraph.nodes[context.projectName];
-      const buildTarget = project.data.targets[target.target];
+      const buildTarget = project.data.targets?.[target.target];
+      if (!buildTarget) {
+        throw new Error(`Invalid buildTarget: ${options.buildTarget}`);
+      }
       outputPath = buildTarget.outputs?.[0];
       if (outputPath) {
         outputPath = interpolate(outputPath, {
@@ -124,38 +134,25 @@ function getBuildTargetOutputPath(options: Schema, context: ExecutorContext) {
   return outputPath;
 }
 
-/** Whether the server accepts connections before `exited` settles. */
-async function waitUntilListening(
-  port: number,
-  host: string,
-  exited: Promise<unknown>
-): Promise<boolean> {
-  let alive = true;
-  exited.then(() => (alive = false));
-  // A wildcard address accepts connections on the loopback of its family. `::`
-  // also accepts IPv4 ones, and a host may have no ::1, so it gets both probes.
-  const probeHosts =
-    host === '0.0.0.0'
-      ? ['127.0.0.1']
-      : host === '::'
-        ? ['::1', '127.0.0.1']
-        : [host];
-  while (alive) {
-    const connected = await Promise.any(
-      probeHosts.map((probeHost) =>
-        waitForPortOpen(port, { host: probeHost, retries: 0 })
-      )
-    ).then(
-      () => true,
-      () => false
-    );
-    if (connected) {
-      // A child that failed to bind the port leaves it to whoever holds it
-      return alive;
-    }
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  return false;
+// http-server-child.js exits with this when its port turned out to be taken
+const ADDRESS_IN_USE_EXIT_CODE = 75;
+// N servers starting on the same port at once can cost one of them N - 1 retries
+const MAX_PORT_RETRIES = 50;
+
+function waitForListening(
+  serve: ChildProcess
+): Promise<{ listening: true } | { exitCode: number | null }> {
+  return new Promise((resolve) => {
+    let exited = false;
+    serve.on('exit', () => (exited = true));
+    serve.on('message', (message: { type?: string }) => {
+      if (message?.type === 'listening' && !exited) {
+        resolve({ listening: true });
+      }
+    });
+    // 'exit' can arrive before the child's last messages, 'close' after them
+    serve.on('close', (exitCode) => resolve({ exitCode }));
+  });
 }
 
 function createFileWatcher(
@@ -181,7 +178,7 @@ function createFileWatcher(
         );
       } else if (error) {
         throw new Error(`Watch error: ${error?.message ?? 'Unknown'}`);
-      } else if (val?.changedFiles.length > 0) {
+      } else if ((val?.changedFiles.length ?? 0) > 0) {
         changeHandler();
       }
     }
@@ -203,9 +200,10 @@ export default async function* fileServerExecutor(
   }
 
   let running = false;
-  let disposeWatch: () => void;
+  let disposeWatch: (() => void) | undefined;
 
-  if (options.buildTarget) {
+  const buildTarget = options.buildTarget;
+  if (buildTarget) {
     // Run the build target through the workspace package manager so workspaces
     // that pin a non-npm manager (e.g. devEngines.packageManager) don't fail.
     const pmc = getPackageManagerCommand();
@@ -219,7 +217,7 @@ export default async function* fileServerExecutor(
          * */
         process.env.NX_SERVE_STATIC_BUILD_RUNNING = 'true';
         try {
-          const args = getBuildTargetCommand(options, context);
+          const args = getBuildTargetCommand(buildTarget, options, context);
           execFileSync(pmc.exec, args, {
             stdio: [0, 1, 2],
             shell: true,
@@ -250,7 +248,17 @@ export default async function* fileServerExecutor(
     run();
   }
 
-  const port = await detectPort(options.port || 8080);
+  // detect port as close to when used to prevent port being used by another process
+  // when running in  parallel
+  const findFreePort = async (from: number) => {
+    const freePort = await detectPort(from);
+    if (freePort !== from) {
+      logger.info(`Port ${from} is in use, trying another one...`);
+    }
+    return freePort;
+  };
+  const requestedPort = options.port || 8080;
+  let port = await findFreePort(requestedPort);
   const outputPath = getBuildTargetOutputPath(options, context);
 
   if (options.spa) {
@@ -259,45 +267,38 @@ export default async function* fileServerExecutor(
 
     // See: https://github.com/http-party/http-server#magic-files
     copyFileSync(src, dst);
-
-    // We also need to ensure the proxyUrl is set, otherwise the browser will continue to throw a 404 error
-    // This can cause unexpected behaviors and failures especially in automated test suites
-    options.proxyUrl ??= `http${options.ssl ? 's' : ''}://localhost:${port}?`;
   }
-
-  const args = getHttpServerArgs(options);
 
   const { path: pathToHttpServerPkgJson, packageJson } = readModulePackageJson(
     'http-server',
     module.paths
   );
-  const pathToHttpServerBin = packageJson.bin['http-server'];
+  const { bin } = packageJson;
+  if (!bin || typeof bin === 'string') {
+    throw new Error(`Could not find the http-server binary.`);
+  }
+  const pathToHttpServerBin = bin['http-server'];
   const pathToHttpServer = resolve(
     pathToHttpServerPkgJson.replace('package.json', ''),
     pathToHttpServerBin
   );
 
-  // detect port as close to when used to prevent port being used by another process
-  // when running in  parallel
-  args.push(`-p=${port}`);
+  // http-server's own default when no `-a` is passed
+  const host = options.host || '0.0.0.0';
+  const getUrl = (port: number) =>
+    getListeningUrl(
+      { address: host, family: isIPv6(host) ? 'IPv6' : 'IPv4', port },
+      !!options.ssl
+    );
 
-  const serve = fork(pathToHttpServer, [outputPath, ...args], {
-    stdio: 'pipe',
-    cwd: context.root,
-    env: {
-      FORCE_COLOR: 'true',
-      ...process.env,
-    },
-  });
-  const exited = new Promise<{ success: boolean }>((res) => {
-    serve.on('exit', (code, signal) => {
-      if (code === null) code = signalToCode(signal);
-      res({ success: code == 0 });
-    });
-  });
-
+  let serve: ChildProcess | undefined;
+  let stopping = false;
   const processExitListener = () => {
-    serve.kill();
+    if (stopping) {
+      return;
+    }
+    stopping = true;
+    serve?.kill();
     if (disposeWatch) {
       disposeWatch();
     }
@@ -309,25 +310,74 @@ export default async function* fileServerExecutor(
   process.on('exit', processExitListener);
   process.on('SIGTERM', processExitListener);
 
-  serve.stdout.on('data', (chunk) => {
-    if (chunk.toString().indexOf('GET') === -1) {
-      process.stdout.write(chunk);
+  const loopbacks = /^https?:\/\/localhost:/i.test(getUrl(port))
+    ? 'both'
+    : 'one';
+  for (let retries = 0; ; retries++) {
+    if (stopping) {
+      return { success: false };
     }
-  });
-  serve.stderr.on('data', (chunk) => {
-    process.stderr.write(chunk);
-  });
+    const args = getHttpServerArgs({
+      ...options,
+      // We also need to ensure the proxyUrl is set, otherwise the browser will continue to throw a 404 error
+      // This can cause unexpected behaviors and failures especially in automated test suites
+      proxyUrl:
+        options.proxyUrl ??
+        (options.spa
+          ? `http${options.ssl ? 's' : ''}://localhost:${port}?`
+          : undefined),
+    });
+    args.push(`-p=${port}`);
 
-  // http-server's own default when no `-a` is passed
-  const host = options.host || '0.0.0.0';
-  if (!(await waitUntilListening(port, host, exited))) {
-    return exited;
+    const child = fork(
+      join(__dirname, 'http-server-child.js'),
+      [pathToHttpServer, loopbacks, outputPath, ...args],
+      {
+        stdio: 'pipe',
+        cwd: context.root,
+        env: {
+          FORCE_COLOR: 'true',
+          ...process.env,
+        },
+      }
+    );
+    serve = child;
+    child.on('error', (e) => logger.error(e.message));
+    // A process that fails to spawn emits 'close' but never 'exit'
+    const exited = new Promise<{ success: boolean }>((res) => {
+      child.on('close', (code, signal) => {
+        if (code === null) code = signalToCode(signal);
+        res({ success: code == 0 });
+      });
+    });
+
+    // A fork that fails on EMFILE has no stdio
+    child.stdout?.on('data', (chunk) => {
+      if (chunk.toString().indexOf('GET') === -1) {
+        process.stdout.write(chunk);
+      }
+    });
+    child.stderr?.on('data', (chunk) => {
+      process.stderr.write(chunk);
+    });
+
+    const started = await waitForListening(child);
+    if (stopping) {
+      return exited;
+    }
+    if ('listening' in started) {
+      yield { success: true, baseUrl: getUrl(port) };
+      return exited;
+    }
+    if (started.exitCode !== ADDRESS_IN_USE_EXIT_CODE) {
+      return exited;
+    }
+    if (retries === MAX_PORT_RETRIES) {
+      throw new Error(
+        `No available port found after ${MAX_PORT_RETRIES} retries, starting from port ${requestedPort}.`
+      );
+    }
+    logger.info(`Port ${port} is in use, trying another one...`);
+    port = await findFreePort(port + 1);
   }
-  const baseUrl = getListeningUrl(
-    { address: host, family: isIPv6(host) ? 'IPv6' : 'IPv4', port },
-    !!options.ssl
-  );
-  yield { success: true, baseUrl };
-
-  return exited;
 }

@@ -40,10 +40,20 @@ import {
   commitChanges,
   createCommitMessageValues,
   createGitTagValues,
+  getReleaseGroupFilteredProjects,
   handleDuplicateGitTags,
 } from './utils/shared';
 import { validateResolvedVersionPlansAgainstFilter } from './utils/version-plan-utils';
-import { ReleaseGroupProcessor } from './version/release-group-processor';
+import {
+  hasDockerTechnology,
+  ReleaseGroupProcessor,
+} from './version/release-group-processor';
+import {
+  ReleaseBoundaryCheckError,
+  ReleaseBoundaryFinding,
+  checkReleaseBoundary,
+  formatReleaseBoundaryFinding,
+} from './version/release-boundary-check';
 import { SemverBumpType } from './version/version-actions';
 
 export interface NxReleaseVersionResult {
@@ -64,10 +74,14 @@ export interface NxReleaseVersionResult {
    * This can be passed to subsequent operations (changelog, publish) to avoid recomputing.
    */
   releaseGraph: ReleaseGraph;
+  /**
+   * Findings of the release boundary check. Only present when `release.version.releaseBoundaryCheck` is not "off".
+   */
+  releaseBoundaryFindings?: ReleaseBoundaryFinding[];
 }
 
 export const releaseVersionCLIHandler = (args: VersionOptions) =>
-  handleErrors(args.verbose, () => createAPI({}, false)(args));
+  handleErrors(args.verbose ?? false, () => createAPI({}, false)(args));
 
 export function createAPI(
   overrideReleaseConfig: NxReleaseConfiguration,
@@ -129,7 +143,7 @@ export function createAPI(
       process.exit(1);
     }
 
-    const tree = new FsTree(workspaceRoot, args.verbose);
+    const tree = new FsTree(workspaceRoot, args.verbose ?? false);
 
     // Use pre-built release graph if provided, otherwise create a new one
     const releaseGraph: ReleaseGraph =
@@ -142,8 +156,8 @@ export function createAPI(
           projects: args.projects,
           groups: args.groups,
         },
-        firstRelease: args.firstRelease,
-        verbose: args.verbose,
+        firstRelease: args.firstRelease ?? false,
+        verbose: args.verbose ?? false,
         preid: args.preid,
         versionActionsOptionsOverrides: args.versionActionsOptionsOverrides,
       }));
@@ -162,7 +176,7 @@ export function createAPI(
         rawVersionPlans,
         releaseGraph.allReleaseGroups,
         Object.keys(projectGraph.nodes),
-        args.verbose
+        args.verbose ?? false
       );
 
       // Validate version plans against the filter after resolution
@@ -256,8 +270,35 @@ export function createAPI(
       }
     );
 
+    const releaseBoundaryCheck =
+      nxReleaseConfig.version.releaseBoundaryCheck ?? 'off';
+    let releaseBoundaryFindings: ReleaseBoundaryFinding[] | undefined;
+
     try {
       await processor.processGroups();
+
+      if (releaseBoundaryCheck !== 'off') {
+        releaseBoundaryFindings = await checkReleaseBoundary({
+          tree,
+          projectGraph,
+          nxReleaseConfig,
+          releaseGraph,
+          versionData: processor.getVersionData(),
+          preid: args.preid ?? '',
+          userGivenSpecifier: args.specifier,
+        });
+        if (releaseBoundaryFindings.length) {
+          if (releaseBoundaryCheck === 'error') {
+            throw new ReleaseBoundaryCheckError(releaseBoundaryFindings);
+          }
+          output.warn({
+            title: `The release boundary check found ${releaseBoundaryFindings.length} issue(s)`,
+            bodyLines: releaseBoundaryFindings.map(
+              (f) => `- ${formatReleaseBoundaryFinding(f)}`
+            ),
+          });
+        }
+      }
 
       // Delete processed version plan files if applicable
       if (args.deleteVersionPlans) {
@@ -299,9 +340,13 @@ export function createAPI(
     deleted.forEach((f) => additionalDeletedFiles.add(f));
 
     // After all version actions have run, process docker projects as a layer above
-    if (nxReleaseConfig.docker?.preVersionCommand) {
+    if (
+      nxReleaseConfig.docker?.preVersionCommand &&
+      hasDockerProjectsInScope(releaseGraph, projectGraph)
+    ) {
       /**
-       * Run any configured top level docker pre-version command
+       * Run any configured top level docker pre-version command, but only when
+       * the (possibly filtered) release includes a docker project
        */
       runPreVersionCommand(
         nxReleaseConfig.docker.preVersionCommand,
@@ -377,7 +422,10 @@ export function createAPI(
       const releaseGroup = releaseGraph.releaseGroups[0];
       if (releaseGroup.projectsRelationship === 'fixed') {
         const releaseGroupProjectNames = Array.from(
-          releaseGraph.releaseGroupToFilteredProjects.get(releaseGroup)
+          getReleaseGroupFilteredProjects(
+            releaseGraph.releaseGroupToFilteredProjects,
+            releaseGroup
+          )
         );
         workspaceVersion = versionData[releaseGroupProjectNames[0]].newVersion; // all projects have the same version so we can just grab the first
       }
@@ -395,6 +443,7 @@ export function createAPI(
         workspaceVersion,
         projectsVersionData: versionData,
         releaseGraph,
+        ...(releaseBoundaryFindings && { releaseBoundaryFindings }),
       };
     }
 
@@ -454,6 +503,7 @@ export function createAPI(
       workspaceVersion,
       projectsVersionData: versionData,
       releaseGraph,
+      ...(releaseBoundaryFindings && { releaseBoundaryFindings }),
     };
   };
 }
@@ -472,6 +522,20 @@ export function hasDockerReleaseConfiguration(
   return Array.from(releaseGraph.allProjectsToProcess).some(
     (projectName) =>
       projectGraph.nodes[projectName]?.data.release?.docker !== undefined
+  );
+}
+
+/**
+ * Whether any project selected for this run has a docker target. Release group
+ * docker config is not consulted because every group inherits the root level
+ * docker config.
+ */
+export function hasDockerProjectsInScope(
+  releaseGraph: ReleaseGraph,
+  projectGraph: ProjectGraph
+): boolean {
+  return Array.from(releaseGraph.allProjectsToProcess).some((projectName) =>
+    hasDockerTechnology(projectGraph.nodes[projectName])
   );
 }
 
@@ -520,7 +584,7 @@ function printAndFlushChanges(tree: Tree, isDryRun: boolean) {
 
 function runPreVersionCommand(
   preVersionCommand: string,
-  { dryRun, verbose }: { dryRun: boolean; verbose: boolean },
+  { dryRun, verbose }: { dryRun?: boolean; verbose?: boolean },
   releaseGroup?: ReleaseGroupWithName,
   dockerPreVersionCommand: boolean = false
 ) {
@@ -542,7 +606,7 @@ function runPreVersionCommand(
     console.log(preVersionCommand);
   }
 
-  let env: Record<string, string> = {
+  let env: NodeJS.ProcessEnv = {
     ...process.env,
   };
   if (dryRun) {
@@ -564,7 +628,7 @@ function runPreVersionCommand(
       : `The pre-version command failed. Retry with --verbose to see the full output of the pre-version command.`;
     output.error({
       title,
-      bodyLines: [preVersionCommand, e],
+      bodyLines: [preVersionCommand, String(e)],
     });
     process.exit(1);
   }

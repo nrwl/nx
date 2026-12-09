@@ -24,7 +24,12 @@ import { printHelp } from '../../utils/print-help';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { calculateDefaultProjectName } from '../../config/calculate-default-project-name';
 import { findInstalledPlugins } from '../../utils/plugins/installed-plugins';
-import { getGeneratorInformation } from './generator-utils';
+import {
+  getGeneratorInformation,
+  getGeneratorSuggestionLines,
+  lookUpGenerator,
+  runGeneratorCallback,
+} from './generator-utils';
 import { getCwd } from '../../utils/path';
 import { reportNxGenerateCommand } from '../../analytics';
 
@@ -69,8 +74,26 @@ async function promptForCollection(
 
   const deprecatedChoices = new Set<string>();
 
+  // Most collections lack the generator. Check with the non-throwing lookup:
+  // a getGeneratorInformation miss ranks suggestions only to be discarded.
+  const readVisibleGenerators = new Map<string, () => Map<string, string>>();
+  const findInCollection = (collectionName: string) => {
+    const lookUp = lookUpGenerator(
+      collectionName,
+      generatorName,
+      workspaceRoot,
+      projectsConfiguration.projects
+    );
+    readVisibleGenerators.set(collectionName, lookUp.readVisibleGenerators);
+    return lookUp.found;
+  };
+
   for (const collectionName of installedCollections) {
     try {
+      const found = findInCollection(collectionName);
+      if (!found) {
+        continue;
+      }
       const {
         resolvedCollectionName,
         normalizedGeneratorName,
@@ -79,7 +102,8 @@ async function promptForCollection(
         collectionName,
         generatorName,
         workspaceRoot,
-        projectsConfiguration.projects
+        projectsConfiguration.projects,
+        found
       );
       if (hidden) {
         continue;
@@ -101,6 +125,10 @@ async function promptForCollection(
   }[] = [];
   for (const [name] of localPlugins) {
     try {
+      const found = findInCollection(name);
+      if (!found) {
+        continue;
+      }
       const {
         resolvedCollectionName,
         normalizedGeneratorName,
@@ -109,13 +137,17 @@ async function promptForCollection(
         name,
         generatorName,
         workspaceRoot,
-        projectsConfiguration.projects
+        projectsConfiguration.projects,
+        found
       );
       if (hidden) {
         continue;
       }
       const value = `${resolvedCollectionName}:${normalizedGeneratorName}`;
-      if (!choicesMap.has(value)) {
+      if (
+        !choicesMap.has(value) &&
+        !choicesFromLocalPlugins.some((c) => c.value === value)
+      ) {
         if (deprecated) {
           deprecatedChoices.add(value);
         } else {
@@ -144,7 +176,9 @@ async function promptForCollection(
   if (choices.length === 1) {
     return typeof choices[0] === 'string' ? choices[0] : choices[0].value;
   } else if (!interactive && choices.length > 1) {
-    throwInvalidInvocation(Array.from(choicesMap));
+    throwInvalidInvocation(
+      choices.map((c) => (typeof c === 'string' ? c : c.value))
+    );
   } else if (interactive && choices.length > 1) {
     const noneOfTheAbove = `None of the above`;
     // Blank line before the last entry. The newline has to trail the choice
@@ -193,11 +227,25 @@ async function promptForCollection(
     throw new Error(
       [
         `All installed generators named "${generatorName}" are deprecated. To run one, provide its full \`collection:generator\` id.`,
-        [...deprecatedChoices].map((x) => `  - ${x}`),
+        ...[...deprecatedChoices].map((x) => `  - ${x}`),
       ].join('\n')
     );
   } else {
-    throw new Error(`Could not find any generators named "${generatorName}"`);
+    throw new Error(
+      [
+        `Could not find any generators named "${generatorName}"`,
+        ...getGeneratorSuggestionLines(
+          generatorName,
+          [...localPlugins.keys(), ...installedCollections].flatMap((name) => {
+            try {
+              return [readVisibleGenerators.get(name)?.() ?? new Map()];
+            } catch {
+              return [];
+            }
+          })
+        ),
+      ].join('\n')
+    );
   }
 }
 
@@ -221,10 +269,10 @@ export function parseGeneratorString(value: string): {
 
 async function convertToGenerateOptions(
   generatorOptions: { [p: string]: any },
-  projectsConfiguration?: ProjectsConfigurations
+  projectsConfiguration: ProjectsConfigurations
 ): Promise<GenerateOptions> {
-  let collectionName: string | null = null;
-  let generatorName: string | null = null;
+  let collectionName: string | undefined;
+  let generatorName: string;
   const interactive = generatorOptions.interactive as boolean;
 
   const generatorDescriptor = generatorOptions['generator'] as string;
@@ -242,6 +290,11 @@ async function convertToGenerateOptions(
     const parsedGeneratorString = parseGeneratorString(generatorString);
     collectionName = parsedGeneratorString.collection;
     generatorName = parsedGeneratorString.generator;
+  }
+  if (!collectionName) {
+    throw new Error(
+      `Could not determine the collection for generator "${generatorName}"`
+    );
   }
 
   const res = {
@@ -270,7 +323,7 @@ async function convertToGenerateOptions(
   return res;
 }
 
-function throwInvalidInvocation(availableGenerators: string[]) {
+function throwInvalidInvocation(availableGenerators: string[]): never {
   throw new Error(
     `Specify the generator name (e.g., nx generate ${availableGenerators.join(
       ', '
@@ -390,7 +443,7 @@ export async function generate(args: { [k: string]: any }) {
       );
       const implementation = implementationFactory();
 
-      const task = await implementation(host, combinedOpts);
+      const result = await implementation(host, combinedOpts);
       host.lock();
 
       const changes = host.listChanges();
@@ -400,9 +453,7 @@ export async function generate(args: { [k: string]: any }) {
       }
       if (!opts.dryRun) {
         flushChanges(workspaceRoot, changes);
-        if (task) {
-          await task();
-        }
+        await runGeneratorCallback(result);
       } else {
         logger.warn(`\nNOTE: The "dryRun" flag means no changes were made.`);
       }

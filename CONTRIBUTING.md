@@ -80,7 +80,7 @@ If you open the repo in [Github Codespace](https://github.com/features/codespace
 > Then, try updating the base image used in [devcontainer.json](.devcontainer/devcontainer.json) and rebuild it, to see if it solved the issue.
 >
 > Current base image is `"mcr.microsoft.com/devcontainers/typescript-node:20-bookworm"` which is based on `Debian-12 (bookworm)`,
-> which comes with `GLIBC v2.36` pre-installed (Nx tools currenlty requires `GLIBC v2.33` or higher).
+> which comes with `GLIBC v2.36` pre-installed (Nx tools currently requires `GLIBC v2.33` or higher).
 
 ## Building the Project
 
@@ -183,6 +183,12 @@ Running E2E tests can take some time, so it is often useful to run a single test
 nx e2e e2e-vite -t versions # I often add qqqq to my test name so I can use -t qqqq
 ```
 
+Cypress and Playwright runs inside e2e tests are skipped unless `NX_E2E_RUN_E2E=true` is set. The `main-linux` job in `.github/workflows/ci.yml` and the nightly `.github/workflows/e2e-matrix.yml` workflow set it. To include them locally, run:
+
+```bash
+NX_E2E_RUN_E2E=true pnpm nx e2e-local e2e-playwright
+```
+
 Sometimes tests pass locally but they fail on the CI. To reproduce the CI environment and be able to debug the issue, run:
 
 ```bash
@@ -235,7 +241,7 @@ Keep servers and clients on the same reserved address:
   Leave the Cypress runner port unset so Cypress can choose it separately.
 - Keep fixed-port and fallback assertions when they are the behavior under test.
   For tasks that share a fixed port, add matching `scheduling-constraints` and `cannot-run-with`
-  selectors in [.nx/workflows/dynamic-changesets.yaml](.nx/workflows/dynamic-changesets.yaml),
+  selectors in [.nx/ci-config.yaml](.nx/ci-config.yaml),
   following the module-federation rule.
   These constraints exclude matching tasks from running together on one agent.
   Other tasks can still share the agent, and conflicting cases within one task must run sequentially.
@@ -253,7 +259,8 @@ With the pool set, don't add cleanup that deletes claims or the `nx-e2e-port-loc
 when a test, suite, or parent process finishes.
 A child server or pending startup task can still need the port.
 Those claims stay until the shared directory is discarded.
-The configured pool contains 22,768 ports.
+The allocator skips port 10080 because browsers and Node's `fetch()` refuse it.
+The configured pool has 22,767 other ports.
 When no port remains available, `reservePort()` throws `No available ports`.
 `reservePorts(count)` throws `No available run of N consecutive ports` when no suitable block remains,
 even if individual ports are still available.

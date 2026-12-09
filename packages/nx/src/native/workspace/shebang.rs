@@ -22,13 +22,13 @@ pub struct ShebangFile {
 /// cannot be read are left out, as are entries that `join` would follow out of
 /// the root (rooted, drive-prefixed, or climbing with `..`).
 #[napi]
-pub fn read_shebang_headers(workspace_root: String, files: Vec<String>) -> Vec<ShebangFile> {
-    let root = PathBuf::from(workspace_root);
+pub fn read_shebang_headers(workspace_root: PathBuf, files: Vec<String>) -> Vec<ShebangFile> {
     let mut found: Vec<ShebangFile> = files
         .into_par_iter()
         .filter(|file| !escapes_workspace(Path::new(file)))
         .filter_map(|file| {
-            read_shebang_header(&root.join(&file)).map(|header| ShebangFile { file, header })
+            read_shebang_header(&workspace_root.join(&file))
+                .map(|header| ShebangFile { file, header })
         })
         .collect();
     found.sort_by(|a, b| a.file.cmp(&b.file));
@@ -88,7 +88,7 @@ mod tests {
             .unwrap();
 
         let headers = read_shebang_headers(
-            temp.path().to_string_lossy().into_owned(),
+            temp.path().to_path_buf(),
             vec![
                 "tools/run.ts".into(),
                 "tools/lib.ts".into(),
@@ -206,7 +206,7 @@ mod tests {
         );
 
         let headers = read_shebang_headers(
-            temp.path().to_string_lossy().into_owned(),
+            temp.path().to_path_buf(),
             vec!["tools/run.ts".into(), absolute, climbing],
         );
 

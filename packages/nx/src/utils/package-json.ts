@@ -14,8 +14,6 @@ import {
 } from '../config/workspace-json-project-json';
 import type { Tree } from '../generators/tree';
 import { readJson } from '../generators/utils/json';
-import { readTargetDefaultsForTarget } from '../project-graph/utils/project-configuration-utils';
-import { mergeTargetConfigurations } from '../project-graph/utils/project-configuration/target-merging';
 import { getCatalogManager } from './catalog';
 import { readJsonFile } from './fileutils';
 import { hasNxJsPlugin } from './has-nx-js-plugin';
@@ -106,6 +104,10 @@ export interface PackageJson {
   // npm install-script allowlist (npm 11.16+). Keys are `name`, `name@version`,
   // or git specs; `true` approves, `false` denies.
   allowScripts?: Record<string, boolean>;
+  // Bun install-script allowlist; when set it replaces Bun's default list.
+  trustedDependencies?: string[];
+  // Bun patches, `name@version` -> patch file path.
+  patchedDependencies?: Record<string, string>;
   bin?: Record<string, string> | string;
   workspaces?:
     | string[]
@@ -219,7 +221,7 @@ export type PackageJsonProjectMetadata = {
   targetGroups: {
     'NPM Scripts'?: Array<string>;
   };
-  description: string;
+  description: string | undefined;
   js: {
     packageName: PackageJson['name'];
     packageVersion: PackageJson['version'];
@@ -251,7 +253,15 @@ export function getMetadataFromPackageJson(
       isInPackageManagerWorkspaces,
     },
   };
-  return metadata satisfies ProjectMetadata;
+  const { mergeMetadata } =
+    require('../project-graph/utils/project-configuration/target-merging') as typeof import('../project-graph/utils/project-configuration/target-merging');
+  return mergeMetadata<ProjectMetadata>(
+    undefined,
+    undefined,
+    'metadata',
+    nx?.metadata ?? {},
+    metadata
+  );
 }
 
 export function getTagsFromPackageJson(packageJson: PackageJson): string[] {
@@ -272,6 +282,10 @@ export function readTargetsFromPackageJson(
   workspaceRoot: string,
   packageManagerCommand: PackageManagerCommands
 ) {
+  const { mergeTargetConfigurations } =
+    require('../project-graph/utils/project-configuration/target-merging') as typeof import('../project-graph/utils/project-configuration/target-merging');
+  const { readTargetDefaultsForTarget } =
+    require('../project-graph/utils/project-configuration-utils') as typeof import('../project-graph/utils/project-configuration-utils');
   const { scripts, nx, private: isPrivate } = packageJson ?? {};
   const res: Record<string, TargetConfiguration> = {};
   const includedScripts = nx?.includedScripts || Object.keys(scripts ?? {});
@@ -565,7 +579,7 @@ export function installPackageToTmp(
   packageManager: PackageManager
 ): {
   tempDir: string;
-  cleanup: () => void;
+  cleanup: () => Promise<void>;
 } {
   const { tempDir, cleanup, preInstallCommand, installCommand, execOptions } =
     preparePackageInstallation(pkg, requiredVersion, packageManager);
@@ -595,7 +609,7 @@ export async function installPackageToTmpAsync(
   options: { env?: () => NodeJS.ProcessEnv } = {}
 ): Promise<{
   tempDir: string;
-  cleanup: () => void;
+  cleanup: () => Promise<void>;
 }> {
   const {
     tempDir,
@@ -853,6 +867,16 @@ function getDependencyVersionFromPackageJsonFromFileSystem(
   return version;
 }
 
+const TARBALL_PATH = /\.(?:tgz|tar\.gz|tar)$/i;
+
+/**
+ * Whether a local dependency path names a tarball rather than a directory, by
+ * the rule npm and Bun share: a `.tgz`, `.tar.gz` or `.tar` suffix in any case.
+ */
+export function isTarballPath(path: string): boolean {
+  return TARBALL_PATH.test(path);
+}
+
 /**
  * Generates necessary files needed for the package manager to work
  * and for the node_modules to be accessible.
@@ -861,9 +885,9 @@ function generatePackageManagerFiles(
   root: string,
   packageManager: PackageManager = detectPackageManager()
 ) {
-  const [pmMajor] = getPackageManagerVersion(packageManager).split('.');
   switch (packageManager) {
-    case 'yarn':
+    case 'yarn': {
+      const [pmMajor] = getPackageManagerVersion(packageManager).split('.');
       if (+pmMajor >= 2) {
         writeFileSync(
           join(root, '.yarnrc.yml'),
@@ -871,5 +895,6 @@ function generatePackageManagerFiles(
         );
       }
       break;
+    }
   }
 }

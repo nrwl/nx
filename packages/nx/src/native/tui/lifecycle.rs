@@ -322,6 +322,15 @@ fn with_shared_app<R>(shared: &SharedAppInstance, f: impl FnOnce(&mut dyn TuiApp
     f(&mut *guard)
 }
 
+/// Makes the first read of env vars that dependencies cache, so it happens on the
+/// JS thread: made first on a worker, it races JS adding a variable. Module load is
+/// too early, before root `.env` files apply.
+fn prime_env_caches() {
+    let _ = &*colored::control::SHOULD_COLORIZE;
+    let _ = std::backtrace::Backtrace::capture();
+    crossterm::style::Colored::ansi_color_disabled_memoized();
+}
+
 #[napi]
 #[derive(Clone)]
 pub struct AppLifeCycle {
@@ -404,26 +413,26 @@ impl AppLifeCycle {
     }
 
     #[napi]
-    pub fn start_command(&mut self, thread_count: Option<u32>) -> napi::Result<()> {
+    pub fn start_command(&self, thread_count: Option<u32>) -> napi::Result<()> {
         self.with_app(|app| app.start_command(thread_count));
         Ok(())
     }
 
     #[napi]
-    pub fn schedule_task(&mut self, _task: Task) -> napi::Result<()> {
+    pub fn schedule_task(&self, _task: Task) -> napi::Result<()> {
         // Always intentional noop
         Ok(())
     }
 
     #[napi]
-    pub fn start_tasks(&mut self, tasks: Vec<Task>, _metadata: Object) -> napi::Result<()> {
+    pub fn start_tasks(&self, tasks: Vec<Task>, _metadata: Object) -> napi::Result<()> {
         self.with_app(|app| app.start_tasks(tasks));
         Ok(())
     }
 
     #[napi]
     pub fn print_task_terminal_output(
-        &mut self,
+        &self,
         task: Task,
         _status: String,
         output: String,
@@ -434,11 +443,7 @@ impl AppLifeCycle {
     }
 
     #[napi]
-    pub fn end_tasks(
-        &mut self,
-        task_results: Vec<TaskResult>,
-        _metadata: Object,
-    ) -> napi::Result<()> {
+    pub fn end_tasks(&self, task_results: Vec<TaskResult>, _metadata: Object) -> napi::Result<()> {
         self.with_app(|app| app.end_tasks(task_results));
         Ok(())
     }
@@ -470,7 +475,8 @@ impl AppLifeCycle {
         debug!("Initializing Terminal UI - Mode: {:?}", initial_mode);
 
         let app = self.app.clone();
-        let workspace_root = self.workspace_root.clone();
+        let console_socket_paths = NxConsoleMessageConnection::socket_paths(&self.workspace_root);
+        prime_env_caches();
 
         // Create Tui with FullScreen viewport
         let mut tui = Tui::new().map_err(|e| napi::Error::from_reason(e.to_string()))?;
@@ -528,7 +534,7 @@ impl AppLifeCycle {
         spawn(async move {
             // Set up console messenger (identical for both modes)
             {
-                let connection = NxConsoleMessageConnection::new(&workspace_root).await;
+                let connection = NxConsoleMessageConnection::connect(console_socket_paths).await;
                 with_shared_app(&app, |a| a.set_console_messenger(connection));
             }
 
@@ -682,7 +688,7 @@ impl AppLifeCycle {
 
     #[napi]
     pub fn register_running_task(
-        &mut self,
+        &self,
         task_id: String,
         pty_handles: &External<(ParserArc, WriterArc, MasterArc)>,
     ) {
@@ -690,12 +696,12 @@ impl AppLifeCycle {
     }
 
     #[napi]
-    pub fn register_running_task_with_empty_parser(&mut self, task_id: String) {
+    pub fn register_running_task_with_empty_parser(&self, task_id: String) {
         self.with_app(|app| app.register_running_non_interactive_task(task_id));
     }
 
     #[napi]
-    pub fn append_task_output(&mut self, task_id: String, output: String, is_pty_output: bool) {
+    pub fn append_task_output(&self, task_id: String, output: String, is_pty_output: bool) {
         // If its from a pty, we already have it in the parser, so we don't need to append it again
         if !is_pty_output {
             self.with_app(|app| app.append_task_output(task_id, output));
@@ -703,17 +709,17 @@ impl AppLifeCycle {
     }
 
     #[napi]
-    pub fn set_task_status(&mut self, task_id: String, status: TaskStatus) {
+    pub fn set_task_status(&self, task_id: String, status: TaskStatus) {
         self.with_app(|app| app.update_task_status(&task_id, status));
     }
 
     #[napi]
-    pub fn set_task_readiness(&mut self, task_id: String, readiness: TaskReadiness) {
+    pub fn set_task_readiness(&self, task_id: String, readiness: TaskReadiness) {
         self.with_app(|app| app.update_task_readiness(&task_id, readiness));
     }
 
     #[napi]
-    pub fn set_task_timing(&mut self, task_id: String, start_time: i64, end_time: i64) {
+    pub fn set_task_timing(&self, task_id: String, start_time: i64, end_time: i64) {
         self.with_app(|app| app.set_task_timing(task_id, start_time, end_time));
     }
 
@@ -731,14 +737,13 @@ impl AppLifeCycle {
 
     // Rust-only lifecycle method
     #[napi(js_name = "__setCloudMessage")]
-    pub async fn __set_cloud_message(&self, message: String) -> napi::Result<()> {
+    pub fn __set_cloud_message(&self, message: String) {
         self.with_app(|app| app.set_cloud_message(Some(message)));
-        Ok(())
     }
 
     #[napi]
     pub fn set_estimated_task_timings(
-        &mut self,
+        &self,
         timings: std::collections::HashMap<String, i64>,
     ) -> napi::Result<()> {
         self.with_app(|app| app.set_estimated_task_timings(timings));

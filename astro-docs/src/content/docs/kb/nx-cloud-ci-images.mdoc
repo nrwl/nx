@@ -1,0 +1,183 @@
+---
+title: 'Nx Cloud CI images'
+description: 'What the Nx Cloud CI base images contain, how to install other tools in a step, and how to switch a launch template to a newer image.'
+sidebar:
+  label: Nx Cloud CI images
+filter: 'type:Guides'
+topics:
+  - 'Continuous integration'
+  - 'Nx Cloud'
+---
+
+Every Nx Cloud CI job and every worker runs in the image its launch template sets under [`image`](/docs/kb/launch-templates#launch-templatestemplate-nameimage).
+The `ubuntu24.04-node24.22-v3` and `ubuntu26.04-node24.22-v2` images include common command-line tools such as `jq`, `yq`, `gh`, and `zip`.
+
+{% aside type="caution" title="Pre-built templates use an older image" %}
+The pre-built launch templates, such as `linux-medium-js`, use `ubuntu22.04-node24.14-v1`, which was built before these command-line tools were added. Commands such as `jq` aren't in it.
+To get them, [switch your launch template to a newer image](#switch-a-launch-template-to-a-new-image).
+{% /aside %}
+
+## Image contents
+
+Both images contain the same tools.
+`ubuntu24.04-node24.22-v3` is built on Ubuntu 24.04 and `ubuntu26.04-node24.22-v2` on Ubuntu 26.04.
+Versions are listed where the image pins one.
+Every other package comes from the apt repository of that Ubuntu release, so its version follows the release.
+
+Steps run as the `workflows` user in `/home/workflows/workspace`.
+The `workflows` user has passwordless `sudo`.
+
+### Node.js and package managers
+
+- Node.js 24.22.1, installed with nvm, and the npm that ships with it
+- corepack, enabled
+- pnpm 10
+- Yarn 1.22.22 (Yarn classic), so `yarn` outside a project runs Yarn 1 without a download
+- `bun` and `bunx` 1.4.5
+
+### Languages and runtimes
+
+- Go 1.26
+- OpenJDK 17
+- Python 3, with `python` pointing to `python3`, plus `pip`, `pipx`, `venv`, and the headers that `pip` needs to build C extensions
+- gcc, g++, and make
+- PowerShell 7.6.10 (`pwsh`)
+
+`pip install` works outside a virtual environment, because `/etc/pip.conf` sets `break-system-packages = true`.
+`/home/workflows/.local/bin` is on `PATH`, so commands from `pip install --user` and `pipx install` are found.
+
+### Browsers
+
+- Google Chrome, on amd64 machines only
+- Xvfb and the system libraries Cypress and Playwright need
+
+The images don't include the Playwright or Cypress browser downloads.
+The `chromium-browser` and `firefox` packages are installed, but on Ubuntu 24.04 and later they're transition packages for snaps, and their commands don't run.
+
+### Command-line tools
+
+| Group               | Commands                                                                                                    |
+| ------------------- | ----------------------------------------------------------------------------------------------------------- |
+| JSON and YAML       | `jq`, `yq` 4.54.3 (the mikefarah `yq`)                                                                      |
+| Git                 | `git`, `git-lfs`, `gh` (GitHub CLI)                                                                         |
+| Archives            | `zip`, `unzip`, `xz`, `zstd`, `bzip2`, `lz4`, `pigz`, `brotli`, `7z`                                        |
+| Shell utilities     | `file`, `tree`, `/usr/bin/time`, `parallel`, `shellcheck`, `aria2c`                                         |
+| Network             | `curl`, `wget`, `rsync`, `ssh`, `dig`, `ping`, `nc` (OpenBSD netcat), `netstat`, `ip`                       |
+| Build               | `autoconf`, `automake`, `libtoolize`, `pkg-config`, `sqlite3`, and the OpenSSL, SQLite, and libyaml headers |
+| Python              | `python`, `pip`, `pipx`, `python -m venv`                                                                   |
+| System              | `sudo`, `gpg`, the `en_US.UTF-8` locale (generated, not set as the default), and time zone data (`tzdata`)  |
+| Media               | `ffmpeg`                                                                                                    |
+| Docker              | Docker CLI 28.3.1 (`docker`) with the Compose and Buildx plugins                                            |
+| JavaScript runtimes | `node`, `bun`, `bunx`                                                                                       |
+
+On the Ubuntu 26.04 image, `7z` comes from the `7zip` package and `dig` from `bind9-dnsutils`.
+On Ubuntu 24.04 they come from `p7zip-full` and `dnsutils`.
+
+The Docker CLI needs a Docker daemon to build or run containers.
+Docker-in-Docker runs on a [dedicated compute cluster](/docs/kb/dedicated-compute-cluster).
+
+## Install other tools
+
+The `workflows` user has passwordless `sudo`, so a step can install any Ubuntu package with `sudo apt-get install`.
+The images set debconf to noninteractive, so a package that asks configuration questions during install, such as `tzdata`, installs with its defaults instead of waiting for input.
+
+Put setup steps in `init-steps`, either the job's own `init-steps` or those of every launch template the job and its workers use.
+By default, workers run a job's inline `init-steps` too.
+Workers don't run the job's `steps`.
+A tool installed in a job step exists only on the main job's machine, and tasks that Nx Cloud sends to workers can't find it.
+
+```yaml
+# .nx/pipelines/ci.yaml
+launch-templates:
+  linux-medium-tools:
+    resource-class: 'docker_linux_amd64/medium'
+    image: 'ubuntu24.04-node24.22-v3'
+    init-steps:
+      - name: Checkout
+        uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml'
+      - name: Install extra packages
+        script: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends protobuf-compiler
+```
+
+### Reusable install steps
+
+The [`nx-cloud-workflows` repository](https://github.com/nrwl/nx-cloud-workflows/tree/main/workflow-steps) has steps that install toolchains:
+
+| Step                      | What it installs                                                                                                                                                                                                                       |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `install-node`            | A Node.js version with nvm, from the `node_version` input, an `.nvmrc` file, or `volta.node` in `package.json`, in that order                                                                                                          |
+| `install-mise`            | mise, then the tools in `mise.toml` or in the `tools` input                                                                                                                                                                            |
+| `install-rust-if-present` | rustup and cargo, when the repository tracks a `Cargo.toml`, `Cargo.lock`, or `rust-toolchain.toml` in any directory. Installs the toolchain each `rust-toolchain.toml` names                                                          |
+| `install-java-if-present` | Java through mise, when the repository tracks a `build.gradle`, `build.gradle.kts`, `settings.gradle`, `settings.gradle.kts`, or `pom.xml` in any directory. Defaults to Java 21. Skips when the workspace root has a mise config file |
+
+The `if-present` steps look for their files, so put them after checkout:
+
+```yaml
+# .nx/pipelines/ci.yaml
+launch-templates:
+  linux-medium-jvm-rust:
+    resource-class: 'docker_linux_amd64/medium'
+    image: 'ubuntu24.04-node24.22-v3'
+    init-steps:
+      - name: Checkout
+        uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml'
+      - name: Install Rust (if Rust project)
+        uses: 'nrwl/nx-cloud-workflows/v6.1/workflow-steps/install-rust-if-present/main.yaml'
+      - name: Install Java (if JVM project)
+        uses: 'nrwl/nx-cloud-workflows/v6.1/workflow-steps/install-java-if-present/main.yaml'
+```
+
+## Tools not included
+
+The images leave out these tools because of their size:
+
+- AWS CLI: use the `install-aws-cli` step, as shown in [AWS CLI setup](/docs/kb/launch-template-examples#aws-cli).
+- Google Cloud CLI: follow the [Google Cloud CLI install guide](https://docs.cloud.google.com/sdk/docs/install-sdk) for Debian and Ubuntu.
+- Azure CLI: follow the [Azure CLI install guide for Linux](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli-linux).
+- kubectl: follow the [kubectl install guide for Linux](https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/).
+- Helm: follow the [Helm install guide](https://helm.sh/docs/intro/install/).
+
+Run each install in an `init-steps` script, with `sudo` where the guide uses it, as in [install other tools](#install-other-tools).
+Language toolchains beyond the ones listed in [image contents](#image-contents), such as Rust, aren't included either.
+Install them with `install-mise` or one of the `if-present` steps.
+
+## Switch a launch template to a new image
+
+Set `image` in your launch template to `ubuntu24.04-node24.22-v3` or `ubuntu26.04-node24.22-v2`.
+Pick the image for the Ubuntu release your steps need.
+
+To keep a pre-built template's name and steps, copy it from the [pre-built templates](https://github.com/nrwl/nx-cloud-workflows/blob/main/launch-templates/linux.yaml) into `.nx/pipelines/ci.yaml` and change `image`.
+A template defined in `ci.yaml` is used instead of a pre-built template with the same name.
+
+```yaml
+# .nx/pipelines/ci.yaml
+launch-templates:
+  linux-medium-js:
+    resource-class: 'docker_linux_amd64/medium'
+    image: 'ubuntu24.04-node24.22-v3'
+    init-steps:
+      - name: Checkout
+        uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml'
+      # ...the rest of the init-steps from the pre-built linux-medium-js template
+```
+
+Jobs and workers that name `linux-medium-js` then start from the new image.
+
+A job can also set its machine inline, with `resource-class`, `image`, and `init-steps` in place of `runs-on`.
+Set `image` on the job, and its workers start from the same image and run the same `init-steps`, unless the job's `workers` names another launch template.
+
+```yaml
+# .nx/pipelines/ci.yaml
+jobs:
+  main:
+    resource-class: 'docker_linux_amd64/medium'
+    image: 'ubuntu24.04-node24.22-v3'
+    init-steps:
+      - name: Checkout
+        uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml'
+    workers: 3
+    steps:
+      - run: npx nx affected -t lint test build
+```

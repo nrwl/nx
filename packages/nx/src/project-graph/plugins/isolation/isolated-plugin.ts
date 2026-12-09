@@ -11,7 +11,11 @@ import {
   withTrustedBerryBinFolders,
 } from '../../../daemon/client/daemon-environment';
 import { serverLogger } from '../../../daemon/logger';
-import { sandboxSocketHint } from '../../../daemon/sandbox-socket-hint';
+import {
+  sandboxSocketHint,
+  type RefusedSocketOperation,
+} from '../../../daemon/sandbox-socket-hint';
+import { isPermissionDenied } from '../../../utils/permission-errors';
 import { SOCKET_REFUSED_EXIT_CODE } from '../../../utils/socket-refused-exit-code';
 import { getPluginOsSocketPath } from '../../../daemon/socket-utils';
 import {
@@ -130,7 +134,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   private readonly pluginPath: string;
   private readonly shouldRegisterTSTranspiler: boolean;
 
-  private lifecycle: PluginLifecycleManager;
+  private lifecycle: PluginLifecycleManager | undefined;
+  private workerHooks = new Set<Hook>();
   private exitHandler:
     | ((code: number | null, signal: NodeJS.Signals | null) => void)
     | null = null;
@@ -193,7 +198,12 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   }
 
   private async spawnAndConnect(): Promise<LoadResultPayload> {
-    const { worker, socket } = await startPluginWorker(this.name);
+    const { worker, socket } = await startPluginWorker(
+      this.name,
+      this.root,
+      this.pluginPath,
+      this.shouldRegisterTSTranspiler
+    );
     this.worker = worker;
     this.socket = socket;
 
@@ -222,7 +232,13 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       })
     );
 
-    return this.sendLoadMessage();
+    const loadSentAt = performance.now();
+    return this.sendLoadMessage().finally(() =>
+      performance.measure(`load-plugin-worker:${this.name}`, {
+        start: loadSentAt,
+        end: performance.now(),
+      })
+    );
   }
 
   /**
@@ -286,7 +302,9 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       });
     }
 
-    await this._connectPromise;
+    // A respawn reloads the plugin under the current env, which can drop
+    // hooks, as NX_GRADLE_DISABLE=true does.
+    this.workerHooks = new Set(offeredHooks(await this._connectPromise));
   }
 
   private handleSocketData = (raw: Buffer) => {
@@ -354,6 +372,9 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         },
       });
 
+      if (!this.socket) {
+        throw new Error('The plugin worker socket is not connected');
+      }
       sendMessageOverSocket(this.socket, {
         type: 'load',
         payload: {
@@ -374,26 +395,26 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     (this as { include?: string[] }).include = loadResult.include;
     (this as { exclude?: string[] }).exclude = loadResult.exclude;
 
-    const registeredHooks: Hook[] = hooks(
-      loadResult.createNodesPattern && 'createNodes',
-      loadResult.hasCreateDependencies && 'createDependencies',
-      loadResult.hasCreateMetadata && 'createMetadata',
-      loadResult.hasPreTasksExecution && 'preTasksExecution',
-      loadResult.hasPostTasksExecution && 'postTasksExecution'
-    );
+    const registeredHooks = offeredHooks(loadResult);
+    this.workerHooks = new Set(registeredHooks);
 
-    this.lifecycle = new PluginLifecycleManager(registeredHooks);
+    const lifecycle = new PluginLifecycleManager(registeredHooks);
+    this.lifecycle = lifecycle;
 
     const shutdown = (hookName: Hook) => this.shutdownIfInactive(hookName);
     const wrap = <TArgs extends unknown[], TReturn>(
       hook: Hook,
-      hookFn: (...args: TArgs) => Promise<TReturn>
+      hookFn: (...args: TArgs) => Promise<TReturn>,
+      withdrawn: () => TReturn
     ) =>
-      this.lifecycle.wrapHook(
+      lifecycle.wrapHook(
         hook,
         async (...args: TArgs) => {
           await this.ensureAlive();
           try {
+            if (!this.workerHooks.has(hook)) {
+              return withdrawn();
+            }
             return await hookFn(...args);
           } finally {
             // A released plugin still answers, then shuts its worker straight back down.
@@ -408,77 +429,97 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     if (loadResult.createNodesPattern) {
       (this as { createNodes: IsolatedPlugin['createNodes'] }).createNodes = [
         loadResult.createNodesPattern,
-        wrap('createNodes', async (configFiles, ctx) => {
-          const result = await this.sendRequest('createNodes', {
-            configFiles,
-            context: ctx,
-          });
-          if (result.success === false) {
-            throw result.error;
-          }
-          return result.result;
-        }),
+        wrap(
+          'createNodes',
+          async (configFiles, ctx) => {
+            const result = await this.sendRequest('createNodes', {
+              configFiles,
+              context: ctx,
+            });
+            if (result.success === false) {
+              throw result.error;
+            }
+            return result.result;
+          },
+          () => []
+        ),
       ];
     }
 
     if (loadResult.hasCreateDependencies) {
       (
         this as { createDependencies: IsolatedPlugin['createDependencies'] }
-      ).createDependencies = wrap('createDependencies', async (ctx) => {
-        const result = await this.sendRequest('createDependencies', {
-          context: ctx,
-        });
-        if (result.success === false) {
-          throw result.error;
-        }
-        return result.dependencies;
-      });
+      ).createDependencies = wrap(
+        'createDependencies',
+        async (ctx) => {
+          const result = await this.sendRequest('createDependencies', {
+            context: ctx,
+          });
+          if (result.success === false) {
+            throw result.error;
+          }
+          return result.dependencies;
+        },
+        () => []
+      );
     }
 
     if (loadResult.hasCreateMetadata) {
       (
         this as { createMetadata: IsolatedPlugin['createMetadata'] }
-      ).createMetadata = wrap('createMetadata', async (graph, ctx) => {
-        const result = await this.sendRequest('createMetadata', {
-          graph,
-          context: ctx,
-        });
-        if (result.success === false) {
-          throw result.error;
-        }
-        return result.metadata;
-      });
+      ).createMetadata = wrap(
+        'createMetadata',
+        async (graph, ctx) => {
+          const result = await this.sendRequest('createMetadata', {
+            graph,
+            context: ctx,
+          });
+          if (result.success === false) {
+            throw result.error;
+          }
+          return result.metadata;
+        },
+        () => ({})
+      );
     }
 
     if (loadResult.hasPreTasksExecution) {
       (
         this as { preTasksExecution: IsolatedPlugin['preTasksExecution'] }
-      ).preTasksExecution = wrap('preTasksExecution', async (context) => {
-        const result = await this.sendRequest('preTasksExecution', {
-          context,
-        });
-        if (result.success === false) {
-          throw result.error;
-        }
-        return result.mutations;
-      });
+      ).preTasksExecution = wrap(
+        'preTasksExecution',
+        async (context) => {
+          const result = await this.sendRequest('preTasksExecution', {
+            context,
+          });
+          if (result.success === false) {
+            throw result.error;
+          }
+          return result.mutations;
+        },
+        () => ({})
+      );
     }
 
     if (loadResult.hasPostTasksExecution) {
       (
         this as { postTasksExecution: IsolatedPlugin['postTasksExecution'] }
-      ).postTasksExecution = wrap('postTasksExecution', async (context) => {
-        const result = await this.sendRequest('postTasksExecution', {
-          context: stubTerminalOutputs(context),
-        });
-        if (result.success === false) {
-          throw result.error;
-        }
-      });
+      ).postTasksExecution = wrap(
+        'postTasksExecution',
+        async (context) => {
+          const result = await this.sendRequest('postTasksExecution', {
+            context: stubTerminalOutputs(context),
+          });
+          if (result.success === false) {
+            throw result.error;
+          }
+        },
+        () => undefined
+      );
     }
 
     // Shut down immediately if no graph phase hooks
-    if (this.lifecycle.shouldShutdownImmediately()) {
+    if (lifecycle.shouldShutdownImmediately()) {
       this.shutdown();
     }
   }
@@ -528,6 +569,9 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         },
       });
 
+      if (!this.socket) {
+        throw new Error('The plugin worker socket is not connected');
+      }
       sendMessageOverSocket(this.socket, {
         type,
         payload,
@@ -620,8 +664,10 @@ export class IsolatedPlugin implements LoadedNxPlugin {
           const { getProcessMetricsService } = await require(
             require.resolve('../../../tasks-runner/process-metrics-service')
           );
+          const pid = this.worker?.pid;
+          if (!pid) return;
           getProcessMetricsService().registerMainCliSubprocess(
-            this.worker.pid,
+            pid,
             `${this.name}${this.index !== undefined ? ` (${this.index})` : ''}`
           );
         }
@@ -634,6 +680,10 @@ export class IsolatedPlugin implements LoadedNxPlugin {
 
 // --- Worker Spawning Utilities ---
 
+declare global {
+  var nxPluginWorkerCount: number;
+}
+
 global.nxPluginWorkerCount ??= 0;
 
 export function getPluginWorkerSocketId(): string {
@@ -643,7 +693,12 @@ export function getPluginWorkerSocketId(): string {
   )}`;
 }
 
-async function startPluginWorker(name: string) {
+async function startPluginWorker(
+  name: string,
+  root: string,
+  pluginPath: string,
+  shouldRegisterTSTranspiler: boolean
+) {
   performance.mark(`start-plugin-worker:${name}`);
 
   const isWorkerTypescript = path.extname(__filename) === '.ts';
@@ -674,6 +729,7 @@ async function startPluginWorker(name: string) {
   // enforces.
   const ipcPath = getPluginOsSocketPath(getPluginWorkerSocketId());
 
+  performance.mark(`spawn-plugin-worker:${name}`);
   const worker = spawn(
     process.execPath,
     [
@@ -682,21 +738,44 @@ async function startPluginWorker(name: string) {
       ...getPluginResolveConditionNodeArgs(),
       // swc transpiles without type-checking: ~7x faster to boot, and this is
       // paid once per worker spawn.
-      ...(isWorkerTypescript ? ['--require', '@swc-node/register'] : []),
+      //
+      // Resolve the register hook to an absolute path: the worker is spawned
+      // with `cwd: root` (the workspace root), and node resolves a bare
+      // `--require` specifier relative to the child's cwd. A workspace root
+      // without a hoisted `node_modules/@swc-node/register` (e.g. temp/virtual
+      // test workspaces) would otherwise fail with "Cannot find module
+      // '@swc-node/register'" and the worker would exit before connecting.
+      ...(isWorkerTypescript
+        ? ['--require', require.resolve('@swc-node/register')]
+        : []),
       workerPath,
       ipcPath,
       name,
       // The host's root. The worker validates against this rather than re-resolving,
       // so the two agree by construction.
       workspaceRoot,
+      // Enough for the worker to start importing the plugin module before we
+      // connect. The plugin's configuration is deliberately NOT passed here:
+      // `PluginConfiguration.options` is arbitrary user JSON from nx.json, and
+      // a command line is readable by any local user via `ps -ww` (and would be
+      // recorded verbatim into the NX_PERF_LOGGING report). It stays on the
+      // socket, in the `load` message.
+      pluginPath,
+      shouldRegisterTSTranspiler ? '1' : '0',
     ],
     {
       stdio: ['ignore', 'pipe', 'pipe'],
       env,
+      cwd: root,
       detached: true,
       shell: false,
       windowsHide: true,
     }
+  );
+
+  performance.measure(
+    `spawn-plugin-worker:${name}`,
+    `spawn-plugin-worker:${name}`
   );
 
   logger.verbose(
@@ -737,6 +816,7 @@ export async function connectToWorker(
 ): Promise<Socket> {
   const abortController = new AbortController();
   let earlyExitError: Error | null = null;
+  let connectRefusal: NodeJS.ErrnoException | undefined;
 
   // If the worker exits before we connect, abort polling immediately
   // rather than burning through attempts against a dead socket.
@@ -744,8 +824,7 @@ export async function connectToWorker(
     if (!abortController.signal.aborted) {
       // The worker sets this code only after an EPERM/EACCES on its own bind,
       // so it is proof of a refusal rather than an inference from the
-      // environment — the only evidence available under an agent whose sandbox
-      // sets no variable `isSandbox()` reads.
+      // environment.
       const refused = code === SOCKET_REFUSED_EXIT_CODE;
       earlyExitError = markWorkerStartupFailure(
         new Error(
@@ -761,7 +840,7 @@ export async function connectToWorker(
               : []),
           ].join('\n')
         ),
-        refused
+        refused ? 'bind' : undefined
       );
       abortController.abort();
     }
@@ -769,6 +848,14 @@ export async function connectToWorker(
 
   const socket = await waitForSocketConnection(ipcPath, {
     signal: abortController.signal,
+    // Some sandboxes allow the worker's bind and refuse this connect, and
+    // retrying cannot change that answer.
+    onConnectError: (error) => {
+      if (isPermissionDenied(error)) {
+        connectRefusal = error;
+        return true;
+      }
+    },
   });
 
   if (socket) {
@@ -778,6 +865,23 @@ export async function connectToWorker(
       `[isolated-plugin] connected to worker for "${name}" (pid: ${worker.pid})`
     );
     return socket;
+  }
+
+  if (connectRefusal) {
+    // Left running, the worker reports its connect timeout into whatever this
+    // process prints by then. A refused signal leaves it to that timeout.
+    try {
+      worker.kill();
+    } catch {}
+    throw markWorkerStartupFailure(
+      new Error(
+        [
+          `The operating system refused the connection to the plugin worker for "${name}" (${connectRefusal.message}).`,
+          ...sandboxSocketHint({ certain: true, operation: 'connect' }),
+        ].join('\n')
+      ),
+      'connect'
+    );
   }
 
   if (earlyExitError) {
@@ -799,7 +903,9 @@ export const PLUGIN_WORKER_STARTUP_FAILURE = Symbol.for(
 );
 
 /**
- * Set when the worker exited with the socket-refused code. Narrower than
+ * Set to the refused call when the operating system refused the worker's
+ * socket: `'bind'` for the worker's bind (its socket-refused exit code), or
+ * `'connect'` for our connect. Narrower than
  * {@link PLUGIN_WORKER_STARTUP_FAILURE}, which covers every way a worker can
  * fail to come up, and is what lets the caller degrade on a refusal without
  * also degrading for an OOM kill or a broken install.
@@ -828,20 +934,54 @@ export function describeWorkerExit(
   return '(no exit code or signal reported)';
 }
 
-function markWorkerStartupFailure(error: Error, refused = false): Error {
+type WorkerStartupFailureMarks = {
+  [PLUGIN_WORKER_STARTUP_FAILURE]?: boolean;
+  [PLUGIN_WORKER_SOCKET_REFUSED]?: RefusedSocketOperation;
+};
+
+function markWorkerStartupFailure(
+  error: Error & WorkerStartupFailureMarks,
+  refused?: RefusedSocketOperation
+): Error {
   error[PLUGIN_WORKER_STARTUP_FAILURE] = true;
   if (refused) {
-    error[PLUGIN_WORKER_SOCKET_REFUSED] = true;
+    error[PLUGIN_WORKER_SOCKET_REFUSED] = refused;
   }
   return error;
 }
 
 export function isPluginWorkerStartupFailure(error: unknown): boolean {
-  return Boolean(error?.[PLUGIN_WORKER_STARTUP_FAILURE]);
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    PLUGIN_WORKER_STARTUP_FAILURE in error &&
+    Boolean(error[PLUGIN_WORKER_STARTUP_FAILURE])
+  );
 }
 
 export function isPluginWorkerSocketRefusal(error: unknown): boolean {
-  return Boolean(error?.[PLUGIN_WORKER_SOCKET_REFUSED]);
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    PLUGIN_WORKER_SOCKET_REFUSED in error &&
+    Boolean(error[PLUGIN_WORKER_SOCKET_REFUSED])
+  );
+}
+
+export function getRefusedSocketOperation(
+  error: unknown
+): RefusedSocketOperation | undefined {
+  if (
+    typeof error !== 'object' ||
+    error === null ||
+    !(PLUGIN_WORKER_SOCKET_REFUSED in error)
+  ) {
+    return undefined;
+  }
+  const operation = error[PLUGIN_WORKER_SOCKET_REFUSED];
+  return operation === 'bind' || operation === 'connect'
+    ? operation
+    : undefined;
 }
 
 function getTypeName(u: unknown): string {
@@ -908,6 +1048,16 @@ type Falsy = false | 0 | '' | null | undefined | 0n;
 
 function hooks(...array: Array<Hook | Falsy>): Array<Hook> {
   return array.filter((v): v is Hook => !!v);
+}
+
+function offeredHooks(loadResult: LoadResultPayload): Hook[] {
+  return hooks(
+    loadResult.createNodesPattern && 'createNodes',
+    loadResult.hasCreateDependencies && 'createDependencies',
+    loadResult.hasCreateMetadata && 'createMetadata',
+    loadResult.hasPreTasksExecution && 'preTasksExecution',
+    loadResult.hasPostTasksExecution && 'postTasksExecution'
+  );
 }
 
 // When the host process is the daemon, broadcast the log notification

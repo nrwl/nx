@@ -67,12 +67,15 @@ fn detect_editor(env_map: HashMap<String, String>) -> SupportedEditor {
                 return SupportedEditor::Cursor;
             } else if vscode_git_var_lowercase.contains("windsurf") {
                 return SupportedEditor::Windsurf;
-            } else {
-                return term_editor;
             }
-        } else {
-            return term_editor;
         }
+
+        // VS Code releases are 1.x; forks that reuse TERM_PROGRAM=vscode report their own version.
+        if get_env_var("TERM_PROGRAM_VERSION", &env_map).is_some_and(|v| !v.starts_with("1.")) {
+            return SupportedEditor::Unknown;
+        }
+
+        return term_editor;
     }
 
     SupportedEditor::Unknown
@@ -245,6 +248,26 @@ mod tests {
             "some/path/with/no/matching/editor".to_string(),
         );
         assert_eq!(detect_editor(test_env), SupportedEditor::Unknown);
+    }
+
+    #[test]
+    fn test_vscode_fork_with_own_version_is_unknown() {
+        let mut test_env = HashMap::new();
+        test_env.insert("TERM_PROGRAM".to_string(), "vscode".to_string());
+        test_env.insert("TERM_PROGRAM_VERSION".to_string(), "3.7.12".to_string());
+        assert_eq!(detect_editor(test_env), SupportedEditor::Unknown);
+    }
+
+    #[test]
+    fn test_detect_cursor_via_askpass_with_own_version() {
+        let mut test_env = HashMap::new();
+        test_env.insert("TERM_PROGRAM".to_string(), "vscode".to_string());
+        test_env.insert("TERM_PROGRAM_VERSION".to_string(), "3.7.12".to_string());
+        test_env.insert(
+            "VSCODE_GIT_ASKPASS_NODE".to_string(),
+            "some/path/with/cursor/in/it".to_string(),
+        );
+        assert_eq!(detect_editor(test_env), SupportedEditor::Cursor);
     }
 
     #[test]

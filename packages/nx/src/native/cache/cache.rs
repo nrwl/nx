@@ -14,13 +14,14 @@ use crate::native::cache::expand_outputs::{
     outputs_below_a_link,
 };
 use crate::native::cache::file_ops::{
-    copy_and_list, copy_outputs_into_workspace, find_link_leaving_output,
+    copy_and_list, copy_outputs_into_workspace, find_link_leaving_workspace, outputs_to_copy,
 };
 use crate::native::db::connection::NxDbConnection;
 use crate::native::pseudo_terminal::strip_queries::strip_queries;
 use crate::native::utils::Normalize;
 use crate::native::workspace::outputs_tracking::OutputFile;
 use napi::bindgen_prelude::External;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// What `put` copied into the cache.
@@ -63,8 +64,8 @@ const BATCH_OUTPUT_MIN_EVICTION_AGE: Duration = Duration::from_secs(60 * 60);
 /// task hash, since one worker produces one log and the hash of any task in
 /// it is still preliminary while it runs. Mirrored by
 /// `batchOutputPathForKey` in tasks-runner/cache.ts, which writes them.
-fn batch_outputs_path(cache_path: &str) -> PathBuf {
-    PathBuf::from(cache_path).join("batchOutputs")
+fn batch_outputs_path(cache_path: &Path) -> PathBuf {
+    cache_path.join("batchOutputs")
 }
 
 /// A free function, not a method: `BatchProcess` writes these logs whichever
@@ -89,7 +90,7 @@ fn batch_outputs_path(cache_path: &str) -> PathBuf {
 /// last-write, not creation, so a batch silent through a long quiet phase is
 /// not protected.
 #[napi]
-pub fn sweep_batch_outputs(cache_path: String) -> anyhow::Result<()> {
+pub fn sweep_batch_outputs(cache_path: PathBuf) -> anyhow::Result<()> {
     sweep_batch_outputs_with(
         &batch_outputs_path(&cache_path),
         SystemTime::now(),
@@ -206,14 +207,18 @@ pub struct NxCache {
     db: Arc<Mutex<NxDbConnection>>,
     link_task_details: bool,
     max_cache_size: i64,
+    /// Bytes that can still be recorded before the cache could pass
+    /// `max_cache_size`, as last measured. Starts at zero, so the first record
+    /// measures.
+    headroom: AtomicI64,
 }
 
 #[napi]
 impl NxCache {
     #[napi(constructor)]
     pub fn new(
-        workspace_root: String,
-        cache_path: String,
+        workspace_root: PathBuf,
+        cache_path: PathBuf,
         #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] db_connection: &External<
             Arc<Mutex<NxDbConnection>>,
         >,
@@ -221,8 +226,6 @@ impl NxCache {
         link_task_details: Option<bool>,
         max_cache_size: Option<i64>,
     ) -> anyhow::Result<Self> {
-        let cache_path = PathBuf::from(&cache_path);
-
         create_dir_all(&cache_path)?;
         create_dir_all(cache_path.join("terminalOutputs"))?;
 
@@ -230,11 +233,12 @@ impl NxCache {
 
         let r = Self {
             db: Arc::clone(db_connection),
-            workspace_root: PathBuf::from(workspace_root),
+            workspace_root,
             cache_directory: cache_path.to_normalized_string(),
             cache_path,
             link_task_details: link_task_details.unwrap_or(true),
             max_cache_size,
+            headroom: AtomicI64::new(0),
         };
 
         r.setup()?;
@@ -280,7 +284,7 @@ impl NxCache {
     }
 
     #[napi]
-    pub fn get(&mut self, hash: String) -> anyhow::Result<Option<CachedResult>> {
+    pub fn get(&self, hash: String) -> anyhow::Result<Option<CachedResult>> {
         let start = Instant::now();
         trace!("GET {}", &hash);
 
@@ -318,7 +322,7 @@ impl NxCache {
     #[napi]
     /// Batch version of get() that fetches multiple cache entries in a single
     /// SQL query and reads terminal output files in parallel via Rayon.
-    pub fn get_batch(&mut self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>> {
+    pub fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>> {
         let start = Instant::now();
         if hashes.is_empty() {
             return Ok(vec![]);
@@ -436,7 +440,7 @@ impl NxCache {
 
     #[napi]
     pub fn put(
-        &mut self,
+        &self,
         hash: String,
         terminal_output: String,
         outputs: Vec<String>,
@@ -486,7 +490,7 @@ impl NxCache {
         // Copy the outputs to the cache
         let mut copied_files = 0;
         let mut written = vec![];
-        for expanded_output in expanded_outputs.iter() {
+        for expanded_output in outputs_to_copy(&self.workspace_root, &expanded_outputs) {
             let p = self.workspace_root.join(expanded_output);
             if p.exists() {
                 let cached_outputs_dir = task_dir.join(expanded_output);
@@ -517,7 +521,7 @@ impl NxCache {
 
     /// Restores and records a result fetched from a remote cache, returning
     /// its terminal output as stored for replay. Returns `None`, discarding
-    /// the artifact, when it holds a link that leaves the output it sits in.
+    /// the artifact, when its outputs hold a link that leaves the workspace.
     #[napi]
     pub fn apply_remote_cache_results(
         &self,
@@ -537,7 +541,7 @@ impl NxCache {
         if let Some(outputs) = outputs.filter(|outputs| !outputs.is_empty()) {
             let outputs_path = Path::new(&result.outputs_path);
             let normalized = normalize_outputs(&self.workspace_root, outputs.clone())?;
-            if let Some(link) = find_link_leaving_output(outputs_path, &normalized)? {
+            if let Some(link) = find_link_leaving_workspace(outputs_path, &normalized)? {
                 debug!("Discarding remote cache artifact {}: {:?}", &hash, link);
                 remove_items(&[self.cache_path.join(&hash)])?;
                 return Ok(None);
@@ -572,7 +576,7 @@ impl NxCache {
     /// demoted with its `<cacheDir>/<hash>` directory still on disk.
     #[napi]
     pub fn record_terminal_outputs(
-        &mut self,
+        &self,
         records: Vec<TerminalOutputRecord>,
     ) -> anyhow::Result<()> {
         if records.is_empty() {
@@ -608,10 +612,7 @@ impl NxCache {
             })?;
         }
 
-        if self.max_cache_size != 0 {
-            self.ensure_cache_size_within_limit()?;
-        }
-        Ok(())
+        self.count_recorded_bytes(records.iter().map(|r| r.size).sum())
     }
 
     fn get_task_outputs_path_internal(&self, hash: &str) -> PathBuf {
@@ -634,10 +635,19 @@ impl NxCache {
              ON CONFLICT(hash) DO UPDATE SET code = excluded.code, size = excluded.size, is_cache_entry = TRUE, created_at = CURRENT_TIMESTAMP, accessed_at = CURRENT_TIMESTAMP",
             params![hash, code, size],
         )?;
-        if self.max_cache_size != 0 {
-            self.ensure_cache_size_within_limit()?
+        self.count_recorded_bytes(size)
+    }
+
+    /// Measures the cache only once `size` more bytes could carry it past
+    /// `max_cache_size`.
+    fn count_recorded_bytes(&self, size: i64) -> anyhow::Result<()> {
+        if self.max_cache_size == 0 {
+            return Ok(());
         }
-        Ok(())
+        if self.headroom.fetch_sub(size, Ordering::Relaxed) - size > 0 {
+            return Ok(());
+        }
+        self.ensure_cache_size_within_limit()
     }
 
     #[napi]
@@ -670,37 +680,61 @@ impl NxCache {
         let buffer_amount = (0.1 * user_specified_max_cache_size as f64) as i64;
         let target_cache_size = user_specified_max_cache_size - buffer_amount;
 
-        let full_cache_size = self.get_cache_size()?;
-        if user_specified_max_cache_size < full_cache_size {
-            let mut cache_size = full_cache_size;
-            let db = self.db.lock().unwrap();
-            let mut stmt = db.prepare(
-                "SELECT hash, size FROM cache_outputs ORDER BY accessed_at ASC LIMIT 100",
-            )?;
-            'outer: while cache_size > target_cache_size {
-                let rows = stmt.query_map([], |r| {
-                    let hash: String = r.get(0)?;
-                    let size: i64 = r.get(1)?;
-                    Ok((hash, size))
-                })?;
-                for row in rows {
-                    if let Ok((hash, size)) = row {
-                        cache_size -= size;
-                        db.execute("DELETE FROM cache_outputs WHERE hash = ?1", params![hash])?;
-                        // Both paths, matching remove_old_cache_records. Dropping
-                        // the row without the terminal output file would strand
-                        // that file with nothing left to point the GC at it.
-                        remove_items(&[
-                            self.cache_path.join(&hash),
-                            self.get_task_outputs_path_internal(&hash),
-                        ])?;
-                    }
-                    // We've deleted enough cache entries to be under the
-                    // target cache size, stop looking for more.
-                    if cache_size < target_cache_size {
-                        break 'outer;
+        let cache_size = self.get_cache_size()?;
+        if cache_size <= user_specified_max_cache_size {
+            self.headroom.store(
+                user_specified_max_cache_size - cache_size,
+                Ordering::Relaxed,
+            );
+            return Ok(());
+        }
+        let mut db = self.db.lock().unwrap();
+        loop {
+            // Size, batch and delete under one write lock, so caches sharing the
+            // db never choose the same entries or count space another freed.
+            let (evicted, cache_size) = db.transaction_immediate(|conn| {
+                let mut cache_size: i64 = conn.query_row(
+                    "SELECT COALESCE(SUM(size), 0) FROM cache_outputs",
+                    [],
+                    |r| r.get(0),
+                )?;
+                let mut evicted = Vec::new();
+                if cache_size <= target_cache_size {
+                    return Ok((evicted, cache_size));
+                }
+                let oldest = conn
+                    .prepare(
+                        "SELECT hash, size FROM cache_outputs ORDER BY accessed_at ASC LIMIT 100",
+                    )?
+                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                for (hash, size) in oldest {
+                    cache_size -= size;
+                    evicted.push(hash);
+                    if cache_size <= target_cache_size {
+                        break;
                     }
                 }
+                for hash in &evicted {
+                    conn.execute("DELETE FROM cache_outputs WHERE hash = ?1", params![hash])?;
+                }
+                Ok((evicted, cache_size))
+            })?;
+            if evicted.is_empty() {
+                self.headroom.store(
+                    user_specified_max_cache_size - cache_size,
+                    Ordering::Relaxed,
+                );
+                break;
+            }
+            // Both paths, matching remove_old_cache_records. Dropping the row
+            // without the terminal output file would strand that file with
+            // nothing left to point the GC at it.
+            for hash in &evicted {
+                remove_items(&[
+                    self.cache_path.join(hash),
+                    self.get_task_outputs_path_internal(hash),
+                ])?;
             }
         }
         Ok(())
@@ -725,12 +759,20 @@ impl NxCache {
         cached_result: CachedResult,
         outputs: Vec<String>,
     ) -> anyhow::Result<(i64, Option<Vec<OutputFile>>)> {
+        let restore_start = crate::native::profiler::start();
         let outputs_path = Path::new(&cached_result.outputs_path);
 
         let outputs = normalize_outputs(&self.workspace_root, outputs)?;
         let literal = all_literal(&outputs);
         let expanded_outputs = _expand_outputs(outputs_path, outputs.clone())?;
         ensure_negated_outputs_kept(&self.workspace_root, &outputs, &expanded_outputs)?;
+
+        if expanded_outputs.is_empty() {
+            crate::native::profiler::record("cache::copy_files_from_cache", restore_start);
+            // Nothing was copied, so the workspace may still hold output files
+            // this call never looked at. `None` keeps the caller globbing.
+            return Ok((0, None));
+        }
 
         trace!(
             "Restoring {} outputs from cache {:?} -> {:?}",
@@ -757,6 +799,7 @@ impl NxCache {
             present.sort();
             restored == present
         };
+        crate::native::profiler::record("cache::copy_files_from_cache", restore_start);
         Ok((size, exact.then_some(files)))
     }
 
@@ -783,7 +826,9 @@ impl NxCache {
 
         remove_items(&outdated_cache)?;
 
-        Ok(())
+        // Whatever the headroom says, since other processes sharing the cache
+        // write without moving it.
+        self.ensure_cache_size_within_limit()
     }
 
     /// Stop counting a row whose `<cacheDir>/<hash>` directory is gone as a
@@ -884,8 +929,8 @@ impl NxCache {
 /// and CacheDelete round trips per mount on the thread that is about to run
 /// tasks, and those stall while disk images attach or detach.
 #[napi]
-fn get_default_max_cache_size(cache_path: String) -> i64 {
-    for directory in Path::new(&cache_path).ancestors() {
+fn get_default_max_cache_size(cache_path: PathBuf) -> i64 {
+    for directory in cache_path.ancestors() {
         match fs4::total_space(directory) {
             Ok(total) => return (total as f64 * 0.1) as i64,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -961,7 +1006,7 @@ mod test {
     fn sweep_batch_outputs_is_a_noop_without_the_directory() {
         let temp = TempDir::new().unwrap();
         // Nothing has captured a batch log yet; this runs on every command.
-        sweep_batch_outputs(temp.path().to_str().unwrap().to_string()).unwrap();
+        sweep_batch_outputs(temp.path().to_path_buf()).unwrap();
     }
 
     #[test]
@@ -1030,6 +1075,15 @@ mod test {
             aged.exists(),
             "a symlinked sweep root must be refused, not walked"
         );
+    }
+
+    #[test]
+    fn default_max_cache_size_probes_the_nearest_existing_ancestor() {
+        let dir = std::env::temp_dir();
+        let existing = get_default_max_cache_size(dir.clone());
+        let nested = get_default_max_cache_size(dir.join("nx-does-not-exist").join("cache"));
+        assert!(existing > 0);
+        assert_eq!(nested, existing);
     }
 
     #[cfg(unix)]
@@ -1109,8 +1163,8 @@ mod test {
         create_dir_all(workspace).unwrap();
         let db = crate::native::db::initialize::initialize_db(db).unwrap();
         NxCache::new(
-            workspace.to_str().unwrap().to_string(),
-            cache_dir.to_str().unwrap().to_string(),
+            workspace.to_path_buf(),
+            cache_dir.to_path_buf(),
             &External::new(Arc::new(Mutex::new(db))),
             None,
             None,
@@ -1173,6 +1227,145 @@ mod test {
     }
 
     const LOG_SIZE: i64 = "log".len() as i64;
+
+    #[test]
+    fn caches_sharing_a_db_evict_concurrently_without_database_busy() {
+        let temp = TempDir::new().unwrap();
+        let caches: Vec<NxCache> = (0..8)
+            .map(|_| {
+                let mut cache = cache_with(
+                    &temp.path().join("workspace"),
+                    &temp.path().join("test.db"),
+                    &temp.path().join("cache"),
+                );
+                cache.max_cache_size = 500;
+                cache
+            })
+            .collect();
+
+        std::thread::scope(|scope| {
+            for (process, cache) in caches.iter().enumerate() {
+                scope.spawn(move || {
+                    for n in 0..100 {
+                        let hash = format!("{process}-{n}");
+                        let artifacts = cache.cache_path.join(&hash);
+                        create_dir_all(&artifacts).unwrap();
+                        for file in 0..20 {
+                            std::fs::write(artifacts.join(file.to_string()), b"built").unwrap();
+                        }
+                        record_task(cache, &hash);
+                        cache.record_to_cache(hash, 0, 10).unwrap();
+                    }
+                });
+            }
+        });
+
+        // Each headroom is stale once the others write; the end-of-run check
+        // catches what they let through.
+        caches[0].remove_old_cache_records().unwrap();
+        assert!(caches[0].get_cache_size().unwrap() <= 500);
+    }
+
+    /// Stores a row of `size` bytes the way another process sharing the
+    /// database would, without touching this cache's headroom.
+    fn record_elsewhere(cache: &NxCache, hash: &str, size: i64) {
+        record_task(cache, hash);
+        cache
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO cache_outputs (hash, code, size) VALUES (?1, 0, ?2)",
+                params![hash, size],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn cache_size_is_measured_only_once_records_use_up_the_headroom() {
+        let temp = TempDir::new().unwrap();
+        let mut cache = cache_in(&temp);
+        cache.max_cache_size = 1000;
+
+        record_task(&cache, "first");
+        cache.record_to_cache("first".into(), 0, 100).unwrap();
+        record_elsewhere(&cache, "elsewhere", 5000);
+
+        record_task(&cache, "within");
+        cache.record_to_cache("within".into(), 0, 10).unwrap();
+        assert_eq!(cache.get_cache_size().unwrap(), 5110);
+
+        record_task(&cache, "crossing");
+        cache.record_to_cache("crossing".into(), 0, 890).unwrap();
+        assert!(cache.get_cache_size().unwrap() <= 900);
+    }
+
+    #[test]
+    fn remove_old_cache_records_measures_the_cache_whatever_the_headroom() {
+        let temp = TempDir::new().unwrap();
+        let mut cache = cache_in(&temp);
+        cache.max_cache_size = 1000;
+
+        record_task(&cache, "first");
+        cache.record_to_cache("first".into(), 0, 100).unwrap();
+        record_elsewhere(&cache, "elsewhere", 5000);
+
+        cache.remove_old_cache_records().unwrap();
+        assert!(cache.get_cache_size().unwrap() <= 900);
+    }
+
+    #[test]
+    fn overlapping_outputs_are_copied_once_when_saved_and_restored() {
+        let cases: &[(&[&str], &[&str])] = &[
+            (
+                &["dist/app/main.js", "dist", "./dist"],
+                &["dist/app/main.js"],
+            ),
+            (
+                &["apps/a", "apps/a/../../dist/apps/a"],
+                &["apps/a/first.js", "dist/apps/a/second.js"],
+            ),
+        ];
+        for &(outputs, files) in cases {
+            let temp = TempDir::new().unwrap();
+            let mut cache = cache_in(&temp);
+            let hash = "1".to_string();
+            record_task(&cache, &hash);
+            let built = b"built";
+            for file in files {
+                let path = cache.workspace_root.join(file);
+                create_dir_all(path.parent().unwrap()).unwrap();
+                write(path, built).unwrap();
+            }
+            let outputs: Vec<String> = outputs.iter().map(|path| path.to_string()).collect();
+
+            let saved = cache
+                .put(hash.clone(), "log".to_string(), outputs.clone(), 0)
+                .unwrap();
+            assert_eq!(saved.expanded_outputs, outputs);
+            let hit = cache.get(hash).unwrap().unwrap();
+            let size = hit.size;
+
+            for file in files {
+                remove_file(cache.workspace_root.join(file)).unwrap();
+            }
+            let restored = cache.copy_files_from_cache(hit, outputs.clone()).unwrap();
+            assert_eq!(
+                (size, restored.map(|restored_files| restored_files.len())),
+                (
+                    Some(LOG_SIZE + (files.len() * built.len()) as i64),
+                    Some(files.len())
+                ),
+                "{outputs:?}"
+            );
+            for file in files {
+                assert_eq!(
+                    std::fs::read(cache.workspace_root.join(file)).unwrap(),
+                    built
+                );
+            }
+        }
+    }
 
     #[test]
     fn restore_keeps_a_file_where_a_glob_match_needs_a_directory() {
@@ -1717,20 +1910,56 @@ mod test {
 
     #[test]
     #[cfg(unix)]
-    fn remote_result_is_discarded_when_a_link_leaves_a_glob_output_root() {
+    fn remote_result_with_links_leaving_its_output_for_the_workspace_is_applied() {
+        use std::os::unix::fs::symlink;
+
+        for outputs in REMOTE_OUTPUTS {
+            let temp = TempDir::new().unwrap();
+            let cache = cache_in(&temp);
+            let dep = cache.workspace_root.join("node_modules/dep");
+            create_dir_all(&dep).unwrap();
+            std::fs::write(dep.join("index.js"), b"installed").unwrap();
+            let result = remote_artifact(&cache, "1", |app| {
+                create_dir_all(app.join("externals")).unwrap();
+                symlink(
+                    "../../../node_modules/dep/index.js",
+                    app.join("externals/dep-ebe9eae7.js"),
+                )
+                .unwrap();
+            });
+
+            assert!(
+                apply_remote_with_outputs(&cache, "1", result, outputs),
+                "{outputs:?}"
+            );
+            let link = cache
+                .workspace_root
+                .join("dist/app/externals/dep-ebe9eae7.js");
+            assert_eq!(
+                std::fs::read(link).ok().as_deref(),
+                Some(b"installed".as_slice()),
+                "{outputs:?}"
+            );
+            assert!(record_for(&cache, "1").is_some(), "{outputs:?}");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn remote_result_is_discarded_when_a_link_below_a_glob_root_leaves_the_workspace() {
         use std::os::unix::fs::symlink;
 
         let cases: [(&[&str], fn(&Path)); 3] = [
             (&["dist/app/**"], |app| {
                 create_dir_all(app.join("sub")).unwrap();
-                symlink("../../other.js", app.join("sub/out.js")).unwrap();
+                symlink("../../../../other.js", app.join("sub/out.js")).unwrap();
             }),
             (&["dist/app/**", "!dist/app/cache/**"], |app| {
                 create_dir_all(app.join("sub")).unwrap();
-                symlink("../../other.js", app.join("sub/out.js")).unwrap();
+                symlink("../../../../other.js", app.join("sub/out.js")).unwrap();
             }),
             (&["dist/**/*.js"], |app| {
-                symlink("../../other.js", app.join("out.js")).unwrap();
+                symlink("../../../other.js", app.join("out.js")).unwrap();
             }),
         ];
 
@@ -1750,7 +1979,7 @@ mod test {
 
     #[test]
     #[cfg(unix)]
-    fn remote_result_is_discarded_when_a_link_leaves_its_output() {
+    fn remote_result_is_discarded_when_a_link_leaves_the_workspace() {
         use std::os::unix::fs::symlink;
 
         let cases: [(&str, fn(&Path)); 5] = [
@@ -1759,12 +1988,12 @@ mod test {
                 symlink("../..", app).unwrap();
             }),
             ("absolute", |app| symlink("/tmp", app.join("abs")).unwrap()),
-            ("to the output root", |app| {
-                symlink(".", app.join("self")).unwrap()
+            ("to the workspace root", |app| {
+                symlink("../..", app.join("root")).unwrap()
             }),
             ("nested parent", |app| {
                 create_dir_all(app.join("a/b")).unwrap();
-                symlink("../../../other", app.join("a/b/up")).unwrap();
+                symlink("../../../../../other", app.join("a/b/up")).unwrap();
             }),
             ("through another link", |app| {
                 create_dir_all(app.join("a/b/c")).unwrap();
@@ -1790,6 +2019,28 @@ mod test {
                 assert_discarded(&cache, &name);
             }
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn remote_result_is_discarded_when_a_link_leaves_the_workspace_below_an_output_with_parent_segments()
+     {
+        use std::os::unix::fs::symlink;
+
+        let temp = TempDir::new().unwrap();
+        let cache = cache_in(&temp);
+        let result = remote_artifact(&cache, "1", |app: &Path| {
+            create_dir_all(app.with_file_name("sub")).unwrap();
+            symlink("../../../other", app.join("out")).unwrap();
+        });
+
+        assert!(!apply_remote_with_output(
+            &cache,
+            "1",
+            result,
+            "dist/sub/../app"
+        ));
+        assert_discarded(&cache, "parent segments");
     }
 
     #[test]

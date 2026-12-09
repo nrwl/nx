@@ -10,6 +10,11 @@ export async function daemonHandler(args: Arguments) {
     __dirname
   );
 
+  // A running daemon is not a daemon in use: the marker keeps clients off it.
+  if (!args.stop) {
+    daemonClient.warnIfDisabledByMarker();
+  }
+
   if (args.start) {
     const pid = await daemonClient.startInBackground();
     output.log({

@@ -641,20 +641,25 @@ mod tests {
         std::fs::symlink_metadata(dir).unwrap().mode() & 0o7777
     }
 
+    /// `/` has no drive on Windows, so it is not absolute there.
+    fn root() -> PathBuf {
+        PathBuf::from(if cfg!(windows) { r"C:\" } else { "/" })
+    }
+
     #[test]
     fn resolve_path_normalizes_dot_segments() {
-        let resolved = resolve_path(Path::new("/tmp/a/./b/../c"));
-        assert_eq!(resolved, PathBuf::from("/tmp/a/c"));
+        let resolved = resolve_path(&root().join("tmp/a/./b/../c"));
+        assert_eq!(resolved, root().join("tmp/a/c"));
     }
 
     #[test]
     fn resolve_path_strips_a_trailing_separator() {
-        assert_eq!(resolve_path(Path::new("/tmp/a/")), PathBuf::from("/tmp/a"));
+        assert_eq!(resolve_path(&root().join("tmp/a/")), root().join("tmp/a"));
     }
 
     #[test]
     fn resolve_path_cannot_escape_the_root() {
-        assert_eq!(resolve_path(Path::new("/../../..")), PathBuf::from("/"));
+        assert_eq!(resolve_path(&root().join("../../..")), root());
     }
 
     #[test]
@@ -665,7 +670,7 @@ mod tests {
         let canonical = canonical_dir(&missing);
 
         assert!(canonical.ends_with("not-yet/either"));
-        assert!(canonical.starts_with(std::fs::canonicalize(temp.path()).unwrap()));
+        assert!(canonical.starts_with(dunce::canonicalize(temp.path()).unwrap()));
     }
 
     #[test]

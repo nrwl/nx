@@ -88,22 +88,57 @@
     }
   },
   "peerDependencies": {
+    "@eslint/js": "^9.0.0 || ^10.0.0",
     "@typescript-eslint/parser": "^8.0.0",
-    "eslint-config-prettier": "catalog:eslint"
+    "angular-eslint": "^20.3.0 || ^21.0.0 || ^22.0.0",
+    "eslint": "^9.0.0 || ^10.0.0",
+    "eslint-config-prettier": "catalog:eslint",
+    "eslint-plugin-import": "^2.31.0",
+    "eslint-plugin-import-x": "^4.16.2",
+    "eslint-plugin-jsx-a11y": "^6.10.1",
+    "eslint-plugin-react": "^7.35.0",
+    "eslint-plugin-react-hooks": "^5.0.0 || ^6.0.0 || ^7.0.0",
+    "typescript": "^5.8.0 || ^6.0.0",
+    "typescript-eslint": "^8.0.0"
   },
   "peerDependenciesMeta": {
+    "@eslint/js": {
+      "optional": true
+    },
     "@typescript-eslint/parser": {
       "optional": true
     },
+    "angular-eslint": {
+      "optional": true
+    },
     "eslint-config-prettier": {
+      "optional": true
+    },
+    "eslint-plugin-import": {
+      "optional": true
+    },
+    "eslint-plugin-import-x": {
+      "optional": true
+    },
+    "eslint-plugin-jsx-a11y": {
+      "optional": true
+    },
+    "eslint-plugin-react": {
+      "optional": true
+    },
+    "eslint-plugin-react-hooks": {
+      "optional": true
+    },
+    "typescript": {
+      "optional": true
+    },
+    "typescript-eslint": {
       "optional": true
     }
   },
   "dependencies": {
     "@nx/devkit": "workspace:*",
     "@nx/js": "workspace:*",
-    "@phenomnomnominal/tsquery": "catalog:typescript",
-    "@typescript-eslint/type-utils": "catalog:eslint",
     "@typescript-eslint/utils": "catalog:eslint",
     "confusing-browser-globals": "^1.0.9",
     "globals": "^17.0.0",

@@ -1,8 +1,10 @@
 import type {
   Lockfile,
+  LockfileResolution,
   PackageSnapshot,
   PackageSnapshots,
   ProjectSnapshot,
+  ResolvedDependencies,
 } from '@pnpm/lockfile-types';
 import {
   assertPnpmModulesManifest,
@@ -34,11 +36,13 @@ import {
   PNPM_LOCKFILE_RESOLUTION_CONFIG_FIELDS,
   type PnpmLockfileConfigField,
   relocatePrunedLocalPathSpec,
+  resolveWorkspaceModuleDependency,
   uncontainLocalPath,
 } from './pruned-output';
 import {
   findLocalPathNode,
   findNodeMatchingVersion,
+  getExternalNodes,
   isLocalPathSpecifier,
 } from './project-graph-pruning';
 import { isAbsolute, join, posix, relative, sep } from 'path';
@@ -78,6 +82,10 @@ export function getPnpmLockfileNodes(
 ): {
   nodes: Record<string, ProjectGraphExternalNode>;
   keyMap: Map<string, Set<ProjectGraphExternalNode>>;
+  /** Workspace-relative local path sources per node name. */
+  localPathSources: Record<string, string[]>;
+  /** The `file:` node each importer installs, per importer path and name. */
+  installedLocalPathNodes: Record<string, Record<string, string>>;
 } {
   const data = parsePnpmLockFile(lockFileContent, lockFileHash);
   if (+data.lockfileVersion.toString() >= 10) {
@@ -121,7 +129,7 @@ function invertRecordWithoutAliases(
 
 const cachedInvertedRecords = new Map<string, Record<string, string>>();
 function matchPropValue(
-  record: Record<string, string>,
+  record: Record<string, string> | undefined,
   key: string,
   originalPackageName: string,
   recordName: string
@@ -129,11 +137,13 @@ function matchPropValue(
   if (!record) {
     return undefined;
   }
-  if (!cachedInvertedRecords.has(recordName)) {
+  let invertedRecord = cachedInvertedRecords.get(recordName);
+  if (!invertedRecord) {
     // Inversion is only for non-alias specs to avoid alias -> target mislabeling.
-    cachedInvertedRecords.set(recordName, invertRecordWithoutAliases(record));
+    invertedRecord = invertRecordWithoutAliases(record);
+    cachedInvertedRecords.set(recordName, invertedRecord);
   }
-  const packageName = cachedInvertedRecords.get(recordName)[key];
+  const packageName = invertedRecord[key];
   if (packageName) {
     return packageName;
   }
@@ -173,12 +183,25 @@ function matchedDependencyName(
   );
 }
 
+function getResolutionIntegrity(
+  resolution: LockfileResolution | undefined
+): string | undefined {
+  return resolution && 'integrity' in resolution
+    ? resolution.integrity
+    : undefined;
+}
+
+function getResolutionTarball(
+  resolution: LockfileResolution | undefined
+): string | undefined {
+  return resolution && 'tarball' in resolution ? resolution.tarball : undefined;
+}
+
 function createHashFromSnapshot(snapshot: PackageSnapshot, patchHash?: string) {
+  const tarball = getResolutionTarball(snapshot.resolution);
   const baseHash =
-    snapshot.resolution?.['integrity'] ||
-    (snapshot.resolution?.['tarball']
-      ? hashArray([snapshot.resolution['tarball']])
-      : undefined);
+    getResolutionIntegrity(snapshot.resolution) ||
+    (tarball ? hashArray([tarball]) : undefined);
 
   // If there's a patch hash, combine it with the base hash
   if (patchHash && baseHash) {
@@ -244,21 +267,25 @@ function findPatchHash(
   return nameOnlyMatch?.hash;
 }
 
-// Segment-aware: `..` and `../x` escape, a directory literally named `..cache`
-// does not. Absolute targets are resolved against the workspace root.
-function linkTargetEscapesWorkspace(
+// The workspace-relative target of a `link:` version, or undefined when it
+// escapes the workspace. Segment-aware: `..` and `../x` escape, a directory
+// literally named `..cache` does not. Absolute targets are resolved against
+// the workspace root.
+function getLinkTargetInWorkspace(
   importerPath: string,
   depVersion: string
-): boolean {
+): string | undefined {
   const rawTarget = depVersion.slice('link:'.length);
   if (posix.isAbsolute(rawTarget) || isAbsolute(rawTarget)) {
     const rel = relative(workspaceRoot, rawTarget);
-    return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+    return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+      ? undefined
+      : posix.normalize(rel.split(sep).join('/'));
   }
   const combined = posix.normalize(
     posix.join(importerPath === '.' ? '' : importerPath, rawTarget)
   );
-  return combined === '..' || combined.startsWith('../');
+  return combined === '..' || combined.startsWith('../') ? undefined : combined;
 }
 
 function getNodes(
@@ -267,6 +294,8 @@ function getNodes(
 ): {
   nodes: Record<string, ProjectGraphExternalNode>;
   keyMap: Map<string, Set<ProjectGraphExternalNode>>;
+  localPathSources: Record<string, string[]>;
+  installedLocalPathNodes: Record<string, Record<string, string>>;
 } {
   cachedInvertedRecords.clear();
   const keyMap = new Map<string, Set<ProjectGraphExternalNode>>();
@@ -292,10 +321,12 @@ function getNodes(
       if (patchHash) {
         const packageName = extractNameFromKey(specifier, false);
         const versionSpecifier = getVersion(specifier, packageName) || null;
-        if (!patchEntriesByPackage.has(packageName)) {
-          patchEntriesByPackage.set(packageName, []);
+        let patchEntries = patchEntriesByPackage.get(packageName);
+        if (!patchEntries) {
+          patchEntries = [];
+          patchEntriesByPackage.set(packageName, patchEntries);
         }
-        patchEntriesByPackage.get(packageName).push({
+        patchEntries.push({
           versionSpecifier,
           hash: patchHash,
         });
@@ -303,14 +334,23 @@ function getNodes(
     }
   }
 
-  const maybeAliasedPackageVersions = new Map<string, string>(); // <version, alias>
+  // <version, aliases>, since several aliases can resolve to one version
+  const maybeAliasedPackageVersions = new Map<string, Set<string>>();
+  const addMaybeAlias = (depVersion: string, depName: string) => {
+    let aliases = maybeAliasedPackageVersions.get(depVersion);
+    if (!aliases) {
+      aliases = new Set();
+      maybeAliasedPackageVersions.set(depVersion, aliases);
+    }
+    aliases.add(depName);
+  };
 
   if (data.importers['.'].optionalDependencies) {
     for (const [depName, depVersion] of Object.entries(
       data.importers['.'].optionalDependencies
     )) {
       if (isAliasVersion(depVersion)) {
-        maybeAliasedPackageVersions.set(depVersion, depName);
+        addMaybeAlias(depVersion, depName);
       }
     }
   }
@@ -319,7 +359,7 @@ function getNodes(
       data.importers['.'].devDependencies
     )) {
       if (isAliasVersion(depVersion)) {
-        maybeAliasedPackageVersions.set(depVersion, depName);
+        addMaybeAlias(depVersion, depName);
       }
     }
   }
@@ -328,7 +368,7 @@ function getNodes(
       data.importers['.'].dependencies
     )) {
       if (isAliasVersion(depVersion)) {
-        maybeAliasedPackageVersions.set(depVersion, depName);
+        addMaybeAlias(depVersion, depName);
       }
     }
   }
@@ -410,7 +450,7 @@ function getNodes(
         snapshot.peerDependencies
       )) {
         if (isAliasVersion(depVersion)) {
-          maybeAliasedPackageVersions.set(depVersion, depName);
+          addMaybeAlias(depVersion, depName);
         }
       }
     }
@@ -419,7 +459,7 @@ function getNodes(
         snapshot.optionalDependencies
       )) {
         if (isAliasVersion(depVersion)) {
-          maybeAliasedPackageVersions.set(depVersion, depName);
+          addMaybeAlias(depVersion, depName);
         }
       }
     }
@@ -428,7 +468,7 @@ function getNodes(
         snapshot.dependencies
       )) {
         if (isAliasVersion(depVersion)) {
-          maybeAliasedPackageVersions.set(depVersion, depName);
+          addMaybeAlias(depVersion, depName);
         }
       }
     }
@@ -436,8 +476,7 @@ function getNodes(
     if (packageNameObj) {
       packageNames.add(packageNameObj);
     }
-    const aliasedDep = maybeAliasedPackageVersions.get(`/${key}`);
-    if (aliasedDep) {
+    for (const aliasedDep of maybeAliasedPackageVersions.get(`/${key}`) ?? []) {
       packageNames.add({
         key,
         packageName: aliasedDep,
@@ -445,8 +484,7 @@ function getNodes(
         alias: true,
       });
     }
-    const localAlias = maybeAliasedPackageVersions.get(key);
-    if (localAlias) {
+    for (const localAlias of maybeAliasedPackageVersions.get(key) ?? []) {
       packageNames.add({
         key,
         packageName: localAlias,
@@ -466,12 +504,15 @@ function getNodes(
       continue;
     }
 
-    if (!nodes.has(packageName)) {
-      nodes.set(packageName, new Map());
+    let versionNodes = nodes.get(packageName);
+    if (!versionNodes) {
+      versionNodes = new Map();
+      nodes.set(packageName, versionNodes);
     }
 
-    if (!nodes.get(packageName).has(version)) {
-      const node: ProjectGraphExternalNode = {
+    let node = versionNodes.get(version);
+    if (!node) {
+      node = {
         type: 'npm',
         name:
           version && !version.startsWith('npm:')
@@ -483,19 +524,13 @@ function getNodes(
           hash: hash ?? hashArray([packageName, version]),
         },
       };
-      nodes.get(packageName).set(version, node);
-      if (!keyMap.has(key)) {
-        keyMap.set(key, new Set([node]));
-      } else {
-        keyMap.get(key).add(node);
-      }
+      versionNodes.set(version, node);
+    }
+    const keyNodes = keyMap.get(key);
+    if (!keyNodes) {
+      keyMap.set(key, new Set([node]));
     } else {
-      const node = nodes.get(packageName).get(version);
-      if (!keyMap.has(key)) {
-        keyMap.set(key, new Set([node]));
-      } else {
-        keyMap.get(key).add(node);
-      }
+      keyNodes.add(node);
     }
   }
 
@@ -504,7 +539,7 @@ function getNodes(
   const results: Record<string, ProjectGraphExternalNode> = {};
 
   for (const [packageName, versionMap] of nodes.entries()) {
-    let hoistedNode: ProjectGraphExternalNode;
+    let hoistedNode: ProjectGraphExternalNode | undefined;
     if (versionMap.size === 1) {
       hoistedNode = versionMap.values().next().value;
     } else {
@@ -525,22 +560,44 @@ function getNodes(
     });
   }
 
-  // `link:` dependencies pointing outside the workspace never appear in the
-  // packages section, so nothing above minted a node for them — and a task
-  // input naming one via `externalDependencies` fails hashing with "could not
-  // be found". Mint a node under the bare `npm:<name>`, hashed on the link
-  // path: the hash changes only when the path does, not when the linked
-  // content does, which is how linked dependencies behave everywhere else in
-  // Nx. Links that resolve inside the workspace are workspace projects, not
-  // externals, and are skipped.
-  //
-  // One node per package name, chosen deterministically by visiting importers
-  // root-first, then lexicographically. An `externalDependencies` input names
-  // a package, not a link target, so it could not distinguish two linked
-  // targets anyway.
+  // The sources of the packages installed from the local file tree, whose
+  // contents the lockfile does not record.
+  const localPathSources: Record<string, string[]> = {};
+  const addLocalPathSource = (nodeName: string, source: string) => {
+    const sources = (localPathSources[nodeName] ??= []);
+    if (!sources.includes(source)) {
+      sources.push(source);
+      sources.sort();
+    }
+  };
+  for (const [key, snapshot] of Object.entries(data.packages ?? {})) {
+    const resolution = snapshot.resolution as
+      | { directory?: string; tarball?: string }
+      | undefined;
+    const source =
+      resolution?.directory ??
+      (resolution?.tarball?.startsWith('file:')
+        ? resolution.tarball.slice('file:'.length)
+        : undefined);
+    if (typeof source !== 'string') {
+      continue;
+    }
+    for (const node of keyMap.get(key) ?? []) {
+      addLocalPathSource(node.name, posix.normalize(source));
+    }
+  }
+
+  // `link:` dependencies have no packages entry, so an `externalDependencies`
+  // input naming one fails hashing with "could not be found". Mint one node per
+  // name under the bare `npm:<name>`, hashed on the link path, visiting
+  // importers root-first, then lexicographically. The input names a package,
+  // not a target, so one node per name loses nothing. Each importer loads its
+  // own link, so the node's sources cover every target inside the workspace.
+  // Links to importers are workspace projects and are skipped.
   const importerPaths = Object.keys(data.importers ?? {}).sort((a, b) =>
     a === '.' ? -1 : b === '.' ? 1 : a.localeCompare(b)
   );
+  const importerPathSet = new Set(importerPaths);
   for (const importerPath of importerPaths) {
     const importer = data.importers[importerPath];
     for (const depType of [
@@ -556,27 +613,62 @@ function getNodes(
         if (typeof depVersion !== 'string' || !depVersion.startsWith('link:')) {
           continue;
         }
-        if (!linkTargetEscapesWorkspace(importerPath, depVersion)) {
-          continue; // inside the workspace -> a workspace project
+        const target = getLinkTargetInWorkspace(importerPath, depVersion);
+        if (target !== undefined && importerPathSet.has(target)) {
+          continue;
         }
         const bareName = `npm:${depName}`;
-        if (results[bareName]) {
-          continue; // a hoisted registry version or an earlier link wins
+        if (!results[bareName]) {
+          results[bareName] = {
+            type: 'npm',
+            name: bareName,
+            data: {
+              version: depVersion,
+              packageName: depName,
+              hash: hashArray([depName, depVersion]),
+            },
+          };
+        } else if (!results[bareName].data.version.startsWith('link:')) {
+          continue; // a hoisted registry version wins
         }
-        results[bareName] = {
-          type: 'npm',
-          name: bareName,
-          data: {
-            version: depVersion,
-            packageName: depName,
-            hash: hashArray([depName, depVersion]),
-          },
-        };
+        if (target !== undefined) {
+          addLocalPathSource(bareName, target);
+        }
       }
     }
   }
 
-  return { nodes: results, keyMap };
+  // An override can install a registry copy for a `file:` spec, so the
+  // version each importer records decides
+  const installedLocalPathNodes: Record<
+    string,
+    Record<string, string>
+  > = Object.create(null);
+  for (const importerPath of importerPaths) {
+    const importer = data.importers[importerPath];
+    for (const depType of [
+      'dependencies',
+      'devDependencies',
+      'optionalDependencies',
+    ] as const) {
+      const deps = importer[depType] as Record<string, string> | undefined;
+      for (const [depName, depVersion] of Object.entries(deps ?? {})) {
+        if (typeof depVersion !== 'string' || !depVersion.startsWith('file:')) {
+          continue;
+        }
+        for (const node of keyMap.get(`${depName}@${depVersion}`) ?? []) {
+          if (node.data.packageName === depName) {
+            (installedLocalPathNodes[importerPath] ??= Object.create(null))[
+              depName
+            ] = node.name;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  return { nodes: results, keyMap, localPathSources, installedLocalPathNodes };
 }
 
 // The version that gets the bare `npm:<name>` node when a package has several
@@ -616,9 +708,11 @@ function getDependencies(
 ): RawProjectGraphDependency[] {
   const results: RawProjectGraphDependency[] = [];
   // pnpm omits the packages block for workspace-only lockfiles (no external deps)
-  Object.keys(data.packages ?? {}).forEach((key) => {
-    const snapshot = data.packages[key];
+  Object.entries(data.packages ?? {}).forEach(([key, snapshot]) => {
     const nodes = keyMap.get(key);
+    if (!nodes) {
+      throw new Error(`Could not find external nodes for "${key}".`);
+    }
     nodes.forEach((node) => {
       [snapshot.dependencies, snapshot.optionalDependencies].forEach(
         (section) => {
@@ -631,8 +725,8 @@ function getDependencies(
               );
               const target =
                 keyMap.get(versionRange)?.values().next().value ||
-                ctx.externalNodes[`npm:${name}@${version}`] ||
-                ctx.externalNodes[`npm:${name}`];
+                getExternalNodes(ctx)[`npm:${name}@${version}`] ||
+                getExternalNodes(ctx)[`npm:${name}`];
               if (target) {
                 const dep: RawProjectGraphDependency = {
                   source: node.name,
@@ -660,7 +754,8 @@ export function stringifyPnpmLockfile(
   graph: ProjectGraph,
   rootLockFileContent: string,
   packageJson: NormalizedPackageJson,
-  workspaceRoot: string
+  workspaceRoot: string,
+  projectRoot?: string
 ): string {
   const data = parseAndNormalizePnpmLockfile(rootLockFileContent);
   const { lockfileVersion, importers } = data;
@@ -670,6 +765,18 @@ export function stringifyPnpmLockfile(
   const packageIndex = indexPackagesByName(packages, +lockfileVersion);
 
   const workspaceModules = getWorkspacePackagesFromGraph(graph);
+  const isImporterWorkspaceModule = (
+    importerPath: string,
+    importer: ProjectSnapshot,
+    depName: string
+  ) =>
+    !!resolveWorkspaceModuleDependency(
+      workspaceModules,
+      depName,
+      importer.specifiers?.[depName] ?? '',
+      importerPath,
+      workspaceRoot
+    );
 
   // A peer another workspace module declares is not recorded under the
   // depending importer when pnpm's `autoInstallPeers` is off, so the lockfile
@@ -697,7 +804,15 @@ export function stringifyPnpmLockfile(
         for (const [name, spec] of Object.entries(
           manifest.peerDependencies ?? {}
         )) {
-          if (workspaceModules.has(name)) {
+          if (
+            resolveWorkspaceModuleDependency(
+              workspaceModules,
+              name,
+              String(spec),
+              importerPath,
+              workspaceRoot
+            )
+          ) {
             peers.workspaceSiblings.push(name);
           } else if (typeof spec === 'string' && isLocalPathSpecifier(spec)) {
             peers.localPathPeers.push([name, spec]);
@@ -723,12 +838,13 @@ export function stringifyPnpmLockfile(
       graph,
       workspaceModules,
       +lockfileVersion,
-      workspaceRoot
+      workspaceRoot,
+      projectRoot
     );
   const snapshots = mapSnapshots(
     packages,
     packageIndex,
-    graph.externalNodes,
+    getExternalNodes(graph),
     +lockfileVersion
   );
 
@@ -738,7 +854,7 @@ export function stringifyPnpmLockfile(
   const allRequiredImporters: Record<string, string> = { ...requiredImporters };
   const queue = Object.keys(requiredImporters);
   const enqueueWorkspaceModule = (depName: string) => {
-    if (workspaceModules.has(depName) && !(depName in allRequiredImporters)) {
+    if (!(depName in allRequiredImporters)) {
       allRequiredImporters[depName] = workspaceModules.get(depName)!.data.root;
       queue.push(depName);
     }
@@ -752,7 +868,9 @@ export function stringifyPnpmLockfile(
         const deps = importer[depType];
         if (!deps) continue;
         for (const depName of Object.keys(deps)) {
-          enqueueWorkspaceModule(depName);
+          if (isImporterWorkspaceModule(importerPath, importer, depName)) {
+            enqueueWorkspaceModule(depName);
+          }
         }
       }
     }
@@ -804,7 +922,7 @@ export function stringifyPnpmLockfile(
       for (const [depName, ref] of Object.entries(deps)) {
         // Sibling workspace modules resolve to their own directory package; npm
         // deps (resolved peers included) keep the ref from the source importer.
-        if (workspaceModules.has(depName)) {
+        if (isImporterWorkspaceModule(importerPath, baseImporter, depName)) {
           resolved[depName] = `file:workspace_modules/${depName}`;
         } else if (ref.startsWith('link:')) {
           // pnpm reads a snapshot link: ref relative to the lockfile dir, so
@@ -833,7 +951,7 @@ export function stringifyPnpmLockfile(
   // assembly's own already-relocated entries are still separate from them.
   containShippedLocalLinkRefs(snapshots);
 
-  const output: Lockfile = {
+  const output: Lockfile & { packages: PackageSnapshots } = {
     ...data,
     lockfileVersion,
     importers: {
@@ -1051,14 +1169,14 @@ function mapSnapshots(
 
     // the package manager doesn't check for types of dependencies
     // so we can safely set all to prod
-    matchedKeys.forEach(([key, snapshot]) => {
+    matchedKeys.forEach(([key, snapshot]: [string, LegacyPackageSnapshot]) => {
       if (lockfileVersion >= 9) {
-        delete snapshot['dev'];
+        delete snapshot.dev;
         result[key] = snapshot;
       } else {
-        snapshot['dev'] = false; // all dependencies are prod
+        snapshot.dev = false; // all dependencies are prod
         remapDependencies(snapshot);
-        if (snapshot.resolution?.['tarball']) {
+        if (getResolutionTarball(snapshot.resolution)) {
           // tarballs are not prefixed with /
           result[key] = snapshot;
         } else {
@@ -1070,23 +1188,21 @@ function mapSnapshots(
   return result;
 }
 
-function remapDependencies(snapshot: PackageSnapshot) {
-  [
-    'dependencies',
-    'optionalDependencies',
-    'devDependencies',
-    'peerDependencies',
-  ].forEach((depType) => {
-    if (snapshot[depType]) {
-      for (const [packageName, version] of Object.entries(
-        snapshot[depType] as Record<string, string>
-      )) {
+function remapDependencies(snapshot: LegacyPackageSnapshot) {
+  (
+    [
+      'dependencies',
+      'optionalDependencies',
+      'devDependencies',
+      'peerDependencies',
+    ] as const
+  ).forEach((depType) => {
+    const deps = snapshot[depType];
+    if (deps) {
+      for (const [packageName, version] of Object.entries(deps)) {
         if (version.match(/^[a-zA-Z]+.*/)) {
           // remap packageName@version to packageName/version
-          snapshot[depType][packageName] = `/${version.replace(
-            /([a-zA-Z].+)@/,
-            '$1/'
-          )}`;
+          deps[packageName] = `/${version.replace(/([a-zA-Z].+)@/, '$1/')}`;
         }
       }
     }
@@ -1094,6 +1210,12 @@ function remapDependencies(snapshot: PackageSnapshot) {
 }
 
 type PackageIndex = Map<string, Array<[string, PackageSnapshot]>>;
+
+// pre-v9 lockfiles also record `dev` and `devDependencies` on package snapshots
+type LegacyPackageSnapshot = PackageSnapshot & {
+  dev?: boolean;
+  devDependencies?: Record<string, string>;
+};
 
 // Bucket package keys by their package name so a node only scans its own name's
 // versions instead of every key (was O(nodes * allPackages)). v5 is excluded
@@ -1138,7 +1260,7 @@ function findOriginalKeys(
           version.startsWith('npm:') ? aliasTargetName(version) : packageName
         ) ?? NO_CANDIDATES)
       : Object.entries(packages);
-  const matchedKeys = [];
+  const matchedKeys: Array<[string, PackageSnapshot]> = [];
   for (const [key, snapshot] of candidates) {
     // tarball package (legacy lockfile formats key these differently; on v9+ the
     // version-keyed branch below returns the correct full `name@<spec>` key, so
@@ -1147,7 +1269,7 @@ function findOriginalKeys(
     if (
       lockfileVersion < 9 &&
       key.startsWith(`${packageName}@${version}`) &&
-      snapshot.resolution?.['tarball']
+      getResolutionTarball(snapshot.resolution)
     ) {
       matchedKeys.push([getVersion(key, packageName), snapshot]);
     }
@@ -1223,20 +1345,26 @@ function mapRootSnapshot(
   graph: ProjectGraph,
   workspaceModules: ReturnType<typeof getWorkspacePackagesFromGraph>,
   lockfileVersion: number,
-  workspaceRoot: string
+  workspaceRoot: string,
+  projectRoot: string | undefined
 ) {
   const catalogManager = getCatalogManager(workspaceRoot);
-  const snapshot: ProjectSnapshot = { specifiers: {} };
+  const snapshot: ProjectSnapshot & Record<string, ResolvedDependencies> = {
+    specifiers: {},
+  };
   const importers: Record<string, string> = {};
-  [
-    'dependencies',
-    'optionalDependencies',
-    'devDependencies',
-    'peerDependencies',
-  ].forEach((depType) => {
-    if (packageJson[depType]) {
-      Object.keys(packageJson[depType]).forEach((packageName) => {
-        let version = packageJson[depType][packageName];
+  (
+    [
+      'dependencies',
+      'optionalDependencies',
+      'devDependencies',
+      'peerDependencies',
+    ] as const
+  ).forEach((depType) => {
+    const deps = packageJson[depType];
+    if (deps) {
+      Object.keys(deps).forEach((packageName) => {
+        let version = deps[packageName];
         if (catalogManager?.isCatalogReference(version)) {
           const resolved = catalogManager.resolveCatalogReference(
             workspaceRoot,
@@ -1251,7 +1379,15 @@ function mapRootSnapshot(
           version = resolved;
         }
 
-        if (workspaceModules.has(packageName)) {
+        if (
+          resolveWorkspaceModuleDependency(
+            workspaceModules,
+            packageName,
+            version,
+            projectRoot,
+            workspaceRoot
+          )
+        ) {
           // The app may declare the module under dependencies,
           // optionalDependencies, devDependencies, or peerDependencies. Route
           // the lockfile entry into the matching section; peerDependencies
@@ -1276,7 +1412,7 @@ function mapRootSnapshot(
               (importerSnapshot.devDependencies &&
                 importerSnapshot.devDependencies[packageName]);
             if (workspaceDep) {
-              importerKeyForPackage = join(
+              importerKeyForPackage = posix.join(
                 importerPath,
                 workspaceDep.replace('link:', '')
               );
@@ -1300,31 +1436,30 @@ function mapRootSnapshot(
               `file:workspace_modules/${packageName}`;
           }
         } else {
-          let node =
-            graph.externalNodes[`npm:${packageName}@${version}`] ||
-            (graph.externalNodes[`npm:${packageName}`] &&
-            graph.externalNodes[`npm:${packageName}`].data.version === version
-              ? graph.externalNodes[`npm:${packageName}`]
-              : findNodeMatchingVersion(graph, packageName, version));
-          // A file:/link: local-path dependency records a path where a version
-          // would go, so the lookups above never match it; findLocalPathNode
-          // matches it on that path instead.
-          if (!node && isLocalPathSpecifier(version)) {
-            node = findLocalPathNode(graph, packageName, version);
-          }
           // peer dependencies are mapped to dependencies
           const section =
             depType === 'peerDependencies' ? 'dependencies' : depType;
+          if (version.startsWith('link:')) {
+            // A link: has no packages: entry, even when the graph has a node
+            // for it, so the importer records the manifest value as is.
+            snapshot.specifiers[packageName] = version;
+            snapshot[section] = snapshot[section] || {};
+            snapshot[section][packageName] = version;
+            return;
+          }
+          const externalNodes = getExternalNodes(graph);
+          let node: ProjectGraphExternalNode | undefined =
+            externalNodes[`npm:${packageName}@${version}`] ||
+            (externalNodes[`npm:${packageName}`] &&
+            externalNodes[`npm:${packageName}`].data.version === version
+              ? externalNodes[`npm:${packageName}`]
+              : findNodeMatchingVersion(graph, packageName, version));
+          // findLocalPathNode matches a `file:` dependency that the lookups
+          // above miss, such as one relocated into the output
+          if (!node && isLocalPathSpecifier(version)) {
+            node = findLocalPathNode(graph, packageName, version);
+          }
           if (!node) {
-            if (version.startsWith('link:')) {
-              // A link: needs no packages: entry; emit the manifest value
-              // (relocated to its shipped location by the pre-lockfile rewrite)
-              // directly.
-              snapshot.specifiers[packageName] = version;
-              snapshot[section] = snapshot[section] || {};
-              snapshot[section][packageName] = version;
-              return;
-            }
             throw new Error(
               `Could not find external node for package ${packageName}@${version}.`
             );

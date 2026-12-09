@@ -491,10 +491,17 @@
             },
             {
               "type": "string",
-              "enum": ["claude-code", "codex", "opencode"]
+              "enum": [
+                "claude-code",
+                "codex",
+                "opencode",
+                "copilot",
+                "antigravity",
+                "grok"
+              ]
             }
           ],
-          "description": "Default for the agentic flow used by `nx migrate --run-migrations`. Equivalent to the `--agentic` flag. `false` never uses the agentic flow, `true` uses it and resolves the installed agent, and an agent id always uses that agent."
+          "description": "Default for the agentic flow used by `nx migrate --run-migrations`. Equivalent to the `--agentic` flag. `false` never uses the agentic flow, `true` uses it and resolves the installed agent, and an agent id uses that agent. If Nx can't find or use the requested agent, it warns and selects from the other usable agents, and exits with an error when none is usable. A non-interactive run skips the agentic flow with a warning."
         },
         "validate": {
           "type": "boolean",
@@ -607,11 +614,18 @@
               "type": "string",
               "description": "The path to write the generated owners file to. Defaults based on format (e.g. '.github/CODEOWNERS')."
             },
+            "prefix": {
+              "type": "string",
+              "description": "Prefix applied to owner strings (e.g. '@org')."
+            },
             "patterns": {
               "type": "array",
               "description": "List of ownership patterns to apply.",
               "items": {
-                "$ref": "#/definitions/ownersPattern"
+                "allOf": [
+                  { "$ref": "#/definitions/ownersPattern" },
+                  { "required": ["owners"] }
+                ]
               }
             },
             "sections": {
@@ -641,7 +655,7 @@
                   },
                   "patterns": {
                     "type": "array",
-                    "description": "List of ownership patterns within this section.",
+                    "description": "List of ownership patterns within this section. A pattern without owners uses the section's defaultOwners.",
                     "items": {
                       "$ref": "#/definitions/ownersPattern"
                     }
@@ -744,20 +758,35 @@
         },
         "files": {
           "type": "array",
-          "description": "File glob patterns this ownership pattern applies to (for non-project-based ownership).",
+          "description": "File glob patterns this ownership pattern applies to. With projects, they are relative to each matched project root.",
           "items": {
             "type": "string"
           }
         },
         "owners": {
-          "type": "array",
-          "description": "List of owners (e.g. GitHub usernames or team handles) for the matched projects or files.",
-          "items": {
-            "type": "string"
-          }
+          "description": "List of owners (e.g. GitHub usernames or team handles) for the matched projects or files, or false to mark them as having no owners.",
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "boolean",
+              "enum": [false]
+            }
+          ]
+        },
+        "applyPrefix": {
+          "type": "boolean",
+          "description": "Whether the root owners prefix applies to this pattern. Defaults to true."
+        },
+        "prefix": {
+          "type": "string",
+          "description": "Prefix for this pattern's owners, taking precedence over the root owners prefix."
         }
       },
-      "required": ["owners"],
       "additionalProperties": false
     },
     "inputs": {
@@ -1233,6 +1262,11 @@
               "default": false,
               "description": "Collect successful stat metadata accesses as inputs. Missing-path probes are tracked independently of this setting."
             },
+            "includeUnstableFiles": {
+              "type": "boolean",
+              "default": true,
+              "description": "Also hash recorded reads of unstable files: files that `.gitignore` or `.nxignore` exclude, such as the outputs of a dependency task. If the recording read a dependency's outputs, the task is hashed only after that dependency runs. Set it to `false` to hash only reads of stable files."
+            },
             "ignoreReads": {
               "type": "array",
               "items": {
@@ -1352,6 +1386,12 @@
         "preVersionCommand": {
           "type": "string",
           "description": "A command to run after validation of nx release configuration, but before versioning begins. Useful for preparing build artifacts. If --dry-run is passed, the command is still executed, but with the NX_DRY_RUN environment variable set to 'true'."
+        },
+        "releaseBoundaryCheck": {
+          "type": "string",
+          "enum": ["off", "warn", "error"],
+          "default": "off",
+          "description": "Whether to check, after the new versions are determined and before they are written, for dependency relationships that cross the boundary of what is being released: projects added to the release because they depend on something being released, dependents that are not being released, and dependencies with pending changes that are not being released. 'off' skips the check, 'warn' prints any findings and continues, and 'error' prints any findings and fails before the new versions are written."
         },
         "specifierSource": {
           "type": "string",

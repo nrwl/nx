@@ -1,4 +1,4 @@
-import * as ts from 'typescript';
+import { ensureTypescript, printNode } from '@nx/devkit/internal';
 import {
   addBlockToFlatConfigExport,
   addFlatCompatToFlatConfig,
@@ -17,23 +17,15 @@ import {
 } from './ast-utils';
 import { stripIndents } from '@nx/devkit';
 
+const ts = ensureTypescript();
+
 describe('ast-utils', () => {
-  const printer = ts.createPrinter();
-
-  function printTsNode(node: ts.Node) {
-    return printer.printNode(
-      ts.EmitHint.Unspecified,
-      node,
-      ts.createSourceFile('test.ts', '', ts.ScriptTarget.Latest)
-    );
-  }
-
   describe('generateFlatOverride', () => {
     it('should create appropriate ASTs for a flat config entries based on the provided legacy eslintrc JSON override data', () => {
       // It's easier to review the stringified result of the AST than the AST itself
       const getOutput = (input: any) => {
         const ast = generateFlatOverride(input, 'mjs');
-        return printTsNode(ast);
+        return printNode(ast);
       };
 
       expect(getOutput({})).toMatchInlineSnapshot(`"{}"`);
@@ -306,27 +298,25 @@ describe('ast-utils', () => {
       );
       expect(result).toMatchInlineSnapshot(`
         "import baseConfig from "../../eslint.config.mjs";
-
-        export default [
-            ...baseConfig,
-            {
-                files: [
-                    "my-lib/**/*.ts",
-                    "my-lib/**/*.tsx"
-                ],
-                rules: {}
-            },
-            { ignores: ["my-lib/.cache/**/*"] },
-            {
-                files: [
-                    "**/*.svg"
-                ],
-                rules: {
-                    "@nx/do-something-with-svg": "error"
-                }
-            }
-        ];
-        "
+            export default [
+                ...baseConfig,
+                {
+                    files: [
+                        "my-lib/**/*.ts",
+                        "my-lib/**/*.tsx"
+                    ],
+                    rules: {}
+                },
+                { ignores: ["my-lib/.cache/**/*"] },
+                {
+                    files: [
+                        "**/*.svg"
+                    ],
+                    rules: {
+                        "@nx/do-something-with-svg": "error"
+                    }
+                },
+            ];"
       `);
     });
 
@@ -350,20 +340,18 @@ describe('ast-utils', () => {
       );
       expect(result).toMatchInlineSnapshot(`
         "import baseConfig from "../../eslint.config.mjs";
-
-        export default [
-            ...config,
-            ...baseConfig,
-            {
-                files: [
-                    "my-lib/**/*.ts",
-                    "my-lib/**/*.tsx"
-                ],
-                rules: {}
-            },
-            { ignores: ["my-lib/.cache/**/*"] }
-        ];
-        "
+            export default [
+                ...config,
+                ...baseConfig,
+                {
+                    files: [
+                        "my-lib/**/*.ts",
+                        "my-lib/**/*.tsx"
+                    ],
+                    rules: {}
+                },
+                { ignores: ["my-lib/.cache/**/*"] },
+            ];"
       `);
     });
 
@@ -383,16 +371,14 @@ describe('ast-utils', () => {
       );
       expect(result).toMatchInlineSnapshot(`
         "import baseConfig from "../../eslint.config.mjs";
-
-        export default [
-            ...nx.configs["flat/react"],
-            ...baseConfig,
-            {
-                files: ["**/*.ts"],
-                rules: {}
-            }
-        ];
-        "
+            export default [
+                ...nx.configs["flat/react"],
+                ...baseConfig,
+                {
+                    files: ["**/*.ts"],
+                    rules: {}
+                },
+            ];"
       `);
     });
 
@@ -409,13 +395,11 @@ describe('ast-utils', () => {
       );
       expect(result).toMatchInlineSnapshot(`
         "import nx from "@nx/eslint-plugin";
-
-        export default [
-            ...nx.configs["flat/base"],
-            ...nx.configs["flat/typescript"],
-            ...nx.configs["flat/react"]
-        ];
-        "
+            export default [
+                ...nx.configs["flat/base"],
+                ...nx.configs["flat/typescript"],
+                ...nx.configs["flat/react"],
+            ];"
       `);
     });
 
@@ -445,6 +429,33 @@ module.exports = [
         ];"
       `);
     });
+
+    it.each([
+      [
+        'a let',
+        'let eslintConfig = [...baseConfig];\nexport default eslintConfig;',
+      ],
+      [
+        'an import',
+        'import eslintConfig from "./shared.mjs";\nexport default eslintConfig;',
+      ],
+      [
+        'a const bound to a call',
+        'const eslintConfig = defineConfig([...baseConfig]);\nexport default eslintConfig;',
+      ],
+    ])(
+      'should leave the config unchanged when the exported name is %s',
+      (_, body) => {
+        const content = `import baseConfig from "../../eslint.config.mjs";\n${body}\n`;
+
+        const result = addBlockToFlatConfigExport(
+          content,
+          generateFlatPredefinedConfig('flat/react', 'nx', true)
+        );
+
+        expect(result).toBe(content);
+      }
+    );
   });
 
   describe('addImportToFlatConfig', () => {
@@ -564,6 +575,70 @@ module.exports = [
       );
       expect(result).toEqual(content);
     });
+
+    it.each([
+      [
+        'an aliased default',
+        `import cypressAlias from "pkg";`,
+        'cypress',
+        `import cypress from "pkg";`,
+      ],
+      [
+        'a namespace import, when a default is requested',
+        `import * as ns from "pkg";`,
+        'cypress',
+        `import cypress from "pkg";`,
+      ],
+      [
+        'a namespace import, when named bindings are requested',
+        `import * as ns from "pkg";`,
+        ['configs'],
+        `import { configs } from "pkg";`,
+      ],
+      [
+        'a default import, when named bindings are requested',
+        `import cypress from "pkg";`,
+        ['configs'],
+        `import { configs } from "pkg";`,
+      ],
+      [
+        'a named import, when a default is requested',
+        `import { configs } from "pkg";`,
+        'cypress',
+        `import cypress from "pkg";`,
+      ],
+      [
+        'a type-only import',
+        `import type { configs } from "pkg";`,
+        ['configs'],
+        `import { configs } from "pkg";`,
+      ],
+    ])(
+      'should add the import when the module is imported only as %s',
+      (_, existingImport, variable, expectedImport) => {
+        const content = `${existingImport}\nexport default [];`;
+
+        const result = addImportToFlatConfig(content, variable, 'pkg');
+
+        expect(result).toEqual(`${expectedImport}\n${content}`);
+      }
+    );
+
+    it.each([
+      ['import * as cypress from "pkg";', 'cypress'],
+      ['import cypress from "pkg";', ['cypress']],
+      ['import { cypress } from "pkg";', 'cypress'],
+      ['import { other as cypress } from "pkg";', ['cypress']],
+    ])(
+      'should throw when %s already binds the requested name in another form',
+      (existingImport, variable) => {
+        const content = `${existingImport}\nexport default [];`;
+
+        expect(() => addImportToFlatConfig(content, variable, 'pkg')).toThrow(
+          'Cannot import "cypress" from "pkg": the ESLint config already imports it from that module in another form.'
+        );
+      }
+    );
   });
 
   describe('removeImportFromFlatConfig', () => {
@@ -1253,6 +1328,33 @@ export default [
       `);
     });
 
+    it('should remove only the requested plugin from an array exported through a const', () => {
+      const content = `import nxEslintPlugin from "@nx/eslint-plugin";
+
+const eslintConfig = [
+  { plugins: { "@nx": nxEslintPlugin } },
+  { files: ["**/*.tsx"], plugins: { react: reactPlugin } },
+  { plugins: { a: aPlugin, b: bPlugin } },
+  { ignores: ["dist"] },
+];
+
+export default eslintConfig;
+`;
+
+      const result = removePlugin(content, '@nx', '@nx/eslint-plugin');
+
+      expect(result).toBe(`
+
+const eslintConfig = [
+  { files: ["**/*.tsx"], plugins: { react: reactPlugin } },
+  { plugins: { a: aPlugin, b: bPlugin } },
+  { ignores: ["dist"] },
+];
+
+export default eslintConfig;
+`);
+    });
+
     it('should remove single plugin from config', () => {
       const content = `import { FlatCompat } from "@eslint/eslintrc";
       import nxEslintPlugin from "@nx/eslint-plugin";
@@ -1729,7 +1831,7 @@ export default [
     it('should return spread element with fixupConfigRules call wrapping the extended plugin', () => {
       const result = generatePluginExtendsElementWithCompatFixup('my-plugin');
 
-      expect(printTsNode(result)).toMatchInlineSnapshot(
+      expect(printNode(result)).toMatchInlineSnapshot(
         `"...fixupConfigRules(compat.extends("my-plugin"))"`
       );
     });

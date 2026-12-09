@@ -9,6 +9,11 @@ import {
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { daemonClient } from '../../daemon/client/client';
+import {
+  DaemonModeMismatchError,
+  VersionMismatchError,
+} from '../../daemon/client/daemon-socket-messenger';
+import { output } from '../../utils/output';
 import { quoteShellArg } from '../../utils/shell-quoting';
 import { watch } from './watch';
 
@@ -150,4 +155,43 @@ describe('watch', () => {
       rmSync(directory, { recursive: true, force: true });
     }
   });
+
+  it.each([
+    [new VersionMismatchError(), 'Nx version changed'],
+    [new DaemonModeMismatchError(true), 'NX_NATIVE_EXPERIMENT=true'],
+  ])(
+    'tells the user why the daemon went away (%s)',
+    async (error, expected) => {
+      const exit = vi
+        .spyOn(process, 'exit')
+        .mockImplementation((() => undefined) as never);
+      const printError = vi.spyOn(output, 'error').mockImplementation(() => {});
+      const registered = new Promise<
+        Parameters<typeof daemonClient.registerFileWatcher>[1]
+      >((resolve) => {
+        vi.mocked(daemonClient.registerFileWatcher).mockImplementation(
+          async (_config, callback) => {
+            resolve(callback);
+            return () => {};
+          }
+        );
+      });
+
+      try {
+        // The returned promise stays pending while the watch runs.
+        void watch({ all: true, command: 'echo hi' });
+        const onChange = await registered;
+        await onChange(error, null);
+
+        expect(printError).toHaveBeenCalledWith({
+          title: expect.stringContaining(expected),
+        });
+        expect(exit).toHaveBeenCalledWith(1);
+      } finally {
+        exit.mockRestore();
+        printError.mockRestore();
+        vi.mocked(daemonClient.registerFileWatcher).mockReset();
+      }
+    }
+  );
 });

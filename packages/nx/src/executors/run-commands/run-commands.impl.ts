@@ -13,7 +13,8 @@ import {
   runSingleCommandWithPseudoTerminal,
   SeriallyRunningTasks,
 } from './running-tasks';
-import { isAlreadyQuoted, needsShellQuoting } from '../../utils/shell-quoting';
+import { logger } from '../../utils/logger';
+import { wrapArgIntoQuotesIfNeeded } from '../../utils/shell-quoting';
 
 export const LARGE_BUFFER = 1024 * 1000000;
 export type Json = {
@@ -59,6 +60,7 @@ const propKeys = [
   'parallel',
   'no-parallel',
   'readyWhen',
+  'readyWhenStatus',
   'cwd',
   'args',
   'envFile',
@@ -105,8 +107,18 @@ export async function runCommands(
   options: RunCommandsOptions,
   context: ExecutorContext,
   task?: Pick<Task, 'id' | 'ultracache' | 'continuous'>,
-  baseEnv?: NodeJS.ProcessEnv
+  baseEnv?: NodeJS.ProcessEnv,
+  warn: (message: string) => void = (message) => logger.warn(message)
 ) {
+  // The orchestrator's in-process path passes the task with a stub context,
+  // so prefer it.
+  const resolvedTaskId =
+    task?.id ??
+    createTaskId(
+      String(context.projectName),
+      String(context.targetName),
+      context.configurationName
+    );
   let env: NodeJS.ProcessEnv;
   const normalized = normalizeOptions(
     options,
@@ -117,7 +129,9 @@ export async function runCommands(
         options.env ?? {},
         options.envFile,
         baseEnv
-      ))
+      )),
+    resolvedTaskId,
+    warn
   );
 
   if (normalized.readyWhenStatus.length && !normalized.parallel) {
@@ -127,7 +141,7 @@ export async function runCommands(
   }
 
   if (
-    options.commands.find(
+    normalized.commands.find(
       (c: any) => c.prefix || c.prefixColor || c.color || c.bgColor
     ) &&
     !options.parallel
@@ -157,18 +171,9 @@ export async function runCommands(
   const tuiEnabled = isTuiEnabled();
 
   try {
-    // The orchestrator's in-process path passes the task with a stub context,
-    // so prefer it. `runExecutor` can name a target the task graph does not
-    // hold, hence the project lookup; `convert-nx-executor` has neither graph,
-    // and only then is the config unknowable, which counts as tracked and
-    // discrete.
-    const resolvedTaskId =
-      task?.id ??
-      createTaskId(
-        context.projectName,
-        context.targetName,
-        context.configurationName
-      );
+    // `runExecutor` can name a target the task graph does not hold, hence the
+    // project lookup; `convert-nx-executor` has neither graph, and only then
+    // is the config unknowable, which counts as tracked and discrete.
     // `projectGraph` is typed as present, but `convert-nx-executor` passes
     // null for both graphs.
     const targetConfiguration =
@@ -210,14 +215,16 @@ export async function runCommands(
       console.error(e);
     }
     throw new Error(
-      `ERROR: Something went wrong in run-commands - ${e.message}`
+      `ERROR: Something went wrong in run-commands - ${e instanceof Error ? e.message : String(e)}`
     );
   }
 }
 
 function normalizeOptions(
   options: RunCommandsOptions,
-  env: () => NodeJS.ProcessEnv
+  env: () => NodeJS.ProcessEnv,
+  taskId: string,
+  warn: (message: string) => void
 ): NormalizedRunCommandsOptions {
   if (options.readyWhen && typeof options.readyWhen === 'string') {
     options.readyWhenStatus = [
@@ -241,6 +248,11 @@ function normalizeOptions(
     ];
     options.parallel = options.readyWhenStatus?.length > 0;
   } else {
+    if (!options.commands) {
+      throw new Error(
+        'ERROR: Bad executor config for run-commands - either "command" or "commands" must be set.'
+      );
+    }
     options.commands = options.commands.map((c) =>
       typeof c === 'string' ? { command: c } : c
     );
@@ -248,15 +260,28 @@ function normalizeOptions(
 
   Object.assign(options, normalizeArgs(options));
 
-  (options as NormalizedRunCommandsOptions).commands.forEach((c) => {
+  const normalized = options as NormalizedRunCommandsOptions;
+  let forwardsUnknownOptions = false;
+  normalized.commands.forEach((c) => {
+    const forwardAllArgs = c.forwardAllArgs ?? options.forwardAllArgs ?? true;
+    forwardsUnknownOptions ||=
+      c.command.indexOf('{args.') === -1 &&
+      (c.command.indexOf('{args}') > -1 || forwardAllArgs);
     c.command = interpolateArgsIntoCommand(
       c.command,
-      options as NormalizedRunCommandsOptions,
-      c.forwardAllArgs ?? options.forwardAllArgs ?? true,
+      normalized,
+      forwardAllArgs,
       env
     );
   });
-  return options as NormalizedRunCommandsOptions;
+  if (forwardsUnknownOptions) {
+    for (const option of droppedUnknownOptions(normalized)) {
+      warn(
+        `Option "${option}" was not forwarded to the command for ${taskId} because its value is an object or array. Use "args" to pass extra values to the command.`
+      );
+    }
+  }
+  return normalized;
 }
 
 /** The options `interpolateArgsIntoCommand` reads, from the task's options. */
@@ -285,7 +310,7 @@ export function normalizeArgs(
     .filter(
       (p) => propKeys.indexOf(p) === -1 && unparsedCommandArgs[p] === undefined
     )
-    .reduce((m, c) => ((m[c] = options[c]), m), {});
+    .reduce<Record<string, unknown>>((m, c) => ((m[c] = options[c]), m), {});
 
   return {
     args,
@@ -320,7 +345,7 @@ export function interpolateArgsIntoCommand(
       // Overrides are parsed without dot-notation, so `{args.a.b}` reads the
       // `--a.b` override
       read: (_, path) =>
-        Object.hasOwn(opts.parsedArgs, path)
+        path !== undefined && Object.hasOwn(opts.parsedArgs, path)
           ? opts.parsedArgs[path]
           : undefined,
       env: { read: env },
@@ -357,6 +382,25 @@ export function interpolateArgsIntoCommand(
   }
 }
 
+// `null` unsets an option, so it is skipped without a warning. A dotted flag
+// such as `--a.b=1` reaches the command through `__unparsed__`.
+function droppedUnknownOptions(
+  opts: Pick<
+    NormalizedRunCommandsOptions,
+    'parsedArgs' | 'unknownOptions' | 'unparsedCommandArgs'
+  >
+) {
+  const unparsedKeys = Object.keys(opts.unparsedCommandArgs ?? {});
+  const unknownOptions = opts.unknownOptions ?? {};
+  return Object.keys(unknownOptions).filter(
+    (k) =>
+      typeof unknownOptions[k] === 'object' &&
+      unknownOptions[k] !== null &&
+      opts.parsedArgs[k] === unknownOptions[k] &&
+      !unparsedKeys.some((u) => u.startsWith(`${k}.`))
+  );
+}
+
 function unknownOptionsToArgsArray(
   opts: Pick<
     NormalizedRunCommandsOptions,
@@ -367,13 +411,14 @@ function unknownOptionsToArgsArray(
     | 'unparsedCommandArgs'
   >
 ) {
-  return Object.keys(opts.unknownOptions ?? {})
+  const unknownOptions = opts.unknownOptions ?? {};
+  return Object.keys(unknownOptions)
     .filter(
       (k) =>
-        typeof opts.unknownOptions[k] !== 'object' &&
-        opts.parsedArgs[k] === opts.unknownOptions[k]
+        typeof unknownOptions[k] !== 'object' &&
+        opts.parsedArgs[k] === unknownOptions[k]
     )
-    .map((k) => `--${k}=${opts.unknownOptions[k]}`)
+    .map((k) => `--${k}=${unknownOptions[k]}`)
     .map(wrapArgIntoQuotesIfNeeded);
 }
 
@@ -446,7 +491,7 @@ function rejoinQuotedFragments(args: string[]): string[] {
 
 function parseArgs(
   unparsedCommandArgs: { [k: string]: string },
-  unknownOptions: { [k: string]: string },
+  unknownOptions: Record<string, unknown>,
   args?: string
 ) {
   if (!args) {
@@ -504,29 +549,4 @@ function filterPropKeysFromUnParsedOptions(
     }
   }
   return parsedOptions;
-}
-
-function wrapArgIntoQuotesIfNeeded(arg: string): string {
-  if (arg.includes('=')) {
-    // Split only on first '=' to handle values containing '='
-    const eqIndex = arg.indexOf('=');
-    const key = arg.substring(0, eqIndex);
-    const value = arg.substring(eqIndex + 1);
-    if (
-      key.startsWith('--') &&
-      needsShellQuoting(value) &&
-      !isAlreadyQuoted(value)
-    ) {
-      // Escape any existing double quotes in the value before wrapping
-      const escaped = value.replace(/"/g, '\\"');
-      return `${key}="${escaped}"`;
-    }
-    return arg;
-  } else if (needsShellQuoting(arg) && !isAlreadyQuoted(arg)) {
-    // Escape any existing double quotes in the value before wrapping
-    const escaped = arg.replace(/"/g, '\\"');
-    return `"${escaped}"`;
-  } else {
-    return arg;
-  }
 }

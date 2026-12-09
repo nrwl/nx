@@ -13,6 +13,12 @@ use once_cell::sync::OnceCell;
 /// retries instead of observing a cached error.
 pub(crate) struct OnceCache<T>(DashMap<String, Arc<OnceCell<Arc<T>>>>);
 
+impl<T> Default for OnceCache<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<T> OnceCache<T> {
     pub fn new() -> Self {
         Self(DashMap::new())

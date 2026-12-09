@@ -19,10 +19,6 @@ packages/**/schematics/**/files/**/*.html
 packages/**/generators/**/files/**/*.html
 packages/nx/src/native/**/*.rs
 packages/nx/src/native/browser.js
-packages/nx/src/native/nx.wasi-browser.js
-packages/nx/src/native/nx.wasi.cjs
-packages/nx/src/native/wasi-worker-browser.mjs
-packages/nx/src/native/wasi-worker.mjs
 packages/nx/src/native/native-bindings.js
 packages/nx/src/native/index.d.ts
 nx-dev/nx-dev/.next/
@@ -48,7 +44,6 @@ CODEOWNERS
 .pnpm-store
 
 /.nx/workspace-data
-/.nx/workflows/dynamic-changesets.yaml
 _files
 _solution
 

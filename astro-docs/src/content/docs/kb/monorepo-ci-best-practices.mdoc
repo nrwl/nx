@@ -310,14 +310,14 @@ same commands you already run.
 Declare the shape of the run once:
 
 ```yaml
-# .nx/ci-config.yaml
-dte:
-  distribute-on: 5 linux-medium-js
-lifecycle:
-  stop-after:
-    - lint
-    - test
-    - build
+# .nx/pipelines/ci.yaml
+worker-templates:
+  default:
+    workers: 5 linux-medium-js
+    stop-after:
+      - lint
+      - test
+      - build
 ```
 
 Then start the agents before your tasks:
@@ -419,6 +419,7 @@ The cost objection is that a queue runs CI again for every merge.
 Affected pruning and a remote cache make that affordable, since the queue run is mostly cache hits
 and only the tasks the combination invalidated actually execute.
 Point change detection at the merge commit the queue produces, not at the pull request head.
+[Nx Cloud CI runs on GitHub merge queues](/docs/kb/nx-cloud-ci-merge-queues) and sets `NX_BASE` to the base commit of each merge group.
 
 ## Define clear ownership and boundaries
 

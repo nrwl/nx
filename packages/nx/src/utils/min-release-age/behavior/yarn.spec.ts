@@ -1,5 +1,5 @@
 import type { Mock } from 'vitest';
-vi.mock('child_process');
+vi.mock('./run-config-command');
 // os.homedir() reads the native home and ignores a runtime process.env.HOME
 // override inside the test runner, so mock it to redirect home to a temp dir per test.
 vi.mock('os', async () => ({
@@ -7,7 +7,6 @@ vi.mock('os', async () => ({
   homedir: vi.fn(async () => require('os').homedir()),
 }));
 
-import * as childProcess from 'child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { homedir, tmpdir } from 'os';
 import { join } from 'path';
@@ -15,6 +14,7 @@ import { satisfies } from 'semver';
 import { MinReleaseAgeViolationError } from '../errors';
 import type { RegistryMetadata } from '../packument';
 import type { MinReleaseAgePolicy } from '../policy';
+import { runConfigCommand } from './run-config-command';
 import { pickYarnVersion, readYarnPolicy } from './yarn';
 
 const HOUR = 3_600_000;
@@ -366,7 +366,7 @@ describe('yarn min-release-age behavior', () => {
   });
 
   describe('readYarnPolicy', () => {
-    const execSyncMock = childProcess.execSync as Mock;
+    const runConfigCommandMock = runConfigCommand as Mock;
     let tmp: string;
     let home: string;
     const savedGateEnv = process.env.YARN_NPM_MINIMAL_AGE_GATE;
@@ -390,7 +390,7 @@ describe('yarn min-release-age behavior', () => {
     });
 
     function mockYarn(gate: unknown, preapproved: unknown = []) {
-      execSyncMock.mockImplementation((cmd: string) =>
+      runConfigCommandMock.mockImplementation(async (cmd: string) =>
         cmd.includes('npmMinimalAgeGate')
           ? JSON.stringify(gate)
           : JSON.stringify(preapproved)
@@ -447,7 +447,7 @@ describe('yarn min-release-age behavior', () => {
     });
 
     it('config get throwing (4.11+ duration parse error) -> ambiguous', async () => {
-      execSyncMock.mockImplementation(() => {
+      runConfigCommandMock.mockImplementation(async () => {
         throw new Error('Couldn\'t parse "abc" as a duration');
       });
       const result = await readYarnPolicy(tmp, '4.16.0');

@@ -493,4 +493,20 @@ describe('WorkspaceContext.ready', () => {
       fs.cleanup();
     }
   });
+
+  it('reads workspaceRoot while ready() is pending', async () => {
+    const fs = new TempFs('workspace-context-ready-root');
+    await fs.createFiles({ 'index.ts': '' });
+    const ctx = new WorkspaceContext(
+      fs.tempDir,
+      fs.tempDir + '/.nx/workspace-data'
+    );
+    try {
+      const pending = ctx.ready();
+      expect(ctx.workspaceRoot).toBe(fs.tempDir);
+      await pending;
+    } finally {
+      fs.cleanup();
+    }
+  });
 });

@@ -148,6 +148,90 @@ To scope it to the code its test file exercises, see
 
 Use `include` and `exclude` glob patterns on the plugin entry to scope inference. A [target defaults](/docs/reference/nx-json#target-defaults) `plugin` filter must use the exact identifier `@nx/playwright/plugin`.
 
+### Installing browsers
+
+The plugin infers one `playwright-install` task on the workspace root.
+Every `e2e` task and atomized task depends on it, so the browsers are in place before the tests
+start.
+If the install fails, the tests don't run.
+
+The task downloads all the default Playwright browsers.
+To download fewer, list the ones your tests use in the `installBrowsers` plugin option:
+
+```json frame="none"
+// nx.json
+{
+  "plugins": [
+    {
+      "plugin": "@nx/playwright/plugin",
+      "options": {
+        "installBrowsers": {
+          "browsers": ["chromium", "firefox"]
+        }
+      }
+    }
+  ]
+}
+```
+
+The option is an object with these keys:
+
+- `targetName` sets the task name. The default is `playwright-install`.
+- `browsers` lists the browsers to install by their `playwright install` names. The default is all the
+  default Playwright browsers.
+- `withDeps` controls the system packages the browsers need. The default is `true` on Linux in CI and
+  `false` elsewhere.
+- `onlyShell` installs only the Chromium headless shell, as `playwright install --only-shell` does. Use it
+  when your tests run Chromium headless. The default is `false`. It needs Playwright 1.49 or later.
+
+Plugin entries with the same task name share one task, so give them the same `installBrowsers` value.
+When the projects of one entry need other browsers or system packages, set a different `targetName`
+in that entry to give them their own task.
+
+Set `installBrowsers` to `false` to stop inferring the task.
+Do that when your tests only use a browser Playwright doesn't download, such as Google Chrome or a
+remote browser.
+If you migrated your workspace from a version before Nx 24.2, the migration set the option to `false`
+so your workspace keeps installing the browsers as before.
+With the [agentic flow](/docs/features/automate-updating-dependencies), an AI agent then checks how
+your CI installs the browsers.
+The agent turns the task back on only when your workspace has no CI configuration, or when the task
+would install the same browsers as your CI.
+In the second case, the agent also sets `browsers`, `withDeps` and `onlyShell` to match your CI.
+If the option is still `false` and you want Nx to install the browsers, remove it.
+
+The task runs the Playwright version installed at the workspace root, so your e2e projects need to
+use that version.
+It isn't cached, and Playwright downloads nothing when the browsers are already installed.
+By default, the task keeps unused browser versions.
+Set `PLAYWRIGHT_SKIP_BROWSER_GC=0` to let Playwright remove them.
+
+The task reads environment variables from the shell and from the `.env` files at the workspace root.
+It doesn't read the `.env` files of your e2e projects.
+Set `PLAYWRIGHT_BROWSERS_PATH`, as an absolute path, and any proxy or download host in the shell or in
+the root `.env`, so the install and the tests use the same values.
+The task skips the install in these cases:
+
+- `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD` is set.
+- On Linux and macOS, the user running it can't write to the browsers folder.
+
+On Linux in CI, the task first installs the system packages, as `playwright install --with-deps` does.
+From Playwright 1.60, it doesn't run apt when Playwright finds every package installed.
+It skips the packages in these cases:
+
+- The CI user has no root or passwordless sudo, so Playwright would ask for a password.
+- The Playwright version is older than 1.60 and can't check which packages are missing.
+
+To run apt in those cases too, set `withDeps` to `true`.
+That also installs the packages on developer machines, where Playwright may ask for a password.
+You can keep `playwright install --with-deps` in your CI workflow instead.
+Keep it on Windows Server, where it installs the `Server-Media-Foundation` feature for Chromium and
+the task doesn't by default.
+
+A `dependsOn` list you set for the Playwright tasks in `targetDefaults` or in a project
+configuration replaces the inferred one, install task included, unless it contains the
+[spread token](/docs/reference/project-configuration#spread-token).
+
 ## E2E testing
 
 By default, when creating a new frontend application, Nx will prompt for which e2e test runner to use. Select `playwright` or pass in the arg `--e2eTestRunner=playwright`
