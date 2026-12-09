@@ -10,16 +10,9 @@ use napi_derive::napi;
 use super::host::TaskStatus;
 use super::output::{
     self, CROSS, ELLIPSIS, EXTENDED_LEFT_PAD, FAILED_TO_PRINT, LEFT_PAD, NEXT_TRACK, Out, SPACER,
-    TICK, parse_status,
+    SQUARE, TICK, parse_status,
 };
 use crate::native::terminal::{self, EOL};
-
-// figures, which draws some plainer on Windows
-const SQUARE: &str = if cfg!(windows) {
-    "[\u{2588}]"
-} else {
-    "\u{25fc}"
-};
 
 /// Tasks the orchestrator marks stopped or skipped, from its own thread; the
 /// summary applies them before its next call, as JS's `setTaskStatus` would land

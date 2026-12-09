@@ -313,13 +313,13 @@ impl State {
             == Some(self.options.tasks[task].project.as_str())
     }
 
-    fn next_frame(&mut self) -> String {
+    fn next_frame(&mut self) -> &'static str {
         self.frame = if self.frame >= THROBBER_CHARS.len() - 1 {
             0
         } else {
             self.frame + 1
         };
-        THROBBER_CHARS[self.frame].to_string()
+        THROBBER_CHARS[self.frame]
     }
 
     fn move_to_footer(&self, out: &mut Out) {
@@ -516,7 +516,7 @@ impl State {
             for &task in &running {
                 rows.push(format!(
                     "{LEFT_PAD}{}{SPACER}{}",
-                    out.paint("dim", &out.paint("cyan", &frame)),
+                    out.paint("dim", &out.paint("cyan", frame)),
                     out.command_of(self.id(task))
                 ));
             }
@@ -701,7 +701,7 @@ impl State {
             let initiating = self.options.initiating_project.as_deref().unwrap_or("");
             lines.push(format!(
                 "{LEFT_PAD}{}{SPACER}{} {initiating}{}",
-                out.paint("cyan", &frame),
+                out.paint("cyan", frame),
                 out.paint(
                     "dim",
                     &format!(
