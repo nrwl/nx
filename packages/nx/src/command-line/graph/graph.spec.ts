@@ -27,7 +27,8 @@ vi.mock('../../native', async (importOriginal) => ({
     globs.filter((g) => !g.startsWith('!'))
   ),
 }));
-vi.mock('../../hasher/disk-walk-skipped-directories', () => ({
+vi.mock('../../utils/cache-directory', async () => ({
+  ...(await vi.importActual('../../utils/cache-directory')),
   diskWalkSkippedDirectories: vi.fn(() => ['tmp/nx-cache']),
 }));
 vi.mock('../../native/transform-objects', () => ({

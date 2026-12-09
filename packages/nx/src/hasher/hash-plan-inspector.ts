@@ -14,7 +14,7 @@ import {
   ProjectGraph as NativeProjectGraph,
 } from '../native';
 import { transformProjectGraphForRust } from '../native/transform-objects';
-import { diskWalkSkippedDirectories } from './disk-walk-skipped-directories';
+import { diskWalkSkippedDirectories } from '../utils/cache-directory';
 import { createProjectRootMappings } from '../project-graph/utils/find-project-for-path';
 import { createTaskGraph } from '../tasks-runner/create-task-graph';
 import { splitArgsIntoNxArgsAndOverrides } from '../utils/command-line-utils';
