@@ -73,11 +73,7 @@ import { NativeRunningTask } from './running-tasks/native-running-task';
 import { NoopChildProcess } from './running-tasks/noop-child-process';
 import type { RunningTask } from './running-tasks/running-task';
 import { SharedRunningTask } from './running-tasks/shared-running-task';
-import {
-  getEnvVariablesForBatchProcess,
-  getOwnerTargetForTask,
-  getTaskSpecificEnv,
-} from './task-env';
+import { getOwnerTargetForTask, getTaskSpecificEnv } from './task-env';
 import {
   exactJson,
   forkMessage,
@@ -291,9 +287,7 @@ export class NativeTaskOrchestrator {
         },
         execPath: process.execPath,
         forkArgv: forkedNodeArgv(this.forkedProcessTaskRunner.cliPath),
-        batchWorker: statics.some((s) => s.batchTaskJson !== undefined)
-          ? this.batchWorker()
-          : undefined,
+        batchWorkerArgv: forkedNodeArgv(workerPath),
         bail: !!bail,
         tuiEnabled: this.tuiEnabled,
         colorSupported: pc.isColorSupported,
@@ -752,21 +746,6 @@ export class NativeTaskOrchestrator {
     const mode = process.env.NX_BATCH_MODE;
     if (this.options.batch === false || mode === 'false') return false;
     return preferBatch || this.options.batch === true || mode === 'true';
-  }
-
-  private batchWorker() {
-    const env = getEnvVariablesForBatchProcess(
-      this.options.skipNxCache,
-      this.options.captureStderr
-    );
-    return {
-      argv: forkedNodeArgv(workerPath),
-      env: Object.fromEntries(
-        Object.entries(env).filter(
-          (entry): entry is [string, string] => entry[1] !== undefined
-        )
-      ),
-    };
   }
 
   /** The project graph batch workers get, as JSON */
