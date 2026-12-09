@@ -120,7 +120,9 @@ impl Orchestrator {
             };
             let result = results.iter().find(|r| r.task_id == id);
             let result = result.expect("the exited task's result");
-            self.print_planned_output(result.code, result).await
+            let output = result.terminal_output.as_deref().unwrap_or_default();
+            self.print_planned_output(&result.task_id, result.code, output)
+                .await
         };
         let (printed, cached) = futures::join!(print, self.cache_results(&to_cache));
         printed?;
@@ -206,6 +208,7 @@ impl Orchestrator {
     ) -> anyhow::Result<()> {
         let mut writes = vec![];
         let mut records = vec![];
+        let cached: HashSet<&str> = cached.iter().map(|c| c.task_id.as_str()).collect();
         {
             let mut st = self.st();
             for r in results {
@@ -216,7 +219,7 @@ impl Orchestrator {
                 };
                 if r.status == TaskStatus::Skipped
                     || r.status.is_cache_hit()
-                    || cached.iter().any(|c| c.task_id == r.task_id)
+                    || cached.contains(r.task_id.as_str())
                 {
                     continue;
                 }
@@ -280,8 +283,8 @@ impl Orchestrator {
             .iter()
             .filter_map(|r| {
                 let t = self.graph.idx(&r.task_id)?;
-                let stopped = st.stopped_at.remove(&t).is_some();
-                let reported = st.reported_times.remove(&t).is_some();
+                let stopped = st.stopped_at.remove(&t);
+                let reported = st.reported_times.remove(&t);
                 if !stopped && !reported {
                     return None;
                 }
@@ -301,17 +304,17 @@ impl Orchestrator {
     /// `TaskOrchestrator` prints it once the task exits
     pub(super) async fn print_planned_output(
         &self,
+        task_id: &str,
         code: i32,
-        result: &TaskResult,
+        output: &str,
     ) -> anyhow::Result<()> {
         let status = if code == 0 {
             TaskStatus::Success
         } else {
             TaskStatus::Failure
         };
-        let output = result.terminal_output.as_deref().unwrap_or_default();
         self.calls()
-            .print_task_terminal_output(&result.task_id, status, output)
+            .print_task_terminal_output(task_id, status, output)
             .await
     }
 

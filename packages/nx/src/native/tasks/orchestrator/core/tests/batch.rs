@@ -16,7 +16,8 @@ fn a_batch_stopped_before_its_fork_stops_each_task_at_rust_s_stamp() {
     assert!(o.live_pids().lock().unwrap().is_empty());
     assert!(calls_of(&host, "batchStart").is_empty());
     let st = o.st.borrow();
-    assert_eq!(st.times[&0].1, st.stopped_at.get(&0).copied());
+    assert!(st.times[&0].1.is_some());
+    assert!(st.stopped_at.contains(&0));
 }
 
 #[test]

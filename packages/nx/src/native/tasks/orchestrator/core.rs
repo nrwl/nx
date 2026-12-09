@@ -202,10 +202,10 @@ struct State {
     completed_order: Vec<TaskIdx>,
     /// Each task's start and end, as its JS `Task` carries them
     times: HashMap<TaskIdx, (Option<f64>, Option<f64>)>,
-    /// Times a batch worker reported, until `endTasks` hands them to JS
-    reported_times: HashMap<TaskIdx, (Option<f64>, Option<f64>)>,
-    /// When Rust stopped a task, for its JS `Task`'s `endTime`
-    stopped_at: HashMap<TaskIdx, f64>,
+    /// Tasks a batch worker reported times for, until `endTasks` hands JS `times`
+    reported_times: HashSet<TaskIdx>,
+    /// Tasks Rust stopped, until `endTasks` hands JS their `times`' end
+    stopped_at: HashSet<TaskIdx>,
     /// `batchOutputAvailable`'s calls, made once the run ends
     batch_logs: Vec<(String, String)>,
     pending_workers: HashMap<u64, SharedUnit>,
@@ -1163,10 +1163,9 @@ impl Orchestrator {
 
     /// Stamps the end of a task Rust stopped, which JS hears with `endTasks`
     pub(super) fn stamp_stopped_at(&self, task: TaskIdx) {
-        let now = now_ms();
         let mut st = self.st();
-        st.times.entry(task).or_default().1 = Some(now);
-        st.stopped_at.insert(task, now);
+        st.times.entry(task).or_default().1 = Some(now_ms());
+        st.stopped_at.insert(task);
     }
 
     /// `getPrintableCommandArgsForTask(task).join(' ')`, without the overrides
@@ -1182,7 +1181,7 @@ impl Orchestrator {
     pub(super) fn set_times(&self, task: TaskIdx, start: Option<f64>, end: Option<f64>) {
         let mut st = self.st();
         st.times.insert(task, (start, end));
-        st.reported_times.insert(task, (start, end));
+        st.reported_times.insert(task);
     }
 
     // endregion

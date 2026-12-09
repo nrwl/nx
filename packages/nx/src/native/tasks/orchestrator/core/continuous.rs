@@ -614,13 +614,8 @@ impl Orchestrator {
         written_by_child: bool,
     ) -> anyhow::Result<()> {
         if print && !self.statics[task].stream_output {
-            let result = TaskResult {
-                task_id: self.id(task),
-                status: TaskStatus::Success,
-                code,
-                terminal_output: Some(output.to_string()),
-            };
-            self.print_planned_output(code, &result).await?;
+            self.print_planned_output(&self.id(task), code, output)
+                .await?;
         }
         let Some(hash) = self.hash(task) else {
             return Ok(());
