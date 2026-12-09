@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "cli": "nx",
+  "$id": "NxLitComponent",
+  "title": "Create a Lit Component",
+  "description": "Create a Lit component (a `LitElement` custom element) for Nx.",
+  "type": "object",
+  "examples": [
+    {
+      "description": "Generate a component at `my-lib/src/lib/my-button/my-button.ts` with tag `my-button`",
+      "command": "nx g @nx/lit:component my-lib/src/lib/my-button/my-button"
+    },
+    {
+      "description": "Generate a component with an explicit tag name",
+      "command": "nx g @nx/lit:component my-lib/src/lib/button/button --tagName=myorg-button"
+    },
+    {
+      "description": "Generate a component and export it from the library barrel",
+      "command": "nx g @nx/lit:component my-lib/src/lib/my-card/my-card --export"
+    }
+  ],
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "The file path to the component. Relative to the current working directory.",
+      "$default": {
+        "$source": "argv",
+        "index": 0
+      },
+      "x-prompt": "What is the component file path?"
+    },
+    "tagName": {
+      "type": "string",
+      "description": "Custom element tag name. Must contain a hyphen, e.g. `myorg-button`. Defaults to the file name when it contains a hyphen, otherwise `<prefix>-<file-name>`.",
+      "x-priority": "important"
+    },
+    "prefix": {
+      "type": "string",
+      "description": "Prefix used to build the tag name when the file name contains no hyphen. Defaults to the workspace npm scope, or `app`."
+    },
+    "js": {
+      "type": "boolean",
+      "description": "Generate JavaScript files rather than TypeScript files.",
+      "default": false
+    },
+    "skipTests": {
+      "type": "boolean",
+      "description": "When true, does not create `spec` test files for the new component.",
+      "default": false,
+      "x-priority": "internal"
+    },
+    "export": {
+      "type": "boolean",
+      "description": "When true, the component is exported from the project `index.ts` (if it exists).",
+      "alias": "e",
+      "default": false,
+      "x-prompt": "Should this component be exported in the project?"
+    },
+    "inSourceTests": {
+      "type": "boolean",
+      "default": false,
+      "description": "When using Vitest, separate spec files will not be generated and instead will be included within the source files."
+    },
+    "skipFormat": {
+      "description": "Skip formatting files.",
+      "type": "boolean",
+      "default": false,
+      "x-priority": "internal"
+    }
+  },
+  "required": ["path"]
+}

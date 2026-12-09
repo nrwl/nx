@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "cli": "nx",
+  "$id": "NxLitApp",
+  "title": "Create a Lit Application",
+  "description": "Create a Lit application. Scaffolds a web-components application with `@nx/web` and Vite, then converts the generated root element to a `LitElement`.",
+  "examples": [
+    {
+      "command": "nx g @nx/lit:app apps/my-lit-app",
+      "description": "Generate `apps/my-lit-app` and `apps/my-lit-app-e2e` with a Lit root element"
+    },
+    {
+      "command": "nx g @nx/lit:app apps/my-lit-app --prefix=myorg",
+      "description": "Use `myorg` as the custom element prefix (`<myorg-root>`)"
+    }
+  ],
+  "type": "object",
+  "properties": {
+    "directory": {
+      "description": "The directory of the new application.",
+      "type": "string",
+      "$default": {
+        "$source": "argv",
+        "index": 0
+      },
+      "x-prompt": "Which directory do you want to create the application in?"
+    },
+    "name": {
+      "description": "The name of the application.",
+      "type": "string",
+      "pattern": "(?:^@[a-zA-Z0-9-*~][a-zA-Z0-9-*._~]*\\/[a-zA-Z0-9-~][a-zA-Z0-9-._~]*|^[a-zA-Z][^:]*)$",
+      "x-priority": "important"
+    },
+    "prefix": {
+      "description": "Custom element prefix. The root element is registered as `<prefix>-root`. Defaults to the workspace npm scope, or `app`.",
+      "type": "string",
+      "x-priority": "important"
+    },
+    "style": {
+      "description": "The file extension to be used for style files.",
+      "type": "string",
+      "default": "css",
+      "enum": [
+        "css",
+        "scss"
+      ],
+      "x-prompt": {
+        "message": "Which stylesheet format would you like to use?",
+        "type": "list",
+        "items": [
+          {
+            "value": "css",
+            "label": "CSS"
+          },
+          {
+            "value": "scss",
+            "label": "SASS(.scss)  [ https://sass-lang.com ]"
+          }
+        ]
+      }
+    },
+    "compiler": {
+      "type": "string",
+      "description": "The compiler to use",
+      "enum": [
+        "swc",
+        "babel"
+      ],
+      "default": "babel",
+      "x-priority": "important"
+    },
+    "skipFormat": {
+      "description": "Skip formatting files",
+      "type": "boolean",
+      "default": false,
+      "x-priority": "internal"
+    },
+    "skipPackageJson": {
+      "description": "Do not add dependencies to `package.json`.",
+      "type": "boolean",
+      "default": false,
+      "x-priority": "internal"
+    },
+    "tags": {
+      "type": "string",
+      "description": "Add tags to the application (used for linting)"
+    },
+    "unitTestRunner": {
+      "type": "string",
+      "enum": [
+        "vitest",
+        "jest",
+        "none"
+      ],
+      "default": "vitest",
+      "description": "Test runner to use for unit tests.",
+      "x-prompt": "What unit test runner should be used?"
+    },
+    "inSourceTests": {
+      "type": "boolean",
+      "default": false,
+      "description": "When using Vitest, separate spec files will not be generated and instead will be included within the source files."
+    },
+    "e2eTestRunner": {
+      "type": "string",
+      "enum": [
+        "playwright",
+        "cypress",
+        "none"
+      ],
+      "description": "Test runner to use for end to end (e2e) tests",
+      "default": "playwright",
+      "x-prompt": "Which E2E test runner would you like to use?"
+    },
+    "linter": {
+      "description": "The tool to use for running lint checks. Defaults to the linter the workspace already uses.",
+      "type": "string",
+      "enum": [
+        "eslint",
+        "oxlint",
+        "none"
+      ]
+    },
+    "formatter": {
+      "description": "The tool to use for code formatting.",
+      "type": "string",
+      "enum": [
+        "none",
+        "prettier",
+        "oxfmt"
+      ]
+    },
+    "enableTypedLinting": {
+      "type": "boolean",
+      "description": "Whether to enable typed linting. For flat configs, this configures the recommended `parserOptions.projectService` and `tsconfigRootDir`. For legacy `.eslintrc` configs, this configures `parserOptions.project`. We do not enable this by default for lint performance reasons.",
+      "default": false
+    },
+    "strict": {
+      "type": "boolean",
+      "description": "Creates an application with strict mode and strict type checking.",
+      "default": true
+    },
+    "useProjectJson": {
+      "type": "boolean",
+      "description": "Use a `project.json` configuration file instead of inlining the Nx configuration in the `package.json` file."
+    },
+    "port": {
+      "type": "number",
+      "description": "The port to use for the development server. Defaults to 4200."
+    }
+  },
+  "required": [
+    "directory"
+  ],
+  "examplesFile": "../../../docs/application-examples.md"
+}

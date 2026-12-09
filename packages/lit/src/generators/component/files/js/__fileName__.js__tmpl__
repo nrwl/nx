@@ -1,0 +1,26 @@
+import { LitElement, html, css } from 'lit';
+
+export class <%= className %>Element extends LitElement {
+  static properties = {
+    label: { type: String },
+  };
+
+  static styles = css`
+    :host {
+      display: block;
+    }
+  `;
+
+  constructor() {
+    super();
+    this.label = 'Welcome to <%= className %>!';
+  }
+
+  render() {
+    return html`<h1>${this.label}</h1>`;
+  }
+}
+
+customElements.define('<%= tagName %>', <%= className %>Element);
+
+export default <%= className %>Element;

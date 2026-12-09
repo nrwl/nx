@@ -1,0 +1,23 @@
+import './<%= fileName %>';
+import type { <%= className %>Element } from './<%= fileName %>';
+
+describe('<%= tagName %>', () => {
+  it('should create successfully', () => {
+    const el = document.createElement(
+      '<%= tagName %>'
+    ) as <%= className %>Element;
+    expect(el).toBeTruthy();
+  });
+
+  it('should render the label', async () => {
+    const el = document.createElement(
+      '<%= tagName %>'
+    ) as <%= className %>Element;
+    el.label = 'Hello';
+    document.body.appendChild(el);
+    await el.updateComplete;
+
+    expect(el.shadowRoot?.querySelector('h1')?.textContent).toContain('Hello');
+    el.remove();
+  });
+});
