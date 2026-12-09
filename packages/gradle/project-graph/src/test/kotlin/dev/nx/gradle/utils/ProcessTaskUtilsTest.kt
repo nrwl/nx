@@ -6,7 +6,6 @@ import dev.nx.gradle.data.ExternalNode
 import groovy.lang.Closure
 import java.io.File
 import kotlin.io.path.Path
-import kotlin.io.path.invariantSeparatorsPathString
 import org.gradle.api.Project
 import org.gradle.api.Task
 import org.gradle.api.internal.tasks.TaskDependencyContainer
@@ -79,14 +78,32 @@ class ProcessTaskUtilsTest {
 
   @Test
   fun `gradle fileset paths use forward slashes for Windows relative paths`() {
-    val nativeRelative =
-        listOf("gradle", "wrapper", "gradle-wrapper.jar").joinToString(File.separator)
-    assertEquals(
-        "{workspaceRoot}/gradle/wrapper/gradle-wrapper.jar",
-        Path("{workspaceRoot}", nativeRelative).invariantSeparatorsPathString)
-    assertEquals(
-        "{workspaceRoot}/gradle.properties",
-        Path("{workspaceRoot}", "gradle.properties").invariantSeparatorsPathString)
+    val tempDir =
+        File.createTempFile("workspace", "").apply {
+          delete()
+          mkdirs()
+        }
+
+    try {
+      val gradleWrapperDir = File(tempDir, "gradle/wrapper")
+      gradleWrapperDir.mkdirs()
+      File(gradleWrapperDir, "gradle-wrapper.jar").writeBytes(ByteArray(0))
+      File(tempDir, "gradle.properties").writeText("org.gradle.jvmargs=-Xmx2g")
+
+      val result = getGradleFilesInputs(tempDir.path)
+
+      assertTrue(
+          result.contains("{workspaceRoot}/gradle/wrapper/gradle-wrapper.jar"),
+          "Expected forward-slash gradle-wrapper.jar path in $result")
+      assertTrue(
+          result.contains("{workspaceRoot}/gradle.properties"),
+          "Expected forward-slash gradle.properties path in $result")
+      assertTrue(
+          result.none { it.contains('\\') },
+          "Gradle fileset paths must not use backslashes, got $result")
+    } finally {
+      tempDir.deleteRecursively()
+    }
   }
 
   @Test
