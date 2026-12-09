@@ -192,6 +192,7 @@ mod tests {
                 "files".to_string(),
                 string_inputs(&["{workspaceRoot}/a.txt"]),
             )])),
+            max_cache_size: None,
         }
     }
 

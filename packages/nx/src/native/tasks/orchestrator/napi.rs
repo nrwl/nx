@@ -192,13 +192,6 @@ pub struct BatchWorkerOptions {
     pub env: HashMap<String, String>,
 }
 
-/// The parts of nx.json the orchestrator reads
-#[napi(object)]
-pub struct OrchestratorNxJson {
-    #[napi(ts_type = "string | number")]
-    pub max_cache_size: Option<Either<f64, String>>,
-}
-
 #[napi(object)]
 pub struct OrchestratorOptions {
     /// Something in JS listens for task pids, in `task_io`
@@ -208,7 +201,7 @@ pub struct OrchestratorOptions {
     pub workspace_root: String,
     /// `cacheDir`
     pub cache_directory: String,
-    pub nx_json: OrchestratorNxJson,
+    pub nx_json: crate::native::types::NxJson,
     pub life_cycles: LifeCyclesOptions,
     /// `process.execPath`
     pub exec_path: String,
@@ -541,7 +534,7 @@ impl TaskOrchestrator {
         };
         let live_pids = Arc::clone(&config.live_pids);
         let max_cache_size = crate::native::cache::cache::resolve_max_cache_size(
-            options.nx_json.max_cache_size,
+            options.nx_json.max_cache_size.as_ref(),
             &options.cache_directory,
         )?;
         let cache = Arc::new(

@@ -843,7 +843,10 @@ mod tests {
                 },
             );
             let planner = HashPlanner::new(
-                NxJson { named_inputs: None },
+                NxJson {
+                    named_inputs: None,
+                    max_cache_size: None,
+                },
                 &External::new(Arc::new(graph)),
             );
             let plans = planner
@@ -953,7 +956,10 @@ mod tests {
                 lib_dependencies.iter().map(|dep| dep.to_string()).collect(),
             );
             let planner = HashPlanner::new(
-                NxJson { named_inputs: None },
+                NxJson {
+                    named_inputs: None,
+                    max_cache_size: None,
+                },
                 &External::new(Arc::new(graph)),
             );
             let plans = planner
@@ -1040,7 +1046,10 @@ mod nested_project_tests {
             external_nodes: HashMap::new(),
         };
         HashPlanner::new(
-            NxJson { named_inputs: None },
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
             &External::new(Arc::new(graph)),
         )
     }

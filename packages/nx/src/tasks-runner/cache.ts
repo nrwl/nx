@@ -918,7 +918,10 @@ export function parseMaxCacheSize(
   if (maxCacheSize === null || maxCacheSize === undefined) {
     return undefined;
   }
-  return nativeParseMaxCacheSize(maxCacheSize);
+  // As `${maxCacheSize}` does, for values that are neither
+  return nativeParseMaxCacheSize(
+    typeof maxCacheSize === 'number' ? maxCacheSize : String(maxCacheSize)
+  );
 }
 
 export function formatCacheSize(maxCacheSize: number, decimals = 2): string {

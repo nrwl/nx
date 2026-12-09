@@ -599,7 +599,10 @@ mod tests {
             }
         };
         let planner = HashPlanner::new(
-            NxJson { named_inputs: None },
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
             &External::new(Arc::new(graph)),
         );
         let plans = planner

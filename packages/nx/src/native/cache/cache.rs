@@ -945,20 +945,30 @@ impl NxCache {
     }
 }
 
-/// `resolveMaxCacheSize`: `NX_MAX_CACHE_SIZE`, nx.json's, or a tenth of the disk
+/// `resolveMaxCacheSize`: `NX_MAX_CACHE_SIZE`, nx.json's, or a tenth of the disk.
+/// 0 is unlimited
 pub fn resolve_max_cache_size(
-    nx_json: Option<napi::bindgen_prelude::Either<f64, String>>,
+    nx_json: Option<&serde_json::Value>,
     cache_path: &str,
 ) -> napi::Result<i64> {
     use napi::bindgen_prelude::Either;
-    let raw = std::env::var("NX_MAX_CACHE_SIZE")
-        .ok()
-        .map(Either::B)
-        .or(nx_json);
-    Ok(match raw {
-        Some(raw) => super::max_cache_size::parse_max_cache_size(raw)? as i64,
-        None => get_default_max_cache_size(cache_path.to_string()),
-    })
+    use serde_json::Value;
+    let raw = match (std::env::var("NX_MAX_CACHE_SIZE").ok(), nx_json) {
+        (Some(env), _) => Either::B(env),
+        // napi reads null as absent
+        (None, None | Some(Value::Null)) => {
+            return Ok(get_default_max_cache_size(cache_path.to_string()));
+        }
+        (None, Some(Value::Number(n))) => Either::A(n.as_f64().unwrap_or(f64::NAN)),
+        (None, Some(Value::String(s))) => Either::B(s.clone()),
+        // Its `toString()`
+        (None, Some(other)) => Either::B(
+            serde_json::from_value::<nx_js_value::JsValue>(other.clone())
+                .map_err(|e| napi::Error::from_reason(e.to_string()))?
+                .template(),
+        ),
+    };
+    Ok(super::max_cache_size::parse_max_cache_size(raw)? as i64)
 }
 
 /// A tenth of the filesystem that holds `cache_path`, asked of that one

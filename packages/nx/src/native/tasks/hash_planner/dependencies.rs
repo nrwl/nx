@@ -709,7 +709,10 @@ mod tests {
             .collect();
         dependencies.insert("npm:external".into(), vec!["npm:external".into()]);
         HashPlanner::new(
-            NxJson { named_inputs: None },
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
             &External::new(Arc::new(ProjectGraph {
                 nodes,
                 dependencies,
@@ -1051,7 +1054,10 @@ mod tests {
             external_nodes: HashMap::new(),
         };
         let planner = HashPlanner::new(
-            NxJson { named_inputs: None },
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
             &External::new(Arc::new(graph)),
         );
         let subtree = planner
@@ -1157,7 +1163,10 @@ mod tests {
                 .collect(),
         };
         let planner = HashPlanner::new(
-            NxJson { named_inputs: None },
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
             &External::new(Arc::new(graph)),
         );
         let task = Task::new("app", "build");
@@ -1221,7 +1230,10 @@ mod tests {
                 .collect(),
         };
         let planner = HashPlanner::new(
-            NxJson { named_inputs: None },
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
             &External::new(Arc::new(graph)),
         );
         let (a, b) = (Task::new("a", "build"), Task::new("b", "build"));
