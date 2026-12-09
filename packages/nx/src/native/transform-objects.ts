@@ -147,7 +147,10 @@ export function transformProjectGraphForOrchestrator(
     for (const [name, node] of Object.entries(graph.nodes)) {
       const targets: Record<string, Target> = {};
       for (const [target, config] of Object.entries(node.data.targets ?? {})) {
-        targets[target] = { executor: config.executor };
+        targets[target] = {
+          executor: config.executor,
+          readyWhen: config.readyWhen,
+        };
       }
       nodes[name] = { root: node.data.root, targets };
       dependencies[name] = [];
@@ -189,6 +192,7 @@ export function toRustProjectGraph(
         configurations: JSON.stringify(targetConfig.configurations),
         parallelism: targetConfig.parallelism,
         executorProject: findExecutorProject(targetConfig.executor),
+        readyWhen: targetConfig.readyWhen,
       };
     }
     nodes[projectName] = {

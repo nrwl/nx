@@ -1776,18 +1776,11 @@ export interface OrchestratorOptions {
   initiatingTaskIds: Array<string>
   /** `initiatingProject` */
   initiatingProject?: string
-  /** Where ready signals go, when a task signals and Rust takes them */
-  readySignalSocket?: string
-  /** Why JS could not give a socket */
-  readySignalSocketError?: string
   hashingDeferredTaskIds: Array<string>
-  probedProducers: Record<string, Array<string>>
-  /** The full task graph's, which an agent's graph may not hold */
-  fullContinuousDependencies: Record<string, Array<TaskGraphEdge>>
+  /** Where it differs from `graph`, as on an agent: tasks here may wait on its producers */
+  fullTaskGraph?: TaskGraph
   /** `getReadyWhenWait` per producer a task here waits on */
   producerWaits: Record<string, ProducerWait>
-  /** Producers a task here waits on whose check may report a URL */
-  readyUrlProducers: Array<string>
   /** The executor schemas the tasks' `readyWhenInputs` name by index */
   readyWhenSchemas: Array<string>
 }
@@ -2442,6 +2435,8 @@ export interface Target {
   parallelism?: boolean
   /** The workspace project a local `@nx/*` executor loads from. */
   executorProject?: string
+  /** As written, for the task orchestrator's readiness checks */
+  readyWhen?: any
 }
 
 /** A representation of the invocation of an Executor */

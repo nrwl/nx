@@ -26,6 +26,8 @@ pub struct Target {
     pub parallelism: Option<bool>,
     /// The workspace project a local `@nx/*` executor loads from.
     pub executor_project: Option<String>,
+    /// As written, for the task orchestrator's readiness checks
+    pub ready_when: Option<serde_json::Value>,
 }
 
 #[napi(object)]

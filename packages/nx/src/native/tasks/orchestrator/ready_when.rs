@@ -360,6 +360,17 @@ pub fn normalize(
     }))
 }
 
+/// `mayReportReadyUrl`: only a signal check reports a URL
+pub fn may_report_ready_url(ready_when: Option<&Value>) -> bool {
+    let Some(Value::Object(config)) = ready_when else {
+        return false;
+    };
+    PROBE_KEYS
+        .iter()
+        .find(|key| config.get(**key).is_some_and(|v| !v.is_null()))
+        == Some(&"signal")
+}
+
 /// `readinessTimeoutError`'s message
 pub fn timeout_message(task_id: &str, timeout_ms: u32, description: &str) -> String {
     let longer = timeout_ms.saturating_mul(2).min(MAX_DURATION);
@@ -732,6 +743,22 @@ mod tests {
     use serde_json::json;
 
     const TASK: &str = "app:serve";
+
+    #[test]
+    fn only_a_signal_check_may_report_a_url() {
+        assert!(may_report_ready_url(Some(&json!({ "signal": true }))));
+        assert!(may_report_ready_url(Some(
+            &json!({ "url": null, "signal": true })
+        )));
+        assert!(!may_report_ready_url(Some(
+            &json!({ "port": 1, "signal": true })
+        )));
+        assert!(!may_report_ready_url(Some(&json!({ "logMatches": ["x"] }))));
+        assert!(!may_report_ready_url(Some(&json!({}))));
+        assert!(!may_report_ready_url(Some(&json!(["signal"]))));
+        assert!(!may_report_ready_url(Some(&Value::Null)));
+        assert!(!may_report_ready_url(None));
+    }
 
     fn data_with(options: Value) -> ReadyWhenData {
         ReadyWhenData {
