@@ -39,6 +39,25 @@ where
         };
         let level_name = level.to_string();
 
+        #[cfg(not(target_arch = "wasm32"))]
+        if level == Level::WARN && from_orchestrator(metadata) {
+            // `output.warn`, which these replace
+            let mut message = String::new();
+            ctx.field_format()
+                .format_fields(format::Writer::new(&mut message), event)?;
+            let (title, body) = match message.split_once('\n') {
+                Some((title, body)) => (title, Some(body)),
+                None => (message.as_str(), None),
+            };
+            let title = crate::native::tasks::orchestrator::output::warn_title(title, ansi);
+            write!(writer, "\n{title}")?;
+            if let Some(body) = body {
+                write!(writer, "\n{body}")?;
+            }
+            writeln!(writer)?;
+            return writeln!(writer);
+        }
+
         match level {
             Level::TRACE => {
                 write!(
@@ -233,14 +252,19 @@ impl<'a> MakeWriter<'a> for LogWriter {
     // The orchestrator's warnings and errors go to stderr in the queue, as the
     // `console.warn` and `console.error` calls they port write them
     fn make_writer_for(&'a self, meta: &tracing::Metadata<'_>) -> LogWrite {
-        #[cfg(not(target_arch = "wasm32"))]
-        let stderr = *meta.level() <= Level::WARN
-            && meta
-                .target()
-                .starts_with(crate::native::tasks::orchestrator::LOG_TARGET);
-        #[cfg(target_arch = "wasm32")]
-        let stderr = false;
-        self.route(stderr)
+        self.route(*meta.level() <= Level::WARN && from_orchestrator(meta))
+    }
+}
+
+fn from_orchestrator(meta: &tracing::Metadata<'_>) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    return meta
+        .target()
+        .starts_with(crate::native::tasks::orchestrator::LOG_TARGET);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = meta;
+        false
     }
 }
 
@@ -315,6 +339,7 @@ mod tests {
                     || {
                         const CORE: &str = "nx::native::tasks::orchestrator::core";
                         tracing::warn!(target: CORE, "careful");
+                        tracing::warn!(target: CORE, "title\n\nbody");
                         tracing::info!(target: CORE, "hi");
                         tracing::warn!(target: "nx::native::hasher", "elsewhere");
                     },
@@ -328,7 +353,9 @@ mod tests {
         assert_eq!(
             logged(false),
             [
-                text("\n> NX careful\n\n", true),
+                // As `output.warn` writes them
+                text("\n NX   careful\n\n", true),
+                text("\n NX   title\n\nbody\n\n", true),
                 text("\n NX  hi\n\n", false),
                 // Native warnings from elsewhere stay on stdout, as on master
                 text("\n> NX elsewhere\n\n", false),

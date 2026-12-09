@@ -306,6 +306,13 @@ pub(super) const LEFT_PAD: &str = "   ";
 pub(super) const SPACER: &str = "  ";
 pub(super) const EXTENDED_LEFT_PAD: &str = "      ";
 pub(super) use crate::native::tui::status_icons::{CROSS, NEXT_TRACK, SQUARE, TICK};
+/// `output.warn`'s title line: `applyNxPrefix('yellow', pc.yellow(title))`
+pub fn warn_title(title: &str, colors: bool) -> String {
+    let nx = paint("yellow", " NX ", colors);
+    let nx = paint("inverse", &paint("bold", &nx, colors), colors);
+    format!("{nx}  {}", paint("yellow", title, colors))
+}
+
 // figures, which draws it plainer on Windows
 pub(super) const ELLIPSIS: &str = if cfg!(windows) { "..." } else { "\u{2026}" };
 pub(super) const FAILED_TO_PRINT: usize = 5;
@@ -350,6 +357,15 @@ fn status_icon(status: TaskStatus) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warn_title_is_output_warn_s() {
+        assert_eq!(warn_title("t", false), " NX   t");
+        assert_eq!(
+            warn_title("t", true),
+            "\x1b[7m\x1b[1m\x1b[33m NX \x1b[39m\x1b[22m\x1b[27m  \x1b[33mt\x1b[39m"
+        );
+    }
     use crate::native::terminal::Lines;
 
     /// What `entry` writes, both streams in order, with files copied
