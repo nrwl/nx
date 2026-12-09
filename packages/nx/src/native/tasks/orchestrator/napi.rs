@@ -233,7 +233,8 @@ pub struct OrchestratorOptions {
     /// `initiatingProject`
     pub initiating_project: Option<String>,
     pub hashing_deferred_task_ids: Vec<String>,
-    /// Where it differs from `graph`, as on an agent: tasks here may wait on its producers
+    /// Where it differs from `graph`, as on an agent, has a ready edge, and
+    /// `hashGraph` cannot stand in for it: tasks here may wait on its producers
     pub full_task_graph: Option<TaskGraph>,
     /// `getReadyWhenWait` per producer a task here waits on
     pub producer_waits: HashMap<String, ProducerWait>,
@@ -615,7 +616,11 @@ impl TaskOrchestrator {
         let initiating_task_ids = graph.expand_through_noop(options.initiating_task_ids, |t| {
             project_graph.executor_name(t) == Ok(Some("nx:noop"))
         });
-        let readiness = Readiness::of(&graph, options.full_task_graph.as_ref(), &project_graph);
+        let full_task_graph = options
+            .full_task_graph
+            .as_ref()
+            .or(hash_graph.map(|g| &**g));
+        let readiness = Readiness::of(&graph, full_task_graph, &project_graph);
         let ready_signal_socket = graph
             .tasks
             .iter()
