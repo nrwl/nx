@@ -901,8 +901,8 @@ fn a_fork_rust_cannot_plan_fails_with_why() {
     let cases = [
         (
             Some(r#"{"target":"x"}"#),
-            vec!["forkTaskGraph"],
-            "forkTaskGraph failed".to_string(),
+            vec!["forkJson"],
+            "forkJson failed".to_string(),
         ),
         (
             None,
@@ -1174,9 +1174,7 @@ fn rust_plans_forks_with_the_task_graph_it_asks_for_once() {
     );
     let log = host.log.take();
     assert_eq!(
-        log.iter()
-            .filter(|l| l.starts_with("forkTaskGraph"))
-            .count(),
+        log.iter().filter(|l| l.starts_with("forkJson")).count(),
         1,
         "{log:#?}"
     );
