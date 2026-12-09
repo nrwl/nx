@@ -186,10 +186,7 @@ Run the repo validators; they must pass:
 
 What no validator checks: whether a path names the RIGHT file (a wrong-but-existing implementation path passes everything and runs at run time; this shipped as a real bug in `packages/nx`), version and train semantics, `requires` fit, spec coverage, and .md claim accuracy. The pre-PR checklist below covers exactly that judgment residue.
 
-Before release, validate against a real repository:
-
-- Local registry: `pnpm local-registry` in one shell; in another, `npm adduser --registry http://localhost:4873` (real credentials are not required, e.g. test/test/test@test.io; publishing just needs a login), then `pnpm nx-release <next-prerelease> --local` to build and publish; then in the target repo run `NX_SKIP_PROVENANCE_CHECK=true npx nx migrate <version>` (locally published packages have no provenance attestations; without the variable migrate fails).
-- Registry-free alternative: build and install the plugin tarball in the target repo, write a migrations file `{ "migrations": [{ "package", "name", "version" }] }`, and run `npx nx migrate --run-migrations=<file>`. No version-window or provenance checks on this path.
+Before release, run the migration against real repositories with the `test-unreleased-migration` skill. It covers codemod, prompt and hybrid migrations, with and without an AI agent. Give it the migration ids (`<package>:<name>`) and a repository that contains what the migration changes.
 
 ## 6. Docs and description
 
