@@ -31,7 +31,7 @@ use super::graph::{IndexedTaskGraph, TaskIdx};
 use super::hashing::TaskHashing;
 use super::host::{
     CachedTask, ForkJson, HashedTask, Host, HostCalls, PostRun, RecordedOutputs, RemoteCacheKind,
-    StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus, Upload,
+    StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
 };
 use super::life_cycles::{CommandEnd, EndedTask, now_ms};
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
@@ -621,9 +621,17 @@ impl Orchestrator {
         let remote = data
             .remote_cache
             .map(|kind| match (kind, &self.http_cache_source) {
-                (RemoteCacheKind::Http, Some(source)) => Remote::Http(source()),
-                _ => Remote::Js,
+                (RemoteCacheKind::Http, Some(source)) => source(),
+                _ => Rc::new(JsRemoteCache(Rc::clone(&self.host))) as Remote,
             });
+        if remote.is_none() && crate::native::utils::ci::is_ci() {
+            let cache = Arc::clone(&self.cache);
+            if !blocking(move || cache.files_in_sync()).await? {
+                tracing::warn!(
+                    "Unrecognized Cache Artifacts\n\nNx found unrecognized artifacts in the cache directory and will not be able to use them.\nNx can only restore artifacts it has metadata about.\nRead about this warning and how to address it here: https://nx.dev/troubleshooting/unknown-local-cache"
+                );
+            }
+        }
         {
             let mut st = self.st();
             st.remote = remote;

@@ -166,14 +166,6 @@ impl Orchestrator {
             Ok(()) => self.finish_puts(&cached).await,
             Err(e) => Err(e),
         };
-        let uploads: Vec<Upload> = cached
-            .iter()
-            .filter(|c| c.upload_in_js)
-            .map(|c| Upload {
-                task_id: &c.task_id,
-                code: c.code,
-            })
-            .collect();
         let posted = match posted {
             Ok(()) => {
                 self.calls()
@@ -182,7 +174,6 @@ impl Orchestrator {
                         exited,
                         replayed,
                         ended_at,
-                        uploads: &uploads,
                         record: &record,
                         end: &end,
                         statuses: &statuses,
