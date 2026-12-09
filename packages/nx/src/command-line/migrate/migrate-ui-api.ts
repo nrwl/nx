@@ -47,6 +47,9 @@ export type SuccessfulMigration = {
   // rather than instead of it: the ack is what gates completion, this field
   // only supplies the reason.
   skipAgentic?: boolean;
+  // False when the run made no commit, so `ref` is the HEAD it started from
+  // rather than a migration commit. Absent on records from older Nx versions.
+  committed?: boolean;
 };
 
 export type FailedMigration = {
@@ -262,7 +265,8 @@ export async function runSingleMigration(
         // Only a hybrid has a prompt phase to waive. A generator-only
         // migration has no prompt affordance in the UI, so recording it there
         // would mark a state the UI never shows.
-        skipAgentic === true && isHybridMigration(migration)
+        skipAgentic === true && isHybridMigration(migration),
+        gitRefBefore !== gitRefAfter
       )
     );
 
@@ -374,7 +378,8 @@ export function addSuccessfulMigration(
   fileChanges: Omit<FileChange, 'content'>[],
   ref: string,
   nextSteps: string[],
-  skipAgentic = false
+  skipAgentic = false,
+  committed?: boolean
 ) {
   return (
     migrationsJsonMetadata: MigrationsJsonMetadata
@@ -403,6 +408,7 @@ export function addSuccessfulMigration(
         nextSteps,
         ...(acknowledgedPrompt && { acknowledgedPrompt: true }),
         ...(skipAgentic && { skipAgentic: true }),
+        ...(committed !== undefined && { committed }),
       },
     };
     return copied;
@@ -512,10 +518,11 @@ export function undoMigration(workspacePath: string, id: string) {
     if (!completedMigrations || existing?.type !== 'successful')
       throw new Error(`undoMigration called on unsuccessful migration: ${id}`);
     // No-changes successful entries (prompt-only short-circuit, generators
-    // that ran but produced no diff) have no migration commit to roll back;
-    // `existing.ref` is the unmodified HEAD at run time, so `ref^` would
-    // reset past unrelated history. Only flip the metadata to skipped.
-    if (existing.changedFiles.length > 0) {
+    // that ran but produced no diff) and runs that left their changes
+    // uncommitted have no migration commit to roll back; `existing.ref` is the
+    // unmodified HEAD at run time, so `ref^` would reset past unrelated
+    // history. Only flip the metadata to skipped.
+    if (existing.changedFiles.length > 0 && existing.committed !== false) {
       assertValidGitSha(existing.ref);
       execFileSync('git', ['reset', '--hard', `${existing.ref}^`], {
         cwd: workspacePath,
