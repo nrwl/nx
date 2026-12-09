@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   metadataStore: vi.fn(),
   depsLookup: vi.fn(),
   depsStore: vi.fn(),
+  depsPin: vi.fn(),
 }));
 
 vi.mock('./read-tracing', async (importOriginal) => ({
@@ -79,6 +80,7 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
       }
       lookup = mocks.depsLookup;
       store = mocks.depsStore;
+      pinFileMap = mocks.depsPin;
       forget = mocks.forget;
     },
     CreateMetadataCache: class {
@@ -251,10 +253,13 @@ describe('IsolatedPlugin caches', () => {
       mocks.depsLookup.mockResolvedValue(null);
       mocks.depsStore.mockResolvedValue(true);
 
-      await call(plugin);
+      const sendRequest = await call(plugin);
 
       expect(mocks.depsLookup).toHaveBeenCalled();
       expect(mocks.depsStore).toHaveBeenCalled();
+      expect(mocks.depsPin.mock.invocationCallOrder[0]).toBeLessThan(
+        sendRequest.mock.invocationCallOrder[0]
+      );
     });
 
     it('runs the plugin when createMetadata can read the state it leaves', async () => {
@@ -269,6 +274,7 @@ describe('IsolatedPlugin caches', () => {
 
       expect(mocks.depsLookup).not.toHaveBeenCalled();
       expect(mocks.depsStore).not.toHaveBeenCalled();
+      expect(mocks.depsPin).not.toHaveBeenCalled();
       expect(sendRequest).toHaveBeenCalledWith(
         'createDependencies',
         expect.anything()

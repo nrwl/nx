@@ -666,11 +666,15 @@ export class IsolatedPlugin implements LoadedNxPlugin {
           const result = await this.callTraced(
             'createDependencies',
             depsCache,
-            (trace) =>
-              this.sendRequest('createDependencies', {
+            (trace) => {
+              if (stamp !== undefined) {
+                depsCache.pinFileMap(ctx);
+              }
+              return this.sendRequest('createDependencies', {
                 context: ctx,
                 ...trace,
-              }),
+              });
+            },
             stamp === undefined
               ? null
               : (result, call, startedNs, bypassed) =>
