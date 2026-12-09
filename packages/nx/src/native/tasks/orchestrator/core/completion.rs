@@ -19,7 +19,7 @@ impl Orchestrator {
     pub(super) fn start_life_cycle_tasks(&self, tasks: &[TaskIdx], group_id: usize) -> f64 {
         let now = now_ms();
         {
-            let mut st = self.st();
+            let mut st = self.state.borrow_mut();
             for &t in tasks {
                 st.times.entry(t).or_default().0 = Some(now);
             }
@@ -52,7 +52,7 @@ impl Orchestrator {
                 (t, self.hash(t))
             })
             .collect();
-        let st = self.st.borrow();
+        let st = self.state.borrow();
         let ended: Vec<EndedTask> = results
             .iter()
             .zip(&hashes)
@@ -100,7 +100,7 @@ impl Orchestrator {
                 .is_some_and(|t| !self.statics[t].stream_output)
         });
         {
-            let mut st = self.st();
+            let mut st = self.state.borrow_mut();
             for r in results {
                 let t = self.graph.idx(&r.task_id).expect("result of a graph task");
                 st.times.entry(t).or_default().1.get_or_insert(ended_at);
@@ -130,7 +130,7 @@ impl Orchestrator {
         let exited = exited.filter(|_| print_first.is_none());
 
         let record: Vec<RecordedOutputs> = {
-            let mut st = self.st();
+            let mut st = self.state.borrow_mut();
             let mut record = vec![];
             for r in results {
                 let t = self.graph.idx(&r.task_id).expect("result of a graph task");
@@ -157,7 +157,10 @@ impl Orchestrator {
             .iter()
             .map(|r| self.graph.idx(&r.task_id).expect("result of a graph task"))
             .collect();
-        self.st().ending.extend(ending.iter().copied());
+        self.state
+            .borrow_mut()
+            .ending
+            .extend(ending.iter().copied());
         let with_display: Vec<_> = results.iter().map(|r| (r.clone(), None)).collect();
         let statuses = self.status_updates(&with_display);
         let times = self.take_reported_times(&end);
@@ -192,7 +195,7 @@ impl Orchestrator {
             Err(e) => Err(e),
         };
         {
-            let mut st = self.st();
+            let mut st = self.state.borrow_mut();
             for t in &ending {
                 st.ending.remove(t);
             }
@@ -243,7 +246,7 @@ impl Orchestrator {
         let mut records = vec![];
         let cached: HashSet<&str> = cached.iter().map(|c| c.task_id.as_str()).collect();
         {
-            let mut st = self.st();
+            let mut st = self.state.borrow_mut();
             for r in results {
                 let t = self.graph.idx(&r.task_id).expect("result of a graph task");
                 // A task that failed before it was hashed has no path to write to
@@ -284,7 +287,7 @@ impl Orchestrator {
     }
 
     pub(super) fn record_completed(&self, idx: TaskIdx, status: TaskStatus) {
-        let mut st = self.st();
+        let mut st = self.state.borrow_mut();
         if st.completed.insert(idx, status).is_none() {
             st.completed_order.push(idx);
         }
@@ -311,7 +314,7 @@ impl Orchestrator {
     }
 
     fn take_reported_times(&self, results: &[TaskResult]) -> Vec<TaskTimes> {
-        let mut st = self.st();
+        let mut st = self.state.borrow_mut();
         results
             .iter()
             .filter_map(|r| {
@@ -429,11 +432,11 @@ impl Orchestrator {
                 if result.status.is_failure_like() {
                     if self.config.bail {
                         // Only the tasks already running finish
-                        self.st().bailed = true;
+                        self.state.borrow_mut().bailed = true;
                         self.abort_all_readiness();
                     } else {
                         for &dependent in &self.graph.reverse_deps[t] {
-                            let st = self.st.borrow();
+                            let st = self.state.borrow();
                             // A running task's own exit sets its status
                             if st.running_discrete.contains_key(&dependent)
                                 || st.ending.contains(&dependent)
@@ -463,7 +466,7 @@ impl Orchestrator {
     }
 
     pub(super) fn close_group(&self) -> usize {
-        let mut st = self.st();
+        let mut st = self.state.borrow_mut();
         for i in 0..self.config.parallel {
             if !st.groups.get(i).copied().unwrap_or(false) {
                 set_group(&mut st.groups, i, true);
@@ -483,6 +486,6 @@ impl Orchestrator {
     }
 
     pub(super) fn open_group(&self, id: usize) {
-        set_group(&mut self.st().groups, id, false);
+        set_group(&mut self.state.borrow_mut().groups, id, false);
     }
 }

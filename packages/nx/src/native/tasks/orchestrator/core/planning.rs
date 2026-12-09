@@ -96,7 +96,7 @@ impl Orchestrator {
                 .process_env
                 .is("NX_NATIVE_COMMAND_RUNNER", "false");
         direct.then(|| {
-            let hash = self.st.borrow().hashes[task].clone()?;
+            let hash = self.state.borrow().hashes[task].clone()?;
             Some(self.cache.task_outputs_path(&hash))
         })
     }
@@ -148,7 +148,7 @@ impl Orchestrator {
         extra_env: &HashMap<String, String>,
         output: Option<&OutputPath>,
     ) -> Result<HashMap<String, String>, String> {
-        let hash = self.st.borrow().hashes[task].clone();
+        let hash = self.state.borrow().hashes[task].clone();
         let task_env = self.task_env(task)?;
         let root = self.config.workspace_root.to_string_lossy();
         let mut env = child_env(

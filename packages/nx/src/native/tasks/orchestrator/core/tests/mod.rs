@@ -1550,7 +1550,7 @@ fn run_ready_on_start_server(host: FakeHost) -> (Rc<FakeHost>, anyhow::Result<()
             Ok(()) => o.cleanup().await.unwrap(),
             // `run` fails without a cleanup, so the server's run must end itself
             Err(_) => {
-                let runs: Vec<_> = o.st.borrow().continuous_runs.values().cloned().collect();
+                let runs: Vec<_> = o.state.borrow().continuous_runs.values().cloned().collect();
                 tokio::time::timeout(Duration::from_secs(3), futures::future::join_all(runs))
                     .await
                     .expect("its run ends");

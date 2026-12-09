@@ -5,7 +5,7 @@
 //! the JS event loop, so the JS invariants about what can interleave hold here.
 
 use crate::native::metrics::collector::TaskProcessRegistrar;
-use std::cell::{Cell, RefCell, RefMut};
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -311,7 +311,7 @@ pub struct Orchestrator {
     /// Batch workers not yet reaped, which cleanup kills
     batch_pids: LivePids,
     schedule: RefCell<TasksSchedule>,
-    st: RefCell<State>,
+    state: RefCell<State>,
     wake: Notify,
     stop: Notify,
 }
@@ -344,7 +344,7 @@ impl Orchestrator {
         let env_files = RefCell::new(DotEnvFiles::new(&config.process_env.0));
         Rc::new(Self {
             host,
-            st: RefCell::new(State {
+            state: RefCell::new(State {
                 hashes: graph.tasks.iter().map(|t| t.hash.clone()).collect(),
                 ..Default::default()
             }),
@@ -367,10 +367,6 @@ impl Orchestrator {
             wake: Notify::new(),
             stop: Notify::new(),
         })
-    }
-
-    fn st(&self) -> RefMut<'_, State> {
-        self.st.borrow_mut()
     }
 
     fn live_pids(&self) -> &LivePids {
@@ -409,15 +405,15 @@ impl Orchestrator {
     }
 
     pub fn set_hash(&self, idx: TaskIdx, hash: Option<String>) {
-        self.st().hashes[idx] = hash;
+        self.state.borrow_mut().hashes[idx] = hash;
     }
 
     fn hash(&self, idx: TaskIdx) -> Option<String> {
-        self.st.borrow().hashes[idx].clone()
+        self.state.borrow().hashes[idx].clone()
     }
 
     fn is_completed(&self, idx: TaskIdx) -> bool {
-        self.st.borrow().completed.contains_key(&idx)
+        self.state.borrow().completed.contains_key(&idx)
     }
 
     /// Spawned so it runs whether or not anything awaits it, like a promise.
@@ -457,13 +453,16 @@ impl Orchestrator {
     }
 
     pub(crate) fn record_panic(&self, message: &str) {
-        self.st().panic.get_or_insert_with(|| message.to_string());
+        self.state
+            .borrow_mut()
+            .panic
+            .get_or_insert_with(|| message.to_string());
         self.request_stop();
     }
 
     /// Resolves once an in-flight batch has reported its results
     pub async fn running_batch_done(&self) {
-        let batch = self.st.borrow().running_batch.clone();
+        let batch = self.state.borrow().running_batch.clone();
         if let Some(batch) = batch {
             batch.await;
         }
@@ -471,16 +470,16 @@ impl Orchestrator {
 
     /// The first panic in the run, if any
     pub fn panic(&self) -> Option<String> {
-        self.st.borrow().panic.clone()
+        self.state.borrow().panic.clone()
     }
 
     pub fn stop_requested(&self) -> bool {
-        self.st.borrow().stop_requested
+        self.state.borrow().stop_requested
     }
 
     /// Milliseconds since the loops started and since they finished
     pub fn execution_times(&self) -> Option<(f64, f64)> {
-        let (Some(start), Some(end)) = self.st.borrow().execution else {
+        let (Some(start), Some(end)) = self.state.borrow().execution else {
             return None;
         };
         let ms = |at: Instant| at.elapsed().as_secs_f64() * 1000.0;
@@ -489,7 +488,7 @@ impl Orchestrator {
 
     /// Each batch log `batchOutputAvailable` hears of: its batch and path
     pub fn take_batch_logs(&self) -> Vec<(String, String)> {
-        std::mem::take(&mut self.st().batch_logs)
+        std::mem::take(&mut self.state.borrow_mut().batch_logs)
     }
 
     /// JS's `startCommand`, init, the loops until done or stopped, cleanup,
@@ -569,7 +568,7 @@ impl Orchestrator {
 
     /// The statuses `run()` resolves to, in completion order
     pub fn completed_tasks(&self) -> Vec<(String, TaskStatus)> {
-        let st = self.st.borrow();
+        let st = self.state.borrow();
         st.completed_order
             .iter()
             .map(|&i| (self.id(i), st.completed[&i]))
@@ -588,7 +587,7 @@ impl Orchestrator {
     /// `tasksSchedule.scheduleNextTasks()`, then logging any readiness holds
     async fn schedule_next_tasks(&self) -> anyhow::Result<()> {
         let holds = {
-            let mut holds = std::mem::take(&mut self.st().readiness_holds);
+            let mut holds = std::mem::take(&mut self.state.borrow_mut().readiness_holds);
             let rows = self.rows.as_deref();
             let readiness_elsewhere =
                 |id: &str| rows.and_then(|rows| rows.readiness(id).ok().flatten());
@@ -636,7 +635,7 @@ impl Orchestrator {
             }
         }
         {
-            let mut st = self.st();
+            let mut st = self.state.borrow_mut();
             st.remote = remote;
             st.daemon = data.daemon;
         }
@@ -674,11 +673,11 @@ impl Orchestrator {
         discrete: usize,
         continuous: usize,
     ) -> anyhow::Result<()> {
-        self.st().overflow_group_start = discrete + continuous;
+        self.state.borrow_mut().overflow_group_start = discrete + continuous;
         if let Some(life_cycles) = &self.config.life_cycles {
             life_cycles.start_run(&self.graph, discrete);
         }
-        self.st().execution.0 = Some(Instant::now());
+        self.state.borrow_mut().execution.0 = Some(Instant::now());
         let this = Rc::clone(self);
         let coordinator = self.spawn(async move {
             this.execute_coordinator_loop(this.config.do_not_skip_cache, discrete)
@@ -703,7 +702,7 @@ impl Orchestrator {
     }
 
     pub async fn finish(self: &Rc<Self>) -> anyhow::Result<()> {
-        self.st().execution.1 = Some(Instant::now());
+        self.state.borrow_mut().execution.1 = Some(Instant::now());
         if !self.stop_requested() {
             let cache = Arc::clone(&self.cache);
             blocking(move || cache.finish_run()).await?;
@@ -725,9 +724,14 @@ impl Orchestrator {
                 break;
             }
             // On bail, start nothing new but let running tasks finish
-            if self.st.borrow().bailed {
-                let pending: Vec<SharedUnit> =
-                    self.st.borrow().pending_workers.values().cloned().collect();
+            if self.state.borrow().bailed {
+                let pending: Vec<SharedUnit> = self
+                    .state
+                    .borrow()
+                    .pending_workers
+                    .values()
+                    .cloned()
+                    .collect();
                 join_all(pending).await;
                 if self.stop_requested() {
                     break;
@@ -750,7 +754,10 @@ impl Orchestrator {
             // 1. Hash before processing, so the cache lookup below sees hashes
             let unhashed = self.batch_hashable_tasks();
             if !unhashed.is_empty() {
-                self.st().hash_requested.extend(unhashed.iter().copied());
+                self.state
+                    .borrow_mut()
+                    .hash_requested
+                    .extend(unhashed.iter().copied());
                 self.hash_tasks(&unhashed, false).await?;
             }
 
@@ -776,24 +783,24 @@ impl Orchestrator {
             if let Some(batch) = batch {
                 let group_id = self.close_group();
                 let (batch_done, running_batch) = gate();
-                self.st().running_batch = Some(running_batch);
+                self.state.borrow_mut().running_batch = Some(running_batch);
                 let result = self
                     .apply_from_cache_or_run_batch(do_not_skip_cache, batch, group_id)
                     .await;
-                self.st().running_batch = None;
+                self.state.borrow_mut().running_batch = None;
                 drop(batch_done);
                 self.open_group(group_id);
                 result?;
                 continue;
             }
 
-            if self.st.borrow().bailed {
+            if self.state.borrow().bailed {
                 continue;
             }
 
             // 5. Dispatch cache misses as individual workers
             while {
-                let st = self.st.borrow();
+                let st = self.state.borrow();
                 st.pending_workers.len() - st.finishing_workers < parallelism
             } {
                 let next = {
@@ -820,12 +827,13 @@ impl Orchestrator {
             }
 
             // 6. Nothing left to dispatch and nothing in flight
-            if !self.schedule.borrow().has_tasks() && self.st.borrow().pending_workers.is_empty() {
+            if !self.schedule.borrow().has_tasks() && self.state.borrow().pending_workers.is_empty()
+            {
                 break;
             }
 
             // 7. Wait for a worker to finish
-            if self.st.borrow().readiness_settled {
+            if self.state.borrow().readiness_settled {
                 continue;
             }
             self.wait_for_tasks().await;
@@ -862,7 +870,7 @@ impl Orchestrator {
 
     /// A verdict releases tasks the schedule has not admitted yet
     async fn schedule_after_readiness(&self) -> anyhow::Result<()> {
-        let settled = std::mem::take(&mut self.st().readiness_settled);
+        let settled = std::mem::take(&mut self.state.borrow_mut().readiness_settled);
         if settled {
             self.schedule_next_tasks_and_release_threads().await?;
         }
@@ -917,7 +925,7 @@ impl Orchestrator {
 
     pub fn process_tasks(self: &Rc<Self>, tasks: &[TaskIdx]) {
         let pending: Vec<TaskIdx> = {
-            let st = self.st.borrow();
+            let st = self.state.borrow();
             let mut seen = HashSet::new();
             tasks
                 .iter()
@@ -941,7 +949,7 @@ impl Orchestrator {
                 .filter(|&t| this.task_env(t).is_ok())
                 .collect();
             let unhashed: Vec<TaskIdx> = {
-                let st = this.st.borrow();
+                let st = this.state.borrow();
                 ready
                     .iter()
                     .copied()
@@ -954,7 +962,7 @@ impl Orchestrator {
             {
                 // As JS's `processTask`, each task hashes alone once the group fails
                 let retry: Vec<TaskIdx> = {
-                    let st = this.st.borrow();
+                    let st = this.state.borrow();
                     unhashed
                         .iter()
                         .copied()
@@ -1000,13 +1008,13 @@ impl Orchestrator {
                 }
                 Ok(this.hash(idx))
             });
-            self.st().processed.insert(idx, processed);
+            self.state.borrow_mut().processed.insert(idx, processed);
         }
     }
 
     /// Awaits a task's `processTask`, if it was processed
     async fn processed(&self, idx: TaskIdx) -> anyhow::Result<()> {
-        let processed = self.st.borrow().processed.get(&idx).cloned();
+        let processed = self.state.borrow().processed.get(&idx).cloned();
         if let Some(processed) = processed {
             processed.await.map_err(|e| anyhow!(e))?;
         }
@@ -1015,7 +1023,7 @@ impl Orchestrator {
 
     fn detect_task_invocation_loop(&self, idx: TaskIdx) -> Option<Vec<String>> {
         let tracker = self.tracker.as_ref()?;
-        if self.st.borrow().registered_invocations.contains(&idx) {
+        if self.state.borrow().registered_invocations.contains(&idx) {
             return None;
         }
         // Loop detection is diagnostic only; a DB failure must not fail the run
@@ -1028,7 +1036,7 @@ impl Orchestrator {
             .ok()?;
         match chain {
             None => {
-                self.st().registered_invocations.insert(idx);
+                self.state.borrow_mut().registered_invocations.insert(idx);
                 None
             }
             Some(chain) => Some(chain.into_iter().map(|r| r.task_id).collect()),
@@ -1045,7 +1053,7 @@ impl Orchestrator {
     }
 
     fn release_task_invocation(&self, idx: TaskIdx) {
-        if !self.st().registered_invocations.remove(&idx) {
+        if !self.state.borrow_mut().registered_invocations.remove(&idx) {
             return;
         }
         if let Some(tracker) = &self.tracker {
@@ -1078,7 +1086,7 @@ impl Orchestrator {
         is_last_task: bool,
     ) {
         let worker_id = {
-            let mut st = self.st();
+            let mut st = self.state.borrow_mut();
             st.next_worker_id += 1;
             if may_free_early {
                 st.worker_slots.insert(task, group_id);
@@ -1100,17 +1108,21 @@ impl Orchestrator {
                     )
                     .await;
             }
-            let held_slot = !may_free_early || this.st().worker_slots.remove(&task).is_some();
+            let held_slot =
+                !may_free_early || this.state.borrow_mut().worker_slots.remove(&task).is_some();
             if held_slot {
                 this.open_group(group_id);
             } else {
-                this.st().finishing_workers -= 1;
+                this.state.borrow_mut().finishing_workers -= 1;
             }
-            this.st().pending_workers.remove(&worker_id);
+            this.state.borrow_mut().pending_workers.remove(&worker_id);
             // The removal may satisfy the coordinator's exit condition
             this.release_threads();
         });
-        self.st().pending_workers.insert(worker_id, worker);
+        self.state
+            .borrow_mut()
+            .pending_workers
+            .insert(worker_id, worker);
     }
 
     /// Routes a worker failure through the normal failure path, once
@@ -1125,7 +1137,7 @@ impl Orchestrator {
             return Ok(());
         }
         let id = self.id(task);
-        self.st().persisted_outputs.remove(&task);
+        self.state.borrow_mut().persisted_outputs.remove(&task);
         self.calls()
             .print_task_terminal_output(&id, TaskStatus::Failure, message)
             .await?;
@@ -1155,7 +1167,7 @@ impl Orchestrator {
 
         let wait = self.wait_for_ready_dependencies(task).await;
         // Skipped by a failed dependency's propagation while waiting
-        let completed = self.st.borrow().completed.get(&task).copied();
+        let completed = self.state.borrow().completed.get(&task).copied();
         if let Some(status) = completed {
             return Ok(TaskResult {
                 task_id: id,
@@ -1193,19 +1205,22 @@ impl Orchestrator {
         }
         .boxed_local()
         .shared();
-        self.st().discrete_exit_handled.insert(task, exit_handled);
+        self.state
+            .borrow_mut()
+            .discrete_exit_handled
+            .insert(task, exit_handled);
 
         let result = self
             .run_discrete(do_not_skip_cache, task, group_id, is_last_task)
             .await;
-        self.st().discrete_exit_handled.remove(&task);
+        self.state.borrow_mut().discrete_exit_handled.remove(&task);
         let _ = exit_tx.send(());
         result
     }
 
     /// Whether `runTask` gives run-commands the pty when the TUI is off
     pub(super) fn is_last_task(&self) -> bool {
-        !self.schedule.borrow().has_tasks() && self.st.borrow().running_continuous.is_empty()
+        !self.schedule.borrow().has_tasks() && self.state.borrow().running_continuous.is_empty()
     }
 
     async fn run_discrete(
@@ -1223,7 +1238,7 @@ impl Orchestrator {
             let plan = self.throw_env_error(task, plan, is_last_task);
             let printed = plan.printed_by_host();
             let warnings = self.logged_warnings(&plan);
-            self.st().running_discrete.insert(task, false);
+            self.state.borrow_mut().running_discrete.insert(task, false);
             let starting = [task];
             if invocation_loop.is_some() || logged.is_some() || !warnings.is_empty() {
                 // After `startTasks`, as `TaskOrchestrator` does these; a loop exits the host
@@ -1250,7 +1265,12 @@ impl Orchestrator {
                 (started.and(outcome)?, printed)
             }
         };
-        let stopping = self.st().running_discrete.remove(&task).unwrap_or(false);
+        let stopping = self
+            .state
+            .borrow_mut()
+            .running_discrete
+            .remove(&task)
+            .unwrap_or(false);
         let result = TaskResult {
             task_id: id,
             code: outcome.code,
@@ -1279,7 +1299,7 @@ impl Orchestrator {
     /// finish. JS starts handling them before the next task's calls, but they overlap.
     fn release_worker_slot(&self, task: TaskIdx) {
         let group_id = {
-            let mut st = self.st();
+            let mut st = self.state.borrow_mut();
             let Some(group_id) = st.worker_slots.remove(&task) else {
                 return;
             };
@@ -1296,7 +1316,7 @@ impl Orchestrator {
 
     /// Stamps the end of a task Rust stopped, which JS hears with `endTasks`
     pub(super) fn stamp_stopped_at(&self, task: TaskIdx) {
-        let mut st = self.st();
+        let mut st = self.state.borrow_mut();
         st.times.entry(task).or_default().1 = Some(now_ms());
         st.stopped_at.insert(task);
     }
@@ -1312,7 +1332,7 @@ impl Orchestrator {
 
     /// A batch worker's times for a task, which JS's `Task` gets at `endTasks`
     pub(super) fn set_times(&self, task: TaskIdx, start: Option<f64>, end: Option<f64>) {
-        let mut st = self.st();
+        let mut st = self.state.borrow_mut();
         st.times.insert(task, (start, end));
         st.reported_times.insert(task);
     }

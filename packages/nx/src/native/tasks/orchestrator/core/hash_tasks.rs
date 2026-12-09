@@ -6,7 +6,7 @@ impl Orchestrator {
     /// Scheduled tasks with no hash yet whose dependencies have all completed
     pub(super) fn batch_hashable_tasks(&self) -> Vec<TaskIdx> {
         let schedule = self.schedule.borrow();
-        let st = self.st.borrow();
+        let st = self.state.borrow();
         schedule
             .scheduled_tasks()
             .iter()
@@ -23,7 +23,7 @@ impl Orchestrator {
 
     pub(super) fn has_unresolved_cacheable_task(&self) -> bool {
         let schedule = self.schedule.borrow();
-        let st = self.st.borrow();
+        let st = self.state.borrow();
         schedule.scheduled_tasks().iter().any(|&t| {
             let task = &self.graph.tasks[t];
             !task.is_continuous()
@@ -56,7 +56,7 @@ impl Orchestrator {
                 return Ok(());
             }
             let hashes = self.calls().hash_tasks(&self.ids(&js), rehash).await?;
-            let mut st = self.st();
+            let mut st = self.state.borrow_mut();
             for &t in &js {
                 st.hashes[t] = hashes.get(self.graph.id(t)).cloned();
             }
@@ -69,7 +69,7 @@ impl Orchestrator {
     /// JS takes the results; planning and hashing run here
     pub(super) async fn hash_in_rust(&self, tasks: &[TaskIdx], rehash: bool) -> anyhow::Result<()> {
         let to_hash: Vec<TaskIdx> = {
-            let st = self.st.borrow();
+            let st = self.state.borrow();
             tasks
                 .iter()
                 .copied()
@@ -124,7 +124,7 @@ impl Orchestrator {
         for info in inputs {
             self.host.task_inputs(info).await?;
         }
-        let mut st = self.st();
+        let mut st = self.state.borrow_mut();
         for (&t, hashed) in to_hash.iter().zip(hashed) {
             st.hashes[t] = Some(hashed.value);
         }
