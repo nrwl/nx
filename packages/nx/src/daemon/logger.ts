@@ -13,7 +13,7 @@
 import { appendFileSync, existsSync, mkdirSync } from 'fs';
 import { ProgressTopic } from '../utils/progress-topics';
 import { nxVersion } from '../utils/versions';
-import { EmitLogLevel } from './message-types/streaming-messages';
+import type { EmitLogLevel } from './generated/daemon-messages';
 import { sendEmitLogMessageToTopic } from './server/client-socket-context';
 import {
   DAEMON_DIR_FOR_CURRENT_WORKSPACE,

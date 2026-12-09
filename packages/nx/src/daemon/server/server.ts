@@ -23,10 +23,12 @@ import { getInstalledNxVersion } from '../../utils/installed-nx-version';
 import { serverLogger } from '../logger';
 import {
   assertNotForeignWorkspaceMessage,
-  type DaemonMessage,
   isDaemonMessage,
 } from '../message-types/daemon-message';
-import type { DaemonRequestType } from '../generated/daemon-messages';
+import type {
+  DaemonMessage,
+  DaemonRequestType,
+} from '../generated/daemon-messages';
 import {
   getFullOsSocketPath,
   isWindows,

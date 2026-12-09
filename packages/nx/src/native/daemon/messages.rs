@@ -197,14 +197,16 @@ pub enum AllProjects {
 
 /// Messages the daemon pushes that do not answer a request, discriminated by
 /// `type`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, strum::VariantNames)]
 #[serde(
     tag = "type",
     rename_all = "SCREAMING_SNAKE_CASE",
     rename_all_fields = "camelCase"
 )]
+#[strum(serialize_all = "SCREAMING_SNAKE_CASE")]
 pub enum DaemonPush {
     #[serde(rename = "UPDATE_PROGRESS_MESSAGE")]
+    #[strum(serialize = "UPDATE_PROGRESS_MESSAGE")]
     UpdateProgress {
         message: String,
     },
@@ -406,7 +408,7 @@ mod tests {
     use ts_rs::{Config, TS};
 
     const GENERATED_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/daemon/generated");
-    const REQUESTS_DIR: &str = "message-types";
+    const MESSAGES_DIR: &str = "message-types";
     const UPDATE_VAR: &str = "NX_UPDATE_GENERATED_TYPES";
 
     const NOTICE: &str = "\
@@ -449,6 +451,10 @@ export type DaemonRequestOf<T extends DaemonRequestType> = Extract<
 >;
 
 export type DaemonResponseOf<T extends DaemonRequestType> = DaemonResponses[T];
+
+export type DaemonPushType = DaemonPush['type'];
+
+export type DaemonPushOf<T extends DaemonPushType> = Extract<DaemonPush, { type: T }>;
 ";
 
     /// The shared file, and the names it declares.
@@ -508,8 +514,48 @@ export type DaemonResponseOf<T extends DaemonRequestType> = DaemonResponses[T];
             .collect()
     }
 
-    fn request_file_name(request_type: &str) -> String {
-        format!("{}.ts", request_type.to_lowercase().replace('_', "-"))
+    fn message_file_name(message_type: &str) -> String {
+        format!("{}.ts", message_type.to_lowercase().replace('_', "-"))
+    }
+
+    fn guard(name: &str, message_type: &str) -> String {
+        format!(
+            "export function is{name}(message: unknown): message is {name} {{
+  return (
+    typeof message === 'object' &&
+    message !== null &&
+    'type' in message &&
+    message.type === {message_type}
+  );
+}}
+"
+        )
+    }
+
+    /// One push type's constant, type and guard. `UPDATE_PROGRESS_MESSAGE`
+    /// already ends in `Message`, so it is not doubled.
+    fn render_push_file(push_type: &str, shared: &BTreeSet<String>) -> String {
+        let pascal = pascal_case(push_type);
+        let name = if pascal.ends_with("Message") {
+            pascal
+        } else {
+            format!("{pascal}Message")
+        };
+        assert!(
+            !shared.contains(&name),
+            "{name} is declared in daemon-messages.ts and would be shadowed"
+        );
+        format!(
+            "{NOTICE}
+import type {{ DaemonPushOf }} from '../daemon-messages';
+
+export const {push_type} = '{push_type}' as const;
+
+export type {name} = DaemonPushOf<typeof {push_type}>;
+
+{guard}",
+            guard = guard(&name, push_type)
+        )
     }
 
     /// One request type's constant, types and guard. A response the shared
@@ -544,15 +590,8 @@ export const {request_type} = '{request_type}' as const;
 
 export type {request} = DaemonRequestOf<typeof {request_type}>;
 {response_alias}
-export function is{request}(message: unknown): message is {request} {{
-  return (
-    typeof message === 'object' &&
-    message !== null &&
-    'type' in message &&
-    message.type === {request_type}
-  );
-}}
-"
+{guard}",
+            guard = guard(&request, request_type)
         )
     }
 
@@ -582,15 +621,23 @@ export function is{request}(message: unknown): message is {request} {{
 
         let mut expected = BTreeSet::new();
         for request_type in DaemonRequest::VARIANTS {
-            let file = request_file_name(request_type);
+            let file = message_file_name(request_type);
             check_or_update(
-                &format!("{REQUESTS_DIR}/{file}"),
+                &format!("{MESSAGES_DIR}/{file}"),
                 render_request_file(request_type, &names),
             );
-            expected.insert(file);
+            assert!(expected.insert(file), "{request_type} shares a file name");
+        }
+        for push_type in DaemonPush::VARIANTS {
+            let file = message_file_name(push_type);
+            check_or_update(
+                &format!("{MESSAGES_DIR}/{file}"),
+                render_push_file(push_type, &names),
+            );
+            assert!(expected.insert(file), "{push_type} shares a file name");
         }
 
-        let dir = std::path::Path::new(GENERATED_DIR).join(REQUESTS_DIR);
+        let dir = std::path::Path::new(GENERATED_DIR).join(MESSAGES_DIR);
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
             let file = path.file_name().unwrap().to_string_lossy().to_string();
@@ -601,11 +648,37 @@ export function is{request}(message: unknown): message is {request} {{
                 std::fs::remove_file(&path).unwrap();
             } else {
                 panic!(
-                    "{} has no request type. Run {UPDATE_VAR}=true cargo test -p nx daemon::messages",
+                    "{} has no message type. Run {UPDATE_VAR}=true cargo test -p nx daemon::messages",
                     path.display()
                 );
             }
         }
+    }
+
+    /// The generated modules take their names from strum, the wire from
+    /// serde; the declaration ts-rs renders carries the serde names.
+    #[test]
+    fn generated_names_match_the_wire_names() {
+        let config = Config::default();
+        let wire_names = |declaration: String| -> BTreeSet<String> {
+            declaration
+                .split("\"type\": \"")
+                .skip(1)
+                .map(|rest| rest.split('"').next().unwrap().to_string())
+                .collect()
+        };
+        let names = |variants: &[&str]| -> BTreeSet<String> {
+            variants.iter().map(|v| v.to_string()).collect()
+        };
+
+        assert_eq!(
+            wire_names(DaemonRequest::decl(&config)),
+            names(DaemonRequest::VARIANTS)
+        );
+        assert_eq!(
+            wire_names(DaemonPush::decl(&config)),
+            names(DaemonPush::VARIANTS)
+        );
     }
 
     #[test]

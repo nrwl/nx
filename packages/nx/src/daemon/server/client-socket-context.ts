@@ -2,12 +2,12 @@ import type { Socket } from 'net';
 import { ProgressTopic } from '../../utils/progress-topics';
 import { isOnDaemon } from '../is-on-daemon';
 import { serverLogger } from '../logger';
+import type { EmitLogLevel } from '../generated/daemon-messages';
 import {
   EMIT_LOG,
-  EmitLogLevel,
-  EmitLogMessage,
-  UPDATE_PROGRESS_MESSAGE,
-} from '../message-types/streaming-messages';
+  type EmitLogMessage,
+} from '../generated/message-types/emit-log';
+import { UPDATE_PROGRESS_MESSAGE } from '../generated/message-types/update-progress-message';
 import { isV8SerializerEnabled } from '../is-v8-serializer-enabled';
 import { serializeWithFallback } from '../socket-utils';
 import { writeMessage } from '../../utils/consume-messages-from-socket';
