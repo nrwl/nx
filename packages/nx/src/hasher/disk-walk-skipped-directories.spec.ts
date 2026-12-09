@@ -3,7 +3,8 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 
 const dirs = vi.hoisted(() => ({ configured: [] as string[] }));
-vi.mock('../utils/cache-directory', () => ({
+vi.mock('../utils/cache-directory', async () => ({
+  ...(await vi.importActual('../utils/cache-directory')),
   configuredCacheDirectory: () => dirs.configured[0],
   configuredWorkspaceDataDirectory: () => dirs.configured[1],
 }));
@@ -13,11 +14,8 @@ import { diskWalkSkippedDirectories } from './disk-walk-skipped-directories';
 describe('diskWalkSkippedDirectories', () => {
   const root = join('/', 'w');
 
-  it('is empty at the default spots, which the walker skips anyway', () => {
-    dirs.configured = [
-      join(root, '.nx', 'cache'),
-      join(root, '.nx', 'workspace-data'),
-    ];
+  it('is empty when nothing is configured', () => {
+    dirs.configured = [];
     expect(diskWalkSkippedDirectories(root)).toEqual([]);
   });
 

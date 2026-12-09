@@ -1,19 +1,15 @@
-import { isAbsolute, relative, sep } from 'path';
+import { relative } from 'path';
 import {
   configuredCacheDirectory,
   configuredWorkspaceDataDirectory,
+  isWithin,
 } from '../utils/cache-directory';
 import { canonicalDir } from '../utils/owned-private-dir';
 
-// The walker vetoes these wherever it walks, so naming them again buys
-// nothing.
-const WALKER_DEFAULTS = new Set(['.nx/cache', '.nx/workspace-data']);
-
 /**
  * Workspace-relative directories a disk-backed fileset walk never enters: the
- * Nx cache and workspace-data locations when they sit inside the workspace
- * somewhere other than their default spots under `.nx`. One outside the
- * workspace is left out, since no walk reaches it.
+ * configured Nx cache and workspace-data locations inside the workspace. One
+ * outside the workspace is left out, since no walk reaches it.
  */
 export function diskWalkSkippedDirectories(workspaceRoot: string): string[] {
   const root = canonicalDir(workspaceRoot);
@@ -27,19 +23,12 @@ export function diskWalkSkippedDirectories(workspaceRoot: string): string[] {
     if (dir === undefined) continue;
     // As written for a dir under a symlinked subdirectory the walk enters,
     // canonical for one spelled through a symlink to the workspace.
-    for (const rel of [
-      relative(workspaceRoot, dir),
-      relative(root, canonicalDir(dir)),
+    for (const [path, from] of [
+      [dir, workspaceRoot],
+      [canonicalDir(dir), root],
     ]) {
-      if (
-        rel &&
-        rel !== '..' &&
-        !rel.startsWith('..' + sep) &&
-        !isAbsolute(rel)
-      ) {
-        const posix = rel.replace(/\\/g, '/');
-        if (!WALKER_DEFAULTS.has(posix)) inside.add(posix);
-      }
+      const rel = relative(from, path);
+      if (rel && isWithin(path, from)) inside.add(rel.replace(/\\/g, '/'));
     }
   }
   return [...inside];

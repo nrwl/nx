@@ -108,7 +108,7 @@ function nearestExistingIsShared(dir: string): boolean {
   }
 }
 
-function isWithin(path: string, root: string): boolean {
+export function isWithin(path: string, root: string): boolean {
   const rel = relative(root, path);
   return !rel.startsWith('..') && !isAbsolute(rel);
 }
