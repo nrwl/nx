@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::super::graph::IndexedTaskGraph;
 use super::super::graph::TaskIdx;
 use super::super::hashing::{PartialHash, TaskHashing};
-use super::super::host::{BatchEnd, BatchFork, Host, TaskResult, TaskStatus};
+use super::super::host::{BatchEnd, BatchFork, Display, Host, TaskResult, TaskStatus};
 use super::super::ready_when;
 use super::super::terminal::{Entry, LogLevel};
 use super::{
@@ -607,6 +607,20 @@ impl Host for FakeHost {
             .boxed_local()
     }
 
+    fn display(&self, update: Display<'_>) -> LocalBoxFuture<'_, anyhow::Result<()>> {
+        let (kind, payload) = match update {
+            Display::Statuses(statuses) => ("setTaskStatuses", json!({ "statuses": statuses })),
+            Display::Readiness { task_id, status } => (
+                "setTaskReadiness",
+                json!({ "taskId": task_id, "status": status as u8 }),
+            ),
+            Display::EstimatedTimings(timings) => {
+                ("setEstimatedTaskTimings", json!({ "timings": timings }))
+            }
+        };
+        self.call(kind, payload).map_ok(|_| ()).boxed_local()
+    }
+
     // Recorded as the host calls these were before Rust wrote the terminal
     fn terminal(&self, entry: Entry<'_>) {
         let (kind, payload) = match entry {
@@ -704,6 +718,18 @@ impl Host for FakeHost {
         kind: &'static str,
         payload: Value,
     ) -> LocalBoxFuture<'_, anyhow::Result<Value>> {
+        // Recorded a task at a time, as before the prints were batched
+        if kind == "printTaskTerminalOutput"
+            && let Some(outputs) = payload.get("outputs").and_then(Value::as_array).cloned()
+        {
+            return async move {
+                for output in outputs {
+                    self.call(kind, output).await?;
+                }
+                Ok(Value::Null)
+            }
+            .boxed_local();
+        }
         async move {
             let ids = task_ids(&payload);
             self.calls

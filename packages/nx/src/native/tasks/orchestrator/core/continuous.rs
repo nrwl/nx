@@ -625,20 +625,14 @@ impl Orchestrator {
         print: bool,
         written_by_child: bool,
     ) -> anyhow::Result<()> {
-        if print {
-            let status = if code == 0 {
-                TaskStatus::Success
-            } else {
-                TaskStatus::Failure
+        if print && !self.statics[task].stream_output {
+            let result = TaskResult {
+                task_id: self.id(task),
+                status: TaskStatus::Success,
+                code,
+                terminal_output: Some(output.to_string()),
             };
-            self.calls()
-                .print_planned_output(&TaskResult {
-                    task_id: self.id(task),
-                    status,
-                    code,
-                    terminal_output: Some(output.to_string()),
-                })
-                .await?;
+            self.print_planned_output(code, &result).await?;
         }
         let Some(hash) = self.hash(task) else {
             return Ok(());
@@ -799,8 +793,7 @@ impl Orchestrator {
             return Ok(());
         }
 
-        let ended_at = self.stamp_end_time(task);
-        self.calls().set_end_time(&id, ended_at).await?;
+        self.stamp_stopped_at(task);
         let (status, display) = match reason {
             StopReason::Fulfilled => (TaskStatus::Success, Some(TuiTaskStatus::Stopped)),
             StopReason::Crashed => (TaskStatus::Failure, None),

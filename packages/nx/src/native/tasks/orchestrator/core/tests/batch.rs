@@ -14,8 +14,8 @@ fn a_batch_stopped_before_its_fork_stops_each_task_at_rust_s_stamp() {
     assert_eq!(results[0].status, TaskStatus::Stopped);
     assert!(o.live_pids().lock().unwrap().is_empty());
     assert!(calls_of(&host, "batchStart").is_empty());
-    let [ended] = calls_of(&host, "setEndTime").try_into().unwrap();
-    assert_eq!(o.st.borrow().times[&0].1, ended["endTime"].as_f64());
+    let st = o.st.borrow();
+    assert_eq!(st.times[&0].1, st.stopped_at.get(&0).copied());
 }
 
 #[test]
@@ -319,7 +319,7 @@ fn a_batch_stopped_mid_run_stops_each_task_without_the_exit_error() {
         block_on(o.finish_batch(&batch_of(&[0]), ended(None, Some("killed"), &capture))).unwrap();
     assert_eq!(results[0].status, TaskStatus::Stopped);
     assert_eq!(results[0].terminal_output.as_deref(), Some(""));
-    assert_eq!(calls_of(&host, "setEndTime").len(), 1);
+    assert_eq!(o.st.borrow().stopped_at.len(), 1);
     let render = renders(&host);
     assert_eq!(render[0]["fold"]["worst"], "stopped");
     assert_eq!(render[0]["fold"]["trailer"], Value::Null);

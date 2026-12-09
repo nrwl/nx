@@ -90,7 +90,7 @@ fn a_planned_task_prints_before_its_cache_write_finishes() {
     run_on(host, cache, true, false, &[("a", NONE)], 1, false);
     let events = events.lock().unwrap();
     assert!(
-        position(&events, "printPlannedOutput a") < position(&events, "put h-a"),
+        position(&events, "printTaskTerminalOutput a") < position(&events, "put h-a"),
         "{events:#?}"
     );
 }

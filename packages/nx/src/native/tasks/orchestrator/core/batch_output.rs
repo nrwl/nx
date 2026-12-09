@@ -262,10 +262,7 @@ impl Orchestrator {
         let mut results = Vec::with_capacity(batch.tasks.len());
         for &t in &batch.tasks {
             if stopping {
-                let ended_at = self.stamp_end_time(t);
-                self.calls()
-                    .set_end_time(self.graph.id(t), ended_at)
-                    .await?;
+                self.stamp_stopped_at(t);
             }
             results.push(TaskResult {
                 task_id: self.id(t),

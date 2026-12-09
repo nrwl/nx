@@ -507,10 +507,7 @@ impl Orchestrator {
     async fn stopped_batch_results(&self, batch: &BatchGraph) -> anyhow::Result<Vec<TaskResult>> {
         let mut stopped = vec![];
         for &t in &batch.tasks {
-            let ended_at = self.stamp_end_time(t);
-            self.calls()
-                .set_end_time(self.graph.id(t), ended_at)
-                .await?;
+            self.stamp_stopped_at(t);
             stopped.push(TaskResult {
                 task_id: self.id(t),
                 status: TaskStatus::Stopped,
@@ -536,7 +533,7 @@ impl Orchestrator {
         }
         let results = self.finalize_cache_hits(hits, None).await?;
         // Before their lifecycle starts, as TaskOrchestrator prints them
-        self.calls().print_cache_hits(&results).await?;
+        self.calls().print_task_terminal_outputs(&results).await?;
         Ok(results)
     }
 }
