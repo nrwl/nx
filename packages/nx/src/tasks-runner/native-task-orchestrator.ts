@@ -74,7 +74,7 @@ import { getOwnerTargetForTask, getTaskSpecificEnv } from './task-env';
 import { pipeOutputCapture } from './task-orchestrator';
 import type { TaskStatus } from './tasks-runner';
 import type { Batch } from './tasks-schedule';
-import { pruneTask, pruneTaskGraph } from './prune-task-graph';
+import { pruneTaskGraph } from './prune-task-graph';
 import { customDimensions } from '../analytics';
 import { performanceEnv } from './life-cycles/performance-analysis';
 import {
@@ -116,17 +116,6 @@ function findLifeCycle<T>(
 }
 
 /** `taskGraph` without the run results the orchestrator does not read */
-function toOrchestratorTaskGraph(taskGraph: TaskGraph): TaskGraph {
-  const tasks: Record<string, Task> = {};
-  for (const id in taskGraph.tasks) {
-    const task = taskGraph.tasks[id];
-    // Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does.
-    // Rust reads overrides from each fork message, so they are not converted twice
-    tasks[id] = { ...pruneTask(task), hash: task.hash, overrides: {} };
-  }
-  return { ...taskGraph, tasks };
-}
-
 function toBatch(batch: ScheduledBatch, tasks: Record<string, Task>): Batch {
   const taskGraph: TaskGraph = {
     tasks: {},
@@ -217,10 +206,17 @@ export class NativeTaskOrchestrator {
     private readonly hashingDeferredTaskIds?: ReadonlySet<string>
   ) {
     const nativeHashing = nativeHashingOf(hasher);
-    const graph = toOrchestratorTaskGraph(taskGraph);
-    const statics = Object.keys(graph.tasks).map((id) =>
-      this.readTaskStatic(taskGraph.tasks[id], !!nativeHashing)
+    const tasks = Object.values(taskGraph.tasks);
+    const statics = tasks.map((task) =>
+      this.readTaskStatic(task, !!nativeHashing)
     );
+    // Hashing and readiness read the full graph; without either, the run's will do
+    const runsOnFullGraph =
+      fullTaskGraph !== taskGraph &&
+      (!!nativeHashing ||
+        Object.values(fullTaskGraph.continuousDependencies).some((edges) =>
+          edges.some((e) => e.waitFor === 'ready')
+        ));
     const producerWaits: Record<string, ProducerWait> = {};
     const producerIds = Object.values(taskGraph.tasks).flatMap((task) =>
       getReadyProducerIds(task, fullTaskGraph)
@@ -232,7 +228,7 @@ export class NativeTaskOrchestrator {
       ? findLifeCycle(this.options.lifeCycle, AppLifeCycle)
       : null;
     this.native = new RustTaskOrchestrator(
-      graph,
+      nativeTaskGraph(runsOnFullGraph ? fullTaskGraph : taskGraph),
       transformProjectGraphForOrchestrator(projectGraph),
       statics,
       {
@@ -260,20 +256,14 @@ export class NativeTaskOrchestrator {
         initiatingTaskIds: initiatingTasks.map((t) => t.id),
         initiatingProject: this.initiatingProject ?? undefined,
         hashingDeferredTaskIds: [...(hashingDeferredTaskIds ?? [])],
-        fullTaskGraph:
-          fullTaskGraph === taskGraph ||
-          nativeHashing ||
-          !Object.values(fullTaskGraph.continuousDependencies).some((edges) =>
-            edges.some((e) => e.waitFor === 'ready')
-          )
-            ? undefined
-            : toOrchestratorTaskGraph(fullTaskGraph),
+        taskIds: runsOnFullGraph ? tasks.map((t) => t.id) : undefined,
+        // Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does
+        hashes: tasks.map((t) => t.hash ?? null),
         producerWaits,
         readyWhenSchemas: this.readyWhenSchemas,
       },
       nativeHashing?.hasher ?? null,
       nativeHashing?.planner ?? null,
-      nativeHashing ? nativeTaskGraph(fullTaskGraph) : null,
       (call) => this.host(call),
       this.tui,
       findLifeCycle(this.options.lifeCycle, RustTuiSummaryLifeCycle)?.native ??

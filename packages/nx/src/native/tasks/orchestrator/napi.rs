@@ -233,9 +233,10 @@ pub struct OrchestratorOptions {
     /// `initiatingProject`
     pub initiating_project: Option<String>,
     pub hashing_deferred_task_ids: Vec<String>,
-    /// Where it differs from `graph`, as on an agent, has a ready edge, and
-    /// `hashGraph` cannot stand in for it: tasks here may wait on its producers
-    pub full_task_graph: Option<TaskGraph>,
+    /// The run's tasks, where `graph` is the full task graph of an agent
+    pub task_ids: Option<Vec<String>>,
+    /// Each run task's hash, if hashed before the run
+    pub hashes: Vec<Option<String>>,
     /// `getReadyWhenWait` per producer a task here waits on
     pub producer_waits: HashMap<String, ProducerWait>,
     /// The executor schemas the tasks' `readyWhenInputs` name by index
@@ -255,34 +256,16 @@ struct Readiness<'a> {
 }
 
 impl<'a> Readiness<'a> {
-    fn of(
-        graph: &IndexedTaskGraph,
-        full: Option<&TaskGraph>,
-        project_graph: &'a ProjectGraph,
-    ) -> Self {
-        let full_tasks: Vec<(&Task, &[TaskGraphEdge])> = match full {
-            Some(full) => full
-                .tasks
-                .values()
-                .map(|t| {
-                    (
-                        t,
-                        full.continuous_dependencies
-                            .get(&t.id)
-                            .map_or(&[][..], Vec::as_slice),
-                    )
-                })
-                .collect(),
-            None => graph
-                .tasks
-                .iter()
-                .zip(graph.continuous_deps.iter().map(Vec::as_slice))
-                .collect(),
-        };
-        let full_task = |id: &str| match full {
-            Some(full) => full.tasks.get(id),
-            None => graph.idx(id).map(|i| &graph.tasks[i]),
-        };
+    fn of(graph: &IndexedTaskGraph, full: &TaskGraph, project_graph: &'a ProjectGraph) -> Self {
+        let full_tasks = full.tasks.values().map(|t| {
+            (
+                t,
+                full.continuous_dependencies
+                    .get(&t.id)
+                    .map_or(&[][..], Vec::as_slice),
+            )
+        });
+        let full_task = |id: &str| full.tasks.get(id);
         let mut this = Self {
             project_graph,
             ready_producers: HashMap::new(),
@@ -335,6 +318,66 @@ impl<'a> Readiness<'a> {
             .flatten()
             .and_then(|t| t.ready_when.as_ref())
     }
+}
+
+/// The run's tasks in `ids` order, with edges and roots as
+/// `pruneToSelectedTasks(full, ids)` leaves them
+fn run_graph(
+    full: &TaskGraph,
+    ids: Option<Vec<String>>,
+    hashes: Vec<Option<String>>,
+) -> anyhow::Result<TaskGraph> {
+    let mut graph = match ids {
+        None => full.clone(),
+        Some(ids) => {
+            let keep: HashSet<&str> = ids.iter().map(String::as_str).collect();
+            let kept = |edges: Option<&Vec<TaskGraphEdge>>| -> Vec<TaskGraphEdge> {
+                edges
+                    .into_iter()
+                    .flatten()
+                    .filter(|e| keep.contains(e.id.as_str()))
+                    .cloned()
+                    .collect()
+            };
+            let mut graph = TaskGraph {
+                roots: vec![],
+                tasks: Default::default(),
+                dependencies: HashMap::new(),
+                continuous_dependencies: HashMap::new(),
+            };
+            for id in &ids {
+                let Some(task) = full.tasks.get(id) else {
+                    anyhow::bail!("Task \"{id}\" is not in the full task graph");
+                };
+                graph.tasks.insert(id.clone(), task.clone());
+                graph
+                    .dependencies
+                    .insert(id.clone(), kept(full.dependencies.get(id)));
+                graph
+                    .continuous_dependencies
+                    .insert(id.clone(), kept(full.continuous_dependencies.get(id)));
+            }
+            let roots = full
+                .tasks
+                .keys()
+                .filter(|id| {
+                    keep.contains(id.as_str())
+                        && graph.dependencies[id.as_str()].is_empty()
+                        && graph.continuous_dependencies[id.as_str()].is_empty()
+                })
+                .cloned()
+                .collect();
+            graph.roots = roots;
+            graph
+        }
+    };
+    if hashes.len() != graph.tasks.len() {
+        anyhow::bail!("Task hashes are not aligned with the task graph");
+    }
+    for (task, hash) in graph.tasks.values_mut().zip(hashes) {
+        task.hash = hash;
+    }
+    Ok(graph)
 }
 
 type Connections = HashMap<(PathBuf, Option<String>), Arc<Mutex<NxDbConnection>>>;
@@ -537,7 +580,9 @@ impl TaskOrchestrator {
     #[napi(constructor)]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        graph: TaskGraph,
+        // `nativeTaskGraph` of the full task graph, where hashing or readiness
+        // reads it, else of the run's
+        #[napi(ts_arg_type = "ExternalObject<TaskGraph>")] graph: &External<TaskGraph>,
         #[napi(ts_arg_type = "ExternalObject<ProjectGraph>")] project_graph: &External<
             Arc<ProjectGraph>,
         >,
@@ -546,9 +591,6 @@ impl TaskOrchestrator {
         // The in-process hasher's, so tasks without a custom hasher hash here
         hasher: Option<&TaskHasher>,
         planner: Option<&HashPlanner>,
-        #[napi(ts_arg_type = "ExternalObject<TaskGraph> | null")] hash_graph: Option<
-            &External<TaskGraph>,
-        >,
         #[napi(ts_arg_type = "(call: HostCall) => Promise<any>")] host: HostFn,
         tui: Option<&AppLifeCycle>,
         tui_summary: Option<&TuiSummary>,
@@ -566,8 +608,11 @@ impl TaskOrchestrator {
             .map(|p| cwd.join(p));
         let life_cycles = LifeCycleSet::new(options.life_cycles, profile_file, Some(&history_db));
         let project_graph = Arc::clone(project_graph);
-        let graph =
-            Arc::new(IndexedTaskGraph::new(graph).map_err(|e| Error::from_reason(e.to_string()))?);
+        let full_graph: &TaskGraph = graph;
+        let graph = run_graph(full_graph, options.task_ids, options.hashes)
+            .and_then(IndexedTaskGraph::new)
+            .map(Arc::new)
+            .map_err(|e| Error::from_reason(e.to_string()))?;
         if statics.len() != graph.len() {
             return Err(Error::from_reason(
                 "Task statics are not aligned with the task graph",
@@ -614,11 +659,7 @@ impl TaskOrchestrator {
         let initiating_task_ids = graph.expand_through_noop(options.initiating_task_ids, |t| {
             project_graph.executor_name(t) == Ok(Some("nx:noop"))
         });
-        let full_task_graph = options
-            .full_task_graph
-            .as_ref()
-            .or(hash_graph.map(|g| &**g));
-        let readiness = Readiness::of(&graph, full_task_graph, &project_graph);
+        let readiness = Readiness::of(&graph, full_graph, &project_graph);
         let ready_signal_socket = graph
             .tasks
             .iter()
@@ -711,14 +752,13 @@ impl TaskOrchestrator {
             )
             .map_err(|e| Error::from_reason(e.to_string()))?,
         );
-        let hashing = match (hasher, planner, hash_graph) {
-            (Some(hasher), Some(planner), Some(graph)) => Some(Arc::new(NativeHasher {
+        let hashing = match (hasher, planner) {
+            (Some(hasher), Some(planner)) => Some(Arc::new(NativeHasher {
                 hasher: hasher.clone(),
                 planner: planner.clone(),
-                graph: (**graph).clone(),
+                graph: full_graph.clone(),
                 cwd: cwd.to_string_lossy().into_owned(),
-            })
-                as Arc<dyn TaskHashing>),
+            }) as Arc<dyn TaskHashing>),
             _ => None,
         };
         let invocation_ancestor_pids = invocation_ancestor_pids();
@@ -1116,6 +1156,43 @@ mod tests {
     }
 
     #[test]
+    fn selects_the_run_graph_as_prune_to_selected_tasks_does() {
+        let mut full = TaskGraph {
+            roots: vec!["a:b".into()],
+            tasks: Default::default(),
+            dependencies: HashMap::new(),
+            continuous_dependencies: HashMap::new(),
+        };
+        for id in ["a:b", "c:b", "d:b"] {
+            full.tasks.insert(id.into(), task(id, false));
+            full.continuous_dependencies.insert(id.into(), vec![]);
+        }
+        full.dependencies.insert("a:b".into(), vec![]);
+        full.dependencies
+            .insert("c:b".into(), vec![edge("a:b", None)]);
+        full.dependencies
+            .insert("d:b".into(), vec![edge("a:b", None), edge("c:b", None)]);
+
+        let run = run_graph(
+            &full,
+            Some(vec!["d:b".into(), "c:b".into()]),
+            vec![Some("h".into()), None],
+        )
+        .unwrap();
+
+        assert_eq!(run.tasks.keys().collect::<Vec<_>>(), ["d:b", "c:b"]);
+        assert_eq!(run.roots, ["c:b"]);
+        assert_eq!(run.dependencies["d:b"], [edge("c:b", None)]);
+        assert_eq!(run.tasks["d:b"].hash.as_deref(), Some("h"));
+        assert!(run.tasks["c:b"].hash.is_none());
+        assert!(run_graph(&full, Some(vec!["x:b".into()]), vec![None]).is_err());
+        assert_eq!(
+            run_graph(&full, None, vec![None; 3]).unwrap().roots,
+            ["a:b"]
+        );
+    }
+
+    #[test]
     fn reads_readiness_from_the_full_graph() {
         let target = |ready_when: Option<Value>| Target {
             ready_when,
@@ -1177,7 +1254,7 @@ mod tests {
         )
         .unwrap();
 
-        let r = Readiness::of(&graph, Some(&full), &project_graph);
+        let r = Readiness::of(&graph, &full, &project_graph);
 
         assert_eq!(
             r.ready_producers["app:e2e"],
