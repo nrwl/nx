@@ -1,6 +1,6 @@
 //! Each task's start and end: life cycle hooks, post-run steps, completion and groups
 
-use super::super::terminal::Entry;
+use super::super::output::Entry;
 use super::*;
 
 impl Orchestrator {

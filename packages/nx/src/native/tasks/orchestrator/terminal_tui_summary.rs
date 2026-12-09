@@ -8,10 +8,11 @@ use std::time::Instant;
 use napi_derive::napi;
 
 use super::host::TaskStatus;
-use super::terminal::{
-    self, CROSS, ELLIPSIS, EOL, EXTENDED_LEFT_PAD, FAILED_TO_PRINT, LEFT_PAD, NEXT_TRACK, Out,
-    SPACER, TICK, parse_status,
+use super::output::{
+    self, CROSS, ELLIPSIS, EXTENDED_LEFT_PAD, FAILED_TO_PRINT, LEFT_PAD, NEXT_TRACK, Out, SPACER,
+    TICK, parse_status,
 };
+use crate::native::terminal::{self, EOL};
 
 // figures, which draws some plainer on Windows
 const SQUARE: &str = if cfg!(windows) {
@@ -400,7 +401,7 @@ impl TuiSummary {
         if !self.failure() && !self.cancelled() {
             let text = out.paint("green", &format!("Successfully ran {targets}"));
             let mut lines = vec![out.nx_prefix("green", &format!("{text}{time}"))];
-            lines.extend(terminal::override_rows(
+            lines.extend(output::override_rows(
                 out,
                 &self.options.override_lines,
                 "green",
@@ -420,7 +421,7 @@ impl TuiSummary {
             }
             let text = out.paint("red", &text);
             let mut lines = vec![out.nx_prefix("red", &format!("{text}{time}"))];
-            lines.extend(terminal::override_rows(
+            lines.extend(output::override_rows(
                 out,
                 &self.options.override_lines,
                 "red",
@@ -445,7 +446,7 @@ impl TuiSummary {
                 lines.push(String::new());
                 lines.extend(self.batch_log_rows(out));
             }
-            lines.extend(terminal::view_logs(
+            lines.extend(output::view_logs(
                 out,
                 self.failures,
                 self.options.view_logs,
@@ -520,7 +521,7 @@ impl TuiSummary {
         if self.succeeded == total {
             let text = out.paint("green", &format!("Successfully ran {targets}"));
             let mut rows = vec![out.nx_prefix("green", &format!("{text}{time}"))];
-            rows.extend(terminal::override_rows(
+            rows.extend(output::override_rows(
                 out,
                 &self.options.override_lines,
                 "green",
@@ -535,7 +536,7 @@ impl TuiSummary {
             };
             let text = out.paint("red", &format!("{verb} {targets}"));
             let mut rows = vec![out.nx_prefix("red", &format!("{text}{time}"))];
-            rows.extend(terminal::override_rows(
+            rows.extend(output::override_rows(
                 out,
                 &self.options.override_lines,
                 "red",
@@ -608,7 +609,7 @@ impl TuiSummary {
                 rows.extend(self.batch_log_rows(out));
                 rows.push(String::new());
             }
-            rows.extend(terminal::view_logs(
+            rows.extend(output::view_logs(
                 out,
                 self.failed.len(),
                 self.options.view_logs,
@@ -622,8 +623,8 @@ impl TuiSummary {
 
 #[cfg(test)]
 mod tests {
-    use super::super::terminal::Piece;
     use super::*;
+    use crate::native::terminal::Piece;
 
     fn run_many(task_count: u32) -> TuiSummary {
         TuiSummary::new(TuiSummaryOptions {

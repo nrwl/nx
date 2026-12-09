@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use napi_derive::napi;
 
 use super::host::TaskStatus;
-use super::terminal::{self, Out, parse_status};
+use super::output::{Out, parse_status};
+use crate::native::terminal;
 
 #[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
@@ -483,8 +484,8 @@ impl TerminalOutput {
 
 #[cfg(test)]
 mod tests {
-    use super::super::terminal::{EOL, Piece};
     use super::*;
+    use crate::native::terminal::{EOL, Piece};
 
     fn output(style: &str, ids: &[&str]) -> TerminalOutput {
         TerminalOutput::new(TerminalOutputOptions {

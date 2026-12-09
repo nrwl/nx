@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::terminal::{Entry, LogLevel};
+use super::output::{Entry, LogLevel};
 use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate};
 use crate::native::tasks::types::Task;
 pub use crate::native::tui::components::tasks_list::TaskStatus as TuiTaskStatus;

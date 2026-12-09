@@ -8,8 +8,8 @@ use crate::native::tasks::types::TaskGraphEdge;
 
 use super::super::graph::{IndexedTaskGraph, TaskIdx};
 use super::super::host::{BatchFork, EdgePayload, ForkJson, TaskResult, TaskStatus};
+use super::super::output::Entry;
 use super::super::schedule::ScheduledBatch;
-use super::super::terminal::Entry;
 use super::Orchestrator;
 use crate::native::tui::lifecycle::{BatchInfo, BatchStatus};
 

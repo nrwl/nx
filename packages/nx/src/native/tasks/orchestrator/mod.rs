@@ -4,9 +4,9 @@ pub mod hashing;
 pub mod host;
 pub mod life_cycles;
 mod napi;
+pub mod output;
 pub mod ready_when;
 pub mod schedule;
-pub mod terminal;
 #[cfg(all(test, not(windows)))]
 mod terminal_corpus;
 pub mod terminal_dynamic;
