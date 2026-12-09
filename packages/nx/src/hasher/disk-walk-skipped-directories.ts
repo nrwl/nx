@@ -13,21 +13,25 @@ const WALKER_DEFAULTS = new Set(['.nx/cache', '.nx/workspace-data']);
  * workspace is left out, since no walk reaches it.
  */
 export function diskWalkSkippedDirectories(workspaceRoot: string): string[] {
-  // Canonical on both sides, so a path spelled through a symlink still
-  // compares as inside.
   const root = canonicalDir(workspaceRoot);
-  const inside: string[] = [];
+  const inside = new Set<string>();
   for (const dir of configuredDataDirectoryPaths(workspaceRoot)) {
-    const rel = relative(root, canonicalDir(dir));
-    if (
-      rel &&
-      rel !== '..' &&
-      !rel.startsWith('..' + sep) &&
-      !isAbsolute(rel)
-    ) {
-      const posix = rel.replace(/\\/g, '/');
-      if (!WALKER_DEFAULTS.has(posix)) inside.push(posix);
+    // As written for a dir under a symlinked subdirectory the walk enters,
+    // canonical for one spelled through a symlink to the workspace.
+    for (const rel of [
+      relative(workspaceRoot, dir),
+      relative(root, canonicalDir(dir)),
+    ]) {
+      if (
+        rel &&
+        rel !== '..' &&
+        !rel.startsWith('..' + sep) &&
+        !isAbsolute(rel)
+      ) {
+        const posix = rel.replace(/\\/g, '/');
+        if (!WALKER_DEFAULTS.has(posix)) inside.add(posix);
+      }
     }
   }
-  return inside;
+  return [...inside];
 }

@@ -605,7 +605,10 @@ impl IgnoredIndex {
         let listed: Vec<String> = self.listed.read().iter().cloned().collect();
         for prefix in listed {
             if let Some(seeded) = seed_walk(workspace_root, &prefix, &self.skipped_dirs()) {
-                self.replace_under(&mut self.members.write(), &prefix, seeded);
+                let mut members = self.members.write();
+                if self.is_listed(&prefix) {
+                    self.replace_under(&mut members, &prefix, seeded);
+                }
             }
         }
         let tracked: Vec<String> = self.tracked.read().iter().cloned().collect();

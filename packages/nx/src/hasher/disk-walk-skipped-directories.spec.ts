@@ -41,6 +41,20 @@ describe('diskWalkSkippedDirectories', () => {
     expect(diskWalkSkippedDirectories(root)).toEqual(['tmp/nx-data']);
   });
 
+  it('names a directory under a symlinked subdirectory that leads outside', () => {
+    const temp = mkdtempSync(join(tmpdir(), 'skipped-dirs-'));
+    try {
+      const workspace = join(temp, 'workspace');
+      mkdirSync(workspace);
+      mkdirSync(join(temp, 'scratch'));
+      symlinkSync(join(temp, 'scratch'), join(workspace, 'tmp'));
+      dirs.configured = [join(workspace, 'tmp', 'nx-cache')];
+      expect(diskWalkSkippedDirectories(workspace)).toEqual(['tmp/nx-cache']);
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
   it('names a directory spelled through a symlink to the workspace', () => {
     const temp = mkdtempSync(join(tmpdir(), 'skipped-dirs-'));
     try {
