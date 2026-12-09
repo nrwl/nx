@@ -242,6 +242,7 @@ Each entry takes these fields:
 Leave the manifest out when your glob or your hooks depend on plugin options or environment
 variables.
 When the loaded plugin disagrees with its manifest, Nx warns and calls only the declared hooks.
+If your `package.json` has a `files` list, add `nx-plugin.json` to it so the manifest ships with your package.
 
 ## Develop and debug your plugin
 
