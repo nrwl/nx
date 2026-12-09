@@ -57,11 +57,11 @@ import { workspaceRoot } from '../../utils/workspace-root';
 import { getDaemonProcessIdSync, readDaemonProcessJsonCache } from '../cache';
 import { isNxVersionMismatch } from '../is-nx-version-mismatch';
 import { clientLogger } from '../logger';
-import { DaemonMessage } from '../message-types/daemon-message';
 import type {
   ChangedFile,
   ConfigureAiAgentsStatusResponse,
   DaemonEnvelope,
+  DaemonMessage,
   DaemonRequestOf,
   DaemonRequestType,
   DaemonResponseOf,
@@ -75,10 +75,8 @@ import type {
 } from '../generated/daemon-messages';
 import type { AffectedTasksRequest } from '../../project-graph/affected/affected-tasks';
 import type { NxPluginCapabilities } from '../../project-graph/plugins/nx-plugin-capabilities';
-import {
-  isEmitLogMessage,
-  isUpdateProgressMessage,
-} from '../message-types/streaming-messages';
+import { isEmitLogMessage } from '../generated/message-types/emit-log';
+import { isUpdateProgressMessage } from '../generated/message-types/update-progress-message';
 import {
   DAEMON_DIR_FOR_CURRENT_WORKSPACE,
   DAEMON_OUTPUT_LOG_FILE,

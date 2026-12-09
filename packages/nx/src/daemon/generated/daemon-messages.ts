@@ -93,3 +93,7 @@ export type DaemonRequestOf<T extends DaemonRequestType> = Extract<
 >;
 
 export type DaemonResponseOf<T extends DaemonRequestType> = DaemonResponses[T];
+
+export type DaemonPushType = DaemonPush['type'];
+
+export type DaemonPushOf<T extends DaemonPushType> = Extract<DaemonPush, { type: T }>;
