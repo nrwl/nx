@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -128,6 +128,23 @@ impl Connection {
 pub(crate) struct RequestState {
     connection: Option<Connection>,
     env_reflected: bool,
+    /// A plugin worker's connection is gone for good, until `reset`.
+    plugin_connection_lost: bool,
+}
+
+impl Inner {
+    /// The message with this client's workspace root, and `env` when given.
+    pub(crate) fn stamp(
+        &self,
+        message: &[u8],
+        env: Option<HashMap<String, String>>,
+    ) -> Result<Vec<u8>> {
+        let envelope = DaemonEnvelope {
+            workspace_root: Some(self.options.workspace_root.clone()),
+            env,
+        };
+        with_envelope(message, &envelope)
+    }
 }
 
 pub(crate) struct Inner {
@@ -137,7 +154,6 @@ pub(crate) struct Inner {
     pub(crate) server_poll_attempts: u32,
     pub(crate) registration_timeout: Duration,
     state: tokio::sync::Mutex<RequestState>,
-    plugin_connection_lost: Mutex<Option<String>>,
     pub(crate) file_watchers: Subscriptions,
     pub(crate) graph_listeners: Subscriptions,
 }
@@ -157,7 +173,6 @@ impl DaemonClient {
                 server_poll_attempts: SERVER_POLL_ATTEMPTS,
                 registration_timeout: super::subscription::REGISTRATION_TIMEOUT,
                 state: tokio::sync::Mutex::new(RequestState::default()),
-                plugin_connection_lost: Mutex::new(None),
                 file_watchers: Subscriptions::new(SubscriptionKind::FileWatcher),
                 graph_listeners: Subscriptions::new(SubscriptionKind::ProjectGraphListener),
             }),
@@ -199,19 +214,18 @@ impl DaemonClient {
         mut on_progress: Option<ProgressHandler>,
     ) -> Result<Vec<u8>> {
         let mut state = self.inner.state.lock().await;
-        self.check_plugin_connection()?;
+        if state.plugin_connection_lost {
+            return Err(DaemonClientError::PluginConnectionLost);
+        }
 
-        let mut envelope = DaemonEnvelope {
-            workspace_root: Some(self.inner.options.workspace_root.clone()),
-            env: None,
-        };
+        let mut env = None;
         if !state.env_reflected && !self.inner.options.is_plugin_worker {
             if let Some(provider) = &self.inner.hooks.client_env {
-                envelope.env = Some(provider().await?);
+                env = Some(provider().await?);
             }
             state.env_reflected = true;
         }
-        let payload = with_envelope(&message, &envelope)?;
+        let payload = self.inner.stamp(&message, env)?;
 
         self.ensure_connected(&mut state).await?;
         let mut redialed = false;
@@ -288,14 +302,13 @@ impl DaemonClient {
     /// waited for.
     async fn reconnect(&self, state: &mut RequestState) -> Result<()> {
         if self.inner.options.is_plugin_worker {
-            let reason = DaemonClientError::ConnectionClosed.to_string();
-            *self.inner.plugin_connection_lost.lock().unwrap() = Some(reason.clone());
-            return Err(DaemonClientError::PluginConnectionLost(reason));
+            state.plugin_connection_lost = true;
+            return Err(DaemonClientError::PluginConnectionLost);
         }
         if matches!(self.socket_path(), Err(DaemonClientError::NotRunning)) {
             return self.ensure_connected(state).await;
         }
-        match self.wait_for_server(false, None).await? {
+        match self.wait_for_server(None).await? {
             Poll::Connected(connection) => {
                 state.connection = Some(connection);
                 Ok(())
@@ -310,13 +323,6 @@ impl DaemonClient {
         self.inner.state.lock().await
     }
 
-    fn check_plugin_connection(&self) -> Result<()> {
-        match &*self.inner.plugin_connection_lost.lock().unwrap() {
-            Some(reason) => Err(DaemonClientError::PluginConnectionLost(reason.clone())),
-            None => Ok(()),
-        }
-    }
-
     /// `startDaemonIfNecessary`.
     async fn ensure_connected(&self, state: &mut RequestState) -> Result<()> {
         // A daemon that exits while this client is idle leaves the socket
@@ -327,15 +333,21 @@ impl DaemonClient {
         if state.connection.is_some() {
             return Ok(());
         }
-        let (connection, pid) = self.connect_or_start().await?;
-        state.connection = Some(connection);
-        if let Some(handler) = &self.inner.hooks.on_connected {
-            handler(pid.or_else(|| discovery::process_id(&self.inner.options.daemon_dir)));
-        }
+        state.connection = Some(self.connect_or_start().await?);
         Ok(())
     }
 
-    pub(crate) async fn connect_or_start(&self) -> Result<(Connection, Option<u32>)> {
+    /// Connects to the recorded daemon, starting one when there is none, and
+    /// tells `on_connected` which daemon answered.
+    pub(crate) async fn connect_or_start(&self) -> Result<Connection> {
+        let (connection, started) = self.connect_or_start_daemon().await?;
+        if let Some(handler) = &self.inner.hooks.on_connected {
+            handler(started.or_else(|| discovery::process_id(&self.inner.options.daemon_dir)));
+        }
+        Ok(connection)
+    }
+
+    async fn connect_or_start_daemon(&self) -> Result<(Connection, Option<u32>)> {
         let probe_refusal = match self.socket_path() {
             Ok(path) => match Connection::open(&path).await {
                 Ok(connection) => return Ok((connection, None)),
@@ -394,7 +406,7 @@ impl DaemonClient {
         let mut child = spawn_detached(launcher, env.as_ref(), &self.inner.options.daemon_dir)?;
         let pid = child.id();
 
-        let poll = self.wait_for_server(true, Some(&mut child)).await?;
+        let poll = self.wait_for_server(Some(&mut child)).await?;
         let refused_bind = matches!(
             child.try_wait(),
             Ok(Some(status)) if status.code() == Some(SOCKET_REFUSED_EXIT_CODE)
@@ -405,39 +417,29 @@ impl DaemonClient {
         });
         match poll {
             Poll::Connected(connection) => Ok((connection, pid)),
-            Poll::Unavailable { refusal } => {
-                // A permission refusal from either source wins, then the
-                // poll's errno, then the probe's.
-                let refusal =
-                    [refusal, probe_refusal]
-                        .into_iter()
-                        .flatten()
-                        .reduce(|first, second| {
-                            if is_permission_denied(&first) || !is_permission_denied(&second) {
-                                first
-                            } else {
-                                second
-                            }
-                        });
-                match refusal {
-                    Some(error) if is_permission_denied(&error) => Err(error),
-                    _ => Err(DaemonClientError::StartFailed { refused_bind }),
-                }
-            }
+            // A permission refusal, the poll's before the probe's, explains
+            // the failure better than a generic one.
+            Poll::Unavailable { refusal } => Err([refusal, probe_refusal]
+                .into_iter()
+                .flatten()
+                .find(is_permission_denied)
+                .unwrap_or(DaemonClientError::StartFailed { refused_bind })),
         }
     }
 
     /// `waitForServerToBeAvailable`: polls for 60s, stopping early on a
-    /// permission refusal, which retrying cannot change.
+    /// permission refusal, which retrying cannot change. Given the daemon this
+    /// client just `started`, it reaps it as it goes and keeps polling past a
+    /// record from another version or mode, which that daemon will replace.
     pub(crate) async fn wait_for_server(
         &self,
-        ignore_version_mismatch: bool,
-        mut child: Option<&mut std::process::Child>,
+        mut started: Option<&mut std::process::Child>,
     ) -> Result<Poll> {
+        let ignore_version_mismatch = started.is_some();
         let mut refusal = None;
         for _ in 0..self.inner.server_poll_attempts {
             tokio::time::sleep(SERVER_POLL_INTERVAL).await;
-            if let Some(child) = child.as_deref_mut() {
+            if let Some(child) = started.as_deref_mut() {
                 let _ = child.try_wait();
             }
             let path = match self.socket_path() {
@@ -474,10 +476,11 @@ impl DaemonClient {
     /// Drops every connection and subscription and forgets a plugin worker's
     /// lost connection.
     pub async fn reset(&self) {
-        *self.inner.plugin_connection_lost.lock().unwrap() = None;
         self.inner.file_watchers.close_all();
         self.inner.graph_listeners.close_all();
-        self.inner.state.lock().await.connection = None;
+        let mut state = self.inner.state.lock().await;
+        state.connection = None;
+        state.plugin_connection_lost = false;
     }
 }
 
@@ -495,11 +498,13 @@ struct Probe {
     error: Option<IgnoredAny>,
 }
 
+/// Where the first non-whitespace byte is.
+fn first_byte(bytes: &[u8]) -> Option<usize> {
+    bytes.iter().position(|b| !b.is_ascii_whitespace())
+}
+
 fn is_object(frame: &[u8]) -> bool {
-    frame
-        .iter()
-        .find(|b| !b.is_ascii_whitespace())
-        .is_some_and(|b| *b == b'{')
+    first_byte(frame).is_some_and(|i| frame[i] == b'{')
 }
 
 /// Recognises the pushes the daemon streams during a request. Reads only the
@@ -554,9 +559,7 @@ fn is_permission_denied(error: &DaemonClientError) -> bool {
 
 /// Puts the envelope's fields at the front of a JSON object.
 pub(crate) fn with_envelope(message: &[u8], envelope: &DaemonEnvelope) -> Result<Vec<u8>> {
-    let start = message
-        .iter()
-        .position(|b| !b.is_ascii_whitespace())
+    let start = first_byte(message)
         .filter(|&i| message[i] == b'{')
         .ok_or_else(|| {
             DaemonClientError::Callback("A daemon message must be a JSON object".into())
@@ -568,10 +571,7 @@ pub(crate) fn with_envelope(message: &[u8], envelope: &DaemonEnvelope) -> Result
     let mut out = Vec::with_capacity(message.len() + envelope.len());
     out.push(b'{');
     out.extend_from_slice(fields);
-    let body_is_empty = body
-        .iter()
-        .find(|b| !b.is_ascii_whitespace())
-        .is_some_and(|b| *b == b'}');
+    let body_is_empty = first_byte(body).is_some_and(|i| body[i] == b'}');
     if !fields.is_empty() && !body_is_empty {
         out.push(b',');
     }
