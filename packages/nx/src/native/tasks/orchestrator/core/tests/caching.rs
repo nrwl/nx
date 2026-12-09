@@ -33,14 +33,15 @@ fn local_cache_hits_are_replayed_without_a_host_lookup() {
     assert_eq!(*cache.puts.lock().unwrap(), ["h-b"]);
     // The hit's file is the cache's, and the write left b's
     assert!(cache.kept.lock().unwrap().is_empty());
-    let b_post_run = host
+    // Its outputs notice, and nothing for JS to upload
+    let log = host.log.borrow();
+    assert!(log.iter().any(|l| l == "taskOutputs b"), "{log:#?}");
+    let uploads = host
         .post_runs
         .borrow()
         .iter()
-        .find(|p| p["results"][0]["taskId"] == "b")
-        .cloned()
-        .unwrap();
-    assert_eq!(b_post_run["cached"][0]["taskId"], "b");
+        .all(|p| p["uploads"] == json!([]));
+    assert!(uploads);
 }
 
 #[test]
@@ -73,6 +74,43 @@ fn only_local_misses_go_to_the_remote_cache() {
     assert_eq!(results["b"].0["terminalOutput"], "remote b");
     assert_eq!(results["c"].0["status"], "success");
     assert_eq!(*cache.puts.lock().unwrap(), ["h-c"]);
+}
+
+#[test]
+fn rust_finishes_each_cache_write_and_js_uploads_what_has_no_link() {
+    let host = FakeHost {
+        remote_hits: Some(HashMap::new()),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        true,
+        false,
+        &[("b", NONE), ("symlinked", NONE)],
+        2,
+        false,
+    );
+    let log = host.log.borrow();
+    position(&log, "taskOutputs b");
+    position(&log, "taskOutputs symlinked");
+    let outputs = host
+        .calls
+        .borrow()
+        .iter()
+        .find(|(k, p)| k == "taskOutputs" && p["taskId"] == "symlinked")
+        .unwrap()
+        .1
+        .clone();
+    assert_eq!(outputs["outputs"], json!(["dist/out"]));
+    assert_eq!(*host.warnings.borrow(), ["Not caching symlinked"]);
+    let uploads: Vec<Value> = host
+        .post_runs
+        .borrow()
+        .iter()
+        .flat_map(|p| p["uploads"].as_array().unwrap().clone())
+        .collect();
+    assert_eq!(uploads, [json!({ "taskId": "b", "code": 0 })]);
 }
 
 #[test]
@@ -186,14 +224,12 @@ fn http_cache_misses_are_fetched_and_stored_without_the_host() {
     stored.sort();
     assert_eq!(stored, ["h-c", "h-linked"]);
     // JS doesn't upload what Rust already did
-    let uploads: Vec<Value> = host
+    let uploads = host
         .post_runs
         .borrow()
         .iter()
-        .flat_map(|p| p["cached"].as_array().unwrap().clone())
-        .map(|c| c["upload"].clone())
-        .collect();
-    assert_eq!(uploads, [json!(false), json!(false)]);
+        .all(|p| p["uploads"] == json!([]));
+    assert!(uploads);
 }
 
 #[test]

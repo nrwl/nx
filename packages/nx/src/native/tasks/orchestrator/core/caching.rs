@@ -496,11 +496,11 @@ impl Orchestrator {
         results: &[TaskResult],
     ) -> anyhow::Result<Vec<CachedTask>> {
         let remote = self.st.borrow().remote.clone();
+        let upload_in_js = matches!(remote, Some(Remote::Js));
         let http = match remote {
             Some(Remote::Http(http)) => Some(http),
             _ => None,
         };
-        let upload_in_js = http.is_none();
         let puts = futures::stream::iter(results).map(|r| async move {
             let t = self.graph.idx(&r.task_id).expect("result of a graph task");
             let terminal_output = r
@@ -524,16 +524,14 @@ impl Orchestrator {
                     st.output_files.insert(t, written.files);
                 }
             }
-            let upload = written
-                .outputs_below_a_link
-                .is_empty()
-                .then_some((hash, terminal_output));
+            let links = !written.outputs_below_a_link.is_empty();
+            let upload = (!links).then_some((hash, terminal_output));
             let cached = CachedTask {
                 task_id: r.task_id.clone(),
                 code: r.code,
                 expanded_outputs: written.expanded_outputs,
                 outputs_below_a_link: written.outputs_below_a_link,
-                upload: upload_in_js,
+                upload_in_js: upload_in_js && !links,
             };
             Ok((cached, upload))
         });

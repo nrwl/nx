@@ -44,6 +44,7 @@ type Tsfn<T> = ThreadsafeFunction<T, (), T, napi::Status, false, true>;
 pub struct ThreadedSubscribers {
     pids: Arc<RwLock<Vec<Arc<Tsfn<TaskPidUpdate>>>>>,
     inputs: Arc<RwLock<Vec<Arc<Tsfn<TaskInputInfo>>>>>,
+    outputs: Arc<RwLock<Vec<Arc<Tsfn<TaskOutputsUpdate>>>>>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -62,6 +63,15 @@ impl ThreadedSubscribers {
         let subscribers = self.inputs.read().unwrap().clone();
         for subscriber in subscribers {
             closing(subscriber.call_async_catch(info.clone()).await)?;
+        }
+        Ok(())
+    }
+
+    /// Resolves once every subscriber has run, or fails as Node shuts down
+    pub async fn outputs(&self, update: TaskOutputsUpdate) -> anyhow::Result<()> {
+        let subscribers = self.outputs.read().unwrap().clone();
+        for subscriber in subscribers {
+            closing(subscriber.call_async_catch(update.clone()).await)?;
         }
         Ok(())
     }
@@ -183,6 +193,13 @@ impl TaskIoService {
         >,
     ) -> Result<()> {
         subscribe(&env, |s| {
+            #[cfg(not(target_arch = "wasm32"))]
+            s.threaded.outputs.write().unwrap().push(Arc::new(
+                callback
+                    .build_threadsafe_function()
+                    .weak::<true>()
+                    .build()?,
+            ));
             s.outputs.push(callback.create_ref()?);
             Ok(())
         })
