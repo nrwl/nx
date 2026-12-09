@@ -1,0 +1,20 @@
+{
+  "name": "lit",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/lit",
+  "projectType": "library",
+  "targets": {
+    "build": {
+      "outputs": ["{projectRoot}/README.md"],
+      "command": "node ./scripts/copy-readme.js lit packages/lit/readme-template.md packages/lit/README.md",
+      "inputs": ["copyReadme"]
+    },
+    "test": {
+      "inputs": [
+        "...",
+        "{workspaceRoot}/tools/vitest/**/*",
+        "{workspaceRoot}/scripts/jest-mocks/clack-prompts.js"
+      ]
+    }
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "name": "@nx/lit",
+  "version": "0.0.1",
+  "private": false,
+  "description": "The Lit plugin for Nx contains generators for managing Lit (web components) applications and libraries within an Nx workspace. It provides:\n\n\n- Scaffolding for applications built on `@nx/web` + Vite with `LitElement` components.\n\n- Generators for publishable Lit component libraries and individual components.\n\n- Integration with Lit Storybook (`@storybook/web-components-vite`).\n\n- Utilities for automatic workspace refactoring.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nrwl/nx.git",
+    "directory": "packages/lit"
+  },
+  "keywords": [
+    "Monorepo",
+    "Lit",
+    "Web Components",
+    "Custom Elements",
+    "CLI",
+    "Front-end"
+  ],
+  "main": "./dist/index.js",
+  "type": "commonjs",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "!dist/tsconfig.tsbuildinfo",
+    "migrations.json",
+    "executors.json",
+    "generators.json"
+  ],
+  "author": "Victor Savkin",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/nrwl/nx/issues"
+  },
+  "homepage": "https://nx.dev",
+  "generators": "./generators.json",
+  "executors": "./executors.json",
+  "nx-migrations": {
+    "migrations": "./migrations.json",
+    "supportsOptionalMigrations": true
+  },
+  "exports": {
+    ".": {
+      "@nx/nx-source": "./index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./migrations.json": "./migrations.json",
+    "./generators.json": "./generators.json",
+    "./executors.json": "./executors.json"
+  },
+  "dependencies": {
+    "@nx/devkit": "workspace:*",
+    "@nx/js": "workspace:*",
+    "@nx/web": "workspace:*",
+    "tslib": "catalog:typescript"
+  },
+  "devDependencies": {
+    "nx": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependencies": {
+    "@nx/storybook": "workspace:*",
+    "lit": "^3.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@nx/storybook": {
+      "optional": true
+    },
+    "lit": {
+      "optional": true
+    }
+  }
+}

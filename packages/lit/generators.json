@@ -1,0 +1,40 @@
+{
+  "name": "Nx Lit",
+  "version": "0.1",
+  "generators": {
+    "init": {
+      "factory": "./dist/src/generators/init/init#litInitGenerator",
+      "schema": "./dist/src/generators/init/schema.json",
+      "description": "Initialize the `@nx/lit` plugin.",
+      "aliases": ["ng-add"],
+      "hidden": true
+    },
+    "application": {
+      "factory": "./dist/src/generators/application/application#applicationGeneratorInternal",
+      "schema": "./dist/src/generators/application/schema.json",
+      "aliases": ["app"],
+      "x-type": "application",
+      "description": "Create a Lit application."
+    },
+    "library": {
+      "factory": "./dist/src/generators/library/library#libraryGeneratorInternal",
+      "schema": "./dist/src/generators/library/schema.json",
+      "aliases": ["lib"],
+      "x-type": "library",
+      "description": "Create a Lit library of web components."
+    },
+    "component": {
+      "factory": "./dist/src/generators/component/component",
+      "schema": "./dist/src/generators/component/schema.json",
+      "aliases": ["c"],
+      "x-type": "component",
+      "description": "Create a Lit component."
+    },
+    "storybook-configuration": {
+      "factory": "./dist/src/generators/storybook-configuration/configuration#storybookConfigurationGeneratorInternal",
+      "schema": "./dist/src/generators/storybook-configuration/schema.json",
+      "description": "Set up storybook for a Lit app or library.",
+      "hidden": false
+    }
+  }
+}
