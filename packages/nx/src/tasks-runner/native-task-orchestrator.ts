@@ -898,14 +898,23 @@ export class NativeTaskOrchestrator {
         for (const task of toHash) {
           perTaskEnvs[task.id] = getTaskSpecificEnv(task, this.projectGraph);
         }
-        await hashTasks(
-          this.hasher,
-          this.projectGraph,
-          this.fullTaskGraph,
-          perTaskEnvs,
-          this.taskDetails,
-          toHash
-        );
+        try {
+          await hashTasks(
+            this.hasher,
+            this.projectGraph,
+            this.fullTaskGraph,
+            perTaskEnvs,
+            this.taskDetails,
+            toHash
+          );
+        } catch (e) {
+          // A failed group records no task details, so Rust's per-task retry hashes all again
+          for (const task of toHash) {
+            task.hash = undefined;
+            task.hashDetails = undefined;
+          }
+          throw e;
+        }
       }
       return Object.fromEntries(
         tasks.filter((t) => t.hash).map((t) => [t.id, t.hash])
