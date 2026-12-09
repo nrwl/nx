@@ -123,9 +123,7 @@ describe('component generator', () => {
       inSourceTests: true,
     });
 
-    expect(tree.exists('my-lib/src/lib/hello-world/hello-world.ts')).toBe(
-      true
-    );
+    expect(tree.exists('my-lib/src/lib/hello-world/hello-world.ts')).toBe(true);
     expect(tree.exists('my-lib/src/lib/hello-world/hello-world.spec.ts')).toBe(
       false
     );

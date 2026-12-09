@@ -40,10 +40,7 @@
       "description": "The file extension to be used for style files.",
       "type": "string",
       "default": "css",
-      "enum": [
-        "css",
-        "scss"
-      ],
+      "enum": ["css", "scss"],
       "x-prompt": {
         "message": "Which stylesheet format would you like to use?",
         "type": "list",
@@ -62,10 +59,7 @@
     "compiler": {
       "type": "string",
       "description": "The compiler to use",
-      "enum": [
-        "swc",
-        "babel"
-      ],
+      "enum": ["swc", "babel"],
       "default": "babel",
       "x-priority": "important"
     },
@@ -87,11 +81,7 @@
     },
     "unitTestRunner": {
       "type": "string",
-      "enum": [
-        "vitest",
-        "jest",
-        "none"
-      ],
+      "enum": ["vitest", "jest", "none"],
       "default": "vitest",
       "description": "Test runner to use for unit tests.",
       "x-prompt": "What unit test runner should be used?"
@@ -103,11 +93,7 @@
     },
     "e2eTestRunner": {
       "type": "string",
-      "enum": [
-        "playwright",
-        "cypress",
-        "none"
-      ],
+      "enum": ["playwright", "cypress", "none"],
       "description": "Test runner to use for end to end (e2e) tests",
       "default": "playwright",
       "x-prompt": "Which E2E test runner would you like to use?"
@@ -115,20 +101,12 @@
     "linter": {
       "description": "The tool to use for running lint checks. Defaults to the linter the workspace already uses.",
       "type": "string",
-      "enum": [
-        "eslint",
-        "oxlint",
-        "none"
-      ]
+      "enum": ["eslint", "oxlint", "none"]
     },
     "formatter": {
       "description": "The tool to use for code formatting.",
       "type": "string",
-      "enum": [
-        "none",
-        "prettier",
-        "oxfmt"
-      ]
+      "enum": ["none", "prettier", "oxfmt"]
     },
     "enableTypedLinting": {
       "type": "boolean",
@@ -149,8 +127,6 @@
       "description": "The port to use for the development server. Defaults to 4200."
     }
   },
-  "required": [
-    "directory"
-  ],
+  "required": ["directory"],
   "examplesFile": "../../../docs/application-examples.md"
 }

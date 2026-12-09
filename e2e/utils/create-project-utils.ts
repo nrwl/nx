@@ -68,6 +68,7 @@ const nxPackages = [
   `@nx/gradle`,
   `@nx/jest`,
   `@nx/js`,
+  `@nx/lit`,
   `@nx/eslint`,
   '@nx/maven',
   `@nx/nest`,

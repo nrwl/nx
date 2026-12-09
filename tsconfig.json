@@ -284,6 +284,9 @@
       "path": "./e2e/vite"
     },
     {
+      "path": "./e2e/lit"
+    },
+    {
       "path": "./e2e/vue"
     },
     {

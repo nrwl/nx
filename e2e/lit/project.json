@@ -1,0 +1,9 @@
+{
+  "name": "e2e-lit",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "e2e/lit",
+  "projectType": "application",
+  "implicitDependencies": ["lit"],
+  "// targets": "to see all targets run: nx show project e2e-lit --web",
+  "targets": {}
+}
