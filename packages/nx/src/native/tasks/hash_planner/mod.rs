@@ -499,7 +499,10 @@ mod plan_memo_tests {
             external_nodes: HashMap::new(),
         };
         HashPlanner::new(
-            NxJson { named_inputs: None },
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
             &External::new(Arc::new(graph)),
         )
     }
@@ -604,7 +607,10 @@ mod continuous_inputs_tests {
             external_nodes: HashMap::new(),
         };
         HashPlanner::new(
-            NxJson { named_inputs: None },
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
             &External::new(Arc::new(graph)),
         )
     }

@@ -19,7 +19,7 @@ pub fn parse_max_cache_size(max_cache_size: Either<f64, String>) -> napi::Result
         .unwrap_or(text.len());
     let (size, rest) = text.split_at(size_len);
     let rest = rest
-        .strip_prefix(|c: char| c.is_whitespace() || c == '\u{feff}')
+        .strip_prefix(nx_js_value::is_js_whitespace)
         .unwrap_or(rest);
     let unit = ["KB", "MB", "GB", "B", ""].into_iter().find(|u| *u == rest);
     let (true, Some(unit)) = (!size.is_empty(), unit) else {
@@ -60,6 +60,9 @@ mod tests {
         assert_eq!(parse("7B"), Ok(7.0));
         assert_eq!(parse(".5"), Ok(0.5));
         assert_eq!(parse("1|2"), Ok(1.0));
+        // `\s` takes U+FEFF but not U+0085
+        assert_eq!(parse("1\u{feff}KB"), Ok(1024.0));
+        assert!(parse("1\u{85}KB").is_err());
         assert_eq!(
             parse_max_cache_size(Either::A(1024.0)).map_err(|e| e.reason),
             Ok(1024.0)
@@ -79,6 +82,25 @@ mod tests {
         assert_eq!(
             parse_max_cache_size(Either::A(-1.0)).map_err(|e| e.reason),
             Err("Invalid max cache size specified in nx.json: -1. Must be a number followed by an optional unit (KB, MB, GB)".into())
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn resolves_nx_json_s_value_as_resolve_max_cache_size_does() {
+        use crate::native::cache::cache::resolve_max_cache_size;
+        use serde_json::json;
+        if std::env::var_os("NX_MAX_CACHE_SIZE").is_some() {
+            return;
+        }
+        let resolve =
+            |v: serde_json::Value| resolve_max_cache_size(Some(&v), "/").map_err(|e| e.reason);
+        assert_eq!(resolve(json!("2KB")), Ok(2048));
+        assert_eq!(resolve(json!(512)), Ok(512));
+        assert_eq!(resolve(json!(["10KB"])), Ok(10240));
+        assert_eq!(
+            resolve(json!(true)),
+            Err("Invalid max cache size specified in nx.json: true. Must be a number followed by an optional unit (KB, MB, GB)".into())
         );
     }
 }
