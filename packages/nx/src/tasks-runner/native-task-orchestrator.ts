@@ -249,6 +249,8 @@ export class NativeTaskOrchestrator {
   private readonly killSpawnedOnExit = () => this.native.killSpawnedProcesses();
   private stopRequested = false;
   private running = false;
+  /** Whether `run()` reached the runner's `startCommand` */
+  commandStarted = false;
 
   constructor(
     private readonly hasher: TaskHasher,
@@ -363,9 +365,11 @@ export class NativeTaskOrchestrator {
       findLifeCycle(this.options.lifeCycle, RustTuiSummaryLifeCycle)?.native ??
         null
     );
+    // Not `this`: the source outlives the run until the next one replaces it
+    const native = this.native;
     setActivePerformanceSource({
       getSummary: () =>
-        this.native.performanceSummary(
+        native.performanceSummary(
           performanceEnv({ skipNxCache: options.skipNxCache, nxJson })
         ),
     });
@@ -543,7 +547,6 @@ export class NativeTaskOrchestrator {
         discrete,
         continuous
       );
-      if (commandEnd) this.finishCommandEnd(commandEnd);
       if (execution) {
         const now = performance.now();
         performance.measure('task-execution', {
@@ -551,6 +554,7 @@ export class NativeTaskOrchestrator {
           end: now - execution.sinceEnd,
         });
       }
+      if (commandEnd) this.finishCommandEnd(commandEnd);
       return Object.fromEntries(
         statuses.map(({ taskId, status }) => [taskId, status as TaskStatus])
       );
@@ -923,6 +927,7 @@ export class NativeTaskOrchestrator {
 
   private readonly handlers = {
     startCommand: async () => {
+      this.commandStarted = true;
       const { total, discrete } = getThreadPoolSize(
         this.options,
         this.taskGraph

@@ -77,6 +77,13 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
     let mut ids: Vec<&str> = tasks.keys().copied().collect();
     ids.sort();
     assert_eq!(ids, ["a", "bad", "fail-b", "hit", "serve-crash", "slow"]);
+    // The tasks JS's task results hear of
+    let mut reported: Vec<String> = js_task_results(&host)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    reported.sort();
+    assert_eq!(reported, ids);
     let payloads = |kind: &str| -> Vec<Value> {
         host.calls
             .borrow()
@@ -176,43 +183,121 @@ fn the_rust_life_cycles_hear_the_run_start() {
     assert_eq!(heard[0], "start_run 2");
 }
 
+/// Runs `a` through `run()`, the life cycles heard in the host's event log
+fn run_command(
+    failing_calls: Vec<&'static str>,
+    life_cycles: Option<crate::native::tasks::orchestrator::life_cycles::LifeCycleSet>,
+) -> (anyhow::Result<()>, Vec<String>) {
+    let (heard_set, heard) = crate::native::tasks::orchestrator::life_cycles::tests::hearing();
+    let (_host, o) = orchestrator(
+        FakeHost {
+            life_cycles: Some(life_cycles.unwrap_or(heard_set)),
+            events: Some(heard.clone()),
+            failing_calls,
+            ..Default::default()
+        },
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    let ran = block_on(o.run(1, 0)).map(|_| ());
+    let heard = heard.lock().unwrap().clone();
+    (ran, heard)
+}
+
 #[test]
-fn the_rust_life_cycles_start_and_end_after_js_s_command() {
-    for fails in [false, true] {
-        let (life_cycles, heard) =
-            crate::native::tasks::orchestrator::life_cycles::tests::hearing();
-        let (_host, o) = orchestrator(
-            FakeHost {
-                life_cycles: Some(life_cycles),
-                events: Some(heard.clone()),
-                failing_calls: if fails { vec!["endCommand"] } else { vec![] },
-                ..Default::default()
-            },
-            Arc::default(),
-            false,
-            false,
-            &[("a", NONE)],
-            1,
-            false,
-        );
-        let ended = block_on(async {
-            o.start_command().await.unwrap();
-            o.end_command().await
-        });
-        assert_eq!(ended.is_err(), fails);
-        // A throwing `endCommand` skips the rest, as JS's composite does
-        let expected: &[&str] = if fails {
-            &["startCommand ", "start_command", "endCommand "]
-        } else {
-            &[
-                "startCommand ",
-                "start_command",
-                "endCommand ",
-                "end_command",
-            ]
-        };
-        assert_eq!(*heard.lock().unwrap(), expected);
-    }
+fn a_run_starts_and_ends_the_rust_life_cycles_after_js_s_command() {
+    let (ran, heard) = run_command(vec![], None);
+    ran.unwrap();
+    assert_eq!(heard[..2], ["startCommand ", "start_command"], "{heard:?}");
+    assert_eq!(
+        heard[heard.len() - 2..],
+        ["endCommand ", "end_command"],
+        "{heard:?}"
+    );
+}
+
+#[test]
+fn a_failed_run_still_ends_the_command() {
+    let (ran, heard) = run_command(vec!["init"], None);
+    assert_eq!(ran.unwrap_err().to_string(), "init failed");
+    assert_eq!(
+        heard[heard.len() - 2..],
+        ["endCommand ", "end_command"],
+        "{heard:?}"
+    );
+}
+
+#[test]
+fn a_throwing_end_command_wins_and_skips_the_rust_end() {
+    let (ran, heard) = run_command(vec!["init", "endCommand"], None);
+    assert_eq!(ran.unwrap_err().to_string(), "endCommand failed");
+    assert_eq!(
+        heard.last().map(String::as_str),
+        Some("endCommand "),
+        "{heard:?}"
+    );
+}
+
+#[test]
+fn a_throwing_start_command_runs_nothing() {
+    let (ran, heard) = run_command(vec!["startCommand"], None);
+    assert_eq!(ran.unwrap_err().to_string(), "startCommand failed");
+    assert_eq!(heard, ["startCommand "]);
+}
+
+/// Life cycles whose profiling throws: `NX_PROFILE` lies under a regular file
+fn throwing_life_cycles(
+    dir: &std::path::Path,
+) -> (
+    crate::native::tasks::orchestrator::life_cycles::LifeCycleSet,
+    String,
+) {
+    use crate::native::tasks::orchestrator::life_cycles::{LifeCycleSet, LifeCyclesOptions};
+    let blocker = dir.join("file");
+    std::fs::write(&blocker, "").unwrap();
+    let life_cycles = LifeCycleSet::new(
+        LifeCyclesOptions {
+            run_information_path: dir.join("run.json").to_string_lossy().into(),
+            command: "nx run a:t".into(),
+            verbose: false,
+            timings: true,
+            profile_file: Some(blocker.join("profile.json").to_string_lossy().into()),
+        },
+        None,
+    );
+    (life_cycles, blocker.to_string_lossy().into())
+}
+
+#[test]
+fn a_rust_life_cycle_that_throws_stops_the_ones_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (life_cycles, blocker) = throwing_life_cycles(dir.path());
+    life_cycles.start_command();
+    let end = life_cycles.end_command();
+    assert!(
+        end.error
+            .as_deref()
+            .is_some_and(|e| e.contains(&format!("mkdir '{blocker}'"))),
+        "{:?}",
+        end.error
+    );
+    // Telemetry comes after profiling; timings before it
+    assert_eq!(end.telemetry, None);
+    let written: Vec<&str> = end.writes.iter().map(|w| w.text.as_str()).collect();
+    assert_eq!(written, ["Task Execution Timings:\n{}\n"]);
+}
+
+#[test]
+fn a_rust_end_that_throws_wins_over_the_run_s_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let (life_cycles, blocker) = throwing_life_cycles(dir.path());
+    let (ran, _) = run_command(vec!["init"], Some(life_cycles));
+    let error = ran.unwrap_err().to_string();
+    assert!(error.contains(&format!("mkdir '{blocker}'")), "{error}");
 }
 
 #[test]

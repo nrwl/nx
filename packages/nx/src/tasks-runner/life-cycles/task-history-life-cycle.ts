@@ -124,7 +124,6 @@ export class TaskHistoryLifeCycle implements LifeCycle {
   }
 }
 
-/** Warns of the flaky tasks; `target` names each one shown */
 /** The native orchestrator's flaky tasks, for the TUI summary to print once the TUI is gone */
 let nativeFlakyTasks: string[] = [];
 
@@ -136,6 +135,7 @@ export function printNativeFlakyTasksMessage() {
   printFlakyTasksMessage(nativeFlakyTasks, (target) => target);
 }
 
+/** Warns of the flaky tasks; `target` names each one shown */
 export function printFlakyTasksMessage<T>(
   flakyTasks: T[],
   target: (flakyTask: T) => string

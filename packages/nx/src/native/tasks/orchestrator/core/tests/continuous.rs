@@ -157,11 +157,9 @@ fn a_waited_server_s_failed_check_reaches_the_task_results_with_its_reason() {
         json!({ "port": port, "host": "127.0.0.1", "timeout": 200, "interval": 20 }),
         async |host, _| logged(host, "publishReadiness serve").await,
     );
-    let serve = ["endTasks", "postRunSteps"]
+    let (_, serve) = js_task_results(&host)
         .into_iter()
-        .flat_map(|kind| calls_of(&host, kind))
-        .flat_map(|p| p["results"].as_array().cloned().unwrap_or_default())
-        .find(|r| r["taskId"] == "serve")
+        .rfind(|(id, _)| id == "serve")
         .unwrap();
     assert_eq!(
         (&serve["status"], &serve["code"]),
@@ -170,7 +168,7 @@ fn a_waited_server_s_failed_check_reaches_the_task_results_with_its_reason() {
     assert!(
         serve["terminalOutput"]
             .as_str()
-            .is_some_and(|o| !o.is_empty()),
+            .is_some_and(|o| o.contains("did not become ready within 200ms")),
         "{serve}"
     );
 }

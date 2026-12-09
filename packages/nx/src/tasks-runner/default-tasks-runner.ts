@@ -142,9 +142,29 @@ export const defaultTasksRunner = (async (
     hashingDeferredTaskIds?: ReadonlySet<string>;
   }
 ): Promise<{ [id: string]: TaskStatus }> => {
-  // The native orchestrator starts and ends the command itself
+  // The native orchestrator starts and ends the command itself, unless it
+  // throws first
   if (nativeOrchestratorEnabled()) {
-    return runAllTasks(options, context);
+    let orchestrator: NativeTaskOrchestrator | undefined;
+    try {
+      orchestrator = createOrchestrator(
+        options,
+        context
+      ) as NativeTaskOrchestrator;
+      return await orchestrator.run();
+    } catch (e) {
+      if (!orchestrator?.commandStarted) {
+        const { total, discrete } = getThreadPoolSize(
+          options,
+          context.taskGraph
+        );
+        await options.lifeCycle.startCommand?.(total, discrete);
+        await options.lifeCycle.endCommand?.(
+          getPerformanceReport(tasks.length)
+        );
+      }
+      throw e;
+    }
   }
   const { total: threadCount, discrete } = getThreadPoolSize(
     options,
@@ -153,14 +173,14 @@ export const defaultTasksRunner = (async (
   // Total thread count drives the TUI; the discrete `--parallel` feeds the perf report.
   await options.lifeCycle.startCommand?.(threadCount, discrete);
   try {
-    return await runAllTasks(options, context);
+    return await createOrchestrator(options, context).run();
   } finally {
     // Hand the TUI exit popup the perf report (multi-task TUI runs); other modes flush it.
     await options.lifeCycle.endCommand?.(getPerformanceReport(tasks.length));
   }
 }) as TasksRunner<DefaultTasksRunnerOptions>;
 
-async function runAllTasks(
+function createOrchestrator(
   options: DefaultTasksRunnerOptions,
   context: {
     initiatingProject?: string;
@@ -173,11 +193,11 @@ async function runAllTasks(
     daemon: DaemonClient;
     hashingDeferredTaskIds?: ReadonlySet<string>;
   }
-): Promise<{ [id: string]: TaskStatus }> {
+) {
   const Orchestrator = nativeOrchestratorEnabled()
     ? NativeTaskOrchestrator
     : TaskOrchestrator;
-  const orchestrator = new Orchestrator(
+  return new Orchestrator(
     context.hasher,
     context.initiatingProject,
     context.initiatingTasks,
@@ -192,8 +212,6 @@ async function runAllTasks(
     context.taskGraph,
     context.hashingDeferredTaskIds
   );
-
-  return orchestrator.run();
 }
 
 export default defaultTasksRunner;
