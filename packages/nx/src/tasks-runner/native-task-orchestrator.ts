@@ -40,7 +40,6 @@ import { signalToCode } from '../utils/exit-codes';
 import { SchemaError } from '../utils/params';
 import {
   isStaticOutputStyle,
-  output,
   printsFullTaskOutput,
   printsTaskOutput,
   shouldGroupBatchOutput,
@@ -95,7 +94,7 @@ import {
 import type { TaskStatus } from './tasks-runner';
 import type { Batch } from './tasks-schedule';
 import { pruneTask, pruneTaskGraph } from './prune-task-graph';
-import { RustLifeCycles } from './life-cycles/rust-life-cycles';
+import { activeRustLifeCycles } from './life-cycles/rust-life-cycles';
 import { RustTuiSummaryLifeCycle } from './life-cycles/rust-tui-summary-life-cycle';
 import {
   expandInitiatingTasksThroughNoop,
@@ -124,25 +123,6 @@ function findLifeCycle<T>(
         ? lifeCycle
         : undefined;
   return (found as unknown as T | undefined) ?? null;
-}
-
-let warnedRustLifeCyclesMissing = false;
-
-// A runner that wraps Nx's `CompositeLifeCycle`, as Nx Cloud's does on CI
-// without terminal output, hides the Rust set from `findLifeCycle`
-export function rustLifeCyclesOf(lifeCycle: LifeCycle) {
-  const found = findLifeCycle(lifeCycle, RustLifeCycles);
-  if (!found && !warnedRustLifeCyclesMissing) {
-    warnedRustLifeCyclesMissing = true;
-    output.warn({
-      title: 'Nx could not record this run',
-      bodyLines: [
-        'The tasks runner wrapped the life cycle Nx gave it, so NX_NATIVE_EXPERIMENT could not find its own.',
-        'run.json, task history, NX_PERF_LOGGING timings, NX_PROFILE and telemetry are skipped or left empty.',
-      ],
-    });
-  }
-  return found?.attach() ?? null;
 }
 
 /** `taskGraph` without the run results the orchestrator does not read */
@@ -239,6 +219,7 @@ export class NativeTaskOrchestrator {
     this.projectGraph
   ).projects;
   private readonly cache = dbCache(this.options);
+  private readonly rustLifeCycles = activeRustLifeCycles();
   private readonly taskDetails = getTaskDetails();
   private readonly forkedProcessTaskRunner = new ForkedProcessTaskRunner(
     this.options,
@@ -360,7 +341,7 @@ export class NativeTaskOrchestrator {
       (call) => this.host(call),
       !forkedTaskExecutor,
       this.tui,
-      rustLifeCyclesOf(this.options.lifeCycle),
+      this.rustLifeCycles?.attach() ?? null,
       findLifeCycle(this.options.lifeCycle, RustTuiSummaryLifeCycle)?.native ??
         null
     );
@@ -678,10 +659,7 @@ export class NativeTaskOrchestrator {
     // A batch worker can outlive its results; only `run` and `stop` kill it
     this.native.killSpawnedProcesses();
     this.native.dispose();
-    findLifeCycle(
-      this.options.lifeCycle,
-      RustLifeCycles
-    )?.orchestratorDisposed();
+    this.rustLifeCycles?.orchestratorDisposed();
     this.releaseTerminal();
   }
 

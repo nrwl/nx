@@ -21,6 +21,13 @@ import {
 import { printFlakyTasksMessage } from './task-history-life-cycle';
 import { TaskResultsLifeCycle } from './task-results-life-cycle';
 
+let active: RustLifeCycles | null = null;
+
+/** The latest command's set: the orchestrator reports to it however a runner wraps the life cycle */
+export function activeRustLifeCycles(): RustLifeCycles | null {
+  return active;
+}
+
 /** What the TUI summary prints once the TUI is gone */
 let flakyTasksForTui: string[] = [];
 
@@ -51,8 +58,8 @@ export class RustLifeCycles implements LifeCycle, PerformanceSource {
   );
 
   private collecting = false;
-  // Rust hears no task before the orchestrator finds this set, as when a
-  // runner wraps it, nor after the orchestrator is disposed
+  // Rust hears no task before an orchestrator attaches, as when a custom
+  // runner never makes one, nor after the orchestrator is disposed
   private attached = false;
   private disposed = false;
   private readonly jsResults = new TaskResultsLifeCycle();
@@ -61,6 +68,7 @@ export class RustLifeCycles implements LifeCycle, PerformanceSource {
     private readonly performanceOptions: PerformanceLifeCycleOptions = {}
   ) {
     setActivePerformanceSource(this);
+    active = this;
   }
 
   attach(): LifeCycles {
