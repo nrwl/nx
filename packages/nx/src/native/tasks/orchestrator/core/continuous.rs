@@ -339,7 +339,7 @@ impl Orchestrator {
                 self.calls().write_task_output(&line, false).await?;
             }
             for warning in self.logged_warnings(&plan) {
-                tracing::warn!("{warning}");
+                tracing::debug!("{warning}");
             }
             let handle = self.spawned_handle(task);
             // From its first header: JS keeps what comes before a caller subscribes
@@ -558,11 +558,11 @@ impl Orchestrator {
         let handled: anyhow::Result<()> = async {
             // Each failure is logged, so its exit is still handled
             if let Err(e) = warned {
-                tracing::error!("Failed to warn about {id}: {e:#}");
+                tracing::debug!("Failed to warn about {id}: {e:#}");
             }
             // Released first, so a failed output call cannot strand its row
             if let Err(e) = self.release_row(&id) {
-                tracing::error!("Failed to release {id}: {e:#}");
+                tracing::debug!("Failed to release {id}: {e:#}");
             }
             // The reason it failed is appended to the output
             self.readiness_failure_settled(task).await;
@@ -587,7 +587,7 @@ impl Orchestrator {
                 .keep_continuous_output(task, code, &output, failure, printed, written)
                 .await
             {
-                tracing::error!("Failed to keep the output of {id}: {e:#}");
+                tracing::debug!("Failed to keep the output of {id}: {e:#}");
             }
             if js_handle {
                 let _ = self.calls().continuous_exit(&id, code, &output).await;
@@ -597,7 +597,7 @@ impl Orchestrator {
         .await;
         self.st().continuous_runs.remove(&task);
         if let Err(e) = handled {
-            tracing::error!("Failed to handle the exit of {id}: {e:#}");
+            tracing::debug!("Failed to handle the exit of {id}: {e:#}");
         }
     }
 
@@ -926,7 +926,7 @@ impl Orchestrator {
                     // Kept polling, so a busy database recovers
                     Err(e) if !warned => {
                         warned = true;
-                        tracing::error!("Failed to watch {id}: {e:#}");
+                        tracing::debug!("Failed to watch {id}: {e:#}");
                     }
                     Err(_) => {}
                 }
@@ -951,7 +951,7 @@ impl Orchestrator {
 
     async fn shared_task_exited(self: &Rc<Self>, task: TaskIdx) {
         if let Err(e) = self.handle_continuous_task_exit(task, 0).await {
-            tracing::error!("Failed to handle the exit of {}: {e:#}", self.id(task));
+            tracing::debug!("Failed to handle the exit of {}: {e:#}", self.id(task));
         }
     }
 
@@ -985,14 +985,14 @@ impl Orchestrator {
         let Some(Err(e)) = self.rows.as_ref().map(|rows| rows.publish(id, status, url)) else {
             return;
         };
-        tracing::error!("Failed to record readiness of \"{id}\": {e:#}");
+        tracing::debug!("Failed to record readiness of \"{id}\": {e:#}");
     }
 
     async fn row_ready_url(&self, id: &str) -> Option<String> {
         match self.rows.as_ref()?.ready_url(id) {
             Ok(url) => url,
             Err(e) => {
-                tracing::error!("Failed to read the url of \"{id}\": {e:#}");
+                tracing::debug!("Failed to read the url of \"{id}\": {e:#}");
                 None
             }
         }

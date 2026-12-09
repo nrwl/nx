@@ -435,7 +435,7 @@ impl Orchestrator {
                 return;
             }
             if let Err(e) = this.readiness_verdict(task, verdict).await {
-                tracing::error!("Failed to report the readiness of {id}: {e:#}");
+                tracing::debug!("Failed to report the readiness of {id}: {e:#}");
             }
         });
         self.st().probe_runs.push(run);
