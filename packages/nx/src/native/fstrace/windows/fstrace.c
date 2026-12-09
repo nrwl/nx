@@ -1,7 +1,7 @@
 // Loaded into every process in the traced tree. Rebinds import-table entries for ntdll's
-// file opens, attribute and directory queries and for the CreateProcess family, records
-// read-opens of files, including ones that found nothing, existence checks and directory
-// listings to %FSTRACE_OUT%, and injects itself into child processes.
+// file opens, renames, attribute and directory queries and for the CreateProcess family,
+// records read-opens of files, including ones that found nothing, writes, existence checks
+// and directory listings to %FSTRACE_OUT%, and injects itself into child processes.
 #include "fstrace.h"
 #include <winternl.h>
 #include <psapi.h>
@@ -19,6 +19,10 @@
 #define STATUS_NO_SUCH_FILE ((NTSTATUS)0xC000000FL)
 #endif
 #define READS (FILE_READ_DATA | FILE_EXECUTE | GENERIC_READ | GENERIC_EXECUTE | GENERIC_ALL | MAXIMUM_ALLOWED)
+#define WRITES_DATA (FILE_WRITE_DATA | FILE_APPEND_DATA | GENERIC_WRITE | GENERIC_ALL)
+// FileRenameInformation and FileRenameInformationEx, which winternl.h leaves out.
+#define RENAME_INFO ((FILE_INFORMATION_CLASS)10)
+#define RENAME_INFO_EX ((FILE_INFORMATION_CLASS)65)
 #define WRITES                                                                                                   \
   (FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA | DELETE | WRITE_DAC | WRITE_OWNER | \
    GENERIC_WRITE)
@@ -27,6 +31,7 @@ typedef NTSTATUS(NTAPI *PFN_NtCreateFile)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUT
                                           PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
 typedef NTSTATUS(NTAPI *PFN_NtOpenFile)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, ULONG, ULONG);
 typedef NTSTATUS(NTAPI *PFN_LdrLoadDll)(PWSTR, PULONG, PUNICODE_STRING, PVOID *);
+typedef NTSTATUS(NTAPI *PFN_NtSetInformationFile)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, FILE_INFORMATION_CLASS);
 typedef NTSTATUS(NTAPI *PFN_NtQueryDirectoryFile)(HANDLE, HANDLE, PVOID, PVOID, PIO_STATUS_BLOCK, PVOID, ULONG,
                                                   FILE_INFORMATION_CLASS, BOOLEAN, PUNICODE_STRING, BOOLEAN);
 typedef NTSTATUS(NTAPI *PFN_NtQueryDirectoryFileEx)(HANDLE, HANDLE, PVOID, PVOID, PIO_STATUS_BLOCK, PVOID, ULONG,
@@ -45,6 +50,7 @@ typedef BOOL(WINAPI *PFN_CreateProcessAsUserA)(HANDLE, LPCSTR, LPSTR, LPSECURITY
 static PFN_NtCreateFile Real_NtCreateFile;
 static PFN_NtOpenFile Real_NtOpenFile;
 static PFN_LdrLoadDll Real_LdrLoadDll;
+static PFN_NtSetInformationFile Real_NtSetInformationFile;
 static PFN_CreateProcessW Real_CreateProcessW;
 static PFN_NtQueryDirectoryFile Real_NtQueryDirectoryFile;
 static PFN_NtQueryDirectoryFileEx Real_NtQueryDirectoryFileEx;
@@ -195,22 +201,40 @@ static void record_command_a(const char *prefix, LPCSTR app, LPSTR cmd) {
 static void record_untraced(LPCWSTR app, LPWSTR cmd) { record_command("!untraced ", app, cmd); }
 
 // An open that found nothing is a read: the path appearing later changes what the run would
-// see. An open that asks for neither reading nor writing only checks what is there.
+// see. An open that asks for neither reading nor writing only checks what is there. A file
+// opened to change its contents is one the tree wrote, whether or not it was also read.
 static void maybe_record(NTSTATUS s, HANDLE *h, ACCESS_MASK access, POBJECT_ATTRIBUTES oa, ULONG opts) {
   int missing = s == STATUS_OBJECT_NAME_NOT_FOUND || s == STATUS_OBJECT_PATH_NOT_FOUND;
   int probe = !(access & (READS | WRITES));
-  if (!(NT_SUCCESS(s) || missing) || !(probe || (access & READS)) || g_log == INVALID_HANDLE_VALUE || t_busy) return;
-  if (!probe && !missing && (opts & FILE_DIRECTORY_FILE)) return;
+  int reads = !probe && (access & READS) && (missing || !(opts & FILE_DIRECTORY_FILE));
+  int wrote = NT_SUCCESS(s) && (access & WRITES_DATA) && !(opts & FILE_DIRECTORY_FILE);
+  if (!(NT_SUCCESS(s) || missing) || !(probe || reads || wrote) || g_log == INVALID_HANDLE_VALUE || t_busy) return;
   t_busy = 1;
   DWORD err = GetLastError();
   if (missing)
     write_name(probe ? "!probe " : "", oa);
   else if (probe)
     write_path("!probe ", *h, oa);
-  else
+  else if (reads)
     record(*h, oa);
+  if (wrote) write_path("!write ", *h, oa);
   SetLastError(err);
   t_busy = 0;
+}
+
+// A renamed handle names its new path, which the tree wrote.
+static NTSTATUS NTAPI My_NtSetInformationFile(HANDLE h, PIO_STATUS_BLOCK io, PVOID info, ULONG len,
+                                              FILE_INFORMATION_CLASS cls) {
+  NTSTATUS s = Real_NtSetInformationFile(h, io, info, len, cls);
+  if (NT_SUCCESS(s) && (cls == RENAME_INFO || cls == RENAME_INFO_EX) &&
+      g_log != INVALID_HANDLE_VALUE && !t_busy) {
+    t_busy = 1;
+    DWORD err = GetLastError();
+    write_path("!write ", h, NULL);
+    SetLastError(err);
+    t_busy = 0;
+  }
+  return s;
 }
 
 static void record_probe(POBJECT_ATTRIBUTES oa) {
@@ -460,6 +484,7 @@ static struct {
     {(void **)&Real_NtQueryAttributesFile, (void *)My_NtQueryAttributesFile, NULL},
     {(void **)&Real_NtQueryFullAttributesFile, (void *)My_NtQueryFullAttributesFile, NULL},
     {(void **)&Real_NtQueryInformationByName, (void *)My_NtQueryInformationByName, NULL},
+    {(void **)&Real_NtSetInformationFile, (void *)My_NtSetInformationFile, NULL},
 };
 #define NHOOKS (sizeof g_hooks / sizeof g_hooks[0])
 #define HOOK_CREATE_PROCESS 3
@@ -516,6 +541,7 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
   Real_NtCreateFile = (PFN_NtCreateFile)GetProcAddress(ntdll, "NtCreateFile");
   Real_NtOpenFile = (PFN_NtOpenFile)GetProcAddress(ntdll, "NtOpenFile");
   Real_LdrLoadDll = (PFN_LdrLoadDll)GetProcAddress(ntdll, "LdrLoadDll");
+  Real_NtSetInformationFile = (PFN_NtSetInformationFile)GetProcAddress(ntdll, "NtSetInformationFile");
   Real_CreateProcessW = (PFN_CreateProcessW)GetProcAddress(kb, "CreateProcessW");
   Real_NtQueryDirectoryFile = (PFN_NtQueryDirectoryFile)GetProcAddress(ntdll, "NtQueryDirectoryFile");
   Real_NtQueryDirectoryFileEx = (PFN_NtQueryDirectoryFileEx)GetProcAddress(ntdll, "NtQueryDirectoryFileEx");
