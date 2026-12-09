@@ -951,7 +951,7 @@ fn a_legacy_forked_server_checks_readiness_in_the_env_it_starts_with() {
         "projectRoot": "", "projectName": id, "relativeCwd": "",
     });
     let schema: JsValue = serde_json::from_str(r#"{ "properties": {} }"#).unwrap();
-    let inputs = ReadyWhenInputs::parse(&inputs.to_string(), &[Some(Arc::new(schema))]).unwrap();
+    let inputs = parse_inputs(&inputs.to_string(), &[Some(Arc::new(schema))]).unwrap();
     let host = FakeHost {
         process_env: legacy_runner(),
         fork_messages: HashMap::from([(id.into(), fork_message(id))]),

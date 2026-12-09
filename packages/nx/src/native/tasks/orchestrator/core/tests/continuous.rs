@@ -470,17 +470,7 @@ fn a_server_whose_check_reads_an_env_it_cannot_build_fails_before_its_wait() {
     // Not waited: only an `InvalidReadyWhenError` is survived
     let host = FakeHost {
         ready_producers: HashMap::from([("serve".to_string(), vec!["elsewhere".to_string()])]),
-        producer_waits: HashMap::from([(
-            "elsewhere".to_string(),
-            ProducerWait::Invalid {
-                message: "The wait was reached.".to_string(),
-                invalid_ready_when: false,
-                row_wait: ReadyWait {
-                    timeout: Duration::from_secs(1),
-                    timeout_message: String::new(),
-                },
-            },
-        )]),
+        producer_ready_whens: unread_producer("elsewhere", "The wait was reached."),
         ..planned_server(
             workspace.path(),
             json!({ "url": "http://localhost:{env.PORT}" }),
@@ -617,7 +607,8 @@ fn parses_the_ready_when_inputs_js_sends() {
     // `native-task-orchestrator.spec.ts` checks JS sends this
     let json = include_str!("../../fixtures/ready-when-inputs.json");
     let schema: JsValue = serde_json::from_str(r#"{ "properties": {} }"#).unwrap();
-    let inputs = ReadyWhenInputs::parse(json, &[Some(Arc::new(schema))]).unwrap();
+    let config = ReadyWhen::parse_for(&json!({ "port": "{options.port}" }), "web", "serve");
+    let inputs = ReadyWhenInputs::parse(json, &[Some(Arc::new(schema))], config).unwrap();
     let (_, o) = orchestrator(
         FakeHost::default(),
         Arc::default(),
@@ -629,7 +620,7 @@ fn parses_the_ready_when_inputs_js_sends() {
     );
     // Its options, configuration and overrides merged
     let serve = o.task_idx("serve").unwrap();
-    let data = block_on(o.ready_when_data(serve, &inputs))
+    let data = block_on(o.ready_when_data(&o.id(serve), &inputs))
         .unwrap()
         .unwrap();
     let check = ready_when::normalize(&inputs.config, "serve", &data, Ok(&HashMap::new()))
@@ -643,6 +634,70 @@ fn parses_the_ready_when_inputs_js_sends() {
 }
 
 #[test]
+fn reads_the_wait_of_a_producer_outside_the_graph() {
+    let schema: JsValue = serde_json::from_str(r#"{ "properties": {} }"#).unwrap();
+    let schemas = [Some(Arc::new(schema))];
+    let producer = |ready_when: Value| {
+        let json = json!({
+            "overrides": {}, "configuration": "", "options": { "port": 4400 },
+            "readyWhen": ready_when, "runCommands": false, "schema": 0,
+            "projectRoot": "", "projectName": "app", "relativeCwd": "",
+        });
+        ProducerReadyWhen {
+            has_config: true,
+            inputs: parse_inputs(&json.to_string(), &schemas).map(Arc::new),
+            error: None,
+        }
+    };
+    let host = FakeHost {
+        producer_ready_whens: HashMap::from([
+            (
+                "app:serve".to_string(),
+                producer(json!({ "port": "{options.port}", "timeout": 5000 })),
+            ),
+            ("app:bad".to_string(), producer(json!({ "port": true }))),
+            ("app:none".to_string(), ProducerReadyWhen::default()),
+        ]),
+        ..Default::default()
+    };
+    let (_, o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+    let ProducerWait::Wait(wait) = block_on(o.producer_wait("app:serve")) else {
+        panic!("no wait");
+    };
+    assert_eq!(wait.timeout, Duration::from_millis(5000));
+    assert_eq!(
+        wait.timeout_message,
+        ready_when::timeout_message("app:serve", 5000, "port 4400")
+    );
+    let ProducerWait::Invalid {
+        message,
+        invalid_ready_when,
+        row_wait,
+    } = block_on(o.producer_wait("app:bad"))
+    else {
+        panic!("not invalid");
+    };
+    assert_eq!(
+        message,
+        "Target \"serve\" in project \"app\" has an invalid \"readyWhen\"."
+    );
+    assert!(invalid_ready_when);
+    assert_eq!(row_wait.timeout, Duration::from_millis(600_000));
+    assert_eq!(
+        row_wait.timeout_message,
+        ready_when::timeout_message("app:bad", 600_000, "invalid")
+    );
+    assert!(matches!(
+        block_on(o.producer_wait("app:none")),
+        ProducerWait::None
+    ));
+    assert!(matches!(
+        block_on(o.producer_wait("app:unknown")),
+        ProducerWait::None
+    ));
+}
+
+#[test]
 fn rust_parses_no_ready_when_whose_fallbacks_nest_deeper_than_it_reads() {
     let input = |port: String| {
         let config = json!({ "port": port }).to_string();
@@ -650,7 +705,7 @@ fn rust_parses_no_ready_when_whose_fallbacks_nest_deeper_than_it_reads() {
             r#"{{ "overrides": {{}}, "options": {{}}, "readyWhen": {config}, "runCommands": true,
                  "schema": 0, "projectRoot": "", "projectName": "serve", "relativeCwd": "" }}"#
         );
-        ReadyWhenInputs::parse(&json, &[Some(Arc::new(JsValue::Null))])
+        parse_inputs(&json, &[Some(Arc::new(JsValue::Null))])
     };
     let nested = |depth: usize| "{options.unset ?? ".repeat(depth) + "4200" + &"}".repeat(depth);
     assert!(input(nested(64)).is_some());
