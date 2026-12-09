@@ -767,7 +767,10 @@ describe('IsolatedPlugin', () => {
   });
 
   describe('createDependencies after a cached createNodes', () => {
-    const context = { projects: {} } as any;
+    const context = {
+      projects: {},
+      fileMap: { projectFileMap: {}, nonProjectFiles: [] },
+    } as any;
 
     beforeEach(() => {
       vi.mocked(isReadTracingEnabled).mockReturnValue(true);

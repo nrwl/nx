@@ -1265,7 +1265,8 @@ const dependenciesContextFields: Record<
 
 /**
  * Each plugin call gets its own context object, so its lookup and store share
- * these hashes and every stored entry is checked against the same ones.
+ * these hashes and every stored entry is checked against the same ones. The
+ * exception is `fileMap`, which `pinFileMap` rehashes as the worker is sent it.
  */
 const contextFieldHashes = new WeakMap<
   CreateDependenciesContext,
@@ -1366,6 +1367,17 @@ export class CreateDependenciesCache extends HookCache<
     plugin: PluginConfiguration
   ) {
     super('createDependencies', name, index, plugin);
+  }
+
+  /**
+   * Hashes the file map as the worker is sent it. Other plugins add to its
+   * files' deps until then, so the hash from the lookup can describe a map
+   * this call never saw. Call it in the same tick as the send.
+   */
+  pinFileMap(context: CreateDependenciesContext): void {
+    const hashes = contextFieldHashes.get(context) ?? new Map();
+    hashes.set('fileMap', dependenciesContextFields.fileMap(context));
+    contextFieldHashes.set(context, hashes);
   }
 
   /**
