@@ -80,8 +80,9 @@ export async function createRustDynamicOutputRenderer({
   });
 
   const lifeCycle: LifeCycle = {
-    // Outside the orchestrator's run, so JS's pending writes go first and the
-    // queue is written before JS writes again
+    // The orchestrator thread waits on this call, before init and after
+    // cleanup, so JS's pending writes go first and the queue is written
+    // before JS writes again
     async startCommand() {
       await shared;
       await output.drain();
