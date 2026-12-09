@@ -1908,6 +1908,76 @@ Violation detected in:
     }
   );
 
+  it('should scan the projects once per target and forbidden tags, however many imports use them', () => {
+    // Lints a file with `imports` imports of the same library and returns how
+    // often the project list was scanned.
+    const scans = (imports: number) => {
+      const lib = (name: string, root: string, tags: string[]) => ({
+        name,
+        type: 'lib' as const,
+        data: { root, tags, implicitDependencies: [], targets: {} },
+      });
+      let scanCount = 0;
+      const nodes = new Proxy(
+        {
+          mylibName: lib('mylibName', 'libs/mylib', ['public']),
+          otherName: lib('otherName', 'libs/other', ['private']),
+        },
+        {
+          ownKeys(target) {
+            scanCount++;
+            return Reflect.ownKeys(target);
+          },
+        }
+      );
+
+      const failures = runRule(
+        {
+          depConstraints: [
+            { sourceTag: 'public', notDependOnLibsWithTags: ['internal'] },
+            { sourceTag: 'public', notDependOnLibsWithTags: ['private'] },
+          ],
+        },
+        `${process.cwd()}/proj/libs/mylib/src/main.ts`,
+        Array.from(
+          { length: imports },
+          (_, i) => `import { a${i} } from '@mycompany/other';`
+        ).join('\n'),
+        {
+          nodes,
+          dependencies: {
+            mylibName: [
+              {
+                source: 'mylibName',
+                target: 'otherName',
+                type: DependencyType.static,
+              },
+            ],
+          },
+        },
+        {
+          mylibName: [
+            createFile(`libs/mylib/src/main.ts`, [
+              ['otherName', DependencyType.static],
+            ]),
+          ],
+          otherName: [createFile(`libs/other/src/index.ts`)],
+        }
+      );
+
+      expect(failures.map((f) => f.message.split('\n')[0])).toEqual(
+        Array.from(
+          { length: imports },
+          () =>
+            'A project tagged with "public" can not depend on libs tagged with "private"'
+        )
+      );
+      return scanCount;
+    };
+
+    expect(scans(20)).toEqual(scans(1));
+  });
+
   it('should not error when statically importing dynamic dependencies if it belongs to different entry point', () => {
     const failures = runRule(
       {},
