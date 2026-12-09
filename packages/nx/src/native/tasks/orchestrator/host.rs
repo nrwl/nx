@@ -255,7 +255,7 @@ impl From<&crate::native::tasks::types::TaskGraphEdge> for EdgePayload {
 }
 
 /// What `forkProcessForBatch` forks
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct BatchFork {
     /// `forkedNodeArgv(worker)`
     pub argv: Vec<String>,
@@ -265,6 +265,18 @@ pub struct BatchFork {
     pub message: String,
     /// Where the worker's output goes when it is not printed as it comes
     pub capture_path: Option<String>,
+}
+
+// The env's values may be secrets
+impl std::fmt::Debug for BatchFork {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BatchFork")
+            .field("argv", &self.argv)
+            .field("cwd", &self.cwd)
+            .field("env", &format_args!("{} vars", self.env.len()))
+            .field("capture_path", &self.capture_path)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A batch task's result, as its worker reported it

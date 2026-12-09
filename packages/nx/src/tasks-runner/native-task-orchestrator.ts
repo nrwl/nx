@@ -26,6 +26,7 @@ import {
   type OrchestratorTaskResult,
   type OutputFile,
   type ProducerWait,
+  type ScheduledBatch,
   type TaskOutputs,
   flushTerminal,
   silenceTerminal,
@@ -59,11 +60,6 @@ import {
   type LifeCycle,
   type TaskResult,
 } from './life-cycle';
-import {
-  errorMessage,
-  toBatch,
-  toOrchestratorTaskGraph,
-} from './native-tasks-schedule';
 import { readySignalSocketPath } from './readiness/ready-signal-server';
 import {
   DEFAULT_READY_TIMEOUT,
@@ -98,7 +94,7 @@ import {
 } from './task-orchestrator';
 import type { TaskStatus } from './tasks-runner';
 import type { Batch } from './tasks-schedule';
-import { pruneTaskGraph } from './prune-task-graph';
+import { pruneTask, pruneTaskGraph } from './prune-task-graph';
 import { RustLifeCycles } from './life-cycles/rust-life-cycles';
 import { RustTuiSummaryLifeCycle } from './life-cycles/rust-tui-summary-life-cycle';
 import {
@@ -150,6 +146,37 @@ export function rustLifeCyclesOf(lifeCycle: LifeCycle) {
 }
 
 // This orchestrator never runs on WASM, the only place the cache isn't DbCache
+/** `taskGraph` without the run results the orchestrator does not read */
+function toOrchestratorTaskGraph(taskGraph: TaskGraph): TaskGraph {
+  const tasks: Record<string, Task> = {};
+  for (const id in taskGraph.tasks) {
+    const task = taskGraph.tasks[id];
+    // Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does.
+    // Rust reads overrides from each fork message, so they are not converted twice
+    tasks[id] = { ...pruneTask(task), hash: task.hash, overrides: {} };
+  }
+  return { ...taskGraph, tasks };
+}
+
+function toBatch(batch: ScheduledBatch, tasks: Record<string, Task>): Batch {
+  const taskGraph: TaskGraph = {
+    tasks: {},
+    dependencies: {},
+    continuousDependencies: {},
+    roots: batch.roots,
+  };
+  batch.taskIds.forEach((id, i) => {
+    taskGraph.tasks[id] = tasks[id];
+    taskGraph.dependencies[id] = batch.dependencies[i];
+    taskGraph.continuousDependencies[id] = batch.continuousDependencies[i];
+  });
+  return { id: batch.id, executorName: batch.executorName, taskGraph };
+}
+
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
 function dbCache(options: DefaultTasksRunnerOptions): DbCache {
   const cache = getCache(options);
   if (!(cache instanceof DbCache)) {

@@ -115,12 +115,22 @@ pub struct TaskStatic {
 }
 
 /// What a batch's worker is forked with, given where anything may batch
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct BatchWorker {
     /// `forkedNodeArgv(workerPath)`
     pub argv: Vec<String>,
     /// `getEnvVariablesForBatchProcess`
     pub env: HashMap<String, String>,
+}
+
+// The env's values may be secrets
+impl std::fmt::Debug for BatchWorker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BatchWorker")
+            .field("argv", &self.argv)
+            .field("env", &format_args!("{} vars", self.env.len()))
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -743,9 +753,9 @@ impl Orchestrator {
             .map(BatchGraph::from_scheduled)
     }
 
-    pub fn to_native_batch(&self, batch: &BatchGraph) -> super::schedule_napi::ScheduledBatch {
+    pub fn to_native_batch(&self, batch: &BatchGraph) -> super::napi::ScheduledBatch {
         let ids = |idxs: &[TaskIdx]| idxs.iter().map(|&i| self.id(i)).collect();
-        super::schedule_napi::ScheduledBatch {
+        super::napi::ScheduledBatch {
             id: batch.id.clone(),
             executor_name: batch.executor_name.clone(),
             task_ids: ids(&batch.tasks),
@@ -839,7 +849,7 @@ impl Orchestrator {
             // JS's `processTask` would expand a failed env forever
             let ids: Vec<String> = tasks
                 .iter()
-                .filter(|&&t| this.task_envs.get(t).is_ok())
+                .filter(|&&t| this.task_env(t).is_ok())
                 .map(|&t| this.id(t))
                 .collect();
             if ids.is_empty() {
@@ -858,7 +868,7 @@ impl Orchestrator {
                     .cloned()
                     .unwrap_or_default();
                 // `processTask` reads the env before it hashes
-                this.task_envs.get(idx)?;
+                this.task_env(idx)?;
                 if let Some(error) = processed.error {
                     return Err(error);
                 }

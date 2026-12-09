@@ -225,7 +225,7 @@ impl<'a> Analysis<'a> {
                     non_parallel: self
                         .graph
                         .idx(id)
-                        .is_some_and(|t| !self.graph.tasks[t].is_parallel()),
+                        .is_some_and(|t| !self.graph.tasks[t].is_parallelizable()),
                 }),
                 _ => None,
             })

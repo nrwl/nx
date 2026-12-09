@@ -1,5 +1,5 @@
-//! Port of `tasks-runner/tasks-schedule.ts`. Keep the two in step: the JS
-//! spec runs against both (see `native-tasks-schedule.ts`).
+//! Port of `tasks-runner/tasks-schedule.ts`. Keep the two in step:
+//! `schedule/tests.rs` ports `tasks-schedule.spec.ts`.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -10,6 +10,9 @@ use crate::native::tasks::types::TaskGraphEdge;
 
 use super::graph::{IndexedTaskGraph, RemainingGraph, TaskIdx};
 use crate::native::tasks::types::Task;
+
+#[cfg(test)]
+mod tests;
 
 pub struct BatchExecutorInfo {
     pub has_batch_implementation: bool,
@@ -455,7 +458,7 @@ impl TasksSchedule {
         batch: Option<&ScheduledBatch>,
         oracle: &mut dyn ScheduleOracle,
     ) -> anyhow::Result<bool> {
-        if !self.graph.tasks[idx].is_parallel() {
+        if !self.graph.tasks[idx].is_parallelizable() {
             return Ok(false);
         }
         let deps_done = self.graph.dep_idx[idx]
@@ -506,7 +509,7 @@ impl TasksSchedule {
         let serial_running = self
             .running
             .iter()
-            .any(|&t| !self.graph.tasks[t].is_parallel());
-        Ok(!serial_running && self.graph.tasks[idx].is_parallel())
+            .any(|&t| !self.graph.tasks[t].is_parallelizable());
+        Ok(!serial_running && self.graph.tasks[idx].is_parallelizable())
     }
 }
