@@ -126,6 +126,7 @@ describe('IsolatedPlugin', () => {
     plugin._alive = true;
     plugin.pendingCount = 0;
     plugin.spawnAndConnectCount = 0;
+    plugin.unstoredFirstEntries = new Map();
 
     // Mock spawnAndConnect
     const spawnAndConnect = vi.fn().mockImplementation(async () => {
