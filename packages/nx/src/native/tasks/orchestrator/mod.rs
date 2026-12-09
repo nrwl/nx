@@ -1,3 +1,6 @@
+/// The target of the orchestrator's own logs
+pub const LOG_TARGET: &str = module_path!();
+
 pub mod core;
 pub mod graph;
 pub mod hashing;
