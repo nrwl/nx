@@ -28,7 +28,8 @@ vi.mock('../config/nx-json', async () => ({
 
 import {
   cacheDirectoryForWorkspace,
-  configuredDataDirectoryPaths,
+  configuredCacheDirectory,
+  configuredWorkspaceDataDirectory,
   resetSharedRootCacheForTesting,
   UntrustedDataDirectoryError,
   workspaceDataDirectoryForWorkspace,
@@ -87,28 +88,36 @@ posixOnly('configured data directories', () => {
   });
 
   const resolvers = [
-    ['NX_CACHE_DIRECTORY', cacheDirectoryForWorkspace],
-    ['NX_WORKSPACE_DATA_DIRECTORY', workspaceDataDirectoryForWorkspace],
+    [
+      'NX_CACHE_DIRECTORY',
+      cacheDirectoryForWorkspace,
+      configuredCacheDirectory,
+    ],
+    [
+      'NX_WORKSPACE_DATA_DIRECTORY',
+      workspaceDataDirectoryForWorkspace,
+      configuredWorkspaceDataDirectory,
+    ],
   ] as const;
 
-  describe.each(resolvers)('%s', (envVar, resolveDir) => {
+  describe.each(resolvers)('%s', (envVar, resolveDir, configuredDir) => {
     const configure = (dir: string) => {
       process.env[envVar] = dir;
     };
 
-    it('is named by configuredDataDirectoryPaths without being checked or created', () => {
+    it('is configured without being checked or created', () => {
       const shared = join(base, 'shared');
       mkdirSync(shared);
       chmodSync(shared, 0o1777);
       const dir = join(shared, 'mycache');
       configure(dir);
 
-      expect(configuredDataDirectoryPaths(workspace)).toEqual([dir]);
+      expect(configuredDir(workspace)).toBe(dir);
       expect(existsSync(dir)).toBe(false);
 
       mkdirSync(dir);
       chmodSync(dir, 0o777);
-      expect(configuredDataDirectoryPaths(workspace)).toEqual([dir]);
+      expect(configuredDir(workspace)).toBe(dir);
     });
 
     it('refuses a directory another user created first', () => {

@@ -4,7 +4,8 @@ import { join } from 'path';
 
 const dirs = vi.hoisted(() => ({ configured: [] as string[] }));
 vi.mock('../utils/cache-directory', () => ({
-  configuredDataDirectoryPaths: () => dirs.configured,
+  configuredCacheDirectory: () => dirs.configured[0],
+  configuredWorkspaceDataDirectory: () => dirs.configured[1],
 }));
 
 import { diskWalkSkippedDirectories } from './disk-walk-skipped-directories';
