@@ -8,4 +8,7 @@ publish = false
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = "1.0.140"
 strum = { version = "0.28", features = ["derive"] }
-ts-rs = { version = "12.0.1", features = ["serde-json-impl", "no-serde-warnings"] }
+ts-rs = { version = "12.0.1", features = [
+  "serde-json-impl",
+  "no-serde-warnings",
+] }
