@@ -1444,9 +1444,14 @@ fn a_watch_that_cannot_read_the_rows_warns_once_and_keeps_polling() {
         o.init().await.unwrap();
         let run = tokio::time::timeout(Duration::from_secs(5), o.run_loops(1, 1));
         let recovered = async {
-            while !failed() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
+            let warned = async {
+                while !failed() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(5), warned)
+                .await
+                .expect("the watch warned");
             tokio::time::sleep(Duration::from_millis(250)).await;
             reads.borrow_mut().push_back(false);
         };
