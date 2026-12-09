@@ -6,7 +6,7 @@ import { join } from 'path';
 import { startAnalytics } from '../../analytics';
 import { coerceToError } from '../../project-graph/error-types';
 import { hashArray } from '../../hasher/file-hasher';
-import { hashFile } from '../../native';
+import { hashFile, nativeExperimentEnabled } from '../../native';
 import { fileSignature } from '../../utils/file-signature';
 import {
   consumeMessagesFromSocket,
@@ -837,6 +837,7 @@ export async function startServer(): Promise<Server> {
     processId: process.pid,
     socketPath,
     nxVersion,
+    nativeExperiment: nativeExperimentEnabled(),
   });
 
   // See notes in socket-command-line-utils.ts on OS differences regarding clean up of existings connections.

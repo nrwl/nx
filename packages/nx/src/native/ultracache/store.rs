@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -103,11 +103,10 @@ impl UltracacheConfigurationStore {
     pub fn import_files(
         &self,
         requested_commit: String,
-        manifest_path: String,
-        files_directory: String,
+        manifest_path: PathBuf,
+        files_directory: PathBuf,
     ) -> napi::Result<UltracacheConfigurations, String> {
-        let set = files::read(Path::new(&manifest_path), Path::new(&files_directory))
-            .map_err(invalid_response)?;
+        let set = files::read(&manifest_path, &files_directory).map_err(invalid_response)?;
         self.publish(requested_commit, set)
     }
 

@@ -11,10 +11,7 @@ import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { execSyncRecorded, recordCommand } from './cast-recorder';
 import { packageInstall, tmpProjPath } from './create-project-utils';
-import {
-  ensureCypressInstallation,
-  ensurePlaywrightBrowsersInstallation,
-} from './ensure-browser-installation';
+import { ensureCypressInstallation } from './ensure-browser-installation';
 import { fileExists, readJson, updateJson } from './file-utils';
 import {
   detectPackageManager,
@@ -243,14 +240,10 @@ export async function shouldRunCypressTests(): Promise<boolean> {
   return true;
 }
 
+// The generated workspace's own playwright-install task installs the browsers
+// its e2e tasks need, so this only checks that e2e runs are enabled.
 export async function shouldRunPlaywrightTests(): Promise<boolean> {
-  if (!isE2ERunEnabled()) {
-    return false;
-  }
-  const startTime = performance.now();
-  ensurePlaywrightBrowsersInstallation();
-  logInfo(`Playwright ready (${secondsSince(startTime)}s)`);
-  return true;
+  return isE2ERunEnabled();
 }
 
 function isE2ERunEnabled(): boolean {

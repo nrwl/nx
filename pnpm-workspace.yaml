@@ -73,6 +73,26 @@ overrides:
   '@nx/webpack@24.0.0-rc.1>mini-css-extract-plugin': 2.10.2
   '@nx/js@24.0.0-rc.1>source-map-support': 0.5.21
   karma-source-map-support@1.4.0>source-map-support: 0.5.21
+# Under pnpm's global virtual store, TypeScript only finds React types that are linked beside the package.
+packageExtensions:
+  '@headlessui/react':
+    peerDependencies:
+      '@types/react': '*'
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+  '@heroicons/react':
+    peerDependencies:
+      '@types/react': '*'
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+  '@nx/graph':
+    peerDependencies:
+      '@types/react': '*'
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
 onlyBuiltDependencies:
   - '@nestjs/core'
   - 'nx'
@@ -178,30 +198,30 @@ catalogs:
     '@swc/jest': '0.2.39'
     '@swc-contrib/mut-cjs-exports': '^14.3.0'
   nx:
-    '@nx/angular': '24.2.0-beta.2'
-    '@nx/cypress': '24.2.0-beta.2'
-    '@nx/devkit': '24.2.0-beta.2'
-    '@nx/dotnet': '24.2.0-beta.2'
-    '@nx/esbuild': '24.2.0-beta.2'
-    '@nx/eslint': '24.2.0-beta.2'
-    '@nx/eslint-plugin': '24.2.0-beta.2'
-    '@nx/gradle': '24.2.0-beta.2'
-    '@nx/jest': '24.2.0-beta.2'
-    '@nx/js': '24.2.0-beta.2'
-    '@nx/maven': '24.2.0-beta.2'
-    '@nx/next': '24.2.0-beta.2'
-    '@nx/oxlint': '24.2.0-beta.2'
-    '@nx/playwright': '24.2.0-beta.2'
-    '@nx/plugin': '24.2.0-beta.2'
-    '@nx/react': '24.2.0-beta.2'
-    '@nx/rsbuild': '24.2.0-beta.2'
-    '@nx/rspack': '24.2.0-beta.2'
-    '@nx/storybook': '24.2.0-beta.2'
-    '@nx/vite': '24.2.0-beta.2'
-    '@nx/vitest': '24.2.0-beta.2'
-    '@nx/web': '24.2.0-beta.2'
-    '@nx/webpack': '24.2.0-beta.2'
-    nx: '24.2.0-beta.2'
+    '@nx/angular': '24.2.0-beta.4'
+    '@nx/cypress': '24.2.0-beta.4'
+    '@nx/devkit': '24.2.0-beta.4'
+    '@nx/dotnet': '24.2.0-beta.4'
+    '@nx/esbuild': '24.2.0-beta.4'
+    '@nx/eslint': '24.2.0-beta.4'
+    '@nx/eslint-plugin': '24.2.0-beta.4'
+    '@nx/gradle': '24.2.0-beta.4'
+    '@nx/jest': '24.2.0-beta.4'
+    '@nx/js': '24.2.0-beta.4'
+    '@nx/maven': '24.2.0-beta.4'
+    '@nx/next': '24.2.0-beta.4'
+    '@nx/oxlint': '24.2.0-beta.4'
+    '@nx/playwright': '24.2.0-beta.4'
+    '@nx/plugin': '24.2.0-beta.4'
+    '@nx/react': '24.2.0-beta.4'
+    '@nx/rsbuild': '24.2.0-beta.4'
+    '@nx/rspack': '24.2.0-beta.4'
+    '@nx/storybook': '24.2.0-beta.4'
+    '@nx/vite': '24.2.0-beta.4'
+    '@nx/vitest': '24.2.0-beta.4'
+    '@nx/web': '24.2.0-beta.4'
+    '@nx/webpack': '24.2.0-beta.4'
+    nx: '24.2.0-beta.4'
   react:
     '@types/react': '18.3.1'
     '@types/react-dom': '18.3.1'
@@ -222,7 +242,7 @@ catalogs:
   swc:
     '@swc/core': '^1.15.8'
     '@swc/helpers': '0.5.18'
-    '@swc/cli': '0.8.1'
+    '@swc/cli': '0.8.2'
     '@swc-node/register': '^1.11.1'
   tailwind:
     '@tailwindcss/postcss': '^4.1.5'

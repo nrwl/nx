@@ -1826,6 +1826,10 @@ const path = require('path');
 const record = (entry) =>
   fs.appendFileSync(process.env.FAKE_AGENT_LOG, JSON.stringify(entry) + '\\n');
 const args = process.argv.slice(2);
+if (args[0] === '--version') {
+  process.stdout.write('2.0.0 (Claude Code)\\n');
+  process.exit(0);
+}
 record({
   args,
   cwd: process.cwd(),

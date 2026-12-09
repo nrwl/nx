@@ -342,7 +342,8 @@
       "exclude": ["examples/**"],
       "options": {
         "targetName": "pw-e2e",
-        "ciTargetName": "e2e-ci"
+        "ciTargetName": "e2e-ci",
+        "installBrowsers": false
       }
     },
     {
@@ -588,6 +589,7 @@
             "NX_PROJECT_GRAPH_CACHE_DIRECTORY",
             "NX_CONSOLE",
             "NX_DEBUG_TELEMETRY",
+            "NX_NATIVE_EXPERIMENT",
             "NX_TUI_INLINE_MODE",
             "NX_TUI_SKIP_CAPABILITY_CHECK",
             "NX_SKIP_CHECK_REMOTE",

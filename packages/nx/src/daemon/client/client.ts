@@ -14,6 +14,7 @@ import { readNxJson } from '../../config/configuration';
 import { hasNxJson, NxJsonConfiguration } from '../../config/nx-json';
 import { FileData, ProjectGraph } from '../../config/project-graph';
 import { Task, TaskGraph } from '../../config/task-graph';
+import { shareTaskEnvs } from '../message-types/task-envs';
 import type { UltracacheConfigurationVersion } from '../message-types/ultracache-configuration-version';
 import { pruneTaskGraph } from '../../tasks-runner/prune-task-graph';
 import { Hash } from '../../hasher/task-hasher';
@@ -147,7 +148,8 @@ import {
 import {
   DAEMON_DIR_FOR_CURRENT_WORKSPACE,
   DAEMON_OUTPUT_LOG_FILE,
-  isDaemonDisabled,
+  isDaemonDisabledForThisProcess,
+  readDaemonDisabledMarker,
   removeSocketDir,
 } from '../tmp-dir';
 import { connectToDaemonSocket } from '../socket-utils';
@@ -155,7 +157,7 @@ import { sandboxSocketHint } from '../sandbox-socket-hint';
 import { SOCKET_REFUSED_EXIT_CODE } from '../../utils/socket-refused-exit-code';
 import {
   DaemonSocketMessenger,
-  VersionMismatchError,
+  DaemonMismatchError,
 } from './daemon-socket-messenger';
 
 import { getDaemonEnv, getDaemonSpawnEnv } from './daemon-environment';
@@ -242,6 +244,7 @@ export class DaemonClient {
   private currentSpinner: DelayedSpinner | null = null;
 
   private _enabled: boolean | undefined;
+  private _disabledMarkerReason: string | undefined;
   private _daemonStatus: DaemonStatus = DaemonStatus.DISCONNECTED;
   private _waitForDaemonReady: Promise<void> | null = null;
   private _daemonReady: () => void = () => {};
@@ -297,6 +300,7 @@ export class DaemonClient {
 
   enabled() {
     if (this._enabled === undefined) {
+      this._disabledMarkerReason = undefined;
       const useDaemonProcessOption = this.nxJson?.useDaemonProcess;
       const env = process.env.NX_DAEMON;
 
@@ -318,10 +322,13 @@ export class DaemonClient {
       // docker=true,env=true => daemon
       // WASM => no daemon because file watching does not work
       // version mismatch => no daemon because the installed nx version differs from the running one
+
+      // disabled marker,env=undefined => no daemon
+      // disabled marker,env=true => daemon
       if (
         isNxVersionMismatch() ||
         ((isCI() || isDocker()) && env !== 'true') ||
-        isDaemonDisabled() ||
+        isDaemonDisabledForThisProcess() ||
         nxJsonIsNotPresent() ||
         (useDaemonProcessOption === undefined && env === 'false') ||
         (useDaemonProcessOption === true && env === 'false') ||
@@ -336,10 +343,23 @@ export class DaemonClient {
         });
         this._enabled = false;
       } else {
-        this._enabled = true;
+        this._disabledMarkerReason =
+          env === 'true' ? undefined : readDaemonDisabledMarker();
+        this._enabled = this._disabledMarkerReason === undefined;
       }
     }
     return this._enabled;
+  }
+
+  /**
+   * Says why the daemon is off when the on-disk marker is the cause. Kept out
+   * of `enabled()` so `nx reset`, which reads it to clear the marker, stays quiet.
+   */
+  warnIfDisabledByMarker() {
+    this.enabled();
+    if (this._disabledMarkerReason !== undefined) {
+      warnDaemonDisabledByMarker(this._disabledMarkerReason);
+    }
   }
 
   reset() {
@@ -437,7 +457,7 @@ export class DaemonClient {
     return this.sendToDaemonViaQueue({
       type: 'HASH_TASKS',
       runnerOptions,
-      perTaskEnvs,
+      taskEnvs: shareTaskEnvs(perTaskEnvs),
       ...withoutTaskResults(tasks, taskGraph),
       cwd,
       collectInputs,
@@ -459,7 +479,7 @@ export class DaemonClient {
     return this.sendToDaemonViaQueue({
       type: 'HASH_TASKS_UPFRONT',
       runnerOptions,
-      perTaskEnvs,
+      taskEnvs: shareTaskEnvs(perTaskEnvs),
       ...withoutTaskResults(tasks, taskGraph),
       cwd,
       collectInputs,
@@ -552,7 +572,7 @@ export class DaemonClient {
             this.reconnectFileWatcher();
           },
           (err) => {
-            if (err instanceof VersionMismatchError) {
+            if (err instanceof DaemonMismatchError) {
               for (const cb of this.fileWatcherCallbacks.values()) {
                 cb('closed', null);
               }
@@ -732,7 +752,7 @@ export class DaemonClient {
         ignoreVersionMismatch: false,
       }));
     } catch (err) {
-      // Version mismatch - pass error to callbacks so they can handle it
+      // Daemon mismatch - pass error to callbacks so they can handle it
       clientLogger.log(
         `[FileWatcher] Error during reconnection: ${errorMessage(err)}`
       );
@@ -795,7 +815,7 @@ export class DaemonClient {
           this.reconnectFileWatcher();
         },
         (err) => {
-          if (err instanceof VersionMismatchError) {
+          if (err instanceof DaemonMismatchError) {
             for (const cb of this.fileWatcherCallbacks.values()) {
               cb('closed', null);
             }
@@ -893,7 +913,7 @@ export class DaemonClient {
           this.reconnectProjectGraphListener();
         },
         (err) => {
-          if (err instanceof VersionMismatchError) {
+          if (err instanceof DaemonMismatchError) {
             for (const cb of this.projectGraphListenerCallbacks.values()) {
               cb('closed', null);
             }
@@ -963,7 +983,7 @@ export class DaemonClient {
         ignoreVersionMismatch: false,
       }));
     } catch (err) {
-      // Version mismatch - pass error to callbacks so they can handle it
+      // Daemon mismatch - pass error to callbacks so they can handle it
       clientLogger.log(
         `[ProjectGraphListener] Error during reconnection: ${errorMessage(err)}`
       );
@@ -1018,7 +1038,7 @@ export class DaemonClient {
           this.reconnectProjectGraphListener();
         },
         (err) => {
-          if (err instanceof VersionMismatchError) {
+          if (err instanceof DaemonMismatchError) {
             for (const cb of this.projectGraphListenerCallbacks.values()) {
               cb('closed', null);
             }
@@ -1322,8 +1342,8 @@ export class DaemonClient {
           resolve({ available: false, refusal: { error: err, socketPath } });
         });
       } catch (err) {
-        if (err instanceof VersionMismatchError) {
-          reject(err); // Let version mismatch bubble up
+        if (err instanceof DaemonMismatchError) {
+          reject(err); // Let a daemon mismatch bubble up
         }
         resolve({ available: false });
       }
@@ -1354,8 +1374,8 @@ export class DaemonClient {
         try {
           probe = await this.probeServer();
         } catch (err) {
-          // Version mismatch - treat as server not available, start new one
-          if (err instanceof VersionMismatchError) {
+          // Daemon mismatch - treat as server not available, start new one
+          if (err instanceof DaemonMismatchError) {
             probe = { available: false };
           } else {
             throw err;
@@ -1442,7 +1462,8 @@ export class DaemonClient {
           this._daemonStatus = DaemonStatus.DISCONNECTED;
           this.handleConnectionError(
             daemonProcessException(
-              'Daemon process terminated and closed the connection'
+              'Daemon process terminated and closed the connection',
+              { transient: true }
             )
           );
         }
@@ -1476,11 +1497,13 @@ export class DaemonClient {
           );
         } else if (err.message.startsWith('connect ECONNREFUSED')) {
           error = daemonProcessException(
-            `A server instance had not been fully shut down. Please try running the command again.`
+            `A server instance had not been fully shut down. Please try running the command again.`,
+            { transient: true }
           );
         } else if (err.message.startsWith('read ECONNRESET')) {
           error = daemonProcessException(
-            `Unable to connect to the daemon process.`
+            `Unable to connect to the daemon process.`,
+            { transient: true }
           );
         } else {
           error = daemonProcessException(err.toString());
@@ -1547,7 +1570,7 @@ export class DaemonClient {
       // A new daemon on a different version and an exhausted reconnect are
       // both answers for the in-flight caller; anything else is unexpected
       // and propagates.
-      if (err instanceof VersionMismatchError || err === error) {
+      if (err instanceof DaemonMismatchError || err === error) {
         if (this.currentReject) {
           this.currentReject(err);
         }
@@ -1566,7 +1589,7 @@ export class DaemonClient {
 
   /**
    * Wait for daemon server to be available.
-   * Used for reconnection - throws VersionMismatchError if daemon version differs.
+   * Used for reconnection - throws DaemonMismatchError if the daemon must be replaced.
    */
   private async waitForServerToBeAvailable(options: {
     ignoreVersionMismatch: boolean;
@@ -1586,7 +1609,7 @@ export class DaemonClient {
         try {
           return this.getSocketPath();
         } catch (err) {
-          if (err instanceof VersionMismatchError) {
+          if (err instanceof DaemonMismatchError) {
             if (!options.ignoreVersionMismatch) {
               throw err;
             }
@@ -1892,6 +1915,35 @@ export class DaemonClient {
 
 export const daemonClient = new DaemonClient();
 
+let warnedAboutDisabledMarker = false;
+
+function warnDaemonDisabledByMarker(reason: string) {
+  // A task's stderr is cached with its output, and the command that owns a
+  // plugin worker prints this itself.
+  if (
+    warnedAboutDisabledMarker ||
+    process.env.NX_TASK_TARGET_PROJECT ||
+    global.NX_PLUGIN_WORKER
+  ) {
+    return;
+  }
+  warnedAboutDisabledMarker = true;
+  const [summary] = reason.trim().split('\n');
+  output.warn({
+    title:
+      'Nx Daemon is disabled for this workspace because of an earlier failure, so commands run slower.',
+    bodyLines: [
+      ...(summary ? [`Reason: ${summary}`] : []),
+      'Run "nx reset --only-daemon" to turn it back on, or set NX_DAEMON=true to use it regardless.',
+    ],
+  });
+}
+
+/** Exported for tests: the warning fires once per process. */
+export function resetDisabledMarkerWarningForTesting() {
+  warnedAboutDisabledMarker = false;
+}
+
 export function isDaemonEnabled() {
   return daemonClient.enabled();
 }
@@ -1945,8 +1997,14 @@ export function daemonPermissionException(socketPath: string, cause: string) {
 /**
  * Exported for testing: the `internalDaemonError` tag decides whether a daemon
  * failure degrades to a daemonless graph build or aborts the command.
+ *
+ * `transient` marks a failure the next command is not expected to repeat, such
+ * as a dropped connection. It turns the daemon off for the process only.
  */
-export function daemonProcessException(message: string) {
+export function daemonProcessException(
+  message: string,
+  { transient = false }: { transient?: boolean } = {}
+) {
   // The log is an enrichment, not the classifier: it is absent on a first run,
   // which is exactly when the daemon is most likely to fail to start.
   let body = message;
@@ -1967,6 +2025,9 @@ export function daemonProcessException(message: string) {
 
   const error = new Error(body);
   (error as any).internalDaemonError = true;
+  if (transient) {
+    (error as any).transientDaemonError = true;
+  }
   return error;
 }
 

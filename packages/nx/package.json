@@ -52,11 +52,12 @@
   "homepage": "https://nx.dev",
   "dependencies": {
     "smol-toml": "1.9.0",
-    "@napi-rs/wasm-runtime": "0.2.4",
+    "@napi-rs/wasm-runtime": "1.2.7",
+    "@emnapi/core": "1.11.3",
+    "@emnapi/runtime": "1.11.3",
     "@yarnpkg/lockfile": "^1.1.0",
     "@zkochan/js-yaml": "catalog:",
     "picocolors": "catalog:",
-    "cli-cursor": "3.1.0",
     "cli-spinners": "2.6.1",
     "cliui": "^8.0.1",
     "dotenv": "~16.4.5",
@@ -70,7 +71,6 @@
     "lines-and-columns": "2.0.3",
     "minimatch": "catalog:",
     "npm-run-path": "^4.0.1",
-    "ora": "catalog:",
     "resolve.exports": "2.0.3",
     "semver": "catalog:",
     "string-width": "^4.2.3",
@@ -193,7 +193,8 @@
       "aarch64-pc-windows-msvc",
       "armv7-unknown-linux-gnueabihf",
       "x86_64-unknown-linux-musl",
-      "x86_64-unknown-freebsd"
+      "x86_64-unknown-freebsd",
+      "wasm32-wasip1-threads"
     ]
   },
   "typesVersions": {

@@ -29,7 +29,7 @@ pipelines:
             # - <%= packageManagerPreInstallPrefix %> nx-cloud start-workers
 
             - <%= packageManagerInstall %><% if(hasCypress){ %>
-            - <%= packageManagerPrefix %> cypress install<% } %><% if(hasPlaywright){ %>
+            - <%= packageManagerPrefix %> cypress install<% } %><% if(needsPlaywrightInstallStep){ %>
             - <%= packageManagerPrefix %> playwright install --with-deps<% } %>
 
 <% for (const command of commands) { %><% if (command.comments) { %><% for (const comment of command.comments) { %>
@@ -37,7 +37,7 @@ pipelines:
             - <%= command.command %><% } %><% } %>
 
   branches:
-    main:
+    <%= mainBranch %>:
       - step:
           name: 'Build and test affected apps on "<%= mainBranch %>" branch changes'
           script:

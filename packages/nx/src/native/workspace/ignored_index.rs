@@ -787,7 +787,9 @@ mod tests {
     }
 
     fn set_modified(file: &Path, time: SystemTime) {
-        std::fs::File::open(file)
+        std::fs::File::options()
+            .write(true)
+            .open(file)
             .unwrap()
             .set_modified(time)
             .unwrap();

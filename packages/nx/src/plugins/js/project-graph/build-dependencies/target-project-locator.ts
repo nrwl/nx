@@ -24,6 +24,7 @@ import {
   type CatalogManager,
   getCatalogManager,
 } from '../../../../utils/catalog';
+import { hashArray } from '../../../../hasher/file-hasher';
 import { isRelativePath, readJsonFile } from '../../../../utils/fileutils';
 import { getPackageNameFromImportPath } from '../../../../utils/get-package-name-from-import-path';
 import type { PackageJson } from '../../../../utils/package-json';
@@ -71,13 +72,31 @@ function isLinkedProjectTarget(
 
 /**
  * Use a shared cache to avoid repeated npm package resolution work within the TargetProjectLocator.
+ * Its resolutions name npm nodes, so a graph with other npm node names gets a
+ * new map, while locators of the earlier graph keep filling theirs.
  */
-const defaultNpmResolutionCache: NpmResolutionCache = new Map();
+let defaultNpmResolutionCache:
+  | { nodesKey: string; cache: NpmResolutionCache }
+  | undefined;
 const defaultPackageJsonResolutionCache: PackageJsonResolutionCache = new Map();
 // Locators on the default cache share the local-path resolutions of one record
 let defaultLocalPathNpmResolutionCache:
   | { recordKey: string; cache: NpmResolutionCache }
   | undefined;
+
+function getDefaultNpmResolutionCache(
+  externalNodes: Record<string, ProjectGraphExternalNode>
+): NpmResolutionCache {
+  const nodesKey = hashArray(
+    Object.values(externalNodes)
+      .filter((node) => node.type === 'npm')
+      .map((node) => node.name)
+  );
+  if (defaultNpmResolutionCache?.nodesKey !== nodesKey) {
+    defaultNpmResolutionCache = { nodesKey, cache: new Map() };
+  }
+  return defaultNpmResolutionCache.cache;
+}
 
 // A plain x.y.z that semver's valid() accepts, which spares most nodes the
 // parse. The 15-digit cap keeps each number under Number.MAX_SAFE_INTEGER
@@ -164,6 +183,7 @@ type LocatorProjectNode = Omit<ProjectGraphProjectNode, 'type'>;
 
 export class TargetProjectLocator {
   private projectRootMappings = createProjectRootMappings(this.nodes);
+  private readonly npmResolutionCache: NpmResolutionCache;
   private npmProjects: Record<string, ProjectGraphExternalNode | null>;
   private packageNamesWithSeveralNodes: Set<string> | undefined;
   private packageNamesWithLocalPathNodes = new Set<string>();
@@ -183,12 +203,12 @@ export class TargetProjectLocator {
   // The fallback result of imports whose walk manifest was not accepted. A
   // later graph can accept it, so they stay out of the shared cache
   private readonly declinedNodeModulesWalks = new Map<string, string | null>();
-  // The relative and absolute forms of an importer have their own resolution
-  // keys, so the walk result is also kept per package and importing directory
-  private readonly nodeModulesWalkManifestsByImporter = new Map<
+  // readPackageJson results per package name and package lookup directory
+  private readonly packageJsonsByLookupDir = new Map<
     string,
-    PackageJson | null
+    { manifest: PackageJson | null; nodeModulesWalk: boolean }
   >();
+  private readonly packageLookupDirs = new Map<string, string>();
   // Set by findNpmProjectFromImport, so its callers need no second key lookup
   private lastNpmResolutionWasWalkOnly = false;
   private packageNamesWithLocalPathVersionNodes: Set<string> | undefined;
@@ -217,7 +237,7 @@ export class TargetProjectLocator {
       string,
       ProjectGraphExternalNode
     > = {},
-    private readonly npmResolutionCache: NpmResolutionCache = defaultNpmResolutionCache,
+    npmResolutionCache?: NpmResolutionCache,
     private readonly packageJsonResolutionCache: PackageJsonResolutionCache = defaultPackageJsonResolutionCache,
     // The local-path node each importer installs per package name, keyed by
     // the importer's workspace-relative root ('.' for the workspace root).
@@ -232,10 +252,9 @@ export class TargetProjectLocator {
         this.packageNamesWithLocalPathNodes.add(packageName);
       }
     }
-    if (
-      this.packageNamesWithLocalPathNodes.size &&
-      this.npmResolutionCache === defaultNpmResolutionCache
-    ) {
+    this.npmResolutionCache =
+      npmResolutionCache ?? getDefaultNpmResolutionCache(this.externalNodes);
+    if (this.packageNamesWithLocalPathNodes.size && !npmResolutionCache) {
       const recordKey = JSON.stringify(this.installedLocalPathNodes);
       if (defaultLocalPathNpmResolutionCache?.recordKey !== recordKey) {
         defaultLocalPathNpmResolutionCache = { recordKey, cache: new Map() };
@@ -1212,6 +1231,57 @@ export class TargetProjectLocator {
     return project ? this.nodes[project] : undefined;
   }
 
+  // Node's lookup from each new directory stats every node_modules folder up
+  // to the root, so importers share the read of their package lookup directory
+  private readPackageJson(
+    packageName: string,
+    relativeToDir: string,
+    manifestSource?: { nodeModulesWalk: boolean }
+  ): PackageJson | null {
+    const lookupDir = this.getPackageLookupDir(relativeToDir);
+    const key = `${packageName}__${lookupDir}`;
+    let read = this.packageJsonsByLookupDir.get(key);
+    if (!read) {
+      const source = { nodeModulesWalk: false };
+      const manifest = this.readPackageJsonFromDir(
+        packageName,
+        lookupDir,
+        source
+      );
+      read = { manifest, nodeModulesWalk: source.nodeModulesWalk };
+      this.packageJsonsByLookupDir.set(key, read);
+    }
+    if (read.nodeModulesWalk && manifestSource) {
+      manifestSource.nodeModulesWalk = true;
+    }
+    return read.manifest;
+  }
+
+  /**
+   * The nearest directory, from `dir` up, whose node_modules folder Node
+   * searches for a package. Node skips folders that don't exist and never
+   * searches `node_modules/node_modules`, so a package resolves the same from
+   * `dir` as from this directory, and importers in many directories share it.
+   */
+  private getPackageLookupDir(dir: string): string {
+    // Plug'n'Play resolves by the package that owns the directory
+    if (process.versions.pnp) {
+      return dir;
+    }
+    let lookupDir = this.packageLookupDirs.get(dir);
+    if (lookupDir === undefined) {
+      const parent = dirname(dir);
+      lookupDir =
+        parent === dir ||
+        (basename(dir) !== 'node_modules' &&
+          existsSync(join(dir, 'node_modules')))
+          ? dir
+          : this.getPackageLookupDir(parent);
+      this.packageLookupDirs.set(dir, lookupDir);
+    }
+    return lookupDir;
+  }
+
   /**
    * In many cases the package.json will be directly resolvable, so we try that first.
    * If, however, package exports are used and the package.json is not defined, we will
@@ -1226,20 +1296,11 @@ export class TargetProjectLocator {
    * `@stencil/core/internal`) is not that package. Prefer `node_modules/<name>/package.json`
    * — aliases keep that file's own name — and skip subpath manifests while walking up.
    */
-  private readPackageJson(
+  private readPackageJsonFromDir(
     packageName: string,
     relativeToDir: string,
-    manifestSource?: { nodeModulesWalk: boolean }
+    manifestSource: { nodeModulesWalk: boolean }
   ): PackageJson | null {
-    const walkManifestKey = `${packageName}__${relativeToDir}`;
-    const walkManifest =
-      this.nodeModulesWalkManifestsByImporter.get(walkManifestKey);
-    if (walkManifest !== undefined) {
-      if (walkManifest && manifestSource) {
-        manifestSource.nodeModulesWalk = true;
-      }
-      return walkManifest;
-    }
     // Package specifiers use `/` on every OS. path.join() would use `\` on Windows.
     const packageJsonPath = resolveRelativeToDir(
       `${packageName}/package.json`,
@@ -1316,11 +1377,7 @@ export class TargetProjectLocator {
               )
                 ? null
                 : installed;
-            this.nodeModulesWalkManifestsByImporter.set(
-              walkManifestKey,
-              manifest
-            );
-            if (manifest && manifestSource) {
+            if (manifest) {
               manifestSource.nodeModulesWalk = true;
             }
             return manifest;

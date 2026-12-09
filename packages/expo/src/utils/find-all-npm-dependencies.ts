@@ -2,11 +2,11 @@ import { type ProjectGraph, type ProjectGraphDependency } from '@nx/devkit';
 
 // Don't want to include '@nx/react-native' and '@nx/expo' because React Native
 // autolink will warn that the package has no podspec file for iOS.
-const EXCLUDED_EXTERNAL_NODES = new Set([
-  'npm:@nx/react-native',
-  'npm:@nrwl/react-native',
-  'npm:@nx/expo',
-  'npm:@nrwl/expo',
+const EXCLUDED_PACKAGES = new Set([
+  '@nx/react-native',
+  '@nrwl/react-native',
+  '@nx/expo',
+  '@nrwl/expo',
 ]);
 
 type Options = {
@@ -23,10 +23,12 @@ export function findAllNpmDependencies(
   if (seen.has(projectName)) return [];
   seen.add(projectName);
 
-  // Base/Termination Case: when it finds a valid package in externalNodes
+  // Base/Termination Case: when it finds a package in externalNodes
   const node = graph.externalNodes?.[projectName];
-  if (node && !EXCLUDED_EXTERNAL_NODES.has(node.name)) {
-    return [node.data.packageName];
+  if (node) {
+    return EXCLUDED_PACKAGES.has(node.data.packageName)
+      ? []
+      : [node.data.packageName];
   }
 
   // Recursive Case: Digging into related projects' dependencies

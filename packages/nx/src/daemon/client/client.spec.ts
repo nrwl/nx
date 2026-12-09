@@ -88,7 +88,10 @@ import {
   daemonProcessException,
   DaemonStatus,
 } from './client';
-import { VersionMismatchError } from './daemon-socket-messenger';
+import {
+  DaemonModeMismatchError,
+  VersionMismatchError,
+} from './daemon-socket-messenger';
 
 declare global {
   // eslint-disable-next-line no-var
@@ -171,6 +174,19 @@ describe('daemonProcessException', () => {
     expect(error.message).toContain('Daemon failed');
     expect(error.message).not.toContain('Messages from the log');
     expect((error as any).internalDaemonError).toBe(true);
+  });
+
+  it('should tag a transient failure without dropping the internal tag', () => {
+    const error = daemonProcessException('Daemon failed', { transient: true });
+
+    expect((error as any).internalDaemonError).toBe(true);
+    expect((error as any).transientDaemonError).toBe(true);
+  });
+
+  it('should not tag a failure as transient by default', () => {
+    const error = daemonProcessException('Daemon failed');
+
+    expect((error as any).transientDaemonError).toBeUndefined();
   });
 });
 
@@ -780,6 +796,64 @@ describe('DaemonClient state machine', () => {
     });
   });
 
+  describe('a connection lost with a message in flight', () => {
+    let socket: FakeSocket;
+
+    beforeEach(async () => {
+      socket = createFakeSocket();
+      (connect as Mock).mockReturnValue(socket);
+      (readDaemonProcessJsonCache as Mock).mockReturnValue({
+        socketPath: join(dirname(logFile), 'd.sock'),
+      });
+      vi.spyOn(client, 'probeServer').mockResolvedValue({ available: true });
+      vi.spyOn(client, 'waitForServerToBeAvailable').mockResolvedValue({
+        available: false,
+      });
+
+      await client.startDaemonIfNecessary();
+    });
+
+    afterEach(async () => {
+      const actual = await vi.importActual<typeof import('net')>('net');
+      (connect as Mock).mockImplementation(actual.connect);
+    });
+
+    const failInFlightMessage = async (fail: () => void) => {
+      const inFlight = daemon.requestShutdown().catch((e) => e);
+      await tick();
+      fail();
+      return inFlight;
+    };
+
+    it.each(['read ECONNRESET', 'connect ECONNREFUSED /tmp/d.sock'])(
+      'tags "%s" as transient',
+      async (message) => {
+        const error = await failInFlightMessage(() =>
+          socket.emit('error', new Error(message))
+        );
+
+        expect(error.internalDaemonError).toBe(true);
+        expect(error.transientDaemonError).toBe(true);
+      }
+    );
+
+    it('tags a closed connection as transient', async () => {
+      const error = await failInFlightMessage(() => socket.emit('close'));
+
+      expect(error.message).toContain('closed the connection');
+      expect(error.transientDaemonError).toBe(true);
+    });
+
+    it('does not tag an unrecognized socket error as transient', async () => {
+      const error = await failInFlightMessage(() =>
+        socket.emit('error', new Error('write EPIPE'))
+      );
+
+      expect(error.internalDaemonError).toBe(true);
+      expect(error.transientDaemonError).toBeUndefined();
+    });
+  });
+
   describe('handleConnectionError() when the reconnect never succeeds', () => {
     it('surfaces the original error to the in-flight message and to concurrent callers', async () => {
       vi.spyOn(client, 'waitForServerToBeAvailable').mockResolvedValue({
@@ -802,29 +876,28 @@ describe('DaemonClient state machine', () => {
     });
   });
 
-  describe('handleConnectionError() with a version mismatch on reconnect', () => {
-    it('surfaces the error to concurrent callers awaiting _waitForDaemonReady', async () => {
-      vi.spyOn(client, 'waitForServerToBeAvailable').mockRejectedValue(
-        new VersionMismatchError()
-      );
-      const currentReject = vi.fn();
-      client.currentReject = currentReject;
+  describe('handleConnectionError() with a daemon mismatch on reconnect', () => {
+    it.each([new VersionMismatchError(), new DaemonModeMismatchError(true)])(
+      'surfaces %s to concurrent callers awaiting _waitForDaemonReady',
+      async (error) => {
+        vi.spyOn(client, 'waitForServerToBeAvailable').mockRejectedValue(error);
+        const currentReject = vi.fn();
+        client.currentReject = currentReject;
 
-      // Drive handleConnectionError; it will create a new _waitForDaemonReady
-      // and replace the existing reference. Grab that new one after the fact.
-      const settle = client.handleConnectionError(new Error('daemon gone'));
-      // Wait for it to create the new promise; handleConnectionError is
-      // synchronous up to the first await.
-      const newReady = client._waitForDaemonReady!;
+        // Drive handleConnectionError; it will create a new _waitForDaemonReady
+        // and replace the existing reference. Grab that new one after the fact.
+        const settle = client.handleConnectionError(new Error('daemon gone'));
+        // Wait for it to create the new promise; handleConnectionError is
+        // synchronous up to the first await.
+        const newReady = client._waitForDaemonReady!;
 
-      await settle;
+        await settle;
 
-      await expect(newReady).rejects.toBeInstanceOf(VersionMismatchError);
-      expect(client._daemonStatus).toBe(DaemonStatus.DISCONNECTED);
-      expect(currentReject).toHaveBeenCalledWith(
-        expect.any(VersionMismatchError)
-      );
-    });
+        await expect(newReady).rejects.toBe(error);
+        expect(client._daemonStatus).toBe(DaemonStatus.DISCONNECTED);
+        expect(currentReject).toHaveBeenCalledWith(error);
+      }
+    );
   });
 });
 

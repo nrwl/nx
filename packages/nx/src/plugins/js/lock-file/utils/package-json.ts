@@ -17,6 +17,13 @@ export function getHoistedPackageVersion(
   }
 }
 
+export const yarnRootDependencyFields = [
+  'dependencies',
+  'devDependencies',
+  'peerDependencies',
+  'optionalDependencies',
+] as const;
+
 export type NormalizedPackageJson = Pick<
   PackageJson,
   | 'name'

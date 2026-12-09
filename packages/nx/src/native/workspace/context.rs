@@ -68,7 +68,7 @@ pub struct WorkspaceContextOptions {
 
 #[napi]
 pub struct WorkspaceContext {
-    pub workspace_root: String,
+    workspace_root: String,
     workspace_root_path: PathBuf,
     /// Retained so a re-walk can re-gather through the same files archive the
     /// initial gather used, keeping the walk incremental.
@@ -249,7 +249,7 @@ fn acquire_files(
 ) -> GatheredFiles {
     let gather = || gather_and_hash_files(workspace_root, cache_dir.to_owned(), find_ignore_files);
     let lock_path = Path::new(cache_dir).join(NX_FILES_LOCK);
-    let mut lock = match FileLock::new(lock_path.to_string_lossy().to_string()) {
+    let mut lock = match FileLock::new(lock_path.clone()) {
         Ok(lock) => lock,
         Err(e) => {
             trace!(
@@ -1400,6 +1400,13 @@ impl WorkspaceContext {
         }
     }
 
+    // A `&self` getter, not a pub field: napi field getters borrow exclusively,
+    // which throws while `ready()` holds its borrow.
+    #[napi(getter)]
+    pub fn workspace_root(&self) -> String {
+        self.workspace_root.clone()
+    }
+
     /// Bumped once per applied batch that changed anything. Equal values
     /// mean equal files, so a consumer that remembers the value it computed
     /// from can skip recomputing.
@@ -1943,6 +1950,25 @@ mod tests {
         files_of(ctx).into_iter().map(|(f, _)| f).collect()
     }
 
+    #[cfg(unix)]
+    fn file_id(path: &std::path::Path) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).unwrap().ino()
+    }
+
+    /// `MetadataExt::file_index` is unstable, so ask the handle directly.
+    #[cfg(windows)]
+    fn file_id(path: &std::path::Path) -> u64 {
+        use std::os::windows::io::AsRawHandle;
+        use winapi::um::fileapi::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+
+        let file = std::fs::File::open(path).unwrap();
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) };
+        assert_ne!(ok, 0, "{}", std::io::Error::last_os_error());
+        (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow)
+    }
+
     #[test]
     fn glob_and_directory_reads_preserve_full_scan_results() {
         let temp = workspace_with(&[
@@ -2120,22 +2146,13 @@ mod tests {
         let cache = TempDir::new().unwrap();
 
         context(&temp, &cache).all_file_data();
-        let first = std::fs::metadata(archive_path(cache.path())).unwrap();
+        let first = file_id(&archive_path(cache.path()));
         context(&temp, &cache).all_file_data();
-        let second = std::fs::metadata(archive_path(cache.path())).unwrap();
+        let second = file_id(&archive_path(cache.path()));
 
         // A rename gives the path a new file; truncating in place would keep
         // the old one, and a reader could see it half-written.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            assert_ne!(first.ino(), second.ino());
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            assert_ne!(first.file_index(), second.file_index());
-        }
+        assert_ne!(first, second);
 
         let mut entries: Vec<String> = std::fs::read_dir(cache.path())
             .unwrap()
@@ -2147,14 +2164,7 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn hold_lock(cache: &TempDir) -> FileLock {
-        let mut holder = FileLock::new(
-            cache
-                .path()
-                .join(NX_FILES_LOCK)
-                .to_string_lossy()
-                .to_string(),
-        )
-        .unwrap();
+        let mut holder = FileLock::new(cache.path().join(NX_FILES_LOCK)).unwrap();
         holder.lock().unwrap();
         holder
     }
@@ -2254,11 +2264,7 @@ mod tests {
         // It waited the timeout out and then walked around the holder, which
         // still holds; it did not take the lock itself.
         assert!(started.elapsed() >= Duration::from_millis(200));
-        let lock_path = cache
-            .path()
-            .join(NX_FILES_LOCK)
-            .to_string_lossy()
-            .to_string();
+        let lock_path = cache.path().join(NX_FILES_LOCK);
         assert!(FileLock::new(lock_path).unwrap().locked);
     }
 

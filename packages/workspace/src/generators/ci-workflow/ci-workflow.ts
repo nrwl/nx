@@ -1,5 +1,6 @@
 import {
   detectPackageManager,
+  type ExpandedPluginConfiguration,
   formatFiles,
   generateFiles,
   getPackageManagerCommand,
@@ -12,7 +13,12 @@ import {
 import { deduceDefaultBase } from '../../utilities/default-base';
 import { join } from 'path';
 import { isUsingTsSolutionSetup } from '../../utilities/typescript/ts-solution-setup';
-import { getNxCloudUrl, isNxCloudUsed } from '@nx/devkit/internal';
+import {
+  getInstalledPackageVersionFromTree,
+  getNxCloudUrl,
+  isNxCloudUsed,
+} from '@nx/devkit/internal';
+import { satisfies } from 'semver';
 
 function getNxCloudRecordCommand(
   ci: Schema['ci'],
@@ -158,8 +164,8 @@ export interface Schema {
 
 export async function ciWorkflowGenerator(tree: Tree, schema: Schema) {
   const ci = schema.ci;
-  const options = normalizeOptions(schema, tree);
   const nxJson: NxJsonConfiguration = readJson(tree, 'nx.json');
+  const options = normalizeOptions(schema, tree, nxJson);
 
   if (ci === 'bitbucket-pipelines' && defaultBranchNeedsOriginPrefix(nxJson)) {
     appendOriginPrefix(nxJson);
@@ -190,7 +196,7 @@ interface Substitutes {
   hasCypress: boolean;
   hasE2E: boolean;
   hasTypecheck: boolean;
-  hasPlaywright: boolean;
+  needsPlaywrightInstallStep: boolean;
   tmpl: '';
   connectedToCloud: boolean;
   packageManagerVersion: string;
@@ -200,7 +206,11 @@ interface Substitutes {
   nxCloudCiCommand: string;
 }
 
-function normalizeOptions(options: Schema, tree: Tree): Substitutes {
+function normalizeOptions(
+  options: Schema,
+  tree: Tree,
+  nxJson: NxJsonConfiguration
+): Substitutes {
   const { name: workflowName, fileName: workflowFileName } = names(
     options.name
   );
@@ -268,7 +278,8 @@ function normalizeOptions(options: Schema, tree: Tree): Substitutes {
     packageManagerVersion: packageJson?.packageManager?.split('@')[1],
     hasCypress,
     hasE2E,
-    hasPlaywright,
+    needsPlaywrightInstallStep:
+      hasPlaywright && !inferredInstallReplacesCiStep(tree, nxJson),
     hasTypecheck,
     nxCloudHost,
     tmpl: '',
@@ -278,6 +289,38 @@ function normalizeOptions(options: Schema, tree: Tree): Substitutes {
     branchCommands,
     nxCloudCiCommand,
   };
+}
+
+function inferredInstallReplacesCiStep(
+  tree: Tree,
+  nxJson: NxJsonConfiguration
+): boolean {
+  const installedVersion = getInstalledPackageVersionFromTree(
+    tree,
+    '@playwright/test'
+  );
+  // Before 1.60, the inferred install skips the system packages by default
+  if (
+    !installedVersion ||
+    !satisfies(installedVersion, '>=1.60.0', { includePrerelease: true })
+  ) {
+    return false;
+  }
+
+  const registrations = (nxJson.plugins ?? [])
+    .map((plugin) => (typeof plugin === 'string' ? { plugin } : plugin))
+    .filter(({ plugin }) => plugin === '@nx/playwright/plugin');
+  return (
+    registrations.length > 0 &&
+    registrations.every(({ options }: ExpandedPluginConfiguration<any>) => {
+      const installBrowsers = options?.installBrowsers;
+      return (
+        installBrowsers !== false &&
+        installBrowsers?.browsers?.length !== 0 &&
+        installBrowsers?.withDeps !== false
+      );
+    })
+  );
 }
 
 function defaultBranchNeedsOriginPrefix(nxJson: NxJsonConfiguration): boolean {

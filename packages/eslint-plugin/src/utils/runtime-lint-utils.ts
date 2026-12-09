@@ -222,7 +222,7 @@ export function hasStaticImportOfDynamicResource(
     return false;
   }
   return (
-    hasDynamicImport(graph, sourceProjectName, targetProjectName, []) &&
+    hasDynamicImport(graph, sourceProjectName, targetProjectName) &&
     !getSecondaryEntryPointPath(
       importExpr,
       filePath,
@@ -231,29 +231,46 @@ export function hasStaticImportOfDynamicResource(
   );
 }
 
+// Projects reachable from each source through dynamic imports only, per graph.
+const dynamicallyReachableCache = new WeakMap<
+  ProjectGraph,
+  Map<string, Set<string>>
+>();
+
 function hasDynamicImport(
   graph: ProjectGraph,
   sourceProjectName: string,
-  targetProjectName: string,
-  visited: string[]
+  targetProjectName: string
 ): boolean {
-  if (visited.indexOf(sourceProjectName) > -1) {
-    return false;
+  let bySource = dynamicallyReachableCache.get(graph);
+  if (!bySource) {
+    bySource = new Map();
+    dynamicallyReachableCache.set(graph, bySource);
   }
-  return (
-    (graph.dependencies[sourceProjectName] || []).filter((d) => {
-      if (d.type !== DependencyType.dynamic) {
-        return false;
+  let reachable = bySource.get(sourceProjectName);
+  if (!reachable) {
+    reachable = new Set();
+    const expanded = new Set([sourceProjectName]);
+    const stack = [sourceProjectName];
+    for (
+      let current = stack.pop();
+      current !== undefined;
+      current = stack.pop()
+    ) {
+      for (const d of graph.dependencies[current] ?? []) {
+        if (d.type !== DependencyType.dynamic) {
+          continue;
+        }
+        reachable.add(d.target);
+        if (!expanded.has(d.target)) {
+          expanded.add(d.target);
+          stack.push(d.target);
+        }
       }
-      if (d.target === targetProjectName) {
-        return true;
-      }
-      return hasDynamicImport(graph, d.target, targetProjectName, [
-        ...visited,
-        sourceProjectName,
-      ]);
-    }).length > 0
-  );
+    }
+    bySource.set(sourceProjectName, reachable);
+  }
+  return reachable.has(targetProjectName);
 }
 
 export function getSourceFilePath(sourceFileName: string, projectPath: string) {

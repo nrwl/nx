@@ -631,9 +631,22 @@ function buildEslintTargets(
       'default',
       // Certain lint rules can be impacted by changes to dependencies
       '^default',
-      ...eslintConfigs.map((config) => `{workspaceRoot}/${escapeGlob(config)}`),
+      // ESLint finds its config files by name, so a run recorded before one
+      // existed never read it. `always` keeps them in the hash under Ultracache;
+      // a config added later is inferred here and changes the hash.
+      ...eslintConfigs.map((config) => ({
+        fileset: `{workspaceRoot}/${escapeGlob(config)}`,
+        always: true,
+      })),
       ...(existsSync(join(workspaceRoot, lintCwd, '.eslintignore'))
-        ? [`{workspaceRoot}/${escapeGlob(join(lintCwd, '.eslintignore'))}`]
+        ? [
+            {
+              fileset: `{workspaceRoot}/${escapeGlob(
+                join(lintCwd, '.eslintignore')
+              )}`,
+              always: true,
+            },
+          ]
         : []),
       // Tsconfig files reached via `extends` that live outside the project
       // root — declared so the cache invalidates on upstream changes.
