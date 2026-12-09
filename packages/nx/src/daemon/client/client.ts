@@ -1920,7 +1920,8 @@ export class DaemonClient {
 export const daemonClient: DaemonClient = createDaemonClient();
 
 function createDaemonClient(): DaemonClient {
-  if (!nativeExperimentEnabled()) {
+  // The native daemon binding has no WASM build.
+  if (IS_WASM || !nativeExperimentEnabled()) {
     return new DaemonClient();
   }
   // Required here: native-client.ts extends DaemonClient, which must exist first.
