@@ -51,7 +51,6 @@ if (
 const excludedPackages = [
   '@nx/conformance',
   '@nx/owners',
-  '@nx/key',
   '@nx/s3-cache',
   '@nx/azure-cache',
   '@nx/gcs-cache',
