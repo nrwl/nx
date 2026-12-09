@@ -172,8 +172,6 @@ pub struct BatchWorkerOptions {
     pub argv: Vec<String>,
     /// `getEnvVariablesForBatchProcess`
     pub env: HashMap<String, String>,
-    /// The project graph, as JSON
-    pub project_graph: String,
 }
 
 #[napi(object)]
@@ -475,7 +473,6 @@ impl TaskOrchestrator {
             batch_worker: options.batch_worker.map(|w| core::BatchWorker {
                 argv: w.argv,
                 env: w.env,
-                project_graph: w.project_graph,
             }),
             // `process.env` writes reach the process's env
             process_env: ProcessEnv(Arc::new(
