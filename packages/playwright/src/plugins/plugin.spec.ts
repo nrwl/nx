@@ -15,7 +15,11 @@ import * as jsUtils from '@nx/js';
 import { PlaywrightTestConfig } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { _clearWarnedUnparseableCommands, createNodesV2 } from './plugin';
+import {
+  _clearWarnedUnparseableCommands,
+  createNodesV2,
+  type PlaywrightPluginOptions,
+} from './plugin';
 import {
   _setChildEval,
   normalizeWebServers,
@@ -62,7 +66,16 @@ function installFreshConfigEval(
 }
 
 describe('@nx/playwright/plugin', () => {
-  let createNodesFunction = createNodesV2[1];
+  const createNodesFunction: (typeof createNodesV2)[1] = (
+    configFiles,
+    options,
+    context
+  ) =>
+    createNodesV2[1](
+      configFiles,
+      { installBrowsers: false, ...options },
+      context
+    );
   let context: CreateNodesContext;
   let tempFs: TempFs;
   let cwd = process.cwd();
@@ -4164,6 +4177,35 @@ module.exports = {};`,
       );
     });
 
+    it('should escape glob characters in tsconfig file inputs', async () => {
+      vi.spyOn(jsUtils, 'getRootTsConfigFileName').mockReturnValue(
+        'tsconfig.base.json'
+      );
+      await tempFs.createFiles({
+        'tsconfig.base.json': JSON.stringify({}),
+        'configs/(shared)/[ts]/tsconfig.json': JSON.stringify({
+          extends: '../../../tsconfig.base.json',
+        }),
+        'apps/my-app/package.json': '{}',
+        'apps/my-app/tsconfig.json': JSON.stringify({
+          extends: '../../configs/(shared)/[ts]/tsconfig.json',
+        }),
+        'apps/my-app/playwright.config.js': 'module.exports = {}',
+      });
+
+      const results = await createNodesFunction(
+        ['apps/my-app/playwright.config.js'],
+        { targetName: 'e2e' },
+        context
+      );
+
+      const inputs = results[0][1].projects['apps/my-app'].targets.e2e.inputs;
+      expect(inputs).toContainEqual({
+        ...tsconfigFieldsInput,
+        json: '{workspaceRoot}/configs/\\(shared\\)/\\[ts\\]/tsconfig.json',
+      });
+    });
+
     it('should add the workspace root tsconfig.json when tsconfig.base.json exists (handled by nxE2EPreset at runtime)', async () => {
       vi.spyOn(jsUtils, 'getRootTsConfigFileName').mockReturnValue(
         'tsconfig.base.json'
@@ -4289,6 +4331,144 @@ module.exports = {};`,
       };
       expect(targets['e2e'].inputs).toContainEqual(rootTsconfigInput);
       expect(targets['e2e-ci'].inputs).toContainEqual(rootTsconfigInput);
+    });
+  });
+
+  describe('browser install', () => {
+    const atomizedTargetName = 'e2e-ci--tests/run-me.spec.ts';
+
+    async function inferProjects(options?: PlaywrightPluginOptions) {
+      const results = await createNodesV2[1](
+        ['apps/a-e2e/playwright.config.js', 'apps/b-e2e/playwright.config.js'],
+        options,
+        context
+      );
+      return results.map(([, { projects }]) => projects);
+    }
+
+    beforeEach(async () => {
+      await tempFs.createFiles({
+        'apps/a-e2e/project.json': '{}',
+        'apps/a-e2e/playwright.config.js': `module.exports = { testDir: 'tests' }`,
+        'apps/a-e2e/tests/run-me.spec.ts': '',
+        'apps/b-e2e/project.json': '{}',
+        'apps/b-e2e/playwright.config.js': `module.exports = { testDir: 'tests' }`,
+        'apps/b-e2e/tests/run-me.spec.ts': '',
+      });
+    });
+
+    it('infers one install target on the workspace root that the test targets of every project depend on', async () => {
+      const [a, b, ...rest] = await inferProjects();
+
+      // Without a name, the root keeps the one it has
+      expect(rest).toEqual([
+        {
+          '.': {
+            targets: {
+              'playwright-install': {
+                executor: '@nx/playwright:install-browsers',
+                cache: false,
+                options: {},
+                metadata: {
+                  technologies: ['playwright'],
+                  description:
+                    'Installs the browsers the Playwright tests use.',
+                },
+              },
+            },
+          },
+        },
+      ]);
+      const dependsOn = [
+        { projects: ['directory:.'], target: 'playwright-install' },
+      ];
+      for (const { targets } of [a['apps/a-e2e'], b['apps/b-e2e']]) {
+        expect(targets['e2e'].dependsOn).toEqual(dependsOn);
+        expect(targets[atomizedTargetName].dependsOn).toEqual(dependsOn);
+      }
+    });
+
+    it('uses the configured target name, browsers, withDeps and onlyShell', async () => {
+      const [a, , root] = await inferProjects({
+        installBrowsers: {
+          targetName: 'install-browsers',
+          browsers: ['chromium', 'msedge'],
+          withDeps: false,
+          onlyShell: true,
+        },
+      });
+
+      const { targets } = root['.'];
+      expect(Object.keys(targets)).toEqual(['install-browsers']);
+      expect(targets['install-browsers'].options).toEqual({
+        browsers: ['chromium', 'msedge'],
+        withDeps: false,
+        onlyShell: true,
+      });
+      expect(a['apps/a-e2e'].targets['e2e'].dependsOn).toEqual([
+        { projects: ['directory:.'], target: 'install-browsers' },
+      ]);
+    });
+
+    it.each<[string, PlaywrightPluginOptions['installBrowsers']]>([
+      ['installBrowsers is false', false],
+      ['the browser list is empty', { browsers: [] }],
+    ])('infers no install target when %s', async (_, installBrowsers) => {
+      const [a, b, ...rest] = await inferProjects({ installBrowsers });
+
+      expect(rest).toEqual([]);
+      for (const { targets } of [a['apps/a-e2e'], b['apps/b-e2e']]) {
+        expect(targets['e2e'].dependsOn).toBeUndefined();
+        expect(targets[atomizedTargetName].dependsOn).toBeUndefined();
+      }
+    });
+
+    it('infers no install target when no config belongs to a project', async () => {
+      await tempFs.createFiles({
+        'docs/playwright.config.js': 'module.exports = {}',
+      });
+
+      const results = await createNodesV2[1](
+        ['docs/playwright.config.js'],
+        undefined,
+        context
+      );
+
+      expect(results).toEqual([]);
+    });
+
+    it('keeps the install dependency next to the web server chain and test file directives', async () => {
+      await tempFs.createFiles({
+        'apps/a-e2e/tests/run-me.spec.ts':
+          '// @nx-depends-on: feature\nimport { test } from "@playwright/test";\n',
+        'apps/a-e2e/playwright.config.js': `module.exports = {
+  testDir: 'tests',
+  webServer: {
+    command: 'npx nx run app1:serve',
+    port: 4200,
+    reuseExistingServer: true,
+  },
+};`,
+      });
+
+      const [a] = await inferProjects({ waitForWebServer: true });
+
+      const { targets } = a['apps/a-e2e'];
+      expect(targets['e2e'].dependsOn).toEqual([
+        { projects: ['app1'], target: 'serve', waitFor: 'ready' },
+        { target: 'e2e--wait-for-webserver' },
+        { projects: ['directory:.'], target: 'playwright-install' },
+      ]);
+      expect(targets[atomizedTargetName].dependsOn).toEqual([
+        {
+          projects: ['app1'],
+          target: 'serve',
+          waitFor: 'ready',
+          inputs: false,
+        },
+        { target: 'e2e--wait-for-webserver' },
+        { projects: ['directory:.'], target: 'playwright-install' },
+      ]);
     });
   });
 });

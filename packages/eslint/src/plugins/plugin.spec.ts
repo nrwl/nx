@@ -278,7 +278,10 @@ describe('@nx/eslint/plugin', () => {
                   "inputs": [
                     "default",
                     "^default",
-                    "{workspaceRoot}/.eslintrc.json",
+                    {
+                      "always": true,
+                      "fileset": "{workspaceRoot}/.eslintrc.json",
+                    },
                     "{workspaceRoot}/tools/eslint-rules/**/*",
                     {
                       "externalDependencies": [
@@ -337,7 +340,10 @@ describe('@nx/eslint/plugin', () => {
                   "inputs": [
                     "default",
                     "^default",
-                    "{workspaceRoot}/.eslintrc.json",
+                    {
+                      "always": true,
+                      "fileset": "{workspaceRoot}/.eslintrc.json",
+                    },
                     "{workspaceRoot}/tools/eslint-rules/**/*",
                     {
                       "externalDependencies": [
@@ -429,7 +435,10 @@ describe('@nx/eslint/plugin', () => {
                   "inputs": [
                     "default",
                     "^default",
-                    "{workspaceRoot}/.eslintrc.json",
+                    {
+                      "always": true,
+                      "fileset": "{workspaceRoot}/.eslintrc.json",
+                    },
                     "{workspaceRoot}/tools/eslint-rules/**/*",
                     {
                       "externalDependencies": [
@@ -488,7 +497,10 @@ describe('@nx/eslint/plugin', () => {
                   "inputs": [
                     "default",
                     "^default",
-                    "{workspaceRoot}/.eslintrc.json",
+                    {
+                      "always": true,
+                      "fileset": "{workspaceRoot}/.eslintrc.json",
+                    },
                     "{workspaceRoot}/tools/eslint-rules/**/*",
                     {
                       "externalDependencies": [
@@ -623,7 +635,10 @@ describe('@nx/eslint/plugin', () => {
                   "inputs": [
                     "default",
                     "^default",
-                    "{workspaceRoot}/apps/my-app/.eslintrc.json",
+                    {
+                      "always": true,
+                      "fileset": "{workspaceRoot}/apps/my-app/.eslintrc.json",
+                    },
                     "{workspaceRoot}/tools/eslint-rules/**/*",
                     {
                       "externalDependencies": [
@@ -665,7 +680,10 @@ describe('@nx/eslint/plugin', () => {
                   "inputs": [
                     "default",
                     "^default",
-                    "{workspaceRoot}/libs/my-lib/.eslintrc.json",
+                    {
+                      "always": true,
+                      "fileset": "{workspaceRoot}/libs/my-lib/.eslintrc.json",
+                    },
                     "{workspaceRoot}/tools/eslint-rules/**/*",
                     {
                       "externalDependencies": [
@@ -850,8 +868,14 @@ describe('@nx/eslint/plugin', () => {
                   "inputs": [
                     "default",
                     "^default",
-                    "{workspaceRoot}/.eslintrc.json",
-                    "{workspaceRoot}/apps/my-app/.eslintrc.json",
+                    {
+                      "always": true,
+                      "fileset": "{workspaceRoot}/.eslintrc.json",
+                    },
+                    {
+                      "always": true,
+                      "fileset": "{workspaceRoot}/apps/my-app/.eslintrc.json",
+                    },
                     "{workspaceRoot}/tools/eslint-rules/**/*",
                     {
                       "externalDependencies": [
@@ -893,8 +917,14 @@ describe('@nx/eslint/plugin', () => {
                   "inputs": [
                     "default",
                     "^default",
-                    "{workspaceRoot}/.eslintrc.json",
-                    "{workspaceRoot}/libs/my-lib/.eslintrc.json",
+                    {
+                      "always": true,
+                      "fileset": "{workspaceRoot}/.eslintrc.json",
+                    },
+                    {
+                      "always": true,
+                      "fileset": "{workspaceRoot}/libs/my-lib/.eslintrc.json",
+                    },
                     "{workspaceRoot}/tools/eslint-rules/**/*",
                     {
                       "externalDependencies": [
@@ -954,8 +984,14 @@ describe('@nx/eslint/plugin', () => {
                   "inputs": [
                     "default",
                     "^default",
-                    "{workspaceRoot}/.eslintrc.json",
-                    "{workspaceRoot}/apps/.eslintrc.json",
+                    {
+                      "always": true,
+                      "fileset": "{workspaceRoot}/.eslintrc.json",
+                    },
+                    {
+                      "always": true,
+                      "fileset": "{workspaceRoot}/apps/.eslintrc.json",
+                    },
                     "{workspaceRoot}/tools/eslint-rules/**/*",
                     {
                       "externalDependencies": [
@@ -1019,8 +1055,14 @@ describe('@nx/eslint/plugin', () => {
                   "inputs": [
                     "default",
                     "^default",
-                    "{workspaceRoot}/.eslintrc.json",
-                    "{workspaceRoot}/apps/myapp/nested/mylib/.eslintrc.json",
+                    {
+                      "always": true,
+                      "fileset": "{workspaceRoot}/.eslintrc.json",
+                    },
+                    {
+                      "always": true,
+                      "fileset": "{workspaceRoot}/apps/myapp/nested/mylib/.eslintrc.json",
+                    },
                     "{workspaceRoot}/tools/eslint-rules/**/*",
                     {
                       "externalDependencies": [
@@ -1096,53 +1138,56 @@ describe('@nx/eslint/plugin', () => {
       });
       expect(await invokeCreateNodesOnMatchingFiles(context))
         .toMatchInlineSnapshot(`
-        {
-          "projects": {
-            ".": {
-              "targets": {
-                "lint": {
-                  "cache": true,
-                  "command": "eslint ./src",
-                  "inputs": [
-                    "default",
-                    "^default",
-                    "{workspaceRoot}/.eslintrc.json",
-                    "{workspaceRoot}/tools/eslint-rules/**/*",
-                    {
-                      "externalDependencies": [
+          {
+            "projects": {
+              ".": {
+                "targets": {
+                  "lint": {
+                    "cache": true,
+                    "command": "eslint ./src",
+                    "inputs": [
+                      "default",
+                      "^default",
+                      {
+                        "always": true,
+                        "fileset": "{workspaceRoot}/.eslintrc.json",
+                      },
+                      "{workspaceRoot}/tools/eslint-rules/**/*",
+                      {
+                        "externalDependencies": [
+                          "eslint",
+                        ],
+                      },
+                    ],
+                    "metadata": {
+                      "description": "Runs ESLint on project",
+                      "help": {
+                        "command": "npx eslint --help",
+                        "example": {
+                          "options": {
+                            "max-warnings": 0,
+                          },
+                        },
+                      },
+                      "technologies": [
                         "eslint",
                       ],
                     },
-                  ],
-                  "metadata": {
-                    "description": "Runs ESLint on project",
-                    "help": {
-                      "command": "npx eslint --help",
-                      "example": {
-                        "options": {
-                          "max-warnings": 0,
-                        },
+                    "options": {
+                      "cwd": ".",
+                      "env": {
+                        "ESLINT_USE_FLAT_CONFIG": "false",
                       },
                     },
-                    "technologies": [
-                      "eslint",
+                    "outputs": [
+                      "{options.cwd ?? .}/{options.o ?? options.output-file}",
                     ],
                   },
-                  "options": {
-                    "cwd": ".",
-                    "env": {
-                      "ESLINT_USE_FLAT_CONFIG": "false",
-                    },
-                  },
-                  "outputs": [
-                    "{options.cwd ?? .}/{options.o ?? options.output-file}",
-                  ],
                 },
               },
             },
-          },
-        }
-      `);
+          }
+        `);
     });
 
     it('should use the custom target name when the target name is provided', async () => {
@@ -1166,7 +1211,10 @@ describe('@nx/eslint/plugin', () => {
                   "inputs": [
                     "default",
                     "^default",
-                    "{workspaceRoot}/.eslintrc.json",
+                    {
+                      "always": true,
+                      "fileset": "{workspaceRoot}/.eslintrc.json",
+                    },
                     "{workspaceRoot}/tools/eslint-rules/**/*",
                     {
                       "externalDependencies": [
@@ -1228,8 +1276,8 @@ describe('@nx/eslint/plugin', () => {
       expect(target.inputs).toEqual([
         'default',
         '^default',
-        '{workspaceRoot}/.eslintrc.json',
-        '{workspaceRoot}/.eslintignore',
+        { fileset: '{workspaceRoot}/.eslintrc.json', always: true },
+        { fileset: '{workspaceRoot}/.eslintignore', always: true },
         '{workspaceRoot}/tools/eslint-rules/**/*',
         { externalDependencies: ['eslint'] },
       ]);
@@ -1389,6 +1437,44 @@ module.exports = [];`
       expect(result).toEqual(projectRootResult);
     });
   });
+
+  const flatConfig = `module.exports = [{ files: ['**/*.ts'] }];`;
+  const mixedLibsConfigs = {
+    'libs/.eslintrc.json': '{}',
+    'libs/eslint.config.cjs': flatConfig,
+  };
+  it.each`
+    configs                                                                      | cwd                | expectedCommand                                    | expectedConfigInput
+    ${{ 'eslint.config.cjs': flatConfig }}                                       | ${undefined}       | ${'eslint .'}                                      | ${'eslint.config.cjs'}
+    ${{ 'eslint.config.cjs': flatConfig }}                                       | ${'workspaceRoot'} | ${'eslint libs/a'}                                 | ${'eslint.config.cjs'}
+    ${{ 'eslint.config.cjs': flatConfig, 'libs/eslint.config.cjs': flatConfig }} | ${undefined}       | ${'eslint .'}                                      | ${'libs/eslint.config.cjs'}
+    ${{ 'eslint.config.cjs': flatConfig, 'libs/eslint.config.cjs': flatConfig }} | ${'workspaceRoot'} | ${'eslint libs/a --config libs/eslint.config.cjs'} | ${'libs/eslint.config.cjs'}
+    ${{ '.eslintrc.json': '{}', 'libs/.eslintrc.json': '{}' }}                   | ${undefined}       | ${'eslint .'}                                      | ${'libs/.eslintrc.json'}
+    ${{ '.eslintrc.json': '{}', 'libs/.eslintrc.json': '{}' }}                   | ${'workspaceRoot'} | ${'eslint libs/a'}                                 | ${'libs/.eslintrc.json'}
+    ${{ 'eslint.config.cjs': flatConfig, ...mixedLibsConfigs }}                  | ${undefined}       | ${'eslint .'}                                      | ${'libs/eslint.config.cjs'}
+    ${{ 'eslint.config.cjs': flatConfig, ...mixedLibsConfigs }}                  | ${'workspaceRoot'} | ${'eslint libs/a --config libs/eslint.config.cjs'} | ${'libs/eslint.config.cjs'}
+  `(
+    'should lint a project with the parent configs an include leaves out ($expectedConfigInput, cwd: $cwd)',
+    async ({ configs, cwd, expectedCommand, expectedConfigInput }) => {
+      createFiles({
+        ...configs,
+        'libs/a/project.json': `{}`,
+        'libs/a/index.ts': `console.log('hello world')`,
+      });
+      configFiles = configFiles.filter((file) => file.startsWith('libs/a/'));
+
+      const { projects } = await invokeCreateNodesOnMatchingFiles(context, {
+        targetName: 'lint',
+        cwd,
+      });
+
+      expect(projects['libs/a'].targets.lint.command).toBe(expectedCommand);
+      expect(projects['libs/a'].targets.lint.inputs).toContainEqual({
+        fileset: `{workspaceRoot}/${expectedConfigInput}`,
+        always: true,
+      });
+    }
+  );
 
   describe('tsconfig extends chain inputs', () => {
     it('should not add tsconfig inputs when the project has no tsconfig.json', async () => {
@@ -1556,6 +1642,40 @@ module.exports = [];`
       expect(inputs).toContain('{workspaceRoot}/tsconfig.a.json');
       expect(inputs).toContain('{workspaceRoot}/tsconfig.b.json');
     });
+  });
+
+  it('should escape glob characters in real path inputs', async () => {
+    createFiles({
+      '.eslintrc.json': `{}`,
+      'apps/(group)/tsconfig.shared.json': `{}`,
+      'apps/(group)/[id]/.eslintrc.json': `{}`,
+      'apps/(group)/[id]/.eslintignore': `dist`,
+      'apps/(group)/[id]/project.json': `{}`,
+      'apps/(group)/[id]/index.ts': `console.log('hello world')`,
+      'apps/(group)/[id]/tsconfig.json': JSON.stringify({
+        extends: '../tsconfig.shared.json',
+      }),
+    });
+    const { projects } = await invokeCreateNodesOnMatchingFiles(context, {
+      targetName: 'lint',
+    });
+
+    expect(projects['apps/(group)/[id]'].targets.lint.inputs).toEqual([
+      'default',
+      '^default',
+      { fileset: '{workspaceRoot}/.eslintrc.json', always: true },
+      {
+        fileset: '{workspaceRoot}/apps/\\(group\\)/\\[id\\]/.eslintrc.json',
+        always: true,
+      },
+      {
+        fileset: '{workspaceRoot}/apps/\\(group\\)/\\[id\\]/.eslintignore',
+        always: true,
+      },
+      '{workspaceRoot}/apps/\\(group\\)/tsconfig.shared.json',
+      '{workspaceRoot}/tools/eslint-rules/**/*',
+      { externalDependencies: ['eslint'] },
+    ]);
   });
 
   function createFiles(fileSys: Record<string, string>) {

@@ -1,7 +1,17 @@
 import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
-import { dirname, join, posix, relative, isAbsolute, resolve } from 'node:path';
-import { clean, satisfies } from 'semver';
+import {
+  basename,
+  dirname,
+  join,
+  normalize,
+  posix,
+  relative,
+  isAbsolute,
+  resolve,
+  sep,
+} from 'node:path';
+import { clean, satisfies, valid } from 'semver';
 import type {
   ProjectGraphExternalNode,
   ProjectGraphProjectNode,
@@ -14,6 +24,7 @@ import {
   type CatalogManager,
   getCatalogManager,
 } from '../../../../utils/catalog';
+import { hashArray } from '../../../../hasher/file-hasher';
 import { isRelativePath, readJsonFile } from '../../../../utils/fileutils';
 import { getPackageNameFromImportPath } from '../../../../utils/get-package-name-from-import-path';
 import type { PackageJson } from '../../../../utils/package-json';
@@ -28,6 +39,7 @@ import {
   getRootTsConfigFileName,
   isTypeScriptResolvable,
   resolveModuleByImport,
+  usesClassicModuleResolution,
 } from '../../utils/typescript';
 
 /**
@@ -44,8 +56,8 @@ type PathPattern = {
   suffix: string;
 };
 type ParsedPatterns = {
-  matchableStrings: Set<string> | undefined;
-  patterns: PathPattern[] | undefined;
+  matchableStrings: Set<string>;
+  patterns: PathPattern[];
 };
 type LinkedProjectTarget = {
   project: string;
@@ -53,22 +65,56 @@ type LinkedProjectTarget = {
 };
 
 function isLinkedProjectTarget(
-  target: string | LinkedProjectTarget
+  target: string | LinkedProjectTarget | null | undefined
 ): target is LinkedProjectTarget {
   return typeof target === 'object' && target !== null;
 }
 
 /**
  * Use a shared cache to avoid repeated npm package resolution work within the TargetProjectLocator.
+ * Its resolutions name npm nodes, so a graph with other npm node names gets a
+ * new map, while locators of the earlier graph keep filling theirs.
  */
-const defaultNpmResolutionCache: NpmResolutionCache = new Map();
+let defaultNpmResolutionCache:
+  | { nodesKey: string; cache: NpmResolutionCache }
+  | undefined;
 const defaultPackageJsonResolutionCache: PackageJsonResolutionCache = new Map();
 // Locators on the default cache share the local-path resolutions of one record
 let defaultLocalPathNpmResolutionCache:
   | { recordKey: string; cache: NpmResolutionCache }
   | undefined;
 
+function getDefaultNpmResolutionCache(
+  externalNodes: Record<string, ProjectGraphExternalNode>
+): NpmResolutionCache {
+  const nodesKey = hashArray(
+    Object.values(externalNodes)
+      .filter((node) => node.type === 'npm')
+      .map((node) => node.name)
+  );
+  if (defaultNpmResolutionCache?.nodesKey !== nodesKey) {
+    defaultNpmResolutionCache = { nodesKey, cache: new Map() };
+  }
+  return defaultNpmResolutionCache.cache;
+}
+
+// A plain x.y.z that semver's valid() accepts, which spares most nodes the
+// parse. The 15-digit cap keeps each number under Number.MAX_SAFE_INTEGER
+const plainSemverVersion =
+  /^(0|[1-9]\d{0,14})\.(0|[1-9]\d{0,14})\.(0|[1-9]\d{0,14})$/;
+
+// The version of an alias target, `npm:<target>@<version>`. The search starts
+// past the `@` of a scoped target
+function getAliasTargetVersion(version: string): string | undefined {
+  const separator = version.indexOf('@', 'npm:'.length + 1);
+  return separator === -1 ? undefined : version.slice(separator + 1);
+}
+
 const experimentalNodeModules = new Set(['node:sqlite']);
+
+// A package name or a package.json `imports` entry. TypeScript can resolve
+// anything else, such as `..\x` or an absolute path, by the importing directory
+const bareImport = /^[^./\\][^:]*$/;
 
 /**
  * Package root for a file that Node resolved inside `node_modules/<name>/`.
@@ -98,6 +144,16 @@ function isNestedPackageName(
   return !!manifestName && manifestName.startsWith(`${packageName}/`);
 }
 
+function getNpmResolutionCacheKey(
+  packageName: string,
+  filePath: string
+): string {
+  const workspaceRelativeFilePath = filePath.startsWith(workspaceRoot)
+    ? filePath.replace(workspaceRoot, '')
+    : filePath;
+  return `${packageName}__${dirname(workspaceRelativeFilePath)}`;
+}
+
 function isInNodeModules(path: string): boolean {
   return path.startsWith('node_modules/') || path.includes('/node_modules/');
 }
@@ -123,34 +179,65 @@ function startsWithConfigDirTemplate(value: string): boolean {
   return value.toLowerCase().startsWith(configDirTemplate.toLowerCase());
 }
 
+type LocatorProjectNode = Omit<ProjectGraphProjectNode, 'type'>;
+
 export class TargetProjectLocator {
   private projectRootMappings = createProjectRootMappings(this.nodes);
+  private readonly npmResolutionCache: NpmResolutionCache;
   private npmProjects: Record<string, ProjectGraphExternalNode | null>;
   private packageNamesWithSeveralNodes: Set<string> | undefined;
   private packageNamesWithLocalPathNodes = new Set<string>();
   // Resolutions of packageNamesWithLocalPathNodes depend on this locator's
   // installedLocalPathNodes, so they stay out of the shared cache
   private localPathNpmResolutionCache: NpmResolutionCache = new Map();
+  // Nodes the node_modules walk resolved. They depend on this build's graph,
+  // so the shared caches never hold them
+  private readonly nodeModulesWalkResolutions = new Map<
+    string,
+    { nodeName: string; walkOnly: boolean }
+  >();
+  private readonly nodeModulesWalkManifestsByPath = new Map<
+    string,
+    PackageJson | null
+  >();
+  // The fallback result of imports whose walk manifest was not accepted. A
+  // later graph can accept it, so they stay out of the shared cache
+  private readonly declinedNodeModulesWalks = new Map<string, string | null>();
+  // readPackageJson results per package name and package lookup directory
+  private readonly packageJsonsByLookupDir = new Map<
+    string,
+    { manifest: PackageJson | null; nodeModulesWalk: boolean }
+  >();
+  private readonly packageLookupDirs = new Map<string, string>();
+  // Set by findNpmProjectFromImport, so its callers need no second key lookup
+  private lastNpmResolutionWasWalkOnly = false;
+  private packageNamesWithLocalPathVersionNodes: Set<string> | undefined;
+  private readonly hasInstalledLocalPathNodes =
+    Object.keys(this.installedLocalPathNodes).length > 0;
+  private readonly realPaths = new Map<string, string>();
   private tsConfig = this.getRootTsConfig();
   private paths = this.tsConfig.config?.compilerOptions?.paths;
   private parsedPathPatterns: ParsedPatterns | undefined;
   private typescriptResolutionCache = new Map<string, string | null>();
+  private readonly typescriptResolutionScopes = new Map<string, string>();
   private typescriptResolvable: boolean | undefined;
   private linkedProjectCache = new Map<string, string | null>();
   private catalogManager: CatalogManager | null | undefined;
-  private packagesMetadata: {
-    entryPointsToProjectMap: Record<string, ProjectGraphProjectNode>;
-    wildcardEntryPointsToProjectMap: Record<string, ProjectGraphProjectNode>;
-    packageToProjectMap: Record<string, ProjectGraphProjectNode>;
-  };
+  private packagesMetadata:
+    | {
+        entryPointsToProjectMap: Record<string, LocatorProjectNode>;
+        wildcardEntryPointsToProjectMap: Record<string, LocatorProjectNode>;
+        packageToProjectMap: Record<string, LocatorProjectNode>;
+      }
+    | undefined;
 
   constructor(
-    private readonly nodes: Record<string, ProjectGraphProjectNode>,
+    private readonly nodes: Record<string, LocatorProjectNode>,
     private readonly externalNodes: Record<
       string,
       ProjectGraphExternalNode
     > = {},
-    private readonly npmResolutionCache: NpmResolutionCache = defaultNpmResolutionCache,
+    npmResolutionCache?: NpmResolutionCache,
     private readonly packageJsonResolutionCache: PackageJsonResolutionCache = defaultPackageJsonResolutionCache,
     // The local-path node each importer installs per package name, keyed by
     // the importer's workspace-relative root ('.' for the workspace root).
@@ -165,10 +252,9 @@ export class TargetProjectLocator {
         this.packageNamesWithLocalPathNodes.add(packageName);
       }
     }
-    if (
-      this.packageNamesWithLocalPathNodes.size &&
-      this.npmResolutionCache === defaultNpmResolutionCache
-    ) {
+    this.npmResolutionCache =
+      npmResolutionCache ?? getDefaultNpmResolutionCache(this.externalNodes);
+    if (this.packageNamesWithLocalPathNodes.size && !npmResolutionCache) {
       const recordKey = JSON.stringify(this.installedLocalPathNodes);
       if (defaultLocalPathNpmResolutionCache?.recordKey !== recordKey) {
         defaultLocalPathNpmResolutionCache = { recordKey, cache: new Map() };
@@ -211,7 +297,10 @@ export class TargetProjectLocator {
    * @param importExpr
    * @param filePath
    */
-  findProjectFromImport(importExpr: string, filePath: string): string {
+  findProjectFromImport(
+    importExpr: string,
+    filePath: string
+  ): string | null | undefined {
     const target = this.resolveImportTarget(importExpr, filePath);
     return isLinkedProjectTarget(target) ? target.project : target;
   }
@@ -235,7 +324,7 @@ export class TargetProjectLocator {
   private resolveImportTarget(
     importExpr: string,
     filePath: string
-  ): string | LinkedProjectTarget {
+  ): string | LinkedProjectTarget | null | undefined {
     if (isRelativePath(importExpr)) {
       const resolvedModule = posix.join(dirname(filePath), importExpr);
       return this.findProjectOfResolvedModule(resolvedModule);
@@ -270,15 +359,12 @@ export class TargetProjectLocator {
 
     // try to find npm package before using expensive typescript resolution
     const externalProject = this.findNpmProjectFromImport(importExpr, filePath);
-    if (externalProject) {
-      const project = this.findLinkedProject(
-        externalProject,
-        importExpr,
-        filePath
-      );
-      return project
-        ? { project, externalNode: externalProject }
-        : externalProject;
+    // A node only the node_modules walk found applies only when the lookups
+    // below, which run without the walk, find nothing
+    const walkOnlyResolution =
+      !!externalProject && this.lastNpmResolutionWasWalkOnly;
+    if (externalProject && !walkOnlyResolution) {
+      return this.withLinkedProject(externalProject, importExpr, filePath);
     }
 
     if (
@@ -296,34 +382,55 @@ export class TargetProjectLocator {
       }
     }
 
+    let resolvedWithRequire = false;
     try {
       const resolvedModule = this.resolveImportWithRequire(
         importExpr,
         filePath
       );
-
-      return this.findProjectOfResolvedModule(resolvedModule);
+      resolvedWithRequire = true;
+      const resolvedProject = this.findProjectOfResolvedModule(resolvedModule);
+      if (resolvedProject || !walkOnlyResolution) {
+        return resolvedProject;
+      }
     } catch {}
 
-    // fall back to see if it's a locally linked workspace project where the
-    // output might not exist yet
-    const localProject = this.findImportInWorkspaceProjects(importExpr);
-    if (localProject) {
-      return localProject;
+    if (!resolvedWithRequire) {
+      // fall back to see if it's a locally linked workspace project where the
+      // output might not exist yet
+      const localProject = this.findImportInWorkspaceProjects(importExpr);
+      if (localProject) {
+        return localProject;
+      }
     }
 
-    // nothing found, cache the negative result with the scoped key
+    if (walkOnlyResolution) {
+      return this.withLinkedProject(externalProject, importExpr, filePath);
+    }
+
+    // nothing found, cache the negative result with the scoped key. Declined
+    // walks stay on the locator (see declinedNodeModulesWalks)
     const packageName = getPackageNameFromImportPath(importExpr);
-    const dirPath = dirname(
-      filePath.startsWith(workspaceRoot)
-        ? filePath.replace(workspaceRoot, '')
-        : filePath
-    );
-    this.getNpmResolutionCache(packageName).set(
-      `${packageName}__${dirPath}`,
-      null
-    );
+    const npmImportForProject = getNpmResolutionCacheKey(packageName, filePath);
+    if (!this.declinedNodeModulesWalks.has(npmImportForProject)) {
+      this.getNpmResolutionCache(packageName).set(npmImportForProject, null);
+    }
     return null;
+  }
+
+  private withLinkedProject(
+    externalProject: string,
+    importExpr: string,
+    filePath: string
+  ): string | LinkedProjectTarget {
+    const project = this.findLinkedProject(
+      externalProject,
+      importExpr,
+      filePath
+    );
+    return project
+      ? { project, externalNode: externalProject }
+      : externalProject;
   }
 
   /**
@@ -337,31 +444,56 @@ export class TargetProjectLocator {
     importExpr: string,
     fromFilePath: string
   ): string | null {
+    this.lastNpmResolutionWasWalkOnly = false;
     const packageName = getPackageNameFromImportPath(importExpr);
 
-    let fullFilePath = fromFilePath;
-    let workspaceRelativeFilePath = fromFilePath;
-    if (fromFilePath.startsWith(workspaceRoot)) {
-      workspaceRelativeFilePath = fromFilePath.replace(workspaceRoot, '');
-    } else {
-      fullFilePath = join(workspaceRoot, fromFilePath);
-    }
+    const fullDirPath = dirname(
+      fromFilePath.startsWith(workspaceRoot)
+        ? fromFilePath
+        : join(workspaceRoot, fromFilePath)
+    );
 
-    const fullDirPath = dirname(fullFilePath);
-    const workspaceRelativeDirPath = dirname(workspaceRelativeFilePath);
-
-    const npmImportForProject = `${packageName}__${workspaceRelativeDirPath}`;
+    const npmImportForProject = getNpmResolutionCacheKey(
+      packageName,
+      fromFilePath
+    );
     const npmResolutionCache = this.getNpmResolutionCache(packageName);
-    if (npmResolutionCache.has(npmImportForProject)) {
-      return npmResolutionCache.get(npmImportForProject);
+    const cachedResolution = npmResolutionCache.get(npmImportForProject);
+    if (cachedResolution !== undefined) {
+      return cachedResolution;
+    }
+    const walkResolution =
+      this.nodeModulesWalkResolutions.get(npmImportForProject);
+    if (walkResolution) {
+      this.lastNpmResolutionWasWalkOnly = walkResolution.walkOnly;
+      return walkResolution.nodeName;
+    }
+    const declinedWalk = this.declinedNodeModulesWalks.get(npmImportForProject);
+    if (declinedWalk !== undefined) {
+      return declinedWalk;
     }
 
     try {
       // package.json refers to an external package, we do not match against the version found in there, we instead try and resolve the relevant package how node would
-      const externalPackageJson = this.readPackageJson(
+      const manifestSource = { nodeModulesWalk: false };
+      let externalPackageJson = this.readPackageJson(
         packageName,
-        fullDirPath
+        fullDirPath,
+        manifestSource
       );
+      // A manifest only the node_modules walk read counts when the graph has
+      // the exact node for it. Otherwise the package stays unreadable
+      const walkNode = manifestSource.nodeModulesWalk
+        ? this.findNodeModulesWalkNode(
+            packageName,
+            externalPackageJson,
+            fullDirPath
+          )
+        : null;
+      const declinedWalk = manifestSource.nodeModulesWalk && !walkNode;
+      if (declinedWalk) {
+        externalPackageJson = null;
+      }
       // The external package.json path might be not be resolvable, e.g. if a reference has been added to a project package.json, but the install command has not been run yet.
       if (!externalPackageJson) {
         // A local package whose target is missing, such as a `link:` to
@@ -378,8 +510,32 @@ export class TargetProjectLocator {
         const externalNode = this.npmProjects[`npm:${packageName}`];
         const externalNodeName =
           installedNodeName ?? (externalNode?.name || null);
-        npmResolutionCache.set(npmImportForProject, externalNodeName);
+        (declinedWalk ? this.declinedNodeModulesWalks : npmResolutionCache).set(
+          npmImportForProject,
+          externalNodeName
+        );
         return externalNodeName;
+      }
+
+      if (walkNode) {
+        // Without the walk the import resolves to null unless the graph has
+        // the unversioned node or the lockfile records a local package
+        const walkOnly =
+          !this.npmProjects[`npm:${packageName}`] &&
+          !(
+            this.packageNamesWithLocalPathNodes.has(packageName) &&
+            this.findUnreadableLocalPathNpmProjectFromDir(
+              packageName,
+              fullDirPath
+            )
+          );
+        const nodeName = walkNode.name;
+        this.nodeModulesWalkResolutions.set(npmImportForProject, {
+          nodeName,
+          walkOnly,
+        });
+        this.lastNpmResolutionWasWalkOnly = walkOnly;
+        return nodeName;
       }
 
       const version = clean(externalPackageJson.version);
@@ -543,13 +699,12 @@ export class TargetProjectLocator {
         : join(workspaceRoot, fromFilePath)
     );
     const cacheKey = `${packageName}__${fullDirPath}`;
-    if (!this.linkedProjectCache.has(cacheKey)) {
-      this.linkedProjectCache.set(
-        cacheKey,
-        this.findLinkedProjectFromDir(packageName, fullDirPath)
-      );
+    let linkedProject = this.linkedProjectCache.get(cacheKey);
+    if (linkedProject === undefined) {
+      linkedProject = this.findLinkedProjectFromDir(packageName, fullDirPath);
+      this.linkedProjectCache.set(cacheKey, linkedProject);
     }
-    return this.linkedProjectCache.get(cacheKey);
+    return linkedProject;
   }
 
   // Node loads the nearest node_modules copy, so that one decides. A link
@@ -599,6 +754,87 @@ export class TargetProjectLocator {
     return this.packageNamesWithLocalPathNodes.has(packageName)
       ? this.localPathNpmResolutionCache
       : this.npmResolutionCache;
+  }
+
+  // Only the exact version node, or alias node, counts. A local-path node under
+  // either name rules it out, since the copy could then be that local package
+  private findNodeModulesWalkNode(
+    packageName: string,
+    packageJson: PackageJson | null,
+    fromDirPath: string
+  ): ProjectGraphExternalNode | null {
+    if (!packageJson) {
+      return null;
+    }
+    if (
+      this.isInstalledFromLocalPath(packageName, fromDirPath) ||
+      (packageName !== packageJson.name &&
+        this.isInstalledFromLocalPath(packageJson.name, fromDirPath))
+    ) {
+      return null;
+    }
+    const version = clean(packageJson.version);
+    // clean() would match a local 1.0.0+build copy to the registry 1.0.0 node
+    if (version !== packageJson.version) {
+      return null;
+    }
+    return (
+      this.npmProjects[
+        packageName === packageJson.name
+          ? `npm:${packageJson.name}@${version}`
+          : `npm:${packageName}@npm:${packageJson.name}@${version}`
+      ] ?? null
+    );
+  }
+
+  // A record tells which local copy this importer installs. A node without a
+  // record tells only that some importer installs one
+  private isInstalledFromLocalPath(
+    packageName: string,
+    fromDirPath: string
+  ): boolean {
+    return (
+      (this.hasInstalledLocalPathNodes &&
+        !!this.findInstalledLocalPathNpmProjectFromDir(
+          packageName,
+          fromDirPath
+        )) ||
+      this.hasLocalPathVersionNode(packageName)
+    );
+  }
+
+  // Built on first use, since only walk manifests need it
+  private hasLocalPathVersionNode(packageName: string): boolean {
+    if (!this.packageNamesWithLocalPathVersionNodes) {
+      this.packageNamesWithLocalPathVersionNodes = new Set();
+      const recorded = new Set<string>();
+      for (const installed of Object.values(this.installedLocalPathNodes)) {
+        for (const nodeName of Object.values(installed)) {
+          const node = this.externalNodes[nodeName];
+          if (node) {
+            recorded.add(`${node.data.packageName}@${node.data.version}`);
+          }
+        }
+      }
+      for (const node of Object.values(this.externalNodes)) {
+        if (node.type !== 'npm' || typeof node.data.version !== 'string') {
+          continue;
+        }
+        // Only a semver version, or an alias to one, is known to come from the
+        // registry. Others can be file:, link:, tarball paths, URLs or git
+        const version = node.data.version.startsWith('npm:')
+          ? getAliasTargetVersion(node.data.version)
+          : node.data.version;
+        if (
+          (version === undefined ||
+            (!plainSemverVersion.test(version) && valid(version) === null)) &&
+          !recorded.has(`${node.data.packageName}@${node.data.version}`)
+        ) {
+          this.packageNamesWithLocalPathVersionNodes.add(node.data.packageName);
+        }
+      }
+    }
+    return this.packageNamesWithLocalPathVersionNodes.has(packageName);
   }
 
   // Built on first use, since only names with a local-path node need it
@@ -674,7 +910,7 @@ export class TargetProjectLocator {
       : undefined;
   }
 
-  findImportInWorkspaceProjects(importPath: string): string | null {
+  findImportInWorkspaceProjects(importPath: string): string | null | undefined {
     this.packagesMetadata ??= getWorkspacePackagesMetadata(this.nodes);
 
     if (this.packagesMetadata.entryPointsToProjectMap[importPath]) {
@@ -698,7 +934,7 @@ export class TargetProjectLocator {
 
     const maybeDep = this.packagesMetadata.packageToProjectMap[dep];
 
-    const maybeDepMetadata = maybeDep?.data.metadata.js;
+    const maybeDepMetadata = maybeDep?.data.metadata?.js;
 
     if (!maybeDepMetadata) {
       return null;
@@ -753,6 +989,7 @@ export class TargetProjectLocator {
     }
 
     if (
+      maybeDepMetadata.packageVersion !== undefined &&
       satisfies(maybeDepMetadata.packageVersion, normalizedRange, {
         includePrerelease: true,
       })
@@ -775,10 +1012,11 @@ export class TargetProjectLocator {
   }
 
   private parsePaths(paths: Record<string, string>): void {
-    this.parsedPathPatterns = {
+    const parsedPathPatterns: ParsedPatterns = {
       matchableStrings: new Set(),
       patterns: [],
     };
+    this.parsedPathPatterns = parsedPathPatterns;
 
     for (const key of Object.keys(paths)) {
       const parts = key.split('*');
@@ -786,10 +1024,10 @@ export class TargetProjectLocator {
         continue;
       }
       if (parts.length === 1) {
-        this.parsedPathPatterns.matchableStrings.add(key);
+        parsedPathPatterns.matchableStrings.add(key);
         continue;
       }
-      this.parsedPathPatterns.patterns.push({
+      parsedPathPatterns.patterns.push({
         pattern: key,
         prefix: parts[0],
         suffix: parts[1],
@@ -800,27 +1038,31 @@ export class TargetProjectLocator {
   private resolveImportWithTypescript(
     normalizedImportExpr: string,
     filePath: string
-  ): string | undefined {
-    let resolvedModule: string;
+  ): string | null | undefined {
+    const { absolutePath: tsConfigAbsolutePath } = this.tsConfig;
+    if (!tsConfigAbsolutePath) {
+      return;
+    }
+    let resolvedModule: string | null | undefined;
     if (!isAbsolute(filePath)) {
       // Convert to an absolute file path because TypeScript's module resolution won't
       // properly walk up the directory tree (toward the workspace root) when given a relative path.
       filePath = this.getAbsolutePath(filePath);
     }
-    const projectName = findProjectForPath(filePath, this.projectRootMappings);
-    const cacheScope = projectName
-      ? // fall back to the project name if the project root can't be determined
-        this.nodes[projectName]?.data?.root || projectName
-      : // fall back to the file path if the project can't be determined
-        filePath;
-    const cacheKey = `${normalizedImportExpr}__${cacheScope}`;
+    const cacheScope = this.getTypescriptResolutionScope(
+      normalizedImportExpr,
+      filePath,
+      tsConfigAbsolutePath
+    );
+    // A path can't hold NUL, so no other import and scope pair builds this key
+    const cacheKey = `${normalizedImportExpr}\0${cacheScope}`;
     if (this.typescriptResolutionCache.has(cacheKey)) {
       resolvedModule = this.typescriptResolutionCache.get(cacheKey);
     } else {
       resolvedModule = resolveModuleByImport(
         normalizedImportExpr,
         filePath,
-        this.tsConfig.absolutePath
+        tsConfigAbsolutePath
       );
       this.typescriptResolutionCache.set(
         cacheKey,
@@ -846,8 +1088,61 @@ export class TargetProjectLocator {
       packagePath,
       filePath
     );
+    // A node only the node_modules walk found must not stop the lookups that
+    // follow, which can find a workspace project
+    if (externalProject && this.lastNpmResolutionWasWalkOnly) {
+      return undefined;
+    }
 
     return externalProject;
+  }
+
+  // Outside classic resolution, TypeScript reads only the nearest package.json
+  // and the node_modules directories above a file to resolve a bare import, so
+  // the nearest directory with either decides it for the files below
+  private getTypescriptResolutionScope(
+    importExpr: string,
+    absoluteFilePath: string,
+    tsConfigPath: string
+  ): string {
+    // `dirname` and the walk below can disagree with TypeScript on a path with
+    // `..` or, on POSIX, a backslash, so such a path keeps its own entry
+    if (
+      normalize(absoluteFilePath) !== absoluteFilePath ||
+      (sep === '/' && absoluteFilePath.includes('\\'))
+    ) {
+      return absoluteFilePath;
+    }
+    const fileDir = dirname(absoluteFilePath);
+    if (
+      !bareImport.test(importExpr) ||
+      usesClassicModuleResolution(tsConfigPath)
+    ) {
+      return fileDir;
+    }
+    const visited: string[] = [];
+    let scope: string;
+    for (let dir = fileDir; ; dir = dirname(dir)) {
+      const cached = this.typescriptResolutionScopes.get(dir);
+      if (cached !== undefined) {
+        scope = cached;
+        break;
+      }
+      visited.push(dir);
+      if (
+        dir === workspaceRoot ||
+        dirname(dir) === dir ||
+        existsSync(join(dir, 'package.json')) ||
+        existsSync(join(dir, 'node_modules'))
+      ) {
+        scope = dir;
+        break;
+      }
+    }
+    for (const dir of visited) {
+      this.typescriptResolutionScopes.set(dir, scope);
+    }
+    return scope;
   }
 
   private resolveImportWithRequire(
@@ -896,7 +1191,10 @@ export class TargetProjectLocator {
       sourceFilePath,
       this.projectRootMappings
     );
-    const sourceProjectRoot = this.nodes[sourceProjectName]?.data.root ?? '.';
+    const sourceProjectRoot =
+      (sourceProjectName
+        ? this.nodes[sourceProjectName]?.data.root
+        : undefined) ?? '.';
 
     // tsc replaces the template with './' and normalizes against the config dir;
     // here the config dir is the source project root (workspace-relative).
@@ -930,7 +1228,58 @@ export class TargetProjectLocator {
 
   private findMatchingProjectFiles(file: string) {
     const project = findProjectForPath(file, this.projectRootMappings);
-    return this.nodes[project];
+    return project ? this.nodes[project] : undefined;
+  }
+
+  // Node's lookup from each new directory stats every node_modules folder up
+  // to the root, so importers share the read of their package lookup directory
+  private readPackageJson(
+    packageName: string,
+    relativeToDir: string,
+    manifestSource?: { nodeModulesWalk: boolean }
+  ): PackageJson | null {
+    const lookupDir = this.getPackageLookupDir(relativeToDir);
+    const key = `${packageName}__${lookupDir}`;
+    let read = this.packageJsonsByLookupDir.get(key);
+    if (!read) {
+      const source = { nodeModulesWalk: false };
+      const manifest = this.readPackageJsonFromDir(
+        packageName,
+        lookupDir,
+        source
+      );
+      read = { manifest, nodeModulesWalk: source.nodeModulesWalk };
+      this.packageJsonsByLookupDir.set(key, read);
+    }
+    if (read.nodeModulesWalk && manifestSource) {
+      manifestSource.nodeModulesWalk = true;
+    }
+    return read.manifest;
+  }
+
+  /**
+   * The nearest directory, from `dir` up, whose node_modules folder Node
+   * searches for a package. Node skips folders that don't exist and never
+   * searches `node_modules/node_modules`, so a package resolves the same from
+   * `dir` as from this directory, and importers in many directories share it.
+   */
+  private getPackageLookupDir(dir: string): string {
+    // Plug'n'Play resolves by the package that owns the directory
+    if (process.versions.pnp) {
+      return dir;
+    }
+    let lookupDir = this.packageLookupDirs.get(dir);
+    if (lookupDir === undefined) {
+      const parent = dirname(dir);
+      lookupDir =
+        parent === dir ||
+        (basename(dir) !== 'node_modules' &&
+          existsSync(join(dir, 'node_modules')))
+          ? dir
+          : this.getPackageLookupDir(parent);
+      this.packageLookupDirs.set(dir, lookupDir);
+    }
+    return lookupDir;
   }
 
   /**
@@ -947,9 +1296,10 @@ export class TargetProjectLocator {
    * `@stencil/core/internal`) is not that package. Prefer `node_modules/<name>/package.json`
    * — aliases keep that file's own name — and skip subpath manifests while walking up.
    */
-  private readPackageJson(
+  private readPackageJsonFromDir(
     packageName: string,
-    relativeToDir: string
+    relativeToDir: string,
+    manifestSource: { nodeModulesWalk: boolean }
   ): PackageJson | null {
     // Package specifiers use `/` on every OS. path.join() would use `\` on Windows.
     const packageJsonPath = resolveRelativeToDir(
@@ -975,6 +1325,68 @@ export class TargetProjectLocator {
       // Resolve the main entry point of the package
       const pathOfFileInPackage =
         packageJsonPath ?? resolveRelativeToDir(packageName, relativeToDir);
+      if (!pathOfFileInPackage) {
+        // An installed package can fail both lookups (exports hide them, or the
+        // entry file is missing). Read its manifest from node_modules instead.
+        for (let dir = relativeToDir; ; dir = dirname(dir)) {
+          const candidateDir = join(dir, 'node_modules', packageName);
+          const candidatePath = join(candidateDir, 'package.json');
+          // Node never looks in node_modules/node_modules
+          const isLookupDir = basename(dir) !== 'node_modules';
+          if (isLookupDir && !existsSync(candidatePath)) {
+            // Node can serve subpaths from a nearer copy without a manifest,
+            // so the copy further up is not known to be the one it loads
+            if (existsSync(candidateDir)) {
+              return null;
+            }
+          } else if (isLookupDir) {
+            // Keep a package whose real path stays in this node_modules or
+            // another one. Any other is a linked copy, not a registry package.
+            const realPackageDir = this.realPath(dirname(candidatePath));
+            const pathFromRealRoot = normalizePath(
+              relative(this.realPath(workspaceRoot), realPackageDir)
+            );
+            const outsideNodeModules = !isInNodeModules(pathFromRealRoot);
+            if (
+              outsideNodeModules &&
+              !isContainedRelativePath(
+                relative(
+                  this.realPath(join(dir, 'node_modules')),
+                  realPackageDir
+                )
+              )
+            ) {
+              return null;
+            }
+            const installed = this.readNodeModulesWalkManifest(
+              this.realPath(candidatePath)
+            );
+            // `clean()` throws on a version that is not a string, which
+            // would skip the lookup by name
+            if (!installed || typeof installed.version !== 'string') {
+              // Node loads the nearest copy, so an unusable manifest ends the walk
+              return null;
+            }
+            // A project's folder is not a registry copy, even when a symlinked
+            // node_modules holds it
+            const manifest =
+              outsideNodeModules &&
+              isContainedRelativePath(pathFromRealRoot) &&
+              this.findProjectHoldingLinkTarget(
+                join(workspaceRoot, pathFromRealRoot)
+              )
+                ? null
+                : installed;
+            if (manifest) {
+              manifestSource.nodeModulesWalk = true;
+            }
+            return manifest;
+          }
+          if (dir === dirname(dir)) {
+            return null;
+          }
+        }
+      }
       const installedPackageJsonPath = installedPackageJsonFromResolvedFile(
         pathOfFileInPackage,
         packageName
@@ -991,6 +1403,9 @@ export class TargetProjectLocator {
         }
       }
 
+      if (!pathOfFileInPackage) {
+        return null;
+      }
       let dir = dirname(pathOfFileInPackage);
 
       while (dir !== dirname(dir)) {
@@ -1034,6 +1449,35 @@ export class TargetProjectLocator {
     } catch {
       return null;
     }
+  }
+
+  // Importers in many directories reach one manifest, read once per build
+  private readNodeModulesWalkManifest(
+    packageJsonPath: string
+  ): PackageJson | null {
+    let manifest = this.nodeModulesWalkManifestsByPath.get(packageJsonPath);
+    if (manifest === undefined) {
+      try {
+        const parsedPackageJson: PackageJson = readJsonFile(packageJsonPath);
+        manifest =
+          parsedPackageJson.name && parsedPackageJson.version
+            ? parsedPackageJson
+            : null;
+      } catch {
+        manifest = null;
+      }
+      this.nodeModulesWalkManifestsByPath.set(packageJsonPath, manifest);
+    }
+    return manifest;
+  }
+
+  private realPath(path: string): string {
+    let realPath = this.realPaths.get(path);
+    if (realPath === undefined) {
+      realPath = realpathSync(path);
+      this.realPaths.set(path, realPath);
+    }
+    return realPath;
   }
 
   private readCompletePackageJson(

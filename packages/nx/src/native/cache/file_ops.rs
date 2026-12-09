@@ -1,12 +1,13 @@
 use std::cmp;
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::available_parallelism;
 use std::{fs, io};
 
 use fs_extra::error::ErrorKind;
+use itertools::Either;
 use rayon::prelude::*;
 use tracing::{debug, trace};
 
@@ -171,6 +172,58 @@ fn remove_path(path: &Path) -> io::Result<()> {
     }
 }
 
+#[derive(Default)]
+struct OutputMatch {
+    seen: bool,
+    is_directory: Option<bool>,
+}
+
+pub(super) fn outputs_to_copy<'a>(
+    source: &'a Path,
+    expanded: &'a [String],
+) -> impl Iterator<Item = &'a str> {
+    if expanded.len() < 2 {
+        return Either::Left(expanded.iter().map(String::as_str));
+    }
+
+    let paths = expanded.iter().map(|output| {
+        let path = Path::new(output);
+        path.strip_prefix(".").unwrap_or(path)
+    });
+    let mut matches: HashMap<&Path, OutputMatch> = paths
+        .clone()
+        .map(|path| (path, OutputMatch::default()))
+        .collect();
+
+    let filtered = expanded
+        .iter()
+        .zip(paths)
+        .filter_map(move |(output, path)| {
+            let output_match = matches.entry(path).or_default();
+            if output_match.seen {
+                return None;
+            }
+            output_match.seen = true;
+
+            // `..` can lead outside a directory that prefixes the path.
+            if path.components().any(|part| part == Component::ParentDir) {
+                return Some(output.as_str());
+            }
+
+            // Only a real source directory copies its children. Expansion does
+            // not list directories when exclusions apply, or descend into links.
+            let covered = path.ancestors().skip(1).any(|parent| {
+                matches.get_mut(parent).is_some_and(|entry| {
+                    *entry.is_directory.get_or_insert_with(|| {
+                        fs::symlink_metadata(source.join(parent)).is_ok_and(|meta| meta.is_dir())
+                    })
+                })
+            });
+            (!covered).then_some(output.as_str())
+        });
+    Either::Right(filtered)
+}
+
 /// Restore the given expanded outputs from `outputs_path` into `workspace_root`.
 /// Only the listed outputs are copied (never the whole cache dir) and each copy
 /// is confined to `workspace_root`, so a malicious artifact can't write beyond
@@ -207,7 +260,7 @@ pub fn copy_outputs_into_workspace(
 
     let mut size = 0;
     let mut written = vec![];
-    for output in expanded_outputs {
+    for output in outputs_to_copy(outputs_path, expanded_outputs) {
         let from = outputs_path.join(output);
         // Only restore entries the artifact actually contains.
         if fs::symlink_metadata(&from).is_err() {
@@ -246,10 +299,11 @@ pub fn copy_outputs_into_workspace(
     Ok((size, written))
 }
 
-/// The first link under `outputs_path` whose target does not stay strictly
-/// inside the root of the declared output it sits under. A glob's root is its
-/// literal directory; with only negated outputs it is `outputs_path` itself.
-pub(crate) fn find_link_leaving_output(
+/// The first link under a declared output in `outputs_path` whose target does
+/// not stay strictly inside the workspace `outputs_path` mirrors, or an output
+/// root that is itself a link. A glob's root is its literal directory; with
+/// only negated outputs it is `outputs_path` itself.
+pub(crate) fn find_link_leaving_workspace(
     outputs_path: &Path,
     outputs: &[String],
 ) -> io::Result<Option<PathBuf>> {
@@ -264,11 +318,19 @@ pub(crate) fn find_link_leaving_output(
         roots.push(String::new());
     }
     for root in roots {
+        let depth =
+            Path::new(&root)
+                .components()
+                .fold(0usize, |depth, component| match component {
+                    Component::Normal(_) => depth + 1,
+                    Component::ParentDir => depth.saturating_sub(1),
+                    _ => depth,
+                });
         let root: PathBuf = outputs_path.join(root).components().collect();
         match fs::symlink_metadata(&root) {
             Ok(meta) if meta.file_type().is_symlink() => return Ok(Some(root)),
             Ok(meta) if meta.file_type().is_dir() => {
-                if let Some(link) = find_link_leaving_dir(&root, 0)? {
+                if let Some(link) = find_link_leaving_workspace_below(&root, depth)? {
                     return Ok(Some(link));
                 }
             }
@@ -280,17 +342,17 @@ pub(crate) fn find_link_leaving_output(
     Ok(None)
 }
 
-/// `dir` sits `depth` real directories below its output root.
-fn find_link_leaving_dir(dir: &Path, depth: usize) -> io::Result<Option<PathBuf>> {
+/// `dir` sits `depth` directories below the workspace root.
+fn find_link_leaving_workspace_below(dir: &Path, depth: usize) -> io::Result<Option<PathBuf>> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let ty = entry.file_type()?;
         if ty.is_symlink() {
-            if !link_target_stays_inside(depth, &fs::read_link(entry.path())?) {
+            if !link_target_stays_in_workspace(depth, &fs::read_link(entry.path())?) {
                 return Ok(Some(entry.path()));
             }
         } else if ty.is_dir()
-            && let Some(link) = find_link_leaving_dir(&entry.path(), depth + 1)?
+            && let Some(link) = find_link_leaving_workspace_below(&entry.path(), depth + 1)?
         {
             return Ok(Some(link));
         }
@@ -298,12 +360,10 @@ fn find_link_leaving_dir(dir: &Path, depth: usize) -> io::Result<Option<PathBuf>
     Ok(None)
 }
 
-/// Whether `target`, read from a link `depth` directories below an output
-/// root, resolves strictly inside that root. A `..` after a named component
-/// is refused, because that component may itself be a link.
-fn link_target_stays_inside(mut depth: usize, target: &Path) -> bool {
-    use std::path::Component;
-
+/// Whether `target`, read from a link `depth` directories below the workspace
+/// root, resolves strictly inside the workspace. A `..` after a named
+/// component is refused, because that component may itself be a link.
+fn link_target_stays_in_workspace(mut depth: usize, target: &Path) -> bool {
     let mut named = false;
     for component in target.components() {
         match component {
@@ -341,9 +401,11 @@ fn symlink<P: AsRef<Path>, Q: AsRef<Path>>(original: P, link: Q) -> io::Result<(
     std::os::unix::fs::symlink(original, link)
 }
 
+// The stable route to WASI's symlink; `std::os::wasi::fs::symlink_path` is nightly-only.
 #[cfg(target_os = "wasi")]
+#[allow(deprecated)]
 fn symlink<P: AsRef<Path>, Q: AsRef<Path>>(original: P, link: Q) -> io::Result<()> {
-    std::os::wasi::fs::symlink_path(original, link)
+    std::fs::soft_link(original, link)
 }
 
 /// Removes an existing symlink at `path` if one exists.

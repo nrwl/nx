@@ -1,9 +1,12 @@
 import { ProjectGraph, ProjectGraphProjectNode } from '../config/project-graph';
 import {
-  getDependencyConfigs,
+  expandDependencyConfigSyntaxSugar,
+  getDependsOnEntries,
   getOutputs,
+  type NormalizedTargetDependencyConfig,
   interpolate,
   createTaskId,
+  normalizeDependencyConfigDefinition,
   removeTasksFromTaskGraph,
 } from './utils';
 import {
@@ -14,7 +17,7 @@ import { Task, TaskGraph, TaskGraphEdge } from '../config/task-graph';
 import { TargetDependencies } from '../config/nx-json';
 import { output } from '../utils/output';
 import { TargetDependencyConfig } from '../config/workspace-json-project-json';
-import { findCycles } from './task-graph-utils';
+import { AcyclicGraph, stronglyConnectedComponents } from './task-graph-utils';
 
 const DUMMY_TASK_TARGET = '__nx_dummy_task__';
 
@@ -55,14 +58,14 @@ export class ProcessTasks {
   processTasks(
     projectNames: string[],
     targets: string[],
-    configuration: string,
+    configuration: string | undefined,
     overrides: Record<string, unknown>,
     excludeTaskDependencies: boolean
   ): string[] {
     for (const projectName of projectNames) {
       for (const target of targets) {
         const project = this.projectGraph.nodes[projectName];
-        if (targets.length === 1 || project.data.targets[target]) {
+        if (targets.length === 1 || project.data.targets?.[target]) {
           const resolvedConfiguration = this.resolveConfiguration(
             project,
             target,
@@ -111,8 +114,7 @@ export class ProcessTasks {
       }
     }
 
-    filterDummyTasks(this.dependencies);
-    filterDummyTasks(this.continuousDependencies);
+    filterDummyTasks(this.dependencies, this.continuousDependencies);
 
     return Object.keys(this.tasks).filter(
       (d) =>
@@ -124,7 +126,7 @@ export class ProcessTasks {
   processTask(
     task: Task,
     projectUsedToDeriveDependencies: string,
-    configuration: string,
+    configuration: string | undefined,
     overrides: Record<string, unknown>
   ): void {
     const seenKey = `${task.id}-${projectUsedToDeriveDependencies}`;
@@ -133,88 +135,119 @@ export class ProcessTasks {
     }
     this.seen.add(seenKey);
 
-    const dependencyConfigs = getDependencyConfigs(
+    const dependsOn = getDependsOnEntries(
       { project: task.target.project, target: task.target.target },
       this.extraTargetDependencies,
-      this.projectGraph,
-      this.allTargetNames
+      this.projectGraph
     );
-    for (const dependencyConfig of dependencyConfigs) {
-      const taskOverrides = createTaskOverrides(
-        dependencyConfig,
-        overrides,
-        task,
-        this.projectGraph
+    for (const entry of dependsOn) {
+      const expandedEntry = expandDependencyConfigSyntaxSugar(
+        entry,
+        this.projectGraph,
+        task.target.project
       );
-      if (dependencyConfig.projects) {
-        this.processTasksForMultipleProjects(
+      const dependencyConfigs = normalizeDependencyConfigDefinition(
+        expandedEntry,
+        task.target.project,
+        this.projectGraph,
+        this.allTargetNames
+      );
+      let matchedTask = false;
+      for (const dependencyConfig of dependencyConfigs) {
+        const taskOverrides = createTaskOverrides(
           dependencyConfig,
-          configuration,
+          overrides,
           task,
-          taskOverrides,
-          overrides
+          this.projectGraph
         );
-      } else if (dependencyConfig.dependencies) {
-        this.processTasksForDependencies(
-          projectUsedToDeriveDependencies,
-          dependencyConfig,
-          configuration,
-          task,
-          taskOverrides,
-          overrides
-        );
-      } else {
-        this.processTasksForSingleProject(
-          task,
-          task.target.project,
-          dependencyConfig,
-          configuration,
-          taskOverrides,
-          overrides
-        );
+        if (dependencyConfig.projects) {
+          matchedTask =
+            this.processTasksForMultipleProjects(
+              dependencyConfig,
+              configuration,
+              task,
+              taskOverrides,
+              overrides
+            ) || matchedTask;
+        } else if (dependencyConfig.dependencies) {
+          this.processTasksForDependencies(
+            projectUsedToDeriveDependencies,
+            dependencyConfig,
+            configuration,
+            task,
+            taskOverrides,
+            overrides
+          );
+        } else {
+          this.processTasksForSingleProject(
+            task,
+            task.target.project,
+            dependencyConfig,
+            configuration,
+            taskOverrides,
+            overrides
+          );
+        }
+      }
+
+      // The parser fills in the current project for strings like "build:prod".
+      const namesProjects =
+        typeof entry === 'string'
+          ? !!expandedEntry.projects &&
+            entry.startsWith(`${expandedEntry.projects[0]}:`)
+          : entry.projects !== undefined;
+      const misconfigured = namesProjects
+        ? !matchedTask
+        : !expandedEntry.dependencies &&
+          expandedEntry.target.includes(':') &&
+          !dependencyConfigs.some((c) =>
+            this.allTargetNames.includes(c.target)
+          );
+      if (misconfigured) {
+        output.warn({
+          title: `\`dependsOn\` is misconfigured for ${task.target.project}:${task.target.target}`,
+          bodyLines: [
+            `${typeof entry === 'string' ? `"${entry}"` : JSON.stringify(entry)} does not match any task.`,
+          ],
+        });
       }
     }
   }
 
   private processTasksForMultipleProjects(
-    dependencyConfig: TargetDependencyConfig,
-    configuration: string,
+    dependencyConfig: NormalizedTargetDependencyConfig,
+    configuration: string | undefined,
     task: Task,
     taskOverrides:
       | Record<string, unknown>
       | { __overrides_unparsed__: string[] },
     overrides: Record<string, unknown>
-  ) {
-    if (dependencyConfig.projects.length === 0) {
-      output.warn({
-        title: `\`dependsOn\` is misconfigured for ${task.target.project}:${task.target.target}`,
-        bodyLines: [
-          `Project patterns "${dependencyConfig.projects}" does not match any projects.`,
-        ],
-      });
-    }
+  ): boolean {
+    let matchedTask = false;
     for (const projectName of dependencyConfig.projects) {
-      this.processTasksForSingleProject(
-        task,
-        projectName,
-        dependencyConfig,
-        configuration,
-        taskOverrides,
-        overrides
-      );
+      matchedTask =
+        this.processTasksForSingleProject(
+          task,
+          projectName,
+          dependencyConfig,
+          configuration,
+          taskOverrides,
+          overrides
+        ) || matchedTask;
     }
+    return matchedTask;
   }
 
   private processTasksForSingleProject(
     task: Task,
     projectName: string,
     dependencyConfig: TargetDependencyConfig,
-    configuration: string,
+    configuration: string | undefined,
     taskOverrides:
       | Record<string, unknown>
       | { __overrides_unparsed__: string[] },
     overrides: Record<string, unknown>
-  ) {
+  ): boolean {
     const selfProject = this.projectGraph.nodes[
       projectName
     ] as ProjectGraphProjectNode;
@@ -256,13 +289,15 @@ export class ProcessTasks {
           this.dependencies[task.id].push({ id: selfTaskId });
         }
       }
+      return true;
     }
+    return false;
   }
 
   private processTasksForDependencies(
     projectUsedToDeriveDependencies: string,
     dependencyConfig: TargetDependencyConfig,
-    configuration: string,
+    configuration: string | undefined,
     task: Task,
     taskOverrides:
       | Record<string, unknown>
@@ -300,13 +335,13 @@ export class ProcessTasks {
         );
 
         const depTargetConfiguration =
-          this.projectGraph.nodes[depProject.name].data.targets[
+          this.projectGraph.nodes[depProject.name].data.targets?.[
             dependencyConfig.target
           ];
 
         if (task.id !== depTargetId) {
           this.recordEdge(task, depTargetId, taskOverrides);
-          if (depTargetConfiguration.continuous) {
+          if (depTargetConfiguration?.continuous) {
             this.addContinuousEdge(task, depTargetId, dependencyConfig);
           } else {
             this.dependencies[task.id].push({ id: depTargetId });
@@ -393,13 +428,14 @@ export class ProcessTasks {
     resolvedConfiguration: string | undefined,
     overrides: Record<string, unknown>
   ): Task {
-    if (!project.data.targets[target]) {
+    const targetConfiguration = project.data.targets?.[target];
+    if (!targetConfiguration) {
       throw new Error(
         `Cannot find configuration for task ${project.name}:${target}`
       );
     }
 
-    if (!project.data.targets[target].executor) {
+    if (!targetConfiguration.executor) {
       throw new Error(
         `Target "${project.name}:${target}" does not have an executor configured`
       );
@@ -427,10 +463,10 @@ export class ProcessTasks {
         qualifiedTarget,
         interpolatedOverrides
       ),
-      cache: project.data.targets[target].cache ?? false,
-      parallelism: project.data.targets[target].parallelism ?? true,
-      continuous: project.data.targets[target].continuous ?? false,
-      ultracache: project.data.targets[target].ultracache,
+      cache: targetConfiguration.cache ?? false,
+      parallelism: targetConfiguration.parallelism ?? true,
+      continuous: targetConfiguration.continuous ?? false,
+      ultracache: targetConfiguration.ultracache,
     };
   }
 
@@ -442,13 +478,11 @@ export class ProcessTasks {
     const defaultConfiguration =
       project.data.targets?.[target]?.defaultConfiguration;
     configuration ??= defaultConfiguration;
-    const resolved = projectHasTargetAndConfiguration(
-      project,
-      target,
-      configuration
-    )
-      ? configuration
-      : defaultConfiguration;
+    const resolved =
+      configuration !== undefined &&
+      projectHasTargetAndConfiguration(project, target, configuration)
+        ? configuration
+        : defaultConfiguration;
     // `createTaskId` drops an empty configuration, so the target must too.
     return resolved || undefined;
   }
@@ -564,12 +598,12 @@ function buildTaskGraph(
   };
 }
 
-function interpolateOverrides<T = any>(
-  args: T,
+function interpolateOverrides(
+  args: Record<string, unknown>,
   projectName: string,
   project: any
-): T {
-  const interpolatedArgs: T = { ...args };
+): Record<string, unknown> {
+  const interpolatedArgs: Record<string, unknown> = { ...args };
   Object.entries(interpolatedArgs).forEach(([name, value]) => {
     interpolatedArgs[name] =
       typeof value === 'string'
@@ -621,24 +655,32 @@ function mergeEdges(edges: TaskGraphEdge[]): TaskGraphEdge[] {
 }
 
 /**
- * This function is used to filter out the dummy tasks from the dependencies
- * It will manipulate the dependencies object in place
+ * Filters the dummy tasks out of each dependencies map in place. Cycles are
+ * broken across all the maps together, as the task graph cycle check walks them.
  */
-export function filterDummyTasks(dependencies: {
-  [k: string]: TaskGraphEdge[];
-}) {
-  const cycles = findCycles({ dependencies });
-  for (const [key, deps] of Object.entries(dependencies)) {
-    if (!key.endsWith(DUMMY_TASK_TARGET)) {
-      const normalizedDeps = [];
-      for (const dep of deps) {
-        normalizedDeps.push(
-          ...getNonDummyDeps(dep, dependencies, cycles, new Set([key]))
-        );
-      }
+export function filterDummyTasks(...graphs: TaskGraph['dependencies'][]) {
+  dropEdgesClosingCycles(
+    graphs.map((dependencies) => ({
+      dependencies,
+      direct: resolveDummyTasks(dependencies),
+    }))
+  );
+}
 
-      dependencies[key] = mergeEdges(normalizedDeps);
+/**
+ * @returns the original dependency ids of each task that depended on a dummy task.
+ */
+function resolveDummyTasks(dependencies: TaskGraph['dependencies']) {
+  const direct = new Map<string, Set<string>>();
+  for (const [key, deps] of Object.entries(dependencies)) {
+    if (key.endsWith(DUMMY_TASK_TARGET)) continue;
+    if (deps.some((d) => d.id.endsWith(DUMMY_TASK_TARGET))) {
+      direct.set(key, new Set(deps.map((d) => d.id)));
     }
+    const seen = new Set([key]);
+    dependencies[key] = mergeEdges(
+      deps.flatMap((dep) => getNonDummyDeps(dep, dependencies, seen))
+    );
   }
 
   for (const key of Object.keys(dependencies)) {
@@ -646,39 +688,103 @@ export function filterDummyTasks(dependencies: {
       delete dependencies[key];
     }
   }
+  return direct;
 }
 
 /**
- * this function is used to get the non dummy dependencies of a task recursively
+ * Keeps each edge reached through dummy tasks unless it closes a cycle. Cycles
+ * made only of direct edges are left for the task graph cycle check.
  */
-export function getNonDummyDeps(
-  currentEdge: TaskGraphEdge,
-  dependencies: { [k: string]: TaskGraphEdge[] },
-  cycles?: Set<string>,
-  seen: Set<string> = new Set()
-): TaskGraphEdge[] {
-  const currentTask = currentEdge.id;
-  if (seen.has(currentTask)) {
-    return [];
-  }
-  if (currentTask.endsWith(DUMMY_TASK_TARGET)) {
-    seen.add(currentTask);
-    if (cycles?.has(currentTask)) {
-      return [];
+function dropEdgesClosingCycles(
+  graphs: {
+    dependencies: TaskGraph['dependencies'];
+    direct: Map<string, Set<string>>;
+  }[]
+) {
+  const union: TaskGraph['dependencies'] = {};
+  for (const { dependencies } of graphs) {
+    for (const [from, edges] of Object.entries(dependencies)) {
+      (union[from] ??= []).push(...edges);
     }
-    const deps = dependencies[currentTask] ?? [];
-    if (!Array.isArray(deps)) {
-      throw new Error(
-        `Expected dependencies of task ${currentTask} to be an array, but got ${typeof deps}`
+  }
+  const component = stronglyConnectedComponents(union);
+
+  const sources = new Set<string>();
+  for (const { dependencies, direct } of graphs) {
+    for (const [from, ids] of direct) {
+      const c = component.get(from);
+      if (
+        dependencies[from].some(
+          ({ id }) => !ids.has(id) && component.get(id) === c
+        )
+      ) {
+        sources.add(from);
+      }
+    }
+  }
+  if (!sources.size) return;
+
+  // A path between two tasks of one component never leaves it.
+  const touched = new Set([...sources].map((from) => component.get(from)));
+  const fixed: Record<string, string[]> = {};
+  for (const { dependencies, direct } of graphs) {
+    for (const from of Object.keys(dependencies)) {
+      const c = component.get(from);
+      if (!touched.has(c)) continue;
+      const ids = direct.get(from) ?? dependencies[from].map((d) => d.id);
+      for (const id of ids) {
+        if (component.get(id) === c) (fixed[from] ??= []).push(id);
+      }
+    }
+  }
+  // Sorted so the edges kept don't depend on which tasks the run started from.
+  const order = [...sources].sort();
+  const acyclic = new AcyclicGraph(fixed, order);
+  for (const from of order) {
+    const c = component.get(from);
+    for (const { dependencies, direct } of graphs) {
+      const ids = direct.get(from);
+      if (!ids) continue;
+      dependencies[from] = dependencies[from].filter(
+        ({ id }) =>
+          ids.has(id) || component.get(id) !== c || acyclic.addEdge(from, id)
       );
     }
-    // if not a cycle, recursively get the non dummy dependencies
-    return deps.flatMap((dep) =>
-      getNonDummyDeps(dep, dependencies, cycles, seen)
-    );
-  } else {
-    return [currentEdge];
   }
+}
+
+/**
+ * @returns the edges to non dummy tasks behind `currentEdge`, following dummy tasks until it reaches them
+ */
+function getNonDummyDeps(
+  currentEdge: TaskGraphEdge,
+  dependencies: TaskGraph['dependencies'],
+  seen: Set<string> = new Set()
+): TaskGraphEdge[] {
+  const found: TaskGraphEdge[] = [];
+  const stack = [{ edges: [currentEdge], next: 0 }];
+  while (stack.length) {
+    const frame = stack[stack.length - 1];
+    if (frame.next === frame.edges.length) {
+      stack.pop();
+      continue;
+    }
+    const edge = frame.edges[frame.next++];
+    if (seen.has(edge.id)) continue;
+    if (!edge.id.endsWith(DUMMY_TASK_TARGET)) {
+      found.push(edge);
+      continue;
+    }
+    seen.add(edge.id);
+    const deps = dependencies[edge.id] ?? [];
+    if (!Array.isArray(deps)) {
+      throw new Error(
+        `Expected dependencies of task ${edge.id} to be an array, but got ${typeof deps}`
+      );
+    }
+    stack.push({ edges: deps, next: 0 });
+  }
+  return found;
 }
 
 function createTaskOverrides(

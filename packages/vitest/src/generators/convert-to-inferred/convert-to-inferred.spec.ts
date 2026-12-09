@@ -106,6 +106,7 @@ function addProjectConfiguration(
     name: name,
     type: project.projectType === 'application' ? 'app' : 'lib',
     data: {
+      name,
       projectType: project.projectType,
       root: project.root,
       targets: project.targets,
@@ -206,6 +207,17 @@ function addE2eTarget(tree: Tree, projectName: string) {
   fs.createFileSync(`${project.root}/project.json`, JSON.stringify(project));
 }
 
+function writeE2eConfig(projectRoot: string) {
+  const configFile = `${projectRoot}/vitest.config.e2e.mts`;
+  const contents = `export default { test: { include: ['e2e/**/*.spec.ts'] } };`;
+  mockedConfigs[configFile] = {
+    build: {},
+    test: { include: ['e2e/**/*.spec.ts'] },
+  };
+  fs.createFileSync(configFile, contents);
+  return contents;
+}
+
 describe('@nx/vitest:convert-to-inferred', () => {
   let tree: Tree;
 
@@ -224,6 +236,77 @@ describe('@nx/vitest:convert-to-inferred', () => {
 
   afterEach(() => {
     fs.reset();
+  });
+
+  describe('configFiles', () => {
+    it('infers a target on another config file in the project root', async () => {
+      createTestProject(tree);
+      tree.write('myapp/vitest.config.e2e.mts', writeE2eConfig('myapp'));
+      const project = readProjectConfiguration(tree, 'myapp');
+      project.targets['e2e-test'] = {
+        executor: '@nx/vitest:test',
+        options: {
+          configFile: 'myapp/vitest.config.e2e.mts',
+          passWithNoTests: true,
+        },
+        configurations: {
+          ci: { configFile: 'myapp/vitest.config.e2e.mts', coverage: true },
+        },
+      };
+      updateProjectConfiguration(tree, 'myapp', project);
+      fs.createFileSync('myapp/project.json', JSON.stringify(project));
+
+      await convertToInferred(tree, { skipFormat: true });
+
+      expect(readNxJson(tree).plugins).toEqual([
+        {
+          plugin: '@nx/vitest',
+          options: {
+            testTargetName: 'test',
+            testMode: 'run',
+            cwd: 'workspaceRoot',
+            configFiles: { 'vitest.config.e2e.mts': 'e2e-test' },
+          },
+        },
+      ]);
+      expect(readProjectConfiguration(tree, 'myapp').targets).toEqual({
+        test: { options: { config: './vite.config.ts' } },
+        'e2e-test': {
+          options: { passWithNoTests: true },
+          configurations: { ci: { 'coverage.enabled': true } },
+        },
+      });
+    });
+
+    it('converts @nrwl/vitest:test targets', async () => {
+      createTestProject(tree);
+      tree.write('myapp/vitest.config.e2e.mts', writeE2eConfig('myapp'));
+      const project = readProjectConfiguration(tree, 'myapp');
+      project.targets.test.executor = '@nrwl/vitest:test';
+      project.targets['e2e-test'] = {
+        executor: '@nrwl/vitest:test',
+        options: { configFile: 'myapp/vitest.config.e2e.mts' },
+      };
+      updateProjectConfiguration(tree, 'myapp', project);
+      fs.createFileSync('myapp/project.json', JSON.stringify(project));
+
+      await convertToInferred(tree, { skipFormat: true });
+
+      expect(readNxJson(tree).plugins).toEqual([
+        {
+          plugin: '@nx/vitest',
+          options: {
+            testTargetName: 'test',
+            testMode: 'run',
+            cwd: 'workspaceRoot',
+            configFiles: { 'vitest.config.e2e.mts': 'e2e-test' },
+          },
+        },
+      ]);
+      expect(readProjectConfiguration(tree, 'myapp').targets).toEqual({
+        test: { options: { config: './vite.config.ts' } },
+      });
+    });
   });
 
   describe('--project', () => {
@@ -383,7 +466,11 @@ export default defineConfig({ root: __dirname });`;
           options: { testTargetName: 'test' },
         },
         expect.objectContaining({
-          options: { testTargetName: 'test', testMode: 'run' },
+          options: {
+            testTargetName: 'test',
+            testMode: 'run',
+            cwd: 'workspaceRoot',
+          },
         }),
       ]);
     });
@@ -413,6 +500,63 @@ export default defineConfig({ root: __dirname });`;
       );
       expect(testReg.include).toEqual([`${project1.root}/**/*`]);
       expect(unitReg.include).toEqual([`${project2.root}/**/*`]);
+    });
+
+    it('registers converted projects to run from the workspace root, apart from an existing registration', async () => {
+      const existing = createTestProject(tree, {
+        appRoot: 'existing',
+        appName: 'existing',
+      });
+      updateProjectConfiguration(tree, existing.name, {
+        ...existing,
+        targets: {},
+      });
+      const nxJson = readNxJson(tree);
+      nxJson.plugins = [
+        {
+          plugin: '@nx/vitest',
+          include: ['existing/**/*'],
+          options: { testTargetName: 'test' },
+        },
+      ];
+      updateNxJson(tree, nxJson);
+      createTestProject(tree);
+      createTestProject(tree, { appRoot: 'second', appName: 'second' });
+
+      await convertToInferred(tree, { skipFormat: true });
+
+      const vitestRegistrations = readNxJson(tree).plugins.filter(
+        (p): p is ExpandedPluginConfiguration<VitestPluginOptions> =>
+          typeof p !== 'string' && p.plugin === '@nx/vitest'
+      );
+      expect(vitestRegistrations).toHaveLength(2);
+      expect(vitestRegistrations[0]).toStrictEqual({
+        plugin: '@nx/vitest',
+        include: ['existing/**/*'],
+        options: { testTargetName: 'test' },
+      });
+      expect(vitestRegistrations[1].options).toMatchObject({
+        testTargetName: 'test',
+        cwd: 'workspaceRoot',
+      });
+      expect(vitestRegistrations[1].include).toEqual([
+        'myapp/**/*',
+        'second/**/*',
+      ]);
+    });
+
+    it('leaves a root project on the default cwd', async () => {
+      createTestProject(tree, { appRoot: '.', appName: 'root' });
+      mockedConfigs['vite.config.ts'] = mockedConfigs['./vite.config.ts'];
+
+      await convertToInferred(tree, { skipFormat: true });
+
+      const vitestRegistrations = readNxJson(tree).plugins.filter(
+        (p): p is ExpandedPluginConfiguration<VitestPluginOptions> =>
+          typeof p !== 'string' && p.plugin === '@nx/vitest'
+      );
+      expect(vitestRegistrations).toHaveLength(1);
+      expect(vitestRegistrations[0].options.cwd).toBeUndefined();
     });
 
     it('keeps non-inferred executor options on the migrated target', async () => {
@@ -453,6 +597,26 @@ export default defineConfig({ root: __dirname });`;
           },
         }
       `);
+    });
+
+    it('keeps a target-name default from reaching the converted target when the executor default applied before', async () => {
+      const nxJson = readNxJson(tree);
+      nxJson.targetDefaults = {
+        test: { cache: true, dependsOn: ['^build'] },
+        '@nx/vitest:test': { cache: true, inputs: ['default', '^production'] },
+      };
+      updateNxJson(tree, nxJson);
+      createTestProject(tree);
+
+      await convertToInferred(tree, { skipFormat: true });
+
+      expect(readNxJson(tree).targetDefaults.test).toEqual([
+        { cache: true, dependsOn: ['^build'] },
+        {
+          filter: { plugin: '@nx/vitest', projects: ['myapp'] },
+          dependsOn: [],
+        },
+      ]);
     });
   });
 });

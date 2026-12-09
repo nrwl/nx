@@ -31,6 +31,15 @@ export declare class ExternalObject<T> {
     [K: symbol]: T
   }
 }
+
+/**
+ * Which binding artifact the generated loader actually loaded: `'native'` for
+ * a native addon, otherwise the `platformArchABI` of the WASI flavor. Every
+ * flavor napi-rs can build is listed, because `NAPI_RS_NATIVE_LIBRARY_PATH`
+ * can point the loader at a WASI artifact this package does not build itself.
+ */
+export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
+
 export declare class AppLifeCycle {
   constructor(tasks: Array<Task>, initiatingTasks: Array<string>, runMode: RunMode, pinnedTasks: Array<string>, tuiCliArgs: TuiCliArgs, tuiConfig: TuiConfig, titleText: string, workspaceRoot: string, taskGraph: TaskGraph, readyDependencies: Record<string, Array<string>>, isCloudEnabled?: boolean | undefined | null)
   startCommand(threadCount?: number | undefined | null): void
@@ -47,7 +56,7 @@ export declare class AppLifeCycle {
   setTaskReadiness(taskId: string, readiness: TaskReadiness): void
   setTaskTiming(taskId: string, startTime: number, endTime: number): void
   registerForcedShutdownCallback(forcedShutdownCallback: (() => unknown)): void
-  __setCloudMessage(message: string): Promise<void>
+  __setCloudMessage(message: string): void
   setEstimatedTaskTimings(timings: Record<string, number>): void
   registerRunningBatch(batchId: string, batchInfo: BatchInfo): void
   appendBatchOutput(batchId: string, output: string): void
@@ -73,9 +82,25 @@ export declare class FileLock {
   locked: boolean
   constructor(lockFilePath: string)
   unlock(): void
+  /**
+   * Whether anybody holds the lock, the caller included. A free lock is
+   * briefly taken and released to answer.
+   */
   check(): boolean
   wait(): Promise<void>
+  /**
+   * Resolves `true` once nobody holds the lock, `false` if `timeoutMs` passes
+   * first. `Infinity` is `wait()`; negative or NaN throws synchronously.
+   * Leaves `locked` as it was.
+   */
+  waitTimeout(timeoutMs: number): Promise<boolean>
   lock(): void
+  /**
+   * `lock()` that gives up: `false` if the lock is still held after
+   * `timeoutMs`. `0` is a single attempt and `Infinity` is `lock()`;
+   * negative or NaN throws. As with `tryLock()`, `false` leaves `locked` true.
+   */
+  lockTimeout(timeoutMs: number): boolean
   /** Takes the lock without blocking; false means another handle holds it. */
   tryLock(): boolean
 }
@@ -114,9 +139,7 @@ export declare class HttpRemoteCache {
   store(hash: string, cacheDirectory: string, terminalOutput: string, code: number): Promise<boolean>
 }
 
-export declare class IgnoredIndexReader {
-
-}
+export declare class IgnoredIndexReader {}
 
 export declare class ImportResult {
   file: string
@@ -147,7 +170,7 @@ export declare class NxCache {
   /**
    * Restores and records a result fetched from a remote cache, returning
    * its terminal output as stored for replay. Returns `None`, discarding
-   * the artifact, when it holds a link that leaves the output it sits in.
+   * the artifact, when its outputs hold a link that leaves the workspace.
    */
   applyRemoteCacheResults(hash: string, result: CachedResult, outputs?: Array<string> | undefined | null): string | null
   /**
@@ -285,6 +308,11 @@ export declare class RustPseudoTerminal {
    * this makes it possible to be backwards compatible with the old implementation
    */
   fork(id: string, forkScript: string, pseudoIpcPath: string, commandDir: string | undefined | null, jsEnv: Record<string, string> | undefined | null, execArgv: Array<string> | undefined | null, quiet: boolean, commandLabel?: string | undefined | null): ChildProcess
+  /**
+   * Release the pty master and slave file descriptors. Idempotent, and a
+   * no-op while a command is still running.
+   */
+  shutdown(): void
 }
 
 export declare class TaskDetails {
@@ -307,9 +335,9 @@ export declare class TaskHasher {
    * Like `hash_plans`, but only for the plans the planner did not defer
    * (`HashPlans::deferred`: a task that reads another task's outputs, or a
    * disk-backed fileset whose directory contains, or sits inside, an
-   * upstream task's output). The rest are left out and hash once those
-   * tasks have run; their ids are absent from the result and need no entry
-   * in `per_task_envs`.
+   * upstream task's output, or one that hashes its absolute cwd). The rest
+   * are left out and hash where they run; their ids are absent from the
+   * result and need no entry in `per_task_envs`.
    */
   hashPlansUpfront(hashPlans: ExternalObject<Record<string, Array<HashInstruction>>>, perTaskEnvs: Record<string, Record<string, string>>, cwd: string, collectTaskInputs?: boolean | undefined | null): Record<string, HashDetails>
   /**
@@ -361,50 +389,37 @@ export declare class TaskInvocationTracker {
 }
 
 /**
- * One stored version of a commit's Ultracache configurations. Handed to the hash planner as-is.
- * A fresh import holds every entry; a handle reopened from storage reads
- * them per task as they are asked for and remembers them, so it costs the
- * tasks it plans rather than the workspace's whole set.
+ * One pinned version of a commit's configurations. Reads and caches only the
+ * requested tasks, their distinct input lists, and the globs those lists use.
  */
 export declare class UltracacheConfigurations {
   get commit(): string
   get resolution(): UltracacheConfigurationResolution
 }
 
-/**
- * The workspace database's Ultracache configurations. Each import is its own version,
- * keyed by commit and fetch time, so a run that pinned one keeps reading it
- * while a newer one is imported. Failures throw with a `code` JS maps to a
- * skip reason: `STORE_UNAVAILABLE`, `INVALID_RESPONSE` or `WRITE_FAILED`.
- */
+/** The workspace database's Ultracache configurations, pinned by commit and fetch time. */
 export declare class UltracacheConfigurationStore {
   constructor(db: ExternalObject<NxDbConnection>)
-  /**
-   * Stores the set the Nx Cloud client read for `requested_commit` as a new
-   * version, and returns it with every entry in hand.
-   */
+  /** Compatibility with consumers of the original native JSON importer. */
   import(options: UltracacheConfigurationImportOptions): UltracacheConfigurations
-  /**
-   * The newest stored set for `commit`, without touching the network;
-   * `null` when none is stored or its row cannot be read. Reads only the
-   * version's summary row.
-   */
+  /** Imports the older Cloud API one JS property at a time. */
+  importEntries(requestedCommit: string, configurations: Readonly<Record<string, { commit: string; inputs: readonly string[] }>>): UltracacheConfigurations
+  /** Verifies and imports the immutable manifest and its referenced objects. */
+  importFiles(requestedCommit: string, manifestPath: string, filesDirectory: string): UltracacheConfigurations
+  /** The newest stored set for this commit, reading only its summary. */
   get(commit: string): UltracacheConfigurations | null
-  /**
-   * Exactly the version of `commit` fetched at `fetched_at`; `null` when it
-   * is not stored or its row cannot be read.
-   */
+  /** The exact version handed to the worker by its coordinator. */
   getVersion(commit: string, fetchedAt: number): UltracacheConfigurations | null
 }
 
 export declare class WorkspaceContext {
-  workspaceRoot: string
   constructor(workspaceRoot: string, cacheDir: string, options?: WorkspaceContextOptions | undefined | null)
   /**
    * Loads the files the last walk recorded instead of walking. For a
    * process whose host already walked, such as a plugin worker.
    */
   static fromArchive(workspaceRoot: string, cacheDir: string, options?: WorkspaceContextOptions | undefined | null): WorkspaceContext
+  get workspaceRoot(): string
   /**
    * Bumped once per applied batch that changed anything. Equal values
    * mean equal files, so a consumer that remembers the value it computed
@@ -439,6 +454,11 @@ export declare class WorkspaceContext {
    * as the input globs.
    */
   multiGlob(globs: Array<string>, exclude?: Array<string> | undefined | null): Array<Array<string>>
+  /**
+   * The files each plugin's `createNodes` pattern, `include` and `exclude`
+   * select, one list per plugin in input order.
+   */
+  globPluginFiles(plugins: Array<PluginGlobs>): Array<Array<string>>
   hashFilesMatchingGlobs(globGroups: Array<Array<string>>): Array<string>
   hashFilesMatchingGlob(globs: Array<string>, exclude?: Array<string> | undefined | null): string
   /**
@@ -606,7 +626,7 @@ export interface BatchInfo {
 export declare const enum BatchStatus {
   Running = 'Running',
   Success = 'Success',
-  Failure = 'Failure'
+  Failure = 'Failure',
 }
 
 /** What `put` copied into the cache. */
@@ -740,7 +760,7 @@ export declare const enum EventType {
    * The kernel dropped events (e.g. an inotify queue overflow); per-path
    * events cannot be trusted complete and consumers must re-walk.
    */
-  rescan = 'rescan'
+  rescan = 'rescan',
 }
 
 /**
@@ -853,11 +873,30 @@ export declare function getHardcodedIgnorePatterns(): Array<string>
  */
 export declare function getMainWorktreeRoot(workspaceRoot: string): string | null
 
+/**
+ * Returns a JSON array of `{ name, durationMs }` objects, or `null` if
+ * profiling was not enabled. Called from the JS layer as it logs, and on exit.
+ *
+ * Draining: the returned spans are removed from the store, so a second call
+ * reports only what was recorded since the first. This keeps a long-lived
+ * process (e.g. the daemon) from growing the list without bound and stops
+ * repeat calls from double-reporting the same span.
+ *
+ * ```js
+ * // TypeScript
+ * import { getNativeTimings } from './native';
+ * const raw = getNativeTimings();
+ * const entries = raw ? JSON.parse(raw) : [];
+ * ```
+ */
+export declare function getNativeTimings(): string | null
+
 export declare function getTransformableOutputs(outputs: Array<string>): Array<string>
 
 /**
- * Tasks whose Ultracache configuration read another task's outputs: they
- * hash after their producers ran, because those files only exist then. Needs
+ * Tasks hashing unstable files whose Ultracache configuration read another
+ * task's outputs: they hash after their producers ran, because those files
+ * only exist then. Any other task hashes its tracked reads alone. Needs
  * no project graph, so the client can call it before the first hashing wave
  * on the daemon path.
  * Opted-out and custom-hasher tasks are not excluded: deferring a task that
@@ -890,7 +929,7 @@ export declare const enum GroupType {
   Daemon = 'Daemon',
   DaemonSubprocesses = 'DaemonSubprocesses',
   Task = 'Task',
-  Batch = 'Batch'
+  Batch = 'Batch',
 }
 
 export declare function hashArray(input: Array<string | undefined | null>): string
@@ -932,7 +971,7 @@ export interface HashInputs {
 /**
  * Initialize telemetry using a DB connection.
  * Gets/creates the session ID from the DB, stores the connection
- * for persisting session refreshes on flush, and returns the session ID
+ * for persisting session refreshes, and returns the session ID
  * so the caller can set it as an env var for child processes.
  * Used by CLI and daemon.
  */
@@ -942,8 +981,9 @@ export declare function initializeTelemetry(connection: ExternalObject<NxDbConne
  * Initialize telemetry with a pre-fetched session ID.
  * No DB connection — used by plugin workers that inherit the
  * session ID from their parent process via env var.
+ * `sampled_event_rate` is the rate the caller stamps on its sampled events.
  */
-export declare function initializeTelemetryWithSessionId(sessionId: string, workspaceId: string, userId: string | undefined | null, nxVersion: string, packageManagerName: string, packageManagerVersion: string | undefined | null, nodeVersion: string, osArch: string, osPlatform: string, osRelease: string, isCi: boolean, isNxCloud: boolean): void
+export declare function initializeTelemetryWithSessionId(sessionId: string, workspaceId: string, userId: string | undefined | null, nxVersion: string, packageManagerName: string, packageManagerVersion: string | undefined | null, nodeVersion: string, osArch: string, osPlatform: string, osRelease: string, isCi: boolean, isNxCloud: boolean, sampledEventRate: number): void
 
 /** A changed file that reached a task, and the input pattern it reached it by. */
 export interface InputMatch {
@@ -979,7 +1019,7 @@ export interface InvocationRecord {
   taskId: string
 }
 
-export const IS_WASM: boolean
+export declare const IS_WASM: boolean
 
 /**
  * Detects if the current process is being run by an AI agent.
@@ -1069,6 +1109,13 @@ export declare function matchGlobPaths(globs: Array<string>, paths: Array<string
  */
 export declare function matchOutputPaths(entries: Array<string>, paths: Array<string>): Array<boolean>
 
+/**
+ * The `files` that pass a plugin's `createNodes` pattern, `include` and
+ * `exclude`, in input order. Matches the way the project graph finds each
+ * plugin's config files.
+ */
+export declare function matchPluginFiles(files: Array<string>, globs: PluginGlobs): Array<string>
+
 /** Combined metadata for groups and processes */
 export interface Metadata {
   /** Group-level metadata */
@@ -1083,6 +1130,13 @@ export interface MetricsUpdate {
   processes: Array<ProcessMetrics>
   metadata: Metadata
 }
+
+/**
+ * `NX_NATIVE_EXPERIMENT=true` opts into native rewrites that are not the
+ * default yet. The only reader of the variable. It ignores WASM: a feature
+ * with no WASM build checks `IS_WASM` itself.
+ */
+export declare function nativeExperimentEnabled(): boolean
 
 /** Stripped version of the NxJson interface for use in rust */
 export interface NxJson {
@@ -1144,6 +1198,18 @@ export interface PerformanceSummaryPayload {
    * remote-cache CTA); empty when none apply.
    */
   links: Array<Link>
+}
+
+/** The globs that decide which files a plugin's `createNodes` receives. */
+export interface PluginGlobs {
+  /** The plugin's `createNodes` pattern. Omitted, every file passes it. */
+  pattern?: string
+  include?: Array<string>
+  exclude?: Array<string>
+  /** Names the plugin in pattern errors. */
+  name?: string
+  /** The plugin's position in `nx.json` `plugins`, for pattern errors. */
+  index?: number
 }
 
 /** Process metadata (static, doesn't change during process lifetime) */
@@ -1230,7 +1296,7 @@ export declare function restoreTerminal(): void
 
 export declare const enum RunMode {
   RunOne = 0,
-  RunMany = 1
+  RunMany = 1,
 }
 
 export interface RuntimeInput {
@@ -1299,7 +1365,7 @@ export declare const enum SupportedEditor {
   Cursor = 2,
   Windsurf = 3,
   JetBrains = 4,
-  Unknown = 5
+  Unknown = 5,
 }
 
 /**
@@ -1340,6 +1406,8 @@ export interface Target {
   options?: string
   configurations?: string
   parallelism?: boolean
+  /** The workspace project a local `@nx/*` executor loads from. */
+  executorProject?: string
 }
 
 /** A representation of the invocation of an Executor */
@@ -1438,7 +1506,7 @@ export interface TaskOutputs {
 export declare const enum TaskReadiness {
   Pending = 0,
   Ready = 1,
-  Failed = 2
+  Failed = 2,
 }
 
 /**
@@ -1472,7 +1540,7 @@ export declare const enum TaskStatus {
   NotStarted = 6,
   InProgress = 7,
   Shared = 8,
-  Stopped = 9
+  Stopped = 9,
 }
 
 export interface TaskTarget {
@@ -1507,6 +1575,11 @@ export interface TaskUltracacheSettings {
    * pattern to a directory instead of leading with `**`.
    */
   ignoreWrites?: Array<string>
+  /**
+   * Hash recorded reads of unstable files too: those `.gitignore` or
+   * `.nxignore` exclude, such as dependency outputs. Defaults to `true`.
+   */
+  includeUnstableFiles?: boolean
 }
 
 export interface TerminalOutputRecord {
@@ -1596,7 +1669,7 @@ export declare const enum UltracacheMode {
    */
   Error = 'error',
   /** Record nothing, so no report is produced and nothing is applied. */
-  Off = 'off'
+  Off = 'off',
 }
 
 export interface UltracacheReport {
@@ -1643,5 +1716,5 @@ export interface WorkspaceContextOptions {
 /** Public NAPI error codes that are for Node */
 export declare const enum WorkspaceErrors {
   ParseError = 'ParseError',
-  Generic = 'Generic'
+  Generic = 'Generic',
 }

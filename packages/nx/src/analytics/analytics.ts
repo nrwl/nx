@@ -12,14 +12,12 @@ import type {
   getEventDimensions as GetEventDimensionsType,
   EventDimensions,
 } from '../native';
-import {
-  getPackageManagerVersion,
-  detectPackageManager,
-} from '../utils/package-manager';
-import { parse } from 'semver';
+import parse = require('semver/functions/parse');
+import valid = require('semver/functions/valid');
 import * as os from 'os';
 import { createHash } from 'crypto';
 import { getCurrentMachineId } from '../utils/machine-id-cache';
+import { handleImport } from '../utils/handle-import';
 import { isCI } from '../utils/is-ci';
 import { generateWorkspaceId } from '../utils/workspace-id';
 import { getDbConnection } from '../utils/db-connection';
@@ -31,7 +29,7 @@ let flushTelemetry: typeof FlushTelemetryType;
 let trackEventNative: typeof TrackEventType;
 let trackPageViewNative: typeof TrackPageViewType;
 
-let getEventDimensions: typeof GetEventDimensionsType;
+let getEventDimensions: typeof GetEventDimensionsType | undefined;
 
 if (!IS_WASM) {
   const nativeModule = require('../native');
@@ -92,7 +90,7 @@ export async function startAnalytics() {
     // uid would collapse whole fleets into one GA "user" (and trip per-user
     // collection caps). GA falls back to cid = workspace for CI traffic.
     const userId = isCI() ? undefined : await getTelemetryUserId(workspaceId);
-    const packageManagerInfo = getPackageManagerInfo();
+    const packageManagerInfo = await getPackageManagerInfo();
 
     const nodeVersion = parse(process.version);
     const nodeVersionString = nodeVersion
@@ -117,7 +115,11 @@ export async function startAnalytics() {
 
     if (sessionId) {
       // Plugin worker path — reuse session ID from parent, no DB needed
-      initializeTelemetryWithSessionId(sessionId, ...commonArgs);
+      initializeTelemetryWithSessionId(
+        sessionId,
+        ...commonArgs,
+        PERF_SPAN_SAMPLE_RATE
+      );
     } else {
       // CLI/daemon path — get session from DB, set env var for children
       const dbConnection = getDbConnection();
@@ -145,6 +147,9 @@ export async function startAnalytics() {
 }
 
 export function reportNxAddCommand(packageName: string, version: string) {
+  if (!customDimensions) {
+    return;
+  }
   reportCommandRunEvent('add', {
     [customDimensions.packageName]: packageName,
     [customDimensions.packageVersion]: version,
@@ -152,6 +157,9 @@ export function reportNxAddCommand(packageName: string, version: string) {
 }
 
 export function reportNxGenerateCommand(generator: string) {
+  if (!customDimensions) {
+    return;
+  }
   reportCommandRunEvent('generate', {
     [customDimensions.generatorName]: generator,
   });
@@ -213,10 +221,7 @@ export function argsToQueryString(args: Record<string, any>): string {
   return params.toString();
 }
 
-function trackEvent(
-  eventName: string,
-  parameters?: Record<string, string | number | boolean>
-) {
+function trackEvent(eventName: string, parameters?: EventParameters) {
   if (_telemetryInitialized) {
     // Convert parameters to string map for Rust
     const stringParams: Record<string, string> = {};
@@ -269,18 +274,33 @@ export function flushAnalytics() {
     } catch (error) {
       // Failure to report analytics shouldn't crash the CLI
       if (process.env.NX_VERBOSE_LOGGING === 'true') {
-        console.log(`Failed to flush telemetry: ${error.message}`);
+        console.log(
+          `Failed to flush telemetry: ${error instanceof Error ? error.message : error}`
+        );
       }
     }
   }
 }
 
-function getPackageManagerInfo() {
-  const pm = detectPackageManager();
-  return {
-    name: pm,
-    version: getPackageManagerVersion(pm),
-  };
+async function getPackageManagerInfo() {
+  // Imported on use: a process with analytics off never needs the module.
+  const { detectPackageManager, getPackageManagerVersion } = await handleImport<
+    typeof import('../utils/package-manager')
+  >('../utils/package-manager.js', __dirname);
+  const name = detectPackageManager();
+  // `<pm> --version` is a process spawn. The package manager that launched nx
+  // already reported its version, and child nx processes inherit ours.
+  const version = (process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION ??=
+    getInvokingPackageManagerVersion(name) ?? getPackageManagerVersion(name));
+  return { name, version };
+}
+
+function getInvokingPackageManagerVersion(
+  packageManager: string
+): string | undefined {
+  const [invoker, version] =
+    process.env.npm_config_user_agent?.split(' ')[0].split('/') ?? [];
+  return invoker === packageManager && valid(version) ? version : undefined;
 }
 
 // Mix workspace id in: shared Docker images (Gitpod, Cypress, etc.) bake

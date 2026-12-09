@@ -1,6 +1,5 @@
 import { applyChangesToString, ChangeType, Tree } from '@nx/devkit';
 import type {
-  __String,
   CallExpression,
   ClassDeclaration,
   ImportDeclaration,
@@ -9,8 +8,9 @@ import type {
   SourceFile,
 } from 'typescript';
 import { ensureTypescript } from '@nx/js/internal';
+import type { TypescriptAst } from '@nx/devkit/internal';
 
-let tsModule: typeof import('typescript');
+let tsModule: TypescriptAst;
 
 export type ngModuleDecoratorProperty =
   | 'imports'
@@ -27,7 +27,10 @@ export function insertNgModuleProperty(
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
-  const contents = tree.read(modulePath).toString('utf-8');
+  const contents = tree.read(modulePath, 'utf-8');
+  if (contents === null) {
+    throw new Error(`Cannot find the file '${modulePath}'.`);
+  }
 
   const sourceFile = tsModule.createSourceFile(
     modulePath,
@@ -44,18 +47,30 @@ export function insertNgModuleProperty(
   }
 
   const ngModuleNamedImport = getNamedImport(coreImport, 'NgModule');
+  if (!ngModuleNamedImport) {
+    throw new Error(
+      `There is no "NgModule" import from "@angular/core" in ${modulePath}.`
+    );
+  }
 
-  const ngModuleName = ngModuleNamedImport.name.escapedText;
+  const ngModuleName = ngModuleNamedImport.name.text;
 
   const ngModuleClassDeclaration = findDecoratedClass(sourceFile, ngModuleName);
+  if (!ngModuleClassDeclaration) {
+    throw new Error(`There is no NgModule class in ${modulePath}.`);
+  }
 
-  const { getDecorators } = getTsEsLintTypeUtils();
-  const ngModuleDecorator = getDecorators(ngModuleClassDeclaration).find(
-    (decorator) =>
-      tsModule.isCallExpression(decorator.expression) &&
-      tsModule.isIdentifier(decorator.expression.expression) &&
-      decorator.expression.expression.escapedText === ngModuleName
-  );
+  const ngModuleDecorator = ngModuleClassDeclaration.modifiers
+    ?.filter(tsModule.isDecorator)
+    .find(
+      (decorator) =>
+        tsModule.isCallExpression(decorator.expression) &&
+        tsModule.isIdentifier(decorator.expression.expression) &&
+        decorator.expression.expression.text === ngModuleName
+    );
+  if (!ngModuleDecorator) {
+    throw new Error(`There is no NgModule decorator in ${modulePath}.`);
+  }
 
   const ngModuleCall = ngModuleDecorator.expression as CallExpression;
 
@@ -71,7 +86,7 @@ export function insertNgModuleProperty(
   } else {
     if (!tsModule.isObjectLiteralExpression(ngModuleCall.arguments[0])) {
       throw new Error(
-        `The NgModule options for ${ngModuleClassDeclaration.name.escapedText} in ${modulePath} is not an object literal`
+        `The NgModule options for ${ngModuleClassDeclaration.name?.text} in ${modulePath} is not an object literal`
       );
     }
 
@@ -98,7 +113,7 @@ export function insertNgModuleProperty(
     } else {
       if (!tsModule.isArrayLiteralExpression(typeProperty.initializer)) {
         throw new Error(
-          `The NgModule ${property} for ${ngModuleClassDeclaration.name.escapedText} in ${modulePath} is not an array literal`
+          `The NgModule ${property} for ${ngModuleClassDeclaration.name?.text} in ${modulePath} is not an array literal`
         );
       }
 
@@ -153,24 +168,25 @@ function getNamedImport(coreImport: ImportDeclaration, importName: string) {
     tsModule = ensureTypescript();
   }
 
-  if (!tsModule.isNamedImports(coreImport.importClause.namedBindings)) {
+  const namedBindings = coreImport.importClause?.namedBindings;
+  if (!namedBindings || !tsModule.isNamedImports(namedBindings)) {
     throw new Error(
       `The import from ${coreImport.moduleSpecifier} does not have named imports.`
     );
   }
 
-  return coreImport.importClause.namedBindings.elements.find((namedImport) =>
+  return namedBindings.elements.find((namedImport) =>
     namedImport.propertyName
       ? tsModule.isIdentifier(namedImport.propertyName) &&
-        namedImport.propertyName.escapedText === importName
+        namedImport.propertyName.text === importName
       : tsModule.isIdentifier(namedImport.name) &&
-        namedImport.name.escapedText === importName
+        namedImport.name.text === importName
   );
 }
 
 function findDecoratedClass(
   sourceFile: SourceFile,
-  ngModuleName: __String
+  ngModuleName: string
 ): ClassDeclaration | undefined {
   if (!tsModule) {
     tsModule = ensureTypescript();
@@ -179,16 +195,15 @@ function findDecoratedClass(
   const classDeclarations = sourceFile.statements.filter(
     tsModule.isClassDeclaration
   );
-  const { getDecorators } = getTsEsLintTypeUtils();
 
   return classDeclarations.find((declaration) => {
-    const decorators = getDecorators(declaration);
+    const decorators = declaration.modifiers?.filter(tsModule.isDecorator);
     if (decorators) {
       return decorators.some(
         (decorator) =>
           tsModule.isCallExpression(decorator.expression) &&
           tsModule.isIdentifier(decorator.expression.expression) &&
-          decorator.expression.expression.escapedText === ngModuleName
+          decorator.expression.expression.text === ngModuleName
       );
     }
     return undefined;
@@ -207,11 +222,6 @@ function findPropertyAssignment(
     (property) =>
       tsModule.isPropertyAssignment(property) &&
       tsModule.isIdentifier(property.name) &&
-      property.name.escapedText === propertyName
+      property.name.text === propertyName
   ) as PropertyAssignment;
-}
-
-let tsUtils;
-function getTsEsLintTypeUtils() {
-  return tsUtils ?? require('@typescript-eslint/type-utils');
 }

@@ -5,6 +5,7 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::native::glob::plugin_globs::{PluginGlobMatcher, PluginGlobs};
 use crate::native::glob::{build_glob_set, glob_files::glob_files};
 use crate::native::hasher::hash;
 use crate::native::project_graph::utils::{ProjectRootMappings, find_project_for_path};
@@ -28,7 +29,9 @@ use crate::native::workspace::files_archive::archive_modified_at;
 use crate::native::workspace::files_archive::{
     FilesArchive, NxFileHashes, read_files_archive, write_files_archive,
 };
-use crate::native::workspace::files_hashing::{full_files_hash, selective_files_hash};
+use crate::native::workspace::files_hashing::{
+    GatheredHashes, full_files_hash, selective_files_hash,
+};
 use crate::native::workspace::glob_hashing::{hash_glob_groups, needs_scan};
 use crate::native::workspace::ignored_index::{IgnoredIndex, IgnoredIndexReader};
 use crate::native::workspace::outputs_tracking::{OutputRecords, TaskOutputs};
@@ -65,7 +68,7 @@ pub struct WorkspaceContextOptions {
 
 #[napi]
 pub struct WorkspaceContext {
-    pub workspace_root: String,
+    workspace_root: String,
     workspace_root_path: PathBuf,
     /// Retained so a re-walk can re-gather through the same files archive the
     /// initial gather used, keeping the walk incremental.
@@ -188,24 +191,33 @@ fn hashes_to_files(hashes: NxFileHashes) -> Files {
 struct GatheredFiles {
     files: Files,
     ignore_files: Option<Vec<PathBuf>>,
+    gathered: GatheredHashes,
 }
 
+#[cfg(test)]
 impl From<Files> for GatheredFiles {
     fn from(files: Files) -> Self {
         GatheredFiles {
             files,
             ignore_files: None,
+            gathered: GatheredHashes::default(),
         }
     }
 }
 
-fn archive_to_files(archive: FilesArchive) -> Files {
-    let mut files: Vec<(PathBuf, String)> = archive
-        .iter()
-        .map(|(path, hash, _)| (PathBuf::from(path), hash.to_owned()))
-        .collect();
-    files.par_sort();
-    files.into_iter().collect()
+impl From<FilesArchive> for GatheredFiles {
+    fn from(archive: FilesArchive) -> Self {
+        let mut files: Vec<(PathBuf, String)> = archive
+            .iter()
+            .map(|(path, hash, _)| (PathBuf::from(path), hash.to_owned()))
+            .collect();
+        files.par_sort();
+        GatheredFiles {
+            files: files.into_iter().collect(),
+            ignore_files: None,
+            gathered: GatheredHashes::from_archive(&archive),
+        }
+    }
 }
 
 /// Produces this process's view of the workspace files while letting the
@@ -237,7 +249,7 @@ fn acquire_files(
 ) -> GatheredFiles {
     let gather = || gather_and_hash_files(workspace_root, cache_dir.to_owned(), find_ignore_files);
     let lock_path = Path::new(cache_dir).join(NX_FILES_LOCK);
-    let mut lock = match FileLock::new(lock_path.to_string_lossy().to_string()) {
+    let mut lock = match FileLock::new(lock_path.clone()) {
         Ok(lock) => lock,
         Err(e) => {
             trace!(
@@ -274,7 +286,7 @@ fn acquire_files(
                     "loaded {} files from the archive without walking",
                     archive.len()
                 );
-                return archive_to_files(archive).into();
+                return archive.into();
             }
         }
 
@@ -311,7 +323,7 @@ fn acquire_files(
                         "loaded {} files from the archive another process wrote",
                         archive.len()
                     );
-                    return archive_to_files(archive).into();
+                    return archive.into();
                 }
                 trace!("the other walk left no fresh archive, trying for the lock again");
                 if remaining().is_zero() {
@@ -477,6 +489,7 @@ fn gather_and_hash_files(
 
     write_files_archive(&cache_dir, &file_hashes);
 
+    let gathered = GatheredHashes::from_hashes(&file_hashes);
     // Drain the map rather than clone it: the path and hash strings move into
     // the map, so the list is never held twice.
     let files = hashes_to_files(file_hashes);
@@ -485,6 +498,7 @@ fn gather_and_hash_files(
     GatheredFiles {
         files,
         ignore_files,
+        gathered,
     }
 }
 
@@ -618,7 +632,7 @@ impl FileState {
             .then(|| read_files_archive(&cache_dir))
             .flatten()
         {
-            Some(archive) => archive_to_files(archive).into(),
+            Some(archive) => archive.into(),
             None => gather_and_hash_files(workspace_root, cache_dir.clone(), false),
         };
         trace!("{} files retrieved", files.files.len());
@@ -696,6 +710,7 @@ impl FileState {
                 outcomes.extend(diff_files(&state.files, &fresh.files));
             }
             state.files = fresh.files;
+            state.ignored.set_gathered(fresh.gathered);
             #[cfg(not(target_arch = "wasm32"))]
             if policy.is_some() {
                 state.policy = policy;
@@ -1385,6 +1400,13 @@ impl WorkspaceContext {
         }
     }
 
+    // A `&self` getter, not a pub field: napi field getters borrow exclusively,
+    // which throws while `ready()` holds its borrow.
+    #[napi(getter)]
+    pub fn workspace_root(&self) -> String {
+        self.workspace_root.clone()
+    }
+
     /// Bumped once per applied batch that changed anything. Equal values
     /// mean equal files, so a consumer that remembers the value it computed
     /// from can skip recomputing.
@@ -1501,6 +1523,33 @@ impl WorkspaceContext {
                 Ok(globbed_files.map(|file| file.file.to_owned()).collect())
             })
             .collect()
+    }
+
+    /// The files each plugin's `createNodes` pattern, `include` and `exclude`
+    /// select, one list per plugin in input order.
+    #[napi]
+    pub fn glob_plugin_files(&self, plugins: Vec<PluginGlobs>) -> napi::Result<Vec<Vec<String>>> {
+        let matchers = plugins
+            .iter()
+            .map(PluginGlobMatcher::new)
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        Ok(self
+            .with_current_files(|files| {
+                matchers
+                    .par_iter()
+                    .map(|matcher| {
+                        let candidates = match matcher.literal_prefix() {
+                            Some(directory) => Either::Left(get_child_files(directory, files)),
+                            None => Either::Right(files.iter()),
+                        };
+                        candidates
+                            .filter(|(path, _)| matcher.is_match(path))
+                            .map(|(path, _)| path.to_normalized_string())
+                            .collect()
+                    })
+                    .collect()
+            })
+            .unwrap_or_else(|| vec![Vec::new(); matchers.len()]))
     }
 
     #[napi]
@@ -1901,6 +1950,25 @@ mod tests {
         files_of(ctx).into_iter().map(|(f, _)| f).collect()
     }
 
+    #[cfg(unix)]
+    fn file_id(path: &std::path::Path) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).unwrap().ino()
+    }
+
+    /// `MetadataExt::file_index` is unstable, so ask the handle directly.
+    #[cfg(windows)]
+    fn file_id(path: &std::path::Path) -> u64 {
+        use std::os::windows::io::AsRawHandle;
+        use winapi::um::fileapi::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+
+        let file = std::fs::File::open(path).unwrap();
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) };
+        assert_ne!(ok, 0, "{}", std::io::Error::last_os_error());
+        (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow)
+    }
+
     #[test]
     fn glob_and_directory_reads_preserve_full_scan_results() {
         let temp = workspace_with(&[
@@ -2078,41 +2146,25 @@ mod tests {
         let cache = TempDir::new().unwrap();
 
         context(&temp, &cache).all_file_data();
-        let first = std::fs::metadata(archive_path(cache.path())).unwrap();
+        let first = file_id(&archive_path(cache.path()));
         context(&temp, &cache).all_file_data();
-        let second = std::fs::metadata(archive_path(cache.path())).unwrap();
+        let second = file_id(&archive_path(cache.path()));
 
         // A rename gives the path a new file; truncating in place would keep
         // the old one, and a reader could see it half-written.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            assert_ne!(first.ino(), second.ino());
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            assert_ne!(first.file_index(), second.file_index());
-        }
+        assert_ne!(first, second);
 
         let mut entries: Vec<String> = std::fs::read_dir(cache.path())
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
             .collect();
         entries.sort();
-        assert_eq!(entries, vec!["nx_files.lock", "nx_files_v2.nxt"]);
+        assert_eq!(entries, vec!["nx_files.lock", "nx_files_v3.nxt"]);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     fn hold_lock(cache: &TempDir) -> FileLock {
-        let mut holder = FileLock::new(
-            cache
-                .path()
-                .join(NX_FILES_LOCK)
-                .to_string_lossy()
-                .to_string(),
-        )
-        .unwrap();
+        let mut holder = FileLock::new(cache.path().join(NX_FILES_LOCK)).unwrap();
         holder.lock().unwrap();
         holder
     }
@@ -2212,11 +2264,7 @@ mod tests {
         // It waited the timeout out and then walked around the holder, which
         // still holds; it did not take the lock itself.
         assert!(started.elapsed() >= Duration::from_millis(200));
-        let lock_path = cache
-            .path()
-            .join(NX_FILES_LOCK)
-            .to_string_lossy()
-            .to_string();
+        let lock_path = cache.path().join(NX_FILES_LOCK);
         assert!(FileLock::new(lock_path).unwrap().locked);
     }
 
@@ -2400,6 +2448,45 @@ mod tests {
                 "multi_glob group {i} must be sorted regardless of file creation order"
             );
         }
+    }
+
+    #[test]
+    fn glob_plugin_files_matches_each_plugin_in_path_order() {
+        let temp = workspace_with(&[
+            "apps/web/src/main.ts",
+            "apps/api/src/z.ts",
+            "apps/api/src/a.ts",
+            "apps/api/project.json",
+            "libs/a/project.json",
+            "libs/a-e2e/project.json",
+            "project.json",
+        ]);
+        let cache = TempDir::new().unwrap();
+        let ctx = context(&temp, &cache);
+        let list = |l: &[&str]| Some(l.iter().map(|s| s.to_string()).collect());
+
+        let matched = ctx
+            .glob_plugin_files(vec![
+                PluginGlobs {
+                    pattern: Some("**/*.ts".into()),
+                    include: list(&["apps/api/src/*"]),
+                    ..Default::default()
+                },
+                PluginGlobs {
+                    pattern: Some("**/project.json".into()),
+                    exclude: list(&["**/*-e2e/**", "project.json"]),
+                    ..Default::default()
+                },
+            ])
+            .unwrap();
+
+        assert_eq!(
+            matched,
+            vec![
+                vec!["apps/api/src/a.ts", "apps/api/src/z.ts"],
+                vec!["apps/api/project.json", "libs/a/project.json"],
+            ]
+        );
     }
 
     /// Restoring a cached task output rewrites a file with identical bytes
@@ -3158,6 +3245,25 @@ mod tests {
         files.finish_walk(&root, &cache, gathered, true);
 
         assert_eq!(names_held_by(&files), vec![".gitignore", "a.ts"]);
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_walk_hands_the_hashes_it_gathered_to_the_index() {
+        let temp = workspace_with(&["a.ts", "b.ts"]);
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let cache_dir = TempDir::new().unwrap();
+        let cache = as_string(&cache_dir);
+        let ignored = Arc::new(IgnoredIndex::new(None));
+        let files = FileState::new(&root, false, Arc::clone(&ignored));
+
+        let gathered = gather_and_hash_files(&root, cache.clone(), false);
+        files.finish_walk(&root, &cache, gathered, true);
+        assert_eq!(ignored.gathered_len(), 2);
+
+        let archived = acquire_files(&root, &cache, true, Duration::from_secs(1), false);
+        assert!(archived.ignore_files.is_none(), "loaded from the archive");
+        assert_eq!(archived.gathered.len(), 2);
     }
 
     #[test]

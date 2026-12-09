@@ -9,8 +9,9 @@ import { addInitialRoutes } from '../../../utils/ast-utils';
 import { reactRouterDomVersion } from '../../../utils/versions';
 import { maybeJs } from '../../../utils/maybe-js';
 import { NormalizedSchema } from '../schema';
+import type { TypescriptAst } from '@nx/devkit/internal';
 
-let tsModule: typeof import('typescript');
+let tsModule: TypescriptAst;
 
 export function addRouting(host: Tree, options: NormalizedSchema) {
   if (!options.routing) {
@@ -31,6 +32,9 @@ export function addRouting(host: Tree, options: NormalizedSchema) {
     )
   );
   const appFileContent = host.read(appPath, 'utf-8');
+  if (appFileContent === null) {
+    throw new Error(`Could not find ${appPath}.`);
+  }
   const appSource = tsModule.createSourceFile(
     appPath,
     appFileContent,

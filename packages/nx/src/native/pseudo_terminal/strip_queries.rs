@@ -6,6 +6,12 @@
 //! reply gets echoed as garbage next to the run summary. OSC 52 clipboard
 //! sequences are stripped too.
 //!
+//! Sets of the modes that change what the terminal sends as input (mouse
+//! tracking, focus reporting, bracketed paste and win32-input-mode) are
+//! stripped as well. ConPTY sets focus reporting and win32-input-mode at the
+//! start of every task, and a replay that set them would leave the user's
+//! prompt receiving encoded keystrokes.
+//!
 //! Sequences are delimited the way terminals parse them: C0 controls inside a
 //! sequence leave it running, and ESC, CAN, SUB and UTF-8 encoded C1 controls
 //! end it. A removed sequence that would otherwise join the unfinished
@@ -20,12 +26,14 @@ const MAX_PENDING: usize = 8 * 1024;
 const CAN: u8 = 0x18;
 
 enum Classification {
-    /// A complete query sequence of this byte length — drop it.
-    Query(usize),
+    /// A complete sequence of this byte length to drop.
+    Remove(usize),
     /// A complete non-query sequence of this byte length — keep it.
     NotQuery(usize),
     /// A sequence of this byte length cut short by the next byte — keep it.
     Aborted(usize),
+    /// A complete sequence of this byte length to replace with these bytes.
+    Rewrite(usize, Vec<u8>),
     /// A sequence of this byte length ended by an encoded C1 control — keep
     /// it and follow it with CAN.
     Cut(usize),
@@ -94,7 +102,7 @@ impl QueryFilter {
                 continue;
             }
             match classify(&input[i..]) {
-                Classification::Query(len) => {
+                Classification::Remove(len) => {
                     open |= std::mem::take(&mut dcs);
                     cancel_if_open(&mut out, &mut open);
                     i += len;
@@ -103,6 +111,12 @@ impl QueryFilter {
                     out.extend_from_slice(&input[i..i + len]);
                     open = false;
                     dcs = matches!(introducer(&input[i..]), Ok((Kind::Dcs, _)));
+                    i += len;
+                }
+                Classification::Rewrite(len, bytes) => {
+                    out.extend_from_slice(&bytes);
+                    open = false;
+                    dcs = false;
                     i += len;
                 }
                 Classification::Aborted(len) => {
@@ -306,7 +320,10 @@ fn scan_is_clean(chunk: &[u8]) -> bool {
                 return false;
             }
             Classification::NotQuery(len) | Classification::Aborted(len) => i += len,
-            Classification::Query(_) | Classification::Cut(_) | Classification::Incomplete => {
+            Classification::Remove(_)
+            | Classification::Rewrite(..)
+            | Classification::Cut(_)
+            | Classification::Incomplete => {
                 return false;
             }
         }
@@ -361,7 +378,7 @@ fn introducer(s: &[u8]) -> Result<(Kind, usize), Classification> {
         b']' => Ok((Kind::Osc, i + 1)),
         b'P' => Ok((Kind::Dcs, i + 1)),
         // DECID, an old form of DA1
-        b'Z' => Err(Classification::Query(i + 1)),
+        b'Z' => Err(Classification::Remove(i + 1)),
         _ => Err(Classification::NotQuery(i + 1)),
     }
 }
@@ -453,11 +470,62 @@ fn classify_csi(s: &[u8], body: usize) -> Classification {
         .position(|b| (0x20..=0x2f).contains(b))
         .unwrap_or(seq.len());
     let (params, intermediates) = seq.split_at(split);
+    if final_byte == b'h'
+        && intermediates.is_empty()
+        && let Some(kept) = params.strip_prefix(b"?").and_then(without_input_modes)
+    {
+        if kept.is_empty() {
+            return Classification::Remove(len);
+        }
+        return Classification::Rewrite(len, rewrite_decset(&s[..i], &kept));
+    }
     if is_query_csi(params, intermediates, final_byte) {
-        Classification::Query(len)
+        Classification::Remove(len)
     } else {
         Classification::NotQuery(len)
     }
+}
+
+/// DECSET modes that change what the terminal sends as input: X10 and
+/// xterm mouse tracking with its encodings, focus reporting, bracketed paste
+/// and win32-input-mode.
+const INPUT_MODES: [u32; 12] = [
+    9, 1000, 1001, 1002, 1003, 1004, 1005, 1006, 1015, 1016, 2004, 9001,
+];
+
+/// The `;`-separated DECSET parameters `modes` without the input modes, or
+/// `None` when it names none.
+fn without_input_modes(modes: &[u8]) -> Option<Vec<u8>> {
+    let is_input_mode = |p: &&[u8]| {
+        let number = p.split(|b| *b == b':').next().unwrap_or_default();
+        std::str::from_utf8(number)
+            .ok()
+            .and_then(|n| n.parse::<u32>().ok())
+            .is_some_and(|n| INPUT_MODES.contains(&n))
+    };
+    let params: Vec<&[u8]> = modes.split(|b| *b == b';').collect();
+    if !params.iter().any(is_input_mode) {
+        return None;
+    }
+    let kept: Vec<&[u8]> = params.into_iter().filter(|p| !is_input_mode(p)).collect();
+    Some(kept.join(&b';'))
+}
+
+/// Rebuilds the DECSET sequence `seq` (its bytes before the final `h`) with
+/// only the `kept` modes. Terminals execute C0 controls inside a sequence as
+/// they meet them, so those move in front of it.
+fn rewrite_decset(seq: &[u8], kept: &[u8]) -> Vec<u8> {
+    let introducer: &[u8] = if seq[0] == 0xc2 {
+        &[0xc2, 0x9b]
+    } else {
+        b"\x1b["
+    };
+    let mut out: Vec<u8> = seq[1..].iter().copied().filter(|b| *b < 0x20).collect();
+    out.extend_from_slice(introducer);
+    out.push(b'?');
+    out.extend_from_slice(kept);
+    out.push(b'h');
+    out
 }
 
 /// Matches as loosely as terminals do: they read the first parameter with
@@ -503,7 +571,7 @@ fn string_end(s: &[u8], body: usize) -> Option<(usize, usize)> {
 
 fn classify_osc(s: &[u8], body: usize) -> Classification {
     match string_end(s, body) {
-        Some((end, len)) if osc_is_query(&s[body..end]) => Classification::Query(len),
+        Some((end, len)) if osc_is_query(&s[body..end]) => Classification::Remove(len),
         Some((end, len)) if end == len => Classification::Aborted(len),
         Some((_, len)) => Classification::NotQuery(len),
         None => Classification::Incomplete,
@@ -561,7 +629,7 @@ fn classify_dcs(s: &[u8], body: usize) -> Classification {
         return Classification::NotQuery(i + 1);
     }
     match string_end(s, i + 1) {
-        Some((_, len)) => Classification::Query(len),
+        Some((_, len)) => Classification::Remove(len),
         None => Classification::Incomplete,
     }
 }
@@ -860,6 +928,41 @@ mod tests {
             b"\x1bPtmux;\x1b\x18\x1b\\"
         );
         assert_eq!(strip("\u{a9} 2026".as_bytes()), "\u{a9} 2026".as_bytes());
+    }
+
+    #[test]
+    fn strips_the_input_modes_conpty_sets_at_startup() {
+        assert_eq!(
+            strip(b"\x1b[?9001h\x1b[?1004h\x1b]0;C:\\Windows\\system32\\cmd.exe\x07hi"),
+            b"\x1b]0;C:\\Windows\\system32\\cmd.exe\x07hi"
+        );
+    }
+
+    #[test]
+    fn strips_input_mode_sets_but_keeps_resets_and_other_modes() {
+        assert_eq!(
+            strip(b"a\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[?9h\x1b[?01004hb"),
+            b"ab"
+        );
+        assert_eq!(strip(b"\x1b[?1004;9001l"), b"\x1b[?1004;9001l");
+        let kept = b"\x1b[?25h\x1b[?1049h\x1b[1004h\x1b[?10040h";
+        assert_eq!(strip(kept), kept);
+    }
+
+    #[test]
+    fn rewrites_a_mode_set_that_mixes_input_and_other_modes() {
+        assert_eq!(strip(b"\x1b[?1049;1000;1006;25h"), b"\x1b[?1049;25h");
+        assert_eq!(strip(b"a\x1b[?1000;1006hb"), b"ab");
+        assert_eq!(strip(b"\x1b[?1004\x0d;25h"), b"\x0d\x1b[?25h");
+        assert_eq!(strip(b"\xc2\x9b?9001;25h"), b"\xc2\x9b?25h");
+    }
+
+    #[test]
+    fn strips_input_mode_sets_split_across_chunks() {
+        let mut f = QueryFilter::new();
+        assert_eq!(f.feed(b"a\x1b[?90").as_ref(), b"a");
+        assert_eq!(f.feed(b"01;25hb").as_ref(), b"\x1b[?25hb");
+        assert!(matches!(f.feed(b"\x1b[?1004h"), Cow::Owned(_)));
     }
 
     #[test]

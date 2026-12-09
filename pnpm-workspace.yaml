@@ -8,6 +8,9 @@ packages:
   - 'astro-docs'
   # examples/ contains standalone pnpm workspaces with their own lockfiles
   - 'packages/nx/native-packages/*'
+  # Agent tooling. A workspace package so `pnpm triage-tui` works and so the
+  # TUI's opentui/react deps stay out of the root dependency tree.
+  - '.claude/tools/triage-tui'
 # pnpm 11 defaults this to "install", so `pnpm run <script>` silently installs -
 # preinstall/postinstall included - when it thinks node_modules drifted. Nx runs
 # script targets through `pnpm run`, so that lands inside unrelated tasks.
@@ -36,7 +39,9 @@ overrides:
   '@xhmikosr/decompress@>=11.0.0 <11.1.4': '11.1.4'
   'piscina@>=4.0.0 <4.9.4': '4.9.4'
   'piscina@>=5.0.0 <5.3.2': '5.3.2'
-  websocket-driver: '^0.7.5'
+  # sockjs (webpack-dev-server 5) asks for websocket-driver ^0.7.4, below the
+  # fix for GHSA-v36f-rjg3-3v46.
+  websocket-driver: '^0.8.0'
   tar: '^7.5.22'
   seroval: '^1.6.2'
   proxy-addr: '^2.0.8'
@@ -68,6 +73,26 @@ overrides:
   '@nx/webpack@24.0.0-rc.1>mini-css-extract-plugin': 2.10.2
   '@nx/js@24.0.0-rc.1>source-map-support': 0.5.21
   karma-source-map-support@1.4.0>source-map-support: 0.5.21
+# Under pnpm's global virtual store, TypeScript only finds React types that are linked beside the package.
+packageExtensions:
+  '@headlessui/react':
+    peerDependencies:
+      '@types/react': '*'
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+  '@heroicons/react':
+    peerDependencies:
+      '@types/react': '*'
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+  '@nx/graph':
+    peerDependencies:
+      '@types/react': '*'
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
 onlyBuiltDependencies:
   - '@nestjs/core'
   - 'nx'
@@ -81,6 +106,7 @@ catalog:
   '@zkochan/js-yaml': '0.0.7'
   ajv: '^8.0.0'
   chalk: '^4.1.0'
+  esquery: '^1.7.0'
   gpt3-tokenizer: '^1.1.5'
   http-proxy-middleware: '^3.0.7'
   http-server: '^14.1.0'
@@ -98,30 +124,31 @@ catalog:
   tmp: '~0.2.7'
   tree-kill: '^1.2.2'
   verdaccio: '^6.3.2'
-  webpack: '5.111.0'
+  webpack: '5.112.2'
   webpack-dev-server: '5.2.4'
   which: '^3.0.1'
+  yaml: '^2.8.3'
   yargs: '^17.6.2'
   yargs-parser: '21.1.1'
 catalogs:
   angular:
-    '@angular-devkit/architect': '~0.2202.0'
-    '@angular-devkit/build-angular': '~22.2.0'
-    '@angular-devkit/core': '~22.2.0'
-    '@angular-devkit/schematics': '~22.2.0'
-    '@angular/build': '~22.2.0'
-    '@angular/cli': '~22.2.0'
-    '@angular/common': '~22.2.0'
-    '@angular/compiler': '~22.2.0'
-    '@angular/compiler-cli': '~22.2.0'
-    '@angular/core': '~22.2.0'
-    '@angular/localize': '~22.2.0'
-    '@angular/platform-browser': '~22.2.0'
-    '@angular/platform-server': '~22.2.0'
-    '@angular/router': '~22.2.0'
-    '@angular/ssr': '~22.2.0'
-    '@schematics/angular': '~22.2.0'
-    ng-packagr: '~22.2.0'
+    '@angular-devkit/architect': '~0.2203.0'
+    '@angular-devkit/build-angular': '~22.3.0'
+    '@angular-devkit/core': '~22.3.0'
+    '@angular-devkit/schematics': '~22.3.0'
+    '@angular/build': '~22.3.0'
+    '@angular/cli': '~22.3.0'
+    '@angular/common': '~22.3.0'
+    '@angular/compiler': '~22.3.0'
+    '@angular/compiler-cli': '~22.3.0'
+    '@angular/core': '~22.3.0'
+    '@angular/localize': '~22.3.0'
+    '@angular/platform-browser': '~22.3.0'
+    '@angular/platform-server': '~22.3.0'
+    '@angular/router': '~22.3.0'
+    '@angular/ssr': '~22.3.0'
+    '@schematics/angular': '~22.3.0'
+    ng-packagr: '~22.3.0'
     zone.js: '~0.16.2'
   angular-supported-versions:
     '@angular-devkit/build-angular': '>= 20.0.0 < 23.0.0'
@@ -148,7 +175,6 @@ catalogs:
     '@angular-eslint/eslint-plugin': '22.6.0'
     '@angular-eslint/eslint-plugin-template': '22.6.0'
     '@angular-eslint/template-parser': '22.6.0'
-    '@typescript-eslint/type-utils': '^8.58.0'
     '@typescript-eslint/utils': '8.73.0'
     angular-eslint: '22.6.0'
     eslint-config-prettier: '^10.0.0'
@@ -172,30 +198,30 @@ catalogs:
     '@swc/jest': '0.2.39'
     '@swc-contrib/mut-cjs-exports': '^14.3.0'
   nx:
-    '@nx/angular': '24.1.0-beta.2'
-    '@nx/cypress': '24.1.0-beta.2'
-    '@nx/devkit': '24.1.0-beta.2'
-    '@nx/dotnet': '24.1.0-beta.2'
-    '@nx/esbuild': '24.1.0-beta.2'
-    '@nx/eslint': '24.1.0-beta.2'
-    '@nx/eslint-plugin': '24.1.0-beta.2'
-    '@nx/gradle': '24.1.0-beta.2'
-    '@nx/jest': '24.1.0-beta.2'
-    '@nx/js': '24.1.0-beta.2'
-    '@nx/maven': '24.1.0-beta.2'
-    '@nx/next': '24.1.0-beta.2'
-    '@nx/oxlint': '24.1.0-beta.2'
-    '@nx/playwright': '24.1.0-beta.2'
-    '@nx/plugin': '24.1.0-beta.2'
-    '@nx/react': '24.1.0-beta.2'
-    '@nx/rsbuild': '24.1.0-beta.2'
-    '@nx/rspack': '24.1.0-beta.2'
-    '@nx/storybook': '24.1.0-beta.2'
-    '@nx/vite': '24.1.0-beta.2'
-    '@nx/vitest': '24.1.0-beta.2'
-    '@nx/web': '24.1.0-beta.2'
-    '@nx/webpack': '24.1.0-beta.2'
-    nx: '24.1.0-beta.2'
+    '@nx/angular': '24.2.0-beta.4'
+    '@nx/cypress': '24.2.0-beta.4'
+    '@nx/devkit': '24.2.0-beta.4'
+    '@nx/dotnet': '24.2.0-beta.4'
+    '@nx/esbuild': '24.2.0-beta.4'
+    '@nx/eslint': '24.2.0-beta.4'
+    '@nx/eslint-plugin': '24.2.0-beta.4'
+    '@nx/gradle': '24.2.0-beta.4'
+    '@nx/jest': '24.2.0-beta.4'
+    '@nx/js': '24.2.0-beta.4'
+    '@nx/maven': '24.2.0-beta.4'
+    '@nx/next': '24.2.0-beta.4'
+    '@nx/oxlint': '24.2.0-beta.4'
+    '@nx/playwright': '24.2.0-beta.4'
+    '@nx/plugin': '24.2.0-beta.4'
+    '@nx/react': '24.2.0-beta.4'
+    '@nx/rsbuild': '24.2.0-beta.4'
+    '@nx/rspack': '24.2.0-beta.4'
+    '@nx/storybook': '24.2.0-beta.4'
+    '@nx/vite': '24.2.0-beta.4'
+    '@nx/vitest': '24.2.0-beta.4'
+    '@nx/web': '24.2.0-beta.4'
+    '@nx/webpack': '24.2.0-beta.4'
+    nx: '24.2.0-beta.4'
   react:
     '@types/react': '18.3.1'
     '@types/react-dom': '18.3.1'
@@ -208,7 +234,6 @@ catalogs:
     '@rspack/plugin-react-refresh': '^2.0.0'
     ts-checker-rspack-plugin: '^1.3.0'
   typescript:
-    '@phenomnomnominal/tsquery': '~6.2.0'
     '@types/node': '^24.11.0'
     ts-node: '10.9.1'
     tsconfig-paths: '^4.1.2'
@@ -217,7 +242,7 @@ catalogs:
   swc:
     '@swc/core': '^1.15.8'
     '@swc/helpers': '0.5.18'
-    '@swc/cli': '0.8.1'
+    '@swc/cli': '0.8.2'
     '@swc-node/register': '^1.11.1'
   tailwind:
     '@tailwindcss/postcss': '^4.1.5'

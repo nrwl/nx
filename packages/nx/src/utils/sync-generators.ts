@@ -15,8 +15,8 @@ import {
   type Tree,
 } from '../generators/tree';
 import {
-  createProjectGraphAsync,
   readProjectsConfigurationFromProjectGraph,
+  reuseProjectGraphWhile,
 } from '../project-graph/project-graph';
 import { updateContextWithChangedFiles } from './workspace-context';
 import { workspaceRoot } from './workspace-root';
@@ -81,13 +81,14 @@ export class SyncError extends Error {
 }
 
 export async function getSyncGeneratorChanges(
-  generators: string[]
+  generators: string[],
+  projectGraph: ProjectGraph
 ): Promise<SyncGeneratorRunResult[]> {
   performance.mark('get-sync-generators-changes:start');
   let results: SyncGeneratorRunResult[];
 
   if (!daemonClient.enabled()) {
-    results = await runSyncGenerators(generators);
+    results = await runSyncGenerators(generators, projectGraph);
   } else {
     results = await daemonClient.getSyncGeneratorChanges(generators);
   }
@@ -144,6 +145,11 @@ export async function runSyncGenerator(
   try {
     performance.mark(`run-sync-generator:${generatorSpecifier}:start`);
     const { collection, generator } = parseGeneratorString(generatorSpecifier);
+    if (collection === undefined) {
+      throw new Error(
+        `The sync generator "${generatorSpecifier}" must be specified as "<collection>:<generator>".`
+      );
+    }
     const { implementationFactory } = getGeneratorInformation(
       collection,
       generator,
@@ -230,8 +236,11 @@ export function collectEnabledTaskSyncGeneratorsFromTaskGraph(
   );
 
   for (const { target } of Object.values(taskGraph.tasks)) {
-    const { syncGenerators } =
-      projectGraph.nodes[target.project].data.targets[target.target];
+    const targets = projectGraph.nodes[target.project].data.targets;
+    if (!targets) {
+      throw new Error(`Project "${target.project}" has no targets.`);
+    }
+    const { syncGenerators } = targets[target.target];
     if (!syncGenerators?.length) {
       continue;
     }
@@ -411,19 +420,22 @@ export function processSyncGeneratorResultErrors(
 }
 
 async function runSyncGenerators(
-  generators: string[]
+  generators: string[],
+  projectGraph: ProjectGraph
 ): Promise<SyncGeneratorRunResult[]> {
   const tree = new FsTree(workspaceRoot, false, 'running sync generators');
-  const projectGraph = await createProjectGraphAsync();
   const { projects } = readProjectsConfigurationFromProjectGraph(projectGraph);
 
-  const results: SyncGeneratorRunResult[] = [];
-  for (const generator of generators) {
-    const result = await runSyncGenerator(tree, generator, projects);
-    results.push(result);
-  }
+  // Generators only stage changes in the tree, so the graph stays current.
+  return reuseProjectGraphWhile(projectGraph, async () => {
+    const results: SyncGeneratorRunResult[] = [];
+    for (const generator of generators) {
+      const result = await runSyncGenerator(tree, generator, projects);
+      results.push(result);
+    }
 
-  return results;
+    return results;
+  });
 }
 
 async function flushSyncGeneratorChangesToDisk(
@@ -564,13 +576,16 @@ function errorToString(error: SerializableSimpleError, verbose: boolean) {
   }`;
 }
 
-function toSerializableError(error: Error): SerializableSimpleError {
-  return error instanceof SyncError
-    ? {
-        title: error.title,
-        bodyLines: error.bodyLines,
-        message: error.message,
-        stack: error.stack,
-      }
-    : { message: error.message, stack: error.stack };
+function toSerializableError(error: unknown): SerializableSimpleError {
+  if (error instanceof SyncError) {
+    return {
+      title: error.title,
+      bodyLines: error.bodyLines,
+      message: error.message,
+      stack: error.stack,
+    };
+  }
+  return error instanceof Error
+    ? { message: error.message, stack: error.stack }
+    : { message: String(error), stack: undefined };
 }

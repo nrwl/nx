@@ -13,10 +13,12 @@ pipelines:
 
             <% if(packageManager == 'pnpm'){ %>
             - npm install --prefix=$HOME/.local -g pnpm@11
+            - export PATH="$HOME/.local/bin:$PATH"
 
             <% } %>
             <% if(packageManager == 'bun'){ %>
             - npm install --prefix=$HOME/.local -g bun
+            - export PATH="$HOME/.local/bin:$PATH"
 
             <% } %>
             # This enables task distribution via Nx Cloud
@@ -27,7 +29,7 @@ pipelines:
             # - <%= packageManagerPreInstallPrefix %> nx-cloud start-workers
 
             - <%= packageManagerInstall %><% if(hasCypress){ %>
-            - <%= packageManagerPrefix %> cypress install<% } %><% if(hasPlaywright){ %>
+            - <%= packageManagerPrefix %> cypress install<% } %><% if(needsPlaywrightInstallStep){ %>
             - <%= packageManagerPrefix %> playwright install --with-deps<% } %>
 
 <% for (const command of commands) { %><% if (command.comments) { %><% for (const comment of command.comments) { %>
@@ -35,11 +37,15 @@ pipelines:
             - <%= command.command %><% } %><% } %>
 
   branches:
-    main:
+    <%= mainBranch %>:
       - step:
           name: 'Build and test affected apps on "<%= mainBranch %>" branch changes'
           script:
-            - export NX_BRANCH=$BITBUCKET_BRANCH
+            - export NX_BRANCH=$BITBUCKET_BRANCH<% if(packageManager == 'pnpm'){ %>
+            - npm install --prefix=$HOME/.local -g pnpm@11
+            - export PATH="$HOME/.local/bin:$PATH"<% } %><% if(packageManager == 'bun'){ %>
+            - npm install --prefix=$HOME/.local -g bun
+            - export PATH="$HOME/.local/bin:$PATH"<% } %>
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
             # Configure workers and task distribution in .nx/pipelines/ci.yaml
@@ -47,12 +53,6 @@ pipelines:
             <% if (connectedToCloud) { %>- <%= packageManagerPreInstallPrefix %> nx-cloud start-workers
             <% } else { %># Connect your workspace by running "nx connect" and uncomment this
             # - <%= packageManagerPreInstallPrefix %> nx-cloud start-workers
-            <% } %>
-            <% if(packageManager == 'pnpm'){ %>
-            - npm install --prefix=$HOME/.local -g pnpm@11
-            <% } %>
-            <% if(packageManager == 'bun'){ %>
-            - npm install --prefix=$HOME/.local -g bun
             <% } %>
             - <%= packageManagerInstall %>
 

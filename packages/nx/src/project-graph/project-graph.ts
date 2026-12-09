@@ -18,7 +18,7 @@ import {
 } from '../daemon/tmp-dir';
 import { FileLock, IS_WASM } from '../native';
 import { workspaceDataDirectory } from '../utils/cache-directory';
-import { getCallSites } from '../utils/call-sites';
+import { preventRecursionInGraphConstruction } from './prevent-recursion';
 import { DelayedSpinner } from '../utils/delayed-spinner';
 import { fileExists } from '../utils/fileutils';
 import { isSandbox } from '../utils/is-sandbox';
@@ -40,6 +40,7 @@ import {
   StaleProjectGraphCacheError,
 } from './error-types';
 import {
+  type FileMapCache,
   readFileMapCache,
   readProjectGraphCache,
   readSourceMapsCache,
@@ -56,6 +57,10 @@ import {
   retrieveWorkspaceFiles,
 } from './utils/retrieve-workspace-files';
 import { handleImport } from '../utils/handle-import';
+
+declare global {
+  var NX_GRAPH_CREATION: boolean | undefined;
+}
 
 /**
  * Synchronously reads the latest cached copy of the workspace's ProjectGraph.
@@ -106,21 +111,33 @@ export function readCachedProjectConfiguration(
   }
 }
 
+// Keyed by ProjectGraph reference — GC-friendly, no manual invalidation needed.
+const projectsConfigCache = new WeakMap<ProjectGraph, ProjectsConfigurations>();
+
 /**
  * Get the {@link ProjectsConfigurations} from the {@link ProjectGraph}
+ *
+ * The result is memoized on the ProjectGraph instance. During a single run the
+ * graph never changes, so repeated callers (e.g. one per task during hashing)
+ * share the same object without repeating the O(projects) conversion.
  */
 export function readProjectsConfigurationFromProjectGraph(
   projectGraph: ProjectGraph
 ): ProjectsConfigurations {
-  return {
-    projects: Object.fromEntries(
-      Object.entries(projectGraph.nodes).map(([project, { data }]) => [
-        project,
-        data,
-      ])
-    ),
-    version: 2,
-  };
+  let cached = projectsConfigCache.get(projectGraph);
+  if (!cached) {
+    cached = {
+      projects: Object.fromEntries(
+        Object.entries(projectGraph.nodes).map(([project, { data }]) => [
+          project,
+          data,
+        ])
+      ),
+      version: 2,
+    };
+    projectsConfigCache.set(projectGraph, cached);
+  }
+  return cached;
 }
 
 export async function buildProjectGraphAndSourceMapsWithoutDaemon() {
@@ -134,7 +151,7 @@ export async function buildProjectGraphAndSourceMapsWithoutDaemon() {
 
   performance.mark('retrieve-project-configurations:start');
   let configurationResult: ConfigurationResult;
-  let projectConfigurationsError: ProjectConfigurationsError;
+  let projectConfigurationsError: ProjectConfigurationsError | undefined;
   const separatedPlugins = await getPluginsSeparated(nxJson);
   const plugins = separatedPlugins.specifiedPlugins.concat(
     separatedPlugins.defaultPlugins
@@ -166,10 +183,11 @@ export async function buildProjectGraphAndSourceMapsWithoutDaemon() {
 
   const cacheEnabled = process.env.NX_CACHE_PROJECT_GRAPH !== 'false';
   performance.mark('build-project-graph-using-project-file-map:start');
-  let projectGraphError: AggregateProjectGraphError;
-  let projectGraphResult: Awaited<
-    ReturnType<typeof buildProjectGraphUsingProjectFileMap>
-  >;
+  let projectGraphError: AggregateProjectGraphError | undefined;
+  let projectGraphResult: {
+    projectGraph: ProjectGraph;
+    projectFileMapCache: FileMapCache | null;
+  };
   try {
     projectGraphResult = await buildProjectGraphUsingProjectFileMap(
       projects,
@@ -227,12 +245,20 @@ export async function buildProjectGraphAndSourceMapsWithoutDaemon() {
   }
 }
 
-export function handleProjectGraphError(opts: { exitOnError: boolean }, e) {
+export function handleProjectGraphError(
+  opts: { exitOnError: boolean },
+  e: unknown
+): never {
   if (opts.exitOnError) {
     const isVerbose = process.env.NX_VERBOSE_LOGGING === 'true';
     if (e instanceof ProjectGraphError) {
       output.error(formatProjectGraphError(e, isVerbose));
-    } else if (typeof e.message === 'string') {
+    } else if (
+      typeof e === 'object' &&
+      e !== null &&
+      'message' in e &&
+      typeof e.message === 'string'
+    ) {
       const lines = e.message.split('\n');
       output.error({
         title: lines[0],
@@ -271,6 +297,25 @@ async function readCachedGraphAndHydrateFileMap(minimumComputedAt?: number) {
   return graph;
 }
 
+let projectGraphToReuse: ProjectGraph | undefined;
+
+/**
+ * Makes `createProjectGraphAsync` return `projectGraph` while `fn` runs. Only
+ * for a caller that knows the workspace cannot change under `fn`.
+ */
+export async function reuseProjectGraphWhile<T>(
+  projectGraph: ProjectGraph,
+  fn: () => Promise<T>
+): Promise<T> {
+  const previous = projectGraphToReuse;
+  projectGraphToReuse = projectGraph;
+  try {
+    return await fn();
+  } finally {
+    projectGraphToReuse = previous;
+  }
+}
+
 /**
  * Computes and returns a ProjectGraph.
  *
@@ -298,6 +343,10 @@ export async function createProjectGraphAsync(
     resetDaemonClient: false,
   }
 ): Promise<ProjectGraph> {
+  if (projectGraphToReuse) {
+    return projectGraphToReuse;
+  }
+
   if (process.env.NX_FORCE_REUSE_CACHED_GRAPH === 'true') {
     try {
       // If no cached graph is found, we will fall through to the normal flow
@@ -354,6 +403,7 @@ export async function createProjectGraphAndSourceMapsAsync(
   }
 
   if (!daemonClient.enabled()) {
+    daemonClient.warnIfDisabledByMarker();
     const lock = !IS_WASM
       ? new FileLock(join(workspaceDataDirectory, 'project-graph.lock'))
       : null;
@@ -423,7 +473,7 @@ export async function createProjectGraphAndSourceMapsAsync(
     } catch (e) {
       handleProjectGraphError(opts, e);
     } finally {
-      if (holdingLock) {
+      if (lock && holdingLock) {
         lock.unlock();
       }
     }
@@ -447,43 +497,73 @@ export async function createProjectGraphAndSourceMapsAsync(
       });
       return projectGraphAndSourceMaps;
     } catch (e) {
-      if (e.message && e.message.indexOf('inotify_add_watch') > -1) {
+      const message =
+        typeof e === 'object' &&
+        e !== null &&
+        'message' in e &&
+        typeof e.message === 'string'
+          ? e.message
+          : undefined;
+      if (message && message.indexOf('inotify_add_watch') > -1) {
         // common errors with the daemon due to OS settings (cannot watch all the files available)
         output.note({
           title: `Unable to start Nx Daemon due to the limited amount of inotify watches, continuing without the daemon.`,
           bodyLines: [
             'For more information read: https://askubuntu.com/questions/1088272/inotify-add-watch-failed-no-space-left-on-device',
-            'Nx Daemon is going to be disabled until you run "nx reset".',
+            daemonDisabledNotice(false),
           ],
         });
-        markDaemonAsDisabled(e.message);
+        disableDaemonForThisProcess(message);
+        markDaemonAsDisabled(message);
+        daemonClient.reset();
         return buildProjectGraphAndSourceMapsWithoutDaemon();
       }
 
-      if (e.daemonPermissionError) {
-        // Deliberately not disabled: unlike the inotify limit above, a socket
-        // owned by someone else stops being there when it is removed or the
-        // machine reboots, and disabling until `nx reset` would outlive the
+      if (
+        message !== undefined &&
+        typeof e === 'object' &&
+        e !== null &&
+        'daemonPermissionError' in e &&
+        e.daemonPermissionError
+      ) {
+        // Disabled for this process only: unlike the inotify limit above, a
+        // socket owned by someone else stops being there when it is removed or
+        // the machine reboots, and disabling until `nx reset` would outlive the
         // cause and hide the fix from anyone who followed the advice.
-        // The first line carries the errno, and it is the one token that tells
-        // the two causes apart: EACCES is a socket owned by someone else (delete
-        // it), EPERM is a sandbox refusing the connect syscall (allow unix
-        // sockets under the Nx socket root). The message hedges between exactly
-        // those two because it cannot tell them apart, and this branch does not
-        // call writeDaemonLogs, so dropping the line loses the errno for good.
-        const [summary, ...details] = e.message.split('\n');
-        output.note({
+        // Keep the message's first line: it carries the errno, and this branch
+        // does not call writeDaemonLogs, so dropping it loses the errno for good.
+        const [summary, ...details] = message.split('\n');
+        // On stderr: the command's own output, such as `show projects --json`,
+        // follows on stdout
+        output.warn({
           title: `${summary} Continuing without the daemon.`,
           // The blank line after the summary separates paragraphs when the
           // message is printed as one blob; as bodyLines it is a leading gap.
           bodyLines: details[0] === '' ? details.slice(1) : details,
         });
+        // Otherwise the daemonless build's own daemon calls start the daemon
+        // again and hit the same refusal. The reset clears the memoized
+        // `enabled()` so the disable is read.
+        disableDaemonForThisProcess(message);
+        daemonClient.reset();
         return buildProjectGraphAndSourceMapsWithoutDaemon();
       }
 
-      if (e.internalDaemonError) {
-        const errorLogFile = writeDaemonLogs(e.message);
+      if (
+        message !== undefined &&
+        typeof e === 'object' &&
+        e !== null &&
+        'internalDaemonError' in e &&
+        e.internalDaemonError
+      ) {
+        const errorLogFile = writeDaemonLogs(message);
         const sandboxed = isSandbox();
+        // A sandbox refusal describes the environment and a transient failure
+        // describes one moment. The on-disk marker would outlive both, since
+        // only `nx reset` clears it.
+        const forThisProcessOnly =
+          sandboxed ||
+          ('transientDaemonError' in e && e.transientDaemonError === true);
         output.warn({
           title: `Nx Daemon was not able to compute the project graph.`,
           bodyLines: [
@@ -494,25 +574,18 @@ export async function createProjectGraphAndSourceMapsAsync(
             // either way.
             ...(sandboxed ? sandboxSocketHint() : []),
             `Please file an issue at https://github.com/nrwl/nx`,
-            sandboxed
-              ? 'Nx Daemon is disabled for this command.'
-              : 'Nx Daemon is going to be disabled until you run "nx reset".',
+            daemonDisabledNotice(forThisProcessOnly),
           ],
         });
-        // A sandbox refusal describes the environment, not the workspace. The
-        // on-disk marker would follow the checkout into an ordinary terminal
-        // and survive the user fixing their allowlist, since only `nx reset`
-        // clears it.
-        if (sandboxed) {
-          disableDaemonForThisProcess(e.message);
-        } else {
-          markDaemonAsDisabled(e.message);
+        // The marker alone does not stop this process: NX_DAEMON=true overrides it.
+        disableDaemonForThisProcess(message);
+        if (!forThisProcessOnly) {
+          markDaemonAsDisabled(message);
         }
-        // Both writes are only read through `isDaemonDisabled()`, which
-        // `enabled()` consults once and then memoizes. Without clearing that,
-        // every later daemon consumer in this process — task hashing, workspace
-        // context, sync generators — starts the daemon again and waits out the
-        // full connect budget, under a warning saying it is off.
+        // `enabled()` memoizes its answer. Without clearing that, every later
+        // daemon consumer in this process — task hashing, workspace context,
+        // sync generators — starts the daemon again and waits out the full
+        // connect budget, under a warning saying it is off.
         daemonClient.reset();
         return buildProjectGraphAndSourceMapsWithoutDaemon();
       }
@@ -526,56 +599,9 @@ export async function createProjectGraphAndSourceMapsAsync(
   }
 }
 
-export function preventRecursionInGraphConstruction() {
-  const allFrames = getCallSites();
-
-  // Find the first occurrence of buildProjectGraphAndSourceMapsWithoutDaemon in the call stack.
-  // This represents the current invocation and should be skipped for the recursion check.
-  const firstOccurrenceIndex = allFrames.findIndex(
-    (f) =>
-      f.getFunctionName() === buildProjectGraphAndSourceMapsWithoutDaemon.name
-  );
-
-  let stackframes: NodeJS.CallSite[];
-
-  if (firstOccurrenceIndex !== -1) {
-    // Skip the current invocation frame and any consecutive frames with the same function name.
-    // Some runtimes (e.g. Bun) include extra async frames for the same call, which would
-    // otherwise cause a false positive loop detection.
-    let startIndex = firstOccurrenceIndex + 1;
-    while (
-      startIndex < allFrames.length &&
-      allFrames[startIndex].getFunctionName() ===
-        buildProjectGraphAndSourceMapsWithoutDaemon.name
-    ) {
-      startIndex++;
-    }
-    stackframes = allFrames.slice(startIndex);
-  } else {
-    // If buildProjectGraphAndSourceMapsWithoutDaemon is not in the stack (e.g., when called
-    // from daemon client), fall back to the original slice(2) behavior.
-    // preventRecursionInGraphConstruction -> callee -> ...
-    stackframes = allFrames.slice(2);
-  }
-
-  if (
-    stackframes.some((f) => {
-      const functionName = f.getFunctionName();
-      const fileName = f.getFileName() || '';
-      return (
-        functionName === buildProjectGraphAndSourceMapsWithoutDaemon.name ||
-        (['createNodes', 'createDependencies', 'createMetadata'].includes(
-          functionName || ''
-        ) &&
-          fileName.endsWith('plugin-worker.js'))
-      );
-    })
-  ) {
-    throw new Error(
-      `Project graph construction cannot be performed due to a loop detected in the call stack. This can happen if 'createProjectGraphAsync' is called directly or indirectly during project graph construction.\n` +
-        'To avoid this, you can add a check against "global.NX_GRAPH_CREATION" before calling "createProjectGraphAsync".\n' +
-        'Call stack:\n' +
-        stackframes.join('\n')
-    );
-  }
+// NX_DAEMON=true overrides the marker, so the next command uses the daemon again.
+function daemonDisabledNotice(forThisProcessOnly: boolean) {
+  return forThisProcessOnly || process.env.NX_DAEMON === 'true'
+    ? 'Nx Daemon is disabled for this command.'
+    : 'Nx Daemon is going to be disabled until you run "nx reset".';
 }

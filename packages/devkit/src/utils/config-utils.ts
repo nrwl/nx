@@ -96,7 +96,8 @@ async function loadTypeScriptModule(
   // Both .ts and .mts go through loadTsFile first. Node 22.12+ supports
   // require() of synchronous ESM by default, and loadTsFile's lazy fallback
   // covers swc/ts-node + tsconfig-paths registration when needed (swc-node
-  // hooks .cts/.mts/.ts via Module._extensions). Async-only ESM modules
+  // hooks .cts/.mts/.ts via Module._extensions). With TypeScript >= 7.1 it
+  // skips swc/ts-node. Async-only ESM modules
   // (top-level await) throw ERR_REQUIRE_ASYNC_MODULE and fall through to
   // dynamic import(). ERR_REQUIRE_ESM is the legacy code for the same case,
   // kept for older Node lines.
@@ -141,7 +142,7 @@ const ESM_LOAD_FALLBACK_ERROR_CODES = new Set([
 ]);
 
 // Code-less errors that loadTsFile recovers on first load via the swc/
-// ts-node fallback: a CJS-only global (__dirname, __filename, require) or a
+// ts-node fallback (TypeScript 6 or earlier): a CJS-only global (__dirname, __filename, require) or a
 // type-only named import evaluated on the native ESM path. Reloads must
 // recover them too or an edit that introduces one turns into a hard graph
 // failure. Prefer the host nx's classifiers so the gate matches what its

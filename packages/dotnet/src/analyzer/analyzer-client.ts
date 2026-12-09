@@ -26,6 +26,23 @@ const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 // rather than surfacing an internal string to the user.
 export const ANALYZER_CANCELLED_MESSAGE = 'Analyzer run was cancelled';
 
+// safeSpawn runs a bare `dotnet` through cmd.exe on Windows, which reports a
+// missing command as this exit code rather than an ENOENT spawn error.
+const WINDOWS_COMMAND_NOT_FOUND_EXIT_CODE = 9009;
+
+const DOTNET_NOT_FOUND_MESSAGE =
+  'The .NET CLI (`dotnet`) was not found, so the @nx/dotnet plugin cannot analyze .NET projects.\n' +
+  '  1. Install the .NET SDK from https://dotnet.microsoft.com/download and make sure `dotnet` is on your PATH.\n' +
+  '  2. To skip .NET projects instead, set NX_DOTNET_DISABLE=true to disable the .NET plugin entirely.';
+
+function isDotnetNotFound(error: unknown, exitCode: number | null): boolean {
+  return (
+    (error as NodeJS.ErrnoException).code === 'ENOENT' ||
+    (process.platform === 'win32' &&
+      exitCode === WINDOWS_COMMAND_NOT_FOUND_EXIT_CODE)
+  );
+}
+
 let currentAbortController: AbortController | undefined;
 
 /**
@@ -61,6 +78,14 @@ export interface AnalysisSuccessResult {
   // Arbitrary imports are only known after evaluating, so the cache key is
   // completed from the previous result rather than from the glob.
   evaluationInputs?: string[];
+  // Each project's absolute project.assets.json, and whether its evaluation imported
+  // restore output. Restore output is gitignored, so the workspace context cannot hash
+  // it, yet restoring changes what evaluation reports.
+  restoreMarkers?: RestoreMarker[];
+}
+export interface RestoreMarker {
+  path: string;
+  restored: boolean;
 }
 export interface AnalysisErrorResult {
   error: Error;
@@ -127,18 +152,27 @@ async function calculateProjectFilesHash(files: string[]): Promise<string> {
 }
 
 /**
- * Hash of the files a previous evaluation reported reading. Empty when the
- * result carries none, so a result from an older analyzer never matches and
- * is re-run once.
+ * Hash of the files a previous evaluation reported reading, plus each project's
+ * restore state as given by `isRestored`. Empty when the result carries neither,
+ * so a result from an older analyzer never matches and is re-run once.
  */
 async function calculateEvaluationInputsHash(
-  result: AnalysisSuccessResult
+  result: AnalysisSuccessResult,
+  isRestored: (marker: RestoreMarker) => boolean
 ): Promise<string> {
   const inputs = result.evaluationInputs ?? [];
-  return inputs.length === 0
-    ? ''
-    : await hashWithWorkspaceContext(workspaceRoot, inputs);
+  const inputsHash =
+    inputs.length === 0
+      ? ''
+      : await hashWithWorkspaceContext(workspaceRoot, inputs);
+  const restored = (result.restoreMarkers ?? [])
+    .map((marker) => (isRestored(marker) ? '1' : '0'))
+    .join('');
+  return restored ? `${inputsHash}|restored:${restored}` : inputsHash;
 }
+
+const restoredWhenEvaluated = (marker: RestoreMarker) => marker.restored;
+const restoredNow = (marker: RestoreMarker) => existsSync(marker.path);
 
 async function isStillValid(
   entry: { result: AnalysisSuccessResult; inputsHash: string } | undefined
@@ -146,7 +180,8 @@ async function isStillValid(
   return (
     entry?.result !== undefined &&
     isAnalysisSuccessResult(entry.result) &&
-    entry.inputsHash === (await calculateEvaluationInputsHash(entry.result))
+    entry.inputsHash ===
+      (await calculateEvaluationInputsHash(entry.result, restoredNow))
   );
 }
 
@@ -210,6 +245,7 @@ async function runAnalyzer(
 
   let stdout = '';
   let stderr = '';
+  let exitCode: number | null = null;
   try {
     await new Promise<void>((resolve, reject) => {
       const child = safeSpawn('dotnet', args, {
@@ -247,6 +283,7 @@ async function runAnalyzer(
 
       child.on('close', (code) => {
         signal.removeEventListener('abort', onAbort);
+        exitCode = code;
         if (code === 0) {
           resolve();
         } else {
@@ -276,6 +313,9 @@ async function runAnalyzer(
           `  1. Set the environment variable NX_DOTNET_PROJECT_GRAPH_TIMEOUT to a higher value (in seconds) to increase the timeout.\n` +
           `  2. If the issue persists, set NX_DOTNET_DISABLE=true to disable the .NET plugin entirely.`
       );
+    }
+    if (isDotnetNotFound(error, exitCode)) {
+      throw new Error(DOTNET_NOT_FOUND_MESSAGE);
     }
     const err = error as { stderr?: string; message: string };
     const stderrAlreadyInMessage = err.message.includes(stderr);
@@ -342,7 +382,7 @@ export async function analyzeProjects(
     join(workspaceDataDirectory, `dotnet-${optionsHash}.hash`)
   );
   const persisted = analyzerCache.get(filesHash);
-  if (await isStillValid(persisted)) {
+  if (persisted && (await isStillValid(persisted))) {
     cache = {
       hash: filesHash,
       inputsHash: persisted.inputsHash,
@@ -354,7 +394,10 @@ export async function analyzeProjects(
   // Run the analyzer
   try {
     const result = await runAnalyzer(files, options);
-    const inputsHash = await calculateEvaluationInputsHash(result);
+    const inputsHash = await calculateEvaluationInputsHash(
+      result,
+      restoredWhenEvaluated
+    );
 
     // Update local cache
     cache = {

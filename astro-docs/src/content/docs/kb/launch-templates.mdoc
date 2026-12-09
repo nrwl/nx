@@ -96,7 +96,7 @@ launch-templates:
 Nx Cloud provides the following images:
 
 > Changes added in previous images are included in newer images unless otherwise denoted
-> Images also have [go 1.22](https://go.dev/) installed
+> Images also have [Go](https://go.dev/) installed: Go 1.22 up to `ubuntu22.04-node20.19-v3`, and Go 1.26 from `ubuntu22.04-node22.22-v1` on
 
 **Ubuntu:**
 
@@ -113,6 +113,12 @@ Nx Cloud provides the following images:
 - `ubuntu22.04-node20.19-v3`: upgraded Docker from 24.0.2 to 28.3.1
 - `ubuntu22.04-node22.22-v1`: upgrade default node version to Node 22.22.2
 - `ubuntu22.04-node24.14-v1`: upgrade default node version to Node 24.14.1
+- `ubuntu24.04-node24.22-v2`: Ubuntu 24.04 with Node 24.22.1, Go 1.26, and common command-line tools such as `jq`, `yq`, `gh`, and `zip`
+- `ubuntu26.04-node24.22-v1`: the same tools as `ubuntu24.04-node24.22-v2`, on Ubuntu 26.04
+- `ubuntu24.04-node24.22-v3`: `apt-get install` no longer waits for input when a package asks configuration questions, such as `tzdata`
+- `ubuntu26.04-node24.22-v2`: the same fix as `ubuntu24.04-node24.22-v3`, on Ubuntu 26.04
+
+For the full list of what these two images contain and how to install other tools, see [Nx Cloud CI images](/docs/kb/nx-cloud-ci-images).
 
 **Windows:**
 

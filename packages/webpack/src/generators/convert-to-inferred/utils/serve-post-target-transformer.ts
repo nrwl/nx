@@ -1,20 +1,34 @@
 import {
+  ensureTypescript,
+  printNodeUpdate,
   processTargetOutputs,
   toProjectRelativePath,
+  tsquery,
+  type TypescriptAst,
 } from '@nx/devkit/internal';
 import {
   parseTargetString,
   type TargetConfiguration,
   type Tree,
 } from '@nx/devkit';
-import { ast, query } from '@phenomnomnominal/tsquery';
 import { basename, resolve } from 'path';
-import * as ts from 'typescript';
+import type {
+  ObjectLiteralExpression,
+  PropertyAssignment,
+  SourceFile,
+  VariableStatement,
+} from 'typescript';
 import type { WebpackOptionsNormalized } from 'webpack';
 import { buildServePath } from '../../../executors/dev-server/lib/serve-path';
 import type { WebDevServerOptions as DevServerExecutorOptions } from '../../../executors/dev-server/schema';
-import { hasMigratedConfigValues, toPropertyAssignment } from './ast';
+import {
+  hasMigratedConfigValues,
+  toPropertyAssignment,
+  toPropertyName,
+} from './ast';
 import type { MigrationContext, TransformerContext } from './types';
+
+let ts: TypescriptAst;
 
 export function servePostTargetTransformerFactory(
   migrationContext: MigrationContext
@@ -49,7 +63,9 @@ export function servePostTargetTransformerFactory(
   };
 }
 
-type WebpackConfigDevServerOptions = WebpackOptionsNormalized['devServer'];
+type WebpackConfigDevServerOptions = NonNullable<
+  Exclude<WebpackOptionsNormalized['devServer'], false>
+>;
 type ExtractedOptions = {
   default: WebpackConfigDevServerOptions;
   [configName: string]: WebpackConfigDevServerOptions;
@@ -62,26 +78,39 @@ async function processOptions(
   devServerOptions: ExtractedOptions;
   webpackConfigPath: string;
 }> {
+  const options = target.options;
+  if (!options) {
+    throw new Error(
+      `The "buildTarget" option is missing for project ${context.projectName}.`
+    );
+  }
   const buildTarget = parseTargetString(
-    target.options.buildTarget,
+    options.buildTarget,
     context.projectGraph
   );
   const buildConfiguration =
-    context.projectGraph.nodes[buildTarget.project].data.targets[
+    context.projectGraph.nodes[buildTarget.project].data.targets?.[
       buildTarget.target
     ];
+  if (!buildConfiguration) {
+    throw new Error(
+      `Could not find the build target ${options.buildTarget} for project ${context.projectName}.`
+    );
+  }
+  const buildConfigurationName =
+    buildTarget.configuration ?? buildConfiguration.defaultConfiguration;
   // The build executor is removed in v24; do not resolve its schema.
   const buildOptions = {
     ...buildConfiguration.options,
-    ...buildConfiguration.configurations?.[
-      buildTarget.configuration ?? buildConfiguration.defaultConfiguration
-    ],
+    ...(buildConfigurationName
+      ? buildConfiguration.configurations?.[buildConfigurationName]
+      : undefined),
   };
 
   // it must exist, we validated it in the project filter
   const webpackConfigPath = buildOptions.webpackConfig;
 
-  const defaultOptions = extractDevServerOptions(target.options, context);
+  const defaultOptions = extractDevServerOptions(options, context);
   applyDefaults(defaultOptions, buildOptions);
   const devServerOptions: ExtractedOptions = {
     default: defaultOptions,
@@ -100,7 +129,8 @@ function extractDevServerOptions(
   options: DevServerExecutorOptions,
   context: TransformerContext
 ): WebpackConfigDevServerOptions {
-  const devServerOptions: WebpackConfigDevServerOptions = {};
+  const devServerOptions: WebpackConfigDevServerOptions &
+    Record<string, unknown> = {};
 
   for (const [key, value] of Object.entries(options)) {
     if (key === 'hmr') {
@@ -172,7 +202,7 @@ function extractDevServerOptions(
         delete options.sslKey;
       }
     } else if (key === 'buildTarget') {
-      delete options.buildTarget;
+      Reflect.deleteProperty(options, 'buildTarget');
     } else if (key === 'watch') {
       context.logger.addLog({
         executorName: '@nx/webpack:dev-server',
@@ -192,7 +222,7 @@ function extractDevServerOptions(
       delete options.memoryLimit;
     } else {
       devServerOptions[key] = value;
-      delete options[key];
+      Reflect.deleteProperty(options, key);
     }
   }
 
@@ -231,14 +261,14 @@ function updateWebpackConfig(
   devServerOptions: ExtractedOptions,
   context: TransformerContext
 ): void {
-  let sourceFile: ts.SourceFile;
-  let webpackConfigText: string;
-
-  const updateSources = () => {
-    webpackConfigText = tree.read(webpackConfigPath, 'utf-8');
-    sourceFile = ast(webpackConfigText);
+  const readSources = () => {
+    const text = tree.read(webpackConfigPath, 'utf-8');
+    if (text === null) {
+      throw new Error(`Cannot read ${webpackConfigPath}`);
+    }
+    return { text, sourceFile: tsquery.ast(text) };
   };
-  updateSources();
+  let { text: webpackConfigText, sourceFile } = readSources();
 
   // A target kept on its executor is converted again on rerun, and its options
   // are already in the config.
@@ -253,7 +283,7 @@ function updateWebpackConfig(
     webpackConfigPath,
     devServerOptions
   );
-  updateSources();
+  ({ text: webpackConfigText, sourceFile } = readSources());
 
   setDevServerOptionsInWebpackConfig(
     tree,
@@ -267,15 +297,16 @@ function updateWebpackConfig(
 function setOptionsInWebpackConfig(
   tree: Tree,
   text: string,
-  sourceFile: ts.SourceFile,
+  sourceFile: SourceFile,
   webpackConfigPath: string,
   devServerOptions: ExtractedOptions
 ) {
+  ts ??= ensureTypescript();
   const { default: defaultOptions, ...configurationOptions } = devServerOptions;
 
   const configValuesSelector =
     'VariableDeclaration:has(Identifier[name=configValues]) ObjectLiteralExpression';
-  const configValuesObject = query<ts.ObjectLiteralExpression>(
+  const configValuesObject = tsquery.query<ObjectLiteralExpression>(
     sourceFile,
     configValuesSelector
   )[0];
@@ -309,7 +340,7 @@ function setOptionsInWebpackConfig(
           ...(configurationOptions
             ? Object.entries(configurationOptions).map(([key, value]) =>
                 ts.factory.createPropertyAssignment(
-                  key,
+                  toPropertyName(key),
                   ts.factory.createObjectLiteralExpression(
                     Object.entries(value).map(([key, value]) =>
                       toPropertyAssignment(key, value)
@@ -323,20 +354,18 @@ function setOptionsInWebpackConfig(
     ]
   );
 
-  text = `${text.slice(0, configValuesObject.getStart())}${ts
-    .createPrinter()
-    .printNode(
-      ts.EmitHint.Unspecified,
-      updatedConfigValuesObject,
-      sourceFile
-    )}${text.slice(configValuesObject.getEnd())}`;
+  text = `${text.slice(0, configValuesObject.getStart())}${printNodeUpdate(
+    configValuesObject,
+    updatedConfigValuesObject,
+    webpackConfigPath
+  )}${text.slice(configValuesObject.getEnd())}`;
 
   tree.write(webpackConfigPath, text);
 
-  sourceFile = ast(text);
+  sourceFile = tsquery.ast(text);
   const buildOptionsSelector =
     'VariableStatement:has(VariableDeclaration:has(Identifier[name=buildOptions]))';
-  const buildOptionsStatement = query<ts.VariableStatement>(
+  const buildOptionsStatement = tsquery.query<VariableStatement>(
     sourceFile,
     buildOptionsSelector
   )[0];
@@ -353,13 +382,14 @@ function setOptionsInWebpackConfig(
 function setDevServerOptionsInWebpackConfig(
   tree: Tree,
   text: string,
-  sourceFile: ts.SourceFile,
+  sourceFile: SourceFile,
   webpackConfigPath: string,
   context: TransformerContext
 ) {
+  ts ??= ensureTypescript();
   const webpackConfigDevServerSelector =
     'ObjectLiteralExpression > PropertyAssignment:has(Identifier[name=devServer])';
-  const webpackConfigDevServer = query<ts.PropertyAssignment>(
+  const webpackConfigDevServer = tsquery.query<PropertyAssignment>(
     sourceFile,
     webpackConfigDevServerSelector
   )[0];
@@ -385,7 +415,7 @@ function setDevServerOptionsInWebpackConfig(
 
   const webpackConfigSelector =
     'ObjectLiteralExpression:has(PropertyAssignment:has(Identifier[name=plugins]))';
-  const webpackConfig = query<ts.ObjectLiteralExpression>(
+  const webpackConfig = tsquery.query<ObjectLiteralExpression>(
     sourceFile,
     webpackConfigSelector
   )[0];
@@ -401,13 +431,11 @@ function setDevServerOptionsInWebpackConfig(
     ]
   );
 
-  text = `${text.slice(0, webpackConfig.getStart())}${ts
-    .createPrinter()
-    .printNode(
-      ts.EmitHint.Unspecified,
-      updatedWebpackConfig,
-      sourceFile
-    )}${text.slice(webpackConfig.getEnd())}`;
+  text = `${text.slice(0, webpackConfig.getStart())}${printNodeUpdate(
+    webpackConfig,
+    updatedWebpackConfig,
+    webpackConfigPath
+  )}${text.slice(webpackConfig.getEnd())}`;
 
   tree.write(webpackConfigPath, text);
 }
