@@ -83,6 +83,53 @@ pub fn send(pieces: Vec<Piece>) {
     }
 }
 
+/// Native orchestrators alive, and those of them under the TUI
+static OWNERS: AtomicUsize = AtomicUsize::new(0);
+static TUI_OWNERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Held while a native orchestrator lives: native logs then join the queue,
+/// or, under the TUI, reach only the TUI's own log
+pub struct Owner {
+    tui: bool,
+}
+
+impl Owner {
+    pub fn new(tui: bool) -> Self {
+        owners(tui).fetch_add(1, Ordering::Relaxed);
+        Owner { tui }
+    }
+}
+
+impl Drop for Owner {
+    fn drop(&mut self) {
+        // The last owner's logs are written before any go to stdout directly
+        if owners(self.tui).fetch_sub(1, Ordering::Relaxed) == 1 && !self.tui {
+            flush();
+        }
+    }
+}
+
+fn owners(tui: bool) -> &'static AtomicUsize {
+    if tui { &TUI_OWNERS } else { &OWNERS }
+}
+
+/// Where a native log is written
+pub enum LogRoute {
+    Stdout,
+    Queue,
+    Nowhere,
+}
+
+pub fn log_route() -> LogRoute {
+    if TUI_OWNERS.load(Ordering::Relaxed) > 0 {
+        LogRoute::Nowhere
+    } else if OWNERS.load(Ordering::Relaxed) > 0 {
+        LogRoute::Queue
+    } else {
+        LogRoute::Stdout
+    }
+}
+
 /// Bytes `write_fd` has written
 static WRITTEN: AtomicUsize = AtomicUsize::new(0);
 /// Whether the writer thread waits for a non-blocking fd's reader
