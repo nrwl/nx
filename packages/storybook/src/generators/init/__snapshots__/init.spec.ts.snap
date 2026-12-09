@@ -1,9 +1,0 @@
-// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
-
-exports[`@nx/storybook:init > should not add storybook-static to .gitignore if it already exists 1`] = `
-"
-    storybook-static
-    dist
-    node_modules
-  "
-`;

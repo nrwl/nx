@@ -57,6 +57,12 @@
       "prompt": "./dist/src/migrations/update-24-0-1/adapt-highlight-usage.md",
       "documentation": "./dist/src/migrations/update-24-0-1/add-highlight-ids.md"
     },
+    "update-24-2-0-ignore-storybook-logs": {
+      "version": "24.2.0-beta.5",
+      "description": "Adds `*storybook.log` to the root `.gitignore`, so Git ignores the `debug-storybook.log` file Storybook writes when a command fails, such as the Storybook 11 upgrade.",
+      "implementation": "./dist/src/migrations/update-24-2-0/ignore-storybook-logs",
+      "documentation": "./dist/src/migrations/update-24-2-0/ignore-storybook-logs.md"
+    },
     "update-24-2-0-migrate-storybook-v11": {
       "version": "24.2.0-beta.5",
       "requires": {

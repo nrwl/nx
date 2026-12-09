@@ -3760,6 +3760,9 @@ importers:
       '@nx/web':
         specifier: workspace:*
         version: link:../web
+      ignore:
+        specifier: ^7.0.5
+        version: 7.0.12
       semver:
         specifier: 'catalog:'
         version: 7.8.6

@@ -98,6 +98,7 @@
   },
   "dependencies": {
     "@nx/devkit": "workspace:*",
+    "ignore": "^7.0.5",
     "semver": "catalog:",
     "tslib": "catalog:typescript",
     "@nx/js": "workspace:*",
