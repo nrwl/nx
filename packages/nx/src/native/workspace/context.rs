@@ -2633,6 +2633,35 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn the_index_skips_the_directories_the_context_was_given() {
+        let temp = workspace_with(&["tmp/keep.txt", "tmp/nx-cache/h0/code"]);
+        let cache = TempDir::new().unwrap();
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        for watch in [true, false] {
+            let ctx = WorkspaceContext::new(
+                root.to_string_lossy().to_string(),
+                as_string(&cache),
+                Some(WorkspaceContextOptions {
+                    watch: Some(watch),
+                    skipped_directories: Some(vec!["tmp/nx-cache".into()]),
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+            assert_eq!(
+                ctx.ignored.skipped_dirs(),
+                ["tmp/nx-cache"],
+                "watch: {watch}"
+            );
+            if watch {
+                assert!(ctx.ignored.track(&root, "tmp"));
+                assert_eq!(ctx.ignored.list(&root, "tmp").unwrap(), ["tmp/keep.txt"]);
+            }
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
