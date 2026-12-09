@@ -199,7 +199,7 @@ describe('NativeTaskOrchestrator', () => {
         new Error('The task orchestrator was disposed')
       );
       const rows = ['app:serve'];
-      orchestrator.runningTasksService = { getRunningTasks: () => rows };
+      native.runningTasks = vi.fn(() => rows);
 
       const handle = await orchestrator.startContinuousTask(task, 0);
       const exits: number[] = [];

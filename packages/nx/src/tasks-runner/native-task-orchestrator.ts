@@ -83,10 +83,7 @@ import {
   forkMessage,
   runCommandsOptionsJson,
 } from './native-task-json';
-import {
-  getProcessRunningTasksService,
-  pipeOutputCapture,
-} from './task-orchestrator';
+import { pipeOutputCapture } from './task-orchestrator';
 import type { TaskStatus } from './tasks-runner';
 import type { Batch } from './tasks-schedule';
 import { pruneTask, pruneTaskGraph } from './prune-task-graph';
@@ -228,7 +225,6 @@ export class NativeTaskOrchestrator {
 
   // Servers Rust runs for callers of `startContinuousTask`, until they exit
   private nativeRunningTasks = new Map<string, NativeRunningTask>();
-  private readonly runningTasksService = getProcessRunningTasksService();
   private readonly waitedProducers: Set<string>;
   // Deduplicated, for the readyWhen inputs Rust reads
   private readonly readyWhenSchemas: string[] = [];
@@ -599,7 +595,10 @@ export class NativeTaskOrchestrator {
       });
     }
     if (start.shared) {
-      return new SharedRunningTask(this.runningTasksService!, task.id, {
+      const rows = {
+        getRunningTasks: (ids: string[]) => this.native.runningTasks(ids),
+      };
+      return new SharedRunningTask(rows, task.id, {
         // Disposed: its own polling still hears the other process end
         stopped: this.native
           .continuousTaskExitHandled(task.id)
@@ -794,7 +793,7 @@ export class NativeTaskOrchestrator {
 
   // Rust claimed the row; a release only removes this process's claim
   private releaseRow(taskId: string) {
-    this.runningTasksService?.removeRunningTask(taskId);
+    this.native.releaseRow(taskId);
   }
 
   private task(taskId: string): Task {

@@ -256,9 +256,8 @@ pub struct OrchestratorOptions {
 
 /// One connection per database for the process, as `db-connection.ts` keeps them
 fn db_connection(directory: PathBuf) -> Result<Arc<Mutex<NxDbConnection>>> {
-    static CONNECTIONS: LazyLock<
-        Mutex<HashMap<(PathBuf, Option<String>), Arc<Mutex<NxDbConnection>>>>,
-    > = LazyLock::new(Default::default);
+    type Connections = HashMap<(PathBuf, Option<String>), Arc<Mutex<NxDbConnection>>>;
+    static CONNECTIONS: LazyLock<Mutex<Connections>> = LazyLock::new(Default::default);
     let name = std::env::var("NX_DB_NAME").ok().filter(|n| !n.is_empty());
     let mut connections = CONNECTIONS.lock().unwrap_or_else(|e| e.into_inner());
     let key = (directory, name);
@@ -357,6 +356,8 @@ type Job = Box<dyn FnOnce(Rc<Orchestrator>) -> LocalBoxFuture<'static, ()> + Sen
 #[napi]
 pub struct TaskOrchestrator {
     jobs: Option<mpsc::UnboundedSender<Job>>,
+    /// For the JS thread's own reads and releases of the checkout's rows
+    rows: RunningTasksService,
     live_pids: LivePids,
     life_cycles: LifeCycleSet,
     terminal: Option<terminal::Owner>,
@@ -467,6 +468,8 @@ impl TaskOrchestrator {
             &options.workspace_root,
             None,
         ))?;
+        let js_rows = RunningTasksService::new(&External::new(Arc::clone(&db)))
+            .map_err(|e| Error::from_reason(e.to_string()))?;
         let history_db = db_connection(options.shared_workspace_data_directory.into())?;
         let profile_file = std::env::var("NX_PROFILE")
             .ok()
@@ -692,6 +695,7 @@ impl TaskOrchestrator {
 
         Ok(Self {
             jobs: Some(jobs_tx),
+            rows: js_rows,
             live_pids,
             life_cycles,
             terminal: Some(terminal),
@@ -926,6 +930,18 @@ impl TaskOrchestrator {
             }
             .boxed_local()
         })
+    }
+
+    /// Which of `ids` some Nx process runs
+    #[napi]
+    pub fn running_tasks(&self, ids: Vec<String>) -> anyhow::Result<Vec<String>> {
+        self.rows.get_running_tasks(ids)
+    }
+
+    /// Removes this process's claim on the task's row, if it holds one
+    #[napi]
+    pub fn release_row(&self, task_id: String) -> anyhow::Result<()> {
+        self.rows.remove_running_task(task_id)
     }
 
     /// Kills the children this orchestrator spawned, for a process exit hook

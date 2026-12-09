@@ -528,6 +528,10 @@ export declare class TaskOrchestrator {
    * watches is handled, and no command it left runs
    */
   continuousTaskExitHandled(taskId: string): Promise<undefined>
+  /** Which of `ids` some Nx process runs */
+  runningTasks(ids: Array<string>): Array<string>
+  /** Removes this process's claim on the task's row, if it holds one */
+  releaseRow(taskId: string): void
   /** Kills the children this orchestrator spawned, for a process exit hook */
   killSpawnedProcesses(): void
   /** Ends the orchestrator thread; calls still in flight are cancelled and reject */
