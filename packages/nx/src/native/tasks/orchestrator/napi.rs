@@ -1,8 +1,9 @@
 use crate::native::metrics::collector::process_metrics;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use futures::FutureExt;
 use futures::future::LocalBoxFuture;
@@ -213,6 +214,8 @@ pub struct OrchestratorOptions {
     /// The resolved output style
     pub output_style: String,
     pub workspace_root: String,
+    /// `sharedWorkspaceDataDirectory(workspaceRoot)`, where task history and the cache index live
+    pub shared_workspace_data_directory: String,
     /// `cacheDir`
     pub cache_directory: String,
     pub nx_json: crate::native::types::NxJson,
@@ -249,6 +252,25 @@ pub struct OrchestratorOptions {
     pub ready_url_producers: Vec<String>,
     /// The executor schemas the tasks' `readyWhenInputs` name by index
     pub ready_when_schemas: Vec<String>,
+}
+
+/// One connection per database for the process, as `db-connection.ts` keeps them
+fn db_connection(directory: PathBuf) -> Result<Arc<Mutex<NxDbConnection>>> {
+    static CONNECTIONS: LazyLock<
+        Mutex<HashMap<(PathBuf, Option<String>), Arc<Mutex<NxDbConnection>>>>,
+    > = LazyLock::new(Default::default);
+    let name = std::env::var("NX_DB_NAME").ok().filter(|n| !n.is_empty());
+    let mut connections = CONNECTIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let key = (directory, name);
+    if let Some(connection) = connections.get(&key) {
+        return Ok(Arc::clone(connection));
+    }
+    let connection =
+        crate::native::db::connect_to_nx_db(key.0.to_string_lossy().into_owned(), key.1.clone())
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+    let connection = Arc::clone(&connection);
+    connections.insert(key, Arc::clone(&connection));
+    Ok(connection)
 }
 
 /// `getInvocationAncestorPids`
@@ -428,13 +450,6 @@ impl TaskOrchestrator {
         >,
         statics: Vec<TaskStatic>,
         options: OrchestratorOptions,
-        #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] db: &External<
-            Arc<Mutex<NxDbConnection>>,
-        >,
-        // Task history and the cache live in the shared db, `db` is the checkout's own
-        #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] history_db: &External<
-            Arc<Mutex<NxDbConnection>>,
-        >,
         // The in-process hasher's, so tasks without a custom hasher hash here
         hasher: Option<&TaskHasher>,
         planner: Option<&HashPlanner>,
@@ -447,11 +462,17 @@ impl TaskOrchestrator {
     ) -> Result<Self> {
         let summary = tui_summary.map(TuiSummary::marks);
         let cwd = std::env::current_dir()?;
+        // The checkout's own, as `getLocalDbConnection`, and the shared one, as `getDbConnection`
+        let db = db_connection(crate::native::utils::socket_path::workspace_data_directory(
+            &options.workspace_root,
+            None,
+        ))?;
+        let history_db = db_connection(options.shared_workspace_data_directory.into())?;
         let profile_file = std::env::var("NX_PROFILE")
             .ok()
             .filter(|p| !p.is_empty())
             .map(|p| cwd.join(p));
-        let life_cycles = LifeCycleSet::new(options.life_cycles, profile_file, Some(&**history_db));
+        let life_cycles = LifeCycleSet::new(options.life_cycles, profile_file, Some(&history_db));
         let project_graph = Arc::clone(project_graph);
         let graph =
             Arc::new(IndexedTaskGraph::new(graph).map_err(|e| Error::from_reason(e.to_string()))?);
@@ -570,14 +591,12 @@ impl TaskOrchestrator {
             NxCache::new(
                 config.workspace_root.to_string_lossy().into_owned(),
                 options.cache_directory,
-                history_db,
+                &External::new(Arc::clone(&history_db)),
                 None,
                 Some(max_cache_size),
             )
             .map_err(|e| Error::from_reason(e.to_string()))?,
         );
-        let db = Arc::clone(db);
-        let history_db = Arc::clone(history_db);
         let hashing = match (hasher, planner, hash_graph) {
             (Some(hasher), Some(planner), Some(graph)) => Some(Arc::new(NativeHasher {
                 hasher: hasher.clone(),
