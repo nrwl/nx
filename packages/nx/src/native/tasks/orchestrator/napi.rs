@@ -29,12 +29,15 @@ use super::core::{
 };
 use super::graph::IndexedTaskGraph;
 use super::hashing::{NativeHasher, TaskHashing};
-use super::host::{Host, OrchestratorTaskResult};
+use super::host::{Display, Host, OrchestratorTaskResult};
 use super::schedule_napi::ScheduledBatch;
 use super::terminal::{self, Entry};
+use super::terminal_tui_summary::{SummaryStatuses, TuiSummary};
 use crate::native::tasks::running_tasks_service::RunningTasksService;
 use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::tasks::types::TaskTarget;
+use crate::native::tui::components::tasks_list::TaskStatus as TuiTaskStatus;
+use crate::native::tui::lifecycle::AppLifeCycle;
 use nx_js_value::JsValue;
 use std::time::Duration;
 
@@ -54,6 +57,8 @@ struct TsfnHost {
     /// The TUI owns the screen, and swallows what JS would have written
     tui: bool,
     task_io: ThreadedSubscribers,
+    app: Option<AppLifeCycle>,
+    summary: Option<SummaryStatuses>,
 }
 
 impl Host for TsfnHost {
@@ -96,6 +101,40 @@ impl Host for TsfnHost {
 
     fn task_inputs(&self, info: TaskInputInfo) -> LocalBoxFuture<'_, anyhow::Result<()>> {
         self.task_io.inputs(info).boxed_local()
+    }
+
+    fn display(&self, update: Display<'_>) -> LocalBoxFuture<'_, anyhow::Result<()>> {
+        match update {
+            Display::Statuses(statuses) => {
+                for update in statuses {
+                    let Some(status) = update.shown() else {
+                        continue;
+                    };
+                    if let Some(app) = &self.app {
+                        app.set_task_status(update.task_id.clone(), status);
+                    }
+                    if let Some(summary) = &self.summary {
+                        match status {
+                            TuiTaskStatus::Stopped => summary.stopped(&update.task_id),
+                            TuiTaskStatus::Skipped => summary.skipped(&update.task_id),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            Display::Readiness { task_id, status } => {
+                if let Some(app) = &self.app {
+                    app.set_task_readiness(task_id.to_string(), status);
+                }
+            }
+            Display::EstimatedTimings(timings) => {
+                if let Some(app) = &self.app {
+                    let timings = timings.iter().map(|(id, &ms)| (id.clone(), ms as i64));
+                    let _ = app.set_estimated_task_timings(timings.collect());
+                }
+            }
+        }
+        futures::future::ready(Ok(())).boxed_local()
     }
 }
 
@@ -372,9 +411,11 @@ impl TaskOrchestrator {
         #[napi(ts_arg_type = "(call: HostCall) => Promise<any>")] host: HostFn,
         // Off in a forked executor, whose parent registers its processes
         register_task_processes: bool,
-        tui: Option<&crate::native::tui::lifecycle::AppLifeCycle>,
+        tui: Option<&AppLifeCycle>,
         life_cycles: Option<&crate::native::tasks::orchestrator::life_cycles::LifeCycles>,
+        tui_summary: Option<&TuiSummary>,
     ) -> Result<Self> {
+        let summary = tui_summary.map(TuiSummary::marks);
         let project_graph = Arc::clone(project_graph);
         let graph =
             Arc::new(IndexedTaskGraph::new(graph).map_err(|e| Error::from_reason(e.to_string()))?);
@@ -527,6 +568,8 @@ impl TaskOrchestrator {
                             colors: config.color_supported,
                             tui: config.tui_enabled,
                             task_io,
+                            app: config.tui.clone(),
+                            summary,
                         }),
                         graph,
                         config,

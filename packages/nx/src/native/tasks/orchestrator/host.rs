@@ -37,6 +37,26 @@ pub trait Host {
 
     /// Resolves once `task_io`'s input subscribers have heard it
     fn task_inputs(&self, info: TaskInputInfo) -> LocalBoxFuture<'_, anyhow::Result<()>>;
+
+    /// Tells the TUI and the TUI summary, which are Rust's, without JS
+    fn display(&self, update: Display<'_>) -> LocalBoxFuture<'_, anyhow::Result<()>>;
+}
+
+/// What the TUI and its summary show, set by the orchestrator
+pub enum Display<'a> {
+    Statuses(&'a [StatusUpdate]),
+    Readiness {
+        task_id: &'a str,
+        status: TaskReadiness,
+    },
+    EstimatedTimings(&'a HashMap<String, f64>),
+}
+
+impl StatusUpdate {
+    /// The TUI's status, as JS's `parseTaskStatus` reads the run status
+    pub fn shown(&self) -> Option<TuiTaskStatus> {
+        self.display.or_else(|| self.status.as_str().parse().ok())
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -180,6 +200,8 @@ pub struct PostRun<'a> {
     pub cached: &'a [CachedTask],
     pub record: &'a [RecordedOutputs],
     pub end: &'a [TaskResult],
+    /// Shown once JS has ended the tasks, as `endTasks` showed them
+    #[serde(skip)]
     pub statuses: &'a [StatusUpdate],
     /// What a batch worker reported of `end`'s times
     pub times: &'a [TaskTimes],
@@ -268,12 +290,14 @@ pub struct BatchFold<'a> {
     pub redirects: Vec<(&'a str, TaskStatus)>,
 }
 
-/// A task's start and end, as a batch worker reported them
+/// A task's start and end, as a batch worker reported them; with no
+/// `start_time`, only its end, stamped as Rust stopped it
 #[derive(Serialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskTimes {
     pub task_id: String,
-    pub start_time: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_time: Option<Option<f64>>,
     pub end_time: Option<f64>,
 }
 
@@ -352,7 +376,8 @@ impl HostCalls<'_> {
     /// `record`, then fires `endTasks` for `end`
     pub async fn post_run_steps(&self, steps: &PostRun<'_>) -> anyhow::Result<()> {
         self.call_unit("postRunSteps", serde_json::to_value(steps)?)
-            .await
+            .await?;
+        self.set_task_statuses(steps.statuses).await
     }
 
     /// `preRunSteps`: stamps `task.startTime` and fires `startTasks`
@@ -371,7 +396,7 @@ impl HostCalls<'_> {
 
     /// `endTasks` for results not yet reported
     /// `statuses` are set after `endTasks`, as TaskOrchestrator sets them
-    /// `times` are those a batch worker reported, for JS's `Task`s
+    /// `times` are those Rust knows better than JS, for JS's `Task`s
     pub async fn end_tasks(
         &self,
         results: &[TaskResult],
@@ -381,9 +406,10 @@ impl HostCalls<'_> {
     ) -> anyhow::Result<()> {
         self.call_unit(
             "endTasks",
-            json!({ "results": results, "statuses": statuses, "times": times, "groupId": group_id }),
+            json!({ "results": results, "times": times, "groupId": group_id }),
         )
-        .await
+        .await?;
+        self.set_task_statuses(statuses).await
     }
 
     pub async fn print_task_terminal_output(
@@ -392,11 +418,29 @@ impl HostCalls<'_> {
         status: TaskStatus,
         terminal_output: &str,
     ) -> anyhow::Result<()> {
-        self.call_unit(
-            "printTaskTerminalOutput",
-            json!({ "taskId": task_id, "status": status, "terminalOutput": terminal_output }),
-        )
+        self.print_task_terminal_outputs(&[TaskResult {
+            task_id: task_id.to_string(),
+            status,
+            code: status.code(),
+            terminal_output: Some(terminal_output.to_string()),
+        }])
         .await
+    }
+
+    /// `printTaskTerminalOutput` for each, in order, in one round trip
+    pub async fn print_task_terminal_outputs(&self, results: &[TaskResult]) -> anyhow::Result<()> {
+        let outputs: Vec<Value> = results
+            .iter()
+            .map(|r| {
+                json!({
+                    "taskId": r.task_id,
+                    "status": r.status,
+                    "terminalOutput": r.terminal_output.as_deref().unwrap_or_default(),
+                })
+            })
+            .collect();
+        self.call_unit("printTaskTerminalOutput", json!({ "outputs": outputs }))
+            .await
     }
 
     pub async fn set_task_status(
@@ -414,8 +458,10 @@ impl HostCalls<'_> {
     }
 
     pub async fn set_task_statuses(&self, statuses: &[StatusUpdate]) -> anyhow::Result<()> {
-        self.call_unit("setTaskStatuses", json!({ "statuses": statuses }))
-            .await
+        if statuses.is_empty() {
+            return Ok(());
+        }
+        self.0.display(Display::Statuses(statuses)).await
     }
 
     /// `scheduleTask` for each, concurrently, in one round trip
@@ -443,23 +489,11 @@ impl HostCalls<'_> {
     }
 
     /// Prints a planned task's output unless it was streamed
-    pub async fn print_planned_output(&self, result: &TaskResult) -> anyhow::Result<()> {
-        self.call_unit("printPlannedOutput", json!({ "result": result }))
-            .await
-    }
-
-    /// Prints each cache hit's terminal output
-    pub async fn print_cache_hits(&self, results: &[TaskResult]) -> anyhow::Result<()> {
-        self.call_unit("printCacheHits", json!({ "results": results }))
-            .await
-    }
-
     pub async fn set_estimated_task_timings(
         &self,
         timings: &HashMap<String, f64>,
     ) -> anyhow::Result<()> {
-        self.call_unit("setEstimatedTaskTimings", json!({ "timings": timings }))
-            .await
+        self.0.display(Display::EstimatedTimings(timings)).await
     }
 
     /// The pruned full task graph's JSON, which a fork's message carries
@@ -518,17 +552,13 @@ impl HostCalls<'_> {
 
     // region continuous tasks and readiness
 
-    /// The life cycle's `setTaskReadiness`
+    /// The TUI's `setTaskReadiness`
     pub async fn set_task_readiness(
         &self,
         task_id: &str,
         status: TaskReadiness,
     ) -> anyhow::Result<()> {
-        self.call_unit(
-            "setTaskReadiness",
-            json!({ "taskId": task_id, "status": status as u8 }),
-        )
-        .await
+        self.0.display(Display::Readiness { task_id, status }).await
     }
 
     /// A chunk for the `onOutput` callbacks of a JS handle to a task
@@ -558,14 +588,6 @@ impl HostCalls<'_> {
                 "taskId": task_id,
                 "exit": { "code": code, "terminalOutput": terminal_output },
             }),
-        )
-        .await
-    }
-
-    pub async fn set_end_time(&self, task_id: &str, end_time: f64) -> anyhow::Result<()> {
-        self.call_unit(
-            "setEndTime",
-            json!({ "taskId": task_id, "endTime": end_time }),
         )
         .await
     }

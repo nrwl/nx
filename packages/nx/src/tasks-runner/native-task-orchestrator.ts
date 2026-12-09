@@ -25,10 +25,7 @@ import {
   type TaskStatic,
   type OrchestratorTaskResult,
   type OutputFile,
-  TaskStatus as NativeTaskStatus,
-  parseTaskStatus,
   type ProducerWait,
-  TaskReadiness,
   type TaskOutputs,
   flushTerminal,
   silenceTerminal,
@@ -103,6 +100,7 @@ import type { TaskStatus } from './tasks-runner';
 import type { Batch } from './tasks-schedule';
 import { pruneTaskGraph } from './prune-task-graph';
 import { RustLifeCycles } from './life-cycles/rust-life-cycles';
+import { RustTuiSummaryLifeCycle } from './life-cycles/rust-tui-summary-life-cycle';
 import {
   expandInitiatingTasksThroughNoop,
   getExecutorForTask,
@@ -116,18 +114,6 @@ import {
 /** `NX_NATIVE_EXPERIMENT=true` picks this orchestrator; WASM has no native half */
 export function nativeOrchestratorEnabled(): boolean {
   return nativeExperimentEnabled() && !IS_WASM;
-}
-
-const DISPLAY_STATUSES = {
-  Stopped: NativeTaskStatus.Stopped,
-  Skipped: NativeTaskStatus.Skipped,
-  Shared: NativeTaskStatus.Shared,
-};
-
-interface NativeStatusUpdate {
-  taskId: string;
-  status: TaskStatus;
-  display: 'Stopped' | 'Skipped' | 'Shared' | null;
 }
 
 function findLifeCycle<T>(
@@ -174,10 +160,10 @@ function dbCache(options: DefaultTasksRunnerOptions): DbCache {
 
 const PERF_LOGGING = readPerfLoggingMode().enabled;
 
-/** The times batch workers reported for the tasks ending */
+/** The times batch workers reported for the tasks ending, or a stop's end alone */
 type ReportedTimes = {
   taskId: string;
-  startTime: number | null;
+  startTime?: number | null;
   endTime: number | null;
 }[];
 
@@ -347,7 +333,9 @@ export class NativeTaskOrchestrator {
       (call) => this.host(call),
       !forkedTaskExecutor,
       this.tui,
-      rustLifeCyclesOf(this.options.lifeCycle)
+      rustLifeCyclesOf(this.options.lifeCycle),
+      findLifeCycle(this.options.lifeCycle, RustTuiSummaryLifeCycle)?.native ??
+        null
     );
   }
 
@@ -785,15 +773,6 @@ export class NativeTaskOrchestrator {
   }
 
   // What `runTask` does when a run-commands task exits
-  private setTaskStatuses(statuses: NativeStatusUpdate[]) {
-    for (const { taskId, status, display } of statuses) {
-      this.options.lifeCycle.setTaskStatus?.(
-        taskId,
-        display ? DISPLAY_STATUSES[display] : parseTaskStatus(status)
-      );
-    }
-  }
-
   // `summary` prints log paths, so only a server streams under it
   private streamsOutput(task: Task) {
     return isStaticOutputStyle(this.specifiedOutputStyle) ||
@@ -807,15 +786,12 @@ export class NativeTaskOrchestrator {
     code,
     terminalOutput,
   }: Pick<OrchestratorTaskResult, 'taskId' | 'code' | 'terminalOutput'>) {
-    // A plan streams exactly when its task does, whichever side planned it
-    const task = this.task(taskId);
-    if (!this.streamsOutput(task)) {
-      this.options.lifeCycle.printTaskTerminalOutput?.(
-        task,
-        code === 0 ? 'success' : 'failure',
-        terminalOutput ?? ''
-      );
-    }
+    // Rust sends only a task that did not stream
+    this.options.lifeCycle.printTaskTerminalOutput?.(
+      this.task(taskId),
+      code === 0 ? 'success' : 'failure',
+      terminalOutput ?? ''
+    );
   }
 
   private async outputsMatch(taskIds: string[]) {
@@ -1017,22 +993,6 @@ export class NativeTaskOrchestrator {
       return check.length > 0 ? this.outputsMatch(check) : null;
     },
 
-    printPlannedOutput: async ({
-      result,
-    }: {
-      result: OrchestratorTaskResult;
-    }) => {
-      this.printPlannedTaskOutput(result);
-    },
-
-    printCacheHits: async ({
-      results,
-    }: {
-      results: OrchestratorTaskResult[];
-    }) => {
-      this.printCacheHits(results);
-    },
-
     startTasks: async ({
       taskIds,
       groupId,
@@ -1051,49 +1011,37 @@ export class NativeTaskOrchestrator {
 
     endTasks: async ({
       results,
-      statuses,
       times,
       groupId,
     }: {
       results: OrchestratorTaskResult[];
-      statuses: NativeStatusUpdate[];
       times: ReportedTimes;
       groupId: number;
     }) => {
       for (const { taskId, startTime, endTime } of times) {
         const task = this.task(taskId);
-        task.startTime = startTime ?? undefined;
+        // Only an end when Rust stopped the task
+        if (startTime !== undefined) task.startTime = startTime ?? undefined;
         task.endTime = endTime ?? undefined;
       }
       await this.options.lifeCycle.endTasks?.(
         results.map((r) => this.toTaskResult(r)),
         { groupId }
       );
-      this.setTaskStatuses(statuses);
     },
 
     printTaskTerminalOutput: async ({
-      taskId,
-      status,
-      terminalOutput,
+      outputs,
     }: {
-      taskId: string;
-      status: TaskStatus;
-      terminalOutput: string;
+      outputs: { taskId: string; status: TaskStatus; terminalOutput: string }[];
     }) => {
-      this.options.lifeCycle.printTaskTerminalOutput?.(
-        this.task(taskId),
-        status,
-        terminalOutput
-      );
-    },
-
-    setTaskStatuses: async ({
-      statuses,
-    }: {
-      statuses: NativeStatusUpdate[];
-    }) => {
-      this.setTaskStatuses(statuses);
+      for (const { taskId, status, terminalOutput } of outputs) {
+        this.options.lifeCycle.printTaskTerminalOutput?.(
+          this.task(taskId),
+          status,
+          terminalOutput
+        );
+      }
     },
 
     scheduleTasks: async ({ taskIds }: { taskIds: string[] }) => {
@@ -1104,14 +1052,6 @@ export class NativeTaskOrchestrator {
       );
     },
 
-    setEstimatedTaskTimings: async ({
-      timings,
-    }: {
-      timings: Record<string, number>;
-    }) => {
-      this.options.lifeCycle.setEstimatedTaskTimings?.(timings);
-    },
-
     postRunSteps: async ({
       results,
       exited,
@@ -1120,7 +1060,6 @@ export class NativeTaskOrchestrator {
       cached,
       record,
       end,
-      statuses,
       times,
       groupId,
     }: {
@@ -1135,7 +1074,6 @@ export class NativeTaskOrchestrator {
       })[];
       record: { taskId: string; files?: OutputFile[] }[];
       end: OrchestratorTaskResult[];
-      statuses: NativeStatusUpdate[];
       times: ReportedTimes;
       groupId: number;
     }) => {
@@ -1176,12 +1114,9 @@ export class NativeTaskOrchestrator {
             ...r,
             terminalOutput: outputs.get(r.taskId),
           })),
-          statuses,
           times,
           groupId,
         });
-      } else {
-        this.setTaskStatuses(statuses);
       }
     },
 
@@ -1193,16 +1128,6 @@ export class NativeTaskOrchestrator {
 
     exitProcess: async ({ code }: { code: number }) => {
       process.exit(code);
-    },
-
-    setTaskReadiness: async ({
-      taskId,
-      status,
-    }: {
-      taskId: string;
-      status: TaskReadiness;
-    }) => {
-      this.options.lifeCycle.setTaskReadiness?.(taskId, status);
     },
 
     continuousOutput: async ({
@@ -1222,16 +1147,6 @@ export class NativeTaskOrchestrator {
       } else {
         handle?.output(output!, isCommandHeader!);
       }
-    },
-
-    setEndTime: async ({
-      taskId,
-      endTime,
-    }: {
-      taskId: string;
-      endTime: number;
-    }) => {
-      this.task(taskId).endTime = endTime;
     },
   };
 }

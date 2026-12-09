@@ -2,6 +2,7 @@
 //! JS's `getRustTuiTerminalSummaryLifeCycle` calls it.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use napi_derive::napi;
@@ -18,6 +19,30 @@ const SQUARE: &str = if cfg!(windows) {
 } else {
     "\u{25fc}"
 };
+
+/// Tasks the orchestrator marks stopped or skipped, from its own thread; the
+/// summary applies them before its next call, as JS's `setTaskStatus` would land
+#[derive(Clone, Default)]
+pub struct SummaryStatuses(Arc<Mutex<Vec<(String, bool)>>>);
+
+impl SummaryStatuses {
+    pub fn stopped(&self, task_id: &str) {
+        self.push(task_id, true);
+    }
+
+    pub fn skipped(&self, task_id: &str) {
+        self.push(task_id, false);
+    }
+
+    fn push(&self, task_id: &str, stopped: bool) {
+        let mut marks = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        marks.push((task_id.to_string(), stopped));
+    }
+
+    fn take(&self) -> Vec<(String, bool)> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
 
 /// A JS `Set`: iterated in insertion order
 #[derive(Default)]
@@ -108,6 +133,7 @@ pub struct TuiSummary {
     statuses: HashMap<String, TaskStatus>,
     batch_logs: Vec<(String, String)>,
     started: InsertionSet,
+    marks: SummaryStatuses,
 }
 
 #[napi]
@@ -132,11 +158,13 @@ impl TuiSummary {
             statuses: HashMap::new(),
             batch_logs: vec![],
             started: InsertionSet::new(),
+            marks: SummaryStatuses::default(),
         }
     }
 
     #[napi]
     pub fn start_tasks(&mut self, task_ids: Vec<String>) {
+        self.apply_marks();
         for id in task_ids {
             self.chunks.entry(id.clone()).or_default();
             self.started.insert(id.clone());
@@ -146,6 +174,7 @@ impl TuiSummary {
 
     #[napi]
     pub fn append_task_output(&mut self, task_id: String, output: String) {
+        self.apply_marks();
         if let Some(chunks) = self.chunks.get_mut(&task_id) {
             chunks.push_str(&output);
         }
@@ -153,6 +182,7 @@ impl TuiSummary {
 
     #[napi]
     pub fn print_task_terminal_output(&mut self, task_id: String, status: String, output: String) {
+        self.apply_marks();
         let Some(status) = parse_status(&status) else {
             return;
         };
@@ -164,19 +194,19 @@ impl TuiSummary {
 
     #[napi]
     pub fn set_task_stopped(&mut self, task_id: String) {
-        self.in_progress.shift_remove(&task_id);
-        self.display_stopped.insert(task_id);
+        self.apply_marks();
+        self.mark(task_id, true);
     }
 
     #[napi]
     pub fn set_task_skipped(&mut self, task_id: String) {
-        self.statuses.insert(task_id.clone(), TaskStatus::Skipped);
-        self.in_progress.shift_remove(&task_id);
-        self.skipped.insert(task_id);
+        self.apply_marks();
+        self.mark(task_id, false);
     }
 
     #[napi]
     pub fn end_tasks(&mut self, results: Vec<TuiSummaryResult>) {
+        self.apply_marks();
         for r in results {
             self.completed += 1;
             self.in_progress.shift_remove(&r.task_id);
@@ -211,17 +241,20 @@ impl TuiSummary {
 
     #[napi]
     pub fn batch_output_available(&mut self, batch_id: String, path: String) {
+        self.apply_marks();
         self.batch_logs.push((batch_id, path));
     }
 
     #[napi]
     pub fn end_command(&mut self) {
+        self.apply_marks();
         self.time_taken = Some(self.elapsed());
     }
 
     /// `targets` is `formatTargetsAndProjects`' text
     #[napi]
     pub fn print_summary(&mut self, targets: String, columns: Option<u32>) {
+        self.apply_marks();
         let time = match &self.time_taken {
             Some(time) => time.clone(),
             None => {
@@ -244,6 +277,27 @@ impl TuiSummary {
 }
 
 impl TuiSummary {
+    /// Where the orchestrator reports stopped and skipped tasks
+    pub fn marks(&self) -> SummaryStatuses {
+        self.marks.clone()
+    }
+
+    fn apply_marks(&mut self) {
+        for (task_id, stopped) in self.marks.take() {
+            self.mark(task_id, stopped);
+        }
+    }
+
+    fn mark(&mut self, task_id: String, stopped: bool) {
+        self.in_progress.shift_remove(&task_id);
+        if stopped {
+            self.display_stopped.insert(task_id);
+        } else {
+            self.statuses.insert(task_id.clone(), TaskStatus::Skipped);
+            self.skipped.insert(task_id);
+        }
+    }
+
     fn elapsed(&self) -> String {
         super::terminal_dynamic::pretty_time(self.start.elapsed())
     }
@@ -571,10 +625,9 @@ mod tests {
     use super::super::terminal::Piece;
     use super::*;
 
-    #[test]
-    fn summarizes_a_cancelled_run_many_as_the_tui_summary_does() {
-        let mut summary = TuiSummary::new(TuiSummaryOptions {
-            task_count: 3,
+    fn run_many(task_count: u32) -> TuiSummary {
+        TuiSummary::new(TuiSummaryOptions {
+            task_count,
             run_one: false,
             initiating_project: None,
             target: None,
@@ -583,7 +636,27 @@ mod tests {
             view_logs: true,
             grouping: false,
             colors: false,
-        });
+        })
+    }
+
+    #[test]
+    fn applies_the_orchestrator_s_marks_before_its_next_call() {
+        let mut summary = run_many(2);
+        summary.start_tasks(vec!["a:t".into(), "b:t".into()]);
+        let marks = summary.marks();
+        marks.stopped("a:t");
+        marks.skipped("b:t");
+        assert_eq!(summary.in_progress.len(), 2);
+        summary.end_command();
+        assert!(summary.in_progress.is_empty());
+        assert!(summary.display_stopped.contains("a:t"));
+        assert!(summary.skipped.contains("b:t"));
+        assert_eq!(summary.statuses.get("b:t"), Some(&TaskStatus::Skipped));
+    }
+
+    #[test]
+    fn summarizes_a_cancelled_run_many_as_the_tui_summary_does() {
+        let mut summary = run_many(3);
         summary.start_tasks(vec!["a:t".into(), "b:t".into(), "c:t".into()]);
         let result = |id: &str, status: &str, output: &str| TuiSummaryResult {
             task_id: id.into(),

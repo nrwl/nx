@@ -93,6 +93,12 @@ impl Orchestrator {
         group_id: usize,
     ) -> anyhow::Result<()> {
         let ended_at = now_ms();
+        // A streamed task's output is already on screen
+        let exited = exited.filter(|id| {
+            self.graph
+                .idx(id)
+                .is_some_and(|t| !self.statics[t].stream_output)
+        });
         {
             let mut st = self.st();
             for r in results {
@@ -113,9 +119,8 @@ impl Orchestrator {
                 return Ok(());
             };
             let result = results.iter().find(|r| r.task_id == id);
-            self.calls()
-                .print_planned_output(result.expect("the exited task's result"))
-                .await
+            let result = result.expect("the exited task's result");
+            self.print_planned_output(result.code, result).await
         };
         let (printed, cached) = futures::join!(print, self.cache_results(&to_cache));
         printed?;
@@ -275,7 +280,11 @@ impl Orchestrator {
             .iter()
             .filter_map(|r| {
                 let t = self.graph.idx(&r.task_id)?;
-                let (start_time, end_time) = st.reported_times.remove(&t)?;
+                let ended = st.stopped_at.remove(&t);
+                let (start_time, end_time) = match st.reported_times.remove(&t) {
+                    Some((start, end)) => (Some(start), end),
+                    None => (None, Some(ended?)),
+                };
                 Some(TaskTimes {
                     task_id: r.task_id.clone(),
                     start_time,
@@ -283,6 +292,24 @@ impl Orchestrator {
                 })
             })
             .collect()
+    }
+
+    /// `printTaskTerminalOutput` for a planned task that did not stream, as
+    /// `TaskOrchestrator` prints it once the task exits
+    pub(super) async fn print_planned_output(
+        &self,
+        code: i32,
+        result: &TaskResult,
+    ) -> anyhow::Result<()> {
+        let status = if code == 0 {
+            TaskStatus::Success
+        } else {
+            TaskStatus::Failure
+        };
+        let output = result.terminal_output.as_deref().unwrap_or_default();
+        self.calls()
+            .print_task_terminal_output(&result.task_id, status, output)
+            .await
     }
 
     /// Results `endTasks` reports: not yet completed and not skipped

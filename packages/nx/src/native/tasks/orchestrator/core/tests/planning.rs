@@ -193,7 +193,7 @@ fn a_noop_task_starts_and_prints_nothing() {
         host
     };
     let host = run("noop");
-    assert!(calls_of(&host, "printPlannedOutput").is_empty());
+    assert!(calls_of(&host, "printTaskTerminalOutput").is_empty());
     let [post_run] = host.post_runs.take().try_into().unwrap();
     assert_eq!(post_run["exited"], Value::Null);
     let result = &post_run["results"][0];
@@ -204,7 +204,7 @@ fn a_noop_task_starts_and_prints_nothing() {
     // Its exit stops the run, as a server's does
     let host = run("serve-noop");
     assert_eq!(kept(&host, "serve-noop").as_deref(), Some(""));
-    assert!(calls_of(&host, "printPlannedOutput").is_empty());
+    assert!(calls_of(&host, "printTaskTerminalOutput").is_empty());
 }
 
 #[test]
@@ -390,7 +390,7 @@ fn a_run_commands_task_fails_with_what_js_throws() {
             }
             want.push(json!({ "message": message, "error": true }));
             assert_eq!(printed, want, "{id}");
-            assert!(calls_of(&host, "printPlannedOutput").is_empty());
+            assert!(calls_of(&host, "printTaskTerminalOutput").is_empty());
             if id == "serve-streamed-here" {
                 assert_eq!(kept(&host, id).as_deref(), Some(output.as_str()));
             } else {
@@ -454,18 +454,16 @@ fn a_run_commands_task_reports_a_missing_env_file_as_its_run_does() {
             assert_eq!(printed_calls, want, "{id} {parallel}");
             if id == "serve-streamed-here" {
                 assert_eq!(kept(&host, id).as_deref(), Some(output.as_str()));
-                let planned = calls_of(&host, "printPlannedOutput");
-                let want = if printed {
-                    vec![json!({ "result": {
-                        "taskId": id, "status": "failure", "code": 1, "terminalOutput": output
-                    } })]
-                } else {
-                    vec![]
-                };
-                assert_eq!(planned, want, "{id} {parallel}");
+                // It streams, so its output is already on screen
+                assert!(calls_of(&host, "printTaskTerminalOutput").is_empty());
             } else {
                 let [post_run] = host.post_runs.take().try_into().unwrap();
-                let exited = if printed { json!(id) } else { Value::Null };
+                // A streamed task's output is already on screen
+                let exited = if printed && id != "streamed" {
+                    json!(id)
+                } else {
+                    Value::Null
+                };
                 assert_eq!(post_run["exited"], exited, "{id} {parallel}");
                 let result = &post_run["results"][0];
                 assert_eq!(
