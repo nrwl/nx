@@ -243,37 +243,6 @@ describe('NativeTaskOrchestrator', () => {
     });
   });
 
-  it('sends the target whose dotenv files an atomized task reads', () => {
-    const projectGraph = {
-      nodes: {
-        web: {
-          data: {
-            metadata: { targetGroups: { E2E: ['e2e-ci--a', 'e2e-ci'] } },
-            targets: {
-              'e2e-ci--a': { metadata: { nonAtomizedTarget: 'e2e-ci' } },
-              'e2e-ci': {},
-              build: {},
-            },
-          },
-        },
-      },
-    };
-    const orchestrator = orchestratorWith({ projectGraph, projects: {} });
-    const envOwnerTarget = (target: string) =>
-      orchestrator.readTaskStatic(
-        {
-          id: `web:${target}`,
-          target: { project: 'web', target },
-          outputs: [],
-          overrides: {},
-        },
-        false
-      ).envOwnerTarget;
-
-    expect(envOwnerTarget('e2e-ci--a')).toEqual(['e2e-ci--a', 'e2e-ci']);
-    expect(envOwnerTarget('build')).toBeUndefined();
-  });
-
   it('sends which forks write their own output under the legacy runner', () => {
     const projects = {
       web: {

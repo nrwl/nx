@@ -569,6 +569,7 @@ mod tests {
             ..Default::default()
         };
         let project = |root: &str, reads_outputs: bool| Project {
+            target_groups: None,
             root: root.into(),
             named_inputs: None,
             tags: None,

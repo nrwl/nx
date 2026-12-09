@@ -155,12 +155,9 @@ pub struct TaskStatic {
     pub has_batch_implementation: bool,
     pub prefer_batch: bool,
     pub batch_info_error: Option<String>,
-    pub has_ready_when_config: bool,
     pub overrides_hash: String,
     /// `hashTaskCommand`, for a task without a custom hasher
     pub command_hash: Option<String>,
-    /// `getOwnerTargetForTask`, where it found an atomized target group
-    pub env_owner_target: Option<Vec<String>>,
     /// The options `runTask` combines for a run-commands task, as JSON, when
     /// JSON carries them exactly
     pub run_commands_options: Option<String>,
@@ -304,17 +301,21 @@ impl<'a> Readiness<'a> {
         this
     }
 
-    /// `getReadyWhenConfig`
     fn ready_when(&self, task: &Task) -> Option<&'a Value> {
-        if !task.is_continuous() {
-            return None;
-        }
-        self.project_graph
-            .target_of(task)
-            .ok()
-            .flatten()
-            .and_then(|t| t.ready_when.as_ref())
+        ready_when_config(self.project_graph, task)
     }
+}
+
+/// `getReadyWhenConfig`
+fn ready_when_config<'a>(project_graph: &'a ProjectGraph, task: &Task) -> Option<&'a Value> {
+    if !task.is_continuous() {
+        return None;
+    }
+    project_graph
+        .target_of(task)
+        .ok()
+        .flatten()
+        .and_then(|t| t.ready_when.as_ref())
 }
 
 /// `--batch` and `NX_BATCH_MODE`, as the schedule decides
@@ -689,13 +690,12 @@ impl TaskOrchestrator {
                     Some(e) => Err(e),
                     None => Ok((s.has_batch_implementation, s.prefer_batch)),
                 },
-                has_ready_when_config: s.has_ready_when_config,
+                has_ready_when_config: ready_when_config(&project_graph, task).is_some(),
                 overrides_hash: s.overrides_hash,
                 command_hash: s.command_hash,
-                env_owner_target: s.env_owner_target.and_then(|t| {
-                    let mut t = t.into_iter();
-                    Some((t.next()?, t.next()))
-                }),
+                env_owner_target: project_graph
+                    .env_owner_target(task)
+                    .map(|(target, non_atomized)| (target, Some(non_atomized))),
                 stream_output: streams.of(task),
                 run_commands_options: s.run_commands_options,
                 fork_message: s.fork_message,
@@ -1218,6 +1218,38 @@ mod tests {
             wait_for: wait_for.map(Into::into),
             inputs: None,
         }
+    }
+
+    #[test]
+    fn finds_the_env_owner_target_as_get_owner_target_for_task_does() {
+        let target = |non_atomized: Option<&str>| Target {
+            non_atomized_target: non_atomized.map(Into::into),
+            ..Default::default()
+        };
+        let graph = ProjectGraph {
+            nodes: HashMap::from([(
+                "app".to_string(),
+                Project {
+                    targets: HashMap::from([
+                        ("e2e-ci--a".into(), target(None)),
+                        ("e2e-ci--b".into(), target(Some("e2e"))),
+                        ("other".into(), target(None)),
+                    ]),
+                    target_groups: Some(vec![
+                        vec!["other".into()],
+                        vec!["e2e-ci--a".into(), "missing".into(), "e2e-ci--b".into()],
+                    ]),
+                    ..Default::default()
+                },
+            )]),
+            ..Default::default()
+        };
+        assert_eq!(
+            graph.env_owner_target(&task("app:e2e-ci--a", false)),
+            Some(("e2e-ci--b".into(), "e2e".into()))
+        );
+        assert_eq!(graph.env_owner_target(&task("app:other", false)), None);
+        assert_eq!(graph.env_owner_target(&task("gone:x", false)), None);
     }
 
     #[test]

@@ -2163,6 +2163,8 @@ export interface Project {
   namedInputs?: Record<string, Array<InputsInput | string | FileSetInput | RuntimeInput | EnvironmentInput | ExternalDependenciesInput | DepsOutputsInput | WorkingDirectoryInput | JsonInput>>
   tags?: Array<string>
   targets: Record<string, Target>
+  /** `metadata.targetGroups`' values, for the task orchestrator */
+  targetGroups?: Array<Array<string>>
 }
 
 export interface ProjectGraph {
@@ -2445,6 +2447,8 @@ export interface Target {
   executorProject?: string
   /** As written, for the task orchestrator's readiness checks */
   readyWhen?: any
+  /** `metadata.nonAtomizedTarget`, for the task orchestrator */
+  nonAtomizedTarget?: string
 }
 
 /** A representation of the invocation of an Executor */
@@ -2610,12 +2614,9 @@ export interface TaskStatic {
   hasBatchImplementation: boolean
   preferBatch: boolean
   batchInfoError?: string
-  hasReadyWhenConfig: boolean
   overridesHash: string
   /** `hashTaskCommand`, for a task without a custom hasher */
   commandHash?: string
-  /** `getOwnerTargetForTask`, where it found an atomized target group */
-  envOwnerTarget?: Array<string>
   /**
    * The options `runTask` combines for a run-commands task, as JSON, when
    * JSON carries them exactly

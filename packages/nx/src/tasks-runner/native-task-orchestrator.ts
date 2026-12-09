@@ -69,7 +69,7 @@ import { NativeRunningTask } from './running-tasks/native-running-task';
 import { NoopChildProcess } from './running-tasks/noop-child-process';
 import type { RunningTask } from './running-tasks/running-task';
 import { SharedRunningTask } from './running-tasks/shared-running-task';
-import { getOwnerTargetForTask, getTaskSpecificEnv } from './task-env';
+import { getTaskSpecificEnv } from './task-env';
 import { pipeOutputCapture } from './task-orchestrator';
 import type { TaskStatus } from './tasks-runner';
 import type { Batch } from './tasks-schedule';
@@ -283,7 +283,6 @@ export class NativeTaskOrchestrator {
     const result: TaskStatic = {
       hasBatchImplementation: false,
       preferBatch: false,
-      hasReadyWhenConfig: getReadyWhenConfig(task, this.projectGraph) != null,
       overridesHash: hashTaskOverrides(task),
       runCommandsOptions: runCommandsOptionsJson(this.projectGraph, task),
       directOutput: !pipeOutputCapture(
@@ -310,17 +309,6 @@ export class NativeTaskOrchestrator {
       result.readyWhenInputs = this.readyWhenInputs(task, schema);
     } catch (e) {
       result.batchInfoError = errorMessage(e);
-    }
-    try {
-      const [target, nonAtomizedTarget] = getOwnerTargetForTask(
-        task,
-        this.projectGraph
-      );
-      if (nonAtomizedTarget) {
-        result.envOwnerTarget = [target, nonAtomizedTarget];
-      }
-    } catch {
-      // Only a project missing from the graph throws; the env then reads the task's own target
     }
     if (hashesInRust) {
       try {
