@@ -14,7 +14,6 @@ import {
 } from '../native';
 import type { IgnoredIndexReader } from '../native';
 import { transformProjectGraphForRust } from '../native/transform-objects';
-import { diskWalkSkippedDirectories } from '../utils/cache-directory';
 import type { TaskPlanningContext } from './task-planning-context';
 import { getRootTsConfigPath } from '../plugins/js/utils/typescript';
 import { pruneTaskGraph } from '../tasks-runner/prune-task-graph';
@@ -80,10 +79,7 @@ export class NativeTaskHasherImpl implements TaskHasherImpl {
       Buffer.from(JSON.stringify(tsconfig)),
       paths,
       rootTsConfigPath,
-      {
-        ...options,
-        skippedDirectories: diskWalkSkippedDirectories(workspaceRoot),
-      },
+      options,
       this.ignoredIndexRef
     );
   }

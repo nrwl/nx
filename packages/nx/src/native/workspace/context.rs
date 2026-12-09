@@ -64,6 +64,9 @@ pub struct WorkspaceContextOptions {
     /// stream only, never the files: the workspace ignore rules still decide
     /// what enters those.
     pub always_watch: Option<Vec<String>>,
+    /// Workspace-relative directories no disk-backed walk enters, such as a
+    /// relocated Nx cache. Fixed for the context's life.
+    pub skipped_directories: Option<Vec<String>>,
 }
 
 #[napi]
@@ -1172,6 +1175,7 @@ impl WorkspaceContext {
         let batches = Publisher::default();
         #[cfg(not(target_arch = "wasm32"))]
         let events = Publisher::default();
+        let skipped = options.skipped_directories.clone().unwrap_or_default();
 
         #[cfg(not(target_arch = "wasm32"))]
         let (files, ignored, watch) =
@@ -1185,9 +1189,12 @@ impl WorkspaceContext {
                     .iter()
                     .map(|path| format!("!{path}"))
                     .collect();
-                let ignored = Arc::new(IgnoredIndex::new(Some(
-                    Self::index_watch(&workspace_root_path, &extra_globs).map_err(failed)?,
-                )));
+                let ignored = Arc::new(
+                    IgnoredIndex::new(Some(
+                        Self::index_watch(&workspace_root_path, &extra_globs).map_err(failed)?,
+                    ))
+                    .skipping(&skipped),
+                );
                 let files = FileState::new(&workspace_root_path, true, Arc::clone(&ignored));
                 let session = Self::start_watching(
                     workspace_root.clone(),
@@ -1201,7 +1208,7 @@ impl WorkspaceContext {
                 .map_err(failed)?;
                 (files, ignored, Some(session))
             } else {
-                let ignored = Arc::new(IgnoredIndex::new(None));
+                let ignored = Arc::new(IgnoredIndex::new(None).skipping(&skipped));
                 (
                     FileState::new(&workspace_root_path, false, Arc::clone(&ignored)),
                     ignored,
@@ -1211,7 +1218,7 @@ impl WorkspaceContext {
         #[cfg(target_arch = "wasm32")]
         let (files, ignored) = {
             let _ = options;
-            let ignored = Arc::new(IgnoredIndex::new(None));
+            let ignored = Arc::new(IgnoredIndex::new(None).skipping(&skipped));
             (
                 FileState::new(&workspace_root_path, false, Arc::clone(&ignored)),
                 ignored,
@@ -2620,6 +2627,7 @@ mod tests {
             Some(WorkspaceContextOptions {
                 watch: Some(true),
                 always_watch: None,
+                ..Default::default()
             }),
         )
         .unwrap()
@@ -3340,6 +3348,7 @@ mod tests {
             Some(WorkspaceContextOptions {
                 watch: Some(true),
                 always_watch: Some(vec![".nx/workspace-data/d/server-process.json".into()]),
+                ..Default::default()
             }),
         )
         .unwrap();

@@ -952,12 +952,6 @@ export interface HashedTask {
 
 export interface HasherOptions {
   selectivelyHashTsConfig: boolean
-  /**
-   * Workspace-relative directories a disk-backed walk never enters: the
-   * Nx cache and workspace-data locations when they sit inside the
-   * workspace. The walker only knows their default spots under `.nx`.
-   */
-  skippedDirectories?: Array<string>
 }
 
 export declare function hashFile(file: string): string | null
@@ -1719,6 +1713,11 @@ export interface WorkspaceContextOptions {
    * what enters those.
    */
   alwaysWatch?: Array<string>
+  /**
+   * Workspace-relative directories no disk-backed walk enters, such as a
+   * relocated Nx cache. Fixed for the context's life.
+   */
+  skippedDirectories?: Array<string>
 }
 
 /** Public NAPI error codes that are for Node */

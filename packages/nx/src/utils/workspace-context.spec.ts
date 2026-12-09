@@ -26,6 +26,7 @@ cjsNative.getMainWorktreeRoot = vi.fn().mockReturnValue('/virtual');
 
 vi.mock('./cache-directory', () => ({
   workspaceDataDirectoryForWorkspace: vi.fn().mockReturnValue('/virtual/.nx'),
+  diskWalkSkippedDirectories: vi.fn().mockReturnValue(['tmp/nx-cache']),
 }));
 
 vi.mock('../daemon/client/client', () => ({
@@ -114,11 +115,9 @@ describe('which constructor a process uses', () => {
 
     await globWithWorkspaceContext('/virtual', ['**/*.ts']);
 
-    expect(fromArchive).toHaveBeenCalledWith(
-      '/virtual',
-      '/virtual/.nx',
-      undefined
-    );
+    expect(fromArchive).toHaveBeenCalledWith('/virtual', '/virtual/.nx', {
+      skippedDirectories: ['tmp/nx-cache'],
+    });
     expect(cjsNative.WorkspaceContext).not.toHaveBeenCalled();
   });
 
@@ -128,7 +127,7 @@ describe('which constructor a process uses', () => {
     expect(cjsNative.WorkspaceContext).toHaveBeenCalledWith(
       '/virtual',
       '/virtual/.nx',
-      undefined
+      { skippedDirectories: ['tmp/nx-cache'] }
     );
     expect(fromArchive).not.toHaveBeenCalled();
   });
