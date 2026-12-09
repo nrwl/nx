@@ -55,8 +55,10 @@ pub enum DaemonClientError {
         "Fatal Error: Something unexpected has occurred. Plugin Workers should not start a new daemon process. Please report this issue."
     )]
     PluginWorkerCannotStart,
-    #[error("Plugin worker lost its daemon connection and cannot reconnect: {0}")]
-    PluginConnectionLost(String),
+    #[error(
+        "Plugin worker lost its daemon connection and cannot reconnect: Daemon process terminated and closed the connection"
+    )]
+    PluginConnectionLost,
     #[error("Timed out waiting for daemon watcher registration")]
     RegistrationTimeout,
     #[error("{0}")]
@@ -95,7 +97,7 @@ impl DaemonClientError {
                 refused_bind: false,
             } => "DAEMON_START_FAILED",
             Self::PluginWorkerCannotStart => "DAEMON_PLUGIN_WORKER_CANNOT_START",
-            Self::PluginConnectionLost(_) => "DAEMON_PLUGIN_CONNECTION_LOST",
+            Self::PluginConnectionLost => "DAEMON_PLUGIN_CONNECTION_LOST",
             Self::RegistrationTimeout
             | Self::RegistrationFailed(_)
             | Self::RegistrationInterrupted => "DAEMON_REGISTRATION_FAILED",
@@ -143,6 +145,11 @@ pub type Result<T> = std::result::Result<T, DaemonClientError>;
 fn daemon_error_message(error: &str) -> String {
     serde_json::from_str::<serde_json::Value>(error)
         .ok()
-        .and_then(|value| value.get("message")?.as_str().map(str::to_string))
+        .and_then(|value| error_message(&value))
         .unwrap_or_else(|| error.to_string())
+}
+
+/// The `message` of an error the daemon sent, when it has one.
+pub(crate) fn error_message(error: &serde_json::Value) -> Option<String> {
+    error.get("message")?.as_str().map(str::to_string)
 }

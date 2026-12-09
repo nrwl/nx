@@ -617,7 +617,7 @@ async fn a_plugin_worker_that_loses_its_daemon_fails_now_and_later() {
 
     for error in [first, second] {
         assert!(
-            matches!(error, DaemonClientError::PluginConnectionLost(_)),
+            matches!(error, DaemonClientError::PluginConnectionLost),
             "{error}"
         );
     }

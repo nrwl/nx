@@ -9,11 +9,10 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use super::client::{Connection, DaemonClient, Inner, Poll, is_truthy, with_envelope};
-use super::discovery;
-use super::error::{DaemonClientError, Result};
+use super::client::{Connection, DaemonClient, Inner, Poll, is_truthy};
+use super::error::{DaemonClientError, Result, error_message};
 use super::framing::{is_json, write_frame};
-use super::messages::{DaemonEnvelope, DaemonPush, DaemonRequest, FileWatcherConfig};
+use super::messages::{DaemonPush, DaemonRequest, FileWatcherConfig};
 
 /// A framing failure repeats on every redial, so a channel stops re-dialing
 /// once this many land back to back without a message in between.
@@ -110,14 +109,43 @@ impl Subscriptions {
         Self::close_channel(&mut self.state.lock().unwrap());
     }
 
+    /// Replaces the channel: a reader still running belongs to the old one.
     fn close_channel(state: &mut State) {
         state.generation += 1;
-        state.writer = None;
         if let Some(reader) = state.reader.take() {
             reader.abort();
         }
+        Self::release(state);
+    }
+
+    /// Forgets the connection and fails the registrations waiting on it.
+    fn release(state: &mut State) {
+        state.writer = None;
+        state.reader = None;
         for (_, pending) in state.pending.drain() {
             let _ = pending.send(Err(DaemonClientError::RegistrationInterrupted));
+        }
+    }
+
+    /// Adds a subscriber that is not yet registered, and returns its id.
+    fn add(&self, callback: SubscriptionCallback, config: Option<FileWatcherConfig>) -> u64 {
+        let mut state = self.state.lock().unwrap();
+        let id = state.next_id;
+        state.next_id += 1;
+        state.subscribers.insert(
+            id,
+            Subscriber {
+                callback,
+                config,
+                registered: false,
+            },
+        );
+        id
+    }
+
+    fn mark_registered(&self, id: u64) {
+        if let Some(subscriber) = self.state.lock().unwrap().subscribers.get_mut(&id) {
+            subscriber.registered = true;
         }
     }
 
@@ -274,11 +302,7 @@ impl Subscriptions {
             return;
         }
         if let Some(error) = value.get("error").filter(|v| is_truthy(v)) {
-            let message = error
-                .get("message")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .unwrap_or_else(|| error.to_string());
+            let message = error_message(error).unwrap_or_else(|| error.to_string());
             self.emit(SubscriptionEvent::Error {
                 code: "DAEMON_ERROR".into(),
                 message,
@@ -327,13 +351,9 @@ impl Subscriptions {
             if state.generation != generation {
                 return;
             }
-            state.writer = None;
-            state.reader = None;
+            Self::release(&mut state);
             // A close during a reconnect must start another one.
             state.reconnecting = false;
-            for (_, pending) in state.pending.drain() {
-                let _ = pending.send(Err(DaemonClientError::RegistrationInterrupted));
-            }
         }
         self.emit(SubscriptionEvent::Reconnecting);
         let client = DaemonClient {
@@ -370,7 +390,7 @@ impl Subscriptions {
             state.reconnecting = true;
             state.generation
         };
-        match client.wait_for_server(false, None).await {
+        match client.wait_for_server(None).await {
             Ok(Poll::Connected(connection)) => {
                 match self.resubscribe(connection, client, generation).await {
                     Resubscribed::Done => self.emit(SubscriptionEvent::Reconnected),
@@ -428,7 +448,7 @@ impl Subscriptions {
                     .collect::<Result<_>>()
                     .unwrap_or_default(),
                 SubscriptionKind::ProjectGraphListener => {
-                    vec![json!({ "type": "REGISTER_PROJECT_GRAPH_LISTENER" })]
+                    vec![graph_listener_message()]
                 }
             };
             (
@@ -470,11 +490,7 @@ async fn send(
     client: &DaemonClient,
     message: &Value,
 ) -> Result<()> {
-    let envelope = DaemonEnvelope {
-        workspace_root: Some(client.inner.options.workspace_root.clone()),
-        env: None,
-    };
-    let payload = with_envelope(&serde_json::to_vec(message)?, &envelope)?;
+    let payload = client.inner.stamp(&serde_json::to_vec(message)?, None)?;
     write_frame(&mut *writer.lock().await, &payload).await
 }
 
@@ -501,128 +517,105 @@ impl DaemonClient {
         config: FileWatcherConfig,
         callback: SubscriptionCallback,
     ) -> Result<SubscriptionHandle> {
-        self.subscribe(SubscriptionKind::FileWatcher, Some(config), callback)
-            .await
+        let channel = &self.inner.file_watchers;
+        let id = channel.add(callback, Some(config.clone()));
+        let result = async {
+            let writer = self.open_channel(channel, id).await?;
+            self.register_watcher(channel, &writer, id, config).await
+        }
+        .await;
+        self.handle(channel, id, result)
     }
 
     pub async fn register_project_graph_listener(
         &self,
         callback: SubscriptionCallback,
     ) -> Result<SubscriptionHandle> {
-        self.subscribe(SubscriptionKind::ProjectGraphListener, None, callback)
-            .await
-    }
-
-    async fn subscribe(
-        &self,
-        kind: SubscriptionKind,
-        config: Option<FileWatcherConfig>,
-        callback: SubscriptionCallback,
-    ) -> Result<SubscriptionHandle> {
-        let channel = channel_of(&self.inner, kind);
-        let id = {
-            let mut state = channel.state.lock().unwrap();
-            let id = state.next_id;
-            state.next_id += 1;
-            state.subscribers.insert(
-                id,
-                Subscriber {
-                    callback,
-                    config: config.clone(),
-                    registered: false,
-                },
-            );
-            id
-        };
-        let handle = SubscriptionHandle {
-            client: Arc::downgrade(&self.inner),
-            kind,
-            id,
-        };
-
-        let result = self.register(channel, kind, id, config).await;
-        if result.is_err() {
-            channel.unsubscribe(id);
+        let channel = &self.inner.graph_listeners;
+        let id = channel.add(callback, None);
+        let result = async {
+            let writer = self.open_channel(channel, id).await?;
+            send(&writer, self, &graph_listener_message()).await?;
+            channel.mark_registered(id);
+            Ok(())
         }
-        result.map(|()| handle)
+        .await;
+        self.handle(channel, id, result)
     }
 
-    async fn register(
+    /// A handle for a registration that succeeded; a failed one is dropped.
+    fn handle(
         &self,
         channel: &Subscriptions,
-        kind: SubscriptionKind,
         id: u64,
-        config: Option<FileWatcherConfig>,
-    ) -> Result<()> {
-        let queue = self.queue().await;
-        let existing = channel.state.lock().unwrap().writer.clone();
-        let writer = match existing {
-            Some(writer) => writer,
-            None => {
-                let (connection, pid) = self.connect_or_start().await?;
-                if let Some(handler) = &self.inner.hooks.on_connected {
-                    handler(pid.or_else(|| discovery::process_id(&self.inner.options.daemon_dir)));
-                }
-                let writer = channel.install(connection, self);
-                // Registered subscribers here are waiting on a reconnect this
-                // connection replaces; unregistered ones send their own.
-                channel.take_over_reconnect(&writer, self, id).await?;
-                writer
-            }
-        };
-        drop(queue);
-
-        match kind {
-            SubscriptionKind::ProjectGraphListener => {
-                send(
-                    &writer,
-                    self,
-                    &json!({ "type": "REGISTER_PROJECT_GRAPH_LISTENER" }),
-                )
-                .await?;
-                if let Some(subscriber) = channel.state.lock().unwrap().subscribers.get_mut(&id) {
-                    subscriber.registered = true;
-                }
-                Ok(())
-            }
-            SubscriptionKind::FileWatcher => {
-                let registration_id = id.to_string();
-                let (tx, rx) = oneshot::channel();
-                channel
-                    .state
-                    .lock()
-                    .unwrap()
-                    .pending
-                    .insert(registration_id.clone(), tx);
-                let Some(config) = config else {
-                    return Err(DaemonClientError::Callback(
-                        "A file watcher registration needs a config".into(),
-                    ));
-                };
-                let message = register_message(config, Some(registration_id.clone()))?;
-                if let Err(error) = send(&writer, self, &message).await {
-                    channel
-                        .state
-                        .lock()
-                        .unwrap()
-                        .pending
-                        .remove(&registration_id);
-                    return Err(error);
-                }
-                match tokio::time::timeout(self.inner.registration_timeout, rx).await {
-                    Ok(Ok(result)) => result,
-                    Ok(Err(_)) => Err(DaemonClientError::RegistrationInterrupted),
-                    Err(_) => {
-                        channel
-                            .state
-                            .lock()
-                            .unwrap()
-                            .pending
-                            .remove(&registration_id);
-                        Err(DaemonClientError::RegistrationTimeout)
-                    }
-                }
-            }
+        result: Result<()>,
+    ) -> Result<SubscriptionHandle> {
+        if let Err(error) = result {
+            channel.unsubscribe(id);
+            return Err(error);
         }
+        Ok(SubscriptionHandle {
+            client: Arc::downgrade(&self.inner),
+            kind: channel.kind,
+            id,
+        })
     }
+
+    /// The channel's writer, opening the channel when there is none. One
+    /// request at a time, as the TS client's queue does.
+    async fn open_channel(
+        &self,
+        channel: &Subscriptions,
+        id: u64,
+    ) -> Result<Arc<tokio::sync::Mutex<SendHalf>>> {
+        let _queue = self.queue().await;
+        if let Some(writer) = channel.state.lock().unwrap().writer.clone() {
+            return Ok(writer);
+        }
+        let connection = self.connect_or_start().await?;
+        let writer = channel.install(connection, self);
+        // Registered subscribers here are waiting on a reconnect this
+        // connection replaces; unregistered ones send their own.
+        channel.take_over_reconnect(&writer, self, id).await?;
+        Ok(writer)
+    }
+
+    /// Registers a file watcher and waits for the daemon to acknowledge it.
+    async fn register_watcher(
+        &self,
+        channel: &Subscriptions,
+        writer: &tokio::sync::Mutex<SendHalf>,
+        id: u64,
+        config: FileWatcherConfig,
+    ) -> Result<()> {
+        let registration_id = id.to_string();
+        let message = register_message(config, Some(registration_id.clone()))?;
+        let (tx, rx) = oneshot::channel();
+        channel
+            .state
+            .lock()
+            .unwrap()
+            .pending
+            .insert(registration_id.clone(), tx);
+        let result = match send(writer, self, &message).await {
+            Err(error) => Err(error),
+            Ok(()) => match tokio::time::timeout(self.inner.registration_timeout, rx).await {
+                Ok(Ok(result)) => result,
+                Ok(Err(_)) => Err(DaemonClientError::RegistrationInterrupted),
+                Err(_) => Err(DaemonClientError::RegistrationTimeout),
+            },
+        };
+        // `settle` already removed it unless the send failed or timed out.
+        channel
+            .state
+            .lock()
+            .unwrap()
+            .pending
+            .remove(&registration_id);
+        result
+    }
+}
+
+fn graph_listener_message() -> Value {
+    json!({ "type": "REGISTER_PROJECT_GRAPH_LISTENER" })
 }
