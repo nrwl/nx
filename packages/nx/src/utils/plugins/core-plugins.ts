@@ -42,6 +42,10 @@ export const CORE_PLUGINS: CorePlugin[] = [
     capabilities: 'executors,generators',
   },
   {
+    name: '@nx/lit',
+    capabilities: 'generators',
+  },
+  {
     name: '@nx/eslint',
     capabilities: 'executors,generators',
   },

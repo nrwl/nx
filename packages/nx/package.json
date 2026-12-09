@@ -116,6 +116,7 @@
     "migrations": "./migrations.json",
     "packageGroup": [
       "@nx/js",
+      "@nx/lit",
       "@nx/linter",
       "@nx/eslint",
       "@nx/workspace",

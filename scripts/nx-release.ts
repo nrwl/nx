@@ -93,6 +93,7 @@ const VALID_AUTHORS_FOR_LATEST = [
     'packages/gradle',
     'packages/jest',
     'packages/js',
+    'packages/lit',
     'packages/maven',
     'packages/module-federation',
     'packages/nest',

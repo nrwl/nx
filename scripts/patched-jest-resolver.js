@@ -74,6 +74,7 @@ module.exports = function (modulePath, options) {
     '@nx/docker',
     '@nx/dotnet',
     '@nx/js',
+    '@nx/lit',
     '@nx/maven',
     '@nx/next',
     '@nx/storybook',

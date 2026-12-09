@@ -472,6 +472,7 @@
           "!express",
           "!jest",
           "!js",
+          "!lit",
           "!module-federation",
           "!nest",
           "!next",
