@@ -424,6 +424,7 @@ mod tests {
                 ("shared".into(), strings(&["{projectRoot}/workspace.ts"])),
                 ("unused".into(), strings(&["^invalid"])),
             ])),
+            max_cache_size: None,
         };
         let project = Project {
             named_inputs: Some(HashMap::from([(
@@ -456,7 +457,10 @@ mod tests {
 
     #[test]
     fn default_fallback_and_explicit_empty_overrides_are_distinct() {
-        let mut nx_json = NxJson { named_inputs: None };
+        let mut nx_json = NxJson {
+            named_inputs: None,
+            max_cache_size: None,
+        };
         let mut project = Project::default();
         assert!(matches!(
             expand_named_input("default", &get_named_inputs(&nx_json, &project))
@@ -494,6 +498,7 @@ mod tests {
                 ("dependency".into(), strings(&["^default"])),
                 ("bad-file".into(), strings(&["src/file.ts"])),
             ])),
+            max_cache_size: None,
         };
         let project = Project::default();
         let named = get_named_inputs(&nx_json, &project);
