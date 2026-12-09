@@ -84,6 +84,8 @@ fn render_typescript() -> (String, BTreeSet<String>) {
         SelectAffectedTasksResponse,
         ResetConfigureAiAgentsStatusResponse,
         DaemonResponses,
+        DaemonErrorCode,
+        DaemonErrorDetails,
         DaemonEnvelope,
     ];
     let mut out = format!("{NOTICE}{IMPORTS}");

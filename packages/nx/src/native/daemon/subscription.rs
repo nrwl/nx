@@ -12,7 +12,7 @@ use tokio::task::JoinHandle;
 use super::client::{Connection, DaemonClient, Inner, Poll, is_truthy};
 use super::error::{DaemonClientError, Result, error_message};
 use super::framing::{is_json, write_frame};
-use super::messages::{DaemonPush, DaemonRequest, FileWatcherConfig};
+use super::messages::{DaemonErrorCode, DaemonPush, DaemonRequest, FileWatcherConfig};
 
 /// A framing failure repeats on every redial, so a channel stops re-dialing
 /// once this many land back to back without a message in between.
@@ -31,7 +31,7 @@ pub enum SubscriptionEvent {
     /// JSON or v8 for a project graph listener.
     Data(Vec<u8>),
     Error {
-        code: String,
+        code: DaemonErrorCode,
         message: String,
     },
     /// The daemon's workspace watcher died.
@@ -245,7 +245,7 @@ impl Subscriptions {
         }
         if !is_json(frame) {
             self.emit(SubscriptionEvent::Error {
-                code: "DAEMON_DESERIALIZE".into(),
+                code: DaemonErrorCode::DaemonDeserialize,
                 message: "The Nx daemon sent a v8-serialized message, which the native client cannot read.".into(),
             });
             return;
@@ -255,7 +255,7 @@ impl Subscriptions {
             Ok(value) => value,
             Err(e) => {
                 self.emit(SubscriptionEvent::Error {
-                    code: "DAEMON_DESERIALIZE".into(),
+                    code: DaemonErrorCode::DaemonDeserialize,
                     message: e.to_string(),
                 });
                 return;
@@ -304,7 +304,7 @@ impl Subscriptions {
         if let Some(error) = value.get("error").filter(|v| is_truthy(v)) {
             let message = error_message(error).unwrap_or_else(|| error.to_string());
             self.emit(SubscriptionEvent::Error {
-                code: "DAEMON_ERROR".into(),
+                code: DaemonErrorCode::DaemonError,
                 message,
             });
             return;
@@ -340,7 +340,7 @@ impl Subscriptions {
             }
         }
         self.emit(SubscriptionEvent::Error {
-            code: error.code().into(),
+            code: error.code(),
             message: error.to_string(),
         });
     }
@@ -404,7 +404,7 @@ impl Subscriptions {
             Err(error) => self.finish_if_current(
                 generation,
                 SubscriptionEvent::Error {
-                    code: error.code().into(),
+                    code: error.code(),
                     message: error.to_string(),
                 },
             ),
