@@ -14,8 +14,11 @@ pub fn max_message_size() -> u64 {
     parse_max_message_size(std::env::var("NX_MAX_MESSAGE_SIZE").ok().as_deref())
 }
 
-/// Reads the limit as `getMaxMessageSize` does with `Number()`, so `1e6` and
-/// ` 100 ` mean the same on both sides of the socket.
+/// Reads a byte count in decimal or exponent form as `getMaxMessageSize`
+/// does with `Number()`, so `1e6` and ` 100 ` mean the same on both sides of
+/// the socket. Unlike `Number()`, it falls back to the default for `0x`,
+/// `0o` and `0b` forms and for a blank value, and it reads a fraction below
+/// one as no limit.
 fn parse_max_message_size(configured: Option<&str>) -> u64 {
     let Some(configured) = configured.filter(|c| !c.is_empty()) else {
         return DEFAULT_MAX_MESSAGE_SIZE;
@@ -114,13 +117,21 @@ pub fn is_json(payload: &[u8]) -> bool {
 mod tests {
 
     #[test]
-    fn reads_the_size_limit_as_the_ts_client_does() {
+    fn reads_decimal_and_exponent_sizes_as_number_does() {
         assert_eq!(parse_max_message_size(None), DEFAULT_MAX_MESSAGE_SIZE);
         assert_eq!(parse_max_message_size(Some("")), DEFAULT_MAX_MESSAGE_SIZE);
         assert_eq!(parse_max_message_size(Some("1048576")), 1_048_576);
         assert_eq!(parse_max_message_size(Some("1e6")), 1_000_000);
         assert_eq!(parse_max_message_size(Some(" 100 ")), 100);
         assert_eq!(parse_max_message_size(Some("0")), 0);
+        // Where it departs from `Number()`, as its doc says.
+        for unmatched in ["0x10", "0o10", "0b10", "   "] {
+            assert_eq!(
+                parse_max_message_size(Some(unmatched)),
+                DEFAULT_MAX_MESSAGE_SIZE
+            );
+        }
+        assert_eq!(parse_max_message_size(Some("0.5")), 0);
         for invalid in ["-1", "ten", "Infinity", "NaN"] {
             assert_eq!(
                 parse_max_message_size(Some(invalid)),

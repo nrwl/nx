@@ -239,7 +239,12 @@ pub fn sync(dir: &Path, check_only: bool) -> std::io::Result<Vec<String>> {
         }
     }
     let expected: BTreeSet<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
-    if let Ok(entries) = std::fs::read_dir(dir.join(MESSAGES_DIR)) {
+    let entries = match std::fs::read_dir(dir.join(MESSAGES_DIR)) {
+        Ok(entries) => Some(entries),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    if let Some(entries) = entries {
         for entry in entries {
             let path = entry?.path();
             let relative = format!(
@@ -282,6 +287,17 @@ fn check_wire_names() {
         names(DaemonPush::VARIANTS),
         "a DaemonPush strum name differs from its serde name"
     );
+    // Subscription events stringify a code with strum, error details with
+    // serde; both must give the same name.
+    for name in DaemonErrorCode::VARIANTS {
+        let code: DaemonErrorCode = serde_json::from_value(serde_json::json!(name))
+            .unwrap_or_else(|_| panic!("{name} is not a DaemonErrorCode serde name"));
+        assert_eq!(
+            <&str>::from(code),
+            *name,
+            "a DaemonErrorCode strum name differs from its serde name"
+        );
+    }
 }
 
 /// Every request type has exactly one entry in `DaemonResponses`.

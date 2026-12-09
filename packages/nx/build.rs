@@ -42,7 +42,7 @@ fn generate_daemon_types() {
     println!("cargo:rerun-if-env-changed=CI");
     let check_only = std::env::var("CI").is_ok_and(|ci| ci == "true" || ci == "1");
     let stale = nx_daemon_protocol::typescript::sync(&dir, check_only)
-        .unwrap_or_else(|e| panic!("could not write {}: {e}", dir.display()));
+        .unwrap_or_else(|e| panic!("could not sync {}: {e}", dir.display()));
     if check_only && !stale.is_empty() {
         panic!(
             "These generated daemon types are stale: {}. Build the nx crate locally and commit the result.",

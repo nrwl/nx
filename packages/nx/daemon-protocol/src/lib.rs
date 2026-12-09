@@ -312,8 +312,8 @@ pub struct ResetConfigureAiAgentsStatusResponse {
 }
 
 /// The response to each request, keyed by request type.
-/// `every_request_type_has_one_response` keeps the keys in step with
-/// `DaemonRequest`.
+/// `typescript::check_responses` keeps the keys in step with
+/// `DaemonRequest`; the build fails when they differ.
 #[derive(Debug, Default, Serialize, TS)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub struct DaemonResponses {
@@ -379,7 +379,18 @@ pub struct DaemonResponses {
 
 /// Why a native daemon client call failed. The TS client rebuilds the error
 /// it would have thrown from this code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, strum::IntoStaticStr)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    TS,
+    strum::IntoStaticStr,
+    strum::VariantNames,
+)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 #[strum(serialize_all = "SCREAMING_SNAKE_CASE")]
 #[allow(clippy::enum_variant_names)]
