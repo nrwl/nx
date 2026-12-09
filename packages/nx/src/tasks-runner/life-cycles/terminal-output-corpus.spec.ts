@@ -13,6 +13,7 @@ import * as dynMany from './dynamic-run-many-terminal-output-life-cycle';
 import * as rustDynamic from './rust-dynamic-output-life-cycle';
 import * as tui from './tui-summary-life-cycle';
 import * as rustTui from './rust-tui-summary-life-cycle';
+import { createNativeOutput } from './native-output';
 
 // Rust replays this corpus's native calls and expects the JS life cycles'
 // bytes. When a JS change fails it here, run with -u and bring Rust in step.
@@ -44,29 +45,37 @@ vi.mock('picocolors', async (importOriginal) => {
   return Object.assign(mocked, { default: mocked });
 });
 vi.mock('../../native', async (importOriginal) => {
-  const recorder = (cls: string) =>
-    class {
-      constructor(private opts: any) {
-        native.calls.push({ cls, op: 'new', args: [opts] });
-        return new Proxy(this, {
-          get: (target, op: string) =>
-            op in target
-              ? (target as any)[op]
-              : (...args: unknown[]) => {
-                  native.calls.push({ cls, op, args });
-                  // run-many with no projects is done once it starts
-                  if (cls === 'DynamicOutput' && op === 'startCommand') {
-                    return !this.opts.runOne && this.opts.projectCount === 0;
-                  }
-                },
-        });
+  const { isLogGroupingEnabled } = await import('../../utils/output');
+  const createOutput = (settings: any) => {
+    const cls =
+      settings.kind === 'dynamic'
+        ? 'DynamicOutput'
+        : settings.kind === 'tui'
+          ? 'TuiSummary'
+          : 'TerminalOutput';
+    native.calls.push({
+      cls,
+      op: 'createOutput',
+      args: [settings, isLogGroupingEnabled()],
+    });
+    return new Proxy(
+      {},
+      {
+        get:
+          (_, op: string) =>
+          (...args: unknown[]) => {
+            native.calls.push({ cls, op, args });
+            // run-many with no projects is done once it starts
+            if (cls === 'DynamicOutput' && op === 'startCommand') {
+              return !settings.runOne && settings.projectNames.length === 0;
+            }
+          },
       }
-    };
+    );
+  };
   return {
     ...(await importOriginal<object>()),
-    TerminalOutput: recorder('TerminalOutput'),
-    DynamicOutput: recorder('DynamicOutput'),
-    TuiSummary: recorder('TuiSummary'),
+    createOutput,
     flushTerminal: () => {},
   };
 });
@@ -290,11 +299,11 @@ async function make0(js: boolean, kind: Kind, p: any): Promise<Made> {
               p.args
             )
           : new rustStatic.RustTerminalOutputLifeCycle(
+              createNativeOutput('runOne', p),
               'runOne',
               p.tasks,
               p.projectNames,
-              p.args,
-              { initiatingProject: p.initiatingProject }
+              p.args
             ),
       };
     case 'staticMany':
@@ -307,33 +316,36 @@ async function make0(js: boolean, kind: Kind, p: any): Promise<Made> {
               p.overrides
             )
           : new rustStatic.RustTerminalOutputLifeCycle(
+              createNativeOutput('runMany', p),
               'runMany',
               p.tasks,
               p.projectNames,
-              p.args,
-              { overrides: p.overrides }
+              p.args
             ),
       };
     case 'summary':
       return {
         lc: js
           ? new summary.SummaryTerminalOutputLifeCycle(p.tasks)
-          : new rustStatic.RustTerminalOutputLifeCycle('summary', p.tasks),
+          : new rustStatic.RustTerminalOutputLifeCycle(
+              createNativeOutput('summary', p),
+              'summary',
+              p.tasks
+            ),
       };
     case 'invoke':
       return {
         lc: js
           ? new invoke.InvokeRunnerTerminalOutputLifeCycle(p.tasks)
-          : new rustStatic.RustTerminalOutputLifeCycle('invokeRunner', p.tasks),
+          : new rustStatic.RustTerminalOutputLifeCycle(
+              createNativeOutput('invokeRunner', p),
+              'invokeRunner',
+              p.tasks
+            ),
       };
     case 'dynOne':
     case 'dynMany': {
-      const create = js
-        ? kind === 'dynOne'
-          ? dynOne.createRunOneDynamicOutputRenderer
-          : dynMany.createRunManyDynamicOutputRenderer
-        : rustDynamic.createRustDynamicOutputRenderer;
-      const { lifeCycle } = await (create as Function)(
+      const settings =
         kind === 'dynOne'
           ? {
               initiatingProject: p.initiatingProject,
@@ -346,18 +358,29 @@ async function make0(js: boolean, kind: Kind, p: any): Promise<Made> {
               tasks: p.tasks,
               args: p.args,
               overrides: p.overrides,
-            }
-      );
+            };
+      const { lifeCycle } = js
+        ? await (
+            (kind === 'dynOne'
+              ? dynOne.createRunOneDynamicOutputRenderer
+              : dynMany.createRunManyDynamicOutputRenderer) as Function
+          )(settings)
+        : await rustDynamic.createRustDynamicOutputRenderer(
+            createNativeOutput('dynamic', settings)
+          );
       return { lc: lifeCycle };
     }
     case 'tui': {
-      const create = js
-        ? tui.getTuiTerminalSummaryLifeCycle
-        : rustTui.getRustTuiTerminalSummaryLifeCycle;
-      const { lifeCycle, printSummary } = (create as Function)({
-        ...p,
-        resolveRenderIsDonePromise: () => {},
-      });
+      const { lifeCycle, printSummary } = js
+        ? (tui.getTuiTerminalSummaryLifeCycle as Function)({
+            ...p,
+            resolveRenderIsDonePromise: () => {},
+          })
+        : rustTui.getRustTuiTerminalSummaryLifeCycle({
+            ...p,
+            native: createNativeOutput('tui', p),
+            resolveRenderIsDonePromise: () => {},
+          });
       return { lc: lifeCycle, printSummary };
     }
   }

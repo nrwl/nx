@@ -1,19 +1,12 @@
-import * as pc from 'picocolors';
-import { readNxJson } from '../../config/nx-json';
-import { Task, TaskGraph } from '../../config/task-graph';
+import { Task } from '../../config/task-graph';
 import {
   flushTerminal,
-  TuiSummary,
+  type TuiSummary,
   TaskStatus as NativeTaskStatus,
 } from '../../native';
-import { isNxCloudUsed } from '../../utils/nx-cloud-utils';
-import { isLogGroupingEnabled } from '../../utils/output';
 import type { LifeCycle } from '../life-cycle';
-import { getLeafTasks } from '../task-graph-utils';
-import { formatFlags, formatTargetsAndProjects } from './formatting-utils';
+import { formatTargetsAndProjects } from './formatting-utils';
 import { printNativeFlakyTasksMessage } from './task-history-life-cycle';
-
-const EXTENDED_LEFT_PAD = `      `;
 
 /** The native orchestrator finds this to tell `native` of stopped and skipped tasks itself */
 export class RustTuiSummaryLifeCycle {
@@ -25,40 +18,22 @@ export class RustTuiSummaryLifeCycle {
  * `getTuiTerminalSummaryLifeCycle`. Rust prints the summary.
  */
 export function getRustTuiTerminalSummaryLifeCycle({
+  native,
   projectNames,
   tasks,
-  taskGraph,
   args,
-  overrides,
   initiatingProject,
   resolveRenderIsDonePromise,
 }: {
+  native: TuiSummary;
   projectNames: string[];
   tasks: Task[];
-  taskGraph: TaskGraph;
   args: { targets?: string[] };
-  overrides: Record<string, unknown>;
   initiatingProject: string | null;
   resolveRenderIsDonePromise: (value: void) => void;
 }) {
   const targets = args.targets;
   const runOne = !!initiatingProject && targets?.length === 1;
-  const native = new TuiSummary({
-    taskCount: tasks.length,
-    runOne,
-    initiatingProject: initiatingProject ?? undefined,
-    target: targets?.[0],
-    continuousLeaf: [...getLeafTasks(taskGraph)].some(
-      (t) => taskGraph.tasks[t]?.continuous
-    ),
-    overrideLines: Object.entries(overrides)
-      // nx release's data for the publish executor: large, and internal
-      .filter(([flag]) => flag !== 'nxReleaseVersionData')
-      .map(([flag, value]) => formatFlags(EXTENDED_LEFT_PAD, flag, value)),
-    viewLogs: !isNxCloudUsed(readNxJson()),
-    grouping: isLogGroupingEnabled(),
-    colors: pc.isColorSupported,
-  });
 
   const lifeCycle: LifeCycle = Object.assign(
     new RustTuiSummaryLifeCycle(native),

@@ -4,10 +4,12 @@
 
 use std::collections::BTreeMap;
 
+use napi::bindgen_prelude::Either3;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use super::napi::build_output;
 use super::terminal_dynamic::DynamicOutput;
 use super::terminal_output::TerminalOutput;
 use super::terminal_tui_summary::TuiSummary;
@@ -15,8 +17,6 @@ use crate::native::terminal::{Lines, capture};
 
 #[derive(Deserialize)]
 struct Call {
-    #[serde(default)]
-    cls: String,
     op: String,
     args: Vec<Value>,
 }
@@ -93,12 +93,11 @@ impl Call {
 /// What the terminal shows for `calls`, as `(stream, text)` runs
 fn written(calls: &[Call]) -> Vec<(String, String)> {
     let new = &calls[0];
-    assert_eq!(new.op, "new");
-    let mut renderer = match new.cls.as_str() {
-        "TerminalOutput" => Renderer::Static(Box::new(TerminalOutput::new(new.arg(0)).unwrap())),
-        "DynamicOutput" => Renderer::Dynamic(DynamicOutput::new(new.arg(0))),
-        "TuiSummary" => Renderer::Tui(Box::new(TuiSummary::new(new.arg(0)))),
-        cls => panic!("{cls}"),
+    assert_eq!(new.op, "createOutput");
+    let mut renderer = match build_output(new.arg(0), new.arg(1)).unwrap() {
+        Either3::A(output) => Renderer::Static(Box::new(output)),
+        Either3::B(output) => Renderer::Dynamic(output),
+        Either3::C(output) => Renderer::Tui(Box::new(output)),
     };
     let pieces = capture::sent(|| {
         for call in &calls[1..] {
